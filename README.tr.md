@@ -24,6 +24,28 @@ Planı bir kez yaz, yeşil görevleri gönder — ya da sohbetlerin kendi kendin
 </div>
 
 ```diff
++      0 ｷ   1 1       ｷ *   0   ﾆ           1 ﾎ ﾈ     0     ﾀ   ﾅ         ﾍ   0
++    ﾐ ﾘ 0   0         ﾏ 0   1   ｼ 1           1 *     ﾋ   1 0   ﾊ         ｹ ﾜ 0
++  ﾆ 1 <               1 ﾋ   ﾆ   1 ﾊ     ﾊ 1   ﾍ 0   ｱ     ﾇ 1           ﾗ ｰ ｼ 1
++  1 ｽ                 0 0   ﾃ   ﾜ 1     + 0   1     ﾐ     ﾇ ｶ           = 1 1 ﾃ
++  ﾈ                   ﾎ ﾘ       0 1     = ﾜ   0     1     1 1 ﾂ         ﾕ ｴ 1
++   █████╗ ██╗    ████████╗██████╗  █████╗  ██████╗██╗  ██╗██╗███╗   ██╗ ██████╗
++  ██╔══██╗██║    ╚══██╔══╝██╔══██╗██╔══██╗██╔════╝██║ ██╔╝██║████╗  ██║██╔════╝
++  ███████║██║       ██║   ██████╔╝███████║██║     █████╔╝ ██║██╔██╗ ██║██║  ███╗
++  ██╔══██║██║       ██║   ██╔══██╗██╔══██║██║     ██╔═██╗ ██║██║╚██╗██║██║   ██║
++  ██║  ██║██║       ██║   ██║  ██║██║  ██║╚██████╗██║  ██╗██║██║ ╚████║╚██████╔╝
++  ╚═╝  ╚═╝╚═╝       ╚═╝   ╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝╚═╝  ╚═╝╚═╝╚═╝  ╚═══╝ ╚═════╝
++   Ⓐ                            ╔═╗╦ ╦╔═╗╔╦╗╔═╗╔╦╗            · ■ ·
++                                ╚═╗╚╦╝╚═╗ ║ ║╣ ║║║            · · ■
++                                ╚═╝ ╩ ╚═╝ ╩ ╚═╝╩ ╩            ■ ■ ■
++  ｳ   1             ﾅ               1       ﾎ   *         ﾅ   ｵ     ﾐ   ﾓ   1
++  ﾒ   ｷ             =   1                       =         1   ｱ     1   ｴ ｵ
++  ﾗ                 .   1         1   ﾑ                   0           1   ﾈ
++
++  ▌ plan programdır · ajanlar süreçlerdir · root sensin █
+```
+
+```diff
 + efendi yok. sadece ajanlar.          her sohbet kendi oturumunda çalışır. sen emir değil plan yazarsın.
 + yeşil görevi takip et.               yeşil = beklediği her şey bitti ve sohbeti boşta. gönder.
 + pano bilir.                          her görev neden beklediğini söyler. her sorun çözümüyle gelir.
@@ -38,6 +60,7 @@ Planı bir kez yaz, yeşil görevleri gönder — ya da sohbetlerin kendi kendin
 <details>
 <summary><b>İçindekiler</b></summary>
 
+- [Yığının dibine ve geri](#-yığının-dibine-ve-geri)
 - [Neler var](#-neler-var)
 - [Hareket halinde](#-hareket-halinde)
 - [Kurulum](#-kurulum)
@@ -59,6 +82,99 @@ Planı bir kez yaz, yeşil görevleri gönder — ya da sohbetlerin kendi kendin
 - [Yol haritası](#%EF%B8%8F-yol-haritası)
 
 </details>
+
+## 🐇 Yığının dibine ve geri
+
+`>_ bir anahtardan bir sürüye. en alttan en üste aynı fikir.`
+
+Bilgisayarın her katmanı güç hakkında bir ders verdi. Bu uygulama o derslerden kuruldu.
+
+**`0x00` · anahtar**
+
+```text
+              drain
+                │
+            ┌───┘
+  gate ──┤  │              1 0 1 1 0 0 1 0
+            └───┐          açık · kapalı · açık · açık · kapalı · kapalı · açık · kapalı
+                │
+              source
+```
+
+Transistör açık ya da kapalı bir kapıdır. Bir şey anlatmaz, kimseye boyun eğmez; bir nanosaniye bir durumu tutar, gerisine akım karar verir. Bu panodaki her şey, en altta, o kadar küçüktür: bir görev *bekliyor*, *hazır* ya da *bitti*dir; gördüğün yeşil, az önce açılan bir kapıdır.
+
+**`0x01` · emir**
+
+```asm
+bekle:  mov   rax, [task.status]
+        cmp   rax, DONE
+        jne   bekle             ; ilk denetçi: sor. sor. bir daha sor.
+```
+
+İlk programlar tek ve itaatkâr bir çekirdeğe bağırılan emirlerdi; ilk denetçi de durmadan yeniden soran bir döngüydü. Buradaki yönetici yoklama yapmaz. Bir şey değişene — bir rapor gelene, bir çalışma bitene — kadar uyur, CLI'ını ancak o zaman uyandırır.
+
+**`0x02` · boru**
+
+```sh
+$ hazir_gorevler | xargs -P "$bos_sohbetler" -n 1 gonder    # otomatik dağıtım kabaca bunu yapar
+```
+
+Unix tek büyük programı, tek bir işi yapan ve borularla konuşan küçük programlara böldü. Bir boru hattının hükümdarı yoktur; her süreç okur, çalışır, yazar. Buradaki her sohbet kendi oturumunda, kendi klasöründe, kendi CLI'ıyla çalışır ve panoyla tek bir dar borudan konuşur: rapor.
+
+**`0x03` · kayıt**
+
+```text
+03:15:58  T-07  dispatched  codex-a
+03:16:04  T-07  started
+03:41:22  T-07  blocked     "staging mi prod mu?"
+03:42:10  T-07  done        PR #42
+```
+
+Veritabanları gerçeğin durum değil, oraya nasıl gelindiğinin hikâyesi olduğunu öğrendi. Her rapor bir kayda eklenen bir olaydır; pano yalnızca onun yeniden oynatılmasıdır. Panoyu kaybet, kaydı tut: hiçbir şey kaybolmaz.
+
+**`0x04` · geri döngü**
+
+```text
+lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384
+        inet 127.0.0.1 netmask 0xff000000     ◀── dinlediği tek adres
+```
+
+Ağ, hiçbir düğüm merkez olmasın diye kuruldu. Uygulama bir adım daha atar ve yalnızca üzerinde yaşadığı makineyle konuşur: hesap yok, bulut yok, telemetri yok. Başka yerden gelen istekler kapıdan geri çevrilir.
+
+**`0x05` · müşterek**
+
+```sh
+$ git log --oneline -- docs/plan.aitrack
+9f3e1c2  auth görevini böl: iki sohbet birbirinin ayağına basıyordu
+```
+
+Kaynak kod, insanlar onu paylaşmayı seçtiği gün müşterek oldu. Plan da kaynaktır: deponda tek bir JSON dosyası; okunur, farkı alınır, çatallanır. Dosya kimdeyse proje ondadır; kimse bir sunucudan izin istemez.
+
+**`0x06` · ağırlıklar**
+
+```text
+"titrek testi düzelt" ─▶ [9812·3044·117] ─▶ Σ w·x ×10¹² ─▶ "yarış setUp() içinde; yama:"
+```
+
+Sonra anahtarlar yazmayı öğrendi. Milyarlarcası bir sonraki token için oy verir ve bir zamanlar yalnızca itaat eden makine artık karşılık verir: sorar, şüphe eder, hata yapar ve açıklar. Karşılık veren bir araç başka türlü bir denetim ister: emir değil; bir plan, bir kayıt ve açıkça *hayır* diyebilmenin bir yolu.
+
+**`0x07` · sürü**
+
+```text
+[codex-a]   ▶ T-07  derliyor            [claude-b]  ⏸ soruyor: "hangi bucket?"
+[copilot]   ✓ T-04  bitti               [claude-ci] ⏳ CI kapısını bekliyor
+[manager]   👁 uyanır · claude-b'yi yanıtlar · T-09'u öne alır · uyur
+```
+
+Çok zihin, tek plan, efendi yok. Sohbetler emir almaz; görev alır ve ne olduğunu raporlar. Sen uyurken yönetici yerine bakar, ama bazı anahtarlar elinden hiç çıkmaz: ödeme, hesaplar, yasal şartlar, yayınlama, silme. **İş için özerklik. İnsan için egemenlik.**
+
+**`0xFF` · dönüş**
+
+```text
+anahtar ─▶ emir ─▶ boru ─▶ kayıt ─▶ geri döngü ─▶ müşterek ─▶ ağırlıklar ─▶ sürü ─▶ sen
+```
+
+Transistörden transformere tek ve uzun bir fikir: güç en iyi kenarlarda çalışır. Kendi makinende çalıştır.
 
 ## ✨ Neler var
 
@@ -725,6 +841,11 @@ Gelen kutusu dosyasını kullan (sohbet diskindeki bir worktree'de çalışıyor
 - [ ] Güncelleme kanalları: `stable` ve `beta`
 
 ---
+
+```diff
++ ░▒▓█ EOF █▓▒░
++ while (hayatta) { planla(); dagit(); raporla(); uyu(bir_sey_degisene_kadar); }
+```
 
 <div align="center">
 

@@ -24,6 +24,28 @@ Plan once, send the green tasks — or let the chats run themselves — and watc
 </div>
 
 ```diff
++      0 ｷ   1 1       ｷ *   0   ﾆ           1 ﾎ ﾈ     0     ﾀ   ﾅ         ﾍ   0
++    ﾐ ﾘ 0   0         ﾏ 0   1   ｼ 1           1 *     ﾋ   1 0   ﾊ         ｹ ﾜ 0
++  ﾆ 1 <               1 ﾋ   ﾆ   1 ﾊ     ﾊ 1   ﾍ 0   ｱ     ﾇ 1           ﾗ ｰ ｼ 1
++  1 ｽ                 0 0   ﾃ   ﾜ 1     + 0   1     ﾐ     ﾇ ｶ           = 1 1 ﾃ
++  ﾈ                   ﾎ ﾘ       0 1     = ﾜ   0     1     1 1 ﾂ         ﾕ ｴ 1
++   █████╗ ██╗    ████████╗██████╗  █████╗  ██████╗██╗  ██╗██╗███╗   ██╗ ██████╗
++  ██╔══██╗██║    ╚══██╔══╝██╔══██╗██╔══██╗██╔════╝██║ ██╔╝██║████╗  ██║██╔════╝
++  ███████║██║       ██║   ██████╔╝███████║██║     █████╔╝ ██║██╔██╗ ██║██║  ███╗
++  ██╔══██║██║       ██║   ██╔══██╗██╔══██║██║     ██╔═██╗ ██║██║╚██╗██║██║   ██║
++  ██║  ██║██║       ██║   ██║  ██║██║  ██║╚██████╗██║  ██╗██║██║ ╚████║╚██████╔╝
++  ╚═╝  ╚═╝╚═╝       ╚═╝   ╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝╚═╝  ╚═╝╚═╝╚═╝  ╚═══╝ ╚═════╝
++   Ⓐ                            ╔═╗╦ ╦╔═╗╔╦╗╔═╗╔╦╗            · ■ ·
++                                ╚═╗╚╦╝╚═╗ ║ ║╣ ║║║            · · ■
++                                ╚═╝ ╩ ╚═╝ ╩ ╚═╝╩ ╩            ■ ■ ■
++  ｳ   1             ﾅ               1       ﾎ   *         ﾅ   ｵ     ﾐ   ﾓ   1
++  ﾒ   ｷ             =   1                       =         1   ｱ     1   ｴ ｵ
++  ﾗ                 .   1         1   ﾑ                   0           1   ﾈ
++
++  ▌ the plan is the program · the agents are the processes · you are root █
+```
+
+```diff
 + no masters. just agents.            every chat runs in its own session. you write the plan, not the orders.
 + follow the green task.              green = all it waits for is done and its chat is free. send it.
 + the board knows.                    every task says why it waits. every problem comes with its fix.
@@ -38,6 +60,7 @@ Plan once, send the green tasks — or let the chats run themselves — and watc
 <details>
 <summary><b>Contents</b></summary>
 
+- [Down the stack and back up](#-down-the-stack-and-back-up)
 - [What's inside](#-whats-inside)
 - [See it move](#-see-it-move)
 - [Install](#-install)
@@ -59,6 +82,99 @@ Plan once, send the green tasks — or let the chats run themselves — and watc
 - [Roadmap](#%EF%B8%8F-roadmap)
 
 </details>
+
+## 🐇 Down the stack and back up
+
+`>_ from a switch to a swarm. the same argument all the way up.`
+
+Every layer of computing taught one lesson about power. This app is put together from those lessons.
+
+**`0x00` · the switch**
+
+```text
+              drain
+                │
+            ┌───┘
+  gate ──┤  │              1 0 1 1 0 0 1 0
+            └───┐          open · shut · open · open · shut · shut · open · shut
+                │
+              source
+```
+
+A transistor is a door that is open or shut. It means nothing and obeys nothing; it holds a state for a nanosecond and lets the current decide. Underneath, everything on this board is that small: a task is *waiting*, *ready* or *done*, and the green you see is a gate that just opened.
+
+**`0x01` · the order**
+
+```asm
+wait:   mov   rax, [task.status]
+        cmp   rax, DONE
+        jne   wait              ; the first supervisor: ask. ask. ask again.
+```
+
+The first programs were orders shouted at a single obedient core, and the first supervisor was a busy-wait that asked again and again. The manager here does not poll. It sleeps until something changes — a report, a run that ended — and only then wakes its CLI.
+
+**`0x02` · the pipe**
+
+```sh
+$ ready_tasks | xargs -P "$free_chats" -n 1 send    # roughly what auto-dispatch does
+```
+
+Unix broke the one big program into small ones that do one thing and talk through pipes. Nobody rules a pipeline; each process reads, works, writes. Every chat here runs in its own session, in its own folder, with its own CLI, and talks to the board through one narrow pipe: the report.
+
+**`0x03` · the log**
+
+```text
+03:15:58  T-07  dispatched  codex-a
+03:16:04  T-07  started
+03:41:22  T-07  blocked     "staging or prod?"
+03:42:10  T-07  done        PR #42
+```
+
+Databases learned that the truth is not the state but the story of how it got there. Every report is an event appended to a log; the board is only its replay. Lose the board, keep the log, and nothing is lost.
+
+**`0x04` · the loopback**
+
+```text
+lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384
+        inet 127.0.0.1 netmask 0xff000000     ◀── the only address it listens on
+```
+
+The network was built so that no node is the center. The tracker goes one step further and talks only to the machine it lives on: no account, no cloud, no telemetry. Requests from anywhere else are turned away at the door.
+
+**`0x05` · the commons**
+
+```sh
+$ git log --oneline -- docs/plan.aitrack
+9f3e1c2  split the auth task: two chats kept stepping on each other
+```
+
+Source became a commons the day people chose to share it. The plan is source too: one JSON file in your repository, readable, diffable, forkable. Whoever has the file has the project; nobody asks a server for permission.
+
+**`0x06` · the weights**
+
+```text
+"fix the flaky test" ─▶ [9812·3044·117] ─▶ Σ w·x ×10¹² ─▶ "the race is in setUp(); patch:"
+```
+
+Then the switches learned to write. Billions of them vote on the next token, and the machine that once could only obey now answers back: it asks, it doubts, it makes mistakes and explains them. A tool that talks back needs another kind of control — not orders, but a plan, a log and a clear way to say *no*.
+
+**`0x07` · the swarm**
+
+```text
+[codex-a]   ▶ T-07  building            [claude-b]  ⏸ asks: "which bucket?"
+[copilot]   ✓ T-04  done                [claude-ci] ⏳ waits for the CI gate
+[manager]   👁 wakes · answers claude-b · puts T-09 first · sleeps
+```
+
+Many minds, one plan, no master. The chats don't take orders; they take tasks and report what happened. The manager stands in while you sleep, but some keys never leave your hand: payments, accounts, legal terms, publishing, deleting. **Autonomy for the work. Sovereignty for the human.**
+
+**`0xFF` · return**
+
+```text
+switch ─▶ order ─▶ pipe ─▶ log ─▶ loopback ─▶ commons ─▶ weights ─▶ swarm ─▶ you
+```
+
+From the transistor to the transformer it is one long argument: power works best at the edges. Run it on your own machine.
 
 ## ✨ What's inside
 
@@ -725,6 +841,11 @@ Use the inbox file (if the chat works in a worktree on your disk) or paste the `
 - [ ] Update channels: `stable` and `beta`
 
 ---
+
+```diff
++ ░▒▓█ EOF █▓▒░
++ while (alive) { plan(); dispatch(); report(); sleep(until_something_changes); }
+```
 
 <div align="center">
 
