@@ -24,7 +24,7 @@ import type { ProjectGenerator } from "./generate.ts";
 import { detectProviders, type DetectedProvider } from "./env.ts";
 import { usageLimit } from "./limits.ts";
 import { PROVIDER_INFO, type ChatRunner, type ModelChoice } from "./providers.ts";
-import { defaultWorkdir, opensInTerminal, planFolder, type RunManager } from "./runs.ts";
+import { defaultWorkdir, opensInTerminal, planFolder, type RunHealth, type RunManager } from "./runs.ts";
 import { approves, mergesGreen, reviewsWork, type ManagerSettings } from "./store.ts";
 
 /**
@@ -132,6 +132,45 @@ export const REVIEW_TOOLS = [
   "Bash(gh run view:*)",
   "Bash(gh run list:*)",
 ];
+/**
+ * Read-only commands a manager with full authority may run to look at this computer as the person
+ * would (Claude Code): processes, disk, Docker, files and logs, the chats' repositories and PRs. Never
+ * anything that changes something.
+ */
+export const INSPECT_TOOLS = [
+  "Bash(ps:*)",
+  "Bash(pgrep:*)",
+  "Bash(uptime)",
+  "Bash(top -l 1:*)",
+  "Bash(vm_stat)",
+  "Bash(df:*)",
+  "Bash(du:*)",
+  "Bash(lsof -i:*)",
+  "Bash(lsof -p:*)",
+  "Bash(ls:*)",
+  "Bash(stat:*)",
+  "Bash(wc:*)",
+  "Bash(head:*)",
+  "Bash(tail:*)",
+  "Bash(cat:*)",
+  "Bash(grep:*)",
+  "Bash(date)",
+  "Bash(docker ps:*)",
+  "Bash(docker stats --no-stream:*)",
+  "Bash(docker system df:*)",
+  "Bash(docker images:*)",
+  "Bash(docker logs:*)",
+  "Bash(docker inspect:*)",
+  "Bash(docker compose ps:*)",
+  "Bash(git branch:*)",
+  "Bash(git worktree list:*)",
+  "Bash(git rev-parse:*)",
+  "Bash(git remote -v)",
+  "Bash(git stash list:*)",
+];
+/** At most this many runs stopped in one look. */
+const MAX_STOPS = 5;
+
 /** What a chat asked to merge its PRs may run for that one reply (Claude Code). */
 export const MERGE_TOOLS = [
   "Bash(git fetch:*)",
@@ -433,10 +472,17 @@ export class Supervisor extends EventEmitter {
         chats: this.chatLines(key, project),
         ...(providers.length && { options: cliOptions(project, this.runs.store.project(key).chats, providers) }),
         firstUp: this.runs.firstUp(key),
+        running: this.runs.health(key),
+        ...(effective.fullAuthority && { inspect: settings.provider === "claude" ? ("commands" as const) : ("sandbox" as const) }),
       };
       const prompt = managerPrompt(project, board, attention, effective, messages, history, shownNotes, context);
       // Reviewing finished work itself: it may read the chats' folders and run read-only git and gh commands.
       const reviews = reviewsWork(effective) ? attention.filter((a) => a.view.status === "review") : [];
+      // With full authority it looks at this computer as the person would: read-only commands, the
+      // chats' folders and the runs' logs, on every look.
+      const folders = effective.fullAuthority ? this.chatFolders(key) : [];
+      const dirs = [...new Set([...reviews.map((a) => a.folder), ...folders, ...(effective.fullAuthority ? [path.join(this.runs.dataDir, "runs")] : [])].filter((d): d is string => Boolean(d) && d !== ctxPlan))];
+      const tools = [...new Set([...(reviews.length || effective.fullAuthority ? REVIEW_TOOLS : []), ...(effective.fullAuthority ? INSPECT_TOOLS : [])])];
       const job = await this.generator.startPrompt({
         provider: settings.provider,
         model: settings.model,
@@ -444,10 +490,8 @@ export class Supervisor extends EventEmitter {
         binary: settings.binary,
         cwd: ctxPlan,
         prompt,
-        ...(reviews.length && {
-          readTools: REVIEW_TOOLS,
-          addDirs: [...new Set(reviews.map((a) => a.folder).filter((d): d is string => Boolean(d) && d !== ctxPlan))],
-        }),
+        ...(tools.length && { readTools: tools }),
+        ...(dirs.length && { addDirs: dirs }),
       });
       const ended = await this.generator.wait(job.id);
       if (ended.state !== "done" || !ended.answer) throw new Error(ended.error || "The manager gave no answer.");
@@ -504,6 +548,24 @@ export class Supervisor extends EventEmitter {
         ...(windows.get(agent.id)?.question && { asks: windows.get(agent.id)!.question }),
       };
     });
+  }
+
+  /** The folders the project's chats work in (their own, or the project's code folder). */
+  private chatFolders(key: string): string[] {
+    const out = new Set<string>();
+    try {
+      const ctx = this.manager.context(key);
+      const base = defaultWorkdir(ctx.filePath, ctx.project.settings.repoPath);
+      for (const agent of ctx.project.agents) {
+        const runner = this.runs.store.chat(key, agent.id);
+        if (runner.provider === "manual") continue;
+        out.add(runner.workdir || base);
+      }
+    } catch {
+      // The project is no longer open.
+    }
+    for (const r of this.runs.state(key).runs.slice(0, 20)) if (r.workdir) out.add(r.workdir);
+    return [...out].slice(0, 20);
   }
 
   /** Tasks that wait for the person and that the manager may act on. */
@@ -570,6 +632,7 @@ export class Supervisor extends EventEmitter {
     const acted = new Set<string>();
     let dropped = 0;
     let depends = 0;
+    let stops = 0;
     /** Tasks it put first in this look, in its order; chats whose settings it changed. */
     const first: string[] = [];
     const tuned = new Set<string>();
@@ -601,6 +664,34 @@ export class Supervisor extends EventEmitter {
           const detail = await this.tune(key, chat, a, providers);
           tuned.add(chat);
           done(type, undefined, true, detail);
+          continue;
+        }
+        // With full authority it stops a run that is stuck, and sends a ready task to its chat now.
+        if (type === "stop") {
+          if (!settings.fullAuthority) throw new Error("Stopping a run needs full authority; left for the person.");
+          const chat = String(a.chat ?? a.agent ?? "").trim();
+          const why = typeof a.note === "string" ? clip(a.note, 400) : "";
+          if (!why) throw new Error("Say why it is stuck.");
+          const health = this.runs.health(key).find((h) => h.agent === chat || (task && h.task === task));
+          if (!health) throw new Error("No run of that chat or task is going on.");
+          if ((stops += 1) > MAX_STOPS) throw new Error(`At most ${MAX_STOPS} runs are stopped in one look.`);
+          this.runs.stop(health.run, { note: `Stopped by the manager: ${why}` });
+          await note(health.task, `stopped ${health.agent}'s run — ${why}`);
+          done(type, health.task, true, `${health.agent}: ${why}`);
+          continue;
+        }
+        if (type === "send") {
+          if (!settings.fullAuthority) throw new Error("Sending a task needs full authority; left for the person.");
+          if (!task) throw new Error("No task given.");
+          const status = this.manager.context(key).board.byId.get(task)?.status;
+          if (status !== "ready") throw new Error(`It is ${status ?? "not in the plan"}; only a ready task is sent.`);
+          const chat = typeof a.chat === "string" && a.chat.trim() ? a.chat.trim() : undefined;
+          const why = typeof a.note === "string" && a.note.trim() ? a.note.trim() : undefined;
+          const blocked = chat ? this.runs.terminalBlocker(key, chat) : null;
+          if (blocked) throw new Error(`Not now: ${blocked}.`);
+          const started = await this.runs.start(key, task, chat, { auto: true, ...(why && { extra: why }) });
+          await note(task, `sent it to ${started.agent}${why ? ` — ${why}` : ""}`);
+          done(type, task, true, `to ${started.agent}${why ? ` — ${clip(why, 200)}` : ""}`);
           continue;
         }
         // With full authority it decides what goes first, and what waits for what, among tasks nobody started.
@@ -1125,6 +1216,28 @@ export interface PromptContext {
   /** One line per CLI the chats use: its models and efforts. */
   options?: string[];
   firstUp?: string[];
+  /** The runs going on now. */
+  running?: RunHealth[];
+  /** With full authority: it may run read-only commands (Claude Code), or what its CLI's sandbox allows. */
+  inspect?: "commands" | "sandbox";
+}
+
+/** The runs going on now, as the manager is shown them. */
+export function runningText(list: RunHealth[] = []): string {
+  if (!list.length) return "(none)";
+  return list
+    .map((h) => {
+      const where = h.where === "terminal" ? `Terminal window${h.window?.question ? ` · ASKS: ${clip(h.window.question, 120)}` : h.window?.busy ? " · working on a turn" : " · waits for its next message"}${h.window?.relay === false ? " · the app cannot read it" : ""}` : `${h.provider} in the background`;
+      const head = `- ${h.agent} · ${h.task} · ${where} · ${h.minutes} min${h.quiet !== undefined ? ` · quiet ${h.quiet} min` : ""}${h.pid ? ` · pid ${h.pid}` : ""}`;
+      const lines = [
+        head,
+        ...(h.waitsFor ? [`  waits for a command it left in the background: ${h.waitsFor}`] : []),
+        ...h.last.map((l) => `  | ${l}`),
+        ...(h.log ? [`  log: ${h.log}`] : []),
+      ];
+      return lines.join("\n");
+    })
+    .join("\n");
 }
 
 /** The efforts a model takes: its own list when the CLI gives one, else the CLI's. */
@@ -1385,7 +1498,9 @@ function authorityActions(s: ManagerSettings): string {
 - drop: take a task no chat has started out of the plan when it is not needed: it duplicates another task, or another task covers it ("note": which one). Tasks that depended on it take over its dependencies.
 - tune: set a chat's model and/or effort for its next runs ("chat", "model", "effort", "note": why), only to what CLI OPTIONS lists for its CLI. Lower effort (or a faster model) for mechanical work, higher for design and hard problems. "terminal": false moves a chat marked "Terminal window" back to running in the background, when its coming tasks do not need computer use (the screen, native apps, simulators): background chats need nobody at a window. One change per chat per look.
 - next: put a task no chat has started first ("note": why): automatic dispatch gives it to a free chat that can take it before other ready tasks. Several "next" actions keep your order. Use it for tasks that unblock others.
-- depend: make a task no chat has started wait for other tasks ("on": their ids, "note": why), in the plan: when it would touch what they are fixing, or needs their result.`;
+- depend: make a task no chat has started wait for other tasks ("on": their ids, "note": why), in the plan: when it would touch what they are fixing, or needs their result.
+- stop: stop a run that is really stuck ("chat", "note": why): a loop, a hung command, no output for a long time with no process doing work. Look first (RUNNING NOW, its log, its processes): a chat waiting for a command it left in the background, or for a long build or test, is quiet but not stuck. A Terminal window's session ends. Its task then waits with your note, and you reply or resend it in a later look. At most ${MAX_STOPS} per look.
+- send: send a ready task to its chat now ("task", "chat" when another chat that may take it should, "note": what to add), instead of waiting for automatic dispatch.`;
 }
 
 /**
@@ -1477,7 +1592,7 @@ ${PLAN_RULES}
 Answer with one JSON object in a \`\`\`json fence, and nothing after it:
 {"actions":[{"type":"reply","task":"<id>","text":"…"},{"type":"choose","task":"<id>","issue":0,"choice":0},{"type":"allow","task":"<id>"},{"type":"wait","task":"<id>","for":["<task id>"]},{"type":"resend","task":"<id>","note":"…"},{"type":"close","task":"<id>","issues":[0],"state":"resolved"},{"type":"leave","task":"<id>","message":"…"}${reviewShapes(settings)}${
     settings.fullAuthority
-      ? ',{"type":"grant","task":"<id>","issue":0},{"type":"assign","task":"<id>","to":"<chat id>","note":"…"},{"type":"drop","task":"<id>","note":"…"},{"type":"tune","chat":"<chat id>","model":"…","effort":"…","note":"…"},{"type":"next","task":"<id>","note":"…"},{"type":"depend","task":"<id>","on":["<task id>"],"note":"…"}'
+      ? ',{"type":"grant","task":"<id>","issue":0},{"type":"assign","task":"<id>","to":"<chat id>","note":"…"},{"type":"drop","task":"<id>","note":"…"},{"type":"tune","chat":"<chat id>","model":"…","effort":"…","note":"…"},{"type":"next","task":"<id>","note":"…"},{"type":"depend","task":"<id>","on":["<task id>"],"note":"…"},{"type":"stop","chat":"<chat id>","note":"…"},{"type":"send","task":"<id>","note":"…"}'
       : ""
   }],"plan":${PLAN_SHAPE},"remember":["<a standing note>"],"forget":[0],"summary":"<what you did, in one or two sentences>"${messages.length ? ',"reply":"<your answer to the person>"' : ""}}
 Leave out what you do not use.
@@ -1495,6 +1610,19 @@ ${proposals.length ? proposalsTable(proposals) : "(none)"}
 NOTES (written by chats; nobody has to act on them right away)
 ${notes.length ? notesTable(notes) : "(none)"}
 
+RUNNING NOW (runs going on; quiet = minutes since their last output)
+${runningText(context.running)}
+${
+  context.inspect === "commands"
+    ? `
+LOOKING AT THIS COMPUTER: with full authority you may run read-only commands to see what the person would see, before you decide: processes (ps, pgrep, top -l 1, lsof -i/-p), disk (df, du), Docker (docker ps, stats --no-stream, system df, images, logs, inspect, compose ps), files and logs (ls, cat, head, tail, grep, wc, stat; the runs' logs are named above), the chats' repositories (git status, log, diff, show, branch, worktree list) and GitHub (gh pr view/diff/checks/list, gh run view/list). Use them to check whether a quiet run is stuck, what a chat really did, or why disk or a service is failing. They change nothing; anything that would (deleting, killing a process, docker prune, git push) is not yours to run: give it to a chat as a task or a reply.
+`
+    : context.inspect === "sandbox"
+      ? `
+LOOKING AT THIS COMPUTER: with full authority you may run the read-only commands your CLI's sandbox allows (processes, files, the runs' logs named above, git in the chats' folders) to check before you decide. Change nothing.
+`
+      : ""
+}
 CHATS (id | name | role${context.chats?.length ? " | CLI · model · effort · access" : ""})
 ${chatsText(project, context.chats)}
 ${context.options?.length ? `\nCLI OPTIONS (models and efforts each CLI takes; "default" is the CLI's own)\n${context.options.join("\n")}\n` : ""}

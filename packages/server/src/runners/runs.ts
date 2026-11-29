@@ -46,6 +46,27 @@ export interface RunSummary {
   inTerminal?: boolean;
 }
 
+/** What a run is doing now, as the manager is shown it. */
+export interface RunHealth {
+  run: string;
+  agent: string;
+  task: string;
+  provider: string;
+  /** In the background (the tracker runs the CLI), or in a Terminal window. */
+  where: "background" | "terminal";
+  /** Minutes since it started, and since its last output (unknown for a window the tracker cannot read). */
+  minutes: number;
+  quiet?: number;
+  last: string[];
+  /** The command it left running in the background and waits for. */
+  waitsFor?: string;
+  /** Its process: the CLI's (background) or the window's session (Terminal). */
+  pid?: number;
+  /** Its log (background) or what its window shows (Terminal, with the relay). */
+  log?: string;
+  window?: { busy: boolean; question?: string; relay?: boolean };
+}
+
 interface Run extends RunSummary {
   child: ChildProcess | null;
   log: string[];
@@ -58,6 +79,8 @@ interface Run extends RunSummary {
   priorSession?: string;
   lastProgressAt: number;
   lastUsageEmit: number;
+  /** When it last wrote a line to its log. */
+  lastOutputAt?: number;
   /** The CLI account this run uses: chats on the same one share its usage limit. */
   limitKey: string;
   /** What the CLI had counted for the conversation before this run (counters it reports for a whole conversation). */
@@ -485,7 +508,7 @@ export class RunManager extends EventEmitter {
   }
 
   private summary(r: Run): RunSummary {
-    const { child: _c, log: _l, logBase: _b, file: _f, stopRequested: _s, stopNote: _n, lastProgressAt: _p, lastUsageEmit: _u, usageBase: _ub, fresh: _fr, retried: _rt, extra: _ex, pidFile: _pf, ...rest } = r;
+    const { child: _c, log: _l, logBase: _b, file: _f, stopRequested: _s, stopNote: _n, lastProgressAt: _p, lastUsageEmit: _u, usageBase: _ub, fresh: _fr, retried: _rt, extra: _ex, pidFile: _pf, lastOutputAt: _lo, ...rest } = r;
     return { ...rest, lines: r.logBase + r.log.length };
   }
 
@@ -592,6 +615,58 @@ export class RunManager extends EventEmitter {
   /** Whether a chat has a run going on. */
   isBusy(key: string, agentId: string): boolean {
     return Boolean(this.activeFor(key, agentId)) || Boolean(this.terminals.of(key, agentId)?.busy);
+  }
+
+  /**
+   * What each run of a project is doing now, for the manager: how long it has run, how long it has
+   * been quiet, its last lines, a command it waits for in the background, its process and its log.
+   */
+  health(key: string): RunHealth[] {
+    const out: RunHealth[] = [];
+    const minutes = (from: number) => Math.max(0, Math.round((Date.now() - from) / 60_000));
+    const lastLines = (r: Run | undefined) => (r ? r.log.slice(-3).map((l) => clip(l, 220)) : []);
+    for (const r of this.runs.values()) {
+      if (r.key !== key || r.state !== "running") continue;
+      // A command it left in the background, with nothing after it: it waits for that.
+      const lastTool = [...r.log].reverse().find((l) => /^\d\d:\d\d:\d\d (⚙|⏳) /.test(l));
+      out.push({
+        run: r.id,
+        agent: r.agent,
+        task: r.task,
+        provider: r.provider,
+        where: "background",
+        minutes: minutes(Date.parse(r.startedAt)),
+        quiet: minutes(r.lastOutputAt ?? Date.parse(r.startedAt)),
+        last: lastLines(r),
+        ...(lastTool && / ⏳ /.test(lastTool) && { waitsFor: clip(lastTool.slice(9).replace(/^⏳\s*/, "").replace(/ · in the background:.*$/, ""), 220) }),
+        ...(r.child?.pid && { pid: r.child.pid }),
+        log: path.join(this.runsDir, `${r.id}.log`),
+      });
+    }
+    for (const w of this.terminals.list()) {
+      if (w.key !== key || !this.terminals.running(w.run)) continue;
+      const r = this.runs.get(w.current);
+      let pid: number | undefined;
+      try {
+        pid = Number(readFileSync(this.terminals.file(w.run, "pid"), "utf8").trim()) || undefined;
+      } catch {
+        pid = undefined;
+      }
+      out.push({
+        run: w.current,
+        agent: w.agent,
+        task: w.task,
+        provider: "claude",
+        where: "terminal",
+        minutes: minutes(Date.parse(r?.startedAt ?? w.openedAt)),
+        ...(w.relay === true && { quiet: minutes(w.changedAt) }),
+        last: lastLines(r),
+        window: { busy: w.busy, ...(w.question && { question: w.question.text }), ...(w.relay !== undefined && { relay: w.relay }) },
+        ...(pid && { pid }),
+        ...(w.relay === true && { log: this.terminals.file(w.run, "screen") }),
+      });
+    }
+    return out;
   }
 
   /** Chats the person stopped, which automatic dispatch leaves alone. */
@@ -1480,21 +1555,32 @@ export class RunManager extends EventEmitter {
     return { stopped: running.length + windows.length };
   }
 
-  stop(runId: string): RunSummary {
+  /**
+   * Stops a run (or ends the session of its Terminal window). Stopped by the person, the chat is held:
+   * automatic dispatch leaves it alone until it gets a message. With a note (the manager's), the task
+   * waits with that reason instead, and the chat is not held.
+   */
+  stop(runId: string, options: { note?: string } = {}): RunSummary {
     const run = this.runs.get(runId);
     if (!run) throw new HttpError(404, `Unknown run "${runId}"`);
+    const note = options.note?.trim();
     // A run in a Terminal window: its window's session ends.
     if (run.inTerminal) {
       const w = this.terminals.of(run.key, run.agent);
       if (w && w.current === run.id) {
-        this.held.add(`${run.key}:${run.agent}`);
-        void this.closeWindow(run.key, run.agent).catch(() => undefined);
+        if (!note) this.held.add(`${run.key}:${run.agent}`);
+        void this.closeWindow(run.key, run.agent)
+          .then(() =>
+            note ? this.manager.addEvent(run.key, { type: "blocked", task: run.task, agent: run.agent, reason: clip(note, 1000) }, "runner").then(() => undefined) : undefined,
+          )
+          .catch(() => undefined);
       }
       return this.summary(run);
     }
     if (run.state !== "running" || !run.child) return this.summary(run);
     // Stopped by the person: automatic dispatch must not hand this chat the next task right away.
-    this.held.add(`${run.key}:${run.agent}`);
+    if (note) run.stopNote = clip(note, 1000);
+    else this.held.add(`${run.key}:${run.agent}`);
     run.stopRequested = true;
     this.kill(run, "SIGTERM");
     const child = run.child;
@@ -1721,6 +1807,7 @@ export class RunManager extends EventEmitter {
   // ---- housekeeping -----------------------------------------------------------------------------
 
   private append(run: Run, text: string): void {
+    run.lastOutputAt = Date.now();
     const stamp = new Date().toTimeString().slice(0, 8);
     const lines = text.split("\n").map((l, i) => (i === 0 ? `${stamp} ${l}` : `         ${l}`));
     for (const line of lines) {

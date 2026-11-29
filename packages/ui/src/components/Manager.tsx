@@ -8,7 +8,7 @@ import { useEyeHidden } from "./ManagerEye.tsx";
 import { CLI_NAME, GENERATORS, useProviders } from "./NewProject.tsx";
 import { waitingForYou } from "../waiting.ts";
 
-const ACTIONS = new Set(["reply", "choose", "allow", "wait", "resend", "close", "plan", "leave", "approve", "revise", "merge", "grant", "assign", "drop", "notes", "tune", "next", "depend"]);
+const ACTIONS = new Set(["reply", "choose", "allow", "wait", "resend", "close", "plan", "leave", "approve", "revise", "merge", "grant", "assign", "drop", "notes", "tune", "next", "depend", "stop", "send"]);
 /** How the server writes the optimize brief into the manager's log (see OPTIMIZE_SHOWN). */
 const OPTIMIZE_SHOWN = "⚡ Optimize for tokens and speed";
 

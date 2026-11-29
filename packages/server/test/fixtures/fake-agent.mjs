@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A stand-in for the agent CLIs in tests. FAKE_FORMAT picks the output format (codex, claude,
-// gemini, cursor, dsh, agy, text) and FAKE_SCENARIO what the agent does (done, ask, fail, sleep, wait: blocked until FAKE_WAIT is done,
+// gemini, cursor, dsh, agy, text) and FAKE_SCENARIO what the agent does (done, ask, fail, sleep, hang: leaves a command in the background and waits, wait: blocked until FAKE_WAIT is done,
 // followups: done with work left for later, askonce: asks first and finishes after a reply, limit / limitonce: the
 // plan's usage limit is used up, always or until told to go on). A manager or plan-integration prompt is answered with FAKE_MANAGER_ANSWER
 // or FAKE_PLAN_ANSWER.
@@ -85,6 +85,14 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 
 if (scenario === "sleep") await new Promise((r) => setTimeout(r, 30_000));
+// hang: a chat that leaves a command in the background and waits, saying nothing (the manager still answers).
+if (scenario === "hang" && !role) {
+  if (format === "claude") {
+    process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "s-hang", permissionMode: "default" }) + "\n");
+    process.stdout.write(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "bash scripts/ci-local.sh full", run_in_background: true } }] } }) + "\n");
+  }
+  await new Promise((r) => setTimeout(r, 30_000));
+}
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 if ((scenario === "slow" || scenario === "steps") && format === "codex") {
   // A longer run, for screenshots: commands and messages arrive over time.

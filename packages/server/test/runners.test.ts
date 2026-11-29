@@ -713,6 +713,70 @@ describe("agent runners", () => {
     }
   });
 
+  it("with full authority looks at the computer like the person: sees how runs are doing, stops a stuck one, sends a ready task", { timeout: 25000 }, async () => {
+    process.env.FAKE_FORMAT = "claude";
+    process.env.FAKE_SCENARIO = "hang";
+    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    const look = async (n: number) => {
+      let state = await managerState();
+      for (let i = 0; i < 250 && !(state.log.length >= n && state.log[0].state === "done"); i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        state = await managerState();
+      }
+      return state;
+    };
+    try {
+      await setRunner("a", { provider: "claude" });
+      await call("POST", `/api/projects/${key}/tasks/T1/run`, {});
+      await waitFor("T1", "in_progress");
+      // Without full authority: no commands, and stopping is refused.
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [{ type: "stop", chat: "a", note: "quiet for an hour" }], reply: "no" });
+      await call("POST", `/api/projects/${key}/manager`, { provider: "claude", binary: FAKE });
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "is claude A stuck?" });
+      let state = await look(1);
+      expect(state.log[0].actions[0]).toMatchObject({ type: "stop", ok: false });
+      let manager = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!;
+      expect(manager.stdin).toContain("RUNNING NOW");
+      expect(manager.stdin).toMatch(/- a · T1 · claude in the background · \d+ min · quiet \d+ min · pid \d+/);
+      expect(manager.stdin).toContain("waits for a command it left in the background: Bash bash scripts/ci-local.sh full\n");
+      expect(manager.stdin).not.toContain("LOOKING AT THIS COMPUTER");
+      expect(manager.args.join(" ")).not.toContain("Bash(ps:*)");
+      expect(await statusOf("T1")).toBe("in_progress");
+
+      // With full authority: read-only commands and the runs' logs, and the stop goes through.
+      await setRunner("b", { provider: "claude" });
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({
+        actions: [
+          { type: "stop", chat: "a", note: "no output and no ci-local process" },
+          { type: "send", task: "T3", note: "go ahead" },
+          { type: "send", task: "T2" },
+        ],
+        reply: "stopped it",
+      });
+      await call("POST", `/api/projects/${key}/manager`, { fullAuthority: true });
+      process.env.FAKE_SCENARIO = "done";
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "check it" });
+      state = await look(2);
+      expect(state.log[0].actions.map((a: { type: string; ok: boolean }) => `${a.type}:${a.ok}`)).toEqual(["stop:true", "send:true", "send:false"]);
+      expect(state.log[0].actions[2].detail).toContain("only a ready task");
+      manager = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!;
+      expect(manager.stdin).toContain("LOOKING AT THIS COMPUTER");
+      const args = manager.args.join(" ");
+      expect(args).toContain("Bash(ps:*)");
+      expect(args).toContain("Bash(docker ps:*)");
+      expect(args).toContain("Bash(git status:*)");
+      expect(manager.args).toContain(path.join(dir, "data", "runs"));
+      await waitFor("T1", "blocked");
+      const t1 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T1");
+      expect(t1.reason).toBe("Stopped by the manager: no output and no ci-local process");
+      // Not held: the chat gets work again.
+      expect((await call("GET", `/api/projects/${key}/runners`)).json.held).toEqual([]);
+      await waitFor("T3", "done");
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
   it("keeps a task a chat holds when it moves it: the new chat starts it over; and takes out only tasks nobody started", { timeout: 20000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
     process.env.FAKE_SCENARIO = "sandbox";
@@ -1805,6 +1869,8 @@ describe("Terminal runs (computer use)", () => {
     expect(reply.json.state).toBe("terminal");
     expect(opened).toHaveLength(1);
     expect(await relay.typed()).toBe(`${pasteKeys("the first\nand quickly").paste}\r`);
+    // The manager sees the window at work, its process and what it shows.
+    expect(running.runs.health(key)).toMatchObject([{ agent: "b", task: "T3", where: "terminal", window: { busy: true, relay: true }, pid: relay.pid, log: `${relay.ctl}.screen` }]);
     // The manager may write to it too (as automatic messages do).
     await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Which one again?" });
     await waitFor("T3", "blocked");
