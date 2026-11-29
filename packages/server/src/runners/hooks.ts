@@ -4,7 +4,8 @@
  * a one-line curl that forwards its input.
  */
 
-export type HookEvent = "prompt" | "stop" | "attention" | "start" | "end";
+/** prompt: a turn starts; stop: it ends; attention: it waits for the person; tool: it used a tool (it works). */
+export type HookEvent = "prompt" | "stop" | "attention" | "tool" | "start" | "end";
 
 export interface HookSignal {
   tool: string;
@@ -27,6 +28,7 @@ const CLAUDE_EVENTS: Record<string, HookEvent> = {
   UserPromptSubmit: "prompt",
   Stop: "stop",
   Notification: "attention",
+  PostToolUse: "tool",
   SessionStart: "start",
   SessionEnd: "end",
 };
@@ -69,7 +71,7 @@ export function normalizeHook(
     };
   }
   // The tracker's own shape, for any other tool: {event, sessionId, cwd, message}.
-  if (typeof body.event === "string" && ["prompt", "stop", "attention", "start", "end"].includes(body.event)) {
+  if (typeof body.event === "string" && ["prompt", "stop", "attention", "tool", "start", "end"].includes(body.event)) {
     return {
       ...base,
       tool: hints.tool ?? text(body.tool, 40) ?? "other",
@@ -87,7 +89,7 @@ export function hookSnippets(serverUrl: string): { claude: string; codex: string
   const headers = `-H 'Content-Type: application/json' -H "X-Aitrack-Chat: \${AITRACK_CHAT:-}" -H "X-Aitrack-Run: \${AITRACK_RUN:-}"`;
   const claudeCmd = `curl -s -m 3 -X POST '${serverUrl}/api/hook?tool=claude' ${headers} --data-binary @- >/dev/null 2>&1 || true`;
   const entry = [{ hooks: [{ type: "command", command: claudeCmd }] }];
-  const claude = JSON.stringify({ hooks: { UserPromptSubmit: entry, Stop: entry, Notification: entry } }, null, 2);
+  const claude = JSON.stringify({ hooks: { UserPromptSubmit: entry, Stop: entry, Notification: entry, PostToolUse: entry } }, null, 2);
   const codexScript = `curl -s -m 3 -X POST '${serverUrl}/api/hook?tool=codex' ${headers} -d "$1" >/dev/null 2>&1 || true`;
   const codex = `notify = ["sh", "-c", ${JSON.stringify(codexScript)}, "aitrack"]`;
   const generic = `curl -s -X POST '${serverUrl}/api/hook?tool=mytool' -H 'Content-Type: application/json' -d '{"event":"stop","sessionId":"...","cwd":"'"$PWD"'","message":"..."}'`;
@@ -104,5 +106,7 @@ export function trackerHookSettings(serverUrl: string): string {
   const headers = `-H 'Content-Type: application/json' -H "X-Aitrack-Chat: \${AITRACK_CHAT:-}" -H "X-Aitrack-Project: \${AITRACK_PROJECT:-}"`;
   const command = `curl -s -m 3 -X POST '${serverUrl}/api/hook?tool=claude' ${headers} --data-binary @- >/dev/null 2>&1 || true`;
   const entry = [{ hooks: [{ type: "command", command }] }];
-  return JSON.stringify({ hooks: { UserPromptSubmit: entry, Stop: entry, Notification: entry } });
+  // PostToolUse: after the person answered a question in the window, the session goes on with no new
+  // prompt; its next tool call tells the board it works again.
+  return JSON.stringify({ hooks: { UserPromptSubmit: entry, Stop: entry, Notification: entry, PostToolUse: entry } });
 }

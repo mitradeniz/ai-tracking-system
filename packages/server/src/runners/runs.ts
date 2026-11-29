@@ -644,7 +644,7 @@ export class RunManager extends EventEmitter {
       });
     }
     for (const w of this.terminals.list()) {
-      if (w.key !== key || !this.terminals.running(w.run)) continue;
+      if (w.key !== key || !this.terminals.alive(w)) continue;
       const r = this.runs.get(w.current);
       let pid: number | undefined;
       try {
@@ -1119,6 +1119,7 @@ export class RunManager extends EventEmitter {
     const script = path.join(dir, `${run.id}.command`);
     const relay = path.join(dir, "relay.py");
     run.pidFile = path.join(dir, `${run.id}.pid`);
+    let opened: LiveWindow | undefined;
     try {
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await writeFile(relay, RELAY, { mode: 0o600 });
@@ -1138,14 +1139,16 @@ export class RunManager extends EventEmitter {
         }),
         { mode: 0o700 },
       );
+      // Known before it opens: a message that comes while Terminal starts it goes to this window.
+      opened = this.terminals.add({ run: run.id, key: run.key, agent: run.agent, task: run.task, sessionId: run.sessionId, workdir: run.workdir, dirs: input.dirs, openedAt: now() });
       await this.openTerminal(input.app, script);
     } catch (e) {
+      if (opened) this.terminals.drop(opened);
       await this.finish(run, { ok: false, error: `Could not open ${input.app}: ${(e as Error).message}`, final: "" });
       return;
     }
     run.state = "terminal";
     run.inTerminal = true;
-    this.terminals.add({ run: run.id, key: run.key, agent: run.agent, task: run.task, sessionId: run.sessionId, workdir: run.workdir, dirs: input.dirs, openedAt: now() });
     this.watchWindows();
     this.append(run, `⧉ Opened in ${input.app} as an interactive session (${run.sessionId ?? "new"}). The tracker answers its questions about this chat's folders and writes the next messages into it; you can watch and type there too.`);
     this.flushLines();
@@ -1237,7 +1240,7 @@ export class RunManager extends EventEmitter {
       return;
     }
     for (const w of list) {
-      if (!this.terminals.running(w.run)) {
+      if (!this.terminals.alive(w)) {
         this.terminals.drop(w);
         const run = this.runs.get(w.current);
         if (run && (run.state === "terminal" || run.state === "waiting")) {
@@ -1260,8 +1263,13 @@ export class RunManager extends EventEmitter {
       }
       if (w.relay !== true) continue;
       if (knew !== true) this.relayMissing = false;
-      this.terminals.read(w);
+      const changed = this.terminals.read(w);
       this.terminals.settle(w);
+      // It works again (an answer typed in the window, a background command that ended): the board follows.
+      if (this.terminals.working(w, changed)) {
+        w.busy = true;
+        await this.goesOn(w);
+      }
       const q = this.terminals.question(w);
       if (!q) {
         if (Date.now() - w.changedAt >= 1200 && w.question) await this.questionGone(w);
@@ -1282,6 +1290,25 @@ export class RunManager extends EventEmitter {
         }
       }
       await this.cardFor(w, q);
+    }
+  }
+
+  /** A task that waits (for the person, for an answer) while its window works again goes back in progress. */
+  private async goesOn(w: LiveWindow): Promise<void> {
+    try {
+      const view = this.manager.context(w.key).board.byId.get(w.task);
+      if (view?.status !== "blocked" || view.reasons.some((r) => r.kind === "waiting_for")) return;
+      const last = view.runtime.history[view.runtime.history.length - 1];
+      // Only work that started after it began to wait.
+      if (last && w.activeSince && Date.parse(last.ts) > w.activeSince) return;
+      await this.manager.addEvent(w.key, { type: "started", task: w.task, agent: w.agent, message: "It goes on in its Terminal window." }, "runner");
+      const run = this.runs.get(w.current);
+      if (run && run.state !== "terminal") {
+        run.state = "terminal";
+        this.emit("run", { key: run.key, run: this.summary(run) });
+      }
+    } catch {
+      // The project is no longer open.
     }
   }
 
@@ -1374,7 +1401,7 @@ export class RunManager extends EventEmitter {
   async releaseTask(key: string, task: string, keep?: string): Promise<string[]> {
     const ended: string[] = [];
     for (const w of this.terminals.list()) {
-      if (w.key !== key || w.task !== task || w.agent === keep || !this.terminals.running(w.run)) continue;
+      if (w.key !== key || w.task !== task || w.agent === keep || !this.terminals.alive(w)) continue;
       this.note(w, `■ Task ${task} went to ${keep ?? "another chat"}: this window's session ends.`);
       if (await this.terminals.close(w)) ended.push(w.agent);
     }
@@ -1684,11 +1711,11 @@ export class RunManager extends EventEmitter {
 
   /** The latest Terminal run of a session shows what the session does: working, waiting for the person, or done. */
   private followTerminal(signal: HookSignal): void {
-    if (!signal.sessionId || (signal.event !== "prompt" && signal.event !== "stop")) return;
+    if (!signal.sessionId || (signal.event !== "prompt" && signal.event !== "stop" && signal.event !== "tool")) return;
     // Whether its window is working on a turn: a message waits until it is not.
     for (const w of this.terminals.list()) {
       if (w.sessionId !== signal.sessionId) continue;
-      w.busy = signal.event === "prompt";
+      w.busy = signal.event !== "stop";
       if (signal.event === "stop") this.scheduleAuto(w.key);
     }
     const run = [...this.runs.values()].reverse().find((r) => r.inTerminal && r.sessionId === signal.sessionId);
@@ -1700,9 +1727,9 @@ export class RunManager extends EventEmitter {
         status = undefined;
       }
       const next: RunState =
-        signal.event === "prompt" ? "terminal" : status === "blocked" ? "waiting" : status === "done" || status === "review" ? "finished" : "terminal";
+        signal.event !== "stop" ? "terminal" : status === "blocked" ? "waiting" : status === "done" || status === "review" ? "finished" : "terminal";
       if (signal.event === "stop" && signal.message) run.lastMessage = clip(signal.message, 2000);
-      if (next === run.state && signal.event === "prompt") return;
+      if (next === run.state && signal.event !== "stop") return;
       run.state = next;
       if (next !== "terminal") run.endedAt = now();
       this.emit("run", { key: run.key, run: this.summary(run) });
@@ -1766,13 +1793,26 @@ export class RunManager extends EventEmitter {
     }
     const board = this.manager.context(key).board;
     const holding = board.agents.find((a) => a.agent.id === agent)?.holding ?? [];
-    if (holding.length !== 1) return { handled: false, detail: holding.length ? "The chat holds several tasks." : "The chat holds no task." };
-    const task = holding[0]!;
+    // A Terminal window the tracker opened knows its task, even when the chat holds others.
+    const windowTask = signal.sessionId ? this.terminals.list().find((w) => w.key === key && w.agent === agent && w.sessionId === signal.sessionId)?.task : undefined;
+    if (!windowTask && holding.length !== 1) return { handled: false, detail: holding.length ? "The chat holds several tasks." : "The chat holds no task." };
+    const task = windowTask ?? holding[0]!;
     const status = board.byId.get(task)?.status;
     const tool = signal.tool === "claude" ? "Claude Code" : signal.tool === "codex" ? "Codex" : signal.tool;
     if (signal.event === "prompt") {
       if (status === "dispatched" || status === "blocked") {
         await this.manager.addEvent(key, { type: "started", task, agent, message: `${tool} is working.` }, "hook");
+        return { handled: true, detail: "started", task };
+      }
+      return { handled: false, detail: "Already in progress.", task };
+    }
+    // It used a tool: it works. After a question the person answered in its window (a permission, an
+    // input), or a command it waited for in the background, the session goes on without a new prompt.
+    if (signal.event === "tool") {
+      // A task parked until other tasks are done stays parked.
+      if (board.byId.get(task)?.reasons.some((r) => r.kind === "waiting_for")) return { handled: false, detail: "Waits for other tasks.", task };
+      if (status === "blocked" || status === "dispatched") {
+        await this.manager.addEvent(key, { type: "started", task, agent, message: `${tool} goes on.` }, "hook");
         return { handled: true, detail: "started", task };
       }
       return { handled: false, detail: "Already in progress.", task };

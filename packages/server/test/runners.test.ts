@@ -1950,6 +1950,48 @@ describe("Terminal runs (computer use)", () => {
     }
   });
 
+  it("puts a task back in progress when its window goes on after the person answered there", { timeout: 25000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    const session = res.json.sessionId as string;
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await waitFor("T3", "in_progress");
+    // Claude Code asks for a permission: the task waits for the person.
+    await hook({ hook_event_name: "Notification", session_id: session, cwd: dir, message: "Claude needs your permission to use Bash" });
+    await waitFor("T3", "blocked");
+    // Answered in the window: no new prompt, but its next tool call says it works again.
+    expect((await hook({ hook_event_name: "PostToolUse", session_id: session, cwd: dir, tool_name: "Bash" })).detail).toBe("started");
+    await waitFor("T3", "in_progress");
+    // A turn that ends with a question, then an answer typed in the window that the tracker only sees
+    // on the screen: Claude Code's spinner and "esc to interrupt" for a few seconds.
+    await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Which one?" });
+    await waitFor("T3", "blocked");
+    for (let i = 0; i < 26; i += 1) {
+      await relay.show(`\r\x1b[2K✢ Working… (${i}s · esc to interrupt)`);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    await waitFor("T3", "in_progress", 4000);
+    const events = (await call("GET", `/api/projects/${key}`)).json.events.filter((e: { task: string; message?: string }) => e.task === "T3" && e.message === "It goes on in its Terminal window.");
+    expect(events).toHaveLength(1);
+  });
+
+  it("keeps a window that is still opening, so a second message does not open another", { timeout: 15000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    // Terminal has not started the launcher yet: no process id for a few seconds.
+    await new Promise((r) => setTimeout(r, 2500));
+    expect((await call("GET", `/api/projects/${key}/runners`)).json.windows).toMatchObject([{ agent: "b", task: "T3" }]);
+    const reply = await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "go on", task: "T3" });
+    expect(reply.status).toBe(409);
+    expect(reply.json.error).toMatch(/still opening/);
+    expect(opened).toHaveLength(1);
+    // Its meta file is there from the start, so a restart knows it too.
+    expect(existsSync(opened[0]!.file.replace(/\.command$/, ".json"))).toBe(true);
+  });
+
   it("knows a chat's window again after a restart, and forgets the files of one that is closed", async () => {
     const term = await mkdtemp(path.join(tmpdir(), "aitrack-win-"));
     const sleeper = spawn("sleep", ["60"], { stdio: "ignore" });
@@ -1960,8 +2002,15 @@ describe("Terminal runs (computer use)", () => {
     await writeFile(path.join(term, "r-open.relay"), "1");
     await writeFile(path.join(term, "r-gone.json"), JSON.stringify({ ...meta, run: "r-gone", agent: "c" }));
     await writeFile(path.join(term, "r-gone.pid"), "999999999");
+    // Files of windows it does not know: an ended one's go, a running one's and a fresh launcher stay.
+    for (const ext of ["pid", "screen", "exit"]) await writeFile(path.join(term, `r-old.${ext}`), ext === "pid" ? "999999999" : "x");
+    await writeFile(path.join(term, "r-live.pid"), String(sleeper.pid));
+    await writeFile(path.join(term, "r-live.screen"), "x");
+    await writeFile(path.join(term, "r-new.command"), "#!/bin/bash");
     const windows = new TerminalWindows(term);
     expect(windows.restore().map((w) => w.run)).toEqual(["r-open"]);
+    expect(["r-old.pid", "r-old.screen", "r-old.exit"].some((f) => existsSync(path.join(term, f)))).toBe(false);
+    expect(["r-live.pid", "r-live.screen", "r-new.command"].every((f) => existsSync(path.join(term, f)))).toBe(true);
     expect(windows.of("k", "b")).toMatchObject({ task: "T3", sessionId: "s-1", relay: true });
     expect(windows.of("k", "c")).toBeUndefined();
     expect(existsSync(path.join(term, "r-gone.json"))).toBe(false);
@@ -2051,7 +2100,7 @@ describe("Terminal runs (computer use)", () => {
     const resumed = buildInvocation({ runner, prompt: "yes", cwd: "/repo", resume: "s-1", newSessionId: "s-2", interactive: true });
     expect(resumed.args.slice(0, 2)).toEqual(["--resume", "s-1"]);
     const hooks = JSON.parse(settings).hooks;
-    expect(Object.keys(hooks)).toEqual(["UserPromptSubmit", "Stop", "Notification"]);
+    expect(Object.keys(hooks)).toEqual(["UserPromptSubmit", "Stop", "Notification", "PostToolUse"]);
     expect(hooks.Stop[0].hooks[0].command).toContain("http://127.0.0.1:4317/api/hook?tool=claude");
     // Not a Terminal run: the background command line as before.
     expect(buildInvocation({ runner, prompt: "x", cwd: "/repo", newSessionId: "s-3" }).args.slice(0, 1)).toEqual(["-p"]);

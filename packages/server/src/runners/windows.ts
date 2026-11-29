@@ -43,6 +43,8 @@ export interface LiveWindow extends WindowMeta {
   tail: string;
   offset: number;
   changedAt: number;
+  /** Since when its screen has kept changing (Claude Code's spinner while it works). */
+  activeSince?: number;
 }
 
 const TAIL = 30_000;
@@ -50,6 +52,10 @@ const TAIL = 30_000;
 export const QUIET_MS = 1_200;
 /** A window whose relay did not start in this time runs without it (no Python 3 on this Mac). */
 const RELAY_WAIT_MS = 15_000;
+/** How long a window's screen must keep changing before it counts as working. */
+const WORKING_MS = 3_000;
+/** A window just opened counts as open this long before its launcher has written its process id. */
+const STARTING_MS = 60_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -86,11 +92,28 @@ export class TerminalWindows {
 
   /** Windows that were open when the app last quit and still run; the files of the others go. */
   restore(): LiveWindow[] {
-    let names: string[] = [];
+    let all: string[] = [];
     try {
-      names = readdirSync(this.dir).filter((n) => n.endsWith(".json"));
+      all = readdirSync(this.dir);
     } catch {
       return [];
+    }
+    const names = all.filter((n) => n.endsWith(".json"));
+    // Files of windows the tracker no longer knows: their screen, once the session ended, and a
+    // launcher or prompt that never ran.
+    const known = new Set(names.map((n) => n.slice(0, -5)));
+    for (const name of all) {
+      const m = /^(r-[\w-]+)\.(pid|screen|exit|command|prompt)$/.exec(name);
+      if (!m || known.has(m[1]!)) continue;
+      const file = path.join(this.dir, name);
+      try {
+        const old = Date.now() - statSync(file).mtimeMs > 24 * 3600_000;
+        if ((m[2] === "command" || m[2] === "prompt") && !old) continue;
+        if (m[2] !== "command" && m[2] !== "prompt" && this.running(m[1]!)) continue;
+        unlinkSync(file);
+      } catch {
+        // Gone already.
+      }
     }
     const out: LiveWindow[] = [];
     for (const name of names) {
@@ -98,7 +121,7 @@ export class TerminalWindows {
       try {
         const meta = JSON.parse(readFileSync(path.join(this.dir, name), "utf8")) as WindowMeta & { current?: string };
         if (typeof meta.key !== "string" || typeof meta.agent !== "string" || typeof meta.task !== "string") throw new Error("not a window");
-        if (!this.running(run)) {
+        if (!this.alive({ run, openedAt: typeof meta.openedAt === "string" ? meta.openedAt : new Date(0).toISOString() })) {
           this.cleanup(run);
           continue;
         }
@@ -123,6 +146,16 @@ export class TerminalWindows {
     return pidAlive(this.file(run, "pid"), (f) => readFileSync(f, "utf8"));
   }
 
+  /**
+   * Whether a window still runs its session. One just opened counts as open until its launcher has
+   * written its process id (Terminal takes a moment), so a second message does not open another.
+   */
+  alive(w: Pick<WindowMeta, "run" | "openedAt">): boolean {
+    if (existsSync(this.file(w.run, "pid"))) return this.running(w.run);
+    if (existsSync(this.file(w.run, "exit"))) return false;
+    return Date.now() - Date.parse(w.openedAt) < STARTING_MS;
+  }
+
   list(): LiveWindow[] {
     return [...this.live.values()];
   }
@@ -134,7 +167,7 @@ export class TerminalWindows {
 
   /** The open window of a chat, if any. */
   of(key: string, agent: string): LiveWindow | undefined {
-    for (const w of this.live.values()) if (w.key === key && w.agent === agent && this.running(w.run)) return w;
+    for (const w of this.live.values()) if (w.key === key && w.agent === agent && this.alive(w)) return w;
     return undefined;
   }
 
@@ -196,6 +229,19 @@ export class TerminalWindows {
   question(w: LiveWindow): WindowQuestion | null {
     if (Date.now() - w.changedAt < QUIET_MS) return null;
     return readQuestion(screenText(w.tail));
+  }
+
+  /**
+   * Whether Claude Code works in the window now: its screen has kept changing for a few seconds and
+   * shows its "esc to interrupt" line (its spinner). A question waiting for an answer, or the prompt
+   * waiting for a message, is still; typing does not show that line.
+   */
+  working(w: LiveWindow, changed: boolean): boolean {
+    const now = Date.now();
+    if (changed) w.activeSince ??= now;
+    else if (now - w.changedAt > 1500) w.activeSince = undefined;
+    if (!w.activeSince || now - w.activeSince < WORKING_MS) return false;
+    return /esc to interrupt/i.test(screenText(w.tail.slice(-3000)));
   }
 
   /**
@@ -268,8 +314,8 @@ export class TerminalWindows {
       }
     }
     const until = Date.now() + waitMs;
-    while (Date.now() < until && this.running(w.run)) await sleep(200);
-    const gone = !this.running(w.run);
+    while (Date.now() < until && this.alive(w)) await sleep(200);
+    const gone = !this.alive(w);
     if (gone) this.drop(w);
     return gone;
   }
