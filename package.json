@@ -26,6 +26,7 @@
     "typecheck": "tsc -p packages/core && tsc -p packages/server && tsc -p packages/ui && tsc -p apps/desktop",
     "test": "vitest run",
     "schema": "tsx scripts/generate-schema.ts",
+    "readme-art": "node scripts/readme-art.mjs",
     "validate": "tsx scripts/validate.ts"
   },
   "devDependencies": {

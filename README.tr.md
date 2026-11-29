@@ -23,36 +23,13 @@ Planı bir kez yaz, yeşil görevleri gönder — ya da sohbetlerin kendi kendin
 
 </div>
 
-```diff
-+      0 ｷ   1 1       ｷ *   0   ﾆ           1 ﾎ ﾈ     0     ﾀ   ﾅ         ﾍ   0
-+    ﾐ ﾘ 0   0         ﾏ 0   1   ｼ 1           1 *     ﾋ   1 0   ﾊ         ｹ ﾜ 0
-+  ﾆ 1 <               1 ﾋ   ﾆ   1 ﾊ     ﾊ 1   ﾍ 0   ｱ     ﾇ 1           ﾗ ｰ ｼ 1
-+  1 ｽ                 0 0   ﾃ   ﾜ 1     + 0   1     ﾐ     ﾇ ｶ           = 1 1 ﾃ
-+  ﾈ                   ﾎ ﾘ       0 1     = ﾜ   0     1     1 1 ﾂ         ﾕ ｴ 1
-+   █████╗ ██╗    ████████╗██████╗  █████╗  ██████╗██╗  ██╗██╗███╗   ██╗ ██████╗
-+  ██╔══██╗██║    ╚══██╔══╝██╔══██╗██╔══██╗██╔════╝██║ ██╔╝██║████╗  ██║██╔════╝
-+  ███████║██║       ██║   ██████╔╝███████║██║     █████╔╝ ██║██╔██╗ ██║██║  ███╗
-+  ██╔══██║██║       ██║   ██╔══██╗██╔══██║██║     ██╔═██╗ ██║██║╚██╗██║██║   ██║
-+  ██║  ██║██║       ██║   ██║  ██║██║  ██║╚██████╗██║  ██╗██║██║ ╚████║╚██████╔╝
-+  ╚═╝  ╚═╝╚═╝       ╚═╝   ╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝╚═╝  ╚═╝╚═╝╚═╝  ╚═══╝ ╚═════╝
-+   Ⓐ                            ╔═╗╦ ╦╔═╗╔╦╗╔═╗╔╦╗            · ■ ·
-+                                ╚═╗╚╦╝╚═╗ ║ ║╣ ║║║            · · ■
-+                                ╚═╝ ╩ ╚═╝ ╩ ╚═╝╩ ╩            ■ ■ ■
-+  ｳ   1             ﾅ               1       ﾎ   *         ﾅ   ｵ     ﾐ   ﾓ   1
-+  ﾒ   ｷ             =   1                       =         1   ｱ     1   ｴ ｵ
-+  ﾗ                 .   1         1   ﾑ                   0           1   ﾈ
-+
-+  ▌ plan programdır · ajanlar süreçlerdir · root sensin █
-```
+<p align="center">
+  <img src="docs/images/matrix-tr.svg" width="100%" alt="Akan kod yağmurunun üstünde yeşil blok harflerle AI TRACKING SYSTEM, daire içinde A ve bir glider; bir satır kendini yazar: plan programdır, ajanlar süreçlerdir, root sensin.">
+</p>
 
-```diff
-+ efendi yok. sadece ajanlar.          her sohbet kendi oturumunda çalışır. sen emir değil plan yazarsın.
-+ yeşil görevi takip et.               yeşil = beklediği her şey bitti ve sohbeti boşta. gönder.
-+ pano bilir.                          her görev neden beklediğini söyler. her sorun çözümüyle gelir.
-+ sen uyu, anahtarlar yöneticide.      bir yapay zekâ CLI'ı sen yokken yanıtlar, onaylar, yeniden planlar.
-+ bilgi takip edilmek ister.           her rapor bir olaydır. pano sadece tekrar oynatımdır.
-+ 127.0.0.1 ya da hiç.                 hesap yok. bulut yok. telemetri yok.
-```
+<p align="center">
+  <img src="docs/images/ethos-tr.svg" width="100%" alt="efendi yok. sadece ajanlar. her sohbet kendi oturumunda çalışır. sen emir değil plan yazarsın. · yeşil görevi takip et. yeşil = beklediği her şey bitti ve sohbeti boşta. gönder. · pano bilir. her görev neden beklediğini söyler. her sorun çözümüyle gelir. · sen uyu, anahtarlar yöneticide. bir yapay zekâ CLI'ı sen yokken yanıtlar, onaylar, yeniden planlar. · bilgi takip edilmek ister. her rapor bir olaydır. pano sadece tekrar oynatımdır. · 127.0.0.1 ya da hiç. hesap yok. bulut yok. telemetri yok.">
+</p>
 
 > [!TIP]
 > **Bütün fikir tek satırda:** bir görev, bağlı olduğu her şey bitince ve sohbeti boştayken **yeşil** yanar. Gönder: promptu o sohbete yapıştır ya da Codex / Claude Code / Copilot / Antigravity sohbetinin **kendi kendine çalıştırmasına** bırak. Sohbet geri bildirir, pano ilerler, sıradaki görevler yeşile döner. Bir şey ters giderse görev, gönderilmeye hazır bir çözüm promptuyla birlikte kırmızı **!** alır.

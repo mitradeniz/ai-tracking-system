@@ -23,36 +23,13 @@ Plan once, send the green tasks — or let the chats run themselves — and watc
 
 </div>
 
-```diff
-+      0 ｷ   1 1       ｷ *   0   ﾆ           1 ﾎ ﾈ     0     ﾀ   ﾅ         ﾍ   0
-+    ﾐ ﾘ 0   0         ﾏ 0   1   ｼ 1           1 *     ﾋ   1 0   ﾊ         ｹ ﾜ 0
-+  ﾆ 1 <               1 ﾋ   ﾆ   1 ﾊ     ﾊ 1   ﾍ 0   ｱ     ﾇ 1           ﾗ ｰ ｼ 1
-+  1 ｽ                 0 0   ﾃ   ﾜ 1     + 0   1     ﾐ     ﾇ ｶ           = 1 1 ﾃ
-+  ﾈ                   ﾎ ﾘ       0 1     = ﾜ   0     1     1 1 ﾂ         ﾕ ｴ 1
-+   █████╗ ██╗    ████████╗██████╗  █████╗  ██████╗██╗  ██╗██╗███╗   ██╗ ██████╗
-+  ██╔══██╗██║    ╚══██╔══╝██╔══██╗██╔══██╗██╔════╝██║ ██╔╝██║████╗  ██║██╔════╝
-+  ███████║██║       ██║   ██████╔╝███████║██║     █████╔╝ ██║██╔██╗ ██║██║  ███╗
-+  ██╔══██║██║       ██║   ██╔══██╗██╔══██║██║     ██╔═██╗ ██║██║╚██╗██║██║   ██║
-+  ██║  ██║██║       ██║   ██║  ██║██║  ██║╚██████╗██║  ██╗██║██║ ╚████║╚██████╔╝
-+  ╚═╝  ╚═╝╚═╝       ╚═╝   ╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝╚═╝  ╚═╝╚═╝╚═╝  ╚═══╝ ╚═════╝
-+   Ⓐ                            ╔═╗╦ ╦╔═╗╔╦╗╔═╗╔╦╗            · ■ ·
-+                                ╚═╗╚╦╝╚═╗ ║ ║╣ ║║║            · · ■
-+                                ╚═╝ ╩ ╚═╝ ╩ ╚═╝╩ ╩            ■ ■ ■
-+  ｳ   1             ﾅ               1       ﾎ   *         ﾅ   ｵ     ﾐ   ﾓ   1
-+  ﾒ   ｷ             =   1                       =         1   ｱ     1   ｴ ｵ
-+  ﾗ                 .   1         1   ﾑ                   0           1   ﾈ
-+
-+  ▌ the plan is the program · the agents are the processes · you are root █
-```
+<p align="center">
+  <img src="docs/images/matrix.svg" width="100%" alt="AI TRACKING SYSTEM in green block letters over falling code rain, with a circle-A and a glider; a line types itself: the plan is the program, the agents are the processes, you are root.">
+</p>
 
-```diff
-+ no masters. just agents.            every chat runs in its own session. you write the plan, not the orders.
-+ follow the green task.              green = all it waits for is done and its chat is free. send it.
-+ the board knows.                    every task says why it waits. every problem comes with its fix.
-+ sleep. the manager has the keys.    an AI CLI answers, approves and re-plans while you are away.
-+ information wants to be tracked.    every report is an event. the board is just the replay.
-+ 127.0.0.1 or nothing.               no account. no cloud. no telemetry.
-```
+<p align="center">
+  <img src="docs/images/ethos.svg" width="100%" alt="no masters. just agents. every chat runs in its own session. you write the plan, not the orders. · follow the green task. green = all it waits for is done and its chat is free. send it. · the board knows. every task says why it waits. every problem comes with its fix. · sleep. the manager has the keys. an AI CLI answers, approves and re-plans while you are away. · information wants to be tracked. every report is an event. the board is just the replay. · 127.0.0.1 or nothing. no account. no cloud. no telemetry.">
+</p>
 
 > [!TIP]
 > **The whole idea in one line:** a task turns **green** when everything it depends on is done and its chat is free. Send it — paste the prompt into that chat, or let a Codex / Claude Code / Copilot / Antigravity chat **run it by itself**. The chat reports back, the board moves, the next tasks turn green. If something went wrong, the task gets a red **!** with a fix prompt ready to send.
