@@ -6048,3 +6048,16 @@ details.advanced[open] {
   flex: 1;
   min-width: 220px;
 }
+
+/* A chat's open Terminal window, in its run settings and on its badge. */
+.window-open {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  align-items: center;
+}
+.runner-badge .win-mark {
+  margin-left: 4px;
+  opacity: 0.8;
+}

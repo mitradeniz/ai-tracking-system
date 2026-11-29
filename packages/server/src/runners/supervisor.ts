@@ -10,6 +10,7 @@ import {
   parsePlan,
   permissionGrant,
   REFUSED,
+  WINDOW_ASKS,
   type Board,
   type IntegrationPlan,
   type ProjectFile,
@@ -485,12 +486,9 @@ export class Supervisor extends EventEmitter {
   /** Each chat's run settings and what it is doing, as the manager is shown them. */
   private chatLines(key: string, project: ProjectFile): ChatLine[] {
     const chats = this.runs.store.project(key).chats;
-    const running = new Map(
-      this.runs
-        .state(key)
-        .runs.filter((r) => r.state === "running")
-        .map((r) => [r.agent, r.task]),
-    );
+    const state = this.runs.state(key);
+    const running = new Map(state.runs.filter((r) => r.state === "running").map((r) => [r.agent, r.task]));
+    const windows = new Map(state.windows.map((w) => [w.agent, w]));
     return project.agents.map((agent) => {
       const runner = chats[agent.id];
       return {
@@ -501,6 +499,9 @@ export class Supervisor extends EventEmitter {
         access: runner?.access ?? "edit",
         ...(running.has(agent.id) && { running: running.get(agent.id) }),
         ...(this.runs.isLimited(key, agent.id) && { limited: true }),
+        ...(runner && opensInTerminal(runner) && { terminal: true }),
+        ...(windows.get(agent.id)?.busy && { running: windows.get(agent.id)!.task }),
+        ...(windows.get(agent.id)?.question && { asks: windows.get(agent.id)!.question }),
       };
     });
   }
@@ -722,6 +723,17 @@ export class Supervisor extends EventEmitter {
             const issue = view.runtime.issues[Number(a.issue)];
             const choice = issue?.choices?.[Number(a.choice)];
             if (!issue || issue.state || !choice) throw new Error("No such option.");
+            // Claude Code's own question in the chat's Terminal window: the option is picked there.
+            if (issue.title.startsWith(WINDOW_ASKS)) {
+              try {
+                await this.runs.answerWindow(key, item.agent, Number(a.choice), "manager");
+              } catch (e) {
+                throw new Error(`${(e as Error).message}${/person/.test((e as Error).message) ? "; left for the person." : ""}`);
+              }
+              await note(task, `picked "${choice.label}" in its Terminal window for "${issue.title.slice(WINDOW_ASKS.length)}"`);
+              done(type, task, true, `${issue.title} → ${choice.label}`);
+              break;
+            }
             const text = [`About "${issue.title}", I choose: "${choice.label}".`, choice.reply?.trim() && choice.reply.trim() !== choice.label ? choice.reply.trim() : "", "Go on with this and report again."]
               .filter(Boolean)
               .join("\n");
@@ -891,8 +903,12 @@ export class Supervisor extends EventEmitter {
     const models = found?.models.length ? found.models : cli.models;
     const model = typeof a.model === "string" ? a.model.trim() : "";
     const effort = typeof a.effort === "string" ? a.effort.trim().toLowerCase() : "";
-    if (!model && !effort) throw new Error("Give a model or an effort.");
-    const patch: { model?: string; effort?: string } = {};
+    // Back to the background: only off; turning Terminal windows on is the person's (computer use).
+    const background = a.terminal === false && opensInTerminal(runner);
+    if (a.terminal === true) throw new Error("Opening a chat's runs in Terminal windows is the person's to turn on.");
+    if (!model && !effort && !background) throw new Error("Give a model or an effort.");
+    const patch: { model?: string; effort?: string; terminal?: boolean } = {};
+    if (background) patch.terminal = false;
     if (model && model !== runner.model) {
       if (!models.some((m) => m.id === model)) {
         throw new Error(models.length ? `"${model}" is not one of the models ${cli.name} offers: ${models.map((m) => m.id).join(", ")}.` : `${cli.name} lists no models here; only its effort can be set.`);
@@ -912,6 +928,7 @@ export class Supervisor extends EventEmitter {
     await this.runs.saveChat(key, chat, patch);
     const why = typeof a.note === "string" ? clip(a.note, 300) : "";
     const changes = [
+      "terminal" in patch ? "runs in the background now, not in a Terminal window" : "",
       "model" in patch ? `model ${runner.model ?? "default"} → ${patch.model}` : "",
       "effort" in patch ? `effort ${runner.effort ?? "default"} → ${patch.effort ?? "default"}` : "",
     ].filter(Boolean);
@@ -929,6 +946,8 @@ export class Supervisor extends EventEmitter {
     const holder = view.runtime.agent;
     if (to === view.task.agent && (!holder || holder === to)) throw new Error(`It is ${to}'s task already.`);
     const why = typeof a.note === "string" ? clip(a.note, 500) : "";
+    // A Terminal window still on the task ends, so the old chat and the new one do not both work on it.
+    await this.runs.releaseTask(key, task, to);
     // The chat that holds it lets it go; the new chat starts it over.
     if (holder) await this.manager.addEvent(key, { type: "reopened", task }, "manager");
     await this.manager.saveTask(key, { id: task, title: view.task.title, agent: to }, "update");
@@ -953,8 +972,9 @@ export class Supervisor extends EventEmitter {
   /** Gives text to the chat of a task: continues its session, or sends the task again with it. */
   private async say(key: string, item: Attention, view: TaskView, text: string): Promise<void> {
     if (item.provider === "manual") throw new Error("This chat is run by hand; left for the person.");
-    // Each message would open another Terminal window on the same conversation: the person answers these chats.
-    if (opensInTerminal(this.runs.store.chat(key, item.agent))) throw new Error("This chat opens in a Terminal window; left for the person.");
+    // A Terminal chat: the app types the message into its open window (or opens one), unless it cannot now.
+    const blocked = this.runs.terminalBlocker(key, item.agent);
+    if (blocked) throw new Error(/Python|macOS/.test(blocked) ? `${blocked}; left for the person.` : `Not now: ${blocked}.`);
     if (item.canReply && view.status === "blocked") {
       await this.runs.reply(key, item.agent, text, view.task.id);
       return;
@@ -1093,6 +1113,10 @@ export interface ChatLine {
   running?: string;
   /** Its CLI waits for a usage limit. */
   limited?: boolean;
+  /** Its runs open in a Terminal window (for computer use); the app types messages into it. */
+  terminal?: boolean;
+  /** Its Terminal window waits for an answer to this question. */
+  asks?: string;
 }
 
 /** What the manager is shown besides the board: the chats' settings, what each CLI offers, what goes first. */
@@ -1129,8 +1153,8 @@ function chatsText(project: ProjectFile, lines: ChatLine[] | undefined): string 
   return project.agents
     .map((a) => {
       const l = byId.get(a.id);
-      const run = !l || l.provider === "manual" ? "run by hand" : `${l.provider} · model ${l.model ?? "default"} · effort ${l.effort ?? "default"} · access ${l.access}`;
-      const now = l?.running ? ` · RUNNING ${l.running}` : l?.limited ? " · waits for its usage limit" : "";
+      const run = !l || l.provider === "manual" ? "run by hand" : `${l.provider} · model ${l.model ?? "default"} · effort ${l.effort ?? "default"} · access ${l.access}${l.terminal ? " · Terminal window" : ""}`;
+      const now = l?.asks ? ` · ITS WINDOW ASKS: ${clip(l.asks, 120)}` : l?.running ? ` · RUNNING ${l.running}` : l?.limited ? " · waits for its usage limit" : "";
       return `${a.id} | ${a.name}${a.role ? ` | ${clip(a.role, 120)}` : ""} | ${run}${now}`;
     })
     .join("\n");
@@ -1165,7 +1189,8 @@ export function optimizeBrief(s: ManagerSettings): string {
 2. What goes first (next): tasks that unblock others: failing gates (CI, lint, types, build), shared fixes, tasks many others wait for. The FIRST marks in the plan show the order now.
 3. What waits (depend): a task that will touch a failing gate, or files another task is fixing now, waits for that task, so two chats do not work on the same failure.
 4. Repeats: a task that failed or was sent back twice or more is split into smaller tasks (plan) or given to a chat that can do it (assign); a task another one covers is dropped.
-5. Keep what you decided as standing notes ("remember"), for example "CI fixes run at low effort on Codex", so later looks keep to it.
+5. Terminal windows: a chat marked "Terminal window" whose coming tasks do not need the screen (native apps, simulators) goes back to the background ("tune" with "terminal": false), where nobody has to watch a window.
+6. Keep what you decided as standing notes ("remember"), for example "CI fixes run at low effort on Codex", so later looks keep to it.
 Do not stop or send again running work, do not grant permissions for this, and do not change your own settings. In "reply", say in short lines what you changed and why, and what needs the person.`;
 }
 
@@ -1358,7 +1383,7 @@ function authorityActions(s: ManagerSettings): string {
 - grant: give a task's chat, for good, the permission one of its problems needs (marked [asks permission] or [needs permission]; "issue" is its number, or leave it out). The app changes the chat's run settings: an allowed command, network in its sandbox, another folder, full access when its CLI has nothing finer, or for computer use (Claude Code only) runs that open in a Terminal window, which the person then sends. Then the chat goes on.
 - assign: give a task to another chat ("to": the chat id, "note": why). Any task of the plan that waits, is ready, blocked or failed; one its chat holds starts over with the new chat. Use it to spread work (PR and computer-use work to the chat that can do it, say) and for a chat that cannot do the task.
 - drop: take a task no chat has started out of the plan when it is not needed: it duplicates another task, or another task covers it ("note": which one). Tasks that depended on it take over its dependencies.
-- tune: set a chat's model and/or effort for its next runs ("chat", "model", "effort", "note": why), only to what CLI OPTIONS lists for its CLI. Lower effort (or a faster model) for mechanical work, higher for design and hard problems. One change per chat per look.
+- tune: set a chat's model and/or effort for its next runs ("chat", "model", "effort", "note": why), only to what CLI OPTIONS lists for its CLI. Lower effort (or a faster model) for mechanical work, higher for design and hard problems. "terminal": false moves a chat marked "Terminal window" back to running in the background, when its coming tasks do not need computer use (the screen, native apps, simulators): background chats need nobody at a window. One change per chat per look.
 - next: put a task no chat has started first ("note": why): automatic dispatch gives it to a free chat that can take it before other ready tasks. Several "next" actions keep your order. Use it for tasks that unblock others.
 - depend: make a task no chat has started wait for other tasks ("on": their ids, "note": why), in the plan: when it would touch what they are fixing, or needs their result.`;
 }
@@ -1419,6 +1444,7 @@ ACTIONS
 - resend: send a failed task again, with a short note on what to do differently.
 - close: mark problems of a task resolved or ignored when nothing has to be done about them.
 - leave: leave something for the person, in one clear sentence, when only they can do it.
+A problem titled "${WINDOW_ASKS}…" is Claude Code's own question in the chat's Terminal window, before or during its work: answer it with "choose" (the app picks that option in the window). Questions about the chat's own folders are answered by the app already; the full access warning is the person's.
 A problem marked [asks permission] or [needs permission] is not something its chat can fix: do not reply asking it to get the permission, another environment or a workaround${settings.fullAuthority ? "; grant it" : "; leave it for the person (one sentence, saying which permission)"}.${reviewActions(settings)}${authorityActions(settings)}
 - plan: fold the proposals and notes into the plan (rules below).
 At most one action per task, plus "close" (put "close" before the action it makes possible).

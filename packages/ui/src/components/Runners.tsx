@@ -88,6 +88,8 @@ export function RunnerDialog({
       })
     : null;
   const hooks = model.runners?.hooks;
+  // Its Terminal window, while one is open.
+  const openWin = model.runners?.windows?.find((w) => w.agent === agentId);
 
   const save = async () => {
     setBusy(true);
@@ -293,6 +295,25 @@ export function RunnerDialog({
                   <span className="small muted block">{t("run_terminalHint")}</span>
                 </span>
               </label>
+              {openWin && (
+                <div className="row small window-open">
+                  <span aria-hidden="true">⧉</span>
+                  <span className="grow">
+                    {openWin.question
+                      ? t("win_asks", { q: openWin.question })
+                      : t(openWin.busy ? "win_busy" : "win_idle", { task: openWin.task })}
+                    {openWin.relay === false && <span className="muted block">{t("win_noRelay")}</span>}
+                  </span>
+                  <button
+                    className="btn tiny"
+                    disabled={busy}
+                    onClick={() => void api.closeWindow(key, agentId).catch((e: Error) => setError(e.message))}
+                    title={t("win_closeHint")}
+                  >
+                    {t("win_close")}
+                  </button>
+                </div>
+              )}
               {form.terminal && (
                 <div className="row">
                   <label htmlFor="run-terminal-app" className="small">
@@ -884,10 +905,15 @@ export function RunnerBadge({ model, agentId, onClick }: { model: Model; agentId
   const runner = runnerOf(model, agentId);
   const run = activeRun(model, agentId);
   const error = model.runners?.errors[agentId];
+  const openWin = model.runners?.windows?.find((w) => w.agent === agentId);
   // Its saved conversation is another CLI's: the next run cannot continue it.
   const foreign = run ? null : foreignSession(runner);
   if (!model.runners) return null;
-  const warn = foreign ? t("session_otherCli", { old: PROVIDER_LABEL[foreign] || foreign, cli: runner ? PROVIDER_LABEL[runner.provider] || runner.provider : "" }) : null;
+  const warn = openWin?.question
+    ? t("win_asks", { q: openWin.question })
+    : foreign
+      ? t("session_otherCli", { old: PROVIDER_LABEL[foreign] || foreign, cli: runner ? PROVIDER_LABEL[runner.provider] || runner.provider : "" })
+      : null;
   return (
     <button
       data-tour="runner"
@@ -898,6 +924,11 @@ export function RunnerBadge({ model, agentId, onClick }: { model: Model; agentId
     >
       {run ? <span className="pulse" aria-hidden="true" /> : <span aria-hidden="true">{runner ? "▶" : "⚙"}</span>}
       {runner ? PROVIDER_LABEL[runner.provider] : t("run_badgeManual")}
+      {openWin && (
+        <span className="win-mark" title={openWin.question ? t("win_asks", { q: openWin.question }) : t(openWin.busy ? "win_busy" : "win_idle", { task: openWin.task })}>
+          ⧉
+        </span>
+      )}
       {warn && (
         <span className="bang" aria-hidden="true">
           !

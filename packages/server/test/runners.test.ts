@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { closeSync, constants as fsConstants, existsSync, openSync, readFileSync, writeSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
@@ -13,7 +13,10 @@ import { claudeMemoryDir, conversationUsage, gitCommonDir, runUsage } from "../s
 import { normalizeHook } from "../src/runners/hooks.ts";
 import { normalizeRunner, RunnerStore } from "../src/runners/store.ts";
 import { buildInvocation, DEFAULT_RUNNER, OutputParser, splitArgs } from "../src/runners/providers.ts";
-import { promptArgument, shq, terminalAppName, terminalScript } from "../src/runners/terminal.ts";
+import { menuKeys, pasteKeys, promptArgument, readQuestion, RELAY, sameFolder, screenText, shq, terminalAppName, terminalScript } from "../src/runners/terminal.ts";
+import { TerminalWindows } from "../src/runners/windows.ts";
+import { WINDOW_ASKS } from "@aitrack/core";
+import { spawn, type ChildProcess } from "node:child_process";
 import { trackerHookSettings } from "../src/runners/hooks.ts";
 import { execFile } from "node:child_process";
 import { chmod } from "node:fs/promises";
@@ -1434,6 +1437,11 @@ describe("provider adapters", () => {
     const events = parser.feed(JSON.stringify({ type: "system", subtype: "init", session_id: "s-1", permissionMode: "default" }));
     expect(events).toEqual([{ kind: "session", id: "s-1" }, { kind: "mode", mode: "default" }]);
     expect(parser.mode).toBe("default");
+    // A command left in the background: the log says the silence that follows is waiting for it.
+    const bash = (input: Record<string, unknown>) =>
+      parser.feed(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input }] } })).find((e) => e.kind === "activity") as { text: string };
+    expect(bash({ command: "bash scripts/ci-local.sh quick", run_in_background: true }).text).toMatch(/^⏳ .*ci-local\.sh.* in the background: it may wait/);
+    expect(bash({ command: "git status" }).text).toMatch(/^⚙ /);
   });
 
   it("keeps the other folders a Claude chat may use, as full paths", () => {
@@ -1716,43 +1724,242 @@ describe("Terminal runs (computer use)", () => {
     expect(detail.events.filter((e: { type: string; task: string }) => e.task === "T3" && e.type === "done")).toHaveLength(1);
   });
 
-  it("opens one window per chat: a message while it is open goes to that window, not a second one", async () => {
+  /** Stands in for a window's relay: a process for its pid, the relay's marker, and a file that keeps what is typed. */
+  const sleepers: ChildProcess[] = [];
+  afterEach(() => {
+    for (const p of sleepers.splice(0)) p.kill("SIGKILL");
+  });
+  async function fakeRelay(file: string): Promise<{ ctl: string; typed: () => Promise<string>; show: (screen: string) => Promise<void>; pid: number }> {
+    const ctl = file.replace(/\.command$/, "");
+    const sleeper = spawn("sleep", ["60"], { stdio: "ignore" });
+    sleepers.push(sleeper);
+    await writeFile(`${ctl}.pid`, String(sleeper.pid));
+    await writeFile(`${ctl}.relay`, String(sleeper.pid));
+    await writeFile(`${ctl}.in`, "");
+    await writeFile(`${ctl}.screen`, "");
+    return {
+      ctl,
+      pid: sleeper.pid!,
+      typed: () => readFile(`${ctl}.in`, "utf8"),
+      show: async (screen) => writeFile(`${ctl}.screen`, (await readFile(`${ctl}.screen`, "utf8")) + screen),
+    };
+  }
+  const dialogs = JSON.parse(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "claude-dialogs.json"), "utf8")) as Record<string, string>;
+  const until = async (check: () => Promise<boolean> | boolean, ms = 6000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (await check()) return;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error("Timed out.");
+  };
+
+  it("answers Claude Code's questions about the chat's folders itself and puts its other questions on the task", { timeout: 20000 }, async () => {
     const opened = catchTerminal();
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
     const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
     expect(res.status).toBe(201);
-    expect(opened[0]!.script).toContain(".pid'");
-    const pidFile = opened[0]!.file.replace(/\.command$/, ".pid");
-    // The window runs its session (this process stands in for it).
-    await writeFile(pidFile, String(process.pid));
-    await hook({ hook_event_name: "Stop", session_id: res.json.sessionId, cwd: dir, last_assistant_message: "Which one?" });
-    await waitFor("T3", "blocked");
+    // The launcher starts the CLI through the relay when Python 3 is there.
+    expect(opened[0]!.script).toContain("relay.py");
+    expect(opened[0]!.script).toContain("xcode-select -p");
+    expect(await readFile(path.join(dir, "data", "runs", "terminal", "relay.py"), "utf8")).toContain("pty.fork()");
+    const relay = await fakeRelay(opened[0]!.file);
+    // "Do you trust this folder?" about its own working folder: yes (down, then Enter).
+    await relay.show(dialogs.trust!.replace("{{DIR}}", dir));
+    await until(async () => (await relay.typed()).includes("\r"));
+    expect(await relay.typed()).toBe("\x1b[B\r");
+    // A folder it was not given: a card with Claude Code's options.
+    await relay.show(dialogs.afterTrust! + dialogs.addDir!.replace("{{OTHER}}", "/somewhere/else"));
+    await waitFor("T3", "blocked", 8000);
+    let t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    const card = t3.issues.find((i: { title: string }) => i.title.startsWith(WINDOW_ASKS));
+    expect(card.title).toContain("Is this a directory you created or one you trust?");
+    expect(card.choices.map((c: { label: string }) => c.label)).toEqual(["No, exit", "Yes, add it"]);
+    expect((await call("GET", `/api/projects/${key}/runners`)).json.windows).toMatchObject([{ agent: "b", task: "T3", relay: true, question: expect.stringContaining("trust") }]);
+    // Picking an option on the card picks it in the window; the card closes and the task goes on.
+    const answer = await call("POST", `/api/projects/${key}/agents/b/reply`, { text: `About it, I choose "Yes, add it". ${card.choices[1].reply}`, task: "T3" });
+    expect(answer.status).toBe(201);
+    expect(await relay.typed()).toBe("\x1b[B\r\x1b[B\r");
+    t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    expect(t3.status).toBe("in_progress");
+    expect(t3.issues.find((i: { title: string }) => i.title.startsWith(WINDOW_ASKS)).state).toBe("resolved");
+    expect(opened).toHaveLength(1);
+  });
+
+  it("writes the next messages into the open window, keeps one window per chat and per task, and ends it when asked", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    const session = res.json.sessionId as string;
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    // Working: a message waits.
     let reply = await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "the first", task: "T3" });
     expect(reply.status).toBe(409);
-    expect(reply.json.error).toMatch(/still open/);
+    expect(reply.json.error).toMatch(/working in its Terminal window/);
+    await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Which one?" });
+    await waitFor("T3", "blocked");
+    // Done with its turn: the reply is pasted into the same window, no second window.
+    reply = await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "the first\nand quickly", task: "T3" });
+    expect(reply.status).toBe(201);
+    expect(reply.json.state).toBe("terminal");
     expect(opened).toHaveLength(1);
-    // The window was closed: the next message opens one again, on the same conversation.
-    await writeFile(pidFile, "999999999");
+    expect(await relay.typed()).toBe(`${pasteKeys("the first\nand quickly").paste}\r`);
+    // The manager may write to it too (as automatic messages do).
+    await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Which one again?" });
+    await waitFor("T3", "blocked");
+    const auto = await running.runs.reply(key, "b", "Go on.", "T3", { auto: true });
+    expect(auto.state).toBe("terminal");
+    expect(await relay.typed()).toContain("Go on.");
+    // Another chat's start of the same task ends this window.
+    expect(await running.runs.releaseTask(key, "T3", "a")).toEqual(["b"]);
+    await until(() => !existsSync(`${relay.ctl}.json`));
+    expect((await call("GET", `/api/projects/${key}/runners`)).json.windows).toEqual([]);
+    // Closed: the next message opens a window again, on the same conversation.
     reply = await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "the first", task: "T3" });
     expect(reply.status).toBe(201);
     expect(opened).toHaveLength(2);
-    expect(opened[1]!.script).toContain(`'--resume' '${res.json.sessionId}'`);
+    expect(opened[1]!.script).toContain(`'--resume' '${session}'`);
+    // Ended from the tracker.
+    const second = await fakeRelay(opened[1]!.file);
+    expect((await call("POST", `/api/projects/${key}/agents/b/window/close`, {})).json.closed).toBe(true);
+    expect(() => process.kill(second.pid, 0)).toThrow();
   });
 
-  it("leaves Terminal chats to the person, refuses them off macOS and reports a terminal that does not open", async () => {
+  it("lets the manager pick an option of a window's question, but not accept the full access warning", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    await relay.show(dialogs.addDir!.replace("{{OTHER}}", "/somewhere/else"));
+    await waitFor("T3", "blocked", 8000);
+    process.env.FAKE_FORMAT = "codex";
+    process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [{ type: "choose", task: "T3", issue: 0, choice: 1 }], summary: "Added it." });
+    try {
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "codex", binary: FAKE, fullAuthority: true });
+      await until(async () => (await relay.typed()).includes("\r"), 10000);
+      expect(await relay.typed()).toBe("\x1b[B\r");
+      const state = (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+      expect(state.log[0].actions[0]).toMatchObject({ type: "choose", task: "T3", ok: true });
+      const prompt = (await invocations()).find((i) => i.stdin.includes("You are the manager"))!.stdin;
+      expect(prompt).toContain("Terminal window");
+      expect(prompt).toContain(WINDOW_ASKS);
+      // The full access warning stays with the person.
+      await relay.show(dialogs.afterTrust! + dialogs.bypass!);
+      await until(() => running.runs.terminalBlocker(key, "b")?.includes("waits for an answer") === true, 8000);
+      await expect(running.runs.answerWindow(key, "b", 1, "manager")).rejects.toThrow(/person/);
+      expect(await relay.typed()).toBe("\x1b[B\r");
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+      await call("POST", `/api/projects/${key}/manager`, { enabled: false });
+    }
+  });
+
+  it("lets the manager move a Terminal chat back to the background, never into a window", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("a", { provider: "claude" });
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    process.env.FAKE_FORMAT = "codex";
+    process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [{ type: "tune", chat: "b", terminal: false, note: "no screen work" }, { type: "tune", chat: "a", terminal: true }], reply: "ok" });
+    try {
+      await call("POST", `/api/projects/${key}/manager`, { provider: "codex", binary: FAKE, fullAuthority: true });
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "tidy up" });
+      let state = (await call("GET", `/api/projects/${key}/runners`)).json;
+      for (let i = 0; i < 150 && state.manager.log[0]?.state !== "done"; i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        state = (await call("GET", `/api/projects/${key}/runners`)).json;
+      }
+      expect(state.manager.log[0].actions.map((a: { ok: boolean; detail: string }) => `${a.ok}:${a.detail}`)).toEqual([
+        "true:b: runs in the background now, not in a Terminal window — no screen work",
+        "false:Opening a chat's runs in Terminal windows is the person's to turn on.",
+      ]);
+      expect(state.settings.chats.b.terminal).toBeUndefined();
+      // Its window's session ended, so the conversation does not run in two places.
+      expect(() => process.kill(relay.pid, 0)).toThrow();
+      expect(state.windows).toEqual([]);
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
+  it("knows a chat's window again after a restart, and forgets the files of one that is closed", async () => {
+    const term = await mkdtemp(path.join(tmpdir(), "aitrack-win-"));
+    const sleeper = spawn("sleep", ["60"], { stdio: "ignore" });
+    sleepers.push(sleeper);
+    const meta = { key: "k", agent: "b", task: "T3", sessionId: "s-1", workdir: "/w", dirs: ["/w/docs"], openedAt: new Date().toISOString() };
+    await writeFile(path.join(term, "r-open.json"), JSON.stringify({ ...meta, run: "r-open" }));
+    await writeFile(path.join(term, "r-open.pid"), String(sleeper.pid));
+    await writeFile(path.join(term, "r-open.relay"), "1");
+    await writeFile(path.join(term, "r-gone.json"), JSON.stringify({ ...meta, run: "r-gone", agent: "c" }));
+    await writeFile(path.join(term, "r-gone.pid"), "999999999");
+    const windows = new TerminalWindows(term);
+    expect(windows.restore().map((w) => w.run)).toEqual(["r-open"]);
+    expect(windows.of("k", "b")).toMatchObject({ task: "T3", sessionId: "s-1", relay: true });
+    expect(windows.of("k", "c")).toBeUndefined();
+    expect(existsSync(path.join(term, "r-gone.json"))).toBe(false);
+    // Only folders it was given are trusted for it.
+    const w = windows.of("k", "b")!;
+    expect(windows.answersItself(w, { kind: "addDir", text: "?", folder: "/w/docs", options: ["No, exit", "Yes, add it"], selected: 0, signature: "x" })).toBe(true);
+    expect(windows.answersItself(w, { kind: "addDir", text: "?", folder: "/etc", options: ["No, exit", "Yes, add it"], selected: 0, signature: "y" })).toBe(false);
+    expect(windows.answersItself(w, { kind: "bypass", text: "?", options: ["No, exit", "Yes, I accept"], selected: 0, signature: "z" })).toBe(false);
+    await rm(term, { recursive: true, force: true });
+  });
+
+  it("reads Claude Code's questions from its screen", () => {
+    const q = (raw: string) => readQuestion(screenText(raw));
+    expect(q(dialogs.trust!.replace("{{DIR}}", "/Users/me/app"))).toMatchObject({ kind: "trust", folder: "/Users/me/app", options: ["No, exit", "Yes, I trust this folder"], selected: 0 });
+    expect(q(dialogs.addDir!.replace("{{OTHER}}", "/Users/me/docs"))).toMatchObject({ kind: "addDir", folder: "/Users/me/docs", options: ["No, exit", "Yes, add it"] });
+    // A long folder wraps onto the next line.
+    expect(q(dialogs.addDirLong!)?.folder).toBe("/tmp/cc/home/projects/-Users-me-Documents-code-example-app-with-a-rather-long-folder-name-to-wrap/memory");
+    expect(q(dialogs.bypass!)).toMatchObject({ kind: "bypass", options: ["No, exit", "Yes, I accept"] });
+    // Answered: its main screen came after the menu.
+    expect(q(dialogs.trust!.replace("{{DIR}}", "/a") + dialogs.afterTrust!)).toBeNull();
+    // The pointer moved: only the options are drawn again.
+    expect(q(`${dialogs.trust!.replace("{{DIR}}", "/a")}\x1b[4A\r\n  No, exit\r\n \x1b[38;5;153m❯\x1b[4GYes, I trust this folder\r\n`)?.selected).toBe(1);
+    expect(menuKeys(0, 1)).toBe("\x1b[B");
+    expect(menuKeys(2, 0)).toBe("\x1b[A\x1b[A");
+    expect(pasteKeys("a\nb\x1b[2J")).toEqual({ paste: "\x1b[200~a\nb[2J\x1b[201~", enter: "\r" });
+    expect(sameFolder("/private/tmp/x", "/tmp/x")).toBe(true);
+    expect(sameFolder("~/code", "/Users/me/code", "/Users/me")).toBe(true);
+    expect(sameFolder("/tmp/x", "/tmp/y")).toBe(false);
+  });
+
+  it.skipIf(!["/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3"].some((p) => existsSync(p)))(
+    "runs the CLI through the relay: what it shows is kept, what the tracker writes is typed",
+    { timeout: 15000 },
+    async () => {
+      const work = await mkdtemp(path.join(tmpdir(), "aitrack-relay-"));
+      const relay = path.join(work, "relay.py");
+      await writeFile(relay, RELAY);
+      const cli = path.join(work, "cli.sh");
+      await writeFile(cli, `#!/bin/bash\nprintf 'Do you trust this folder?\\n> No, exit\\nYes\\n'\nread -r answer\necho "got:$answer" > ${shq(path.join(work, "out"))}\n`);
+      await chmod(cli, 0o755);
+      const ctl = path.join(work, "r-1");
+      const py = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"].find((p) => existsSync(p))!;
+      const child = spawn(py, [relay, ctl, "--", cli], { stdio: ["ignore", "ignore", "pipe"] });
+      await until(() => existsSync(`${ctl}.relay`) && existsSync(`${ctl}.in`));
+      await until(async () => existsSync(`${ctl}.screen`) && (await readFile(`${ctl}.screen`, "utf8")).includes("trust this folder"));
+      const fd = openSync(`${ctl}.in`, fsConstants.O_WRONLY | fsConstants.O_NONBLOCK);
+      writeSync(fd, "yes please\r");
+      closeSync(fd);
+      await new Promise((r) => child.on("close", r));
+      expect(await readFile(path.join(work, "out"), "utf8")).toBe("got:yes please\n");
+      expect(await readFile(`${ctl}.exit`, "utf8")).toBe("0");
+      expect(existsSync(`${ctl}.in`)).toBe(false);
+      expect(existsSync(`${ctl}.relay`)).toBe(false);
+      await rm(work, { recursive: true, force: true });
+    },
+  );
+
+  it("refuses Terminal chats off macOS and reports a terminal that does not open", async () => {
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
     running.runs.terminalPlatform = "linux";
     let res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
     expect(res.status).toBe(400);
     expect(res.json.error).toMatch(/macOS/);
-    const opened = catchTerminal();
-    // Automatic dispatch and the manager do not open windows nobody answers.
-    await expect(running.runs.start(key, "T3", "b", { auto: true })).rejects.toThrow(/Terminal window/);
-    await call("POST", `/api/projects/${key}/runners`, { autoDispatch: true });
-    await new Promise((r) => setTimeout(r, 800));
-    expect(opened).toHaveLength(0);
-    expect(await statusOf("T3")).toBe("ready");
-    await call("POST", `/api/projects/${key}/runners`, { autoDispatch: false });
+    catchTerminal();
     // A terminal app that is not there: the task fails with the reason.
     running.runs.openTerminal = async (app) => {
       throw new Error(`Unable to find application named '${app}'`);

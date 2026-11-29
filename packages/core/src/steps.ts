@@ -30,6 +30,17 @@ export interface RefusedStep {
 /** The title the tracker gives a step the CLI refused. */
 export const REFUSED = "Permission denied: ";
 
+/** The title the tracker gives a question Claude Code asks in a chat's Terminal window. */
+export const WINDOW_ASKS = "Asks in its Terminal window: ";
+/** What an option of such a question sends: the tracker picks that option in the window. */
+export const WINDOW_ANSWER = "⧉ answer ";
+
+/** The option a message picks for a question asked in a Terminal window, if it is such an answer. */
+export function windowAnswer(text: string): number | undefined {
+  const m = /⧉ answer (\d+)/.exec(text);
+  return m ? Number(m[1]) : undefined;
+}
+
 const STEPS = new Map<string, [StepWhat, StepRisk]>();
 function steps(what: StepWhat, risk: StepRisk, names: string) {
   for (const n of names.split(/\s+/)) STEPS.set(n, [what, risk]);

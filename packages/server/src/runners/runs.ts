@@ -6,11 +6,12 @@ import { EventEmitter } from "node:events";
 import { homedir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { limitReason, parseLimitReason, parseReports, renderBootstrapPrompt, renderTaskPrompt, type Report, type TaskIssue } from "@aitrack/core";
+import { limitReason, parseLimitReason, parseReports, renderBootstrapPrompt, renderTaskPrompt, WINDOW_ANSWER, WINDOW_ASKS, windowAnswer, type Report, type TaskIssue } from "@aitrack/core";
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, resolveBinary, which } from "./env.ts";
 import { hookSnippets, trackerHookSettings, type HookSignal } from "./hooks.ts";
-import { openInTerminal, pidAlive, promptArgument, terminalAppName, terminalScript } from "./terminal.ts";
+import { openInTerminal, promptArgument, RELAY, terminalAppName, terminalScript } from "./terminal.ts";
+import { TerminalWindows, type LiveWindow } from "./windows.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
 import { buildInvocation, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type ProviderId, type RunUsage } from "./providers.ts";
 import { normalizeRunner, splitDirs, type Fact, type ProjectRunners, type RunnerStore, type SessionUsage } from "./store.ts";
@@ -195,6 +196,8 @@ export interface RunnerState {
   planFolder: string;
   runs: RunSummary[];
   errors: Record<string, string>;
+  /** Chats whose Terminal window is open: what it works on, and whether the tracker can type in it. */
+  windows: Array<{ agent: string; task: string; busy: boolean; relay?: boolean; question?: string }>;
   hooks: ReturnType<typeof hookSnippets>;
 }
 
@@ -351,6 +354,12 @@ export class RunManager extends EventEmitter {
   terminalPlatform: NodeJS.Platform = process.platform;
   /** Hook signals seen in the last seconds: the tracker's own hooks and the person's may both send one. */
   private recentHooks = new Map<string, number>();
+  /** The Terminal windows chats run in (kept on disk, known again after a restart). */
+  readonly terminals: TerminalWindows;
+  private windowTimer: NodeJS.Timeout | null = null;
+  private windowTicking = false;
+  /** A window opened here ran without its relay (no Python 3): Terminal chats are then the person's to answer. */
+  private relayMissing = false;
 
   constructor(
     private readonly manager: ProjectManager,
@@ -358,6 +367,7 @@ export class RunManager extends EventEmitter {
     readonly dataDir: string,
   ) {
     super();
+    this.terminals = new TerminalWindows(path.join(dataDir, "runs", "terminal"));
   }
 
   private get runsDir(): string {
@@ -375,6 +385,9 @@ export class RunManager extends EventEmitter {
   async init(): Promise<void> {
     await this.store.load();
     await mkdir(this.runsDir, { recursive: true });
+    // Terminal windows that stayed open while the app was closed: the tracker knows them again, so a
+    // message goes to them instead of opening a second window on the same conversation.
+    if (this.terminals.restore().length) this.watchWindows();
     // Runs that were going when the app last quit: tell the board they stopped.
     try {
       const stale = JSON.parse(await readFile(this.activeFile, "utf8")) as RunSummary[];
@@ -437,6 +450,10 @@ export class RunManager extends EventEmitter {
       planFolder: planFolder(ctx.filePath),
       runs: [...this.runs.values()].filter((r) => r.key === key).map((r) => this.summary(r)).reverse().slice(0, 50),
       errors,
+      windows: this.terminals
+        .list()
+        .filter((w) => w.key === key)
+        .map((w) => ({ agent: w.agent, task: w.task, busy: w.busy, ...(w.relay !== undefined && { relay: w.relay }), ...(w.question && { question: w.question.text }) })),
       hooks: hookSnippets(this.manager.serverUrl),
     };
   }
@@ -488,6 +505,13 @@ export class RunManager extends EventEmitter {
       runner = normalizeRunner(input, before);
     } catch (e) {
       throw new HttpError(400, (e as Error).message);
+    }
+    // Back from a Terminal window to the background: the window's session ends first, so the
+    // conversation does not run in two places.
+    if (opensInTerminal(before) && !opensInTerminal(runner)) {
+      const w = this.terminals.of(key, agentId);
+      if (w?.busy) throw new HttpError(409, "Its Terminal window is working on a task: wait for it, or close the window, then change this.");
+      if (w) await this.terminals.close(w);
     }
     // A conversation belongs to the CLI that had it: another CLI starts a new one.
     if (runner.provider !== before.provider) {
@@ -567,7 +591,7 @@ export class RunManager extends EventEmitter {
 
   /** Whether a chat has a run going on. */
   isBusy(key: string, agentId: string): boolean {
-    return Boolean(this.activeFor(key, agentId));
+    return Boolean(this.activeFor(key, agentId)) || Boolean(this.terminals.of(key, agentId)?.busy);
   }
 
   /** Chats the person stopped, which automatic dispatch leaves alone. */
@@ -581,11 +605,12 @@ export class RunManager extends EventEmitter {
 
   /** Runs going on in every project. */
   activeTotal(): number {
-    return [...this.runs.values()].filter((r) => r.state === "running").length;
+    return [...this.runs.values()].filter((r) => r.state === "running").length + this.terminals.list().filter((w) => w.busy || w.question).length;
   }
 
   private activeCount(key: string): number {
-    return [...this.runs.values()].filter((r) => r.key === key && r.state === "running").length;
+    // Terminal windows at work count too: the project's limit holds for them.
+    return [...this.runs.values()].filter((r) => r.key === key && r.state === "running").length + this.terminals.active(key);
   }
 
   /** Sends a task to a chat: starts or continues the chat's session with the task prompt. */
@@ -668,6 +693,8 @@ export class RunManager extends EventEmitter {
     }
     const extra = options.extra?.trim();
     if (extra) parts.push(`ADDITIONAL INSTRUCTIONS FROM THE PERSON (they take precedence):\n${extra}`);
+    // The task goes to this chat only: another chat's window still on it ends.
+    await this.releaseTask(key, taskId, agent);
     const started = await this.launch({ key, task: taskId, agent, runner, prompt: parts.join("\n\n---\n\n"), resume, kind: "task", auto: options.auto === true, sessionPrompt, retried: options.retried, extra });
     // A task put first leaves that list once it starts.
     const first = this.store.firstUp(key);
@@ -680,6 +707,12 @@ export class RunManager extends EventEmitter {
     const text = message.trim();
     if (!text) throw new HttpError(400, "The reply is empty.");
     const { board } = this.manager.context(key);
+    // An option of a question asked in the chat's Terminal window: picked there.
+    const option = windowAnswer(text);
+    if (option !== undefined && this.terminals.of(key, agentId)?.question) {
+      const answered = await this.answerWindow(key, agentId, option, options.auto ? "manager" : "person");
+      if (answered) return answered;
+    }
     const runner = this.store.chat(key, agentId);
     if (runner.provider === "manual") throw new HttpError(409, "This chat is run by hand.");
     if (this.activeFor(key, agentId)) throw new HttpError(409, "This chat is still working.");
@@ -738,14 +771,13 @@ export class RunManager extends EventEmitter {
     if (terminal && this.terminalPlatform !== "darwin") {
       throw new HttpError(400, "Opening a chat in a Terminal window works on macOS only. Turn it off in the chat's run settings.");
     }
-    if (terminal && auto) {
-      throw new HttpError(409, "This chat opens in a Terminal window, where a person answers it: send it from the board yourself.");
+    if (terminal && auto && this.relayMissing) {
+      throw new HttpError(409, "This chat opens in a Terminal window that the tracker cannot type in here (Python 3 was not found on this Mac): a person answers it, so send it from the board yourself.");
     }
     // One window per chat: a second one on the same conversation would run beside the first, each
-    // unaware of the other (two copies of the chat, both working on the same branch).
-    if (terminal && this.openWindow(key, agent)) {
-      throw new HttpError(409, "This chat's Terminal window is still open: write to it there, or quit Claude in that window (/exit) and send again.");
-    }
+    // unaware of the other (two copies of the chat, both working on the same branch). A message goes
+    // into the open window; one for another conversation ends it first.
+    const liveWindow = terminal ? await this.windowFor(key, agent, resume, kind) : undefined;
     const interactive = terminal ? { interactive: true, settings: trackerHookSettings(this.manager.serverUrl) } : {};
     let invocation: Invocation;
     const newSessionId = randomUUID();
@@ -872,7 +904,8 @@ export class RunManager extends EventEmitter {
     delete env.ELECTRON_RUN_AS_NODE;
 
     if (invocation.interactive) {
-      await this.handToTerminal(run, invocation, { binary, prompt, path: env.PATH ?? envPath, app: terminalAppName(runner.terminalApp), project: ctxProject });
+      if (liveWindow) await this.writeToWindow(run, liveWindow, prompt);
+      else await this.handToTerminal(run, invocation, { binary, prompt, path: env.PATH ?? envPath, app: terminalAppName(runner.terminalApp), project: ctxProject, dirs: addDirs });
       return this.summary(run);
     }
 
@@ -1004,14 +1037,16 @@ export class RunManager extends EventEmitter {
   private async handToTerminal(
     run: Run,
     invocation: Invocation,
-    input: { binary: string; prompt: string; path: string; app: string; project: string },
+    input: { binary: string; prompt: string; path: string; app: string; project: string; dirs: string[] },
   ): Promise<void> {
-    const dir = path.join(this.runsDir, "terminal");
+    const dir = this.terminals.dir;
     const promptFile = path.join(dir, `${run.id}.prompt`);
     const script = path.join(dir, `${run.id}.command`);
+    const relay = path.join(dir, "relay.py");
     run.pidFile = path.join(dir, `${run.id}.pid`);
     try {
       await mkdir(dir, { recursive: true, mode: 0o700 });
+      await writeFile(relay, RELAY, { mode: 0o600 });
       await writeFile(promptFile, promptArgument(input.prompt), { mode: 0o600 });
       await writeFile(
         script,
@@ -1024,6 +1059,7 @@ export class RunManager extends EventEmitter {
           env: { AITRACK_SERVER: this.manager.serverUrl, AITRACK_PROJECT: input.project, AITRACK_CHAT: run.agent, AITRACK_TASK: run.task },
           title: `${run.agent} · task ${run.task}`,
           pidFile: run.pidFile,
+          relay: { script: relay, ctl: this.terminals.ctl(run.id) },
         }),
         { mode: 0o700 },
       );
@@ -1034,12 +1070,259 @@ export class RunManager extends EventEmitter {
     }
     run.state = "terminal";
     run.inTerminal = true;
-    this.append(run, `⧉ Opened in ${input.app} as an interactive session (${run.sessionId ?? "new"}). Answer it there; the board follows it.`);
+    this.terminals.add({ run: run.id, key: run.key, agent: run.agent, task: run.task, sessionId: run.sessionId, workdir: run.workdir, dirs: input.dirs, openedAt: now() });
+    this.watchWindows();
+    this.append(run, `⧉ Opened in ${input.app} as an interactive session (${run.sessionId ?? "new"}). The tracker answers its questions about this chat's folders and writes the next messages into it; you can watch and type there too.`);
     this.flushLines();
     run.file?.end();
     run.file = null;
     await this.persistActive();
     this.emit("run", { key: run.key, run: this.summary(run) });
+  }
+
+  /**
+   * The open window a message for this chat goes into, if any. A window on another conversation is
+   * ended first (a new task in saving mode, say); a window the tracker cannot type in, or one busy or
+   * waiting for an answer, refuses the message.
+   */
+  private async windowFor(key: string, agent: string, resume: string | undefined, kind: "task" | "reply"): Promise<LiveWindow | undefined> {
+    const w = this.terminals.of(key, agent);
+    if (!w) return undefined;
+    this.terminals.checkRelay(w);
+    if (w.relay === false) {
+      throw new HttpError(409, "This chat's Terminal window is still open and the tracker cannot type in it (Python 3 was not found on this Mac): write to it there, or quit Claude in that window (/exit) and send again.");
+    }
+    if (w.relay === undefined) throw new HttpError(409, "This chat's Terminal window is still opening: send again in a moment.");
+    if (w.question) {
+      throw new HttpError(409, `This chat's Terminal window waits for an answer to its question: "${w.question.text}". Pick an option on the task's card, or answer it in the window.`);
+    }
+    const other = kind === "task" ? !resume || (w.sessionId !== undefined && resume !== w.sessionId) : Boolean(resume && w.sessionId && resume !== w.sessionId);
+    if (w.busy) throw new HttpError(409, `This chat is working in its Terminal window (task ${w.task}): wait for it, or write to it there.`);
+    if (!other) return w;
+    // Another conversation: this window's session ends, and the message opens a new window.
+    await this.terminals.close(w);
+    if (this.terminals.of(key, agent)) throw new HttpError(409, "This chat's Terminal window did not close: quit Claude there (/exit) and send again.");
+    return undefined;
+  }
+
+  /** Writes a message (a reply, or the next task) into the chat's open Terminal window. */
+  private async writeToWindow(run: Run, w: LiveWindow, prompt: string): Promise<void> {
+    try {
+      await this.terminals.paste(w, prompt);
+    } catch (e) {
+      await this.finish(run, { ok: false, error: `Could not write into the Terminal window: ${(e as Error).message}`, final: "" });
+      return;
+    }
+    const before = this.runs.get(w.current);
+    if (before && before.id !== run.id && (before.state === "terminal" || before.state === "waiting")) {
+      before.state = "finished";
+      before.endedAt = before.endedAt ?? now();
+      this.emit("run", { key: before.key, run: this.summary(before) });
+    }
+    run.state = "terminal";
+    run.inTerminal = true;
+    run.sessionId = w.sessionId ?? run.sessionId;
+    run.pidFile = this.terminals.file(w.run, "pid");
+    w.task = run.task;
+    w.current = run.id;
+    w.busy = true;
+    w.sentAt = Date.now();
+    this.terminals.save(w);
+    this.append(run, `⧉ Written into its open Terminal window (${w.sessionId ?? "session"}), where it goes on.`);
+    this.flushLines();
+    run.file?.end();
+    run.file = null;
+    await this.persistActive();
+    this.emit("run", { key: run.key, run: this.summary(run) });
+  }
+
+  /** Looks at the open windows every second while there are any. */
+  private watchWindows(): void {
+    if (this.windowTimer || this.closed) return;
+    this.windowTimer = setInterval(() => {
+      if (this.windowTicking) return;
+      this.windowTicking = true;
+      void this.tickWindows()
+        .catch((e) => this.emit("warning", e))
+        .finally(() => (this.windowTicking = false));
+    }, 1000);
+    this.windowTimer.unref?.();
+  }
+
+  /**
+   * One look at every open window: a closed one is forgotten; a question Claude Code asks about a
+   * folder the tracker gave the chat is answered yes; another question is put on the task for the
+   * person (or the manager) to pick an option; one answered in the window takes its card away.
+   */
+  private async tickWindows(): Promise<void> {
+    const list = this.terminals.list();
+    if (!list.length && this.windowTimer) {
+      clearInterval(this.windowTimer);
+      this.windowTimer = null;
+      return;
+    }
+    for (const w of list) {
+      if (!this.terminals.running(w.run)) {
+        this.terminals.drop(w);
+        const run = this.runs.get(w.current);
+        if (run && (run.state === "terminal" || run.state === "waiting")) {
+          run.state = "stopped";
+          run.endedAt = now();
+          this.emit("run", { key: run.key, run: this.summary(run) });
+        }
+        this.emit("runners", { key: w.key });
+        this.scheduleAuto(w.key);
+        continue;
+      }
+      const knew = w.relay;
+      this.terminals.checkRelay(w);
+      if (w.relay === false) {
+        if (knew === undefined) {
+          this.relayMissing = true;
+          this.note(w, "⚠ Python 3 was not found on this Mac, so the tracker cannot read or type in this window: answer it there yourself. Install Python 3 (xcode-select --install, or Homebrew) to let the tracker do it.");
+        }
+        continue;
+      }
+      if (w.relay !== true) continue;
+      if (knew !== true) this.relayMissing = false;
+      this.terminals.read(w);
+      this.terminals.settle(w);
+      const q = this.terminals.question(w);
+      if (!q) {
+        if (Date.now() - w.changedAt >= 1200 && w.question) await this.questionGone(w);
+        continue;
+      }
+      if (w.question?.signature === q.signature && (w.carded || w.answered.has(q.signature))) continue;
+      w.question = q;
+      if (this.terminals.answersItself(w, q) && !w.answered.has(q.signature)) {
+        const yes = q.options.findIndex((o) => /^yes/i.test(o));
+        if (yes >= 0) {
+          try {
+            await this.terminals.answer(w, yes);
+            this.note(w, `✓ Claude Code asked "${q.text}"${q.folder ? ` (${q.folder})` : ""}: answered "${q.options[yes]}", a folder this chat was given.`);
+            continue;
+          } catch (e) {
+            this.note(w, `⚠ Could not answer its question in the window: ${(e as Error).message}`);
+          }
+        }
+      }
+      await this.cardFor(w, q);
+    }
+  }
+
+  /** A line in the log of the run that shows the window. */
+  private note(w: LiveWindow, line: string): void {
+    const run = this.runs.get(w.current);
+    if (!run) return;
+    this.append(run, line);
+    this.flushLines();
+  }
+
+  /** Puts the window's question on its task, with its options, for the person or the manager. */
+  private async cardFor(w: LiveWindow, q: NonNullable<LiveWindow["question"]>): Promise<void> {
+    w.carded = true;
+    this.note(w, `❓ It asks in its Terminal window: ${q.text} (${q.options.join(" / ")})`);
+    const issue: TaskIssue = {
+      title: `${WINDOW_ASKS}${clip(q.text, 240)}`,
+      kind: "needs-you",
+      detail: `Claude Code waits in this chat's Terminal window for an answer${q.folder ? ` (about ${q.folder})` : ""}. Pick an option here, or answer it in the window.`,
+      choices: q.options.slice(0, 5).map((label, i) => ({ label: clip(label, 200), reply: `${WINDOW_ANSWER}${i}` })),
+    };
+    try {
+      await this.manager.addEvent(w.key, { type: "blocked", task: w.task, agent: w.agent, reason: `Waits for an answer in its Terminal window: ${clip(q.text, 300)}`, issues: [issue] }, "runner");
+    } catch (e) {
+      this.emit("warning", e);
+    }
+  }
+
+  /** The question was answered in the window: its card is closed. */
+  private async questionGone(w: LiveWindow): Promise<void> {
+    const carded = w.carded;
+    w.question = undefined;
+    w.carded = false;
+    if (carded) await this.closeCards(w.key, w.task);
+  }
+
+  /** Closes the cards of questions a task's Terminal window asked. */
+  private async closeCards(key: string, task: string): Promise<void> {
+    try {
+      const view = this.manager.context(key).board.byId.get(task);
+      const open = (view?.runtime.issues ?? []).map((i, index) => ({ i, index })).filter(({ i }) => !i.state && i.title.startsWith(WINDOW_ASKS));
+      if (open.length) await this.manager.setIssueStates(key, task, open.map(({ i, index }) => ({ index, title: i.title })), "resolved");
+    } catch {
+      // The project is no longer open.
+    }
+  }
+
+  /**
+   * Picks an option of the question a chat's Terminal window asks. The full access warning is the
+   * person's to accept (once; Claude Code remembers it).
+   */
+  async answerWindow(key: string, agent: string, option: number, by: "person" | "manager" = "person"): Promise<RunSummary | null> {
+    const w = this.terminals.of(key, agent);
+    const q = w?.question;
+    if (!w || !q) throw new HttpError(409, "This chat's Terminal window asks nothing now.");
+    if (by === "manager" && q.kind === "bypass") throw new HttpError(409, "Accepting Claude Code's full access warning is the person's to do, once.");
+    try {
+      await this.terminals.answer(w, option);
+    } catch (e) {
+      throw new HttpError(409, (e as Error).message);
+    }
+    this.note(w, `✓ "${q.text}": "${q.options[option]}" picked in the window${by === "manager" ? " by the manager" : ""}.`);
+    await this.closeCards(key, w.task);
+    // It goes on with what it was doing (a question in the middle of a turn sends no new prompt hook).
+    try {
+      if (this.manager.context(key).board.byId.get(w.task)?.status === "blocked") {
+        await this.manager.addEvent(key, { type: "started", task: w.task, agent, message: `Answered "${clip(q.options[option] ?? "", 80)}" in its Terminal window; it goes on.` }, "runner");
+      }
+    } catch {
+      // The project is no longer open.
+    }
+    const run = this.runs.get(w.current);
+    return run ? this.summary(run) : null;
+  }
+
+  /** Ends a chat's Terminal window (its Claude Code session; the conversation stays and can be resumed). */
+  async closeWindow(key: string, agent: string): Promise<boolean> {
+    const w = this.terminals.of(key, agent);
+    if (!w) return false;
+    this.note(w, "■ The window's session was ended from the tracker.");
+    const gone = await this.terminals.close(w);
+    this.emit("runners", { key });
+    return gone;
+  }
+
+  /**
+   * A task goes to one place at a time: windows of other chats still on it are ended, so two
+   * sessions do not work on the same task (and the same gate) side by side.
+   */
+  async releaseTask(key: string, task: string, keep?: string): Promise<string[]> {
+    const ended: string[] = [];
+    for (const w of this.terminals.list()) {
+      if (w.key !== key || w.task !== task || w.agent === keep || !this.terminals.running(w.run)) continue;
+      this.note(w, `■ Task ${task} went to ${keep ?? "another chat"}: this window's session ends.`);
+      if (await this.terminals.close(w)) ended.push(w.agent);
+    }
+    if (ended.length) this.emit("runners", { key });
+    return ended;
+  }
+
+  /**
+   * Why the tracker cannot send a message to this chat's Terminal window now (nobody to type in it,
+   * busy, waiting for an answer), or null when it can.
+   */
+  terminalBlocker(key: string, agent: string): string | null {
+    const runner = this.store.chat(key, agent);
+    if (!opensInTerminal(runner)) return null;
+    if (this.terminalPlatform !== "darwin") return "Terminal windows open on macOS only";
+    const w = this.terminals.of(key, agent);
+    if (!w) return this.relayMissing ? "Python 3 was not found on this Mac, so the tracker cannot answer its Terminal window" : null;
+    this.terminals.checkRelay(w);
+    if (w.relay === false) return "the tracker cannot type in its Terminal window (no Python 3 on this Mac)";
+    if (w.relay === undefined) return "its Terminal window is still opening";
+    if (w.question) return `its Terminal window waits for an answer: "${w.question.text}"`;
+    if (w.busy) return `it is working in its Terminal window (task ${w.task})`;
+    return null;
   }
 
   private async finish(run: Run, outcome: { ok: boolean; error?: string; final: string }): Promise<void> {
@@ -1187,14 +1470,28 @@ export class RunManager extends EventEmitter {
     this.manager.context(key);
     const running = [...this.runs.values()].filter((r) => r.key === key && r.state === "running");
     for (const r of running) this.stop(r.id);
+    const windows = this.terminals.list().filter((w) => w.key === key);
+    for (const w of windows) {
+      this.held.add(`${key}:${w.agent}`);
+      await this.terminals.close(w, 3000).catch(() => false);
+    }
     if (this.store.project(key).autoDispatch) await this.store.setProject(key, { autoDispatch: false });
     this.emit("runners", { key });
-    return { stopped: running.length };
+    return { stopped: running.length + windows.length };
   }
 
   stop(runId: string): RunSummary {
     const run = this.runs.get(runId);
     if (!run) throw new HttpError(404, `Unknown run "${runId}"`);
+    // A run in a Terminal window: its window's session ends.
+    if (run.inTerminal) {
+      const w = this.terminals.of(run.key, run.agent);
+      if (w && w.current === run.id) {
+        this.held.add(`${run.key}:${run.agent}`);
+        void this.closeWindow(run.key, run.agent).catch(() => undefined);
+      }
+      return this.summary(run);
+    }
     if (run.state !== "running" || !run.child) return this.summary(run);
     // Stopped by the person: automatic dispatch must not hand this chat the next task right away.
     this.held.add(`${run.key}:${run.agent}`);
@@ -1254,8 +1551,8 @@ export class RunManager extends EventEmitter {
         const agent = view.agent.id;
         const runner = settings.chats[agent];
         if (!runner || runner.provider === "manual" || !view.hasRoom || this.activeFor(key, agent) || this.held.has(`${key}:${agent}`)) continue;
-        // A Terminal window needs a person to answer it: those chats get their tasks from the person.
-        if (opensInTerminal(runner)) continue;
+        // A Terminal chat gets its next task when its window is free (or closed) and the tracker can type in it.
+        if (this.terminalBlocker(key, agent)) continue;
         if (this.limits.has(limitKeyOf(runner))) continue;
         // Tasks put first come before the board's own order.
         const first = (settings.firstUp ?? []).filter((id) => view.dispatchable.includes(id));
@@ -1296,12 +1593,18 @@ export class RunManager extends EventEmitter {
 
   /** Whether a Terminal window this chat was opened in still runs its session. */
   openWindow(key: string, agent: string): boolean {
-    return [...this.runs.values()].some((r) => r.key === key && r.agent === agent && r.inTerminal && r.pidFile && pidAlive(r.pidFile, (f) => readFileSync(f, "utf8")));
+    return Boolean(this.terminals.of(key, agent));
   }
 
   /** The latest Terminal run of a session shows what the session does: working, waiting for the person, or done. */
   private followTerminal(signal: HookSignal): void {
     if (!signal.sessionId || (signal.event !== "prompt" && signal.event !== "stop")) return;
+    // Whether its window is working on a turn: a message waits until it is not.
+    for (const w of this.terminals.list()) {
+      if (w.sessionId !== signal.sessionId) continue;
+      w.busy = signal.event === "prompt";
+      if (signal.event === "stop") this.scheduleAuto(w.key);
+    }
     const run = [...this.runs.values()].reverse().find((r) => r.inTerminal && r.sessionId === signal.sessionId);
     if (run && (run.state === "terminal" || run.state === "waiting" || run.state === "finished")) {
       let status: string | undefined;
@@ -1513,7 +1816,7 @@ export class RunManager extends EventEmitter {
         if (view.status !== "blocked" || !parseLimitReason(view.runtime.reason)) continue;
         const agent = view.runtime.agent ?? view.task.agent;
         const runner = this.store.chat(key, agent);
-        if (limitKeyOf(runner) !== id || runner.provider === "manual" || opensInTerminal(runner) || this.activeFor(key, agent)) continue;
+        if (limitKeyOf(runner) !== id || runner.provider === "manual" || this.terminalBlocker(key, agent) || this.activeFor(key, agent)) continue;
         // The same conversation when one was started; else the task again, told to go on from where it got to.
         const last = [...this.runs.values()].reverse().find((r) => r.key === key && r.agent === agent && r.task === view.task.id);
         const noConversation = Boolean(last?.freshSession) && !last?.tools && !last?.usage?.output;
@@ -1558,6 +1861,8 @@ export class RunManager extends EventEmitter {
   /** Stops every run; used when the app quits. */
   async close(): Promise<void> {
     this.closed = true;
+    if (this.windowTimer) clearInterval(this.windowTimer);
+    this.windowTimer = null;
     for (const t of this.autoTimers.values()) clearTimeout(t);
     this.autoTimers.clear();
     for (const t of this.limitTimers.values()) clearTimeout(t);

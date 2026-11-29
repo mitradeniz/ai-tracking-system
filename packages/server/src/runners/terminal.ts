@@ -1,12 +1,20 @@
 import { spawn } from "node:child_process";
+import { homedir } from "node:os";
 
 /**
  * Runs that open in a Terminal window (Claude Code, for computer use).
  *
  * The tracker writes a small launcher (a `.command` file, which macOS opens in a terminal app) and
- * opens it with `open -a <app>`. The session then belongs to the terminal: the person sees it,
- * answers its questions there, and macOS asks for the screen and accessibility permissions on the
- * terminal app's behalf. The tracker follows the session through hooks, not through its output.
+ * opens it with `open -a <app>`. The person sees the session there and can type in it, and macOS
+ * asks for the screen and accessibility permissions on the terminal app's behalf. The tracker follows
+ * the session through hooks.
+ *
+ * Between the window and the CLI runs a small relay (Python's pty module, see RELAY): the CLI runs
+ * in a pseudo-terminal the relay owns, everything it shows is passed to the window and kept in
+ * `<run>.screen`, and what the tracker writes to `<run>.in` is typed into the session. So the tracker
+ * reads the questions Claude Code asks in the window (trust this folder, add a directory) and answers
+ * them, and writes later messages into the same window instead of opening another. Without Python
+ * the launcher starts the CLI directly, and the window is the person's alone, as before.
  */
 
 /** A value quoted for bash: nothing in it is expanded. */
@@ -45,6 +53,11 @@ export interface TerminalScript {
   title: string;
   /** File the session's process id is written to, so the tracker knows while the window is open. */
   pidFile?: string;
+  /**
+   * The relay script and the path its files start with (`<ctl>.in`, `<ctl>.screen`): with them the
+   * tracker can read the window and type into it. Used when Python 3 is on this Mac.
+   */
+  relay?: { script: string; ctl: string };
 }
 
 /** The launcher: goes to the folder, reads and deletes the prompt, then starts the CLI in its place. */
@@ -66,15 +79,144 @@ export function terminalScript(s: TerminalScript): string {
     `echo ${shq(`AI Tracking System · ${s.title}`)}`,
     `echo ${shq("An interactive Claude Code session: answer it here; the board follows it.")}`,
     `echo ${shq("Computer use: the first time in this folder, type /mcp, pick computer-use and choose Enable.")}`,
-    `echo ${shq("If an earlier window of this chat is still open, close it: one session can use the computer at a time.")}`,
+    ...(s.relay
+      ? [`echo ${shq("The tracker answers Claude Code's questions about this chat's own folders and writes its next messages here; you can type here too.")}`]
+      : [`echo ${shq("If an earlier window of this chat is still open, close it: one session can use the computer at a time.")}`]),
     `[ -n "$ANTHROPIC_API_KEY" ] && echo ${shq("Note: ANTHROPIC_API_KEY is set. Computer use needs a Pro or Max login through claude.ai, not an API key.")}`,
     "echo",
     // exec keeps this process id: it is the session's while the window is open.
     ...(s.pidFile ? [`echo $$ > ${shq(s.pidFile)}`] : []),
+    ...(s.relay ? relayLines(s.relay, s.binary, s.args) : []),
     `exec ${shq(s.binary)} "$PROMPT" ${s.args.map(shq).join(" ")}`,
     "",
   ].join("\n");
 }
+
+/**
+ * Starts the CLI through the relay when Python 3 is here: Homebrew's, or Apple's when the command
+ * line tools are installed (without them /usr/bin/python3 only offers to install them).
+ */
+function relayLines(relay: { script: string; ctl: string }, binary: string, args: string[]): string[] {
+  return [
+    'PY=""',
+    'for c in /opt/homebrew/bin/python3 /usr/local/bin/python3; do [ -x "$c" ] && PY="$c" && break; done',
+    'if [ -z "$PY" ] && [ -x /usr/bin/python3 ] && xcode-select -p >/dev/null 2>&1; then PY=/usr/bin/python3; fi',
+    `if [ -n "$PY" ] && [ -f ${shq(relay.script)} ] && "$PY" -c 'import pty, select, termios, tty, fcntl' >/dev/null 2>&1; then exec "$PY" ${shq(relay.script)} ${shq(relay.ctl)} -- ${shq(binary)} "$PROMPT" ${args.map(shq).join(" ")}; fi`,
+  ];
+}
+
+/**
+ * The relay (Python 3, standard library only). It runs the CLI in a pseudo-terminal of its own,
+ * passes the window's keys to it and its output to the window, keeps the output in <ctl>.screen,
+ * types what the tracker writes to <ctl>.in, and writes <ctl>.relay while it runs and <ctl>.exit
+ * when the CLI ends. Closing the window ends the CLI.
+ */
+export const RELAY = String.raw`import os, pty, select, signal, sys, termios, tty, fcntl
+
+def main():
+    ctl = sys.argv[1]
+    argv = sys.argv[sys.argv.index("--") + 1:]
+    fifo = ctl + ".in"
+    try:
+        os.unlink(fifo)
+    except OSError:
+        pass
+    os.mkfifo(fifo, 0o600)
+    pid, master = pty.fork()
+    if pid == 0:
+        try:
+            os.execvp(argv[0], argv)
+        except Exception as e:
+            sys.stderr.write("Could not start %s: %s\n" % (argv[0], e))
+        os._exit(127)
+    with open(ctl + ".relay", "w") as f:
+        f.write(str(os.getpid()))
+    tty_in = os.isatty(0)
+
+    def resize(*_):
+        if not tty_in:
+            return
+        try:
+            fcntl.ioctl(master, termios.TIOCSWINSZ, fcntl.ioctl(0, termios.TIOCGWINSZ, b"\0" * 8))
+        except OSError:
+            pass
+
+    def hangup(*_):
+        try:
+            os.kill(pid, signal.SIGHUP)
+        except OSError:
+            pass
+
+    signal.signal(signal.SIGWINCH, resize)
+    signal.signal(signal.SIGTERM, hangup)
+    signal.signal(signal.SIGHUP, hangup)
+    resize()
+    saved = termios.tcgetattr(0) if tty_in else None
+    if tty_in:
+        tty.setraw(0)
+    typed = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+    keep = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+    screen = open(ctl + ".screen", "ab", buffering=0)
+    sources = [master, typed] + ([0] if tty_in else [])
+    pending = b""
+    try:
+        while True:
+            try:
+                ready, writable, _ = select.select(sources, [master] if pending else [], [], 1.0)
+            except InterruptedError:
+                continue
+            if master in ready:
+                try:
+                    data = os.read(master, 65536)
+                except OSError:
+                    data = b""
+                if not data:
+                    break
+                try:
+                    os.write(1, data)
+                except OSError:
+                    pass
+                if screen.tell() > 4000000:
+                    screen.truncate(0)
+                    screen.seek(0)
+                screen.write(data)
+            if 0 in ready:
+                data = os.read(0, 4096)
+                if data:
+                    pending += data
+                else:
+                    sources.remove(0)
+            if typed in ready:
+                pending += os.read(typed, 65536)
+            if master in writable and pending:
+                try:
+                    pending = pending[os.write(master, pending[:4096]):]
+                except OSError:
+                    pending = b""
+    finally:
+        if saved is not None:
+            try:
+                termios.tcsetattr(0, termios.TCSADRAIN, saved)
+            except termios.error:
+                pass
+        code = 0
+        try:
+            _, status = os.waitpid(pid, 0)
+            code = os.WEXITSTATUS(status) if os.WIFEXITED(status) else 1
+        except OSError:
+            pass
+        with open(ctl + ".exit", "w") as f:
+            f.write(str(code))
+        for name in (fifo, ctl + ".relay"):
+            try:
+                os.unlink(name)
+            except OSError:
+                pass
+        os.close(typed)
+        os.close(keep)
+
+main()
+`;
 
 /** Whether the process written to a pid file is still running. */
 export function pidAlive(pidFile: string, read: (f: string) => string): boolean {
@@ -112,4 +254,134 @@ export function openInTerminal(app: string, file: string, opener = "open"): Prom
       else reject(new Error(err.trim() || `Could not open ${app} (exit code ${code}).`));
     });
   });
+}
+
+// ---- reading the window ------------------------------------------------------------------------
+
+/**
+ * What a terminal shows, as plain lines: escape sequences out, cursor moves within a line as a
+ * space (Claude Code places words with them), cursor moves between lines as a line break.
+ */
+export function screenText(raw: string): string {
+  return raw
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\x1b\[\d*[CG]/g, " ")
+    .replace(/\x1b\[\d*[ABEFH]|\x1b\[\d*;\d*[Hf]/g, "\n")
+    .replace(/\x1b\[[0-9;?<>=]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b[()][0-9A-Za-z]|\x1b[=>78DEHMc]/g, "")
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
+    .replace(/\r+\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .join("\n");
+}
+
+/** A question Claude Code asks in its window, with the options of its menu. */
+export interface WindowQuestion {
+  /** trust: "do you trust this folder"; addDir: a folder given with --add-dir; bypass: the full access warning. */
+  kind: "trust" | "addDir" | "bypass" | "other";
+  /** The question in one line. */
+  text: string;
+  /** The folder it asks about (trust, addDir), as shown. */
+  folder?: string;
+  options: string[];
+  /** The option the cursor is on. */
+  selected: number;
+  /** Same question, same text: answered once. */
+  signature: string;
+}
+
+/** Lines of Claude Code's own screen when it waits at its prompt or works: a menu above them is gone. */
+const MAIN_SCREEN = /\/effort\b|shift\+tab to cycle|\? for shortcuts|esc to interrupt|bypass permissions on|auto mode on|accept edits on/i;
+const MENU_END = /enter to confirm|esc to cancel/i;
+const POINTER = /^❯\s*/;
+
+/**
+ * The question Claude Code is asking in its window right now, if any: the last menu on the screen
+ * ("❯ No, exit / Yes, I trust this folder / Enter to confirm"), when nothing of its main screen was
+ * drawn after it.
+ */
+export function readQuestion(text: string): WindowQuestion | null {
+  const lines = text.split("\n");
+  let end = -1;
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    if (MAIN_SCREEN.test(lines[i]!)) return null;
+    if (MENU_END.test(lines[i]!)) {
+      end = i;
+      break;
+    }
+  }
+  if (end < 0) return null;
+  // The options: the lines right above "Enter to confirm", one of them with the pointer.
+  let i = end - 1;
+  while (i >= 0 && !lines[i]) i -= 1;
+  const block: string[] = [];
+  while (i >= 0 && lines[i]) {
+    block.unshift(lines[i]!);
+    i -= 1;
+  }
+  if (block.length < 2 || block.length > 9 || block.some((l) => l.length > 120)) return null;
+  const options = block.map((l) => l.replace(POINTER, "").replace(/^\d+\.\s*/, "").trim());
+  let selected = block.findIndex((l) => POINTER.test(l));
+  // What was drawn after the menu (the pointer, and moving it, redraws only the options).
+  for (const l of lines.slice(end + 1)) {
+    if (!POINTER.test(l)) continue;
+    const k = options.indexOf(l.replace(POINTER, "").replace(/^\d+\.\s*/, "").trim());
+    if (k >= 0) selected = k;
+  }
+  if (selected < 0 && !options.some((o) => /^(yes|no)\b/i.test(o))) return null;
+  // The question: the text above the options, back to the line under the menu's top rule.
+  const above: string[] = [];
+  for (let j = i; j >= 0 && above.length < 14; j -= 1) {
+    if (/^[─━-]{8,}$/.test(lines[j]!)) break;
+    if (lines[j]) above.unshift(lines[j]!);
+  }
+  const all = above.join("\n");
+  const folderAfter = (label: RegExp) => {
+    const at = above.findIndex((l) => label.test(l));
+    if (at < 0) return undefined;
+    const parts: string[] = [];
+    for (const l of above.slice(at + 1)) {
+      if (!l.startsWith("/") && !parts.length) break;
+      if (parts.length && !/^[^\s]+$/.test(l)) break;
+      parts.push(l);
+      if (!/^\S+$/.test(l)) break;
+    }
+    return parts.join("") || undefined;
+  };
+  let kind: WindowQuestion["kind"] = "other";
+  let folder: string | undefined;
+  if (/bypass permissions mode/i.test(all)) kind = "bypass";
+  else if (/adding a new directory/i.test(all)) {
+    kind = "addDir";
+    folder = folderAfter(/adding a new directory/i);
+  } else if (/accessing workspace/i.test(all) && /trust/i.test(all)) {
+    kind = "trust";
+    folder = folderAfter(/accessing workspace/i);
+  }
+  // A menu that asks nothing (a list the person opened with a slash command, say) is not a question.
+  if (kind === "other" && !above.some((l) => /\?/.test(l))) return null;
+  const asked = [...above].reverse().find((l) => /\?\s*$|\?\s*\(/.test(l)) ?? above.find((l) => /\?/.test(l)) ?? above[0] ?? "Claude Code asks";
+  const textLine = kind === "bypass" ? "Claude Code runs with full access (Bypass Permissions mode): go on?" : asked.replace(/\s+/g, " ").slice(0, 240);
+  return { kind, text: textLine, ...(folder && { folder }), options, selected: Math.max(0, selected), signature: `${kind}|${folder ?? ""}|${textLine}|${options.join("|")}` };
+}
+
+/** The keys that move a menu's pointer from one option to another and pick it. */
+export function menuKeys(from: number, to: number): string {
+  const move = to > from ? "\x1b[B".repeat(to - from) : "\x1b[A".repeat(from - to);
+  return move;
+}
+
+/** Text typed as a paste (so line breaks do not send it early), then Enter. */
+export function pasteKeys(text: string): { paste: string; enter: string } {
+  return { paste: `\x1b[200~${text.replace(/\x1b/g, "")}\x1b[201~`, enter: "\r" };
+}
+
+/** The same folder, as Claude Code shows it and as the tracker knows it. */
+export function sameFolder(shown: string, known: string, home = homedir()): boolean {
+  const norm = (p: string) => p.replace(/\s+/g, "").replace(/^~(?=\/|$)/, home.replace(/\s+/g, "")).replace(/\/+$/, "");
+  const a = norm(shown);
+  const b = norm(known);
+  return a === b || (a.startsWith("/private/") && a.slice(8) === b) || (b.startsWith("/private/") && b.slice(8) === a);
 }

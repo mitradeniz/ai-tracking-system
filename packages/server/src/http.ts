@@ -660,6 +660,12 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     if (!texts) throw new HttpError(400, '"texts" or "all" is required.');
     send(ctx.res, 200, { facts: await runs().removeFacts(key!, texts) });
   });
+  // Ends a chat's Terminal window (its session; the conversation can be resumed).
+  route("POST", "/api/projects/:key/agents/:agent/window/close", async (ctx, [key, agent]) => {
+    control(ctx);
+    manager.context(key!);
+    send(ctx.res, 200, { closed: await runs().closeWindow(key!, decodeURIComponent(agent!)) });
+  });
   // Tasks put first for automatic dispatch, in order (an empty list clears it).
   route("POST", "/api/projects/:key/first-up", async (ctx, [key]) => {
     control(ctx);

@@ -601,7 +601,13 @@ function parseClaude(o: Record<string, unknown>): StreamEvent[] {
       if (block.type === "text" && typeof block.text === "string" && block.text.trim()) out.push({ kind: "message", text: block.text });
       if (block.type === "tool_use") {
         out.push({ kind: "tool" });
-        out.push({ kind: "activity", text: `⚙ ${describeToolInput(String(block.name ?? "tool"), block.input)}` });
+        const name = String(block.name ?? "tool");
+        // A command left running in the background: the chat may wait for it a long time with no output.
+        const background = name === "Bash" && (block.input as { run_in_background?: unknown } | undefined)?.run_in_background === true;
+        out.push({
+          kind: "activity",
+          text: background ? `⏳ ${describeToolInput(name, block.input)} · in the background: it may wait for this with no output until it ends` : `⚙ ${describeToolInput(name, block.input)}`,
+        });
       }
     }
     const u = message.usage;
