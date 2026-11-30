@@ -83,6 +83,8 @@ export function localReason(reason: string, t: T): string {
   if (reason.startsWith("Stopped from the tracker.")) return t("run_reason_stopped");
   if (reason.startsWith("The run stopped when the app closed.")) return t("run_reason_closed");
   if (reason.startsWith("Needs you: ")) return t("run_reason_needs", { message: reason.slice(11) });
+  const watched = /^It watched ([\s\S]*) until (\d\d:\d\d) and has not gone on since\.$/.exec(reason);
+  if (watched) return t("run_reason_watchedOut", { what: watched[1]!, time: watched[2]! });
   if (DEEPSEEK_NO_KEY.test(reason)) return t("err_deepseekKey");
   return reason;
 }
@@ -123,6 +125,12 @@ export function localMessage(message: string, t: T): string {
   if (m) return t(m[1] === "Auto-sent" ? "run_msg_autoSent" : "run_msg_sent", { provider: m[2]! });
   m = /^(.+) is working( on it)?\.$/.exec(message);
   if (m) return t("run_msg_working", { provider: m[1]! });
+  m = /^Watching: ([\s\S]*?) \(until (\d\d:\d\d)\)\.(?:\s+([\s\S]*))?$/.exec(message);
+  if (m) return t("msg_watching_until", { what: m[1]!, time: m[2]!, text: m[3] ? ` — ${m[3]}` : "" });
+  m = /^Watching:\s*([\s\S]*)$/.exec(message);
+  if (m) return t("msg_watching", { what: m[1]!, text: "" });
+  m = /^It goes on after watching ([\s\S]*)\.$/.exec(message);
+  if (m) return t("msg_watchOver", { what: m[1]! });
   m = /^Reply sent: ([\s\S]*)$/.exec(message);
   if (m) return t("run_msg_reply", { text: m[1]! });
   m = /^Runner: (.+?) did not find the conversation to continue \(([^)]*)\); the task started again in a new conversation\.$/.exec(message);
@@ -171,9 +179,15 @@ export function waitingFor(s: TaskSnapshot): string[] | null {
 }
 
 /** The status a pill shows: a task waiting for other tasks needs nothing from the person, so it is not shown as blocked. */
-export function shownStatus(s: TaskSnapshot): BoardStatus {
+/** In progress, but it watches what it started (a gate, a build) and goes on by itself when that ends. */
+export function watching(s: TaskSnapshot): boolean {
+  return s.status === "in_progress" && /^Watching:/.test(s.lastMessage ?? "");
+}
+
+export function shownStatus(s: TaskSnapshot): BoardStatus | "watching" {
   // Waiting for other tasks, or for a CLI's usage limit to reset: nothing for the person to do.
-  return waitingFor(s) || (s.status === "blocked" && parseLimitReason(s.reason)) ? "waiting" : s.status;
+  if (waitingFor(s) || (s.status === "blocked" && parseLimitReason(s.reason))) return "waiting";
+  return watching(s) ? "watching" : s.status;
 }
 
 /** One short line under a card title. */

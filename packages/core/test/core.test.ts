@@ -170,6 +170,10 @@ describe("board", () => {
     // A later report without a wait ends it.
     const answered = [...parked, ev("T3", "started")];
     expect(computeBoard(p, answered).byId.get("T3")!.status).toBe("in_progress");
+    // So does progress: a chat that reports progress after it waited works on it again.
+    const going = computeBoard(p, [...stale, ev("T3", "progress", { message: "Watching: the gate" })]).byId.get("T3")!;
+    expect(going).toMatchObject({ status: "in_progress" });
+    expect(going.reasons).toEqual([]);
   });
 
   it("lets a chat do the task its parked task waits for, then gives the parked one back", () => {

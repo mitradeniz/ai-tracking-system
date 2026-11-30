@@ -1227,7 +1227,7 @@ export function runningText(list: RunHealth[] = []): string {
   if (!list.length) return "(none)";
   return list
     .map((h) => {
-      const where = h.where === "terminal" ? `Terminal window${h.window?.question ? ` · ASKS: ${clip(h.window.question, 120)}` : h.window?.limited ? " · waits for the usage limit, goes on by itself" : h.window?.busy ? " · working on a turn" : " · waits for its next message"}${h.window?.usage ? ` · used ${h.window.usage}` : ""}${h.window?.relay === false ? " · the app cannot read it" : ""}` : `${h.provider} in the background`;
+      const where = h.where === "terminal" ? `Terminal window${h.window?.question ? ` · ASKS: ${clip(h.window.question, 120)}` : h.window?.limited ? " · waits for the usage limit, goes on by itself" : h.window?.busy ? " · working on a turn" : h.window?.watching ? ` · watching ${clip(h.window.watching, 140)} (it goes on by itself when that ends)` : " · waits for its next message"}${h.window?.usage ? ` · used ${h.window.usage}` : ""}${h.window?.relay === false ? " · the app cannot read it" : ""}` : `${h.provider} in the background`;
       const head = `- ${h.agent} · ${h.task} · ${where} · ${h.minutes} min${h.quiet !== undefined ? ` · quiet ${h.quiet} min` : ""}${h.pid ? ` · pid ${h.pid}` : ""}`;
       const lines = [
         head,

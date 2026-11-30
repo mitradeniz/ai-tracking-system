@@ -105,6 +105,18 @@ describe("refused steps and decisions", () => {
     expect(cardNote(model(), parked, t)).toMatch(/^Claude Code reached its usage limit; it goes on by itself at /);
   });
 
+  it("shows a task whose chat watches a gate it started as watching, not blocked", () => {
+    const tr = translator("tr");
+    const watched = snap({ status: "in_progress", reason: undefined, reasons: [], lastMessage: "Watching: the PR #4 gate (until 14:05). It reports back when CI ends." });
+    expect(shownStatus(watched)).toBe("watching");
+    expect(problemsOf(model(), watched, t)).toEqual([]);
+    expect(cardNote(model(), watched, tr)).toBe("14:05'e kadar izliyor: the PR #4 gate — It reports back when CI ends.");
+    expect(localMessage("Watching: the deploy", tr)).toBe("İzliyor: the deploy");
+    expect(shownStatus(snap({ status: "in_progress", reason: undefined, reasons: [], lastMessage: "It goes on after watching the deploy." }))).toBe("in_progress");
+    const stalled = snap({ reason: "It watched the deploy until 14:05 and has not gone on since." });
+    expect(cardNote(model(), stalled, tr)).toBe("the deploy izlendi (14:05'e kadar), o zamandan beri ilerlemedi.");
+  });
+
   it("keeps notes apart from problems: they need no answer", () => {
     const done = snap({
       status: "done",

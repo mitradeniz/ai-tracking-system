@@ -10,7 +10,7 @@ import { startServer, type RunningServer } from "../src/index.ts";
 import type { DetectedProvider } from "../src/runners/env.ts";
 import { clearAutoModeCache, helpHasAutoMode, parseAgyModels, parseCodexModels, parseCopilotModels, parseCursorModels } from "../src/runners/env.ts";
 import { claudeMemoryDir, conversationUsage, gitCommonDir, runUsage } from "../src/runners/runs.ts";
-import { normalizeHook } from "../src/runners/hooks.ts";
+import { normalizeHook, watchOf } from "../src/runners/hooks.ts";
 import { normalizeRunner, RunnerStore } from "../src/runners/store.ts";
 import { buildInvocation, DEFAULT_RUNNER, OutputParser, splitArgs } from "../src/runners/providers.ts";
 import { menuKeys, pasteKeys, promptArgument, readQuestion, RELAY, sameFolder, screenText, shq, terminalAppName, terminalScript } from "../src/runners/terminal.ts";
@@ -2014,6 +2014,60 @@ describe("Terminal runs (computer use)", () => {
     // It works again, so the CLI no longer waits: other chats on it get work again.
     state = (await call("GET", `/api/projects/${key}/runners`)).json;
     expect(state.limits).toEqual([]);
+  });
+
+  it("keeps a task in progress while its window watches a gate it started, and counts the window as at work", { timeout: 25000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    const session = res.json.sessionId as string;
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await waitFor("T3", "in_progress");
+    // It starts a monitor on the gate and ends its turn saying so, asking nothing.
+    await hook({ hook_event_name: "PostToolUse", session_id: session, cwd: dir, tool_name: "Monitor", tool_input: { description: "Wait for the PR #42 gate", timeout_ms: 1_800_000 } });
+    expect((await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "The gate for #42 is running; I go on when it ends." })).detail).toBe("watching");
+    expect(await statusOf("T3")).toBe("in_progress");
+    const detail = (await call("GET", `/api/projects/${key}`)).json;
+    expect(detail.board.tasks.find((t: { id: string }) => t.id === "T3").lastMessage).toMatch(/^Watching: Wait for the PR #42 gate \(until \d\d:\d\d\)\. The gate for #42 is running/);
+    expect(running.runs.health(key)[0]?.window?.watching).toMatch(/^Wait for the PR #42 gate until \d\d:\d\d$/);
+    // The watching window counts toward the project's limit: no other window or run starts meanwhile.
+    await setRunner("a", { provider: "codex" });
+    await call("POST", `/api/projects/${key}/runners`, { autoDispatch: true, maxConcurrent: 1 });
+    await new Promise((r) => setTimeout(r, 800));
+    expect(await statusOf("T1")).toBe("ready");
+    await call("POST", `/api/projects/${key}/runners`, { autoDispatch: false });
+    // The monitor tells it the gate ended and it works on: the card no longer says it watches.
+    for (let i = 0; i < 26; i += 1) {
+      await relay.show(`\r\x1b[2K${"✢✳✶✻✽"[i % 5]}\x1b[2C${i % 2 ? "Orbiting…" : "Zesting…"}`);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    await until(async () => /^It goes on after watching Wait for the PR #42 gate\.$/.test((await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3").lastMessage), 4000);
+    expect(await statusOf("T3")).toBe("in_progress");
+    expect(running.runs.health(key)[0]?.window?.watching).toBeUndefined();
+    // A turn that ends with a question still waits for the person.
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "ok" });
+    await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "The gate is still running. Should I also rebase #43?" });
+    await waitFor("T3", "blocked");
+    // A watch that ran out without the session going on: the task waits so someone looks.
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "no" });
+    await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Still watching the gate." });
+    expect(await statusOf("T3")).toBe("in_progress");
+    running.runs.terminals.of(key, "b")!.watchUntil = Date.now() - 11 * 60_000;
+    await waitFor("T3", "blocked", 4000);
+    const t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    expect(t3.reason).toMatch(/^It watched Wait for the PR #42 gate until \d\d:\d\d and has not gone on since\.$/);
+    void relay;
+  });
+
+  it("knows what a tool call starts that the session then waits for", () => {
+    expect(watchOf("Monitor", { description: "Wait for the image builds", timeout_ms: 300_000 })).toEqual({ what: "Wait for the image builds", minutes: 5 });
+    expect(watchOf("Monitor", { description: "gate", timeout: "30m" })).toEqual({ what: "gate", minutes: 30 });
+    expect(watchOf("Monitor", {})).toEqual({ what: "a monitor", minutes: 30 });
+    expect(watchOf("Bash", { command: "make ci-local PR=42", run_in_background: true })).toEqual({ what: "make ci-local PR=42", minutes: 60 });
+    expect(watchOf("Bash", { command: "git status" })).toBeUndefined();
+    expect(watchOf("Read", { file_path: "/x" })).toBeUndefined();
+    expect(normalizeHook({ hook_event_name: "PostToolUse", session_id: "s", tool_name: "Monitor", tool_input: { description: "gate", timeout_ms: 600_000 } })).toMatchObject({ event: "tool", toolName: "Monitor", watch: { what: "gate", minutes: 10 } });
   });
 
   it("keeps a window that is still opening, so a second message does not open another", { timeout: 15000 }, async () => {

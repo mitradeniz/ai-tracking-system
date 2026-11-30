@@ -19,6 +19,33 @@ export interface HookSignal {
   project?: string;
   /** Set when the session is a run started by the tracker itself. */
   runId?: string;
+  /** The tool it used (tool events). */
+  toolName?: string;
+  /** Something it started that runs by itself and that it waits for: a monitor, a background command. */
+  watch?: { what: string; minutes: number };
+}
+
+/**
+ * What a tool call starts that the session then waits for: Claude Code's Monitor ("Wait for the PR
+ * gate", with a timeout), or a command run in the background. Their length, from the timeout when
+ * the tool gives one.
+ */
+export function watchOf(name: string | undefined, input: unknown): HookSignal["watch"] {
+  const o = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const pick = (...keys: string[]) => keys.map((k) => o[k]).find((v): v is string => typeof v === "string" && v.trim() !== "");
+  let minutes: number | undefined;
+  for (const [k, v] of Object.entries(o)) {
+    if (!/timeout/i.test(k)) continue;
+    if (typeof v === "number" && v > 0) minutes = /ms$/i.test(k) || v >= 10_000 ? v / 60_000 : v / 60;
+    else if (typeof v === "string") {
+      const m = /^(\d+(?:\.\d+)?)\s*(ms|s|m|h)?$/i.exec(v.trim());
+      if (m) minutes = Number(m[1]) * ({ ms: 1 / 60_000, s: 1 / 60, m: 1, h: 60 } as Record<string, number>)[(m[2] ?? "m").toLowerCase()]!;
+    }
+  }
+  const clamp = (n: number | undefined, d: number) => Math.min(180, Math.max(1, Math.round(n ?? d)));
+  if (name === "Monitor") return { what: (pick("description", "prompt", "command", "pattern") ?? "a monitor").slice(0, 200), minutes: clamp(minutes, 30) };
+  if (name === "Bash" && o.run_in_background === true) return { what: (pick("description", "command") ?? "a background command").slice(0, 200), minutes: clamp(minutes, 60) };
+  return undefined;
 }
 
 const text = (v: unknown, max = 20000): string | undefined =>
@@ -54,6 +81,8 @@ export function normalizeHook(
       sessionId: text(body.session_id, 200),
       cwd: text(body.cwd, 2000),
       message: event === "attention" ? text(body.message) : event === "stop" ? text(body.last_assistant_message) : undefined,
+      ...(event === "tool" && { toolName: text(body.tool_name, 80) }),
+      ...(event === "tool" && watchOf(text(body.tool_name, 80), body.tool_input) && { watch: watchOf(text(body.tool_name, 80), body.tool_input) }),
     };
   }
   // Codex `notify`: JSON argument with type "agent-turn-complete".

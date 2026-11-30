@@ -50,6 +50,9 @@ export interface LiveWindow extends WindowMeta {
   autoContinue?: boolean;
   /** The reset of the limit it hit last, so the same notice drawn again is taken once. */
   limitUntil?: number;
+  /** It ended its turn watching something it started (a gate, a monitor): what, and until when. */
+  watchWhat?: string;
+  watchUntil?: number;
   /** How much of a limit Claude Code says is used ("94% of the 5-hour limit, resets 3:30am"). */
   usage?: string;
 }
@@ -169,9 +172,10 @@ export class TerminalWindows {
     return [...this.live.values()];
   }
 
-  /** Windows of a project that count as runs going on: working, asking, or just sent something. */
+  /** Windows of a project that count as runs going on: working, asking, watching, or just sent something. */
   active(key: string): number {
-    return this.list().filter((w) => w.key === key && (w.busy || w.question || w.relay === undefined || Date.now() - w.sentAt < 60_000)).length;
+    const now = Date.now();
+    return this.list().filter((w) => w.key === key && (w.busy || w.question || w.relay === undefined || now - w.sentAt < 60_000 || (w.watchUntil ?? 0) > now)).length;
   }
 
   /** The open window of a chat, if any. */

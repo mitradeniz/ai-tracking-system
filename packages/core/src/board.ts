@@ -172,7 +172,11 @@ export function reduceEvents(tasks: Task[], events: TrackEvent[], requireApprova
         r.reason = undefined;
         break;
       case "progress":
-        if (r.status === "idle" || r.status === "dispatched") r.status = "in_progress";
+        // A chat that reports progress works on it (also after it waited, or watches what it started).
+        if (r.status === "idle" || r.status === "dispatched" || r.status === "blocked") {
+          r.status = "in_progress";
+          r.reason = undefined;
+        }
         break;
       case "blocked":
         r.status = "blocked";

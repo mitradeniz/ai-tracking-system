@@ -64,7 +64,7 @@ export interface RunHealth {
   pid?: number;
   /** Its log (background) or what its window shows (Terminal, with the relay). */
   log?: string;
-  window?: { busy: boolean; question?: string; relay?: boolean; usage?: string; limited?: boolean };
+  window?: { busy: boolean; question?: string; relay?: boolean; usage?: string; limited?: boolean; watching?: string };
 }
 
 interface Run extends RunSummary {
@@ -192,6 +192,15 @@ export function limitKeyOf(runner: { provider: string; binary?: string }): strin
 /** A chat whose runs open in a Terminal window (Claude Code, for computer use). */
 export function opensInTerminal(runner: Pick<ChatRunner, "provider" | "terminal">): boolean {
   return runner.provider === "claude" && runner.terminal === true;
+}
+
+/** A window that watched what it started gets this long past the time it gave before it counts as stalled. */
+const WATCH_GRACE_MS = 10 * 60_000;
+
+/** Whether a chat's last message asks the person something (it ends with a question). */
+export function asksPerson(message: string | undefined): boolean {
+  const text = (message ?? "").replace(/```[\s\S]*?```/g, "").trim();
+  return /\?\s*[*_)"'»]*\s*$/.test(text);
 }
 
 const CONTINUE_AFTER_LIMIT =
@@ -331,6 +340,7 @@ export function runnerPreamble(taskId: string, runner: ChatRunner, language = "E
       : `You were started by AI Tracking System for task ${taskId}. Nobody watches this session live: a person reads your final message in the tracker and can reply to it.`,
     `- Reporting: skip the HTTP call and the report files described below. Just end your final message with the aitrack-report block; the tracker reads it from your output.`,
     `- Solve what you can yourself before asking. Find missing facts with read-only commands (the folders, git, this computer, running services). When a choice is low-risk and easy to undo, take the sensible option, say so in the summary and carry on.`,
+    `- When you wait for something you started that runs by itself (a CI gate, a build, a deploy, a long test run), do not stop to ask whether to wait: wait for it with a monitor or a background command that tells you when it ends, and go on then. If your turn ends while it still runs, end with an aitrack-report of status "progress" whose summary starts with "Watching:" and says what you wait for: the task stays in progress instead of waiting for a reply.`,
     `- Do not stop for something another chat will provide (images, a reference pack, an API that is not merged) or a check that cannot run here: use a placeholder or a mock, finish the task, and list the rest under "followUps" with the task it needs in "after". They become proposed tasks.`,
     `- If your permissions or the sandbox refuse a step, do not stop for it: find another way or finish the rest without it, and list it under "issues" with "permission" (see PERMISSIONS below) so the person can allow it for you. Do not ask the person to run it for you.`,
     `- Report status "blocked" only for what you cannot decide or do yourself: a choice between real alternatives, or something only a person can do. Put one clear question in ${language} in "reason", and give each decision as one "needs-you" issue with "choices", your recommendation first.`,
@@ -377,6 +387,8 @@ export class RunManager extends EventEmitter {
   terminalPlatform: NodeJS.Platform = process.platform;
   /** Hook signals seen in the last seconds: the tracker's own hooks and the person's may both send one. */
   private recentHooks = new Map<string, number>();
+  /** What a session (by its id) started and waits for: a monitor, a background command. */
+  private watches = new Map<string, { key: string; agent: string; task: string; what: string; until: number }>();
   /** The Terminal windows chats run in (kept on disk, known again after a restart). */
   readonly terminals: TerminalWindows;
   private windowTimer: NodeJS.Timeout | null = null;
@@ -661,7 +673,14 @@ export class RunManager extends EventEmitter {
         minutes: minutes(Date.parse(r?.startedAt ?? w.openedAt)),
         ...(w.relay === true && { quiet: minutes(w.changedAt) }),
         last: lastLines(r),
-        window: { busy: w.busy, ...(w.question && { question: w.question.text }), ...(w.relay !== undefined && { relay: w.relay }), ...(w.usage && { usage: w.usage }), ...(w.autoContinue && { limited: true }) },
+        window: {
+          busy: w.busy,
+          ...(w.question && { question: w.question.text }),
+          ...(w.relay !== undefined && { relay: w.relay }),
+          ...(w.usage && { usage: w.usage }),
+          ...(w.autoContinue && { limited: true }),
+          ...(w.watchUntil && w.watchUntil > Date.now() && { watching: `${w.watchWhat ?? "what it started"} until ${new Date(w.watchUntil).toTimeString().slice(0, 5)}` }),
+        },
         ...(pid && { pid }),
         ...(w.relay === true && { log: this.terminals.file(w.run, "screen") }),
       });
@@ -1284,6 +1303,21 @@ export class RunManager extends EventEmitter {
           w.limitUntil = undefined;
         }
         await this.goesOn(w);
+        // What it watched told it something: it works on, no longer only watches.
+        if (w.watchUntil !== undefined) await this.backFromWatch(w);
+      }
+      // It watched until the time it gave and did not go on: the task waits, so the manager or the person looks.
+      if (w.watchUntil && !w.busy && Date.now() > w.watchUntil + WATCH_GRACE_MS) {
+        const what = w.watchWhat ?? "what it started";
+        const until = new Date(w.watchUntil).toTimeString().slice(0, 5);
+        w.watchUntil = undefined;
+        try {
+          if (this.manager.context(w.key).board.byId.get(w.task)?.status === "in_progress") {
+            await this.manager.addEvent(w.key, { type: "blocked", task: w.task, agent: w.agent, reason: `It watched ${what} until ${until} and has not gone on since.` }, "runner");
+          }
+        } catch {
+          // The project is no longer open.
+        }
       }
       const q = this.terminals.question(w);
       if (!q) {
@@ -1337,6 +1371,32 @@ export class RunManager extends EventEmitter {
       if (status && status !== "done" && status !== "review") {
         await this.manager.addEvent(w.key, { type: "blocked", task: w.task, agent: w.agent, reason: limitReason(name, hit.until), message: clip(hit.message, 1000) }, "runner");
       }
+    } catch {
+      // The project is no longer open.
+    }
+  }
+
+  /** Its window counts as at work while it watches what it started, and is checked when that should be over. */
+  private watching(sessionId: string | undefined, key: string, watch: { what: string; until: number }): void {
+    for (const w of this.terminals.list()) {
+      if (w.key !== key || w.sessionId !== sessionId) continue;
+      w.watchWhat = watch.what;
+      w.watchUntil = watch.until;
+      // Only spinning that starts after this counts as going on (the turn that just ended spun too).
+      w.activeSince = undefined;
+      this.note(w, `👁 Watching ${watch.what} until ${new Date(watch.until).toTimeString().slice(0, 5)}; the task stays in progress.`);
+    }
+  }
+
+  /** It works again after it watched what it started: the card says so instead of "Watching". */
+  private async backFromWatch(w: LiveWindow): Promise<void> {
+    const what = w.watchWhat ?? "what it started";
+    w.watchUntil = undefined;
+    w.watchWhat = undefined;
+    try {
+      const view = this.manager.context(w.key).board.byId.get(w.task);
+      if (view?.status !== "in_progress" || !view.runtime.lastMessage?.startsWith("Watching: ")) return;
+      await this.manager.addEvent(w.key, { type: "progress", task: w.task, agent: w.agent, message: clip(`It goes on after watching ${what}.`, 1000) }, "runner");
     } catch {
       // The project is no longer open.
     }
@@ -1859,6 +1919,12 @@ export class RunManager extends EventEmitter {
     // It used a tool: it works. After a question the person answered in its window (a permission, an
     // input), or a command it waited for in the background, the session goes on without a new prompt.
     if (signal.event === "tool") {
+      // It started something that runs by itself and that it will wait for.
+      if (signal.watch && signal.sessionId) {
+        const until = Date.now() + signal.watch.minutes * 60_000;
+        this.watches.set(signal.sessionId, { key, agent, task, what: signal.watch.what, until });
+        if (this.watches.size > 200) this.watches.delete(this.watches.keys().next().value!);
+      }
       // A task parked until other tasks are done stays parked.
       if (board.byId.get(task)?.reasons.some((r) => r.kind === "waiting_for")) return { handled: false, detail: "Waits for other tasks.", task };
       if (status === "blocked" || status === "dispatched") {
@@ -1869,10 +1935,23 @@ export class RunManager extends EventEmitter {
     }
     if (signal.event === "stop") {
       const report = signal.message ? this.reportFrom(signal.message, task) : null;
+      const watch = signal.sessionId ? this.watches.get(signal.sessionId) : undefined;
+      if (watch && watch.until <= Date.now()) this.watches.delete(signal.sessionId!);
       if (report) {
         await this.manager.recordReport({ ...report, agent: report.agent ?? agent, project: undefined }, "hook", key);
+        // "Watching: …" in a progress report: it waits for what it started.
+        if (report.status === "progress") this.watching(signal.sessionId, key, watch && watch.until > Date.now() ? watch : { what: clip((report.summary ?? "").replace(/^watching:\s*/i, "") || "what it started", 200), until: Date.now() + 60 * 60_000 });
         return { handled: true, detail: `report ${report.status}`, task };
       }
+      // It ended its turn while something it started still runs (a gate, a monitor), and it asks the
+      // person nothing: it watches, it does not wait for a reply.
+      if ((status === "dispatched" || status === "in_progress") && watch && watch.until > Date.now() && watch.task === task && !asksPerson(signal.message)) {
+        const at = new Date(watch.until).toTimeString().slice(0, 5);
+        await this.manager.addEvent(key, { type: "progress", task, agent, message: clip(`Watching: ${watch.what} (until ${at}).${signal.message ? ` ${signal.message}` : ""}`, 4000) }, "hook");
+        this.watching(signal.sessionId, key, watch);
+        return { handled: true, detail: "watching", task };
+      }
+      for (const w of this.terminals.list()) if (w.sessionId === signal.sessionId) w.watchUntil = undefined;
       if (status === "dispatched" || status === "in_progress") {
         await this.manager.addEvent(
           key,
