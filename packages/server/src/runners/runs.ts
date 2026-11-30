@@ -64,7 +64,7 @@ export interface RunHealth {
   pid?: number;
   /** Its log (background) or what its window shows (Terminal, with the relay). */
   log?: string;
-  window?: { busy: boolean; question?: string; relay?: boolean };
+  window?: { busy: boolean; question?: string; relay?: boolean; usage?: string; limited?: boolean };
 }
 
 interface Run extends RunSummary {
@@ -661,7 +661,7 @@ export class RunManager extends EventEmitter {
         minutes: minutes(Date.parse(r?.startedAt ?? w.openedAt)),
         ...(w.relay === true && { quiet: minutes(w.changedAt) }),
         last: lastLines(r),
-        window: { busy: w.busy, ...(w.question && { question: w.question.text }), ...(w.relay !== undefined && { relay: w.relay }) },
+        window: { busy: w.busy, ...(w.question && { question: w.question.text }), ...(w.relay !== undefined && { relay: w.relay }), ...(w.usage && { usage: w.usage }), ...(w.autoContinue && { limited: true }) },
         ...(pid && { pid }),
         ...(w.relay === true && { log: this.terminals.file(w.run, "screen") }),
       });
@@ -1263,11 +1263,26 @@ export class RunManager extends EventEmitter {
       }
       if (w.relay !== true) continue;
       if (knew !== true) this.relayMissing = false;
-      const changed = this.terminals.read(w);
+      const fresh = this.terminals.read(w);
       this.terminals.settle(w);
-      // It works again (an answer typed in the window, a background command that ended): the board follows.
-      if (this.terminals.working(w, changed)) {
+      // The plan's limit, as Claude Code says it in the window (no hook tells it).
+      if (fresh) {
+        const news = this.terminals.limitNews(fresh);
+        if (news.used) w.usage = news.used;
+        if (news.hit) await this.windowLimit(w, news.hit, news.autoContinue === true);
+        else if (news.autoContinue && w.autoContinue === undefined) w.autoContinue = true;
+      }
+      // It works again (an answer typed in the window, a background command that ended, the limit
+      // that reset): the board follows.
+      if (!w.question && this.terminals.working(w, fresh)) {
         w.busy = true;
+        w.autoContinue = undefined;
+        // Working again after the limit it hit (the reset came, or the person went on with extra
+        // usage): the CLI no longer waits, and other chats on it get work again.
+        if (w.limitUntil !== undefined) {
+          this.liftLimit(limitKeyOf(this.store.chat(w.key, w.agent)), w.limitUntil);
+          w.limitUntil = undefined;
+        }
         await this.goesOn(w);
       }
       const q = this.terminals.question(w);
@@ -1290,6 +1305,40 @@ export class RunManager extends EventEmitter {
         }
       }
       await this.cardFor(w, q);
+    }
+  }
+
+  /**
+   * Claude Code hit its plan's limit in a window: the CLI waits like it does for a run in the
+   * background (other chats on it get nothing until it resets), and the task waits with the reset
+   * time. When Claude Code goes on by itself at the reset ("Continuing automatically"), the tracker
+   * does not send it the go-on; otherwise it writes it into the window then.
+   */
+  private async windowLimit(w: LiveWindow, line: string, autoContinue: boolean): Promise<void> {
+    const runner = this.store.chat(w.key, w.agent);
+    const id = limitKeyOf(runner);
+    const name = PROVIDER_INFO.claude.name;
+    const hit = usageLimit(line, Date.now(), { provider: "claude", windowStart: this.windows.get(id) });
+    if (!hit) return;
+    w.busy = false;
+    w.activeSince = undefined;
+    w.autoContinue = autoContinue || w.autoContinue === true;
+    // Claude Code draws the notice again as its screen changes: it is taken once.
+    if (w.limitUntil === hit.until) return;
+    w.limitUntil = hit.until;
+    const known = this.limits.get(id);
+    if (!known || known.until !== hit.until) {
+      this.lastLimit.set(id, { basis: hit.basis, at: Date.now() });
+      this.setLimit({ id, cli: name, until: hit.until, known: hit.known, basis: hit.basis, message: hit.message });
+    }
+    this.note(w, `⏳ ${name}: usage limit reached in its window; ${autoContinue ? "Claude Code goes on by itself" : "the task goes on"} at ${new Date(hit.until).toISOString()}`);
+    try {
+      const status = this.manager.context(w.key).board.byId.get(w.task)?.status;
+      if (status && status !== "done" && status !== "review") {
+        await this.manager.addEvent(w.key, { type: "blocked", task: w.task, agent: w.agent, reason: limitReason(name, hit.until), message: clip(hit.message, 1000) }, "runner");
+      }
+    } catch {
+      // The project is no longer open.
     }
   }
 
@@ -1424,6 +1473,7 @@ export class RunManager extends EventEmitter {
     if (w.relay === undefined) return "its Terminal window is still opening";
     if (w.question) return `its Terminal window waits for an answer: "${w.question.text}"`;
     if (w.busy) return `it is working in its Terminal window (task ${w.task})`;
+    if (w.autoContinue) return "Claude Code goes on by itself in its Terminal window when the usage limit resets";
     return null;
   }
 
@@ -1954,6 +2004,21 @@ export class RunManager extends EventEmitter {
           this.errors.set(`${key}:${agent}`, (e as Error).message);
         }
       }
+      this.emit("runners", { key });
+      this.scheduleAuto(key);
+    }
+  }
+
+  /** A limit that is over before its time (a window works again): forgotten, and dispatch resumes. */
+  private liftLimit(id: string, until: number): void {
+    const limit = this.limits.get(id);
+    if (!limit || limit.until !== until) return;
+    this.limits.delete(id);
+    const timer = this.limitTimers.get(id);
+    if (timer) clearTimeout(timer);
+    this.limitTimers.delete(id);
+    void this.persistLimits();
+    for (const key of this.manager.keys()) {
       this.emit("runners", { key });
       this.scheduleAuto(key);
     }

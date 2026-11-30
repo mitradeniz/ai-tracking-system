@@ -1965,16 +1965,55 @@ describe("Terminal runs (computer use)", () => {
     expect((await hook({ hook_event_name: "PostToolUse", session_id: session, cwd: dir, tool_name: "Bash" })).detail).toBe("started");
     await waitFor("T3", "in_progress");
     // A turn that ends with a question, then an answer typed in the window that the tracker only sees
-    // on the screen: Claude Code's spinner and "esc to interrupt" for a few seconds.
+    // on the screen: Claude Code's spinner turning for a few seconds.
     await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Which one?" });
     await waitFor("T3", "blocked");
     for (let i = 0; i < 26; i += 1) {
-      await relay.show(`\r\x1b[2K✢ Working… (${i}s · esc to interrupt)`);
+      await relay.show(`\r\x1b[2K${"✢✳✶✻✽"[i % 5]}\x1b[2C${i % 2 ? "Orbiting…" : "Zesting…"}`);
       await new Promise((r) => setTimeout(r, 200));
     }
     await waitFor("T3", "in_progress", 4000);
     const events = (await call("GET", `/api/projects/${key}`)).json.events.filter((e: { task: string; message?: string }) => e.task === "T3" && e.message === "It goes on in its Terminal window.");
     expect(events).toHaveLength(1);
+  });
+
+  it("catches the plan's limit Claude Code hits in a window: the CLI waits, the task waits, Claude Code goes on by itself", { timeout: 25000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: res.json.sessionId, cwd: dir, prompt: "go" });
+    await waitFor("T3", "in_progress");
+    // How much is used, as Claude Code shows it under its prompt.
+    await relay.show("\r\n  You've used 94% of your 5-hour limit · resets 3:30am (Europe/Istanbul) · /upgrade to keep using Claude Code\r\n");
+    await until(() => running.runs.health(key)[0]?.window?.usage === "94% of the 5-hour limit, resets 3:30am");
+    // The limit: no hook says so, only the window.
+    await relay.show(
+      "\r\n  ⎿  You've hit your 5-hour limit · resets 3:30am (Europe/Istanbul)\r\n\r\n⏺ Usage limit reached · set to continue automatically at\r\n  3:30am\r\n\x1b[2m────────\x1b[22m\r\n❯ \r\n\x1b[2m────────\x1b[22m\r\n  ⚠ Usage limit reached · limit resets 3:30am\r\n  Continuing automatically at 3:30am · Esc to cancel · /usage-credits to continue now\r\n",
+    );
+    await waitFor("T3", "blocked", 6000);
+    let state = (await call("GET", `/api/projects/${key}/runners`)).json;
+    expect(state.limits).toMatchObject([{ agent: "b", cli: "Claude Code", known: true, basis: "message" }]);
+    const t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    expect(t3.reason).toMatch(/usage limit/i);
+    // Claude Code goes on by itself: the tracker does not write the go-on into the window.
+    expect(running.runs.terminalBlocker(key, "b")).toMatch(/goes on by itself/);
+    expect(running.runs.health(key)[0]?.window?.limited).toBe(true);
+    // The notice drawn again is taken once.
+    await relay.show("\r\n  ⚠ Usage limit reached · limit resets 3:30am\r\n");
+    await new Promise((r) => setTimeout(r, 2500));
+    const events = (await call("GET", `/api/projects/${key}`)).json.events.filter((e: { task: string; type: string }) => e.task === "T3" && e.type === "blocked");
+    expect(events).toHaveLength(1);
+    // The limit reset (or the person went on with extra usage) and it goes on: the task is in progress again.
+    for (let i = 0; i < 26; i += 1) {
+      await relay.show(`\r\x1b[2K${"✢✳✶✻✽"[i % 5]}\x1b[2C${i % 2 ? "Orbiting…" : "Zesting…"}`);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    await waitFor("T3", "in_progress", 4000);
+    expect(running.runs.terminalBlocker(key, "b")).toMatch(/working/);
+    // It works again, so the CLI no longer waits: other chats on it get work again.
+    state = (await call("GET", `/api/projects/${key}/runners`)).json;
+    expect(state.limits).toEqual([]);
   });
 
   it("keeps a window that is still opening, so a second message does not open another", { timeout: 15000 }, async () => {

@@ -43,8 +43,15 @@ export interface LiveWindow extends WindowMeta {
   tail: string;
   offset: number;
   changedAt: number;
-  /** Since when its screen has kept changing (Claude Code's spinner while it works). */
+  /** Since when Claude Code's spinner has kept turning, and when it last turned. */
   activeSince?: number;
+  spunAt?: number;
+  /** It hit its plan's limit and Claude Code goes on by itself when it resets. */
+  autoContinue?: boolean;
+  /** The reset of the limit it hit last, so the same notice drawn again is taken once. */
+  limitUntil?: number;
+  /** How much of a limit Claude Code says is used ("94% of the 5-hour limit, resets 3:30am"). */
+  usage?: string;
 }
 
 const TAIL = 30_000;
@@ -52,8 +59,10 @@ const TAIL = 30_000;
 export const QUIET_MS = 1_200;
 /** A window whose relay did not start in this time runs without it (no Python 3 on this Mac). */
 const RELAY_WAIT_MS = 15_000;
-/** How long a window's screen must keep changing before it counts as working. */
+/** How long Claude Code's spinner must keep turning before the window counts as working. */
 const WORKING_MS = 3_000;
+/** Claude Code's spinner glyphs, and its "esc to interrupt" hint. */
+const SPINNER = /[✢✳✶✻✽]|esc to interrupt/;
 /** A window just opened counts as open this long before its launcher has written its process id. */
 const STARTING_MS = 60_000;
 
@@ -194,20 +203,20 @@ export class TerminalWindows {
     else if (Date.now() - Date.parse(w.openedAt) > RELAY_WAIT_MS) w.relay = false;
   }
 
-  /** Reads what the window showed since the last look. Returns whether it changed. */
-  read(w: LiveWindow): boolean {
+  /** Reads what the window showed since the last look. Returns the new text, or null when nothing changed. */
+  read(w: LiveWindow): string | null {
     const file = this.file(w.run, "screen");
     let size: number;
     try {
       size = statSync(file).size;
     } catch {
-      return false;
+      return null;
     }
     if (size < w.offset) {
       w.offset = 0;
       w.tail = "";
     }
-    if (size === w.offset) return false;
+    if (size === w.offset) return null;
     const start = Math.max(w.offset, size - 256 * 1024);
     const buf = Buffer.alloc(size - start);
     let fd: number | undefined;
@@ -215,14 +224,31 @@ export class TerminalWindows {
       fd = openSync(file, "r");
       readSync(fd, buf, 0, buf.length, start);
     } catch {
-      return false;
+      return null;
     } finally {
       if (fd !== undefined) closeSync(fd);
     }
     w.offset = size;
-    w.tail = (w.tail + buf.toString("utf8")).slice(-TAIL);
+    const text = buf.toString("utf8");
+    w.tail = (w.tail + text).slice(-TAIL);
     w.changedAt = Date.now();
-    return true;
+    return text;
+  }
+
+  /**
+   * What Claude Code says about its plan's limits in new output: the limit it hit (and whether it will
+   * go on by itself when it resets), or how much of a limit is used.
+   */
+  limitNews(text: string): { hit?: string; autoContinue?: boolean; used?: string } {
+    const lines = screenText(text).split("\n").filter(Boolean);
+    const out: { hit?: string; autoContinue?: boolean; used?: string } = {};
+    for (const line of lines) {
+      if (/you'?ve hit your [^·]*limit|usage limit reached/i.test(line) && (!out.hit || /resets/i.test(line))) out.hit = line.replace(/^[⎿⚠⏺\s]+/, "");
+      if (/continu(?:e|ing) automatically/i.test(line)) out.autoContinue = true;
+      const used = /you'?ve used (\d+)% of your ([^·]+?) limit\s*·\s*resets ([^·(…]+)/i.exec(line);
+      if (used) out.used = `${used[1]}% of the ${used[2]!.trim()} limit, resets ${used[3]!.trim()}`;
+    }
+    return out;
   }
 
   /** The question on the window's screen now, when it has been still for a moment. */
@@ -232,25 +258,25 @@ export class TerminalWindows {
   }
 
   /**
-   * Whether Claude Code works in the window now: its screen has kept changing for a few seconds and
-   * shows its "esc to interrupt" line (its spinner). A question waiting for an answer, or the prompt
-   * waiting for a message, is still; typing does not show that line.
+   * Whether Claude Code works in the window now: its spinner (✢ ✳ ✶ ✻ ✽ and a word, redrawn several
+   * times a second) has kept turning for a few seconds. A question waiting for an answer, the prompt
+   * waiting for a message, a limit notice or typing do not turn it.
    */
-  working(w: LiveWindow, changed: boolean): boolean {
+  working(w: LiveWindow, fresh: string | null): boolean {
     const now = Date.now();
-    if (changed) w.activeSince ??= now;
-    else if (now - w.changedAt > 1500) w.activeSince = undefined;
-    if (!w.activeSince || now - w.activeSince < WORKING_MS) return false;
-    return /esc to interrupt/i.test(screenText(w.tail.slice(-3000)));
+    if (fresh !== null && SPINNER.test(fresh)) {
+      w.activeSince ??= now;
+      w.spunAt = now;
+    } else if (now - (w.spunAt ?? 0) > 1500) w.activeSince = undefined;
+    return w.activeSince !== undefined && now - w.activeSince >= WORKING_MS;
   }
 
   /**
-   * A window marked busy whose screen has been still for a minute without Claude Code's "esc to
-   * interrupt" line is not working (a turn interrupted with Esc sends no stop hook).
+   * A window marked busy whose screen has been still for a minute is not working: its spinner would
+   * have moved (a turn interrupted with Esc sends no stop hook).
    */
   settle(w: LiveWindow): void {
-    if (!w.busy || w.relay !== true || Date.now() - w.changedAt < 60_000) return;
-    if (!/esc to interrupt/i.test(screenText(w.tail.slice(-4000)))) w.busy = false;
+    if (w.busy && w.relay === true && Date.now() - w.changedAt >= 60_000) w.busy = false;
   }
 
   /** Whether Claude Code may be told yes to this question for the chat: it is about a folder the tracker gave it. */
