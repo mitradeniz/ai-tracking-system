@@ -288,13 +288,13 @@ export interface WindowQuestion {
   options: string[];
   /** The option the cursor is on. */
   selected: number;
-  /** Same question, same text: answered once. */
+  /** Same question, same text (the cursor aside). */
   signature: string;
 }
 
 /** Lines of Claude Code's own screen when it waits at its prompt or works: a menu above them is gone. */
 const MAIN_SCREEN = /\/effort\b|shift\+tab to cycle|\? for shortcuts|esc to interrupt|bypass permissions on|auto mode on|accept edits on/i;
-const MENU_END = /enter to confirm|esc to cancel/i;
+export const MENU_END = /enter to confirm|esc to cancel/i;
 const POINTER = /^❯\s*/;
 
 /**

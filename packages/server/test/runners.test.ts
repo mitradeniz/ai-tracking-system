@@ -1850,6 +1850,42 @@ describe("Terminal runs (computer use)", () => {
     expect(opened).toHaveLength(1);
   });
 
+  it("does not take the question it just answered for a new one while the window still shows it", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    const trust = dialogs.trust!.replace("{{DIR}}", dir);
+    await relay.show(trust);
+    await until(async () => (await relay.typed()).includes("\r"));
+    // Claude Code loads a long conversation and draws nothing new for a while: the screen still
+    // shows the question, which is not asked again (no card, no second answer).
+    await new Promise((r) => setTimeout(r, 3000));
+    let t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    expect(t3.status).not.toBe("blocked");
+    expect((t3.issues ?? []).filter((i: { title: string }) => i.title.startsWith(WINDOW_ASKS))).toEqual([]);
+    expect(await relay.typed()).toBe("\x1b[B\r");
+    // Drawn anew, it is asked again: answered once more (the keys may have been lost).
+    await relay.show(trust);
+    await until(async () => (await relay.typed()).split("\r").length > 2);
+    expect(await relay.typed()).toBe("\x1b[B\r\x1b[B\r");
+    // Once more: left to the person or the manager.
+    await relay.show(trust);
+    await waitFor("T3", "blocked", 8000);
+    t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    expect(t3.issues.filter((i: { title: string }) => i.title.startsWith(WINDOW_ASKS))).toHaveLength(1);
+    expect(await relay.typed()).toBe("\x1b[B\r\x1b[B\r");
+    // Someone answered it in the window; an option picked on the card afterwards types nothing into
+    // its prompt, and the card closes.
+    await relay.show(`${dialogs.afterTrust!}\r\n> \r\n  ? for shortcuts\r\n`);
+    const late = await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "⧉ answer 1", task: "T3" });
+    expect(late.status).toBe(409);
+    expect(late.json.error).toMatch(/no longer asks|asks nothing/);
+    expect(await relay.typed()).toBe("\x1b[B\r\x1b[B\r");
+    t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    expect(t3.issues.find((i: { title: string }) => i.title.startsWith(WINDOW_ASKS)).state).toBe("resolved");
+  });
+
   it("writes the next messages into the open window, keeps one window per chat and per task, and ends it when asked", { timeout: 20000 }, async () => {
     const opened = catchTerminal();
     await setRunner("b", { provider: "claude", access: "full", terminal: true });

@@ -1,6 +1,6 @@
 import { closeSync, constants, existsSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
-import { menuKeys, pasteKeys, pidAlive, readQuestion, sameFolder, screenText, type WindowQuestion } from "./terminal.ts";
+import { MENU_END, menuKeys, pasteKeys, pidAlive, readQuestion, sameFolder, screenText, type WindowQuestion } from "./terminal.ts";
 
 /**
  * The Terminal windows chats run in, as the tracker keeps track of them. Each window has files under
@@ -37,8 +37,14 @@ export interface LiveWindow extends WindowMeta {
   question?: WindowQuestion;
   /** The question was put on the task as a problem for the person or the manager. */
   carded?: boolean;
-  /** Questions answered for it, by their signature: one that comes back is left to the person. */
-  answered: Set<string>;
+  /** Questions answered in it, by their signature, and how many times. */
+  answered: Map<string, number>;
+  /**
+   * What it drew since an option was last picked in it. Until Claude Code draws what comes next
+   * (a slow start, a long conversation to load), the screen still shows the question it was asked:
+   * only a menu drawn anew is asked again.
+   */
+  sinceAnswer?: string;
   /** The end of what it showed, and how far the screen file was read. */
   tail: string;
   offset: number;
@@ -87,7 +93,7 @@ export class TerminalWindows {
 
   /** A window just opened. */
   add(meta: WindowMeta): LiveWindow {
-    const w: LiveWindow = { ...meta, current: meta.run, busy: false, sentAt: Date.now(), answered: new Set(), tail: "", offset: 0, changedAt: Date.now() };
+    const w: LiveWindow = { ...meta, current: meta.run, busy: false, sentAt: Date.now(), answered: new Map(), tail: "", offset: 0, changedAt: Date.now() };
     this.live.set(meta.run, w);
     this.save(w);
     return w;
@@ -209,32 +215,13 @@ export class TerminalWindows {
 
   /** Reads what the window showed since the last look. Returns the new text, or null when nothing changed. */
   read(w: LiveWindow): string | null {
-    const file = this.file(w.run, "screen");
-    let size: number;
-    try {
-      size = statSync(file).size;
-    } catch {
-      return null;
-    }
-    if (size < w.offset) {
-      w.offset = 0;
-      w.tail = "";
-    }
-    if (size === w.offset) return null;
-    const start = Math.max(w.offset, size - 256 * 1024);
-    const buf = Buffer.alloc(size - start);
-    let fd: number | undefined;
-    try {
-      fd = openSync(file, "r");
-      readSync(fd, buf, 0, buf.length, start);
-    } catch {
-      return null;
-    } finally {
-      if (fd !== undefined) closeSync(fd);
-    }
-    w.offset = size;
-    const text = buf.toString("utf8");
+    const unread = this.unread(w);
+    if (!unread) return null;
+    if (unread.from === 0 && w.offset > 0) w.tail = "";
+    w.offset = unread.size;
+    const text = unread.text;
     w.tail = (w.tail + text).slice(-TAIL);
+    if (w.sinceAnswer !== undefined) w.sinceAnswer = (w.sinceAnswer + text).slice(-TAIL);
     w.changedAt = Date.now();
     return text;
   }
@@ -259,6 +246,46 @@ export class TerminalWindows {
   question(w: LiveWindow): WindowQuestion | null {
     if (Date.now() - w.changedAt < QUIET_MS) return null;
     return readQuestion(screenText(w.tail));
+  }
+
+  /**
+   * Whether the question on its screen is still the one already answered there, drawn before the
+   * answer: Claude Code has not drawn a menu since (moving the cursor redraws only the options).
+   */
+  stillShowsAnswered(w: LiveWindow, q: WindowQuestion): boolean {
+    return w.answered.has(q.signature) && w.sinceAnswer !== undefined && !MENU_END.test(screenText(w.sinceAnswer));
+  }
+
+  /** The question its screen shows right now, still or not, with what it drew since the last look. */
+  shown(w: LiveWindow): WindowQuestion | null {
+    const unread = this.unread(w);
+    const tail = unread ? (unread.from === 0 && w.offset > 0 ? "" : w.tail) + unread.text : w.tail;
+    return readQuestion(screenText(tail.slice(-TAIL)));
+  }
+
+  /** What its screen file holds past what was read (the file starts over when it grows too big). */
+  private unread(w: LiveWindow): { text: string; from: number; size: number } | null {
+    const file = this.file(w.run, "screen");
+    let size: number;
+    try {
+      size = statSync(file).size;
+    } catch {
+      return null;
+    }
+    const from = size < w.offset ? 0 : w.offset;
+    if (size === from) return null;
+    const start = Math.max(from, size - 256 * 1024);
+    const buf = Buffer.alloc(size - start);
+    let fd: number | undefined;
+    try {
+      fd = openSync(file, "r");
+      readSync(fd, buf, 0, buf.length, start);
+    } catch {
+      return null;
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+    return { text: buf.toString("utf8"), from, size };
   }
 
   /**
@@ -321,7 +348,8 @@ export class TerminalWindows {
       await sleep(350);
     }
     this.type(w, "\r");
-    w.answered.add(q.signature);
+    w.answered.set(q.signature, (w.answered.get(q.signature) ?? 0) + 1);
+    w.sinceAnswer = "";
     w.question = undefined;
     w.carded = false;
     // What it shows next is read fresh.

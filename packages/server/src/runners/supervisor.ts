@@ -819,6 +819,11 @@ export class Supervisor extends EventEmitter {
               try {
                 await this.runs.answerWindow(key, item.agent, Number(a.choice), "manager");
               } catch (e) {
+                // Answered in the window before the manager looked: nothing left to pick.
+                if (/no longer asks/.test((e as Error).message)) {
+                  done(type, task, true, `${issue.title} → answered already in its window`);
+                  break;
+                }
                 throw new Error(`${(e as Error).message}${/person/.test((e as Error).message) ? "; left for the person." : ""}`);
               }
               await note(task, `picked "${choice.label}" in its Terminal window for "${issue.title.slice(WINDOW_ASKS.length)}"`);

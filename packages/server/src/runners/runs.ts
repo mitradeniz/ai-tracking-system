@@ -1325,8 +1325,13 @@ export class RunManager extends EventEmitter {
         continue;
       }
       if (w.question?.signature === q.signature && (w.carded || w.answered.has(q.signature))) continue;
+      // Picked a moment ago, and Claude Code has drawn nothing new yet (it loads a long conversation,
+      // say): what the screen shows is the question already answered, not a new one.
+      if (this.terminals.stillShowsAnswered(w, q)) continue;
       w.question = q;
-      if (this.terminals.answersItself(w, q) && !w.answered.has(q.signature)) {
+      // A question about its own folders that comes back is answered once more (the keys may have
+      // been lost); one that comes back again is left to the person or the manager.
+      if (this.terminals.answersItself(w, q) && (w.answered.get(q.signature) ?? 0) < 2) {
         const yes = q.options.findIndex((o) => /^yes/i.test(o));
         if (yes >= 0) {
           try {
@@ -1474,6 +1479,14 @@ export class RunManager extends EventEmitter {
     const q = w?.question;
     if (!w || !q) throw new HttpError(409, "This chat's Terminal window asks nothing now.");
     if (by === "manager" && q.kind === "bypass") throw new HttpError(409, "Accepting Claude Code's full access warning is the person's to do, once.");
+    // Only the question it still asks: keys meant for a menu that is gone would go into its prompt.
+    const shown = this.terminals.shown(w);
+    if (!shown || shown.signature !== q.signature || this.terminals.stillShowsAnswered(w, shown)) {
+      w.question = undefined;
+      w.carded = false;
+      await this.closeCards(key, w.task);
+      throw new HttpError(409, "Its Terminal window no longer asks this: it was answered already (its card is closed).");
+    }
     try {
       await this.terminals.answer(w, option);
     } catch (e) {
