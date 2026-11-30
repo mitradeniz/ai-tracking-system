@@ -23,6 +23,18 @@ export interface HookSignal {
   toolName?: string;
   /** Something it started that runs by itself and that it waits for: a monitor, a background command. */
   watch?: { what: string; minutes: number };
+  /** The kind of a notification (Claude Code's notification_type: permission_prompt, idle_prompt, …). */
+  notice?: string;
+}
+
+/**
+ * Notifications that ask the person for nothing: Claude Code's "Claude is waiting for your input"
+ * (sent a minute after a turn ended, whatever that turn's end meant), a sign-in that worked, a
+ * background agent that finished, a note it chose to send. The turn's end already told what waits.
+ */
+export function idleNotice(signal: Pick<HookSignal, "notice" | "message">): boolean {
+  if (signal.notice) return ["idle_prompt", "auth_success", "agent_completed", "push_notification"].includes(signal.notice);
+  return /^claude is waiting for your input\.?$/i.test((signal.message ?? "").trim());
 }
 
 /**
@@ -44,7 +56,13 @@ export function watchOf(name: string | undefined, input: unknown): HookSignal["w
   }
   const clamp = (n: number | undefined, d: number) => Math.min(180, Math.max(1, Math.round(n ?? d)));
   if (name === "Monitor") return { what: (pick("description", "prompt", "command", "pattern") ?? "a monitor").slice(0, 200), minutes: clamp(minutes, 30) };
-  if (name === "Bash" && o.run_in_background === true) return { what: (pick("description", "command") ?? "a background command").slice(0, 200), minutes: clamp(minutes, 60) };
+  if (name === "Bash" && o.run_in_background === true) {
+    // Its description, or the command's first line (a wait loop can be long).
+    const described = pick("description");
+    const command = pick("command")?.trim().split("\n")[0];
+    const what = described ?? (command && command.length > 100 ? `${command.slice(0, 99)}…` : command) ?? "a background command";
+    return { what: what.slice(0, 200), minutes: clamp(minutes, 60) };
+  }
   return undefined;
 }
 
@@ -81,6 +99,7 @@ export function normalizeHook(
       sessionId: text(body.session_id, 200),
       cwd: text(body.cwd, 2000),
       message: event === "attention" ? text(body.message) : event === "stop" ? text(body.last_assistant_message) : undefined,
+      ...(event === "attention" && text(body.notification_type, 60) && { notice: text(body.notification_type, 60) }),
       ...(event === "tool" && { toolName: text(body.tool_name, 80) }),
       ...(event === "tool" && watchOf(text(body.tool_name, 80), body.tool_input) && { watch: watchOf(text(body.tool_name, 80), body.tool_input) }),
     };

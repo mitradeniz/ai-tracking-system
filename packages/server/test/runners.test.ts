@@ -10,7 +10,7 @@ import { startServer, type RunningServer } from "../src/index.ts";
 import type { DetectedProvider } from "../src/runners/env.ts";
 import { clearAutoModeCache, helpHasAutoMode, parseAgyModels, parseCodexModels, parseCopilotModels, parseCursorModels } from "../src/runners/env.ts";
 import { claudeMemoryDir, conversationUsage, gitCommonDir, runUsage } from "../src/runners/runs.ts";
-import { normalizeHook, watchOf } from "../src/runners/hooks.ts";
+import { idleNotice, normalizeHook, watchOf } from "../src/runners/hooks.ts";
 import { normalizeRunner, RunnerStore } from "../src/runners/store.ts";
 import { buildInvocation, DEFAULT_RUNNER, OutputParser, splitArgs } from "../src/runners/providers.ts";
 import { menuKeys, pasteKeys, promptArgument, readQuestion, RELAY, sameFolder, screenText, shq, terminalAppName, terminalScript } from "../src/runners/terminal.ts";
@@ -2067,6 +2067,19 @@ describe("Terminal runs (computer use)", () => {
     const detail = (await call("GET", `/api/projects/${key}`)).json;
     expect(detail.board.tasks.find((t: { id: string }) => t.id === "T3").lastMessage).toMatch(/^Watching: Wait for the PR #42 gate \(until \d\d:\d\d\)\. The gate for #42 is running/);
     expect(running.runs.health(key)[0]?.window?.watching).toMatch(/^Wait for the PR #42 gate until \d\d:\d\d$/);
+    // A minute later Claude Code says it waits for input: that asks the person nothing.
+    expect((await hook({ hook_event_name: "Notification", session_id: session, cwd: dir, message: "Claude is waiting for your input", notification_type: "idle_prompt" })).detail).toMatch(/Idle note/);
+    expect(await statusOf("T3")).toBe("in_progress");
+    // The watch is kept with the window, so a restart of the app knows it.
+    const kept = JSON.parse(await readFile(`${relay.ctl}.json`, "utf8"));
+    expect(kept.watch).toMatchObject({ what: "Wait for the PR #42 gate" });
+    expect(kept.watch.until).toBeGreaterThan(Date.now());
+    // A task an older version parked on that note watches again.
+    await running.manager.addEvent(key, { type: "blocked", task: "T3", agent: "b", reason: "Needs you: Claude is waiting for your input" }, "hook");
+    expect(await statusOf("T3")).toBe("blocked");
+    running.runs.terminals.of(key, "b")!.idleChecked = false;
+    await waitFor("T3", "in_progress", 4000);
+    expect((await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3").lastMessage).toMatch(/^Watching: Wait for the PR #42 gate/);
     // The watching window counts toward the project's limit: no other window or run starts meanwhile.
     await setRunner("a", { provider: "codex" });
     await call("POST", `/api/projects/${key}/runners`, { autoDispatch: true, maxConcurrent: 1 });
@@ -2101,9 +2114,17 @@ describe("Terminal runs (computer use)", () => {
     expect(watchOf("Monitor", { description: "gate", timeout: "30m" })).toEqual({ what: "gate", minutes: 30 });
     expect(watchOf("Monitor", {})).toEqual({ what: "a monitor", minutes: 30 });
     expect(watchOf("Bash", { command: "make ci-local PR=42", run_in_background: true })).toEqual({ what: "make ci-local PR=42", minutes: 60 });
+    expect(watchOf("Bash", { command: "until [ -s /tmp/x/tasks/b1.output ]; do sleep 5; done; cat /tmp/x/tasks/b1.output | tail -5 && echo the gate ended for PR 42", run_in_background: true })?.what).toMatch(/^until \[ -s .{60,}…$/);
+    expect(watchOf("Bash", { command: "make ci-local PR=42\necho done", description: "Wait for the PR 42 gate", run_in_background: true })?.what).toBe("Wait for the PR 42 gate");
     expect(watchOf("Bash", { command: "git status" })).toBeUndefined();
     expect(watchOf("Read", { file_path: "/x" })).toBeUndefined();
     expect(normalizeHook({ hook_event_name: "PostToolUse", session_id: "s", tool_name: "Monitor", tool_input: { description: "gate", timeout_ms: 600_000 } })).toMatchObject({ event: "tool", toolName: "Monitor", watch: { what: "gate", minutes: 10 } });
+    // Notifications that ask for nothing.
+    const note = (body: Record<string, unknown>) => idleNotice(normalizeHook({ hook_event_name: "Notification", session_id: "s", ...body })!);
+    expect(note({ message: "Claude is waiting for your input", notification_type: "idle_prompt" })).toBe(true);
+    expect(note({ message: "Claude is waiting for your input" })).toBe(true);
+    expect(note({ message: "Claude needs your permission to use Bash", notification_type: "permission_prompt" })).toBe(false);
+    expect(note({ message: "Claude needs your permission to use Bash" })).toBe(false);
   });
 
   it("keeps a window that is still opening, so a second message does not open another", { timeout: 15000 }, async () => {

@@ -9,7 +9,7 @@ import { createInterface } from "node:readline";
 import { limitReason, parseLimitReason, parseReports, renderBootstrapPrompt, renderTaskPrompt, WINDOW_ANSWER, WINDOW_ASKS, windowAnswer, type Report, type TaskIssue } from "@aitrack/core";
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, resolveBinary, which } from "./env.ts";
-import { hookSnippets, trackerHookSettings, type HookSignal } from "./hooks.ts";
+import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal } from "./hooks.ts";
 import { openInTerminal, promptArgument, RELAY, terminalAppName, terminalScript } from "./terminal.ts";
 import { TerminalWindows, type LiveWindow } from "./windows.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
@@ -196,6 +196,8 @@ export function opensInTerminal(runner: Pick<ChatRunner, "provider" | "terminal"
 
 /** A window that watched what it started gets this long past the time it gave before it counts as stalled. */
 const WATCH_GRACE_MS = 10 * 60_000;
+/** How older versions parked a task on Claude Code's idle note. */
+const IDLE_REASON = "Needs you: Claude is waiting for your input";
 
 /** Whether a chat's last message asks the person something (it ends with a question). */
 export function asksPerson(message: string | undefined): boolean {
@@ -1291,6 +1293,10 @@ export class RunManager extends EventEmitter {
         if (news.hit) await this.windowLimit(w, news.hit, news.autoContinue === true);
         else if (news.autoContinue && w.autoContinue === undefined) w.autoContinue = true;
       }
+      if (!w.idleChecked) {
+        w.idleChecked = true;
+        await this.unblockIdle(w);
+      }
       // It works again (an answer typed in the window, a background command that ended, the limit
       // that reset): the board follows.
       if (!w.question && this.terminals.working(w, fresh)) {
@@ -1310,7 +1316,7 @@ export class RunManager extends EventEmitter {
       if (w.watchUntil && !w.busy && Date.now() > w.watchUntil + WATCH_GRACE_MS) {
         const what = w.watchWhat ?? "what it started";
         const until = new Date(w.watchUntil).toTimeString().slice(0, 5);
-        w.watchUntil = undefined;
+        this.terminals.setWatch(w);
         try {
           if (this.manager.context(w.key).board.byId.get(w.task)?.status === "in_progress") {
             await this.manager.addEvent(w.key, { type: "blocked", task: w.task, agent: w.agent, reason: `It watched ${what} until ${until} and has not gone on since.` }, "runner");
@@ -1385,19 +1391,39 @@ export class RunManager extends EventEmitter {
   private watching(sessionId: string | undefined, key: string, watch: { what: string; until: number }): void {
     for (const w of this.terminals.list()) {
       if (w.key !== key || w.sessionId !== sessionId) continue;
-      w.watchWhat = watch.what;
-      w.watchUntil = watch.until;
+      this.terminals.setWatch(w, watch);
       // Only spinning that starts after this counts as going on (the turn that just ended spun too).
       w.activeSince = undefined;
       this.note(w, `👁 Watching ${watch.what} until ${new Date(watch.until).toTimeString().slice(0, 5)}; the task stays in progress.`);
     }
   }
 
+  /**
+   * Before this version, Claude Code's "Claude is waiting for your input" (a minute after a turn
+   * ended) parked a task whose turn had ended watching a gate. Such a task watches again.
+   */
+  private async unblockIdle(w: LiveWindow): Promise<void> {
+    try {
+      const view = this.manager.context(w.key).board.byId.get(w.task);
+      if (view?.status !== "blocked" || view.runtime.reason !== IDLE_REASON) return;
+      const history = view.runtime.history;
+      const at = history.map((e) => e.type).lastIndexOf("blocked");
+      const before = history.slice(0, Math.max(0, at)).reverse().find((e) => e.type !== "note");
+      if (before?.type !== "progress" || !before.message?.startsWith("Watching: ")) return;
+      if (w.watchUntil === undefined) {
+        const what = before.message.slice(10).replace(/ \(until \d\d:\d\d\)\.[\s\S]*$/, "");
+        this.terminals.setWatch(w, { what: clip(what, 200), until: Date.now() + 60 * 60_000 });
+      }
+      await this.manager.addEvent(w.key, { type: "progress", task: w.task, agent: w.agent, message: before.message }, "runner");
+    } catch {
+      // The project is no longer open.
+    }
+  }
+
   /** It works again after it watched what it started: the card says so instead of "Watching". */
   private async backFromWatch(w: LiveWindow): Promise<void> {
     const what = w.watchWhat ?? "what it started";
-    w.watchUntil = undefined;
-    w.watchWhat = undefined;
+    this.terminals.setWatch(w);
     try {
       const view = this.manager.context(w.key).board.byId.get(w.task);
       if (view?.status !== "in_progress" || !view.runtime.lastMessage?.startsWith("Watching: ")) return;
@@ -1948,7 +1974,9 @@ export class RunManager extends EventEmitter {
     }
     if (signal.event === "stop") {
       const report = signal.message ? this.reportFrom(signal.message, task) : null;
-      const watch = signal.sessionId ? this.watches.get(signal.sessionId) : undefined;
+      // What it watches: from its tool calls, or kept with its window (across a restart of the app).
+      const kept = this.terminals.list().find((w) => w.sessionId && w.sessionId === signal.sessionId && w.task === task && (w.watchUntil ?? 0) > Date.now());
+      const watch = (signal.sessionId ? this.watches.get(signal.sessionId) : undefined) ?? (kept && { key: kept.key, agent: kept.agent, task: kept.task, what: kept.watchWhat ?? "what it started", until: kept.watchUntil! });
       if (watch && watch.until <= Date.now()) this.watches.delete(signal.sessionId!);
       if (report) {
         await this.manager.recordReport({ ...report, agent: report.agent ?? agent, project: undefined }, "hook", key);
@@ -1964,7 +1992,7 @@ export class RunManager extends EventEmitter {
         this.watching(signal.sessionId, key, watch);
         return { handled: true, detail: "watching", task };
       }
-      for (const w of this.terminals.list()) if (w.sessionId === signal.sessionId) w.watchUntil = undefined;
+      for (const w of this.terminals.list()) if (w.sessionId === signal.sessionId && w.watchUntil !== undefined) this.terminals.setWatch(w);
       if (status === "dispatched" || status === "in_progress") {
         await this.manager.addEvent(
           key,
@@ -1978,6 +2006,11 @@ export class RunManager extends EventEmitter {
     // Claude Code tells through the same hook that it is using the computer: that needs nobody.
     if (signal.event === "attention" && /using your computer|done using|press esc to stop/i.test(signal.message ?? "")) {
       return { handled: false, detail: "Computer use note.", task };
+    }
+    // "Claude is waiting for your input" a minute after its turn ended: the turn's end said already
+    // whether it waits for the person or watches what it started.
+    if (signal.event === "attention" && idleNotice(signal)) {
+      return { handled: false, detail: "Idle note: the turn's end decided.", task };
     }
     if (signal.event === "attention" && (status === "dispatched" || status === "in_progress")) {
       await this.manager.addEvent(key, { type: "blocked", task, agent, reason: `Needs you: ${clip(signal.message ?? tool, 500)}` }, "hook");

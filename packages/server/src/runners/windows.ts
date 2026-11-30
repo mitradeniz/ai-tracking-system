@@ -59,6 +59,8 @@ export interface LiveWindow extends WindowMeta {
   /** It ended its turn watching something it started (a gate, a monitor): what, and until when. */
   watchWhat?: string;
   watchUntil?: number;
+  /** Its task was looked at once for a block an idle note made (older versions took it for a question). */
+  idleChecked?: boolean;
   /** How much of a limit Claude Code says is used ("94% of the 5-hour limit, resets 3:30am"). */
   usage?: string;
 }
@@ -101,11 +103,19 @@ export class TerminalWindows {
 
   save(w: LiveWindow): void {
     const meta: WindowMeta = { run: w.run, key: w.key, agent: w.agent, task: w.task, sessionId: w.sessionId, workdir: w.workdir, dirs: w.dirs, openedAt: w.openedAt };
+    const watch = w.watchUntil !== undefined ? { what: w.watchWhat ?? "what it started", until: w.watchUntil } : undefined;
     try {
-      writeFileSync(this.file(w.run, "json"), JSON.stringify({ ...meta, current: w.current }), { mode: 0o600 });
+      writeFileSync(this.file(w.run, "json"), JSON.stringify({ ...meta, current: w.current, ...(watch && { watch }) }), { mode: 0o600 });
     } catch {
       // Known in memory until the app quits.
     }
+  }
+
+  /** What it watches (a gate, a build it started), kept with the window so a restart knows it too. */
+  setWatch(w: LiveWindow, watch?: { what: string; until: number }): void {
+    w.watchWhat = watch?.what;
+    w.watchUntil = watch?.until;
+    this.save(w);
   }
 
   /** Windows that were open when the app last quit and still run; the files of the others go. */
@@ -137,7 +147,7 @@ export class TerminalWindows {
     for (const name of names) {
       const run = name.slice(0, -5);
       try {
-        const meta = JSON.parse(readFileSync(path.join(this.dir, name), "utf8")) as WindowMeta & { current?: string };
+        const meta = JSON.parse(readFileSync(path.join(this.dir, name), "utf8")) as WindowMeta & { current?: string; watch?: { what?: unknown; until?: unknown } };
         if (typeof meta.key !== "string" || typeof meta.agent !== "string" || typeof meta.task !== "string") throw new Error("not a window");
         if (!this.alive({ run, openedAt: typeof meta.openedAt === "string" ? meta.openedAt : new Date(0).toISOString() })) {
           this.cleanup(run);
@@ -145,6 +155,8 @@ export class TerminalWindows {
         }
         const w = this.add({ ...meta, run, dirs: Array.isArray(meta.dirs) ? meta.dirs.filter((d) => typeof d === "string") : [] });
         w.current = typeof meta.current === "string" ? meta.current : run;
+        if (typeof meta.watch?.until === "number") this.setWatch(w, { what: typeof meta.watch.what === "string" ? meta.watch.what : "what it started", until: meta.watch.until });
+        else if (w.current !== run) this.save(w);
         w.relay = existsSync(this.file(run, "relay"));
         // The end of what it shows: a question it still asks is seen again.
         try {
