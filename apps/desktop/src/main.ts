@@ -201,20 +201,31 @@ function anchor(): { cx: number; top: number } {
   return eyeAnchor;
 }
 
-/** Sizes the eye window: just the eye, or the eye with its projection below. */
-function layoutEye(height?: number): { offset: number } {
+/**
+ * Sizes the eye window: just the eye, or the eye with its projection below. Tells the page where
+ * the eye sits in the window and how tall the window may grow before the screen ends (its room),
+ * so the projection scrolls inside that instead of running past the bottom of the screen.
+ */
+function layoutEye(height?: number): { offset: number; room: number } {
   const a = anchor();
-  if (!eye) return { offset: EYE_SMALL / 2 };
   const area = screen.getDisplayNearestPoint({ x: Math.round(a.cx), y: Math.round(a.top) }).workArea;
+  const room = layoutRoom();
+  if (!eye) return { offset: EYE_SMALL / 2, room };
   if (!eyeOpen) {
     eye.setBounds({ x: Math.round(a.cx - EYE_SMALL / 2), y: Math.round(a.top), width: EYE_SMALL, height: EYE_SMALL });
-    return { offset: EYE_SMALL / 2 };
+    return { offset: EYE_SMALL / 2, room };
   }
   const x = Math.round(Math.min(Math.max(a.cx - EYE_WIDE / 2, area.x + 4), area.x + area.width - EYE_WIDE - 4));
-  const room = area.y + area.height - a.top - 8;
   const h = Math.round(Math.min(Math.max(height ?? 560, EYE_SMALL), room));
   eye.setBounds({ x, y: Math.round(a.top), width: EYE_WIDE, height: h });
-  return { offset: Math.round(a.cx - x) };
+  return { offset: Math.round(a.cx - x), room };
+}
+
+/** How tall the eye window may grow below where the eye sits now. */
+function layoutRoom(): number {
+  const a = anchor();
+  const area = screen.getDisplayNearestPoint({ x: Math.round(a.cx), y: Math.round(a.top) }).workArea;
+  return Math.max(EYE_SMALL, Math.round(area.y + area.height - a.top - 8));
 }
 
 function createEye(): void {
@@ -398,7 +409,7 @@ function registerIpc(): void {
       eyeAnchor = { cx: eyeDrag.cx + Number(dx), top: eyeDrag.top + Number(dy) };
       if (!eyeOpen) {
         eye.setPosition(Math.round(eyeAnchor.cx - EYE_SMALL / 2), Math.round(eyeAnchor.top));
-        return { offset: EYE_SMALL / 2 };
+        return { offset: EYE_SMALL / 2, room: layoutRoom() };
       }
       return layoutEye(eye.getBounds().height);
     } else if (phase === "end") {

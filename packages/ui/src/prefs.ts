@@ -27,6 +27,21 @@ export function writeJson<T>(key: string, value: T): void {
   window.dispatchEvent(new CustomEvent(SAME_WINDOW_EVENT, { detail: key }));
 }
 
+/** Changes whenever a preference changes, in this window or another: for reading several with readJson. */
+export function usePrefsTick(): number {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const bump = () => setTick((n) => n + 1);
+    window.addEventListener("storage", bump);
+    window.addEventListener(SAME_WINDOW_EVENT, bump);
+    return () => {
+      window.removeEventListener("storage", bump);
+      window.removeEventListener(SAME_WINDOW_EVENT, bump);
+    };
+  }, []);
+  return tick;
+}
+
 /** A preference as React state, kept in sync across components and windows. */
 export function usePref<T>(key: string, fallback: T, normalize: (v: T) => T = (v) => v): [T, (next: T | ((prev: T) => T)) => void] {
   const [value, setValue] = useState<T>(() => normalize(readJson(key, fallback)));

@@ -372,9 +372,9 @@ export interface DesktopBridge {
   /** True when the app shows the manager's eye in its own window above other apps. */
   eyeAvailable?(): Promise<boolean>;
   /** The eye window: show or hide it, open or close the projection (with the panel's height). Returns where the eye sits. */
-  eyeSet?(options: { visible?: boolean; open?: boolean; height?: number }): Promise<{ offset: number } | null>;
+  eyeSet?(options: { visible?: boolean; open?: boolean; height?: number }): Promise<{ offset: number; room?: number } | null>;
   /** Moves the eye window while it is dragged: start, then offsets from where the drag started, then end. */
-  eyeMove?(phase: "start" | "move" | "end", dx?: number, dy?: number): Promise<{ offset: number } | null | void>;
+  eyeMove?(phase: "start" | "move" | "end", dx?: number, dy?: number): Promise<{ offset: number; room?: number } | null | void>;
   /** In-app updates (desktop app built from a git clone). */
   updates?: {
     check(): Promise<UpdateInfo | null>;

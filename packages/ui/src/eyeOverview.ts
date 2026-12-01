@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type ProjectSummary, type RunSummary } from "./api.ts";
 import type { T } from "./i18n.ts";
 import { agentName, buildModel, problemsOf } from "./model.ts";
+import { waitingForYou } from "./waiting.ts";
 
 /** One project a manager runs, as the eye's tabs show it. */
 export interface EyeProject {
@@ -13,6 +14,8 @@ export interface EyeProject {
   problems: number;
   /** Runs going on now, with the chat's name and the task's title. */
   running: Array<{ run: RunSummary; agent: string; title: string }>;
+  /** What waits for the person there (decisions, permissions, the manager's notes), by item id. */
+  waiting: string[];
 }
 
 /**
@@ -51,6 +54,7 @@ export function useEyeOverview(projects: ProjectSummary[], t: T, enabled = true)
           pct: total ? Math.round(((counts?.done ?? 0) / total) * 100) : 0,
           problems,
           running,
+          waiting: waitingForYou(model, runners.manager.log ?? [], runners.manager.settings, tRef.current).map((w) => w.id),
         };
         setByKey((m) => new Map(m).set(key, entry));
       } catch {

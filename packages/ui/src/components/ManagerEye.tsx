@@ -4,7 +4,7 @@ import { api, desktop } from "../api.ts";
 import { useI18n, type Key } from "../i18n.ts";
 import { agentName, formatDuration, formatTime, localMessage, localReason, problemsOf, PROVIDER_LABEL, untilText, type Model } from "../model.ts";
 import type { EyeProject } from "../eyeOverview.ts";
-import { usePref } from "../prefs.ts";
+import { readJson, usePref, usePrefsTick } from "../prefs.ts";
 import { waitingForYou } from "../waiting.ts";
 import { useNow } from "./Info.tsx";
 import { CLI_NAME } from "./NewProject.tsx";
@@ -204,6 +204,15 @@ export function ManagerEye({
   const [hidden, setHidden] = useEyeHidden(key);
   const [open, setOpen] = useState(false);
   const [apex, setApex] = useState<number | null>(null);
+  // In its own window: how tall the window may grow before the screen ends.
+  const [room, setRoom] = useState<number | null>(null);
+  const place = (r: { offset: number; room?: number } | null | void) => {
+    if (!r) return;
+    setApex(r.offset);
+    if (r.room) setRoom(r.room);
+  };
+  // The badge was clicked: once what waits shows, the projection scrolls to it.
+  const jump = useRef(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -234,20 +243,31 @@ export function ManagerEye({
   const [flash, setFlash] = useState<string | null>(null);
   const now = useNow(on && !hidden && open, 1000);
   const visible = on && !hidden && Boolean(state);
+  // What the person marked seen in the other projects is read from the preferences: follow them.
+  usePrefsTick();
+
+  // After the badge was clicked, scroll to what waits once it is drawn (another project may load first).
+  useEffect(() => {
+    if (!jump.current || !open || !dock.current) return;
+    const target = dock.current.querySelector(".holo-waiting-head");
+    if (!target) return;
+    jump.current = false;
+    target.scrollIntoView({ block: "start", behavior: "smooth" });
+  });
 
   // In its own window, the window follows: shown or hidden, small or tall enough for the projection.
   useEffect(() => {
     if (!windowed) return;
-    void desktop?.eyeSet?.({ open, height: open ? 560 : undefined }).then((r) => r && setApex(r.offset));
+    void desktop?.eyeSet?.({ open, height: open ? 560 : undefined }).then(place);
   }, [windowed, open]);
   useEffect(() => {
     if (!windowed) return;
-    void desktop?.eyeSet?.({ visible }).then((r) => r && setApex(r.offset));
+    void desktop?.eyeSet?.({ visible }).then(place);
   }, [windowed, visible]);
   useEffect(() => {
     if (!windowed || !open || !dock.current) return;
     const el = dock.current;
-    const report = () => void desktop?.eyeSet?.({ open: true, height: Math.ceil(el.scrollHeight) + 8 }).then((r) => r && setApex(r.offset));
+    const report = () => void desktop?.eyeSet?.({ open: true, height: Math.ceil(el.scrollHeight) + 8 }).then(place);
     const observer = new ResizeObserver(report);
     observer.observe(el);
     return () => observer.disconnect();
@@ -281,7 +301,7 @@ export function ManagerEye({
       const dy = e.screenY - d.y;
       if (!d.moved && Math.hypot(dx, dy) < 4) return;
       d.moved = true;
-      if (windowed) void desktop?.eyeMove?.("move", dx, dy).then((r) => r && setApex(r.offset));
+      if (windowed) void desktop?.eyeMove?.("move", dx, dy).then(place);
       else setMoving(keepOnScreen({ x: d.base.x + dx, y: d.base.y + dy }));
     },
     onPointerUp: () => finish(true),
@@ -350,6 +370,21 @@ export function ManagerEye({
   const tabs = projects.length > 1 ? projects : [];
   const waiting = waitingForYou(model, state.log, state.settings, t).filter((w) => !seenWaiting.includes(w.id));
   const markWaiting = (id: string) => setSeenWaiting((list) => [...list.filter((x) => x !== id), id].slice(-100));
+  // What waits for the person in every project the manager runs: the badge counts them all, each
+  // tab shows its own count in its corner, and the badge opens where they wait.
+  const seenOf = (k: string) => (k === key ? seenWaiting : readJson<string[]>(`eyeSeen:${k}`, []));
+  const waitingIn = (p: EyeProject) => (p.key === key ? waiting.length : p.waiting.filter((id) => !seenOf(p.key).includes(id)).length);
+  const waitingElsewhere = others.map((p) => ({ p, n: waitingIn(p) })).filter((x) => x.n > 0);
+  const waitingAll = waiting.length + waitingElsewhere.reduce((n, x) => n + x.n, 0);
+  const name = model.detail.project?.project.name ?? key;
+  const waitingWhere = [...(waiting.length ? [`${name}: ${waiting.length}`] : []), ...waitingElsewhere.map(({ p, n }) => `${p.name}: ${n}`)].join(" · ");
+  const showWaiting = () => {
+    if (!waiting.length && waitingElsewhere[0] && onSwitch) onSwitch(waitingElsewhere[0].p.key);
+    jump.current = true;
+    setOpen(true);
+  };
+  // Runs in the other projects, one line per project.
+  const busyElsewhere = others.filter((p) => p.running.length > 0);
   let i = 0;
   const line = (): CSSProperties => ({ ["--i" as string]: i++ });
 
@@ -359,9 +394,7 @@ export function ManagerEye({
       className={`eye-dock theme-${theme} ${open ? "open" : ""} ${windowed ? "windowed" : ""} ${moving ? "moving" : ""}`}
       style={
         windowed
-          ? apex !== null
-            ? ({ ["--apex" as string]: `${apex}px` } as CSSProperties)
-            : undefined
+          ? ({ ...(apex !== null && { ["--apex" as string]: `${apex}px` }), ...(room !== null && { ["--eye-room" as string]: `${room}px` }) } as CSSProperties)
           : (moving ?? shift).x || (moving ?? shift).y
             ? // `translate`, not `transform`: the eye's own pop-in animation uses transform.
               { translate: `${(moving ?? shift).x}px ${(moving ?? shift).y}px` }
@@ -374,14 +407,19 @@ export function ManagerEye({
           {...pointer}
           aria-expanded={open}
           aria-label={open ? t("eye_close") : t("eye_open")}
-          title={`${t("mgr_title")} · ${status}${waiting.length ? ` · ${t("eye_waitingN", { n: waiting.length })}` : ""}`}
+          title={`${t("mgr_title")} · ${status}${waitingAll ? ` · ${t("eye_waitingN", { n: waitingAll })} (${waitingWhere})` : ""}`}
         >
           <EyeArt mood={mood} theme={theme} />
         </button>
-        {waiting.length > 0 && (
-          <span className="eye-count" aria-label={t("eye_waitingN", { n: waiting.length })}>
-            {waiting.length}
-          </span>
+        {waitingAll > 0 && (
+          <button
+            className={`eye-count ${waiting.length ? "" : "elsewhere"}`}
+            onClick={showWaiting}
+            title={`${t("eye_waitingN", { n: waitingAll })} — ${waitingWhere}`}
+            aria-label={`${t("eye_waitingN", { n: waitingAll })} — ${waitingWhere}`}
+          >
+            {waitingAll}
+          </button>
         )}
         <button
           className="eye-hide"
@@ -432,19 +470,25 @@ export function ManagerEye({
                 {tabs.map((p) => {
                   const here = p.key === key;
                   const n = here ? errors.length : p.problems;
+                  const w = waitingIn(p);
                   return (
                     <button
                       key={p.key}
                       role="tab"
                       aria-selected={here}
-                      className={`holo-tab ${here ? "active" : ""} ${n ? "alert" : ""}`}
-                      title={`${p.name} · ${p.pct}%${n ? ` · ${t("eye_tabProblems", { n })}` : ""}`}
+                      className={`holo-tab ${here ? "active" : ""} ${n ? "alert" : ""} ${w ? "waits" : ""}`}
+                      title={`${p.name} · ${p.pct}%${w ? ` · ${t("eye_waitingN", { n: w })}` : ""}${n ? ` · ${t("eye_tabProblems", { n })}` : ""}`}
                       onClick={() => !here && onSwitch?.(p.key)}
                     >
                       {n > 0 && <span className="holo-tab-bang">!</span>}
                       <span className="holo-tab-name">{clip(p.name, 22)}</span>
                       <span className="holo-tab-pct">{here ? pct : p.pct}%</span>
                       {p.running.length > 0 && <span className="holo-pulse" aria-hidden="true" />}
+                      {w > 0 && (
+                        <span className="holo-tab-wait" aria-label={t("eye_waitingN", { n: w })}>
+                          {w}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -473,6 +517,7 @@ export function ManagerEye({
               <>
                 <h4 className="holo-waiting-head" style={line()}>
                   {t("eye_waiting", { n: waiting.length })}
+                  {tabs.length > 0 && <span className="holo-waiting-where"> · {clip(name, 28)}</span>}
                 </h4>
                 {waiting.map((w) => (
                   <Item
@@ -526,6 +571,29 @@ export function ManagerEye({
               </>
             )}
 
+            {waitingElsewhere.length > 0 && (
+              <>
+                {!waiting.length && (
+                  <h4 className="holo-waiting-head" style={line()}>
+                    {t("eye_waitingElsewhere", { n: waitingAll })}
+                  </h4>
+                )}
+                {waitingElsewhere.map(({ p, n }) => (
+                  <div key={`wait-in:${p.key}`} className="holo-item" style={line()}>
+                    <button className="holo-row waiting" onClick={() => onSwitch?.(p.key)} title={t("eye_switchTo", { name: p.name })}>
+                      <span className="holo-ask">?</span>
+                      <span className="holo-what">
+                        <b>{clip(p.name, 28)}</b> {t("eye_waitingThere", { n })}
+                      </span>
+                      <span className="holo-time" aria-hidden="true">
+                        →
+                      </span>
+                    </button>
+                  </div>
+                ))}
+              </>
+            )}
+
             {limits.map((l) => (
               <div key={l.cli} className="holo-limit" style={line()} title={`${t(`limit_basis_${l.basis}` as Key)}\n${l.message}`}>
                 ⏳ {t("eye_limit", { cli: l.cli, time: untilText(Date.parse(l.until)) })}
@@ -575,10 +643,10 @@ export function ManagerEye({
                 />
               ))
             )}
-            {elsewhere.map(({ run: r, agent, title, project }) => (
+            {busyElsewhere.map((p) => (
               <Item
-                key={`${project.key}:${r.id}`}
-                id={`run:${project.key}:${r.id}`}
+                key={`busy:${p.key}`}
+                id={`busy:${p.key}`}
                 open={expanded}
                 onToggle={toggle}
                 style={line()}
@@ -587,32 +655,30 @@ export function ManagerEye({
                   <>
                     <span className="holo-pulse" aria-hidden="true" />
                     <span className="holo-who">
-                      {agent}
-                      <small>{clip(project.name, 18)}</small>
+                      {clip(p.name, 22)}
+                      <small>{t("eye_otherRuns", { n: p.running.length })}</small>
                     </span>
-                    <span className="holo-what">
-                      <b>{r.task}</b> {clip(r.lastActivity ?? title, 70)}
-                    </span>
-                    <span className="holo-time">{formatDuration(now - Date.parse(r.startedAt))}</span>
+                    <span className="holo-what">{clip(p.running.map((r) => `${r.agent} ${r.run.task}`).join(" · "), 70)}</span>
                   </>
                 }
                 more={
                   <>
-                    <p>
-                      <b>{r.task}</b> {title}
-                      <span className="holo-when"> · {project.name}</span>
-                    </p>
-                    {r.lastActivity && <p className="holo-quote">{r.lastActivity}</p>}
+                    {p.running.map(({ run: r, agent, title }) => (
+                      <p key={r.id} className="holo-quote">
+                        <b>{r.task}</b> {agent} — {clip(r.lastActivity ?? title, 110)}
+                        <span className="holo-when"> · {formatDuration(now - Date.parse(r.startedAt))}</span>
+                      </p>
+                    ))}
                   </>
                 }
                 action={
                   <div className="holo-actions">
                     {onSwitch && (
-                      <button className="holo-go" onClick={() => onSwitch(project.key)}>
-                        {t("eye_switchTo", { name: clip(project.name, 24) })}
+                      <button className="holo-go" onClick={() => onSwitch(p.key)}>
+                        {t("eye_switchTo", { name: clip(p.name, 24) })}
                       </button>
                     )}
-                    {onOpenElsewhere && <ShowInApp label={t("eye_showInApp")} onClick={() => onOpenElsewhere(project.key, r.task)} />}
+                    {onOpenElsewhere && p.running[0] && <ShowInApp label={t("eye_showInApp")} onClick={() => onOpenElsewhere(p.key, p.running[0]!.run.task)} />}
                   </div>
                 }
               />

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { desktop } from "./api.ts";
 import { ManagerEye } from "./components/ManagerEye.tsx";
 import { useEyeOverview } from "./eyeOverview.ts";
@@ -38,12 +38,19 @@ export function EyeApp() {
   const projectLang = detail?.project?.settings.language;
   const lang: Lang = chosenLang() ?? projectLang ?? initialLang();
   const t = useMemo(() => translator(lang), [lang]);
-  const model = useMemo(() => (detail && runners && detail.key === key ? buildModel(detail, runners) : null), [detail, runners, key]);
+  const fresh = useMemo(() => (detail && runners && detail.key === key ? buildModel(detail, runners) : null), [detail, runners, key]);
+  // While another project picked in a tab loads, the eye keeps showing the one it showed: hiding
+  // its window for that moment would close the projection, and macOS would bring the app's main
+  // window to the front in its place.
+  const last = useRef<typeof fresh>(null);
+  if (fresh) last.current = fresh;
+  if (!want) last.current = null;
+  const model = fresh ?? (want ? last.current : null);
 
   // Nothing to watch: the window stays hidden.
   useEffect(() => {
-    if (!model) void desktop?.eyeSet?.({ visible: false });
-  }, [model]);
+    if (!want) void desktop?.eyeSet?.({ visible: false });
+  }, [want]);
 
   return (
     <I18nContext.Provider value={{ t, lang }}>

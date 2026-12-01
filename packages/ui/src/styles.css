@@ -5404,8 +5404,9 @@ details.advanced[open] {
   margin-left: calc(var(--apex, 42px) - 27px);
 }
 
+/* The window grows down to the end of the screen at most (its room): past that the projection scrolls. */
 .eye-dock.windowed .eye-holo {
-  max-height: calc(100vh - 100px);
+  max-height: calc(var(--eye-room, 100vh) - 104px);
 }
 
 /* On the board, the eye rests while the window is in the background. */
@@ -5472,11 +5473,20 @@ details.advanced[open] {
   margin: 4px 0 0;
 }
 
+/* Writing to the manager stays in sight at the bottom of the projection, however long it is. */
 .holo-input {
+  position: sticky;
+  bottom: -10px;
+  z-index: 2;
   display: flex;
   gap: 6px;
   align-items: flex-end;
-  margin-top: 4px;
+  margin: 4px -14px -10px;
+  padding: 8px 14px 10px;
+  background: var(--holo-bottom);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border-top: 1px solid color-mix(in srgb, var(--eye-main) 22%, transparent);
 }
 
 .holo-input textarea {
@@ -5628,6 +5638,7 @@ details.advanced[open] {
 }
 
 .holo-tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -5669,6 +5680,25 @@ details.advanced[open] {
 .holo-tab-bang {
   color: var(--holo-bad);
   font-weight: 700;
+}
+
+/* What waits for the person in that project: a count in the tab's corner, like the eye's badge. */
+.holo-tab.waits {
+  border-color: var(--eye-badge, #ffd166);
+}
+.holo-tab-wait {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--eye-badge, #ffd166);
+  color: var(--eye-badge-ink, #000);
+  font: 700 10px/15px var(--sans);
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--eye-face);
 }
 
 .holo-tab .holo-pulse {
@@ -5756,14 +5786,30 @@ details.advanced[open] {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
+  border: 0;
   border-radius: 9px;
   background: var(--eye-badge, #ffd166);
   color: var(--eye-badge-ink, #000);
   font: 700 11px/18px var(--sans);
   text-align: center;
   box-shadow: 0 0 0 2px var(--eye-face), 0 0 10px color-mix(in srgb, var(--eye-badge, #ffd166) 55%, transparent);
-  pointer-events: none;
+  cursor: pointer;
+  pointer-events: auto;
   z-index: 1;
+}
+.eye-count:hover {
+  transform: scale(1.12);
+}
+/* Only other projects wait: an outlined badge, which opens the one that waits. */
+.eye-count.elsewhere {
+  background: var(--eye-face);
+  color: var(--eye-badge, #ffd166);
+  box-shadow: 0 0 0 1.5px var(--eye-badge, #ffd166), 0 0 10px color-mix(in srgb, var(--eye-badge, #ffd166) 45%, transparent);
+}
+.holo-waiting-where {
+  text-transform: none;
+  letter-spacing: normal;
+  opacity: 0.8;
 }
 .eye-holo h4.holo-waiting-head {
   color: var(--holo-warn);
@@ -5946,6 +5992,9 @@ details.advanced[open] {
 .eye-dock.theme-ra .eye-holo h4.alert {
   color: var(--holo-bad);
 }
+.eye-dock.theme-ra .holo-tab {
+  --eye-badge: #ffffff;
+}
 .eye-dock.theme-ra .eye-count {
   --eye-badge: #ffffff;
   box-shadow: 0 0 0 2px #000, 0 3px 8px rgba(0, 0, 0, 0.5);
@@ -6041,6 +6090,10 @@ details.advanced[open] {
   --primary: #0a0a0a;
   --primary-text: #ffffff;
   --primary-hover: #2a2a2a;
+}
+.eye-dock.theme-liquid .holo-tab {
+  --eye-badge: #ff3b30;
+  --eye-badge-ink: #ffffff;
 }
 .eye-dock.theme-liquid .eye-count {
   --eye-badge: #ff3b30;
