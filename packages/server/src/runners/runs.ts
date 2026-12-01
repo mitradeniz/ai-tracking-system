@@ -231,7 +231,7 @@ export interface RunnerState {
   runs: RunSummary[];
   errors: Record<string, string>;
   /** Chats whose Terminal window is open: what it works on, and whether the tracker can type in it. */
-  windows: Array<{ agent: string; task: string; busy: boolean; relay?: boolean; question?: string }>;
+  windows: Array<{ agent: string; task: string; busy: boolean; relay?: boolean; question?: string; watching?: string; since?: string }>;
   hooks: ReturnType<typeof hookSnippets>;
 }
 
@@ -490,7 +490,16 @@ export class RunManager extends EventEmitter {
       windows: this.terminals
         .list()
         .filter((w) => w.key === key)
-        .map((w) => ({ agent: w.agent, task: w.task, busy: w.busy, ...(w.relay !== undefined && { relay: w.relay }), ...(w.question && { question: w.question.text }) })),
+        .map((w) => ({
+          agent: w.agent,
+          task: w.task,
+          busy: w.busy,
+          since: w.openedAt,
+          ...(w.relay !== undefined && { relay: w.relay }),
+          ...(w.question && { question: w.question.text }),
+          // What it watches, and until when (HH:MM).
+          ...(w.watchUntil && w.watchUntil > Date.now() && { watching: `${w.watchWhat ?? "what it started"} (until ${new Date(w.watchUntil).toTimeString().slice(0, 5)})` }),
+        })),
       hooks: hookSnippets(this.manager.serverUrl),
     };
   }

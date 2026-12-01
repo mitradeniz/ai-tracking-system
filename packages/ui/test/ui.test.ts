@@ -3,7 +3,7 @@ import { splitReport } from "../src/components/Markdown.tsx";
 import type { TaskSnapshot } from "@aitrack/core";
 import type { RunSummary } from "../src/api.ts";
 import { translator } from "../src/i18n.ts";
-import { cardNote, explainStep, foreignSession, localMessage, notesOf, permissionRules, problemsOf, shownStatus, type Model } from "../src/model.ts";
+import { atWork, cardNote, explainStep, foreignSession, localMessage, notesOf, permissionRules, problemsOf, shownStatus, type Model } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy } from "../src/problemActions.ts";
 import { waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
@@ -115,6 +115,44 @@ describe("refused steps and decisions", () => {
     expect(shownStatus(snap({ status: "in_progress", reason: undefined, reasons: [], lastMessage: "It goes on after watching the deploy." }))).toBe("in_progress");
     const stalled = snap({ reason: "It watched the deploy until 14:05 and has not gone on since." });
     expect(cardNote(model(), stalled, tr)).toBe("the deploy izlendi (14:05'e kadar), o zamandan beri ilerlemedi.");
+  });
+
+  it("lists the project's chats at work for the eye: in the background, in a Terminal window, by hand", () => {
+    const tr = translator("tr");
+    const snaps = [
+      snap({ id: "T1", status: "in_progress", reason: undefined, reasons: [], lastMessage: "Watching: the PR #4 gate (until 14:05)." }),
+      snap({ id: "T2", status: "blocked", reason: "Waiting for your reply.", reasons: [] }),
+      snap({ id: "T3", status: "in_progress", reason: undefined, reasons: [], lastMessage: "Claude Code is working." }),
+      snap({ id: "T4", status: "in_progress", reason: undefined, reasons: [], lastMessage: "Manager: replied — Go on." }),
+      snap({ id: "T5", status: "ready", reasons: [] }),
+    ];
+    const m = {
+      task: new Map(snaps.map((s) => [s.id, { id: s.id, title: s.id }])),
+      snap: new Map(snaps.map((s) => [s.id, s])),
+      detail: { board: { agents: ["a", "b", "c", "d", "e"].map((id, i) => ({ id, holding: i < 4 ? [`T${i + 1}`] : [] })) } },
+      runners: {
+        runs: [
+          { id: "r-4", agent: "d", task: "T4", state: "running", provider: "codex", startedAt: new Date().toISOString(), lastActivity: "npm test" },
+          { id: "r-1", agent: "a", task: "T1", state: "terminal", inTerminal: true, provider: "claude", startedAt: new Date().toISOString() },
+        ],
+        windows: [
+          { agent: "a", task: "T1", busy: false, watching: "the PR #4 gate (until 14:05)" },
+          { agent: "b", task: "T2", busy: false },
+          { agent: "e", task: "T5", busy: true },
+        ],
+      },
+    } as unknown as Model;
+    const work = atWork(m, tr);
+    expect(work.map((w) => [w.agent, w.task, w.state])).toEqual([
+      ["d", "T4", "running"],
+      ["e", "T5", "working"],
+      ["a", "T1", "watching"],
+      ["b", "T2", "waits"],
+      ["c", "T3", "progress"],
+    ]);
+    expect(work.find((w) => w.agent === "a")).toMatchObject({ activity: "the PR #4 gate (until 14:05)", inWindow: true, provider: "claude" });
+    expect(work.find((w) => w.agent === "b")?.activity).toBe(tr("run_state_waiting"));
+    expect(work.find((w) => w.agent === "c")?.inWindow).toBeUndefined();
   });
 
   it("keeps notes apart from problems: they need no answer", () => {

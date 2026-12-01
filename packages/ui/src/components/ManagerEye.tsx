@@ -2,7 +2,7 @@ import type { TrackEvent } from "@aitrack/core";
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { api, desktop } from "../api.ts";
 import { useI18n, type Key } from "../i18n.ts";
-import { agentName, formatDuration, formatTime, localMessage, localReason, problemsOf, PROVIDER_LABEL, untilText, type Model } from "../model.ts";
+import { agentName, atWork, formatDuration, formatTime, localMessage, localReason, problemsOf, PROVIDER_LABEL, untilText, type AtWork, type Model } from "../model.ts";
 import type { EyeProject } from "../eyeOverview.ts";
 import { readJson, usePref, usePrefsTick } from "../prefs.ts";
 import { waitingForYou } from "../waiting.ts";
@@ -337,7 +337,9 @@ export function ManagerEye({
   const total = counts?.total ?? 0;
   const done = counts?.done ?? 0;
   const pct = total ? Math.round((done / total) * 100) : 0;
-  const running = (model.runners?.runs ?? []).filter((r) => r.state === "running");
+  // Its chats at work: runs in the background, Terminal windows (working, watching, asking, waiting), chats run by hand.
+  const work = atWork(model, t);
+  const active = (w: AtWork) => w.state === "running" || w.state === "working" || w.state === "watching" || w.state === "progress";
   const errors = [...model.snap.values()]
     .map((s) => ({ s, list: problemsOf(model, s, t) }))
     .filter((x) => x.s.status === "failed" || x.list.length > 0)
@@ -358,8 +360,8 @@ export function ManagerEye({
   // The other projects a manager runs: a problem in any of them turns the eye red too.
   const others = projects.filter((p) => p.key !== key);
   const othersProblems = others.reduce((n, p) => n + p.problems, 0);
-  const elsewhere = others.flatMap((p) => p.running.map((r) => ({ ...r, project: p })));
-  const mood = errors.length || othersProblems ? "alert" : state.running || running.length || elsewhere.length ? "busy" : "watching";
+  const elsewhere = others.flatMap((p) => p.work.filter(active));
+  const mood = errors.length || othersProblems ? "alert" : state.running || work.some(active) || elsewhere.length ? "busy" : "watching";
   const status = state.running
     ? t("eye_looking")
     : errors.length
@@ -384,7 +386,8 @@ export function ManagerEye({
     setOpen(true);
   };
   // Runs in the other projects, one line per project.
-  const busyElsewhere = others.filter((p) => p.running.length > 0);
+  const busyElsewhere = others.filter((p) => p.work.length > 0);
+  const workLabel = (w: AtWork) => t(`eye_at_${w.state}` as Key);
   let i = 0;
   const line = (): CSSProperties => ({ ["--i" as string]: i++ });
 
@@ -483,7 +486,7 @@ export function ManagerEye({
                       {n > 0 && <span className="holo-tab-bang">!</span>}
                       <span className="holo-tab-name">{clip(p.name, 22)}</span>
                       <span className="holo-tab-pct">{here ? pct : p.pct}%</span>
-                      {p.running.length > 0 && <span className="holo-pulse" aria-hidden="true" />}
+                      {p.work.some(active) && <span className="holo-pulse" aria-hidden="true" />}
                       {w > 0 && (
                         <span className="holo-tab-wait" aria-label={t("eye_waitingN", { n: w })}>
                           {w}
@@ -601,45 +604,46 @@ export function ManagerEye({
             ))}
 
             <h4 style={line()}>{t("eye_models")}</h4>
-            {running.length === 0 && elsewhere.length === 0 ? (
+            {work.length === 0 && busyElsewhere.length === 0 ? (
               <div className="holo-empty" style={line()}>
                 {t("eye_idle")}
               </div>
             ) : (
-              running.map((r) => (
+              work.map((w) => (
                 <Item
-                  key={r.id}
-                  id={`run:${r.id}`}
+                  key={`${w.agent}:${w.task}`}
+                  id={`work:${w.agent}`}
                   open={expanded}
                   onToggle={toggle}
                   style={line()}
-                  className="holo-row"
+                  className={`holo-row at-${w.state}`}
                   head={
                     <>
-                      <span className="holo-pulse" aria-hidden="true" />
+                      <span className={active(w) ? "holo-pulse" : `holo-dot ${w.state}`} aria-hidden="true" />
                       <span className="holo-who">
-                        {agentName(model, r.agent)}
+                        {agentName(model, w.agent)}
                         <small>
-                          {PROVIDER_LABEL[r.provider] ?? r.provider}
-                          {r.usage?.model ? ` · ${r.usage.model}` : ""}
+                          {w.state === "running" ? PROVIDER_LABEL[w.provider!] ?? w.provider : `${w.inWindow ? "⧉ " : ""}${workLabel(w)}`}
+                          {w.model ? ` · ${w.model}` : ""}
                         </small>
                       </span>
                       <span className="holo-what">
-                        <b>{r.task}</b> {clip(r.lastActivity ?? model.task.get(r.task)?.title ?? "", 70)}
+                        <b>{w.task}</b> {clip(w.activity ?? model.task.get(w.task)?.title ?? "", 70)}
                       </span>
-                      <span className="holo-time">{formatDuration(now - Date.parse(r.startedAt))}</span>
+                      {w.since && <span className="holo-time">{formatDuration(now - Date.parse(w.since))}</span>}
                     </>
                   }
                   more={
                     <>
                       <p>
-                        <b>{r.task}</b> {model.task.get(r.task)?.title}
+                        <b>{w.task}</b> {model.task.get(w.task)?.title}
+                        <span className="holo-when"> · {workLabel(w)}</span>
                       </p>
-                      {r.lastActivity && <p className="holo-quote">{r.lastActivity}</p>}
-                      {r.lastMessage && <p className="holo-quote">{clip(r.lastMessage, 600)}</p>}
+                      {w.activity && <p className="holo-quote">{clip(w.activity, 600)}</p>}
+                      {w.run?.lastMessage && w.run.lastMessage !== w.activity && <p className="holo-quote">{clip(w.run.lastMessage, 600)}</p>}
                     </>
                   }
-                  action={<ShowInApp label={t("eye_showInApp")} onClick={() => onOpenTask(r.task)} />}
+                  action={<ShowInApp label={t("eye_showInApp")} onClick={() => onOpenTask(w.task)} />}
                 />
               ))
             )}
@@ -656,17 +660,17 @@ export function ManagerEye({
                     <span className="holo-pulse" aria-hidden="true" />
                     <span className="holo-who">
                       {clip(p.name, 22)}
-                      <small>{t("eye_otherRuns", { n: p.running.length })}</small>
+                      <small>{t("eye_otherRuns", { n: p.work.length })}</small>
                     </span>
-                    <span className="holo-what">{clip(p.running.map((r) => `${r.agent} ${r.run.task}`).join(" · "), 70)}</span>
+                    <span className="holo-what">{clip(p.work.map((w) => `${w.name} ${w.task}`).join(" · "), 70)}</span>
                   </>
                 }
                 more={
                   <>
-                    {p.running.map(({ run: r, agent, title }) => (
-                      <p key={r.id} className="holo-quote">
-                        <b>{r.task}</b> {agent} — {clip(r.lastActivity ?? title, 110)}
-                        <span className="holo-when"> · {formatDuration(now - Date.parse(r.startedAt))}</span>
+                    {p.work.map((w) => (
+                      <p key={`${w.agent}:${w.task}`} className="holo-quote">
+                        <b>{w.task}</b> {w.name} · {workLabel(w)} — {clip(w.activity ?? w.title, 110)}
+                        {w.since && <span className="holo-when"> · {formatDuration(now - Date.parse(w.since))}</span>}
                       </p>
                     ))}
                   </>
@@ -678,7 +682,7 @@ export function ManagerEye({
                         {t("eye_switchTo", { name: clip(p.name, 24) })}
                       </button>
                     )}
-                    {onOpenElsewhere && p.running[0] && <ShowInApp label={t("eye_showInApp")} onClick={() => onOpenElsewhere(p.key, p.running[0]!.run.task)} />}
+                    {onOpenElsewhere && p.work[0] && <ShowInApp label={t("eye_showInApp")} onClick={() => onOpenElsewhere(p.key, p.work[0]!.task)} />}
                   </div>
                 }
               />

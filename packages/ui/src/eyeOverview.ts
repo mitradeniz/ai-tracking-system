@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type ProjectSummary, type RunSummary } from "./api.ts";
+import { api, type ProjectSummary } from "./api.ts";
 import type { T } from "./i18n.ts";
-import { agentName, buildModel, problemsOf } from "./model.ts";
+import { agentName, atWork, buildModel, problemsOf, type AtWork } from "./model.ts";
 import { waitingForYou } from "./waiting.ts";
 
 /** One project a manager runs, as the eye's tabs show it. */
@@ -12,8 +12,8 @@ export interface EyeProject {
   pct: number;
   /** Tasks that failed or have problems that need someone. */
   problems: number;
-  /** Runs going on now, with the chat's name and the task's title. */
-  running: Array<{ run: RunSummary; agent: string; title: string }>;
+  /** Its chats at work (in the background, in a Terminal window, by hand), with their names and the tasks' titles. */
+  work: Array<AtWork & { name: string; title: string }>;
   /** What waits for the person there (decisions, permissions, the manager's notes), by item id. */
   waiting: string[];
 }
@@ -45,15 +45,13 @@ export function useEyeOverview(projects: ProjectSummary[], t: T, enabled = true)
         const counts = model.detail.board?.counts;
         const total = counts?.total ?? 0;
         const problems = [...model.snap.values()].filter((s) => s.status === "failed" || problemsOf(model, s, tRef.current).length > 0).length;
-        const running = runners.runs
-          .filter((r) => r.state === "running")
-          .map((run) => ({ run, agent: agentName(model, run.agent), title: model.task.get(run.task)?.title ?? "" }));
+        const work = atWork(model, tRef.current).map((w) => ({ ...w, name: agentName(model, w.agent), title: model.task.get(w.task)?.title ?? "" }));
         const entry: EyeProject = {
           key,
           name: detail.project?.project.name ?? key,
           pct: total ? Math.round(((counts?.done ?? 0) / total) * 100) : 0,
           problems,
-          running,
+          work,
           waiting: waitingForYou(model, runners.manager.log ?? [], runners.manager.settings, tRef.current).map((w) => w.id),
         };
         setByKey((m) => new Map(m).set(key, entry));

@@ -184,6 +184,75 @@ export function watching(s: TaskSnapshot): boolean {
   return s.status === "in_progress" && /^Watching:/.test(s.lastMessage ?? "");
 }
 
+/** A chat of the project at work, as the eye lists it: in the background, in its Terminal window, or by hand. */
+export interface AtWork {
+  agent: string;
+  task: string;
+  /** running: a run in the background; working: its window works; watching: it waits for what it started;
+   * asks: its window asks something; waits: it waits for the person; open: its window is open and still;
+   * progress / sent: its task is in progress or sent, with no run the tracker follows (a chat run by hand). */
+  state: "running" | "working" | "watching" | "asks" | "waits" | "open" | "progress" | "sent";
+  provider?: RunSummary["provider"];
+  model?: string;
+  /** Since when: the run, or the window. */
+  since?: string;
+  /** It works in a Terminal window. */
+  inWindow?: boolean;
+  /** What it does or says now. */
+  activity?: string;
+  run?: RunSummary;
+}
+
+const AT_WORK_ORDER: AtWork["state"][] = ["running", "working", "asks", "watching", "waits", "progress", "sent", "open"];
+
+/** Every chat of the project that is at work or has its Terminal window open, busiest first. */
+export function atWork(model: Model, t: T): AtWork[] {
+  const out: AtWork[] = [];
+  const runs = model.runners?.runs ?? [];
+  const windows = model.runners?.windows ?? [];
+  const agents = model.detail.board?.agents ?? [];
+  const ids = [...new Set([...agents.map((a) => a.id), ...runs.map((r) => r.agent), ...windows.map((w) => w.agent)])];
+  for (const agent of ids) {
+    const run = runs.find((r) => r.agent === agent && r.state === "running");
+    if (run) {
+      out.push({ agent, task: run.task, state: "running", provider: run.provider, model: run.usage?.model, since: run.startedAt, activity: run.lastActivity, run });
+      continue;
+    }
+    const w = windows.find((x) => x.agent === agent);
+    if (w) {
+      // Its newest run in a window: the CLI, the model and when it started.
+      const r = runs.find((x) => x.agent === agent && x.inTerminal);
+      const snap = model.snap.get(w.task);
+      const state: AtWork["state"] = w.question
+        ? "asks"
+        : w.busy
+          ? "working"
+          : w.watching || (snap && watching(snap))
+            ? "watching"
+            : snap?.status === "blocked" || snap?.status === "failed"
+              ? "waits"
+              : "open";
+      const said = snap?.lastMessage ? localMessage(snap.lastMessage, t) : undefined;
+      const activity = state === "asks" ? w.question : state === "watching" && w.watching ? w.watching : state === "waits" && snap?.reason ? localReason(snap.reason, t) : said;
+      out.push({ agent, task: w.task, state, provider: r?.provider ?? "claude", model: r?.usage?.model, since: r?.startedAt ?? w.since, activity, run: r, inWindow: true });
+      continue;
+    }
+    // Followed by hooks only (a chat the person runs by hand): its task in progress or sent.
+    const holding = (agents.find((a) => a.id === agent)?.holding ?? []).map((id) => model.snap.get(id)).filter((s): s is TaskSnapshot => Boolean(s));
+    const busy = holding.find((s) => s.status === "in_progress") ?? holding.find((s) => s.status === "dispatched");
+    if (busy) {
+      out.push({
+        agent,
+        task: busy.id,
+        state: busy.status === "dispatched" ? "sent" : watching(busy) ? "watching" : "progress",
+        since: busy.startedAt ?? undefined,
+        activity: busy.lastMessage ? localMessage(busy.lastMessage, t) : undefined,
+      });
+    }
+  }
+  return out.sort((a, b) => AT_WORK_ORDER.indexOf(a.state) - AT_WORK_ORDER.indexOf(b.state));
+}
+
 export function shownStatus(s: TaskSnapshot): BoardStatus | "watching" {
   // Waiting for other tasks, or for a CLI's usage limit to reset: nothing for the person to do.
   if (waitingFor(s) || (s.status === "blocked" && parseLimitReason(s.reason))) return "waiting";

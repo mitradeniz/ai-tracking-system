@@ -212,7 +212,7 @@ export interface RunnerState {
   errors: Record<string, string>;
   hooks: { claude: string; codex: string; generic: string };
   /** Chats whose Terminal window is open: the task in it, whether it works, and the question it asks. */
-  windows?: Array<{ agent: string; task: string; busy: boolean; relay?: boolean; question?: string }>;
+  windows?: Array<{ agent: string; task: string; busy: boolean; relay?: boolean; question?: string; watching?: string; since?: string }>;
 }
 
 export interface ModelChoice {

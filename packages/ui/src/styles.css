@@ -5710,6 +5710,23 @@ details.advanced[open] {
   animation: eye-pulse 1s ease-in-out infinite;
 }
 
+/* A chat that is not working right now: a still dot, amber when it waits for the person. */
+.holo-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--holo-text) 45%, transparent);
+}
+.holo-dot.waits,
+.holo-dot.asks {
+  background: var(--eye-badge, #ffd166);
+}
+.holo-row.at-waits .holo-who small,
+.holo-row.at-asks .holo-who small {
+  color: var(--eye-badge, #ffd166);
+}
+
 .holo-row.elsewhere .holo-who small {
   color: var(--eye-main);
   opacity: 0.8;
