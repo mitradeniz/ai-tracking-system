@@ -60,7 +60,6 @@ export function EyeApp() {
           windowed
           projects={overview}
           onSwitch={setPicked}
-          onOpenElsewhere={(k, id) => void desktop?.focusMain?.(k, id)}
           onOpenTask={(id) => void desktop?.focusMain?.(model.detail.key, id)}
           onOpenManager={() => void desktop?.focusMain?.(model.detail.key)}
         />

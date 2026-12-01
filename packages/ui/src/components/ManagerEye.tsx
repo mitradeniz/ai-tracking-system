@@ -184,7 +184,6 @@ export function ManagerEye({
   windowed = false,
   projects = [],
   onSwitch,
-  onOpenElsewhere,
 }: {
   model: Model;
   onOpenTask: (id: string) => void;
@@ -194,8 +193,6 @@ export function ManagerEye({
   projects?: EyeProject[];
   /** Show another of those projects in the eye. */
   onSwitch?: (key: string) => void;
-  /** Open a task of another project in the app. */
-  onOpenElsewhere?: (key: string, task: string) => void;
 }) {
   const { t, lang } = useI18n();
   const key = model.detail.key;
@@ -385,8 +382,6 @@ export function ManagerEye({
     jump.current = true;
     setOpen(true);
   };
-  // Runs in the other projects, one line per project.
-  const busyElsewhere = others.filter((p) => p.work.length > 0);
   const workLabel = (w: AtWork) => t(`eye_at_${w.state}` as Key);
   let i = 0;
   const line = (): CSSProperties => ({ ["--i" as string]: i++ });
@@ -604,7 +599,7 @@ export function ManagerEye({
             ))}
 
             <h4 style={line()}>{t("eye_models")}</h4>
-            {work.length === 0 && busyElsewhere.length === 0 ? (
+            {work.length === 0 ? (
               <div className="holo-empty" style={line()}>
                 {t("eye_idle")}
               </div>
@@ -647,47 +642,6 @@ export function ManagerEye({
                 />
               ))
             )}
-            {busyElsewhere.map((p) => (
-              <Item
-                key={`busy:${p.key}`}
-                id={`busy:${p.key}`}
-                open={expanded}
-                onToggle={toggle}
-                style={line()}
-                className="holo-row elsewhere"
-                head={
-                  <>
-                    <span className="holo-pulse" aria-hidden="true" />
-                    <span className="holo-who">
-                      {clip(p.name, 22)}
-                      <small>{t("eye_otherRuns", { n: p.work.length })}</small>
-                    </span>
-                    <span className="holo-what">{clip(p.work.map((w) => `${w.name} ${w.task}`).join(" · "), 70)}</span>
-                  </>
-                }
-                more={
-                  <>
-                    {p.work.map((w) => (
-                      <p key={`${w.agent}:${w.task}`} className="holo-quote">
-                        <b>{w.task}</b> {w.name} · {workLabel(w)} — {clip(w.activity ?? w.title, 110)}
-                        {w.since && <span className="holo-when"> · {formatDuration(now - Date.parse(w.since))}</span>}
-                      </p>
-                    ))}
-                  </>
-                }
-                action={
-                  <div className="holo-actions">
-                    {onSwitch && (
-                      <button className="holo-go" onClick={() => onSwitch(p.key)}>
-                        {t("eye_switchTo", { name: clip(p.name, 24) })}
-                      </button>
-                    )}
-                    {onOpenElsewhere && p.work[0] && <ShowInApp label={t("eye_showInApp")} onClick={() => onOpenElsewhere(p.key, p.work[0]!.task)} />}
-                  </div>
-                }
-              />
-            ))}
-
             {errors.length > 0 && (
               <>
                 <h4 className="alert" style={line()}>

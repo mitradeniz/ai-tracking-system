@@ -596,10 +596,6 @@ export function App() {
           model={model}
           projects={eyeProjects}
           onSwitch={setSelected}
-          onOpenElsewhere={(key, task) => {
-            setSelected(key);
-            setOpenTask(task);
-          }}
           onOpenTask={setOpenTask}
           onOpenManager={() => setDialog("manager")}
         />
