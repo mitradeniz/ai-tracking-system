@@ -1,6 +1,7 @@
-import type { ManagerRun, ManagerSettings } from "./api.ts";
+import { parseLimitReason, WINDOW_ASKS } from "@aitrack/core";
+import { managerReviews, type ManagerRun, type ManagerSettings } from "./api.ts";
 import type { T } from "./i18n.ts";
-import { problemsOf, type Model, type Problem } from "./model.ts";
+import { localReason, problemsOf, waitingFor, type Model, type Problem } from "./model.ts";
 
 /**
  * What waits for the person while a manager runs the project: what the manager left for them
@@ -33,7 +34,7 @@ function fingerprint(text: string): string {
 
 const needsPerson = (p: Problem) => Boolean(p.permission || p.steps?.length || p.choices?.length || p.kind === "needs-you");
 
-export function waitingForYou(model: Model, log: ManagerRun[], settings: Pick<ManagerSettings, "fullAuthority"> | undefined, t: T): WaitingItem[] {
+export function waitingForYou(model: Model, log: ManagerRun[], settings: Partial<ManagerSettings> | undefined, t: T): WaitingItem[] {
   const items = new Map<string, Omit<WaitingItem, "id">>();
   const general: string[] = [];
   // Newest look first: the first message about a task is the one that counts.
@@ -59,12 +60,60 @@ export function waitingForYou(model: Model, log: ManagerRun[], settings: Pick<Ma
     // A permission is the person's to give unless the manager has full authority; the rest of a
     // task's problems are shown with what the manager wrote about it.
     const own = settings?.fullAuthority ? [] : problems.filter((p) => p.permission || p.steps?.length);
-    if (!item && !own.length) continue;
-    items.set(s.id, { task: s.id, message: item?.message, problems: item ? problems : own });
+    // Finished work the person reviews themselves (the manager's review switch is off).
+    const toReview = s.status === "review" && settings?.enabled !== undefined && !managerReviews(settings as ManagerSettings);
+    if (!item && !own.length && !toReview) continue;
+    items.set(s.id, { task: s.id, message: item?.message ?? (toReview ? t("needs_review") : undefined), problems: item ? problems : own });
   }
   const sign = (parts: string[]) => fingerprint(parts.join("\u0000"));
   return [
     ...[...items.values()].map((i) => ({ ...i, id: sign([i.task ?? "", i.message ?? "", ...i.problems.map((p) => p.title)]) })),
     ...general.slice(0, 3).map((message) => ({ id: sign(["", message]), message, problems: [] })),
   ];
+}
+
+const forYouCache = new WeakMap<Model, Map<string, string>>();
+
+/**
+ * The tasks only the person can move on, with why: what the manager left for them and the
+ * permissions it may not give, finished work when the person reviews it, the full access warning;
+ * with the manager off, every task that waits for an answer, failed or is finished. The board marks
+ * them "Needs you"; other blocked tasks are the manager's to handle.
+ */
+export function needsYou(model: Model, t: T): Map<string, string> {
+  const cached = forYouCache.get(model);
+  if (cached) return cached;
+  const out = new Map<string, string>();
+  const manager = model.runners?.manager;
+  const on = Boolean(manager?.settings.enabled);
+  if (on && manager) {
+    for (const w of waitingForYou(model, manager.log, manager.settings, t)) if (w.task) out.set(w.task, w.message ?? w.problems[0]?.title ?? "");
+  }
+  for (const s of model.snap.values()) {
+    if (out.has(s.id)) continue;
+    if (s.status === "review" && !(on && managerReviews(manager?.settings))) {
+      out.set(s.id, t("needs_review"));
+      continue;
+    }
+    if (s.status !== "blocked" && s.status !== "failed") continue;
+    if (waitingFor(s) || parseLimitReason(s.reason)) continue;
+    // Claude Code's full access warning is the person's to accept, once.
+    const warning = s.issues?.find((i) => !i.state && i.title.startsWith(WINDOW_ASKS) && /bypass permissions/i.test(i.title));
+    if (warning) {
+      out.set(s.id, warning.title.slice(WINDOW_ASKS.length));
+      continue;
+    }
+    if (!on) out.set(s.id, s.reason ? localReason(s.reason, t) : t(`status_${s.status}`));
+  }
+  forYouCache.set(model, out);
+  return out;
+}
+
+/** The line under a card that only the person can move on: what the manager wrote them, or that it waits for their review. */
+export function needsYouNote(model: Model, id: string, status: string, t: T): string | null {
+  const forYou = needsYou(model, t);
+  if (!forYou.has(id)) return null;
+  if (status === "review") return t("needs_review");
+  const why = forYou.get(id);
+  return model.runners?.manager?.settings.enabled && why ? why : null;
 }

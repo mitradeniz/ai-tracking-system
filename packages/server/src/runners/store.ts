@@ -36,6 +36,12 @@ export interface ManagerSettings {
    * credentials and accounts, legal terms, deleting data and publishing stay with the person.
    */
   fullAuthority: boolean;
+  /**
+   * Who reviews finished work: the manager (true, or not set: as the settings above allow), or the
+   * person (false: the manager neither approves nor sends back finished tasks, whatever its
+   * authority; they wait for the person).
+   */
+  review?: boolean;
 }
 
 export const DEFAULT_MANAGER: ManagerSettings = {
@@ -49,9 +55,9 @@ export const DEFAULT_MANAGER: ManagerSettings = {
 };
 
 /** Whether the manager may approve finished tasks with these settings. */
-export const approves = (s: ManagerSettings): boolean => s.approveDone || s.fullAuto || s.fullAuthority;
+export const approves = (s: ManagerSettings): boolean => s.review !== false && (s.approveDone || s.fullAuto || s.fullAuthority);
 /** Whether it reviews finished work itself (and may send it back). */
-export const reviewsWork = (s: ManagerSettings): boolean => s.fullAuto || s.fullAuthority;
+export const reviewsWork = (s: ManagerSettings): boolean => s.review !== false && (s.fullAuto || s.fullAuthority);
 /** Whether it may have chats merge green PRs into main. */
 export const mergesGreen = (s: ManagerSettings): boolean => (s.mergeGreen || s.fullAuthority) && approves(s);
 
@@ -150,6 +156,7 @@ export function normalizeManager(input: unknown, base: ManagerSettings = DEFAULT
     fullAuto: typeof o.fullAuto === "boolean" ? o.fullAuto : (base.fullAuto ?? false),
     mergeGreen: typeof o.mergeGreen === "boolean" ? o.mergeGreen : (base.mergeGreen ?? false),
     fullAuthority: typeof o.fullAuthority === "boolean" ? o.fullAuthority : (base.fullAuthority ?? false),
+    ...((typeof o.review === "boolean" ? o.review : base.review) === false && { review: false }),
   };
 }
 

@@ -196,6 +196,11 @@ export function opensInTerminal(runner: Pick<ChatRunner, "provider" | "terminal"
 
 /** A window that watched what it started gets this long past the time it gave before it counts as stalled. */
 const WATCH_GRACE_MS = 10 * 60_000;
+/** Claude Code's confirmation after an account choice, and how long its button ignores keys at first. */
+const CONFIRMS = /^(?:copy this session to|continue this session as)\b/i;
+const CONFIRM_ARM_MS = 1_500;
+/** After a window took nothing written to it, new messages for it wait this long. */
+const REFUSE_MS = 3 * 60_000;
 /** How older versions parked a task on Claude Code's idle note. */
 const IDLE_REASON = "Needs you: Claude is waiting for your input";
 
@@ -1206,6 +1211,9 @@ export class RunManager extends EventEmitter {
     }
     const other = kind === "task" ? !resume || (w.sessionId !== undefined && resume !== w.sessionId) : Boolean(resume && w.sessionId && resume !== w.sessionId);
     if (w.busy) throw new HttpError(409, `This chat is working in its Terminal window (task ${w.task}): wait for it, or write to it there.`);
+    if (w.refuseUntil && Date.now() < w.refuseUntil) {
+      throw new HttpError(409, `This chat's Terminal window did not take the last message (${w.refuseWhy ?? "it took nothing"}): look at the window, or send again in a few minutes.`);
+    }
     if (!other) return w;
     // Another conversation: this window's session ends, and the message opens a new window.
     await this.terminals.close(w);
@@ -1218,9 +1226,14 @@ export class RunManager extends EventEmitter {
     try {
       await this.terminals.paste(w, prompt);
     } catch (e) {
+      // It took nothing for a while: the next messages wait a little instead of failing one task
+      // after another (automatic dispatch would otherwise hand it the next task at once).
+      w.refuseUntil = Date.now() + REFUSE_MS;
+      w.refuseWhy = (e as Error).message;
       await this.finish(run, { ok: false, error: `Could not write into the Terminal window: ${(e as Error).message}`, final: "" });
       return;
     }
+    w.refuseUntil = undefined;
     const before = this.runs.get(w.current);
     if (before && before.id !== run.id && (before.state === "terminal" || before.state === "waiting")) {
       before.state = "finished";
@@ -1343,6 +1356,25 @@ export class RunManager extends EventEmitter {
       // Picked a moment ago, and Claude Code has drawn nothing new yet (it loads a long conversation,
       // say): what the screen shows is the question already answered, not a new one.
       if (this.terminals.stillShowsAnswered(w, q)) continue;
+      // The confirmation Claude Code asks after "Copy to … and continue" was picked ("Copy this
+      // session to …?"): confirmed, once its button takes keys (it ignores them for a moment).
+      if (w.confirmUntil && Date.now() < w.confirmUntil && CONFIRMS.test(q.text)) {
+        const go = q.options.findIndex((o) => /^continue$/i.test(o.trim()));
+        if (go >= 0) {
+          w.confirmSeenAt ??= Date.now();
+          if (Date.now() - w.confirmSeenAt < CONFIRM_ARM_MS) continue;
+          w.question = q;
+          try {
+            await this.terminals.answer(w, go);
+            w.confirmUntil = undefined;
+            w.confirmSeenAt = undefined;
+            this.note(w, `✓ Claude Code asked "${q.text}": answered "${q.options[go]}", as was picked before.`);
+            continue;
+          } catch (e) {
+            this.note(w, `⚠ Could not answer its question in the window: ${(e as Error).message}`);
+          }
+        }
+      }
       w.question = q;
       // A question about its own folders that comes back is answered once more (the keys may have
       // been lost); one that comes back again is left to the person or the manager.
@@ -1528,6 +1560,11 @@ export class RunManager extends EventEmitter {
       throw new HttpError(409, (e as Error).message);
     }
     this.note(w, `✓ "${q.text}": "${q.options[option]}" picked in the window${by === "manager" ? " by the manager" : ""}.`);
+    // "Copy to … and continue" (or "Continue, and don't ask again"): Claude Code asks to confirm next.
+    if (q.kind === "account" && /^(?:copy to|continue)/i.test(q.options[option] ?? "")) {
+      w.confirmUntil = Date.now() + 60_000;
+      w.confirmSeenAt = undefined;
+    }
     await this.closeCards(key, w.task);
     // It goes on with what it was doing (a question in the middle of a turn sends no new prompt hook).
     try {
@@ -1539,6 +1576,24 @@ export class RunManager extends EventEmitter {
     }
     const run = this.runs.get(w.current);
     return run ? this.summary(run) : null;
+  }
+
+  /**
+   * A new conversation for a chat: its saved conversations are forgotten, and its Terminal window,
+   * when one is open and idle, is closed, so its next run starts fresh. A chat at work keeps going.
+   */
+  async freshConversation(key: string, agent: string): Promise<void> {
+    const { project } = this.manager.context(key);
+    if (!project.agents.some((a) => a.id === agent)) throw new HttpError(404, `Unknown chat "${agent}"`);
+    if (this.isBusy(key, agent)) throw new HttpError(409, "This chat is at work: wait for it, or stop its run first.");
+    const w = this.terminals.of(key, agent);
+    if (w) {
+      if (w.busy) throw new HttpError(409, "Its Terminal window is working on a turn: wait for it.");
+      await this.closeWindow(key, agent);
+    }
+    await this.store.setSession(key, agent, undefined);
+    await this.store.forgetChatSessions(key, agent);
+    this.emit("runners", { key });
   }
 
   /** Ends a chat's Terminal window (its Claude Code session; the conversation stays and can be resumed). */
@@ -1755,9 +1810,13 @@ export class RunManager extends EventEmitter {
       if (w && w.current === run.id) {
         if (!note) this.held.add(`${run.key}:${run.agent}`);
         void this.closeWindow(run.key, run.agent)
-          .then(() =>
-            note ? this.manager.addEvent(run.key, { type: "blocked", task: run.task, agent: run.agent, reason: clip(note, 1000) }, "runner").then(() => undefined) : undefined,
-          )
+          .then(() => {
+            if (!note) return undefined;
+            // Only a task still at work waits with the note; a finished, approved or parked task keeps its status.
+            const status = this.manager.context(run.key).board.byId.get(run.task)?.status;
+            if (status !== "dispatched" && status !== "in_progress") return undefined;
+            return this.manager.addEvent(run.key, { type: "blocked", task: run.task, agent: run.agent, reason: clip(note, 1000) }, "runner").then(() => undefined);
+          })
           .catch(() => undefined);
       }
       return this.summary(run);

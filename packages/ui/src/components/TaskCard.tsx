@@ -8,6 +8,7 @@ import {
   shownStatus,
   type Model,
 } from "../model.ts";
+import { needsYou, needsYouNote } from "../waiting.ts";
 import { Bang, useNow } from "./Info.tsx";
 
 interface Props {
@@ -23,13 +24,14 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
   const { t } = useI18n();
   const task = model.task.get(snap.id);
   if (!task) return null;
-  const note = cardNote(model, snap, t);
+  const shown = shownStatus(snap, needsYou(model, t));
+  const note = (shown === "needs_you" && needsYouNote(model, snap.id, snap.status, t)) || cardNote(model, snap, t);
   const problems = problemsOf(model, snap, t);
   const run = model.runners?.runs.find((r) => r.task === snap.id && r.state === "running");
   const now = useNow(Boolean(run));
   const classes = [
     "card",
-    shownStatus(snap),
+    shown,
     snap.dispatchable ? "dispatchable" : "",
     problems.length > 0 ? "has-problems" : "",
     highlight === "self" ? "highlight" : highlight === "related" ? "related" : "",
@@ -63,9 +65,7 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
           </span>
         )}
         {showAgent && <span className="agent-chip">{agentName(model, who)}</span>}
-        <span className={`pill ${snap.dispatchable ? "sendable" : shownStatus(snap)}`}>
-          {snap.dispatchable ? t("sendable") : t(`status_${shownStatus(snap)}`)}
-        </span>
+        <span className={`pill ${snap.dispatchable ? "sendable" : shown}`}>{snap.dispatchable ? t("sendable") : t(`status_${shown}`)}</span>
       </div>
       <div className="title">{task.title}</div>
       {note && <div className="note">{note}</div>}

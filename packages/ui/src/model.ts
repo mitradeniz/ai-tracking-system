@@ -253,10 +253,40 @@ export function atWork(model: Model, t: T): AtWork[] {
   return out.sort((a, b) => AT_WORK_ORDER.indexOf(a.state) - AT_WORK_ORDER.indexOf(b.state));
 }
 
-export function shownStatus(s: TaskSnapshot): BoardStatus | "watching" {
+export function shownStatus(s: TaskSnapshot, forYou?: ReadonlyMap<string, string>): BoardStatus | "watching" | "needs_you" {
   // Waiting for other tasks, or for a CLI's usage limit to reset: nothing for the person to do.
   if (waitingFor(s) || (s.status === "blocked" && parseLimitReason(s.reason))) return "waiting";
+  // Only the person can move it on (see needsYou); other blocked tasks are the manager's.
+  if (forYou?.has(s.id) && (s.status === "blocked" || s.status === "failed" || s.status === "review")) return "needs_you";
   return watching(s) ? "watching" : s.status;
+}
+
+/**
+ * What a chat that waits for a reply asked: the last line of its message with a question mark (or
+ * its last line), without code and its report.
+ */
+export function askedIn(message: string | null | undefined): string {
+  const text = (message ?? "")
+    .replace(/```[\s\S]*?```/g, "")
+    .replace(/\*\*/g, "")
+    .trim();
+  const lines = text
+    .split("\n")
+    .map((l) => l.replace(/^[-*>#\d.)\s]+/, "").trim())
+    .filter(Boolean);
+  const asked = [...lines].reverse().find((l) => l.includes("?")) ?? lines[lines.length - 1] ?? "";
+  const one = asked.replace(/\s+/g, " ");
+  return one.length > 160 ? `${one.slice(0, 159)}…` : one;
+}
+
+/** What a blocked task waits for, in a line: the chat's question, the window's question, the reason. */
+export function blockedNote(s: TaskSnapshot, t: T): string {
+  if (!s.reason) return "";
+  if (s.reason === "Waiting for your reply.") {
+    const q = askedIn(s.lastMessage);
+    return q ? t("card_asks", { text: q }) : localReason(s.reason, t);
+  }
+  return localReason(s.reason, t);
 }
 
 /** One short line under a card title. */
@@ -264,7 +294,7 @@ export function cardNote(model: Model, s: TaskSnapshot, t: T): string {
   const wait = waitingFor(s);
   if (wait) return t("card_waitingFor", { tasks: wait.join(", ") });
   if (s.resumes?.length) return t("card_resumes", { tasks: s.resumes.join(", ") });
-  if (s.status === "blocked" || s.status === "failed") return s.reason ? localReason(s.reason, t) : "";
+  if (s.status === "blocked" || s.status === "failed") return blockedNote(s, t);
   if (s.status === "waiting") {
     const open = s.reasons.filter((r) => r.kind === "dependency").map((r) => (r.kind === "dependency" ? r.task : ""));
     return open.length ? `⏳ ${open.slice(0, 3).join(", ")}${open.length > 3 ? "…" : ""}` : "";

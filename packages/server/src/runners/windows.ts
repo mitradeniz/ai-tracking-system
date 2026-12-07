@@ -61,6 +61,12 @@ export interface LiveWindow extends WindowMeta {
   watchUntil?: number;
   /** Its task was looked at once for a block an idle note made (older versions took it for a question). */
   idleChecked?: boolean;
+  /** It took nothing of the last message written to it: new ones wait until then, and why. */
+  refuseUntil?: number;
+  refuseWhy?: string;
+  /** Until then, the confirmation that follows an option picked in it ("Copy this session to …?") is confirmed. */
+  confirmUntil?: number;
+  confirmSeenAt?: number;
   /** How much of a limit Claude Code says is used ("94% of the 5-hour limit, resets 3:30am"). */
   usage?: string;
 }
@@ -68,6 +74,8 @@ export interface LiveWindow extends WindowMeta {
 const TAIL = 30_000;
 /** How long the screen must stay still before a menu on it counts as a question. */
 export const QUIET_MS = 1_200;
+/** How long writing into a window may wait for its relay to take what it was given. */
+export const TYPE_WAIT_MS = 20_000;
 /** A window whose relay did not start in this time runs without it (no Python 3 on this Mac). */
 const RELAY_WAIT_MS = 15_000;
 /** How long Claude Code's spinner must keep turning before the window counts as working. */
@@ -329,13 +337,29 @@ export class TerminalWindows {
     return [w.workdir, ...w.dirs].some((d) => sameFolder(q.folder!, d));
   }
 
-  /** Types keys into the window. Fails when its relay is gone. */
-  type(w: LiveWindow, keys: string): void {
+  /**
+   * Types keys into the window. A pipe holds only a few kilobytes: a long message (a task's prompt)
+   * fills it faster than the relay passes it on, so the rest is written as it drains, a while at
+   * most. Fails when its relay is gone or takes nothing for that long.
+   */
+  async type(w: LiveWindow, keys: string, waitMs = TYPE_WAIT_MS): Promise<void> {
     const fd = openSync(this.file(w.run, "in"), constants.O_WRONLY | constants.O_NONBLOCK | constants.O_APPEND);
     try {
       const buf = Buffer.from(keys, "utf8");
       let at = 0;
-      while (at < buf.length) at += writeSync(fd, buf, at, Math.min(4096, buf.length - at));
+      let stuckSince = Date.now();
+      while (at < buf.length) {
+        try {
+          at += writeSync(fd, buf, at, Math.min(4096, buf.length - at));
+          stuckSince = Date.now();
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== "EAGAIN") throw e;
+          if (Date.now() - stuckSince > waitMs) {
+            throw new Error(`its window took nothing for ${Math.round(waitMs / 1000)} s (${at} of ${buf.length} bytes written)`);
+          }
+          await sleep(25);
+        }
+      }
     } finally {
       closeSync(fd);
     }
@@ -344,9 +368,9 @@ export class TerminalWindows {
   /** Writes a message into the window as a paste, then Enter. */
   async paste(w: LiveWindow, text: string): Promise<void> {
     const keys = pasteKeys(text);
-    this.type(w, keys.paste);
+    await this.type(w, keys.paste);
     await sleep(Math.min(1500, 250 + Math.floor(text.length / 40)));
-    this.type(w, keys.enter);
+    await this.type(w, keys.enter);
   }
 
   /** Picks an option of the question the window asks. */
@@ -356,10 +380,10 @@ export class TerminalWindows {
     if (option < 0 || option >= q.options.length) throw new Error("No such option.");
     const move = menuKeys(q.selected, option);
     if (move) {
-      this.type(w, move);
+      await this.type(w, move);
       await sleep(350);
     }
-    this.type(w, "\r");
+    await this.type(w, "\r");
     w.answered.set(q.signature, (w.answered.get(q.signature) ?? 0) + 1);
     w.sinceAnswer = "";
     w.question = undefined;

@@ -22,6 +22,7 @@ import { useNow } from "./Info.tsx";
 import { Markdown, splitReport } from "./Markdown.tsx";
 import { StopButton, stopRun } from "./Runners.tsx";
 import { StepList } from "./StepList.tsx";
+import { needsYou } from "../waiting.ts";
 
 /**
  * What can be done with a task without the main window: send it, stop it, answer the chat,
@@ -144,7 +145,7 @@ export function QuickTask({
     <div className="mini-quick" onClick={(e) => e.stopPropagation()}>
       <div className="mini-quick-head">
         <span className="mono">{taskId}</span>
-        <span className={`pill ${snap.dispatchable ? "sendable" : shownStatus(snap)}`}>{snap.dispatchable ? t("sendable") : t(`status_${shownStatus(snap)}`)}</span>
+        <span className={`pill ${snap.dispatchable ? "sendable" : shownStatus(snap, needsYou(model, t))}`}>{snap.dispatchable ? t("sendable") : t(`status_${shownStatus(snap, needsYou(model, t))}`)}</span>
         <span className="grow ellipsis" title={task.title}>
           {task.title}
         </span>

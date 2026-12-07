@@ -84,6 +84,9 @@
   --done: #858583;
   --waiting: #9a9a98;
   --critical: #9a7428;
+  --needs: #b7791f;
+  --needs-line: rgba(183, 121, 31, 0.5);
+  --needs-bg: rgba(183, 121, 31, 0.08);
   --shadow: 0 20px 50px rgba(0, 0, 0, 0.12);
   color-scheme: light;
 }
@@ -438,6 +441,35 @@ a {
 
 .count.blocked b {
   color: var(--blocked);
+}
+
+/* What only the person can move on: amber, and it opens the first of them. */
+.count.needs-you {
+  border-color: var(--needs-line, rgba(240, 180, 76, 0.6));
+  background: var(--needs-bg, rgba(240, 180, 76, 0.1));
+  color: var(--needs, #f0b44c);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.count.needs-you b {
+  color: var(--needs, #f0b44c);
+}
+
+.pill.needs_you {
+  color: #1a1200;
+  background: var(--needs, #f0b44c);
+  border-color: var(--needs, #f0b44c);
+  font-weight: 600;
+}
+
+.card.needs_you {
+  box-shadow: inset 3px 0 0 var(--needs, #f0b44c);
+  border-color: var(--needs-line, rgba(240, 180, 76, 0.6));
+}
+
+.card.needs_you .note {
+  color: var(--needs, #f0b44c);
 }
 
 .count.review b {
@@ -6141,4 +6173,23 @@ details.advanced[open] {
 .runner-badge .win-mark {
   margin-left: 4px;
   opacity: 0.8;
+}
+
+/* Who reviews finished work: the manager or the person (the manager dialog, and a switch in the header). */
+.review-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 4px;
+  font-size: 13px;
+}
+.review-who .radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.manager-switch .review-switch {
+  margin-left: 2px;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type ManagerApproval, type ManagerProvider, type ManagerRun, type ManagerSettings, type ManagerState } from "../api.ts";
+import { api, managerReviews, type ManagerApproval, type ManagerProvider, type ManagerRun, type ManagerSettings, type ManagerState } from "../api.ts";
 import { useI18n, type Key } from "../i18n.ts";
 import { formatTime, localError, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
@@ -134,6 +134,17 @@ export function ManagerSwitch({ model, onOpen, onError, onInfo }: { model: Model
   const on = state.settings.enabled;
   // What waits for the person, as the eye counts it.
   const waiting = waitingForYou(model, state.log, state.settings, t).length;
+  // Who reviews finished work: the manager, or the person. Also a rule the person may give the manager.
+  const reviews = managerReviews(state.settings);
+  const toggleReview = async () => {
+    const s = state.settings;
+    try {
+      await api.saveManager(model.detail.key, reviews ? { review: false } : { review: true, ...(!(s.approveDone || s.fullAuto || s.fullAuthority) && { fullAuto: true }) });
+      onInfo(t(reviews ? "mgr_reviewMeSet" : "mgr_reviewManagerSet"));
+    } catch (e) {
+      onError(localError((e as Error).message, t));
+    }
+  };
   const toggle = async () => {
     // Turning it on goes through the dialog: the person picks the CLI and reads what it may do.
     if (!on) {
@@ -155,6 +166,12 @@ export function ManagerSwitch({ model, onOpen, onError, onInfo }: { model: Model
       </button>
       {on && (
         <span className="small muted">{CLI_NAME[state.settings.provider] ?? state.settings.provider}</span>
+      )}
+      {on && (
+        <button className="switch review-switch" role="switch" aria-checked={reviews} title={t(reviews ? "mgr_reviewOnHint" : "mgr_reviewOffHint")} onClick={() => void toggleReview()}>
+          <span className="knob" aria-hidden="true" />
+          <span>{t("mgr_reviewSwitch")}</span>
+        </button>
       )}
       {state.running && (
         <span className="badge busy" title={t("mgr_working")}>
@@ -307,8 +324,10 @@ export function ManagerDialog({
   const forYou = leftForYou(state.log);
   const manualChats = (model.detail.project?.agents ?? []).filter((a) => (model.runners?.settings.chats[a.id]?.provider ?? "manual") === "manual");
   const authority = Boolean(draft.fullAuthority);
-  const reviewing = Boolean(draft.fullAuto) || authority;
-  const approving = draft.approveDone || reviewing;
+  // The person reviews finished work themselves: the manager neither approves nor sends back, whatever its authority.
+  const personReviews = draft.review === false;
+  const reviewing = !personReviews && (Boolean(draft.fullAuto) || authority);
+  const approving = !personReviews && (draft.approveDone || reviewing);
 
   const save = async (patch: Partial<ManagerSettings>, message?: string) => {
     setBusy(true);
@@ -330,6 +349,7 @@ export function ManagerDialog({
     fullAuto: Boolean(draft.fullAuto),
     mergeGreen: Boolean(draft.mergeGreen),
     fullAuthority: authority,
+    review: !personReviews,
   });
   const optimize = async () => {
     setBusy(true);
@@ -395,23 +415,35 @@ export function ManagerDialog({
         />
         {t("mgr_resume")} <InfoTip text={t("mgr_resumeHint")} />
       </label>
-      <label className="check" title={reviewing ? t(authority ? "mgr_authorityIncludes" : "mgr_fullAutoIncludes") : undefined}>
+      <div className="review-who" role="radiogroup" aria-label={t("mgr_reviewWho")}>
+        <span>{t("mgr_reviewWho")}</span>
+        <label className="radio">
+          <input type="radio" name="mgr-review" checked={!personReviews} disabled={busy} onChange={() => setDraft({ ...draft, review: undefined })} />
+          {t("mgr_reviewManager")}
+        </label>
+        <label className="radio">
+          <input type="radio" name="mgr-review" checked={personReviews} disabled={busy} onChange={() => setDraft({ ...draft, review: false })} />
+          {t("mgr_reviewMe")}
+        </label>
+        <InfoTip text={t("mgr_reviewHint")} />
+      </div>
+      <label className="check" title={personReviews ? t("mgr_reviewMeHint") : reviewing ? t(authority ? "mgr_authorityIncludes" : "mgr_fullAutoIncludes") : undefined}>
         <input
           type="checkbox"
           checked={approving}
-          disabled={busy || reviewing}
+          disabled={busy || reviewing || personReviews}
           onChange={(e) => setDraft({ ...draft, approveDone: e.target.checked })}
         />
         {t("mgr_approve")} <InfoTip text={t("mgr_approveHint")} />
       </label>
       <label className="check" title={authority ? t("mgr_authorityIncludes") : undefined}>
-        <input type="checkbox" checked={reviewing} disabled={busy || authority} onChange={(e) => setDraft({ ...draft, fullAuto: e.target.checked })} />
+        <input type="checkbox" checked={reviewing} disabled={busy || authority || personReviews} onChange={(e) => setDraft({ ...draft, fullAuto: e.target.checked })} />
         {t("mgr_fullAuto")} <InfoTip text={t("mgr_fullAutoHint")} />
       </label>
       <label className="check" title={authority ? t("mgr_authorityIncludes") : approving ? undefined : t("mgr_mergeNeedsApprove")}>
         <input
           type="checkbox"
-          checked={(Boolean(draft.mergeGreen) && approving) || authority}
+          checked={(Boolean(draft.mergeGreen) && approving) || (authority && !personReviews)}
           disabled={busy || !approving || authority}
           onChange={(e) => setDraft({ ...draft, mergeGreen: e.target.checked })}
         />

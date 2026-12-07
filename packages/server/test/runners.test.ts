@@ -1,4 +1,4 @@
-import { closeSync, constants as fsConstants, existsSync, openSync, readFileSync, writeSync } from "node:fs";
+import { closeSync, constants as fsConstants, existsSync, openSync, readFileSync, readSync, writeSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
@@ -14,11 +14,11 @@ import { idleNotice, normalizeHook, watchOf } from "../src/runners/hooks.ts";
 import { normalizeRunner, RunnerStore } from "../src/runners/store.ts";
 import { buildInvocation, DEFAULT_RUNNER, OutputParser, splitArgs } from "../src/runners/providers.ts";
 import { menuKeys, pasteKeys, promptArgument, readQuestion, RELAY, sameFolder, screenText, shq, terminalAppName, terminalScript } from "../src/runners/terminal.ts";
-import { TerminalWindows } from "../src/runners/windows.ts";
+import { TerminalWindows, type LiveWindow } from "../src/runners/windows.ts";
 import { WINDOW_ASKS } from "@aitrack/core";
 import { spawn, type ChildProcess } from "node:child_process";
 import { trackerHookSettings } from "../src/runners/hooks.ts";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { chmod } from "node:fs/promises";
 
 process.env.AITRACK_NO_LOGIN_SHELL = "1";
@@ -807,6 +807,88 @@ describe("agent runners", () => {
       // Released by Agent A; Agent B is run by hand, so it waits there as ready.
       expect(t1.status).toBe("ready");
       expect(t1.agent ?? null).toBeNull();
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
+  it("keeps the app's settings as the rules about them: changes them when the person asks, and is told what the person changed", { timeout: 25000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    const look = async (n: number) => {
+      let state = await managerState();
+      for (let i = 0; i < 250 && !(state.log.length >= n && state.log[0].state === "done"); i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        state = await managerState();
+      }
+      return state;
+    };
+    try {
+      await setRunner("a", { provider: "codex", sessionId: "old-conversation" });
+      await setRunner("b", { provider: "claude" });
+      // The person changes "at once" and how a chat keeps its conversations, in the app.
+      await call("POST", `/api/projects/${key}/runners`, { maxConcurrent: 3 });
+      await setRunner("b", { provider: "claude", session: "perTask" });
+      // T1 shows in progress, but nothing works on it any more.
+      await running.manager.addEvent(key, { type: "dispatched", task: "T1", agent: "a" }, "runner");
+      await running.manager.addEvent(key, { type: "started", task: "T1", agent: "a" }, "hook");
+      // Something waits for a decision, so a look is worth it.
+      await running.manager.addEvent(key, { type: "dispatched", task: "T2", agent: "b" }, "runner");
+      await running.manager.addEvent(key, { type: "blocked", task: "T2", agent: "b", reason: "Which colour?" }, "hook");
+
+      // A look nobody asked for, without full authority: it changes nothing.
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({
+        actions: [
+          { type: "settings", atOnce: 1 },
+          { type: "settle", task: "T1", to: "review", note: "done" },
+        ],
+        summary: "Tried.",
+      });
+      await call("POST", `/api/projects/${key}/manager`, { provider: "codex", binary: FAKE });
+      await call("POST", `/api/projects/${key}/manager/run`, {});
+      let state = await look(1);
+      expect(state.log[0].actions.map((a: { type: string; ok: boolean }) => `${a.type}:${a.ok}`)).toEqual(["settings:false", "settle:false"]);
+      expect(state.log[0].actions[0].detail).toMatch(/full authority or the person's message/);
+      let prompt = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!.stdin;
+      expect(prompt).toContain("APP SETTINGS");
+      expect(prompt).toContain("automatic dispatch: off · at once: 3 chats");
+      expect(prompt).toMatch(/changed by the person in the app \(newest first\): \S+ \S+ b: a new conversation for each task; \S+ \S+ at once \d → 3/);
+      expect(prompt).toContain("b | Agent B | claude · model default · effort default · access edit · a new conversation for each task");
+
+      // The person asks, with full authority on: the rules become the settings.
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({
+        actions: [
+          { type: "settings", atOnce: 1, note: "one chat at a time" },
+          { type: "settings", review: "person" },
+          { type: "tune", chat: "b", session: "keep" },
+          { type: "settle", task: "T1", to: "review", note: "its work is in main" },
+          { type: "fresh", chat: "a", note: "its old conversation" },
+        ],
+        reply: "Done.",
+      });
+      await call("POST", `/api/projects/${key}/manager`, { fullAuthority: true });
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "aynı anda bir sohbet çalışsın, incelemeleri ben yapacağım" });
+      state = await look(2);
+      expect(state.log[0].actions.map((a: { type: string; ok: boolean; detail: string }) => `${a.type}:${a.ok}`)).toEqual(["settings:true", "settings:true", "tune:true", "settle:true", "fresh:true"]);
+      expect(state.log[0].actions[0].detail).toBe("at once 3 → 1 — one chat at a time");
+      expect(state.log[0].actions[1].detail).toBe("finished work: reviewed by the person");
+      expect(state.log[0].actions[2].detail).toBe("b: one conversation for its tasks");
+      expect(state.log[0].actions[4].detail).toBe("a: new conversation — its old conversation");
+      const settings = (await call("GET", `/api/projects/${key}/runners`)).json.settings;
+      expect(settings.maxConcurrent).toBe(1);
+      expect(settings.manager.review).toBe(false);
+      expect(settings.chats.b.session).toBe("keep");
+      expect(settings.chats.a.sessionId).toBeUndefined();
+      expect(["done", "review"]).toContain(await statusOf("T1"));
+      // Who reviews is the person's to say: never changed in a look the person did not ask for.
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [{ type: "settings", review: "manager" }], summary: "Tried." });
+      await call("POST", `/api/projects/${key}/manager/run`, {});
+      state = await look(3);
+      expect(state.log[0].actions[0]).toMatchObject({ type: "settings", ok: false });
+      expect(state.log[0].actions[0].detail).toMatch(/person's to say/);
+      prompt = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!.stdin;
+      expect(prompt).toContain("finished work is reviewed by: the person");
+      expect(prompt).not.toContain('{"type":"approve"');
     } finally {
       delete process.env.FAKE_MANAGER_ANSWER;
     }
@@ -1954,6 +2036,80 @@ describe("Terminal runs (computer use)", () => {
     } finally {
       delete process.env.FAKE_MANAGER_ANSWER;
       await call("POST", `/api/projects/${key}/manager`, { enabled: false });
+    }
+  });
+
+  it("puts Claude Code's question about another account on the task, and confirms the copy the person or the manager picked", { timeout: 25000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    const rule = "─".repeat(60);
+    await relay.show(
+      `\r\n${rule}\r\n This session belongs to another account\r\n\r\n Started as    old@example.com\r\n Logged in as  new@example.com\r\n\r\n ❯ Exit Claude Code\r\n   Change login\r\n   Copy to new@example.com and continue\r\n\r\n Enter to confirm · Esc to exit\r\n`,
+    );
+    await waitFor("T3", "blocked", 8000);
+    const t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    const card = t3.issues.find((i: { title: string }) => i.title.startsWith(WINDOW_ASKS));
+    expect(card.title).toBe(`${WINDOW_ASKS}This session belongs to another account · Started as old@example.com · Logged in as new@example.com`);
+    expect(card.choices.map((c: { label: string }) => c.label)).toEqual(["Exit Claude Code", "Change login", "Copy to new@example.com and continue"]);
+    // The manager may pick it (a rule of the person said so).
+    await running.runs.answerWindow(key, "b", 2, "manager");
+    expect(await relay.typed()).toBe("\x1b[B\x1b[B\r");
+    // Claude Code asks to confirm, with "Go Back" picked and its button deaf for a moment: confirmed.
+    await relay.show(
+      `\r\n${rule}\r\n Copy this session to new@example.com?\r\n\r\n Continuing this conversation in a new account shares its history with that account.\r\n\r\n   Continue\r\n ❯ Go Back\r\n\r\n Enter to confirm · Esc to go back\r\n`,
+    );
+    await until(async () => (await relay.typed()).split("\r").length > 2, 8000);
+    expect(await relay.typed()).toBe("\x1b[B\x1b[B\r\x1b[A\r");
+    const after = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    expect(after.issues.filter((i: { title: string; state?: string }) => i.title.startsWith(WINDOW_ASKS) && !i.state)).toEqual([]);
+  });
+
+  it("closes the window of a finished task without changing its status", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    await fakeRelay(opened[0]!.file);
+    const session = res.json.sessionId as string;
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: 'Done.\n```aitrack-report\n{"task":"T3","status":"done","summary":"Built it."}\n```' });
+    const finished = await statusOf("T3");
+    expect(["done", "review"]).toContain(finished);
+    running.runs.stop(res.json.id, { note: "Stopped by the manager: the task is done, its window closes" });
+    await until(async () => (await call("GET", `/api/projects/${key}/runners`)).json.windows.length === 0, 8000);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await statusOf("T3")).toBe(finished);
+  });
+
+  it("writes a long message into a window whose relay is slow to take it, and fails only when it takes nothing for long", async () => {
+    const term = await mkdtemp(path.join(tmpdir(), "aitrack-fifo-"));
+    execFileSync("mkfifo", [path.join(term, "r-1.in")]);
+    const tw = new TerminalWindows(term);
+    const w = { run: "r-1" } as unknown as LiveWindow;
+    // A reader that takes nothing for a while, then drains.
+    const reader = openSync(path.join(term, "r-1.in"), fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
+    let got = 0;
+    const drain = setTimeout(function read() {
+      const buf = Buffer.alloc(65536);
+      try {
+        got += readSync(reader, buf, 0, buf.length, null);
+      } catch {
+        // Nothing to read right now.
+      }
+      if (got < 300_000) setTimeout(read, 5);
+    }, 600);
+    try {
+      await tw.type(w, "x".repeat(300_000), 5000);
+      await until(() => got >= 300_000, 5000);
+      expect(got).toBe(300_000);
+      // Nobody reads any more: it gives up after the wait it was given.
+      clearTimeout(drain);
+      await new Promise((r) => setTimeout(r, 50));
+      await expect(tw.type(w, "y".repeat(300_000), 400)).rejects.toThrow(/took nothing for/);
+    } finally {
+      clearTimeout(drain);
+      closeSync(reader);
     }
   });
 

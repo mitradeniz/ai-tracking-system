@@ -118,7 +118,13 @@ export interface ManagerSettings {
    * have green PRs merged, handle what it would leave for the person (includes the options above).
    */
   fullAuthority?: boolean;
+  /** Who reviews finished work: the manager (true or not set, as the options above allow) or the person (false). */
+  review?: boolean;
 }
+
+/** Whether the manager approves finished tasks with these settings (the person did not keep reviewing for themselves). */
+export const managerReviews = (s: ManagerSettings | undefined): boolean =>
+  Boolean(s && s.review !== false && (s.approveDone || s.fullAuto || s.fullAuthority));
 
 /** A finished task the manager approved, for the person to look over. */
 export interface ManagerApproval {

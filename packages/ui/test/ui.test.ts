@@ -3,9 +3,9 @@ import { splitReport } from "../src/components/Markdown.tsx";
 import type { TaskSnapshot } from "@aitrack/core";
 import type { RunSummary } from "../src/api.ts";
 import { translator } from "../src/i18n.ts";
-import { atWork, cardNote, explainStep, foreignSession, localMessage, notesOf, permissionRules, problemsOf, shownStatus, type Model } from "../src/model.ts";
+import { askedIn, atWork, cardNote, explainStep, foreignSession, localMessage, notesOf, permissionRules, problemsOf, shownStatus, type Model } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy } from "../src/problemActions.ts";
-import { waitingForYou } from "../src/waiting.ts";
+import { needsYou, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
 
 describe("permission rules", () => {
@@ -153,6 +153,40 @@ describe("refused steps and decisions", () => {
     expect(work.find((w) => w.agent === "a")).toMatchObject({ activity: "the PR #4 gate (until 14:05)", inWindow: true, provider: "claude" });
     expect(work.find((w) => w.agent === "b")?.activity).toBe(tr("run_state_waiting"));
     expect(work.find((w) => w.agent === "c")?.inWindow).toBeUndefined();
+  });
+
+  it("marks what only the person can move on, and says what a blocked task waits for", () => {
+    const tr = translator("tr");
+    const snaps = [
+      snap({ id: "T1", status: "blocked", reason: "Waiting for your reply.", reasons: [], lastMessage: "I fixed the gate.\n\nShould I also rebase #43 on main?\n\n```aitrack-report\n{}\n```" }),
+      snap({ id: "T2", status: "review", reason: undefined, reasons: [] }),
+      snap({ id: "T3", status: "blocked", reason: "Needs a permission", reasons: [] }),
+    ];
+    const model = (manager?: Record<string, unknown>) =>
+      ({
+        task: new Map(snaps.map((x) => [x.id, { id: x.id, title: x.id }])),
+        snap: new Map(snaps.map((x) => [x.id, x])),
+        detail: { key: "k", board: { agents: [] } },
+        runners: { runs: [], ...(manager && { manager }) },
+      }) as unknown as Model;
+    // No manager: every task that waits for an answer, or is finished, is the person's.
+    const alone = needsYou(model(), tr);
+    expect([...alone.keys()]).toEqual(["T1", "T2", "T3"]);
+    expect(shownStatus(snaps[0]!, alone)).toBe("needs_you");
+    expect(tr("status_needs_you")).toBe("Seni bekliyor");
+    // What it waits for: the chat's question.
+    expect(askedIn(snaps[0]!.lastMessage)).toBe("Should I also rebase #43 on main?");
+    expect(cardNote(model(), snaps[0]!, tr)).toBe("Soruyor: Should I also rebase #43 on main?");
+    // A manager that reviews finished work and answers the chats: only what it left for the person.
+    const settings = { enabled: true, provider: "claude", resumeStopped: true, approveDone: false, fullAuto: true, fullAuthority: true };
+    const log = [{ id: "m1", trigger: "auto", provider: "claude", state: "done", startedAt: new Date().toISOString(), actions: [], forYou: ["T3: Sign in to the store yourself."] }];
+    const managed = needsYou(model({ settings, log, approvals: [], notes: [], running: false, unseen: 0 }), tr);
+    expect([...managed.entries()]).toEqual([["T3", "Sign in to the store yourself."]]);
+    expect(shownStatus(snaps[0]!, managed)).toBe("blocked");
+    // The person keeps reviewing for themselves: finished work is theirs again.
+    const own = needsYou(model({ settings: { ...settings, review: false }, log, approvals: [], notes: [], running: false, unseen: 0 }), tr);
+    expect([...own.keys()].sort()).toEqual(["T2", "T3"]);
+    expect(own.get("T2")).toBe(tr("needs_review"));
   });
 
   it("keeps notes apart from problems: they need no answer", () => {

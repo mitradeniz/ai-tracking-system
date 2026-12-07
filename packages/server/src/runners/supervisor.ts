@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -121,6 +122,8 @@ const STOPPED = "Stopped from the tracker.";
 const MAX_SEND_BACKS = 2;
 /** Read-only commands the manager may run to review finished work itself (full automation, Claude Code). */
 export const REVIEW_TOOLS = [
+  // Into a chat's folder or worktree first: "cd <folder> && git log" ("git -C" would allow any git command).
+  "Bash(cd:*)",
   "Bash(git status:*)",
   "Bash(git log:*)",
   "Bash(git diff:*)",
@@ -191,6 +194,34 @@ const MAX_DROPS = 10;
 const MAX_DEPENDS = 15;
 /** Models of a CLI listed to the manager, at most. */
 const MAX_MODELS_SHOWN = 15;
+/**
+ * The chats' folders and the git worktrees made from them (chats often work in a worktree next to
+ * the repository), so the manager may read and look at all of them.
+ */
+async function withWorktrees(folders: string[]): Promise<string[]> {
+  const out = new Set(folders);
+  const lists = await Promise.all(
+    folders.map(
+      (dir) =>
+        new Promise<string[]>((resolve) => {
+          execFile("git", ["-C", dir, "worktree", "list", "--porcelain"], { timeout: 3000 }, (err, stdout) => {
+            if (err) return resolve([]);
+            resolve(
+              String(stdout)
+                .split("\n")
+                .filter((l) => l.startsWith("worktree "))
+                .map((l) => l.slice(9).trim()),
+            );
+          });
+        }),
+    ),
+  );
+  for (const list of lists) for (const dir of list) if (out.size < 40) out.add(dir);
+  return [...out];
+}
+
+/** At most this many settings changes of the person are kept for the manager. */
+const MAX_CHANGES = 20;
 /** At most this many standing notes; a new one pushes out the oldest. */
 export const MAX_NOTES = 20;
 /** How many of its last looks the manager is shown, and at most how many of their actions. */
@@ -230,6 +261,7 @@ export class Supervisor extends EventEmitter {
   private logs = new Map<string, ManagerRun[]>();
   private approved = new Map<string, ManagerApproval[]>();
   private kept = new Map<string, ManagerNote[]>();
+  private changesBy = new Map<string, SettingsChange[]>();
   /** What the last run looked at, so the same situation is not sent twice. */
   private handled = new Map<string, string>();
   /** Tasks the manager left for the person, and how they looked then: not shown to it again until they change. */
@@ -414,7 +446,7 @@ export class Supervisor extends EventEmitter {
     }
     // What the person wrote may ask for an approval, even when approving is otherwise off.
     // With full authority it also continues tasks the person stopped.
-    const effective: ManagerSettings = { ...settings, ...(asked && { approveDone: true }), ...(settings.fullAuthority && { resumeStopped: true }) };
+    const effective: ManagerSettings = { ...settings, ...(asked && { approveDone: true, review: undefined }), ...(settings.fullAuthority && { resumeStopped: true }) };
     const { project, board, filePath } = this.manager.context(key);
     const ctxPlan = planFolder(filePath);
     // A look the person asked for also shows what was left for them.
@@ -474,13 +506,15 @@ export class Supervisor extends EventEmitter {
         firstUp: this.runs.firstUp(key),
         running: this.runs.health(key),
         ...(effective.fullAuthority && { inspect: settings.provider === "claude" ? ("commands" as const) : ("sandbox" as const) }),
+        app: this.appSettings(key),
+        changes: [...this.settingsChanges(key)].reverse(),
       };
       const prompt = managerPrompt(project, board, attention, effective, messages, history, shownNotes, context);
       // Reviewing finished work itself: it may read the chats' folders and run read-only git and gh commands.
       const reviews = reviewsWork(effective) ? attention.filter((a) => a.view.status === "review") : [];
       // With full authority it looks at this computer as the person would: read-only commands, the
       // chats' folders and the runs' logs, on every look.
-      const folders = effective.fullAuthority ? this.chatFolders(key) : [];
+      const folders = effective.fullAuthority ? await withWorktrees(this.chatFolders(key)) : [];
       const dirs = [...new Set([...reviews.map((a) => a.folder), ...folders, ...(effective.fullAuthority ? [path.join(this.runs.dataDir, "runs")] : [])].filter((d): d is string => Boolean(d) && d !== ctxPlan))];
       const tools = [...new Set([...(reviews.length || effective.fullAuthority ? REVIEW_TOOLS : []), ...(effective.fullAuthority ? INSPECT_TOOLS : [])])];
       const job = await this.generator.startPrompt({
@@ -544,6 +578,7 @@ export class Supervisor extends EventEmitter {
         ...(running.has(agent.id) && { running: running.get(agent.id) }),
         ...(this.runs.isLimited(key, agent.id) && { limited: true }),
         ...(runner && opensInTerminal(runner) && { terminal: true }),
+        ...(runner?.session === "perTask" && { perTask: true }),
         ...(windows.get(agent.id)?.busy && { running: windows.get(agent.id)!.task }),
         ...(windows.get(agent.id)?.question && { asks: windows.get(agent.id)!.question }),
       };
@@ -678,6 +713,43 @@ export class Supervisor extends EventEmitter {
           this.runs.stop(health.run, { note: `Stopped by the manager: ${why}` });
           await note(health.task, `stopped ${health.agent}'s run — ${why}`);
           done(type, health.task, true, `${health.agent}: ${why}`);
+          continue;
+        }
+        // The app's own settings, which the person sees and changes in the app: a rule of the person
+        // about them is the setting itself, kept there and nowhere else.
+        if (type === "settings") {
+          const asked = Boolean(run.message);
+          const detail = await this.changeSettings(key, a, { asked, authority: settings.fullAuthority });
+          done(type, undefined, true, detail);
+          continue;
+        }
+        // A new conversation for a chat: its saved one is forgotten (and its idle window closed), so
+        // its next task, or the one given here, starts fresh.
+        if (type === "fresh") {
+          if (!settings.fullAuthority) throw new Error("Starting a new conversation for a chat needs full authority; left for the person.");
+          const chat = String(a.chat ?? a.agent ?? "").trim();
+          const why = typeof a.note === "string" ? clip(a.note, 300) : "";
+          await this.runs.freshConversation(key, chat);
+          let sent = "";
+          if (task) {
+            const status = this.manager.context(key).board.byId.get(task)?.status;
+            if (status !== "ready") throw new Error(`Its conversation was reset, but ${task} is ${status ?? "not in the plan"}; only a ready task is sent.`);
+            const started = await this.runs.start(key, task, chat, { auto: true, ...(why && { extra: why }) });
+            sent = ` · sent ${task} to ${started.agent}`;
+            await note(task, `sent it to ${started.agent} in a new conversation${why ? ` — ${why}` : ""}`);
+          }
+          done(type, task, true, `${chat}: new conversation${sent}${why ? ` — ${why}` : ""}`);
+          continue;
+        }
+        // A task whose status no longer says what is true: its chat's session ended without a report.
+        if (type === "settle") {
+          if (!settings.fullAuthority) throw new Error("Setting a task's status needs full authority; left for the person.");
+          if (!task) throw new Error("No task given.");
+          const why = typeof a.note === "string" ? a.note.trim() : "";
+          if (!why) throw new Error("Say what you found.");
+          const detail = await this.settle(key, task, String(a.to ?? ""), why);
+          await note(task, `settled it — ${detail}`);
+          done(type, task, true, detail);
           continue;
         }
         if (type === "send") {
@@ -993,7 +1065,15 @@ export class Supervisor extends EventEmitter {
     const { project } = this.manager.context(key);
     if (!project.agents.some((x) => x.id === chat)) throw new Error(`Unknown chat "${chat}".`);
     const runner = this.runs.store.chat(key, chat);
-    if (runner.provider === "manual" || runner.provider === "custom") throw new Error("This chat has no CLI whose model or effort can be set.");
+    if (runner.provider === "manual") throw new Error("This chat is run by hand: the app sets nothing for it.");
+    // A conversation (and Terminal window) of its own for each task, or one for all its tasks.
+    const session = a.session === "perTask" || a.session === "keep" ? a.session : undefined;
+    if (runner.provider === "custom") {
+      if (!session) throw new Error("This chat has no CLI whose model or effort can be set.");
+      if (session === runner.session) throw new Error("It has these settings already.");
+      await this.runs.saveChat(key, chat, { session });
+      return `${chat}: ${session === "perTask" ? "a new conversation for each task" : "one conversation for its tasks"}`;
+    }
     const cli = PROVIDER_INFO[runner.provider];
     const found = providers.find((p) => p.id === runner.provider);
     const models = found?.models.length ? found.models : cli.models;
@@ -1002,9 +1082,10 @@ export class Supervisor extends EventEmitter {
     // Back to the background: only off; turning Terminal windows on is the person's (computer use).
     const background = a.terminal === false && opensInTerminal(runner);
     if (a.terminal === true) throw new Error("Opening a chat's runs in Terminal windows is the person's to turn on.");
-    if (!model && !effort && !background) throw new Error("Give a model or an effort.");
-    const patch: { model?: string; effort?: string; terminal?: boolean } = {};
+    if (!model && !effort && !background && !session) throw new Error("Give a model, an effort or a session.");
+    const patch: { model?: string; effort?: string; terminal?: boolean; session?: "perTask" | "keep" } = {};
     if (background) patch.terminal = false;
+    if (session && session !== runner.session) patch.session = session;
     if (model && model !== runner.model) {
       if (!models.some((m) => m.id === model)) {
         throw new Error(models.length ? `"${model}" is not one of the models ${cli.name} offers: ${models.map((m) => m.id).join(", ")}.` : `${cli.name} lists no models here; only its effort can be set.`);
@@ -1025,10 +1106,75 @@ export class Supervisor extends EventEmitter {
     const why = typeof a.note === "string" ? clip(a.note, 300) : "";
     const changes = [
       "terminal" in patch ? "runs in the background now, not in a Terminal window" : "",
+      "session" in patch ? (patch.session === "perTask" ? "a new conversation for each task" : "one conversation for its tasks") : "",
       "model" in patch ? `model ${runner.model ?? "default"} → ${patch.model}` : "",
       "effort" in patch ? `effort ${runner.effort ?? "default"} → ${patch.effort ?? "default"}` : "",
     ].filter(Boolean);
     return `${chat}: ${changes.join(", ")}${why ? ` — ${why}` : ""}`;
+  }
+
+  /**
+   * Changes the app's settings the person also sees: automatic dispatch, how many chats run at once,
+   * and who reviews finished work. Who reviews is about the manager itself: only when the person
+   * asked in this look.
+   */
+  private async changeSettings(key: string, a: Record<string, unknown>, may: { asked: boolean; authority: boolean }): Promise<string> {
+    const why = typeof a.note === "string" ? clip(a.note, 300) : "";
+    const before = this.runs.store.project(key);
+    const patch: { autoDispatch?: boolean; maxConcurrent?: number } = {};
+    if (typeof a.autoDispatch === "boolean" && a.autoDispatch !== before.autoDispatch) patch.autoDispatch = a.autoDispatch;
+    const atOnce = Number(a.atOnce ?? a.maxConcurrent);
+    if (a.atOnce !== undefined || a.maxConcurrent !== undefined) {
+      if (!Number.isInteger(atOnce) || atOnce < 1 || atOnce > 10) throw new Error("\"atOnce\" is a whole number from 1 to 10.");
+      if (atOnce !== before.maxConcurrent) patch.maxConcurrent = atOnce;
+    }
+    const review = a.review === "manager" ? true : a.review === "person" ? false : undefined;
+    const reviewChange = review !== undefined && review !== (this.settings(key).review !== false);
+    if (!Object.keys(patch).length && !reviewChange) throw new Error("The settings are so already.");
+    if (Object.keys(patch).length && !may.authority && !may.asked) throw new Error("Changing automatic dispatch needs full authority or the person's message; left for the person.");
+    if (reviewChange && !may.asked) throw new Error("Who reviews finished work is the person's to say: change it only when they ask you to.");
+    const changes: string[] = [];
+    if (Object.keys(patch).length) {
+      await this.runs.saveProject(key, patch);
+      if ("autoDispatch" in patch) changes.push(`automatic dispatch ${patch.autoDispatch ? "on" : "off"}`);
+      if ("maxConcurrent" in patch) changes.push(`at once ${before.maxConcurrent} → ${patch.maxConcurrent}`);
+    }
+    if (reviewChange) {
+      await this.runs.store.setManager(key, { review });
+      changes.push(review ? "finished work: reviewed by the manager" : "finished work: reviewed by the person");
+    }
+    return `${changes.join(", ")}${why ? ` — ${why}` : ""}`;
+  }
+
+  /**
+   * Puts a task whose chat is no longer at work on it where it really is: finished (in review, with
+   * what the manager found), ready to start again, or waiting with a reason.
+   */
+  private async settle(key: string, task: string, to: string, why: string): Promise<string> {
+    const view = this.manager.context(key).board.byId.get(task);
+    if (!view) throw new Error("Unknown task.");
+    if (view.status !== "dispatched" && view.status !== "in_progress" && view.status !== "blocked") {
+      throw new Error(`It is ${view.status}; only a task sent, in progress or blocked is settled.`);
+    }
+    if (this.runs.health(key).some((h) => h.task === task && (h.where !== "terminal" || h.window?.busy || h.window?.watching || h.window?.question))) {
+      throw new Error("Its chat is still at work on it (RUNNING NOW): reply or wait instead.");
+    }
+    const agent = view.runtime.agent ?? view.task.agent;
+    const text = clip(why, 1500);
+    if (to === "review") {
+      // Finished: in review when the project asks for approval, done otherwise.
+      await this.manager.addEvent(key, { type: "done", task, agent, message: text }, "manager");
+      return `finished — ${text}`;
+    }
+    if (to === "ready") {
+      await this.manager.addEvent(key, { type: "reopened", task, agent, message: `Settled by the manager: ${text}` }, "manager");
+      return `ready again — ${text}`;
+    }
+    if (to === "blocked") {
+      await this.manager.addEvent(key, { type: "blocked", task, agent, reason: `Settled by the manager: ${text}` }, "manager");
+      return `waits — ${text}`;
+    }
+    throw new Error('"to" is "review", "ready" or "blocked".');
   }
 
   /** Gives a task to another chat; a task its chat holds is released first. Returns what was done. */
@@ -1081,7 +1227,7 @@ export class Supervisor extends EventEmitter {
   private log(key: string): ManagerRun[] {
     let list = this.logs.get(key);
     if (!list) {
-      let raw: { runs?: ManagerRun[]; approvals?: ManagerApproval[]; notes?: ManagerNote[] } = {};
+      let raw: { runs?: ManagerRun[]; approvals?: ManagerApproval[]; notes?: ManagerNote[]; changes?: SettingsChange[] } = {};
       try {
         raw = JSON.parse(readFileSync(this.file(key), "utf8")) as typeof raw;
       } catch {
@@ -1092,6 +1238,7 @@ export class Supervisor extends EventEmitter {
       for (const r of list) if (r.state === "running") Object.assign(r, { state: "failed", error: "The app closed during this run." });
       this.logs.set(key, list);
       this.approved.set(key, Array.isArray(raw.approvals) ? raw.approvals.filter((a) => a && typeof a.task === "string") : []);
+      this.changesBy.set(key, (Array.isArray(raw.changes) ? raw.changes : []).filter((c) => c && typeof c.text === "string" && typeof c.at === "string").slice(-MAX_CHANGES));
       this.kept.set(
         key,
         (Array.isArray(raw.notes) ? raw.notes : [])
@@ -1139,6 +1286,37 @@ export class Supervisor extends EventEmitter {
     return this.state(key);
   }
 
+  /** What the person changed in the app lately, oldest first. */
+  private settingsChanges(key: string): SettingsChange[] {
+    this.log(key);
+    let list = this.changesBy.get(key);
+    if (!list) {
+      list = [];
+      this.changesBy.set(key, list);
+    }
+    return list;
+  }
+
+  /**
+   * The person changed settings in the app (the manager's, the project's, a chat's): the manager is
+   * told on its next looks, so a rule it kept that says otherwise is dropped, not followed.
+   */
+  personChanged(key: string, lines: string[]): void {
+    const clean = lines.map((l) => clip(l, 200)).filter(Boolean);
+    if (!clean.length) return;
+    const list = this.settingsChanges(key);
+    const at = new Date().toISOString();
+    for (const text of clean) list.push({ at, text });
+    if (list.length > MAX_CHANGES) list.splice(0, list.length - MAX_CHANGES);
+    this.persist(key);
+  }
+
+  /** The app's settings the manager is shown. */
+  private appSettings(key: string): AppSettings {
+    const p = this.runs.store.project(key);
+    return { autoDispatch: p.autoDispatch, atOnce: p.maxConcurrent, saving: p.saving === true, review: approves({ ...p.manager, review: p.manager.review }) ? "manager" : "person" };
+  }
+
   /** The person removes notes that no longer hold (by their text), or all of them. */
   removeNotes(key: string, texts: string[] | "all"): ManagerState {
     this.manager.context(key);
@@ -1183,7 +1361,7 @@ export class Supervisor extends EventEmitter {
     } catch {
       // Written below or not at all.
     }
-    const body = { runs: this.log(key), approvals: this.approvals(key), notes: this.notes(key) };
+    const body = { runs: this.log(key), approvals: this.approvals(key), notes: this.notes(key), changes: this.settingsChanges(key) };
     void writeFileAtomic(this.file(key), JSON.stringify(body, null, 1) + "\n").catch(() => undefined);
   }
 
@@ -1213,6 +1391,17 @@ export interface ChatLine {
   terminal?: boolean;
   /** Its Terminal window waits for an answer to this question. */
   asks?: string;
+  /** Each task starts a conversation (and a Terminal window) of its own. */
+  perTask?: boolean;
+}
+
+/** The app's settings the person sees and changes, as the manager is shown them. */
+export interface AppSettings {
+  autoDispatch: boolean;
+  atOnce: number;
+  saving: boolean;
+  /** Who reviews finished work. */
+  review: "manager" | "person";
 }
 
 /** What the manager is shown besides the board: the chats' settings, what each CLI offers, what goes first. */
@@ -1225,6 +1414,28 @@ export interface PromptContext {
   running?: RunHealth[];
   /** With full authority: it may run read-only commands (Claude Code), or what its CLI's sandbox allows. */
   inspect?: "commands" | "sandbox";
+  /** The app's settings now, and what the person changed in the app lately (newest first). */
+  app?: AppSettings;
+  changes?: SettingsChange[];
+}
+
+/** A setting the person changed in the app. */
+export interface SettingsChange {
+  at: string;
+  text: string;
+}
+
+/** The app's settings, as the manager is told them: they are the rules about what they set. */
+export function appSettingsText(app: AppSettings | undefined, changes: SettingsChange[] = [], authority = false): string {
+  if (!app) return "";
+  const when = (iso: string) => iso.slice(0, 16).replace("T", " ") + "Z";
+  return `
+APP SETTINGS (the person sees and changes these in the app; they ARE the rules about what they set)
+- automatic dispatch: ${app.autoDispatch ? "on" : "off"} · at once: ${app.atOnce} chat${app.atOnce === 1 ? "" : "s"} · saving mode: ${app.saving ? "on" : "off"}
+- finished work is reviewed by: ${app.review === "manager" ? "you, the manager" : "the person (do not approve or send back finished tasks unless the person asks you in a message)"}
+${changes.length ? `- changed by the person in the app (newest first): ${changes.slice(0, 8).map((c) => `${when(c.at)} ${c.text}`).join("; ")}
+` : ""}When the person gives a rule about one of these (how many chats run at once, automatic dispatch on or off, who reviews finished work, a new conversation or window for each task), it is that setting: change it with "settings"${authority ? ' (or "tune" with "session" for a chat)' : ""}, do not keep it as a standing note, and never stop runs or hold tasks back to keep to another number than "at once". A standing note that says otherwise is outdated, because the person changed the setting since: forget it.
+`;
 }
 
 /** The runs going on now, as the manager is shown them. */
@@ -1273,7 +1484,8 @@ function chatsText(project: ProjectFile, lines: ChatLine[] | undefined): string 
       const l = byId.get(a.id);
       const run = !l || l.provider === "manual" ? "run by hand" : `${l.provider} · model ${l.model ?? "default"} · effort ${l.effort ?? "default"} · access ${l.access}${l.terminal ? " · Terminal window" : ""}`;
       const now = l?.asks ? ` · ITS WINDOW ASKS: ${clip(l.asks, 120)}` : l?.running ? ` · RUNNING ${l.running}` : l?.limited ? " · waits for its usage limit" : "";
-      return `${a.id} | ${a.name}${a.role ? ` | ${clip(a.role, 120)}` : ""} | ${run}${now}`;
+      const per = l?.perTask ? " · a new conversation for each task" : "";
+      return `${a.id} | ${a.name}${a.role ? ` | ${clip(a.role, 120)}` : ""} | ${run}${per}${now}`;
     })
     .join("\n");
 }
@@ -1501,10 +1713,12 @@ function authorityActions(s: ManagerSettings): string {
 - grant: give a task's chat, for good, the permission one of its problems needs (marked [asks permission] or [needs permission]; "issue" is its number, or leave it out). The app changes the chat's run settings: an allowed command, network in its sandbox, another folder, full access when its CLI has nothing finer, or for computer use (Claude Code only) runs that open in a Terminal window, which the person then sends. Then the chat goes on.
 - assign: give a task to another chat ("to": the chat id, "note": why). Any task of the plan that waits, is ready, blocked or failed; one its chat holds starts over with the new chat. Use it to spread work (PR and computer-use work to the chat that can do it, say) and for a chat that cannot do the task.
 - drop: take a task no chat has started out of the plan when it is not needed: it duplicates another task, or another task covers it ("note": which one). Tasks that depended on it take over its dependencies.
-- tune: set a chat's model and/or effort for its next runs ("chat", "model", "effort", "note": why), only to what CLI OPTIONS lists for its CLI. Lower effort (or a faster model) for mechanical work, higher for design and hard problems. "terminal": false moves a chat marked "Terminal window" back to running in the background, when its coming tasks do not need computer use (the screen, native apps, simulators): background chats need nobody at a window. One change per chat per look.
+- tune: set a chat's model and/or effort for its next runs ("chat", "model", "effort", "note": why), only to what CLI OPTIONS lists for its CLI. Lower effort (or a faster model) for mechanical work, higher for design and hard problems. "terminal": false moves a chat marked "Terminal window" back to running in the background, when its coming tasks do not need computer use (the screen, native apps, simulators): background chats need nobody at a window. "session": "perTask" gives each of its tasks a conversation (and Terminal window) of its own, the old window closing when the next task starts; "keep" keeps one conversation for its tasks. One change per chat per look.
+- fresh: start a new conversation for a chat ("chat", "note": why; "task": a ready task to send it in that conversation now): its saved conversation is forgotten and its idle Terminal window closed. Use it for a chat stuck on its old conversation (a question about another account it keeps asking, a conversation too long to go on), or when the person asks for a new chat.
+- settle: put a task whose chat is no longer at work on it (nothing under RUNNING NOW works on it, it sent no report) where it really is ("to": "review" when you checked that its work is done — it is finished then and waits for approval when the project asks for it; "ready" to start it again; "blocked" with what it waits for; "note": what you found). Never for a task a run or window still works on.
 - next: put a task no chat has started first ("note": why): automatic dispatch gives it to a free chat that can take it before other ready tasks. Several "next" actions keep your order. Use it for tasks that unblock others.
 - depend: make a task no chat has started wait for other tasks ("on": their ids, "note": why), in the plan: when it would touch what they are fixing, or needs their result.
-- stop: stop a run that is really stuck ("chat", "note": why): a loop, a hung command, no output for a long time with no process doing work. Look first (RUNNING NOW, its log, its processes): a chat waiting for a command it left in the background, or for a long build or test, is quiet but not stuck. A Terminal window's session ends. Its task then waits with your note, and you reply or resend it in a later look. At most ${MAX_STOPS} per look.
+- stop: stop a run that is really stuck ("chat", "note": why): a loop, a hung command, no output for a long time with no process doing work. Look first (RUNNING NOW, its log, its processes): a chat waiting for a command it left in the background, or for a long build or test, is quiet but not stuck. A Terminal window's session ends. A task still at work then waits with your note, and you reply or resend it in a later look; a task that is finished, in review or approved keeps its status (so "stop" also closes the window of a finished task). At most ${MAX_STOPS} per look.
 - send: send a ready task to its chat now ("task", "chat" when another chat that may take it should, "note": what to add), instead of waiting for automatic dispatch.`;
 }
 
@@ -1564,7 +1778,8 @@ ACTIONS
 - resend: send a failed task again, with a short note on what to do differently.
 - close: mark problems of a task resolved or ignored when nothing has to be done about them.
 - leave: leave something for the person, in one clear sentence, when only they can do it.
-A problem titled "${WINDOW_ASKS}…" is Claude Code's own question in the chat's Terminal window, before or during its work: answer it with "choose" (the app picks that option in the window). Questions about the chat's own folders are answered by the app already; the full access warning is the person's.
+A problem titled "${WINDOW_ASKS}…" is Claude Code's own question in the chat's Terminal window, before or during its work: answer it with "choose" (the app picks that option in the window). Questions about the chat's own folders are answered by the app already; the full access warning is the person's. "This session belongs to another account" comes when a conversation started under another sign-in is resumed: pick "Copy to … and continue" when the person said so (a standing note) — the app then confirms Claude Code's "Copy this session to …?" itself —, or start a new conversation for the chat ("fresh"); otherwise leave it for the person.
+- settings: change the app's settings under APP SETTINGS ("autoDispatch": true or false, "atOnce": how many chats run at once, "review": "manager" or "person" for who reviews finished work, "note": why). Only when the person asks in their message, or, for automatic dispatch and "at once", with full authority. Who reviews finished work is only ever changed when the person asks.
 A problem marked [asks permission] or [needs permission] is not something its chat can fix: do not reply asking it to get the permission, another environment or a workaround${settings.fullAuthority ? "; grant it" : "; leave it for the person (one sentence, saying which permission)"}.${reviewActions(settings)}${authorityActions(settings)}
 - plan: fold the proposals and notes into the plan (rules below).
 At most one action per task, plus "close" (put "close" before the action it makes possible).
@@ -1595,9 +1810,9 @@ ${PLAN_RULES}
 - Write titles, instructions and acceptance in ${language}.
 
 Answer with one JSON object in a \`\`\`json fence, and nothing after it:
-{"actions":[{"type":"reply","task":"<id>","text":"…"},{"type":"choose","task":"<id>","issue":0,"choice":0},{"type":"allow","task":"<id>"},{"type":"wait","task":"<id>","for":["<task id>"]},{"type":"resend","task":"<id>","note":"…"},{"type":"close","task":"<id>","issues":[0],"state":"resolved"},{"type":"leave","task":"<id>","message":"…"}${reviewShapes(settings)}${
+{"actions":[{"type":"reply","task":"<id>","text":"…"},{"type":"settings","autoDispatch":true,"atOnce":2,"review":"manager","note":"…"},{"type":"choose","task":"<id>","issue":0,"choice":0},{"type":"allow","task":"<id>"},{"type":"wait","task":"<id>","for":["<task id>"]},{"type":"resend","task":"<id>","note":"…"},{"type":"close","task":"<id>","issues":[0],"state":"resolved"},{"type":"leave","task":"<id>","message":"…"}${reviewShapes(settings)}${
     settings.fullAuthority
-      ? ',{"type":"grant","task":"<id>","issue":0},{"type":"assign","task":"<id>","to":"<chat id>","note":"…"},{"type":"drop","task":"<id>","note":"…"},{"type":"tune","chat":"<chat id>","model":"…","effort":"…","note":"…"},{"type":"next","task":"<id>","note":"…"},{"type":"depend","task":"<id>","on":["<task id>"],"note":"…"},{"type":"stop","chat":"<chat id>","note":"…"},{"type":"send","task":"<id>","note":"…"}'
+      ? ',{"type":"grant","task":"<id>","issue":0},{"type":"assign","task":"<id>","to":"<chat id>","note":"…"},{"type":"drop","task":"<id>","note":"…"},{"type":"tune","chat":"<chat id>","model":"…","effort":"…","note":"…"},{"type":"next","task":"<id>","note":"…"},{"type":"depend","task":"<id>","on":["<task id>"],"note":"…"},{"type":"stop","chat":"<chat id>","note":"…"},{"type":"send","task":"<id>","note":"…"},{"type":"fresh","chat":"<chat id>","task":"<id>","note":"…"},{"type":"settle","task":"<id>","to":"review","note":"…"}'
       : ""
   }],"plan":${PLAN_SHAPE},"remember":["<a standing note>"],"forget":[0],"summary":"<what you did, in one or two sentences>"${messages.length ? ',"reply":"<your answer to the person>"' : ""}}
 Leave out what you do not use.
@@ -1609,6 +1824,7 @@ ${historyText(history)}STANDING NOTES (kept across your looks; follow them, keep
 ${kept.length ? kept.map((n, i) => `[${i}] ${n.text} (${n.from === "person" ? "the person" : "you"}, ${n.at.slice(0, 10)})`).join("\n") : "(none)"}
 Add with "remember" only what stays true across looks and changes how you decide: the person's decisions and rules for this project (who does which kind of work, what not to do, what waits for what), and facts you would otherwise have to find out again. One short sentence each, at most ${MAX_NOTES} in all. Not what happened (that is in your recent looks). With "forget", give the numbers of notes that no longer hold or that the person overrode. A note from the person stays until the person changes it.
 
+${appSettingsText(context.app, context.changes, settings.fullAuthority)}
 PROPOSALS (work chats left for later)
 ${proposals.length ? proposalsTable(proposals) : "(none)"}
 
@@ -1620,7 +1836,7 @@ ${runningText(context.running)}
 ${
   context.inspect === "commands"
     ? `
-LOOKING AT THIS COMPUTER: with full authority you may run read-only commands to see what the person would see, before you decide: processes (ps, pgrep, top -l 1, lsof -i/-p), disk (df, du), Docker (docker ps, stats --no-stream, system df, images, logs, inspect, compose ps), files and logs (ls, cat, head, tail, grep, wc, stat; the runs' logs are named above), the chats' repositories (git status, log, diff, show, branch, worktree list) and GitHub (gh pr view/diff/checks/list, gh run view/list). Use them to check whether a quiet run is stuck, what a chat really did, or why disk or a service is failing. They change nothing; anything that would (deleting, killing a process, docker prune, git push) is not yours to run: give it to a chat as a task or a reply.
+LOOKING AT THIS COMPUTER: with full authority you may run read-only commands to see what the person would see, before you decide: processes (ps, pgrep, top -l 1, lsof -i/-p), disk (df, du), Docker (docker ps, stats --no-stream, system df, images, logs, inspect, compose ps), files and logs (ls, cat, head, tail, grep, wc, stat; the runs' logs are named above), the chats' repositories and their worktrees (git status, log, diff, show, branch, worktree list: run them as "cd <folder> && git log …", since "git -C" is not allowed) and GitHub (gh pr view/diff/checks/list, gh run view/list). Use them to check whether a quiet run is stuck, what a chat really did, or why disk or a service is failing. They change nothing; anything that would (deleting, killing a process, docker prune, git push) is not yours to run: give it to a chat as a task or a reply.
 `
     : context.inspect === "sandbox"
       ? `

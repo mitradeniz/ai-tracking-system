@@ -25,6 +25,7 @@ import { Bang, useNow } from "./components/Info.tsx";
 import { QuickTask } from "./components/QuickTask.tsx";
 import { StopButton, stopRun } from "./components/Runners.tsx";
 import { readJson, usePref } from "./prefs.ts";
+import { needsYou as forYouOf } from "./waiting.ts";
 
 type MiniView = "overview" | "compact" | "lanes";
 interface MiniSettings {
@@ -512,13 +513,13 @@ export function MiniApp() {
                           {t("approve")}
                         </button>
                       ) : (
-                        <span className={`pill ${shownStatus(s)}`}>{t(`status_${shownStatus(s)}`)}</span>
+                        <span className={`pill ${shownStatus(s, model ? forYouOf(model, t) : undefined)}`}>{t(`status_${shownStatus(s, model ? forYouOf(model, t) : undefined)}`)}</span>
                       ),
                     ),
                   )}
                 {settings.sections.active &&
                   section(t("sec_active"), active, (s) =>
-                    taskLine("active")(s, <span className={`pill ${shownStatus(s)}`}>{t(`status_${shownStatus(s)}`)}</span>),
+                    taskLine("active")(s, <span className={`pill ${shownStatus(s, model ? forYouOf(model, t) : undefined)}`}>{t(`status_${shownStatus(s, model ? forYouOf(model, t) : undefined)}`)}</span>),
                   )}
                 {settings.sections.done && section(t("sec_done"), done, (s) => taskLine("done")(s))}
               </>

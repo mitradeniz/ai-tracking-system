@@ -20,6 +20,7 @@ import { useTracker } from "./hooks.ts";
 import { chosenLang, I18nContext, initialLang, rememberLang, translator, type Key, type Lang } from "./i18n.ts";
 import { defaultLayouts, newLayout, useLayouts, type Layout } from "./layouts.ts";
 import { buildModel, localError } from "./model.ts";
+import { needsYou } from "./waiting.ts";
 import { usePref } from "./prefs.ts";
 import { useUpdates } from "./updates.ts";
 
@@ -195,6 +196,8 @@ export function App() {
     [detail, runners, selected],
   );
   const counts = detail?.board?.counts;
+  // What only the person can move on: marked "Needs you" on the board, counted in the header.
+  const forYou = useMemo(() => (model ? needsYou(model, t) : new Map<string, string>()), [model, t]);
   const readyCount = detail?.board?.tasks.filter((x) => x.dispatchable).length ?? 0;
   const errors = detail?.issues.filter((i) => i.level === "error") ?? [];
   const warnings = detail?.issues.filter((i) => i.level === "warning") ?? [];
@@ -371,6 +374,16 @@ export function App() {
                       <span className="count active">
                         {t("count_active")} <b>{counts.dispatched + counts.in_progress}</b>
                       </span>
+                      {forYou.size > 0 && (
+                        <button
+                          type="button"
+                          className="count needs-you"
+                          title={t("count_needsYouHint", { tasks: [...forYou.keys()].join(", ") })}
+                          onClick={() => setOpenTask([...forYou.keys()][0]!)}
+                        >
+                          {t("count_needsYou")} <b>{forYou.size}</b>
+                        </button>
+                      )}
                       <span className="count blocked">
                         {t("count_blocked")} <b>{counts.blocked + counts.failed}</b>
                       </span>

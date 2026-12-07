@@ -526,7 +526,19 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   };
   route("POST", "/api/projects/:key/manager", async (ctx, [key]) => {
     control(ctx);
-    send(ctx.res, 200, await supervisor().setSettings(key!, await readJson(ctx.req)));
+    const before = runs().store.project(key!).manager;
+    const state = await supervisor().setSettings(key!, await readJson(ctx.req));
+    const after = state.settings;
+    const flag = (name: string, a: boolean, b: boolean) => (a !== b ? `${name} ${b ? "on" : "off"}` : "");
+    supervisor().personChanged(key!, [
+      (before.review !== false) !== (after.review !== false) ? `finished work reviewed by ${after.review === false ? "the person" : "the manager"}` : "",
+      flag("approving finished tasks", before.approveDone, after.approveDone),
+      flag("full automation", before.fullAuto, after.fullAuto),
+      flag("merging green PRs", before.mergeGreen, after.mergeGreen),
+      flag("full authority", before.fullAuthority, after.fullAuthority),
+      flag("continuing stopped tasks", before.resumeStopped, after.resumeStopped),
+    ]);
+    send(ctx.res, 200, state);
   });
   // A CLI waits for its usage limit: go on now (the person knows it is over).
   route("POST", "/api/projects/:key/limits/retry", async (ctx, [key]) => {
@@ -641,16 +653,20 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   route("POST", "/api/projects/:key/runners", async (ctx, [key]) => {
     control(ctx);
     const body = await readJson(ctx.req);
-    send(
-      ctx.res,
-      200,
-      await runs().saveProject(key!, {
-        autoDispatch: typeof body.autoDispatch === "boolean" ? body.autoDispatch : undefined,
-        maxConcurrent: typeof body.maxConcurrent === "number" ? body.maxConcurrent : undefined,
-        saving: typeof body.saving === "boolean" ? body.saving : undefined,
-        extraDirs: typeof body.extraDirs === "string" ? body.extraDirs.slice(0, 4000) : undefined,
-      }),
-    );
+    const before = runs().store.project(key!);
+    const saved = await runs().saveProject(key!, {
+      autoDispatch: typeof body.autoDispatch === "boolean" ? body.autoDispatch : undefined,
+      maxConcurrent: typeof body.maxConcurrent === "number" ? body.maxConcurrent : undefined,
+      saving: typeof body.saving === "boolean" ? body.saving : undefined,
+      extraDirs: typeof body.extraDirs === "string" ? body.extraDirs.slice(0, 4000) : undefined,
+    });
+    // The manager is told what the person changed, so a rule it kept about it is not followed any more.
+    options.supervisor?.personChanged(key!, [
+      saved.autoDispatch !== before.autoDispatch ? `automatic dispatch ${saved.autoDispatch ? "on" : "off"}` : "",
+      saved.maxConcurrent !== before.maxConcurrent ? `at once ${before.maxConcurrent} → ${saved.maxConcurrent}` : "",
+      saved.saving !== (before.saving === true) ? `saving mode ${saved.saving ? "on" : "off"}` : "",
+    ]);
+    send(ctx.res, 200, saved);
   });
   // Facts chats reported that are wrong or out of date: by their text, or all of them.
   route("POST", "/api/projects/:key/facts/remove", async (ctx, [key]) => {
@@ -677,7 +693,18 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   route("POST", "/api/projects/:key/runners/:agent", async (ctx, [key, agent]) => {
     control(ctx);
     const body = await readJson(ctx.req);
-    send(ctx.res, 200, await runs().saveChat(key!, decodeURIComponent(agent!), body.runner ?? body));
+    const id = decodeURIComponent(agent!);
+    const before = runs().store.chat(key!, id);
+    const saved = await runs().saveChat(key!, id, body.runner ?? body);
+    options.supervisor?.personChanged(key!, [
+      saved.session !== before.session ? `${id}: ${saved.session === "perTask" ? "a new conversation for each task" : "one conversation for its tasks"}` : "",
+      Boolean(saved.terminal) !== Boolean(before.terminal) ? `${id}: ${saved.terminal ? "runs in a Terminal window" : "runs in the background"}` : "",
+      saved.provider !== before.provider ? `${id}: CLI ${before.provider} → ${saved.provider}` : "",
+      saved.model !== before.model ? `${id}: model ${before.model ?? "default"} → ${saved.model ?? "default"}` : "",
+      saved.effort !== before.effort ? `${id}: effort ${before.effort ?? "default"} → ${saved.effort ?? "default"}` : "",
+      saved.access !== before.access ? `${id}: access ${before.access} → ${saved.access}` : "",
+    ]);
+    send(ctx.res, 200, saved);
   });
   route("POST", "/api/projects/:key/tasks/:task/run", async (ctx, [key, task]) => {
     control(ctx);

@@ -129,6 +129,9 @@ def main():
         except Exception as e:
             sys.stderr.write("Could not start %s: %s\n" % (argv[0], e))
         os._exit(127)
+    # Writing to Claude Code never blocks the relay: what it does not take yet waits in "pending", and
+    # the relay keeps reading the tracker's pipe and drawing the screen meanwhile.
+    fcntl.fcntl(master, fcntl.F_SETFL, fcntl.fcntl(master, fcntl.F_GETFL) | os.O_NONBLOCK)
     with open(ctl + ".relay", "w") as f:
         f.write(str(os.getpid()))
     tty_in = os.isatty(0)
@@ -168,10 +171,15 @@ def main():
             if master in ready:
                 try:
                     data = os.read(master, 65536)
+                except BlockingIOError:
+                    data = None
                 except OSError:
                     data = b""
-                if not data:
+                if data == b"":
                     break
+            else:
+                data = None
+            if data:
                 try:
                     os.write(1, data)
                 except OSError:
@@ -187,10 +195,15 @@ def main():
                 else:
                     sources.remove(0)
             if typed in ready:
-                pending += os.read(typed, 65536)
+                try:
+                    pending += os.read(typed, 65536)
+                except BlockingIOError:
+                    pass
             if master in writable and pending:
                 try:
                     pending = pending[os.write(master, pending[:4096]):]
+                except BlockingIOError:
+                    pass
                 except OSError:
                     pending = b""
     finally:
@@ -279,8 +292,12 @@ export function screenText(raw: string): string {
 
 /** A question Claude Code asks in its window, with the options of its menu. */
 export interface WindowQuestion {
-  /** trust: "do you trust this folder"; addDir: a folder given with --add-dir; bypass: the full access warning. */
-  kind: "trust" | "addDir" | "bypass" | "other";
+  /**
+   * trust: "do you trust this folder"; addDir: a folder given with --add-dir; bypass: the full access
+   * warning; account: "This session belongs to another account" (a conversation started while signed
+   * in to another account: copy it to this one and go on, change login, or exit).
+   */
+  kind: "trust" | "addDir" | "bypass" | "account" | "other";
   /** The question in one line. */
   text: string;
   /** The folder it asks about (trust, addDir), as shown. */
@@ -294,7 +311,7 @@ export interface WindowQuestion {
 
 /** Lines of Claude Code's own screen when it waits at its prompt or works: a menu above them is gone. */
 const MAIN_SCREEN = /\/effort\b|shift\+tab to cycle|\? for shortcuts|esc to interrupt|bypass permissions on|auto mode on|accept edits on/i;
-export const MENU_END = /enter to confirm|esc to cancel/i;
+export const MENU_END = /enter to (?:confirm|select)|esc to (?:cancel|exit|go back)/i;
 const POINTER = /^❯\s*/;
 
 /**
@@ -352,7 +369,8 @@ export function readQuestion(text: string): WindowQuestion | null {
   };
   let kind: WindowQuestion["kind"] = "other";
   let folder: string | undefined;
-  if (/bypass permissions mode/i.test(all)) kind = "bypass";
+  if (/belongs to another (?:account|organization)/i.test(all)) kind = "account";
+  else if (/bypass permissions mode/i.test(all)) kind = "bypass";
   else if (/adding a new directory/i.test(all)) {
     kind = "addDir";
     folder = folderAfter(/adding a new directory/i);
@@ -363,7 +381,14 @@ export function readQuestion(text: string): WindowQuestion | null {
   // A menu that asks nothing (a list the person opened with a slash command, say) is not a question.
   if (kind === "other" && !above.some((l) => /\?/.test(l))) return null;
   const asked = [...above].reverse().find((l) => /\?\s*$|\?\s*\(/.test(l)) ?? above.find((l) => /\?/.test(l)) ?? above[0] ?? "Claude Code asks";
-  const textLine = kind === "bypass" ? "Claude Code runs with full access (Bypass Permissions mode): go on?" : asked.replace(/\s+/g, " ").slice(0, 240);
+  // The account question asks nothing with a "?": its title and who started it and who is signed in now.
+  const accountLine = () => {
+    const title = above.find((l) => /belongs to another/i.test(l)) ?? "This session belongs to another account";
+    const who = above.filter((l) => /^(started as|logged in as|using)\b/i.test(l.trim())).map((l) => l.trim().replace(/\s{2,}/g, " "));
+    return [title.trim(), ...who].join(" · ");
+  };
+  const textLine =
+    kind === "bypass" ? "Claude Code runs with full access (Bypass Permissions mode): go on?" : kind === "account" ? accountLine().replace(/\s+/g, " ").slice(0, 240) : asked.replace(/\s+/g, " ").slice(0, 240);
   return { kind, text: textLine, ...(folder && { folder }), options, selected: Math.max(0, selected), signature: `${kind}|${folder ?? ""}|${textLine}|${options.join("|")}` };
 }
 
