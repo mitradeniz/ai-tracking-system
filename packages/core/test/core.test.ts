@@ -247,6 +247,51 @@ describe("reports", () => {
     expect(parseReports("Not a report at all.").reports).toEqual([]);
   });
 
+  it("reads reports written as key: value lines, other names for a status, and reports that name no task", () => {
+    const yaml = [
+      "Bitti.",
+      "",
+      "```aitrack-report",
+      "project: demo",
+      "task: T1",
+      "agent: a",
+      "status: done",
+      'summary: "Uygulama PR #743 ile birleştirildi (1cace174).',
+      'Gerçek iPhone testi kişide."',
+      "pr: https://example.test/pr/743",
+      "verify: npm test",
+      "waitingFor: T2, T3",
+      "issues:",
+      "  - title: Not read in this form",
+      "```",
+    ].join("\n");
+    expect(parseReports(yaml).reports).toEqual([
+      {
+        project: "demo",
+        task: "T1",
+        agent: "a",
+        status: "done",
+        summary: "Uygulama PR #743 ile birleştirildi (1cace174).\nGerçek iPhone testi kişide.",
+        pr: "https://example.test/pr/743",
+        verify: "npm test",
+        waitingFor: ["T2", "T3"],
+      },
+    ]);
+    const plain = "```aitrack-report\ntask: T1\nstatus: done\ntitle: Hazır\nsummary: Liste ve webhook yazıldı. Note: push yok\nreason: null\n```";
+    expect(parseReports(plain).reports).toEqual([{ task: "T1", status: "done", summary: "Liste ve webhook yazıldı. Note: push yok" }]);
+    // Other names chats use for a status.
+    const review = '```aitrack-report\n{"task":"T1","status":"in review","summary":"PR is open, ci is green"}\n```';
+    expect(parseReports(review).reports[0]!.status).toBe("review");
+    expect(parseReports('{"task":"T1","status":"Completed"}').reports[0]!.status).toBe("done");
+    expect(parseReports('{"task":"T1","status":"in_progress"}').reports[0]!.status).toBe("progress");
+    // A report that names no task belongs to the run's task, when it is given.
+    const unnamed = '```aitrack-report\n{\n  "status": "done",\n  "summary": "Trend API yazıldı"\n}\n```';
+    expect(parseReports(unnamed).reports).toEqual([]);
+    expect(parseReports(unnamed, { task: "T1" }).reports).toEqual([{ task: "T1", status: "done", summary: "Trend API yazıldı" }]);
+    expect(parseReports('```aitrack-report\n{"task":"T9","status":"done"}\n```', { task: "T1" }).reports[0]!.task).toBe("T9");
+    expect(parseReports("```aitrack-report\nJust text, no fields.\n```").reports).toEqual([]);
+  });
+
   it("reads what a chat checked, one sentence each", () => {
     const r = parseReports('{"task":"T1","status":"done","facts":["  pgvector 0.8   is enabled ","",3,"pgvector 0.8 is enabled"]}').reports[0]!;
     expect(r.facts).toEqual(["pgvector 0.8 is enabled"]);

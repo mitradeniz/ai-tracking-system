@@ -172,12 +172,73 @@ export function jsonObjectsIn(text: string): Array<{ start: number; end: number;
 
 const looksLikeReport = (o: Record<string, unknown>) => typeof o.task === "string" && typeof o.status === "string";
 
+/** The plain fields a report can have in its `key: value` form. */
+const LOOSE_FIELDS = new Set(["project", "task", "agent", "status", "summary", "message", "reason", "pr", "verify", "waitingFor", "facts", "title", "issues", "followUps"]);
+
+const unquote = (value: string): string => {
+  const s = value.trim();
+  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+    try {
+      return String(JSON.parse(s.replace(/\n/g, "\\n")));
+    } catch {
+      return s.slice(1, -1);
+    }
+  }
+  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1).replace(/''/g, "'");
+  return s;
+};
+
 /**
- * Extracts reports from free text: fenced ```aitrack-report blocks, else the whole text when it is
- * JSON, else ```json blocks and JSON objects written inline that have a task and a status (an AI
- * that forgot the fence). A block may hold one report object or an array of them.
+ * A report a chat wrote as `key: value` lines (like YAML) instead of JSON, read for its plain
+ * fields: status, summary, reason, pr, verify, waitingFor, facts. Problems and follow-ups written
+ * this way are left out. Null when it has no status.
  */
-export function parseReports(text: string): ParsedReports {
+export function looseReport(block: string): Record<string, unknown> | null {
+  const fields: Record<string, string | string[]> = {};
+  let key: string | null = null;
+  for (const line of block.replace(/\r/g, "").split("\n")) {
+    const m = /^([A-Za-z][A-Za-z_]*)\s*:\s*(.*)$/.exec(line);
+    if (m && LOOSE_FIELDS.has(m[1]!)) {
+      key = m[1]!;
+      fields[key] = m[2]!;
+      continue;
+    }
+    if (!key || !line.trim()) continue;
+    const item = /^\s*-\s+(.*)$/.exec(line);
+    const prev = fields[key]!;
+    if (item) fields[key] = [...(Array.isArray(prev) ? prev : prev.trim() ? [prev] : []), item[1]!];
+    else if (!Array.isArray(prev)) fields[key] = prev ? `${prev}\n${line.trim()}` : line.trim();
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(fields)) {
+    if (k === "issues" || k === "followUps") continue;
+    if (Array.isArray(v)) {
+      out[k] = v.map(unquote).filter(Boolean);
+      continue;
+    }
+    const s = unquote(v);
+    if (!s || /^(?:null|none|~|-)$/i.test(s)) continue;
+    // "waitingFor: T-1, T-2" or "[T-1, T-2]".
+    if (k === "waitingFor" || k === "facts") {
+      out[k] = s
+        .replace(/^\[|\]$/g, "")
+        .split(k === "waitingFor" ? /\s*,\s*/ : /\n/)
+        .map((x) => unquote(x))
+        .filter(Boolean);
+      continue;
+    }
+    out[k] = s;
+  }
+  return typeof out.status === "string" ? out : null;
+}
+
+/**
+ * Extracts reports from free text: fenced ```aitrack-report blocks (JSON, or `key: value` lines),
+ * else the whole text when it is JSON, else ```json blocks and JSON objects written inline that have
+ * a task and a status (an AI that forgot the fence). A block may hold one report object or an array
+ * of them. With a task given (the run's own), a report that names no task is that task's.
+ */
+export function parseReports(text: string, defaults: { task?: string } = {}): ParsedReports {
   const reports: Report[] = [];
   const errors: string[] = [];
   const blocks: string[] = [];
@@ -201,11 +262,15 @@ export function parseReports(text: string): ParsedReports {
     try {
       raw = JSON.parse(block);
     } catch (e) {
-      errors.push(`Not valid JSON: ${(e as Error).message}`);
-      continue;
+      raw = looseReport(block);
+      if (!raw) {
+        errors.push(`Not valid JSON: ${(e as Error).message}`);
+        continue;
+      }
     }
     for (const item of Array.isArray(raw) ? raw : [raw]) {
-      const r = ReportSchema.safeParse(item);
+      const named = item && typeof item === "object" && !Array.isArray(item) && typeof (item as { task?: unknown }).task === "string" && (item as { task: string }).task.trim();
+      const r = ReportSchema.safeParse(defaults.task && !named && item && typeof item === "object" ? { ...item, task: defaults.task } : item);
       if (r.success) reports.push(r.data);
       else errors.push(r.error.issues.map((i) => `${i.path.join(".") || "report"}: ${i.message}`).join("; "));
     }

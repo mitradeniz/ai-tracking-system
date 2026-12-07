@@ -212,12 +212,46 @@ export const ProjectFileSchema = z.object({
 /** What an agent sends when it reports progress. */
 export const REPORT_STATUSES = ["started", "progress", "blocked", "review", "done", "failed"] as const;
 
+/** How chats also write a status: "in review", "completed", "in progress"… */
+const STATUS_ALIASES: Record<string, (typeof REPORT_STATUSES)[number]> = {
+  "in review": "review",
+  "ready for review": "review",
+  "needs review": "review",
+  "under review": "review",
+  "awaiting review": "review",
+  "pending review": "review",
+  "review requested": "review",
+  complete: "done",
+  completed: "done",
+  finished: "done",
+  merged: "done",
+  succeeded: "done",
+  success: "done",
+  "in progress": "progress",
+  working: "progress",
+  watching: "progress",
+  ongoing: "progress",
+  start: "started",
+  waiting: "blocked",
+  "needs you": "blocked",
+  "needs input": "blocked",
+  "waiting for reply": "blocked",
+  "waiting for input": "blocked",
+  "on hold": "blocked",
+  error: "failed",
+  errored: "failed",
+  failure: "failed",
+};
+
 /** Drops null fields (an AI writes `"pr": null` for "none") and issue kinds the tracker does not know. */
 function cleanReport(value: unknown): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
   const drop = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null));
   const out = drop(value as Record<string, unknown>);
-  if (typeof out.status === "string") out.status = out.status.trim().toLowerCase();
+  if (typeof out.status === "string") {
+    const status = out.status.trim().toLowerCase().replace(/[\s_-]+/g, " ");
+    out.status = STATUS_ALIASES[status] ?? status;
+  }
   // "waitingFor": "T-01" or ["T-01", …]; anything else is dropped.
   if (typeof out.waitingFor === "string") out.waitingFor = [out.waitingFor];
   if (Array.isArray(out.waitingFor)) {

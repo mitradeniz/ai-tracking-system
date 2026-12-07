@@ -144,7 +144,7 @@ describe("server", () => {
 
   it("rejects invalid reports and unknown tasks", async () => {
     await call("POST", "/api/projects", { filePath: file });
-    expect((await call("POST", "/api/report", { task: "T1", status: "finished" })).status).toBe(400);
+    expect((await call("POST", "/api/report", { task: "T1", status: "sideways" })).status).toBe(400);
     expect((await call("POST", "/api/report", { task: "NOPE", status: "done" })).status).toBe(404);
   });
 

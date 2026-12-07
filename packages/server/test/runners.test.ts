@@ -1353,7 +1353,8 @@ describe("agent runners", () => {
     // The session was learned, so "Send" would continue this very chat.
     const state = (await call("GET", `/api/projects/${key}/runners`)).json;
     expect(state.settings.chats.b.sessionId).toBe("s-1");
-    const report = "Done.\n```aitrack-report\n" + JSON.stringify({ task: "T3", status: "done", summary: "ok" }) + "\n```";
+    // A report written as key: value lines (not JSON), naming no task: this session's task is done.
+    const report = "Done.\n```aitrack-report\nstatus: done\nsummary: \"ok, merged\"\n```";
     await hook({ hook_event_name: "UserPromptSubmit", session_id: "s-1", cwd: dir, prompt: "postgres" });
     await hook({ hook_event_name: "Stop", session_id: "s-1", cwd: "/elsewhere", last_assistant_message: report });
     await waitFor("T3", "done");

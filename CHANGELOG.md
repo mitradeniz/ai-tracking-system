@@ -99,6 +99,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A chat that finished and said so did not always go to review. Chats sometimes write their `aitrack-report` as `key: value` lines instead of JSON, call the status `in review` or `completed`, or leave out the task; the report was not read, and the task stayed in progress (or waited for a reply) until someone asked the chat to report again. These reports are read now.
+
 - Writing into a Terminal window no longer fails with `EAGAIN` when the message is long. A task's prompt can be bigger than the pipe to the window; the tracker gave up as soon as it was full, which failed the task — and automatic dispatch then gave the chat the next task, which failed the same way (in one project, more than a hundred tasks in a row), leaving half-pasted prompts in the window. The rest is now written as the relay takes it (up to 20 seconds), the relay no longer stops reading while Claude Code has not taken its input yet (new windows), and after a window took nothing, new messages for that chat wait three minutes instead of failing one task after another.
 - Stopping the Terminal window of a finished, reviewed or approved task (a rule like "close the window when its task is done") no longer turns that task back to blocked.
 
