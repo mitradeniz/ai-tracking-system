@@ -57,6 +57,10 @@ With **Edit files**, Claude Code also runs the usual work commands without askin
 
 Copilot cannot run shell commands with **Edit files** unless you allow them, for example `shell(npm:*)`, `shell(git:*)`. Use **Full access** only in a disposable worktree or a container.
 
+### Locking a chat's settings
+
+The padlock at the top of a chat's run settings (**Lock**) keeps its settings as they are now: the manager — `tune`, `grant`, `allow` and `fresh`, and **⚡ Optimize** — does not change its model, effort, access, allowed steps, Terminal window or conversations, and leaves what the chat would need from those to you. The chat's badge on the board shows the padlock. You can still change the settings yourself, and **Locked** unlocks them. Stored with the chat's run settings (`locked`).
+
 ### Model and reasoning
 
 The run settings offer the models each CLI knows: Codex's own catalog (`codex debug models`) with the reasoning levels of each model, Copilot's model list (`copilot help config`), and for Claude Code and Gemini the aliases that always follow the latest version (`opus`, `sonnet`, `haiku`, `fable`; `pro`, `flash`, `flash-lite`, `auto`). **Other** takes any model id. Reasoning effort is passed as `-c model_reasoning_effort=…` (Codex), `--effort` (Claude Code) and `--reasoning-effort` (Copilot); Gemini has none. **Default** leaves both to the CLI's own settings.

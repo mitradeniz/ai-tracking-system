@@ -18,6 +18,7 @@ import {
   serializeProject,
   slugId,
   updateProjectInfoInFile,
+  withSuggestions,
   upsertPromptInFile,
   upsertTaskInFile,
 } from "../src/index.ts";
@@ -183,5 +184,52 @@ describe("authoring with AI", () => {
     const bad = readGeneratedProject(JSON.stringify({ ...doc, tasks: [{ id: "T-01", title: "One", agent: "nobody" }] }), { projectId: "shop", projectName: "Shop" });
     expect(bad.issues.some((i) => i.level === "error" && /unknown agent/.test(i.message))).toBe(true);
     expect(readGeneratedProject("sorry", { projectId: "s", projectName: "S" }).issues[0]?.message).toMatch(/JSON/);
+  });
+
+  it("asks the AI to set up the team when the person leaves it to it", () => {
+    const prompt = authoringPrompt({ projectId: "shop", projectName: "Shop", chats: [], plan: "Build a shop.", team: { tools: ["claude", "codex"], max: 4 } });
+    expect(prompt).toContain("Chats: set up the team yourself");
+    expect(prompt).toContain("between 1 and 4");
+    expect(prompt).toContain("tool: one of claude, codex");
+    expect(prompt).not.toContain("use exactly these ids");
+  });
+
+  it("keeps the AI's suggestions apart, and adds the ones the person picks", () => {
+    const doc = {
+      format: "aitrack",
+      version: 1,
+      project: { id: "x", name: "X" },
+      agents: [{ id: "claude-a", name: "Claude A" }],
+      tasks: [{ id: "T-01", title: "API", agent: "claude-a", instructions: "x" }],
+      suggestions: [
+        {
+          id: "sec",
+          kind: "security",
+          title: "Rate limits",
+          why: "The login can be brute-forced.",
+          tasks: [{ id: "S-01", title: "Rate-limit login", agent: "claude-a", dependsOn: ["T-01"], instructions: "x" }],
+        },
+        {
+          id: "e2e",
+          kind: "testing",
+          title: "End-to-end tests",
+          why: "",
+          tasks: [{ id: "S-02", title: "E2E", agent: "claude-a", dependsOn: ["S-01", "T-01"], instructions: "x" }],
+        },
+        { id: "dup", kind: "nonsense", title: "Repeats the plan", tasks: [{ id: "T-01", title: "Again", agent: "claude-a" }] },
+      ],
+    };
+    const res = readGeneratedProject(JSON.stringify(doc), { projectId: "shop", projectName: "Shop" });
+    expect(res.issues.filter((i) => i.level === "error")).toEqual([]);
+    expect(res.text).not.toContain("suggestions");
+    expect(res.suggestions.map((x) => `${x.id}:${x.kind}`)).toEqual(["sec:security", "e2e:testing"]);
+    // Only the testing suggestion: its dependency on the security task that was not picked goes.
+    const only = parseProjectFile(withSuggestions(res.text!, res.suggestions, ["e2e"]));
+    expect(only.project!.tasks.map((x) => x.id)).toEqual(["T-01", "S-02"]);
+    expect(only.project!.tasks[1]!.dependsOn).toEqual(["T-01"]);
+    expect(only.project!.tasks[1]!.tags).toEqual(["suggestion:testing"]);
+    const both = parseProjectFile(withSuggestions(res.text!, res.suggestions, ["sec", "e2e"]));
+    expect(both.issues.filter((i) => i.level === "error")).toEqual([]);
+    expect(both.project!.tasks.find((x) => x.id === "S-02")!.dependsOn).toEqual(["S-01", "T-01"]);
   });
 });

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { withSuggestions } from "@aitrack/core";
 import {
   api,
   copyText,
@@ -9,11 +10,13 @@ import {
   type DetectedProvider,
   type FolderInfo,
   type GenerateJob,
+  type PlanSuggestion,
 } from "../api.ts";
 import { useI18n, type Lang } from "../i18n.ts";
 import { agentIdFromName, formatDuration, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip, useNow } from "./Info.tsx";
+import { PlanDiagram } from "./PlanDiagram.tsx";
 import { Segmented } from "./Settings.tsx";
 
 /*
@@ -119,6 +122,8 @@ export function NewProjectWizard({
   const [chats, setChats] = useState<ChatDraft[]>([]);
   const [chatsTouched, setChatsTouched] = useState(false);
   const [runThemselves, setRunThemselves] = useState(false);
+  // The AI sets up the team (how many chats, their CLIs and roles, who does what), from the plan.
+  const [teamByAi, setTeamByAi] = useState(false);
   const [source, setSource] = useState<"ai" | "other" | "empty">("empty");
   const [sourceTouched, setSourceTouched] = useState(false);
   const [plan, setPlan] = useState("");
@@ -169,11 +174,14 @@ export function NewProjectWizard({
   }, [providers, generators.length, sourceTouched]);
 
   const named = withIds(chats.filter((c) => c.name.trim()));
+  // Without a plan to read, nobody can set up a team for it: the chats listed here are used.
+  const aiTeam = teamByAi && source !== "empty";
   const input: Omit<AuthoringInput, "plan"> = {
     projectId,
     projectName: name.trim(),
     language,
-    chats: named.map(({ id: chatId, name: chatName, tool, role }) => ({ id: chatId, name: chatName.trim(), tool, role: role?.trim() || undefined })),
+    chats: aiTeam ? [] : named.map(({ id: chatId, name: chatName, tool, role }) => ({ id: chatId, name: chatName.trim(), tool, role: role?.trim() || undefined })),
+    ...(aiTeam && { team: { tools: generators.length ? [...generators] : ["claude", "codex"] } }),
   };
   const inputKey = JSON.stringify(input);
   useEffect(() => setResult(null), [inputKey]);
@@ -341,7 +349,17 @@ export function NewProjectWizard({
 
       {/* 2. Chats */}
       <div hidden={step !== 1} className="wizard-body">
-        <p className="small muted wizard-lead">{t("np_chatsLead")}</p>
+        <Segmented
+          value={teamByAi ? "ai" : "me"}
+          label={t("np_teamWho")}
+          options={[
+            { value: "me", label: t("np_teamMe") },
+            { value: "ai", label: t("np_teamAi") },
+          ]}
+          onChange={(v) => setTeamByAi(v === "ai")}
+        />
+        {teamByAi && <p className="small team-ai-note">{t("np_teamAiLead", { cli: (generators.length ? generators : ["claude", "codex"]).map((g) => CLI_NAME[g] ?? g).join(", ") })}</p>}
+        <p className="small muted wizard-lead">{t(teamByAi ? "np_teamAiFallback" : "np_chatsLead")}</p>
         <div className="cli-found">
           {providers === null ? (
             <span className="small muted">{t("np_lookingForCli")}</span>
@@ -475,6 +493,7 @@ export function NewProjectWizard({
         {source === "empty" && (
           <div className="small muted">{input.chats.length ? t("np_emptyNext") : t("np_emptyNextNoChats")}</div>
         )}
+        {source === "empty" && teamByAi && <div className="small warn-text">{t("np_teamAiEmpty")}</div>}
       </div>
 
       {error && <div className="error">{error}</div>}
@@ -536,6 +555,10 @@ export function PlanSource({
   const [job, setJob] = useState<GenerateJob | null>(null);
   const [answer, setAnswer] = useState("");
   const [check, setCheck] = useState<AuthoringCheck | null>(null);
+  // Suggestions the person picked, and the plan with them added.
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [merged, setMerged] = useState<AuthoringCheck | null>(null);
+  const [merging, setMerging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const jobRef = useRef<GenerateJob | null>(null);
@@ -551,6 +574,8 @@ export function PlanSource({
   const inputKey = JSON.stringify(input);
   useEffect(() => {
     setCheck(null);
+    setChosen([]);
+    setMerged(null);
   }, [inputKey, mode]);
   useEffect(() => {
     if (!result) setCheck((c) => (c && c.errors.length === 0 ? null : c));
@@ -575,7 +600,37 @@ export function PlanSource({
   const accept = async (text: string) => {
     const res = await api.checkAnswer(text, full());
     setCheck(res);
+    setChosen([]);
+    setMerged(null);
     onResult(res.errors.length === 0 && res.text ? res : null);
+  };
+
+  // A suggestion picked or dropped: the plan is checked again with the picked ones added.
+  const toggle = async (id: string) => {
+    if (!check?.text || merging) return;
+    const next = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id];
+    setError(null);
+    if (!next.length) {
+      setChosen([]);
+      setMerged(null);
+      onResult(check);
+      return;
+    }
+    setMerging(true);
+    try {
+      const res = await api.checkAnswer(withSuggestions(check.text, check.suggestions ?? [], next), full());
+      if (res.errors.length || !res.text) {
+        setError(t("np_suggestionFailed", { errors: res.errors.slice(0, 3).join("; ") }));
+        return;
+      }
+      setChosen(next);
+      setMerged(res);
+      onResult(res);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setMerging(false);
+    }
   };
 
   const generate = async (previous?: { text: string; errors: string[] }) => {
@@ -739,17 +794,39 @@ export function PlanSource({
           </div>
         </div>
       )}
-      {check && errors.length === 0 && check.summary && <PlanPreview check={check} />}
+      {check && errors.length === 0 && check.summary && (
+        <PlanPreview check={merged ?? check} suggestions={check.suggestions ?? []} chosen={chosen} onToggle={(id) => void toggle(id)} busy={merging} />
+      )}
     </div>
   );
 }
 
-/** What the AI planned: chats, tasks and their order, before anything is saved. */
-export function PlanPreview({ check }: { check: AuthoringCheck }) {
+/**
+ * What the AI planned, before anything is saved: the team, what it suggests beyond the plan (to pick
+ * from), and the plan as a picture — who does what, in which order, what waits for what.
+ */
+export function PlanPreview({
+  check,
+  suggestions = [],
+  chosen = [],
+  onToggle,
+  busy = false,
+}: {
+  check: AuthoringCheck;
+  suggestions?: PlanSuggestion[];
+  chosen?: string[];
+  onToggle?: (id: string) => void;
+  busy?: boolean;
+}) {
   const { t } = useI18n();
   const s = check.summary!;
   const names = new Map(s.chats.map((c) => [c.id, c.name]));
   const firsts = s.tasks.filter((x) => x.dependsOn.length === 0).length;
+  const load = new Map<string, { n: number; days: number }>();
+  for (const x of s.tasks) {
+    const cur = load.get(x.agent) ?? { n: 0, days: 0 };
+    load.set(x.agent, { n: cur.n + 1, days: cur.days + (x.estimateDays ?? 0) });
+  }
   return (
     <div className="plan-preview">
       <div className="row wrap">
@@ -762,28 +839,79 @@ export function PlanPreview({ check }: { check: AuthoringCheck }) {
         )}
         <span className="small muted">{t("np_startNow", { n: firsts })}</span>
       </div>
-      <div className="plan-table">
-        <table>
-          <thead>
-            <tr>
-              <th>{t("task")}</th>
-              <th>{t("title")}</th>
-              <th>{t("chat")}</th>
-              <th>{t("dependsOn")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {s.tasks.map((x) => (
-              <tr key={x.id}>
-                <td className="mono">{x.id}</td>
-                <td>{x.title}</td>
-                <td>{names.get(x.agent) ?? x.agent}</td>
-                <td className="mono muted">{x.dependsOn.join(", ") || "—"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+
+      <h4 className="plan-h">{t("np_team")}</h4>
+      <div className="team-cards">
+        {s.chats.map((c) => {
+          const l = load.get(c.id) ?? { n: 0, days: 0 };
+          return (
+            <div key={c.id} className="team-card">
+              <div className="row">
+                <strong>{c.name}</strong>
+                <span className="spacer" />
+                <span className="small muted">{c.tool ? (CLI_NAME[c.tool] ?? c.tool) : t("agentToolOther")}</span>
+              </div>
+              {c.role && <div className="small">{c.role}</div>}
+              <div className="small muted">
+                {t(l.n === 1 ? "np_nTask1" : "np_nTasks", { n: l.n })}
+                {l.days ? ` · ≈ ${Math.round(l.days * 10) / 10} ${t("np_days")}` : ""}
+              </div>
+            </div>
+          );
+        })}
       </div>
+
+      {suggestions.length > 0 && (
+        <div className="plan-suggestions">
+          <h4 className="plan-h">{t("np_suggestions", { n: suggestions.length })}</h4>
+          <p className="small muted">{t("np_suggestionsHint")}</p>
+          {suggestions.map((sg) => (
+            <label key={sg.id} className={`plan-suggestion ${chosen.includes(sg.id) ? "on" : ""}`}>
+              <input type="checkbox" checked={chosen.includes(sg.id)} disabled={busy || !onToggle} onChange={() => onToggle?.(sg.id)} />
+              <span className={`kind-badge ${sg.kind}`}>{t(`np_kind_${sg.kind}`)}</span>
+              <span className="grow">
+                <strong>{sg.title}</strong>
+                {sg.why && <span className="small muted"> — {sg.why}</span>}
+                <span className="small muted">
+                  {" "}
+                  · {sg.tasks.map((x) => String(x.title ?? x.id)).join(", ")}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
+
+      <h4 className="plan-h">
+        {t("np_diagram")} <InfoTip text={t("np_diagramHint")} />
+      </h4>
+      <PlanDiagram chats={s.chats} tasks={s.tasks} />
+
+      <details className="advanced">
+        <summary>{t("np_taskList", { n: s.tasks.length })}</summary>
+        <div className="plan-table">
+          <table>
+            <thead>
+              <tr>
+                <th>{t("task")}</th>
+                <th>{t("title")}</th>
+                <th>{t("chat")}</th>
+                <th>{t("dependsOn")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {s.tasks.map((x) => (
+                <tr key={x.id} className={x.suggestion ? "suggested" : ""}>
+                  <td className="mono">{x.id}</td>
+                  <td>{x.title}</td>
+                  <td>{names.get(x.agent) ?? x.agent}</td>
+                  <td className="mono muted">{x.dependsOn.join(", ") || "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
       {check.warnings.length > 0 && (
         <details className="advanced">
           <summary>{t("np_warnings", { n: check.warnings.length })}</summary>

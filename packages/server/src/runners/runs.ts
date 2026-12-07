@@ -196,6 +196,8 @@ export function opensInTerminal(runner: Pick<ChatRunner, "provider" | "terminal"
 
 /** A window that watched what it started gets this long past the time it gave before it counts as stalled. */
 const WATCH_GRACE_MS = 10 * 60_000;
+/** Why the manager may not change a chat's settings. */
+export const LOCKED = "The person locked this chat's settings: the manager does not change them; left for the person.";
 /** Claude Code's confirmation after an account choice, and how long its button ignores keys at first. */
 const CONFIRMS = /^(?:copy this session to|continue this session as)\b/i;
 const CONFIRM_ARM_MS = 1_500;
@@ -547,11 +549,13 @@ export class RunManager extends EventEmitter {
     return { lines: r.log.slice(start), next: r.logBase + r.log.length, run: this.summary(r) };
   }
 
-  async saveChat(key: string, agentId: string, input: unknown): Promise<ChatRunner> {
+  async saveChat(key: string, agentId: string, input: unknown, options: { by?: "manager" } = {}): Promise<ChatRunner> {
     const { project } = this.manager.context(key);
     if (!project.agents.some((a) => a.id === agentId)) throw new HttpError(404, `Unknown chat "${agentId}"`);
     let runner: ChatRunner;
     const before = this.store.chat(key, agentId);
+    // Settings the person locked are theirs: the manager does not change them, nor unlock them.
+    if (options.by === "manager" && before.locked) throw new HttpError(409, LOCKED);
     try {
       runner = normalizeRunner(input, before);
     } catch (e) {
@@ -1582,9 +1586,10 @@ export class RunManager extends EventEmitter {
    * A new conversation for a chat: its saved conversations are forgotten, and its Terminal window,
    * when one is open and idle, is closed, so its next run starts fresh. A chat at work keeps going.
    */
-  async freshConversation(key: string, agent: string): Promise<void> {
+  async freshConversation(key: string, agent: string, options: { by?: "manager" } = {}): Promise<void> {
     const { project } = this.manager.context(key);
     if (!project.agents.some((a) => a.id === agent)) throw new HttpError(404, `Unknown chat "${agent}"`);
+    if (options.by === "manager" && this.store.chat(key, agent).locked) throw new HttpError(409, LOCKED);
     if (this.isBusy(key, agent)) throw new HttpError(409, "This chat is at work: wait for it, or stop its run first.");
     const w = this.terminals.of(key, agent);
     if (w) {

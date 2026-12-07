@@ -12,7 +12,8 @@ OUTPUT
 - Output exactly one JSON document and nothing else. No comments, no trailing commas.
 - Start with: "$schema": "https://raw.githubusercontent.com/mitradeniz/ai-tracking-system/main/schema/aitrack.schema.json",
   "format": "aitrack", "version": 1.
-- Top-level keys in this order: $schema, format, version, project, settings, agents, milestones, tasks, prompts.
+- Top-level keys in this order: $schema, format, version, project, settings, agents, milestones, tasks, prompts,
+  and suggestions when you have any (see SUGGESTIONS).
 - Ids: letters, digits, ".", "_", "-"; start with a letter or digit; max 80 chars. Never reuse an id.
 
 SCHEMA (fields you may use)
@@ -23,6 +24,8 @@ SCHEMA (fields you may use)
 - tasks[]: { id, title, description?, agent, alsoAgents?: agentId[], dependsOn?: taskId[], prompts?: promptId[],
              instructions?, scope?, allowedPaths?: string[], acceptance?, milestone?, estimateDays?, tags?: string[] }
 - prompts: { "<promptId>": { title?, body } }
+- suggestions[]: { id, kind: "security" | "structure" | "testing" | "operations" | "other", title, why, tasks: [tasks in
+  the shape of tasks[]] } (not saved in the file: the person picks which to add)
 
 HOW TO SPLIT THE WORK
 1. One task = one reviewable unit of work for one chat, ideally 0.5–3 days and one pull request.
@@ -43,8 +46,8 @@ HOW TO SPLIT THE WORK
 7. No cycles. Every dependsOn id must exist.
 
 HOW TO ASSIGN CHATS
-- Use exactly the chats listed in the inputs; copy their names and strengths into agents[].role and
-  capabilities. Assign each task to the chat whose strengths fit best. Respect hard constraints from
+- Use exactly the chats listed in the inputs, unless the inputs ask you to set up the team; copy their
+  names and strengths into agents[].role and capabilities. Assign each task to the chat whose strengths fit best. Respect hard constraints from
   the inputs (for example: only some chats can use a browser or generate images).
 - Balance the load: look at the tasks that can run at the same time and spread them across chats.
 - When another chat could also do a task well, list it in alsoAgents so work moves when the owner is busy.
@@ -63,6 +66,15 @@ PROMPTS
   agents[].quickPrompts.
 - Do not write reporting instructions; the app appends them to every task prompt.
 - Never put secrets, credentials, personal data or customer data in the file.
+
+SUGGESTIONS
+- Work the plan does not ask for but a careful team would do (security: secrets, authentication,
+  dependency audit, rate limits; structure: a shared contract or package, the folder layout; testing:
+  end-to-end tests, CI gates; operations: monitoring, backups) is not added to tasks[]. Put each idea in
+  suggestions[] with why it matters and the 1-3 tasks it takes; the person picks which to add.
+- At most 8 suggestions. Their task ids are new and unique. A suggestion's tasks may depend on tasks of
+  the plan and on its own tasks; tasks of the plan never depend on a suggestion's tasks.
+- No suggestion that only repeats a task of the plan. Leave suggestions out when there is nothing worth it.
 
 MILESTONES
 - Map the plan's phases or sprints to milestones with dates when the plan has them, and set
@@ -97,6 +109,18 @@ export interface AuthoringInput {
   canReadRepository?: boolean;
   /** Errors of an earlier answer, to be fixed. */
   previous?: { text: string; errors: string[] };
+  /** The AI sets up the team: how many chats, their tools (from these) and roles, and who does what. */
+  team?: { tools: string[]; max?: number };
+}
+
+/** Work the plan did not ask for that the AI proposes; the person picks which to add. */
+export interface Suggestion {
+  id: string;
+  kind: "security" | "structure" | "testing" | "operations" | "other";
+  title: string;
+  why: string;
+  /** Tasks in the project file's shape. */
+  tasks: Array<Record<string, unknown>>;
 }
 
 /** The full prompt: the instructions followed by this project's inputs. */
@@ -109,7 +133,12 @@ export function authoringPrompt(input: AuthoringInput): string {
       `Language: write titles, descriptions, prompts, instructions and acceptance criteria in ${input.language === "tr" ? "Turkish" : "English"}; keep ids, paths and code in English. Set settings.language to "${input.language}".`,
     );
   }
-  if (input.chats.length > 0) {
+  if (input.team) {
+    const max = Math.min(Math.max(input.team.max ?? 6, 1), 10);
+    lines.push(
+      `Chats: set up the team yourself. Choose how many chats this plan needs to finish soonest without two chats working on the same files: between 1 and ${max}, more only when there are that many streams of work that can run at the same time. Each chat is one AI session: an id, a name such as "Claude A" or "Codex B", tool: one of ${input.team.tools.length ? input.team.tools.join(", ") : "claude, codex"} (the AI CLIs on this computer), a role with its strengths in one line, and capabilities. Give each tool what it does well (design, hard problems, security and review to claude; focused implementation to codex), assign every task, and balance the load.`,
+    );
+  } else if (input.chats.length > 0) {
     lines.push("Chats (use exactly these ids and names; do not add or remove chats):");
     for (const c of input.chats) {
       const extra = [c.tool ? `tool: ${c.tool}` : "", c.role ? `strengths: ${c.role}` : ""].filter(Boolean).join(", ");
@@ -159,6 +188,60 @@ export function extractProjectJson(answer: string): string | null {
 export interface GeneratedProject extends ParseResult {
   /** The file text to save, with the project id, name and language from the wizard. */
   text: string | null;
+  /** What the AI proposed beyond the plan, not in the text; added with withSuggestions. */
+  suggestions: Suggestion[];
+}
+
+const SUGGESTION_KINDS = new Set(["security", "structure", "testing", "operations", "other"]);
+
+/** The suggestions of an answer, checked: each with an id, a title and tasks; ids unique. */
+function readSuggestions(value: unknown, taken: Set<string>): Suggestion[] {
+  if (!Array.isArray(value)) return [];
+  const out: Suggestion[] = [];
+  const ids = new Set<string>();
+  for (const raw of value.slice(0, 8)) {
+    if (!raw || typeof raw !== "object") continue;
+    const o = raw as Record<string, unknown>;
+    const id = typeof o.id === "string" ? o.id.trim().slice(0, 80) : "";
+    const title = typeof o.title === "string" ? o.title.trim().slice(0, 200) : "";
+    const tasks = (Array.isArray(o.tasks) ? o.tasks : [])
+      .filter((t): t is Record<string, unknown> => Boolean(t) && typeof t === "object" && typeof (t as Record<string, unknown>).id === "string")
+      .filter((t) => !taken.has(String(t.id)))
+      .slice(0, 5);
+    if (!id || !title || !tasks.length || ids.has(id)) continue;
+    ids.add(id);
+    for (const t of tasks) taken.add(String(t.id));
+    out.push({
+      id,
+      kind: SUGGESTION_KINDS.has(String(o.kind)) ? (o.kind as Suggestion["kind"]) : "other",
+      title,
+      why: typeof o.why === "string" ? o.why.trim().slice(0, 600) : "",
+      tasks,
+    });
+  }
+  return out;
+}
+
+/**
+ * The project file with the suggestions the person picked: their tasks are added to the plan.
+ * A dependency on a task of a suggestion that was not picked is dropped.
+ */
+export function withSuggestions(text: string, suggestions: Suggestion[], chosen: string[]): string {
+  const raw = JSON.parse(text) as Record<string, unknown>;
+  const tasks = Array.isArray(raw.tasks) ? [...(raw.tasks as Array<Record<string, unknown>>)] : [];
+  const picked = suggestions.filter((s) => chosen.includes(s.id));
+  const left = new Set(suggestions.filter((s) => !chosen.includes(s.id)).flatMap((s) => s.tasks.map((t) => String(t.id))));
+  const have = new Set(tasks.map((t) => String(t.id)));
+  for (const s of picked) {
+    for (const t of s.tasks) {
+      if (have.has(String(t.id))) continue;
+      have.add(String(t.id));
+      const deps = Array.isArray(t.dependsOn) ? t.dependsOn.map(String).filter((d) => !left.has(d)) : undefined;
+      tasks.push({ ...t, ...(deps && { dependsOn: deps }), tags: [...new Set([...(Array.isArray(t.tags) ? t.tags.map(String) : []), `suggestion:${s.kind}`])] });
+    }
+  }
+  raw.tasks = tasks;
+  return JSON.stringify(raw, null, 2) + "\n";
 }
 
 /** Reads an AI's answer as a project file and applies the id, name and language chosen in the app. */
@@ -168,12 +251,16 @@ export function readGeneratedProject(
 ): GeneratedProject {
   const json = extractProjectJson(answer);
   if (!json) {
-    return { project: null, text: null, issues: [{ level: "error", path: "", message: "The answer does not contain a JSON document." }] };
+    return { project: null, text: null, suggestions: [], issues: [{ level: "error", path: "", message: "The answer does not contain a JSON document." }] };
   }
   const raw = JSON.parse(json) as Record<string, unknown>;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { project: null, text: null, issues: [{ level: "error", path: "", message: "The answer is not a JSON object." }] };
+    return { project: null, text: null, suggestions: [], issues: [{ level: "error", path: "", message: "The answer is not a JSON object." }] };
   }
+  // What the AI proposed beyond the plan: kept apart, the person picks.
+  const planIds = new Set((Array.isArray(raw.tasks) ? raw.tasks : []).map((t) => String((t as Record<string, unknown>)?.id ?? "")));
+  const suggestions = readSuggestions(raw.suggestions, planIds);
+  delete raw.suggestions;
   raw.format ??= "aitrack";
   raw.version ??= 1;
   const project = (raw.project && typeof raw.project === "object" ? raw.project : {}) as Record<string, unknown>;
@@ -188,5 +275,5 @@ export function readGeneratedProject(
   delete raw.state;
   const text = JSON.stringify(raw, null, 2) + "\n";
   const parsed = parseProjectFile(text);
-  return { ...parsed, text };
+  return { ...parsed, text, suggestions };
 }

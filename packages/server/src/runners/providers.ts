@@ -58,6 +58,11 @@ export interface ChatRunner {
    * accessibility permissions to the terminal app. Hooks keep the board up to date.
    */
   terminal?: boolean;
+  /**
+   * The person locked these settings: the manager (its tune, grant, allow and fresh actions, and the
+   * optimize pass) does not change them. The person still can.
+   */
+  locked?: boolean;
   /** The app a Terminal run opens in (default "Terminal"; iTerm and others that open .command files work too). */
   terminalApp?: string;
   /** Extra command line arguments, appended as written (quotes are respected). */

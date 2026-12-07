@@ -1,4 +1,4 @@
-import type { BoardSnapshot, IntegrationPlan, Issue, ProjectFile, TrackEvent } from "@aitrack/core";
+import type { BoardSnapshot, IntegrationPlan, Issue, ProjectFile, Suggestion, TrackEvent } from "@aitrack/core";
 
 export interface ProjectSummary {
   key: string;
@@ -36,6 +36,8 @@ export type RunnerProvider = ProviderId | "manual";
 /** How a chat is run on this computer. Kept by the local tracker, never in the project file. */
 export interface ChatRunner {
   provider: RunnerProvider;
+  /** The person locked these settings: the manager and its optimize pass do not change them. */
+  locked?: boolean;
   /** Claude Code with "edit files": the usual work commands run without asking (default on). */
   workCommands?: boolean;
   /** Claude Code with "edit files": auto mode approves routine steps and blocks risky ones (default on). */
@@ -310,18 +312,25 @@ export interface AuthoringInput {
   plan: string;
   canReadRepository?: boolean;
   previous?: { text: string; errors: string[] };
+  /** The AI sets up the team: how many chats, their tools (from these) and roles. */
+  team?: { tools: string[]; max?: number };
 }
+
+/** Work the AI proposes beyond the plan; the person picks which to add. */
+export type PlanSuggestion = Suggestion;
 
 export interface AuthoringCheck {
   text: string | null;
   errors: string[];
   warnings: string[];
   summary: {
-    chats: { id: string; name: string; tool: string | null }[];
-    tasks: { id: string; title: string; agent: string; dependsOn: string[] }[];
+    chats: { id: string; name: string; tool: string | null; role?: string | null }[];
+    tasks: { id: string; title: string; agent: string; dependsOn: string[]; estimateDays?: number; suggestion?: boolean }[];
     prompts: number;
     milestones: string[];
   } | null;
+  /** What the AI proposed beyond the plan (not in the text until picked). */
+  suggestions?: Suggestion[];
 }
 
 export interface GenerateJob {

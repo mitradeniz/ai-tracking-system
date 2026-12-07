@@ -6193,3 +6193,181 @@ details.advanced[open] {
 .manager-switch .review-switch {
   margin-left: 2px;
 }
+
+/* A chat's settings locked by the person: the manager leaves them as they are. */
+.run-lock-row {
+  align-items: flex-start;
+}
+.lock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.lock-btn.locked {
+  border-color: var(--needs, #f0b44c);
+  color: var(--needs, #f0b44c);
+}
+.lock-note {
+  padding: 6px 10px;
+  border: 1px solid var(--needs-line, rgba(240, 180, 76, 0.6));
+  border-radius: var(--radius-sm);
+  background: var(--needs-bg, rgba(240, 180, 76, 0.1));
+  color: var(--needs, #f0b44c);
+}
+.lock-mark {
+  display: inline-flex;
+  color: var(--needs, #f0b44c);
+}
+
+/* The plan an AI wrote, before it is saved: the team, suggestions to pick from, and its picture. */
+.plan-h {
+  margin: 14px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.team-ai-note {
+  padding: 8px 10px;
+  border: 1px solid var(--progress-line);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--progress) 8%, transparent);
+}
+.team-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+}
+.team-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-sm);
+  background: var(--glass);
+}
+.plan-suggestions p {
+  margin: 0 0 6px;
+}
+.plan-suggestion {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-sm);
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+.plan-suggestion.on {
+  border-color: var(--needs-line, rgba(240, 180, 76, 0.6));
+  background: var(--needs-bg, rgba(240, 180, 76, 0.1));
+}
+.plan-suggestion input {
+  margin-top: 3px;
+}
+.kind-badge {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--edge-strong);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.kind-badge.security {
+  color: var(--blocked);
+  border-color: var(--blocked-line);
+}
+.kind-badge.structure {
+  color: var(--progress);
+  border-color: var(--progress-line);
+}
+.kind-badge.testing {
+  color: var(--ready);
+  border-color: var(--ready-line);
+}
+.kind-badge.operations {
+  color: var(--review);
+  border-color: var(--review-line);
+}
+.plan-table tr.suggested td {
+  color: var(--needs, #f0b44c);
+}
+
+.plan-diagram {
+  overflow: auto;
+  max-height: 460px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-sm);
+  background: var(--glass);
+}
+.plan-diagram svg {
+  display: block;
+  font-family: var(--sans);
+}
+.plan-lane {
+  fill: transparent;
+}
+.plan-lane.odd {
+  fill: color-mix(in srgb, var(--text) 3%, transparent);
+}
+.plan-lane-name {
+  fill: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.plan-lane-tool {
+  fill: var(--muted);
+  font-size: 11px;
+}
+.plan-edge {
+  fill: none;
+  stroke: color-mix(in srgb, var(--muted) 70%, transparent);
+  stroke-width: 1.3;
+  transition: opacity 0.15s ease;
+}
+.plan-edge.lit {
+  stroke: var(--progress);
+  stroke-width: 2;
+}
+.plan-edge.dim {
+  opacity: 0.15;
+}
+.plan-arrow-head {
+  fill: color-mix(in srgb, var(--muted) 80%, transparent);
+}
+.plan-node {
+  cursor: default;
+  transition: opacity 0.15s ease;
+}
+.plan-node rect {
+  fill: var(--glass-solid, #151515);
+  stroke: var(--edge-strong);
+  stroke-width: 1;
+}
+.plan-node.hover rect {
+  stroke: var(--progress);
+  stroke-width: 1.6;
+}
+.plan-node.suggested rect {
+  stroke: var(--needs, #f0b44c);
+  stroke-dasharray: 5 3;
+}
+.plan-node.dim {
+  opacity: 0.3;
+}
+.plan-node-id {
+  fill: var(--muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+.plan-node-title {
+  fill: var(--text);
+  font-size: 12px;
+}

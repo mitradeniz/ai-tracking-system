@@ -453,6 +453,18 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
       plan: str(o.plan).slice(0, 200_000),
       canReadRepository: o.canReadRepository === true,
       previous,
+      // The AI sets up the team, with the CLIs on this computer.
+      ...(o.team && typeof o.team === "object"
+        ? {
+            team: {
+              tools: (Array.isArray((o.team as Record<string, unknown>).tools) ? ((o.team as Record<string, unknown>).tools as unknown[]) : [])
+                .map(str)
+                .filter((x) => /^[a-z]{2,20}$/.test(x))
+                .slice(0, 10),
+              ...(typeof (o.team as Record<string, unknown>).max === "number" && { max: (o.team as Record<string, unknown>).max as number }),
+            },
+          }
+        : {}),
     };
   };
   // The prompt to give another AI by hand, and the check of what it answered.
@@ -475,12 +487,20 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
       warnings: res.issues.filter((i) => i.level === "warning").map((i) => i.message),
       summary: p
         ? {
-            chats: p.agents.map((a) => ({ id: a.id, name: a.name, tool: a.tool ?? null })),
-            tasks: p.tasks.map((t) => ({ id: t.id, title: t.title, agent: t.agent, dependsOn: t.dependsOn })),
+            chats: p.agents.map((a) => ({ id: a.id, name: a.name, tool: a.tool ?? null, role: a.role ?? null })),
+            tasks: p.tasks.map((t) => ({
+              id: t.id,
+              title: t.title,
+              agent: t.agent,
+              dependsOn: t.dependsOn,
+              ...(t.estimateDays !== undefined && { estimateDays: t.estimateDays }),
+              ...(t.tags.some((g) => g.startsWith("suggestion:")) && { suggestion: true }),
+            })),
             prompts: Object.keys(p.prompts).length,
             milestones: p.milestones.map((m) => m.name),
           }
         : null,
+      suggestions: res.suggestions,
     });
   });
   route("POST", "/api/authoring/generate", async (ctx) => {
@@ -703,6 +723,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
       saved.model !== before.model ? `${id}: model ${before.model ?? "default"} → ${saved.model ?? "default"}` : "",
       saved.effort !== before.effort ? `${id}: effort ${before.effort ?? "default"} → ${saved.effort ?? "default"}` : "",
       saved.access !== before.access ? `${id}: access ${before.access} → ${saved.access}` : "",
+      Boolean(saved.locked) !== Boolean(before.locked) ? `${id}: settings ${saved.locked ? "locked (yours only)" : "unlocked"}` : "",
     ]);
     send(ctx.res, 200, saved);
   });

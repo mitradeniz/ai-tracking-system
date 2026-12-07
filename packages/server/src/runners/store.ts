@@ -221,6 +221,7 @@ export function normalizeRunner(input: unknown, base: ChatRunner = DEFAULT_RUNNE
     workCommands: typeof o.workCommands === "boolean" ? o.workCommands : base.workCommands,
     autoPermissions: typeof o.autoPermissions === "boolean" ? o.autoPermissions : base.autoPermissions,
     terminal: typeof o.terminal === "boolean" ? o.terminal || undefined : base.terminal,
+    locked: typeof o.locked === "boolean" ? o.locked || undefined : base.locked,
     terminalApp: terminalApp(pick("terminalApp", 80)),
     allowedTools: pick("allowedTools", 2000),
     extraDirs: splitDirs(extraDirs).join("\n") || undefined,

@@ -894,6 +894,44 @@ describe("agent runners", () => {
     }
   });
 
+  it("leaves alone the settings of a chat the person locked", { timeout: 20000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    try {
+      await setRunner("a", { provider: "codex", sessionId: "kept-conversation", locked: true });
+      await setRunner("b", { provider: "claude", effort: "high" });
+      expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.chats.a.locked).toBe(true);
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({
+        actions: [
+          { type: "tune", chat: "a", effort: "low" },
+          { type: "fresh", chat: "a", note: "start over" },
+          { type: "tune", chat: "b", effort: "low" },
+        ],
+        reply: "ok",
+      });
+      await call("POST", `/api/projects/${key}/manager`, { provider: "codex", binary: FAKE, fullAuthority: true });
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "make it cheaper" });
+      let state = await managerState();
+      for (let i = 0; i < 250 && !(state.log[0]?.state === "done"); i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        state = await managerState();
+      }
+      expect(state.log[0].actions.map((a: { type: string; ok: boolean }) => `${a.type}:${a.ok}`)).toEqual(["tune:false", "fresh:false", "tune:true"]);
+      expect(state.log[0].actions[0].detail).toMatch(/locked this chat's settings/);
+      const settings = (await call("GET", `/api/projects/${key}/runners`)).json.settings;
+      expect(settings.chats.a).toMatchObject({ provider: "codex", sessionId: "kept-conversation", locked: true });
+      expect(settings.chats.a.effort).toBeUndefined();
+      expect(settings.chats.b.effort).toBe("low");
+      const prompt = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!.stdin;
+      expect(prompt).toContain("a | Agent A | codex · model default · effort default · access edit · SETTINGS LOCKED BY THE PERSON");
+      // The person still changes them, and unlocks them.
+      await setRunner("a", { provider: "codex", sessionId: "kept-conversation", locked: false, effort: "medium" });
+      expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.chats.a.locked).toBeUndefined();
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
   it("optimizes for tokens and speed: saving mode on, and with full authority it sets model and effort, puts tasks first, makes tasks wait", { timeout: 20000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
     process.env.FAKE_MANAGER_ANSWER = JSON.stringify({

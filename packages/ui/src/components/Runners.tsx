@@ -118,12 +118,53 @@ export function RunnerDialog({
     }
   };
 
+  // Locking keeps the settings as they are now (with what is changed here), against the manager.
+  const toggleLock = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const locked = !form.locked;
+      await api.saveRunner(key, agentId, {
+        ...form,
+        workdir: form.workdir ?? "",
+        model: form.model ?? "",
+        effort: form.effort ?? "",
+        sessionId: form.sessionId ?? "",
+        allowedTools: form.allowedTools ?? "",
+        extraDirs: form.extraDirs ?? "",
+        terminalApp: form.terminalApp ?? "",
+        extraArgs: form.extraArgs ?? "",
+        binary: form.binary ?? "",
+        command: form.command ?? "",
+        locked,
+      });
+      set({ locked });
+      onSaved(t(locked ? "run_lockedNow" : "run_unlockedNow", { agent: agentName(model, agentId) }));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const providerName = (id: RunnerProvider) =>
     id === "manual" ? t("run_manual") : id === "custom" ? t("run_custom") : (providers?.find((x) => x.id === id)?.name ?? PROVIDER_LABEL[id]);
 
   return (
     <Dialog title={t("run_title", { agent: agentName(model, agentId) })} onClose={onClose}>
-      <div className="small muted">{t("run_setupHint")}</div>
+      <div className="row run-lock-row">
+        <div className="small muted grow">{t("run_setupHint")}</div>
+        <button
+          className={`btn small lock-btn ${form.locked ? "locked" : ""}`}
+          disabled={busy}
+          aria-pressed={Boolean(form.locked)}
+          title={t(form.locked ? "run_unlockHint" : "run_lockHint")}
+          onClick={() => void toggleLock()}
+        >
+          <LockIcon locked={Boolean(form.locked)} /> {t(form.locked ? "run_locked" : "run_lock")}
+        </button>
+      </div>
+      {form.locked && <div className="small lock-note">{t("run_lockedNote")}</div>}
       {onSwitch && (model.detail.project?.agents.length ?? 0) > 1 && (
         <div className="segmented" role="tablist" aria-label={t("chat")}>
           {model.detail.project!.agents.map((a) => (
@@ -899,6 +940,16 @@ export async function stopRun(model: Model, run: RunSummary, t: T): Promise<stri
   return t("run_stoppedToast", { task: run.task, agent: agentName(model, run.agent) });
 }
 
+/** A padlock, closed or open. */
+function LockIcon({ locked }: { locked: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" className="lock-icon">
+      <rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor" />
+      <path d={locked ? "M8 11V7a4 4 0 0 1 8 0v4" : "M8 11V7a4 4 0 0 1 7.5-1.9"} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 /** Small lane badge: which CLI runs the chat and whether it is running now. */
 export function RunnerBadge({ model, agentId, onClick }: { model: Model; agentId: string; onClick: () => void }) {
   const { t } = useI18n();
@@ -927,6 +978,11 @@ export function RunnerBadge({ model, agentId, onClick }: { model: Model; agentId
       {openWin && (
         <span className="win-mark" title={openWin.question ? t("win_asks", { q: openWin.question }) : t(openWin.busy ? "win_busy" : "win_idle", { task: openWin.task })}>
           ⧉
+        </span>
+      )}
+      {runner?.locked && (
+        <span className="lock-mark" title={t("run_lockedShort")} aria-label={t("run_lockedShort")}>
+          <LockIcon locked />
         </span>
       )}
       {warn && (
