@@ -724,7 +724,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
       saved.model !== before.model ? `${id}: model ${before.model ?? "default"} → ${saved.model ?? "default"}` : "",
       saved.effort !== before.effort ? `${id}: effort ${before.effort ?? "default"} → ${saved.effort ?? "default"}` : "",
       saved.access !== before.access ? `${id}: access ${before.access} → ${saved.access}` : "",
-      Boolean(saved.locked) !== Boolean(before.locked) ? `${id}: settings ${saved.locked ? "locked (yours only)" : "unlocked"}` : "",
+      (saved.locks ?? []).join(",") !== (before.locks ?? []).join(",") ? `${id}: locked settings ${saved.locks?.length ? saved.locks.join(", ") : "none"} (yours only)` : "",
     ]);
     send(ctx.res, 200, saved);
   });

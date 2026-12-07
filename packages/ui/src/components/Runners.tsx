@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { api, copyText, desktop, type ChatRunner, type DetectedProvider, type RunLogEvent, type RunnerProvider, type RunSummary } from "../api.ts";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { api, copyText, desktop, LOCK_FIELDS, type ChatRunner, type DetectedProvider, type LockField, type RunLogEvent, type RunnerProvider, type RunSummary } from "../api.ts";
 import { RUNLOG_EVENT } from "../hooks.ts";
 import { useI18n, type Key, type T } from "../i18n.ts";
 import { activeRun, agentName, foreignSession, INSTALL, PROVIDER_LABEL, runnerOf, untilText, type Model } from "../model.ts";
@@ -118,12 +118,14 @@ export function RunnerDialog({
     }
   };
 
-  // Locking keeps the settings as they are now (with what is changed here), against the manager.
-  const toggleLock = async () => {
+  // Locking keeps settings as they are now (with what is changed here), against the manager: each
+  // setting on its own (the padlock next to it), or all of them.
+  const locks = form.locks ?? [];
+  const allLocked = LOCK_FIELDS.every((f) => locks.includes(f));
+  const saveLocks = async (next: LockField[], toast: string) => {
     setBusy(true);
     setError(null);
     try {
-      const locked = !form.locked;
       await api.saveRunner(key, agentId, {
         ...form,
         workdir: form.workdir ?? "",
@@ -136,16 +138,24 @@ export function RunnerDialog({
         extraArgs: form.extraArgs ?? "",
         binary: form.binary ?? "",
         command: form.command ?? "",
-        locked,
+        locks: next,
       });
-      set({ locked });
-      onSaved(t(locked ? "run_lockedNow" : "run_unlockedNow", { agent: agentName(model, agentId) }));
+      set({ locks: next.length ? next : undefined });
+      onSaved(toast);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
+  const lockAll = () =>
+    void saveLocks(allLocked ? [] : [...LOCK_FIELDS], t(allLocked ? "run_unlockedNow" : "run_lockedNow", { agent: agentName(model, agentId) }));
+  const lockOne = (field: LockField) => {
+    const on = !locks.includes(field);
+    const next = LOCK_FIELDS.filter((f) => (f === field ? on : locks.includes(f)));
+    void saveLocks(next, t(on ? "run_fieldLocked" : "run_fieldUnlocked", { agent: agentName(model, agentId), field: t(`lock_${field}` as Key) }));
+  };
+  const lock = (field: LockField) => <LockToggle field={field} on={locks.includes(field)} disabled={busy} onClick={() => lockOne(field)} />;
 
   const providerName = (id: RunnerProvider) =>
     id === "manual" ? t("run_manual") : id === "custom" ? t("run_custom") : (providers?.find((x) => x.id === id)?.name ?? PROVIDER_LABEL[id]);
@@ -155,16 +165,20 @@ export function RunnerDialog({
       <div className="row run-lock-row">
         <div className="small muted grow">{t("run_setupHint")}</div>
         <button
-          className={`btn small lock-btn ${form.locked ? "locked" : ""}`}
+          className={`btn small lock-btn ${allLocked ? "locked" : ""}`}
           disabled={busy}
-          aria-pressed={Boolean(form.locked)}
-          title={t(form.locked ? "run_unlockHint" : "run_lockHint")}
-          onClick={() => void toggleLock()}
+          aria-pressed={allLocked}
+          title={t(allLocked ? "run_unlockHint" : "run_lockHint")}
+          onClick={lockAll}
         >
-          <LockIcon locked={Boolean(form.locked)} /> {t(form.locked ? "run_locked" : "run_lock")}
+          <LockIcon locked={allLocked} /> {t(allLocked ? "run_locked" : "run_lock")}
         </button>
       </div>
-      {form.locked && <div className="small lock-note">{t("run_lockedNote")}</div>}
+      {locks.length > 0 ? (
+        <div className="small lock-note">{t("run_lockedNote", { fields: locks.map((f) => t(`lock_${f}` as Key)).join(", ") })}</div>
+      ) : (
+        <div className="small muted">{t("run_lockFieldsHint")}</div>
+      )}
       {onSwitch && (model.detail.project?.agents.length ?? 0) > 1 && (
         <div className="segmented" role="tablist" aria-label={t("chat")}>
           {model.detail.project!.agents.map((a) => (
@@ -275,6 +289,7 @@ export function RunnerDialog({
               <div className="field">
                 <label>
                   {t("run_extraDirs")} <InfoTip text={t("run_extraDirsHint")} />
+                  {lock("steps")}
                 </label>
                 <FolderList value={form.extraDirs ?? ""} start={workdir} onChange={(v) => set({ extraDirs: v })} />
               </div>
@@ -292,6 +307,7 @@ export function RunnerDialog({
             <div className="field">
               <label>
                 {t("run_access")} <InfoTip text={t("info_access")} />
+                {lock("access")}
               </label>
               <div className="segmented" role="radiogroup" aria-label={t("run_access")}>
                 {(["readonly", "edit", "full"] as const).map((a) => (
@@ -329,13 +345,16 @@ export function RunnerDialog({
           )}
           {p === "claude" && (
             <div className="field">
-              <label className="check plain">
-                <input type="checkbox" checked={form.terminal === true} onChange={(e) => set({ terminal: e.target.checked })} />
-                <span>
-                  {t("run_terminal")}
-                  <span className="small muted block">{t("run_terminalHint")}</span>
-                </span>
-              </label>
+              <div className="row lock-line">
+                <label className="check plain grow">
+                  <input type="checkbox" checked={form.terminal === true} onChange={(e) => set({ terminal: e.target.checked })} />
+                  <span>
+                    {t("run_terminal")}
+                    <span className="small muted block">{t("run_terminalHint")}</span>
+                  </span>
+                </label>
+                {lock("terminal")}
+              </div>
               {openWin && (
                 <div className="row small window-open">
                   <span aria-hidden="true">⧉</span>
@@ -371,10 +390,11 @@ export function RunnerDialog({
               )}
             </div>
           )}
-          {p !== "custom" && <ModelPicker provider={found} fallback={p} form={form} set={set} />}
+          {p !== "custom" && <ModelPicker provider={found} fallback={p} form={form} set={set} lock={lock} />}
           <div className="field">
             <label>
               {t("run_session")} <InfoTip text={t("info_session")} />
+              {lock("session")}
             </label>
             <div className="segmented" role="radiogroup" aria-label={t("run_session")}>
               {(["keep", "perTask"] as const).map((m) => (
@@ -433,7 +453,10 @@ export function RunnerDialog({
             <summary>{t("details")}</summary>
             {(p === "claude" || p === "copilot") && (
               <div className="field">
-                <label htmlFor="run-tools">{t("run_allowedTools")}</label>
+                <label htmlFor="run-tools">
+                  {t("run_allowedTools")}
+                  {lock("steps")}
+                </label>
                 <textarea
                   id="run-tools"
                   className="input mono"
@@ -525,11 +548,14 @@ function ModelPicker({
   fallback,
   form,
   set,
+  lock,
 }: {
   provider: DetectedProvider | undefined;
   fallback: RunnerProvider;
   form: ChatRunner;
   set: (patch: Partial<ChatRunner>) => void;
+  /** The padlock that locks a setting against the manager. */
+  lock?: (field: LockField) => ReactNode;
 }) {
   const { t } = useI18n();
   const models = provider?.models ?? [];
@@ -559,7 +585,10 @@ function ModelPicker({
   return (
     <div className="row wrap">
       <div className="field grow">
-        <label htmlFor="run-model">{t("run_model")}</label>
+        <label htmlFor="run-model">
+          {t("run_model")}
+          {lock?.("model")}
+        </label>
         <select
           id="run-model"
           className="input"
@@ -608,6 +637,7 @@ function ModelPicker({
         <div className="field">
           <label htmlFor="run-effort">
             {t("run_effort")} <InfoTip text={t("info_effort")} align="end" />
+            {lock?.("effort")}
           </label>
           <select id="run-effort" className="input" value={form.effort ?? ""} onChange={(e) => set({ effort: e.target.value })}>
             <option value="">
@@ -940,6 +970,29 @@ export async function stopRun(model: Model, run: RunSummary, t: T): Promise<stri
   return t("run_stoppedToast", { task: run.task, agent: agentName(model, run.agent) });
 }
 
+/** The padlock next to a setting: locks it alone against the manager and Optimize. */
+function LockToggle({ field, on, disabled, onClick }: { field: LockField; on: boolean; disabled?: boolean; onClick: () => void }) {
+  const { t } = useI18n();
+  const name = t(`lock_${field}` as Key);
+  return (
+    <button
+      type="button"
+      className={`lock-toggle ${on ? "on" : ""}`}
+      disabled={disabled}
+      aria-pressed={on}
+      aria-label={t(on ? "run_unlockField" : "run_lockField", { field: name })}
+      title={t(on ? "run_unlockField" : "run_lockField", { field: name })}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onClick();
+      }}
+    >
+      <LockIcon locked={on} />
+    </button>
+  );
+}
+
 /** A padlock, closed or open. */
 function LockIcon({ locked }: { locked: boolean }) {
   return (
@@ -980,8 +1033,12 @@ export function RunnerBadge({ model, agentId, onClick }: { model: Model; agentId
           ⧉
         </span>
       )}
-      {runner?.locked && (
-        <span className="lock-mark" title={t("run_lockedShort")} aria-label={t("run_lockedShort")}>
+      {Boolean(runner?.locks?.length) && (
+        <span
+          className="lock-mark"
+          title={t("run_lockedShort", { fields: runner!.locks!.map((f) => t(`lock_${f}` as Key)).join(", ") })}
+          aria-label={t("run_lockedShort", { fields: runner!.locks!.map((f) => t(`lock_${f}` as Key)).join(", ") })}
+        >
           <LockIcon locked />
         </span>
       )}

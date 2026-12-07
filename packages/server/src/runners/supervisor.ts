@@ -24,8 +24,8 @@ import { writeFileAtomic } from "../store.ts";
 import type { ProjectGenerator } from "./generate.ts";
 import { detectProviders, type DetectedProvider } from "./env.ts";
 import { usageLimit } from "./limits.ts";
-import { PROVIDER_INFO, type ChatRunner, type ModelChoice } from "./providers.ts";
-import { defaultWorkdir, LOCKED, opensInTerminal, planFolder, type RunHealth, type RunManager } from "./runs.ts";
+import { LOCK_OF, PROVIDER_INFO, type ChatRunner, type LockField, type ModelChoice } from "./providers.ts";
+import { defaultWorkdir, lockedMessage, opensInTerminal, planFolder, type RunHealth, type RunManager } from "./runs.ts";
 import { approves, mergesGreen, reviewsWork, type ManagerSettings } from "./store.ts";
 
 /**
@@ -579,7 +579,7 @@ export class Supervisor extends EventEmitter {
         ...(this.runs.isLimited(key, agent.id) && { limited: true }),
         ...(runner && opensInTerminal(runner) && { terminal: true }),
         ...(runner?.session === "perTask" && { perTask: true }),
-        ...(runner?.locked && { locked: true }),
+        ...(runner?.locks?.length && { locks: runner.locks }),
         ...(windows.get(agent.id)?.busy && { running: windows.get(agent.id)!.task }),
         ...(windows.get(agent.id)?.question && { asks: windows.get(agent.id)!.question }),
       };
@@ -1066,13 +1066,14 @@ export class Supervisor extends EventEmitter {
     const { project } = this.manager.context(key);
     if (!project.agents.some((x) => x.id === chat)) throw new Error(`Unknown chat "${chat}".`);
     const runner = this.runs.store.chat(key, chat);
-    if (runner.locked) throw new Error(LOCKED);
+    const locks = new Set(runner.locks ?? []);
     if (runner.provider === "manual") throw new Error("This chat is run by hand: the app sets nothing for it.");
     // A conversation (and Terminal window) of its own for each task, or one for all its tasks.
     const session = a.session === "perTask" || a.session === "keep" ? a.session : undefined;
     if (runner.provider === "custom") {
       if (!session) throw new Error("This chat has no CLI whose model or effort can be set.");
       if (session === runner.session) throw new Error("It has these settings already.");
+      if (locks.has("session")) throw new Error(lockedMessage(["session"]));
       await this.runs.saveChat(key, chat, { session }, { by: "manager" });
       return `${chat}: ${session === "perTask" ? "a new conversation for each task" : "one conversation for its tasks"}`;
     }
@@ -1103,7 +1104,21 @@ export class Supervisor extends EventEmitter {
       // The new model does not take the effort the chat had: it runs at the model's default.
       patch.effort = undefined;
     }
-    if (!Object.keys(patch).length) throw new Error("It has these settings already.");
+    // What the person locked stays: the rest of the change goes through. A new model whose efforts
+    // do not include a locked effort stays out too.
+    const kept = new Set<LockField>();
+    for (const k of Object.keys(patch) as Array<keyof typeof patch>) {
+      const lock = LOCK_OF[k];
+      if (lock && locks.has(lock)) {
+        kept.add(lock);
+        delete patch[k];
+      }
+    }
+    if ("model" in patch && kept.has("effort") && runner.effort && !efforts.includes(runner.effort)) {
+      delete patch.model;
+      kept.add("model");
+    }
+    if (!Object.keys(patch).length) throw new Error(kept.size ? lockedMessage([...kept]) : "It has these settings already.");
     await this.runs.saveChat(key, chat, patch, { by: "manager" });
     const why = typeof a.note === "string" ? clip(a.note, 300) : "";
     const changes = [
@@ -1111,6 +1126,7 @@ export class Supervisor extends EventEmitter {
       "session" in patch ? (patch.session === "perTask" ? "a new conversation for each task" : "one conversation for its tasks") : "",
       "model" in patch ? `model ${runner.model ?? "default"} → ${patch.model}` : "",
       "effort" in patch ? `effort ${runner.effort ?? "default"} → ${patch.effort ?? "default"}` : "",
+      kept.size ? `left as the person locked: ${[...kept].join(", ")}` : "",
     ].filter(Boolean);
     return `${chat}: ${changes.join(", ")}${why ? ` — ${why}` : ""}`;
   }
@@ -1395,8 +1411,8 @@ export interface ChatLine {
   asks?: string;
   /** Each task starts a conversation (and a Terminal window) of its own. */
   perTask?: boolean;
-  /** The person locked its settings: not to be changed by the manager. */
-  locked?: boolean;
+  /** The settings the person locked: not to be changed by the manager. */
+  locks?: LockField[];
 }
 
 /** The app's settings the person sees and changes, as the manager is shown them. */
@@ -1488,7 +1504,7 @@ function chatsText(project: ProjectFile, lines: ChatLine[] | undefined): string 
       const l = byId.get(a.id);
       const run = !l || l.provider === "manual" ? "run by hand" : `${l.provider} · model ${l.model ?? "default"} · effort ${l.effort ?? "default"} · access ${l.access}${l.terminal ? " · Terminal window" : ""}`;
       const now = l?.asks ? ` · ITS WINDOW ASKS: ${clip(l.asks, 120)}` : l?.running ? ` · RUNNING ${l.running}` : l?.limited ? " · waits for its usage limit" : "";
-      const per = `${l?.perTask ? " · a new conversation for each task" : ""}${l?.locked ? " · SETTINGS LOCKED BY THE PERSON (no tune, grant, allow or fresh)" : ""}`;
+      const per = `${l?.perTask ? " · a new conversation for each task" : ""}${l?.locks?.length ? ` · LOCKED BY THE PERSON: ${l.locks.join(", ")} (the manager does not change these)` : ""}`;
       return `${a.id} | ${a.name}${a.role ? ` | ${clip(a.role, 120)}` : ""} | ${run}${per}${now}`;
     })
     .join("\n");
@@ -1525,7 +1541,7 @@ export function optimizeBrief(s: ManagerSettings): string {
 4. Repeats: a task that failed or was sent back twice or more is split into smaller tasks (plan) or given to a chat that can do it (assign); a task another one covers is dropped.
 5. Terminal windows: a chat marked "Terminal window" whose coming tasks do not need the screen (native apps, simulators) goes back to the background ("tune" with "terminal": false), where nobody has to watch a window.
 6. Keep what you decided as standing notes ("remember"), for example "CI fixes run at low effort on Codex", so later looks keep to it.
-Do not stop or send again running work, do not grant permissions for this, do not change your own settings, and leave alone the chats whose settings the person locked. In "reply", say in short lines what you changed and why, and what needs the person.`;
+Do not stop or send again running work, do not grant permissions for this, do not change your own settings, and leave alone the settings the person locked (LOCKED BY THE PERSON). In "reply", say in short lines what you changed and why, and what needs the person.`;
 }
 
 interface ManagerAnswer {
@@ -1717,7 +1733,7 @@ function authorityActions(s: ManagerSettings): string {
 - grant: give a task's chat, for good, the permission one of its problems needs (marked [asks permission] or [needs permission]; "issue" is its number, or leave it out). The app changes the chat's run settings: an allowed command, network in its sandbox, another folder, full access when its CLI has nothing finer, or for computer use (Claude Code only) runs that open in a Terminal window, which the person then sends. Then the chat goes on.
 - assign: give a task to another chat ("to": the chat id, "note": why). Any task of the plan that waits, is ready, blocked or failed; one its chat holds starts over with the new chat. Use it to spread work (PR and computer-use work to the chat that can do it, say) and for a chat that cannot do the task.
 - drop: take a task no chat has started out of the plan when it is not needed: it duplicates another task, or another task covers it ("note": which one). Tasks that depended on it take over its dependencies.
-- tune: set a chat's model and/or effort for its next runs ("chat", "model", "effort", "note": why), only to what CLI OPTIONS lists for its CLI. Lower effort (or a faster model) for mechanical work, higher for design and hard problems. "terminal": false moves a chat marked "Terminal window" back to running in the background, when its coming tasks do not need computer use (the screen, native apps, simulators): background chats need nobody at a window. "session": "perTask" gives each of its tasks a conversation (and Terminal window) of its own, the old window closing when the next task starts; "keep" keeps one conversation for its tasks. One change per chat per look. A chat marked SETTINGS LOCKED BY THE PERSON keeps its settings: no tune, grant, allow or fresh for it; leave what it needs for the person.
+- tune: set a chat's model and/or effort for its next runs ("chat", "model", "effort", "note": why), only to what CLI OPTIONS lists for its CLI. Lower effort (or a faster model) for mechanical work, higher for design and hard problems. "terminal": false moves a chat marked "Terminal window" back to running in the background, when its coming tasks do not need computer use (the screen, native apps, simulators): background chats need nobody at a window. "session": "perTask" gives each of its tasks a conversation (and Terminal window) of its own, the old window closing when the next task starts; "keep" keeps one conversation for its tasks. One change per chat per look. What a chat shows as LOCKED BY THE PERSON stays as it is: model and effort (no tune of them), access and steps (no grant or allow), Terminal window, session (no fresh, no session change); leave what it needs there for the person. Its other settings may still be tuned.
 - fresh: start a new conversation for a chat ("chat", "note": why; "task": a ready task to send it in that conversation now): its saved conversation is forgotten and its idle Terminal window closed. Use it for a chat stuck on its old conversation (a question about another account it keeps asking, a conversation too long to go on), or when the person asks for a new chat.
 - settle: put a task whose chat is no longer at work on it (nothing under RUNNING NOW works on it, it sent no report) where it really is ("to": "review" when you checked that its work is done — it is finished then and waits for approval when the project asks for it; "ready" to start it again; "blocked" with what it waits for; "note": what you found). Never for a task a run or window still works on.
 - next: put a task no chat has started first ("note": why): automatic dispatch gives it to a free chat that can take it before other ready tasks. Several "next" actions keep your order. Use it for tasks that unblock others.

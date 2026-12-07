@@ -6224,6 +6224,37 @@ details.advanced[open] {
   display: inline-flex;
   color: var(--needs, #f0b44c);
 }
+/* The padlock next to a setting. */
+.lock-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  margin-left: 6px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  opacity: 0.55;
+  cursor: pointer;
+  vertical-align: middle;
+}
+.lock-toggle:hover,
+.lock-toggle:focus-visible {
+  opacity: 1;
+  border-color: var(--edge);
+}
+.lock-toggle.on {
+  opacity: 1;
+  color: var(--needs, #f0b44c);
+  border-color: var(--needs-line, rgba(240, 180, 76, 0.6));
+  background: var(--needs-bg, rgba(240, 180, 76, 0.1));
+}
+.lock-line {
+  align-items: flex-start;
+}
 
 /* The plan an AI wrote, before it is saved: the team, suggestions to pick from, and its picture. */
 .plan-h {

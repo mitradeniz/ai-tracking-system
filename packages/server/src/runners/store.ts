@@ -1,7 +1,7 @@
 import { chmod, readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "../store.ts";
-import { DEFAULT_RUNNER, PROVIDERS, type Access, type ChatRunner, type SessionMode } from "./providers.ts";
+import { DEFAULT_RUNNER, PROVIDERS, readLocks, type Access, type ChatRunner, type SessionMode } from "./providers.ts";
 
 /**
  * Run settings live in the app's data folder (~/.aitrack/runners.json), never in the project
@@ -221,7 +221,7 @@ export function normalizeRunner(input: unknown, base: ChatRunner = DEFAULT_RUNNE
     workCommands: typeof o.workCommands === "boolean" ? o.workCommands : base.workCommands,
     autoPermissions: typeof o.autoPermissions === "boolean" ? o.autoPermissions : base.autoPermissions,
     terminal: typeof o.terminal === "boolean" ? o.terminal || undefined : base.terminal,
-    locked: typeof o.locked === "boolean" ? o.locked || undefined : base.locked,
+    locks: readLocks(o, base.locks),
     terminalApp: terminalApp(pick("terminalApp", 80)),
     allowedTools: pick("allowedTools", 2000),
     extraDirs: splitDirs(extraDirs).join("\n") || undefined,

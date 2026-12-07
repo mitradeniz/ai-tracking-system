@@ -33,11 +33,15 @@ export interface AgentPayload {
 export type ProviderId = "codex" | "claude" | "copilot" | "antigravity" | "gemini" | "cursor" | "deepseek" | "custom";
 export type RunnerProvider = ProviderId | "manual";
 
+/** Settings the person can lock against the manager, each on its own. */
+export const LOCK_FIELDS = ["model", "effort", "access", "steps", "terminal", "session"] as const;
+export type LockField = (typeof LOCK_FIELDS)[number];
+
 /** How a chat is run on this computer. Kept by the local tracker, never in the project file. */
 export interface ChatRunner {
   provider: RunnerProvider;
-  /** The person locked these settings: the manager and its optimize pass do not change them. */
-  locked?: boolean;
+  /** The settings the person locked: the manager and its optimize pass do not change them. */
+  locks?: LockField[];
   /** Claude Code with "edit files": the usual work commands run without asking (default on). */
   workCommands?: boolean;
   /** Claude Code with "edit files": auto mode approves routine steps and blocks risky ones (default on). */

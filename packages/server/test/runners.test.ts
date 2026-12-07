@@ -894,16 +894,17 @@ describe("agent runners", () => {
     }
   });
 
-  it("leaves alone the settings of a chat the person locked", { timeout: 20000 }, async () => {
+  it("leaves alone the settings of a chat the person locked, each on its own", { timeout: 20000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
     const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
     try {
-      await setRunner("a", { provider: "codex", sessionId: "kept-conversation", locked: true });
+      // Only its effort and its conversations are locked: its model may still change.
+      await setRunner("a", { provider: "codex", sessionId: "kept-conversation", locks: ["session", "effort", "nonsense"] });
       await setRunner("b", { provider: "claude", effort: "high" });
-      expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.chats.a.locked).toBe(true);
+      expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.chats.a.locks).toEqual(["effort", "session"]);
       process.env.FAKE_MANAGER_ANSWER = JSON.stringify({
         actions: [
-          { type: "tune", chat: "a", effort: "low" },
+          { type: "tune", chat: "a", model: "gpt-fast", effort: "low" },
           { type: "fresh", chat: "a", note: "start over" },
           { type: "tune", chat: "b", effort: "low" },
         ],
@@ -916,17 +917,20 @@ describe("agent runners", () => {
         await new Promise((r) => setTimeout(r, 60));
         state = await managerState();
       }
-      expect(state.log[0].actions.map((a: { type: string; ok: boolean }) => `${a.type}:${a.ok}`)).toEqual(["tune:false", "fresh:false", "tune:true"]);
-      expect(state.log[0].actions[0].detail).toMatch(/locked this chat's settings/);
+      expect(state.log[0].actions.map((a: { type: string; ok: boolean }) => `${a.type}:${a.ok}`)).toEqual(["tune:true", "fresh:false", "tune:true"]);
+      expect(state.log[0].actions[0].detail).toBe("a: model default → gpt-fast, left as the person locked: effort");
+      expect(state.log[0].actions[1].detail).toMatch(/locked this chat's settings \(session\)/);
       const settings = (await call("GET", `/api/projects/${key}/runners`)).json.settings;
-      expect(settings.chats.a).toMatchObject({ provider: "codex", sessionId: "kept-conversation", locked: true });
+      expect(settings.chats.a).toMatchObject({ provider: "codex", model: "gpt-fast", sessionId: "kept-conversation", locks: ["effort", "session"] });
       expect(settings.chats.a.effort).toBeUndefined();
       expect(settings.chats.b.effort).toBe("low");
       const prompt = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!.stdin;
-      expect(prompt).toContain("a | Agent A | codex · model default · effort default · access edit · SETTINGS LOCKED BY THE PERSON");
-      // The person still changes them, and unlocks them.
-      await setRunner("a", { provider: "codex", sessionId: "kept-conversation", locked: false, effort: "medium" });
-      expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.chats.a.locked).toBeUndefined();
+      expect(prompt).toContain("a | Agent A | codex · model default · effort default · access edit · LOCKED BY THE PERSON: effort, session (the manager does not change these)");
+      // The person still changes them, and unlocks them; the old switch locks everything.
+      await setRunner("a", { provider: "codex", sessionId: "kept-conversation", locks: [], effort: "medium" });
+      expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.chats.a.locks).toBeUndefined();
+      await setRunner("a", { provider: "codex", sessionId: "kept-conversation", locked: true });
+      expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.chats.a.locks).toEqual(["model", "effort", "access", "steps", "terminal", "session"]);
     } finally {
       delete process.env.FAKE_MANAGER_ANSWER;
     }

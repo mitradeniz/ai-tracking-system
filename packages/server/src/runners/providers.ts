@@ -17,6 +17,38 @@ export type ProviderId = (typeof PROVIDERS)[number];
 export type Access = "readonly" | "edit" | "full";
 export type SessionMode = "keep" | "perTask";
 
+/** Settings the person can lock against the manager, each on its own. */
+export const LOCK_FIELDS = ["model", "effort", "access", "steps", "terminal", "session"] as const;
+export type LockField = (typeof LOCK_FIELDS)[number];
+
+/** The lock that covers each setting a chat has. */
+export const LOCK_OF: Partial<Record<keyof ChatRunner, LockField>> = {
+  model: "model",
+  effort: "effort",
+  access: "access",
+  network: "access",
+  unattended: "access",
+  workCommands: "access",
+  autoPermissions: "access",
+  allowedTools: "steps",
+  extraDirs: "steps",
+  terminal: "terminal",
+  terminalApp: "terminal",
+  session: "session",
+  sessionId: "session",
+};
+
+/** Reads locks as saved, or as the person sent them (`locked: true` locks everything, as before). */
+export function readLocks(o: Record<string, unknown>, base?: LockField[]): LockField[] | undefined {
+  if (Array.isArray(o.locks)) {
+    const set = new Set(o.locks);
+    const out = LOCK_FIELDS.filter((f) => set.has(f));
+    return out.length ? out : undefined;
+  }
+  if (typeof o.locked === "boolean") return o.locked ? [...LOCK_FIELDS] : undefined;
+  return base;
+}
+
 /** How one chat is run. Stored only on this computer, never in the project file. */
 export interface ChatRunner {
   provider: ProviderId | "manual";
@@ -59,10 +91,10 @@ export interface ChatRunner {
    */
   terminal?: boolean;
   /**
-   * The person locked these settings: the manager (its tune, grant, allow and fresh actions, and the
-   * optimize pass) does not change them. The person still can.
+   * The settings the person locked, one by one: the manager (its tune, grant, allow and fresh
+   * actions, and the optimize pass) does not change them. The person still can.
    */
-  locked?: boolean;
+  locks?: LockField[];
   /** The app a Terminal run opens in (default "Terminal"; iTerm and others that open .command files work too). */
   terminalApp?: string;
   /** Extra command line arguments, appended as written (quotes are respected). */

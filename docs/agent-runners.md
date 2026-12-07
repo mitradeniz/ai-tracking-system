@@ -59,7 +59,7 @@ Copilot cannot run shell commands with **Edit files** unless you allow them, for
 
 ### Locking a chat's settings
 
-The padlock at the top of a chat's run settings (**Lock**) keeps its settings as they are now: the manager — `tune`, `grant`, `allow` and `fresh`, and **⚡ Optimize** — does not change its model, effort, access, allowed steps, Terminal window or conversations, and leaves what the chat would need from those to you. The chat's badge on the board shows the padlock. You can still change the settings yourself, and **Locked** unlocks them. Stored with the chat's run settings (`locked`).
+Settings can be locked against the manager one by one: the padlock next to **Model**, **Thinking level**, **Access**, the allowed steps and folders, **Terminal window** and **Conversations** in a chat's run settings keeps that setting as it is now. The manager — `tune`, `grant`, `allow` and `fresh`, and **⚡ Optimize** — leaves a locked setting alone and still changes the others (a `tune` of model and effort with the effort locked changes only the model; a new model that does not take the locked effort is left out too), and leaves what the chat would need from a locked one to you. **Lock all** at the top locks every one of them. The chat's badge on the board shows a padlock and, on hover, what is locked. You can still change locked settings yourself. Stored with the chat's run settings (`locks`, a list of `model`, `effort`, `access`, `steps`, `terminal`, `session`; the older `locked: true` reads as all of them).
 
 ### Model and reasoning
 

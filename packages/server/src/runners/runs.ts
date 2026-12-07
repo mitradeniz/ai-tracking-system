@@ -13,7 +13,7 @@ import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal } from "
 import { openInTerminal, promptArgument, RELAY, terminalAppName, terminalScript } from "./terminal.ts";
 import { TerminalWindows, type LiveWindow } from "./windows.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
-import { buildInvocation, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type ProviderId, type RunUsage } from "./providers.ts";
+import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ProviderId, type RunUsage } from "./providers.ts";
 import { normalizeRunner, splitDirs, type Fact, type ProjectRunners, type RunnerStore, type SessionUsage } from "./store.ts";
 
 /** "terminal": handed to a Terminal window (an interactive Claude Code session the board follows through hooks). */
@@ -196,8 +196,21 @@ export function opensInTerminal(runner: Pick<ChatRunner, "provider" | "terminal"
 
 /** A window that watched what it started gets this long past the time it gave before it counts as stalled. */
 const WATCH_GRACE_MS = 10 * 60_000;
-/** Why the manager may not change a chat's settings. */
-export const LOCKED = "The person locked this chat's settings: the manager does not change them; left for the person.";
+/** Why the manager may not change some of a chat's settings. */
+export function lockedMessage(fields: LockField[]): string {
+  return `The person locked this chat's settings (${fields.join(", ")}): the manager does not change them; left for the person.`;
+}
+
+/** The locked settings a change would touch. */
+export function lockedChanges(before: ChatRunner, after: ChatRunner): LockField[] {
+  const locks = new Set(before.locks ?? []);
+  if (!locks.size) return [];
+  const hit = new Set<LockField>();
+  for (const [field, lock] of Object.entries(LOCK_OF) as Array<[keyof ChatRunner, LockField]>) {
+    if (locks.has(lock) && (before[field] ?? null) !== (after[field] ?? null)) hit.add(lock);
+  }
+  return [...hit];
+}
 /** Claude Code's confirmation after an account choice, and how long its button ignores keys at first. */
 const CONFIRMS = /^(?:copy this session to|continue this session as)\b/i;
 const CONFIRM_ARM_MS = 1_500;
@@ -554,12 +567,16 @@ export class RunManager extends EventEmitter {
     if (!project.agents.some((a) => a.id === agentId)) throw new HttpError(404, `Unknown chat "${agentId}"`);
     let runner: ChatRunner;
     const before = this.store.chat(key, agentId);
-    // Settings the person locked are theirs: the manager does not change them, nor unlock them.
-    if (options.by === "manager" && before.locked) throw new HttpError(409, LOCKED);
     try {
       runner = normalizeRunner(input, before);
     } catch (e) {
       throw new HttpError(400, (e as Error).message);
+    }
+    // Settings the person locked are theirs: the manager does not change them, nor its locks.
+    if (options.by === "manager") {
+      const hit = lockedChanges(before, runner);
+      if (hit.length) throw new HttpError(409, lockedMessage(hit));
+      runner = { ...runner, locks: before.locks };
     }
     // Back from a Terminal window to the background: the window's session ends first, so the
     // conversation does not run in two places.
@@ -1589,7 +1606,7 @@ export class RunManager extends EventEmitter {
   async freshConversation(key: string, agent: string, options: { by?: "manager" } = {}): Promise<void> {
     const { project } = this.manager.context(key);
     if (!project.agents.some((a) => a.id === agent)) throw new HttpError(404, `Unknown chat "${agent}"`);
-    if (options.by === "manager" && this.store.chat(key, agent).locked) throw new HttpError(409, LOCKED);
+    if (options.by === "manager" && this.store.chat(key, agent).locks?.includes("session")) throw new HttpError(409, lockedMessage(["session"]));
     if (this.isBusy(key, agent)) throw new HttpError(409, "This chat is at work: wait for it, or stop its run first.");
     const w = this.terminals.of(key, agent);
     if (w) {
