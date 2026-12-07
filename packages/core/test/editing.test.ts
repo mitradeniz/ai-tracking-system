@@ -12,6 +12,7 @@ import {
   nextTaskId,
   parseProjectFile,
   promptUsage,
+  readArchitecture,
   readGeneratedProject,
   removePromptFromFile,
   removeTaskFromFile,
@@ -231,5 +232,62 @@ describe("authoring with AI", () => {
     const both = parseProjectFile(withSuggestions(res.text!, res.suggestions, ["sec", "e2e"]));
     expect(both.issues.filter((i) => i.level === "error")).toEqual([]);
     expect(both.project!.tasks.find((x) => x.id === "S-02")!.dependsOn).toEqual(["S-01", "T-01"]);
+  });
+
+  it("reads the system the AI drew, checked, and keeps it out of the file", () => {
+    const doc = {
+      agents: [{ id: "claude-a", name: "Claude A" }],
+      tasks: [{ id: "T-01", title: "API", agent: "claude-a", instructions: "x" }],
+      architecture: {
+        components: [
+          { id: "web", name: "Web app", kind: "client", tech: "Next.js" },
+          { id: "api", name: "API", kind: "service", note: "Orders and accounts" },
+          { id: "db", name: "Database", kind: "database", tech: "PostgreSQL" },
+          { id: "mail", name: "Mail", kind: "external" },
+          { id: "odd", kind: "mainframe" },
+          { id: "api", name: "Twice", kind: "worker" },
+          { name: "No id", kind: "service" },
+        ],
+        links: [
+          { from: "web", to: "api", label: "HTTPS" },
+          { from: "api", to: "db", label: "SQL" },
+          { from: "api", to: "db", label: "again" },
+          { from: "api", to: "mail" },
+          { from: "api", to: "api" },
+          { from: "api", to: "nowhere" },
+        ],
+      },
+      suggestions: [
+        {
+          id: "sec",
+          kind: "security",
+          title: "Rate limits",
+          components: ["api", "ghost"],
+          tasks: [{ id: "S-01", title: "Rate-limit login", agent: "claude-a", instructions: "x" }],
+        },
+        { id: "ops", kind: "operations", title: "Backups", components: ["ghost"], tasks: [{ id: "S-02", title: "Backups", agent: "claude-a" }] },
+      ],
+    };
+    const res = readGeneratedProject(JSON.stringify(doc), { projectId: "shop", projectName: "Shop" });
+    expect(res.issues.filter((i) => i.level === "error")).toEqual([]);
+    expect(res.text).not.toContain("architecture");
+    expect(res.architecture!.components).toEqual([
+      { id: "web", name: "Web app", kind: "client", tech: "Next.js" },
+      { id: "api", name: "API", kind: "service", note: "Orders and accounts" },
+      { id: "db", name: "Database", kind: "database", tech: "PostgreSQL" },
+      { id: "mail", name: "Mail", kind: "external" },
+      // An unknown kind is drawn as a service; a missing name falls back to the id.
+      { id: "odd", name: "odd", kind: "service" },
+    ]);
+    expect(res.architecture!.links).toEqual([
+      { from: "web", to: "api", label: "HTTPS" },
+      { from: "api", to: "db", label: "SQL" },
+      { from: "api", to: "mail" },
+    ]);
+    // Suggestions point only at components the picture has.
+    expect(res.suggestions.map((x) => x.components)).toEqual([["api"], undefined]);
+    expect(readArchitecture({ components: [] })).toBeNull();
+    expect(readArchitecture("boxes")).toBeNull();
+    expect(readGeneratedProject(JSON.stringify({ ...doc, architecture: undefined }), { projectId: "s", projectName: "S" }).architecture).toBeNull();
   });
 });

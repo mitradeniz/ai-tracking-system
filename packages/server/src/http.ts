@@ -501,6 +501,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
           }
         : null,
       suggestions: res.suggestions,
+      architecture: res.architecture,
     });
   });
   route("POST", "/api/authoring/generate", async (ctx) => {

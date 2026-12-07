@@ -1256,6 +1256,11 @@ pre.prompt {
   gap: 14px;
 }
 
+/* A tall step scrolls the dialog; it never squeezes under the buttons at the bottom. */
+.dialog > * {
+  flex-shrink: 0;
+}
+
 .dialog h2 {
   margin: 0;
   font-size: 17px;
@@ -6272,6 +6277,14 @@ details.advanced[open] {
 .plan-suggestion input {
   margin-top: 3px;
 }
+.plan-suggestion-meta {
+  display: block;
+  margin-top: 2px;
+}
+.plan-suggestion-parts {
+  color: var(--needs, #f0b44c);
+  margin-right: 10px;
+}
 .kind-badge {
   flex-shrink: 0;
   padding: 1px 7px;
@@ -6369,5 +6382,171 @@ details.advanced[open] {
 }
 .plan-node-title {
   fill: var(--text);
+  font-size: 12px;
+}
+
+/* The system a plan builds, as boxes and arrows (new project preview). */
+.arch-diagram {
+  overflow: auto;
+  max-height: 560px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-sm);
+  background:
+    radial-gradient(circle, color-mix(in srgb, var(--text) 7%, transparent) 1px, transparent 1.2px) 0 0 / 18px 18px,
+    var(--glass);
+}
+.arch-bar {
+  margin-bottom: 6px;
+  align-items: center;
+}
+.arch-full {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.55);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+.arch-full-box {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px 16px;
+  border-radius: 12px;
+  background: var(--glass-solid);
+  box-shadow: var(--shadow), var(--highlight);
+}
+.arch-full-box h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.arch-diagram.big {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  display: flex;
+}
+.arch-diagram.big svg {
+  margin: auto; /* centred while it fits; scrolls from the top left when it does not */
+  flex-shrink: 0;
+}
+.arch-diagram svg {
+  display: block;
+  margin: 0 auto;
+  font-family: var(--sans);
+}
+.arch-node {
+  --k: var(--text);
+  transition: opacity 0.15s ease;
+}
+.arch-node.k-client {
+  --k: var(--progress);
+}
+.arch-node.k-edge {
+  --k: var(--review);
+}
+.arch-node.k-worker {
+  --k: var(--muted);
+}
+.arch-node.k-database,
+.arch-node.k-storage {
+  --k: var(--ready);
+}
+.arch-node.k-cache,
+.arch-node.k-queue,
+.arch-node.k-search {
+  --k: var(--critical);
+}
+.arch-node.k-external {
+  --k: var(--muted);
+}
+.arch-box {
+  fill: var(--glass-solid, #151515);
+  stroke: color-mix(in srgb, var(--k) 55%, transparent);
+  stroke-width: 1.2;
+}
+.arch-node.k-external .arch-box {
+  stroke-dasharray: 5 3;
+}
+.arch-node.hover .arch-box {
+  stroke: var(--k);
+  stroke-width: 2;
+}
+.arch-node.marked .arch-box {
+  stroke: var(--needs, #f0b44c);
+  stroke-width: 1.8;
+}
+.arch-node.dim {
+  opacity: 0.3;
+}
+.arch-strip {
+  fill: var(--k);
+}
+.arch-icon {
+  fill: none;
+  stroke: var(--k);
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.arch-kind {
+  fill: var(--k);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.arch-name {
+  fill: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.arch-tech {
+  fill: var(--muted);
+  font-size: 11px;
+}
+.arch-mark {
+  fill: var(--needs, #f0b44c);
+}
+.arch-mark-text {
+  fill: #1a1200;
+  font-size: 10px;
+  font-weight: 600;
+}
+.arch-link path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--muted) 75%, transparent);
+  stroke-width: 1.4;
+  transition: opacity 0.15s ease;
+}
+.arch-link.lit path {
+  stroke: var(--text);
+  stroke-width: 2;
+}
+.arch-link.dim {
+  opacity: 0.15;
+}
+.arch-arrow-head {
+  fill: color-mix(in srgb, var(--muted) 85%, transparent);
+}
+.arch-label-bg {
+  fill: var(--glass-solid, #151515);
+  stroke: var(--edge);
+}
+.arch-label {
+  fill: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.plan-task-toggle {
+  margin-top: 6px;
+  align-items: center;
+}
+.small-seg button {
   font-size: 12px;
 }

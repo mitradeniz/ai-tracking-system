@@ -13,7 +13,7 @@ OUTPUT
 - Start with: "$schema": "https://raw.githubusercontent.com/mitradeniz/ai-tracking-system/main/schema/aitrack.schema.json",
   "format": "aitrack", "version": 1.
 - Top-level keys in this order: $schema, format, version, project, settings, agents, milestones, tasks, prompts,
-  and suggestions when you have any (see SUGGESTIONS).
+  architecture (see ARCHITECTURE), and suggestions when you have any (see SUGGESTIONS).
 - Ids: letters, digits, ".", "_", "-"; start with a letter or digit; max 80 chars. Never reuse an id.
 
 SCHEMA (fields you may use)
@@ -24,8 +24,10 @@ SCHEMA (fields you may use)
 - tasks[]: { id, title, description?, agent, alsoAgents?: agentId[], dependsOn?: taskId[], prompts?: promptId[],
              instructions?, scope?, allowedPaths?: string[], acceptance?, milestone?, estimateDays?, tags?: string[] }
 - prompts: { "<promptId>": { title?, body } }
-- suggestions[]: { id, kind: "security" | "structure" | "testing" | "operations" | "other", title, why, tasks: [tasks in
-  the shape of tasks[]] } (not saved in the file: the person picks which to add)
+- architecture: { components: [{ id, name, kind, tech?, note? }], links: [{ from, to, label? }] } (shown to the person
+  before the file is saved, not saved in it)
+- suggestions[]: { id, kind: "security" | "structure" | "testing" | "operations" | "other", title, why, components?:
+  componentId[], tasks: [tasks in the shape of tasks[]] } (not saved in the file: the person picks which to add)
 
 HOW TO SPLIT THE WORK
 1. One task = one reviewable unit of work for one chat, ideally 0.5–3 days and one pull request.
@@ -67,11 +69,24 @@ PROMPTS
 - Do not write reporting instructions; the app appends them to every task prompt.
 - Never put secrets, credentials, personal data or customer data in the file.
 
+ARCHITECTURE
+- Describe the system the plan builds (or the one already in the repository plus what the plan adds) as
+  boxes and arrows, so the person can see it before approving: the parts that run or hold data, not code
+  modules. kind is one of: client (web app, mobile app, admin panel), edge (API gateway, load balancer,
+  CDN, auth proxy), service (API, backend service), worker (jobs, consumers, cron), database, cache,
+  queue, storage (files, objects), search, external (third-party APIs, payment, e-mail, AI providers).
+- tech: the main technology in a few words ("Go, chi", "PostgreSQL 16", "Next.js"). note: one short line
+  when it matters (what it owns, what is new).
+- links: who calls or feeds whom, from the caller to the callee, with what in label ("REST", "gRPC",
+  "events", "SQL", "webhook"). Usually 4-20 components.
+
 SUGGESTIONS
 - Work the plan does not ask for but a careful team would do (security: secrets, authentication,
   dependency audit, rate limits; structure: a shared contract or package, the folder layout; testing:
   end-to-end tests, CI gates; operations: monitoring, backups) is not added to tasks[]. Put each idea in
   suggestions[] with why it matters and the 1-3 tasks it takes; the person picks which to add.
+- components: the ids of the architecture components a suggestion is about, so the person sees where it
+  applies.
 - At most 8 suggestions. Their task ids are new and unique. A suggestion's tasks may depend on tasks of
   the plan and on its own tasks; tasks of the plan never depend on a suggestion's tasks.
 - No suggestion that only repeats a task of the plan. Leave suggestions out when there is nothing worth it.
@@ -119,6 +134,8 @@ export interface Suggestion {
   kind: "security" | "structure" | "testing" | "operations" | "other";
   title: string;
   why: string;
+  /** The architecture components it is about. */
+  components?: string[];
   /** Tasks in the project file's shape. */
   tasks: Array<Record<string, unknown>>;
 }
@@ -185,11 +202,54 @@ export function extractProjectJson(answer: string): string | null {
   return null;
 }
 
+/** The system the plan builds, as boxes and arrows: shown before the file is saved, not saved in it. */
+export interface Architecture {
+  components: Array<{ id: string; name: string; kind: ArchitectureKind; tech?: string; note?: string }>;
+  links: Array<{ from: string; to: string; label?: string }>;
+}
+
+export const ARCHITECTURE_KINDS = ["client", "edge", "service", "worker", "database", "cache", "queue", "storage", "search", "external"] as const;
+export type ArchitectureKind = (typeof ARCHITECTURE_KINDS)[number];
+
+/** The architecture of an answer, checked: known kinds, links between components that exist. */
+export function readArchitecture(value: unknown): Architecture | null {
+  if (!value || typeof value !== "object") return null;
+  const o = value as Record<string, unknown>;
+  const text = (v: unknown, n: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : undefined);
+  const components: Architecture["components"] = [];
+  for (const raw of (Array.isArray(o.components) ? o.components : []).slice(0, 60)) {
+    if (!raw || typeof raw !== "object") continue;
+    const c = raw as Record<string, unknown>;
+    const id = text(c.id, 80);
+    if (!id || components.some((x) => x.id === id)) continue;
+    const kind = ARCHITECTURE_KINDS.includes(c.kind as ArchitectureKind) ? (c.kind as ArchitectureKind) : "service";
+    const tech = text(c.tech, 80);
+    const note = text(c.note, 200);
+    components.push({ id, name: text(c.name, 60) ?? id, kind, ...(tech && { tech }), ...(note && { note }) });
+  }
+  if (!components.length) return null;
+  const ids = new Set(components.map((c) => c.id));
+  const links: Architecture["links"] = [];
+  for (const raw of (Array.isArray(o.links) ? o.links : []).slice(0, 150)) {
+    if (!raw || typeof raw !== "object") continue;
+    const l = raw as Record<string, unknown>;
+    const from = text(l.from, 80);
+    const to = text(l.to, 80);
+    if (!from || !to || from === to || !ids.has(from) || !ids.has(to)) continue;
+    if (links.some((x) => x.from === from && x.to === to)) continue;
+    const label = text(l.label, 40);
+    links.push({ from, to, ...(label && { label }) });
+  }
+  return { components, links };
+}
+
 export interface GeneratedProject extends ParseResult {
   /** The file text to save, with the project id, name and language from the wizard. */
   text: string | null;
   /** What the AI proposed beyond the plan, not in the text; added with withSuggestions. */
   suggestions: Suggestion[];
+  /** The system the plan builds, as the AI drew it (not in the text). */
+  architecture: Architecture | null;
 }
 
 const SUGGESTION_KINDS = new Set(["security", "structure", "testing", "operations", "other"]);
@@ -211,11 +271,13 @@ function readSuggestions(value: unknown, taken: Set<string>): Suggestion[] {
     if (!id || !title || !tasks.length || ids.has(id)) continue;
     ids.add(id);
     for (const t of tasks) taken.add(String(t.id));
+    const components = (Array.isArray(o.components) ? o.components : []).filter((c): c is string => typeof c === "string").slice(0, 10);
     out.push({
       id,
       kind: SUGGESTION_KINDS.has(String(o.kind)) ? (o.kind as Suggestion["kind"]) : "other",
       title,
       why: typeof o.why === "string" ? o.why.trim().slice(0, 600) : "",
+      ...(components.length && { components }),
       tasks,
     });
   }
@@ -251,16 +313,26 @@ export function readGeneratedProject(
 ): GeneratedProject {
   const json = extractProjectJson(answer);
   if (!json) {
-    return { project: null, text: null, suggestions: [], issues: [{ level: "error", path: "", message: "The answer does not contain a JSON document." }] };
+    return { project: null, text: null, suggestions: [], architecture: null, issues: [{ level: "error", path: "", message: "The answer does not contain a JSON document." }] };
   }
   const raw = JSON.parse(json) as Record<string, unknown>;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { project: null, text: null, suggestions: [], issues: [{ level: "error", path: "", message: "The answer is not a JSON object." }] };
+    return { project: null, text: null, suggestions: [], architecture: null, issues: [{ level: "error", path: "", message: "The answer is not a JSON object." }] };
   }
   // What the AI proposed beyond the plan: kept apart, the person picks.
   const planIds = new Set((Array.isArray(raw.tasks) ? raw.tasks : []).map((t) => String((t as Record<string, unknown>)?.id ?? "")));
   const suggestions = readSuggestions(raw.suggestions, planIds);
   delete raw.suggestions;
+  // The system as boxes and arrows: for the person to see before saving.
+  const architecture = readArchitecture(raw.architecture);
+  delete raw.architecture;
+  // A suggestion points only at components the picture has.
+  const known = new Set(architecture?.components.map((c) => c.id) ?? []);
+  for (const sg of suggestions) {
+    const on = (sg.components ?? []).filter((c) => known.has(c));
+    if (on.length) sg.components = on;
+    else delete sg.components;
+  }
   raw.format ??= "aitrack";
   raw.version ??= 1;
   const project = (raw.project && typeof raw.project === "object" ? raw.project : {}) as Record<string, unknown>;
@@ -275,5 +347,5 @@ export function readGeneratedProject(
   delete raw.state;
   const text = JSON.stringify(raw, null, 2) + "\n";
   const parsed = parseProjectFile(text);
-  return { ...parsed, text, suggestions };
+  return { ...parsed, text, suggestions, architecture };
 }

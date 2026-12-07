@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { withSuggestions } from "@aitrack/core";
+import { withSuggestions, type Architecture } from "@aitrack/core";
 import {
   api,
   copyText,
@@ -16,6 +16,7 @@ import { useI18n, type Lang } from "../i18n.ts";
 import { agentIdFromName, formatDuration, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip, useNow } from "./Info.tsx";
+import { ArchitectureDiagram } from "./ArchitectureDiagram.tsx";
 import { PlanDiagram } from "./PlanDiagram.tsx";
 import { Segmented } from "./Settings.tsx";
 
@@ -795,30 +796,49 @@ export function PlanSource({
         </div>
       )}
       {check && errors.length === 0 && check.summary && (
-        <PlanPreview check={merged ?? check} suggestions={check.suggestions ?? []} chosen={chosen} onToggle={(id) => void toggle(id)} busy={merging} />
+        <PlanPreview
+          check={merged ?? check}
+          architecture={check.architecture ?? null}
+          suggestions={check.suggestions ?? []}
+          chosen={chosen}
+          onToggle={(id) => void toggle(id)}
+          busy={merging}
+        />
       )}
     </div>
   );
 }
 
 /**
- * What the AI planned, before anything is saved: the team, what it suggests beyond the plan (to pick
- * from), and the plan as a picture — who does what, in which order, what waits for what.
+ * What the AI planned, before anything is saved: the system it builds as boxes and arrows, the team,
+ * what it suggests beyond the plan (to pick from), and — when asked, since a plan can have a couple of
+ * hundred tasks — the tasks as a picture: who does what, in which order, what waits for what.
  */
 export function PlanPreview({
   check,
+  architecture = null,
   suggestions = [],
   chosen = [],
   onToggle,
   busy = false,
 }: {
   check: AuthoringCheck;
+  architecture?: Architecture | null;
   suggestions?: PlanSuggestion[];
   chosen?: string[];
   onToggle?: (id: string) => void;
   busy?: boolean;
 }) {
   const { t } = useI18n();
+  // The tasks as a picture only when asked: a plan can have a couple of hundred.
+  const [showTasks, setShowTasks] = useState(false);
+  const [lane, setLane] = useState<string>("");
+  // Where on the architecture the picked suggestions apply.
+  const marks = new Map<string, string[]>();
+  for (const sg of suggestions) {
+    if (!chosen.includes(sg.id)) continue;
+    for (const c of sg.components ?? []) marks.set(c, [...new Set([...(marks.get(c) ?? []), t(`np_kind_${sg.kind}`)])]);
+  }
   const s = check.summary!;
   const names = new Map(s.chats.map((c) => [c.id, c.name]));
   const firsts = s.tasks.filter((x) => x.dependsOn.length === 0).length;
@@ -839,6 +859,15 @@ export function PlanPreview({
         )}
         <span className="small muted">{t("np_startNow", { n: firsts })}</span>
       </div>
+
+      {architecture && (
+        <>
+          <h4 className="plan-h">
+            {t("np_architecture")} <InfoTip text={t("np_architectureHint")} />
+          </h4>
+          <ArchitectureDiagram architecture={architecture} marks={marks} />
+        </>
+      )}
 
       <h4 className="plan-h">{t("np_team")}</h4>
       <div className="team-cards">
@@ -872,9 +901,13 @@ export function PlanPreview({
               <span className="grow">
                 <strong>{sg.title}</strong>
                 {sg.why && <span className="small muted"> — {sg.why}</span>}
-                <span className="small muted">
-                  {" "}
-                  · {sg.tasks.map((x) => String(x.title ?? x.id)).join(", ")}
+                <span className="plan-suggestion-meta small muted">
+                  {architecture && sg.components?.length ? (
+                    <span className="plan-suggestion-parts">
+                      {t("np_archTouches")}: {sg.components.map((c) => architecture.components.find((x) => x.id === c)?.name).filter(Boolean).join(", ")}
+                    </span>
+                  ) : null}
+                  {t("np_suggestionTasks")}: {sg.tasks.map((x) => String(x.title ?? x.id)).join(", ")}
                 </span>
               </span>
             </label>
@@ -882,10 +915,38 @@ export function PlanPreview({
         </div>
       )}
 
-      <h4 className="plan-h">
-        {t("np_diagram")} <InfoTip text={t("np_diagramHint")} />
-      </h4>
-      <PlanDiagram chats={s.chats} tasks={s.tasks} />
+      <div className="row wrap plan-task-toggle">
+        <button className="btn small" aria-expanded={showTasks} onClick={() => setShowTasks((v) => !v)}>
+          {showTasks ? t("np_hideTaskDiagram") : t("np_showTaskDiagram", { n: s.tasks.length })}
+        </button>
+        <InfoTip text={t("np_diagramHint")} />
+      </div>
+      {showTasks && (
+        <>
+          {s.chats.length > 1 && (
+            <div className="segmented small-seg" role="radiogroup" aria-label={t("chat")}>
+              <button role="radio" aria-checked={lane === ""} onClick={() => setLane("")}>
+                {t("allChats")}
+              </button>
+              {s.chats.map((c) => (
+                <button key={c.id} role="radio" aria-checked={lane === c.id} onClick={() => setLane(c.id)}>
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          )}
+          <PlanDiagram
+            chats={lane ? s.chats.filter((c) => c.id === lane) : s.chats}
+            tasks={
+              lane
+                ? s.tasks
+                    .filter((x) => x.agent === lane)
+                    .map((x) => ({ ...x, dependsOn: x.dependsOn.filter((d) => s.tasks.some((y) => y.id === d && y.agent === lane)) }))
+                : s.tasks
+            }
+          />
+        </>
+      )}
 
       <details className="advanced">
         <summary>{t("np_taskList", { n: s.tasks.length })}</summary>

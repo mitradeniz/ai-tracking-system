@@ -1,4 +1,4 @@
-import type { BoardSnapshot, IntegrationPlan, Issue, ProjectFile, Suggestion, TrackEvent } from "@aitrack/core";
+import type { Architecture, BoardSnapshot, IntegrationPlan, Issue, ProjectFile, Suggestion, TrackEvent } from "@aitrack/core";
 
 export interface ProjectSummary {
   key: string;
@@ -331,6 +331,8 @@ export interface AuthoringCheck {
   } | null;
   /** What the AI proposed beyond the plan (not in the text until picked). */
   suggestions?: Suggestion[];
+  /** The system the plan builds, as boxes and arrows (not saved). */
+  architecture?: Architecture | null;
 }
 
 export interface GenerateJob {
