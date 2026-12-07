@@ -4,7 +4,7 @@ You rarely need to write an `.aitrack` file by hand.
 
 > **An AI chat given the path of this file** to plan a project: follow [Steps for an AI chat](#steps-for-an-ai-chat) below. They work for a new project and for one already under way.
 
-**In the app** this is built in: **New project** → *Plan* → **Create with AI here** runs Claude Code, Codex, Gemini or Copilot on your computer, read-only in the project's folder, with the instructions below; **Use another AI** copies the same instructions for any chat and checks the answer you paste back. A project without tasks has **Plan with AI** on its board. You see the plan before anything is saved: **the system it builds** as boxes and arrows (clients, gateways, services, workers, databases, caches, queues, storage, search and third-party services, each with its technology, and who calls whom with what; hover a box to light up its links, **Enlarge** to see it on the whole screen), the team (each chat's CLI, role and share of the work), the tasks as a picture — only when you click **Show the tasks as a picture**, since a plan can have a couple of hundred, with a chat filter (one lane per chat, tasks in the order they can start, arrows for what waits for what; hover a task to light up its links) — and the full task list. In *Chats*, **The AI sets up the team** leaves it to the AI how many chats the plan needs, which of the CLIs on this computer each uses and who does what. Work the AI thinks a careful team would do but the plan does not ask for — security, structure, testing, operations — comes as **suggestions** next to the plan: each says which parts of the system it touches, tick the ones to add and those parts are marked on the system picture, and their tasks join the plan and the task picture (dashed); the rest are dropped. The system picture is not saved in the project file. The steps below are for doing it by hand.
+**In the app** this is built in: **New project** → *Plan* → **Create with AI here** runs Claude Code, Codex, Gemini or Copilot on your computer, read-only in the project's folder, with the instructions below; **Use another AI** copies the same instructions for any chat and checks the answer you paste back. A project without tasks has **Plan with AI** on its board. You see the plan before anything is saved: **the system it builds**, drawn in layers the way architecture tools draw it (clients, edge, entry, services in their domains, the event backbone and data; platform and third-party services on the side; each part with its technology and how many copies it starts with; links drawn by type — sync, async, media, data; hover a box to light up its links, click it to keep them lit, pick a **flow** to follow a journey step by step with numbered steps, **Enlarge** to see it on the whole screen), the team (each chat's CLI, role and share of the work), the tasks as a picture — only when you click **Show the tasks as a picture**, since a plan can have a couple of hundred, with a chat filter (one lane per chat, tasks in the order they can start, arrows for what waits for what; hover a task to light up its links) — and the full task list. In *Chats*, **The AI sets up the team** leaves it to the AI how many chats the plan needs, which of the CLIs on this computer each uses and who does what. Work the AI thinks a careful team would do but the plan does not ask for — security, structure, testing, operations — comes as **suggestions** next to the plan: each says which parts of the system it touches, tick the ones to add and those parts are marked on the system picture, and their tasks join the plan and the task picture (dashed); the rest are dropped. The system picture is not saved in the project file. The steps below are for doing it by hand.
 
  Give an AI your plan (a design doc, a roadmap, a list of prompts) together with the instructions below, and ask it to produce the file. Then validate it, open it in the app and review the graph — the **Flow** view makes wrong dependencies easy to spot.
 
@@ -54,8 +54,8 @@ SCHEMA (fields you may use)
 - tasks[]: { id, title, description?, agent, alsoAgents?: agentId[], dependsOn?: taskId[], prompts?: promptId[],
              instructions?, scope?, allowedPaths?: string[], acceptance?, milestone?, estimateDays?, tags?: string[] }
 - prompts: { "<promptId>": { title?, body } }
-- architecture: { components: [{ id, name, kind, tech?, note? }], links: [{ from, to, label? }] } (shown to the person
-  before the file is saved, not saved in it)
+- architecture: { components: [{ id, name, kind, tech?, note?, scale?, group? }], links: [{ from, to, label?, type? }],
+  flows?: [{ id, name, steps: [{ from, to, label? }] }] } (shown to the person before the file is saved, not saved in it)
 - suggestions[]: { id, kind: "security" | "structure" | "testing" | "operations" | "other", title, why, components?:
   componentId[], tasks: [tasks in the shape of tasks[]] } (not saved in the file: the person picks which to add)
 
@@ -100,15 +100,25 @@ PROMPTS
 - Never put secrets, credentials, personal data or customer data in the file.
 
 ARCHITECTURE
-- Describe the system the plan builds (or the one already in the repository plus what the plan adds) as
-  boxes and arrows, so the person can see it before approving: the parts that run or hold data, not code
-  modules. kind is one of: client (web app, mobile app, admin panel), edge (API gateway, load balancer,
-  CDN, auth proxy), service (API, backend service), worker (jobs, consumers, cron), database, cache,
-  queue, storage (files, objects), search, external (third-party APIs, payment, e-mail, AI providers).
-- tech: the main technology in a few words ("Go, chi", "PostgreSQL 16", "Next.js"). note: one short line
-  when it matters (what it owns, what is new).
-- links: who calls or feeds whom, from the caller to the callee, with what in label ("REST", "gRPC",
-  "events", "SQL", "webhook"). Usually 4-20 components.
+- Draw the system the plan builds (or the one already in the repository plus what the plan adds) the way
+  an architecture tool shows it, so the person can see it before approving: the parts that run or hold
+  data, not code modules. kind puts a part in its layer:
+  client (web app, mobile app, admin panel, player), edge (DNS, CDN, WAF, load balancer),
+  gateway (API gateway, BFF, realtime or WebSocket gateway, webhook ingress), service (API, domain
+  service), worker (jobs, consumers, sandboxes, transcoding), queue (event bus, job queue), database,
+  cache, storage (files, objects), search, platform (Kubernetes, observability, secrets, CI/CD, feature
+  flags), external (third-party APIs: payment, e-mail, sign-in, maps, AI providers).
+- tech: the main technologies in a few words ("Go · chi", "PostgreSQL 16 · PgBouncer"). note: one short
+  line when it matters (what it owns, what is new). scale: how many copies at launch ("2 pod", "3 node",
+  "1 primary + 1 replica").
+- group: for services and workers, the domain they belong to ("Identity", "Learning", "Commerce"); a few
+  groups of 1-5 parts each. Leave it out when the system is small.
+- links: who calls or feeds whom, from the caller to the callee. label: what goes over it ("REST",
+  "gRPC", "events", "SQL", "webhook"). type: sync (request and response), async (events, jobs), media
+  (audio or video streams), data (reads and writes to a store).
+- flows: 1-4 key journeys through the system (signing up, paying, opening a lab), each an ordered list
+  of steps from one part to the next with what happens in label, in a few words.
+- Names, notes, groups and flow labels in the plan's language. Usually 6-30 components.
 
 SUGGESTIONS
 - Work the plan does not ask for but a careful team would do (security: secrets, authentication,

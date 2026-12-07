@@ -24,8 +24,8 @@ SCHEMA (fields you may use)
 - tasks[]: { id, title, description?, agent, alsoAgents?: agentId[], dependsOn?: taskId[], prompts?: promptId[],
              instructions?, scope?, allowedPaths?: string[], acceptance?, milestone?, estimateDays?, tags?: string[] }
 - prompts: { "<promptId>": { title?, body } }
-- architecture: { components: [{ id, name, kind, tech?, note? }], links: [{ from, to, label? }] } (shown to the person
-  before the file is saved, not saved in it)
+- architecture: { components: [{ id, name, kind, tech?, note?, scale?, group? }], links: [{ from, to, label?, type? }],
+  flows?: [{ id, name, steps: [{ from, to, label? }] }] } (shown to the person before the file is saved, not saved in it)
 - suggestions[]: { id, kind: "security" | "structure" | "testing" | "operations" | "other", title, why, components?:
   componentId[], tasks: [tasks in the shape of tasks[]] } (not saved in the file: the person picks which to add)
 
@@ -70,15 +70,25 @@ PROMPTS
 - Never put secrets, credentials, personal data or customer data in the file.
 
 ARCHITECTURE
-- Describe the system the plan builds (or the one already in the repository plus what the plan adds) as
-  boxes and arrows, so the person can see it before approving: the parts that run or hold data, not code
-  modules. kind is one of: client (web app, mobile app, admin panel), edge (API gateway, load balancer,
-  CDN, auth proxy), service (API, backend service), worker (jobs, consumers, cron), database, cache,
-  queue, storage (files, objects), search, external (third-party APIs, payment, e-mail, AI providers).
-- tech: the main technology in a few words ("Go, chi", "PostgreSQL 16", "Next.js"). note: one short line
-  when it matters (what it owns, what is new).
-- links: who calls or feeds whom, from the caller to the callee, with what in label ("REST", "gRPC",
-  "events", "SQL", "webhook"). Usually 4-20 components.
+- Draw the system the plan builds (or the one already in the repository plus what the plan adds) the way
+  an architecture tool shows it, so the person can see it before approving: the parts that run or hold
+  data, not code modules. kind puts a part in its layer:
+  client (web app, mobile app, admin panel, player), edge (DNS, CDN, WAF, load balancer),
+  gateway (API gateway, BFF, realtime or WebSocket gateway, webhook ingress), service (API, domain
+  service), worker (jobs, consumers, sandboxes, transcoding), queue (event bus, job queue), database,
+  cache, storage (files, objects), search, platform (Kubernetes, observability, secrets, CI/CD, feature
+  flags), external (third-party APIs: payment, e-mail, sign-in, maps, AI providers).
+- tech: the main technologies in a few words ("Go · chi", "PostgreSQL 16 · PgBouncer"). note: one short
+  line when it matters (what it owns, what is new). scale: how many copies at launch ("2 pod", "3 node",
+  "1 primary + 1 replica").
+- group: for services and workers, the domain they belong to ("Identity", "Learning", "Commerce"); a few
+  groups of 1-5 parts each. Leave it out when the system is small.
+- links: who calls or feeds whom, from the caller to the callee. label: what goes over it ("REST",
+  "gRPC", "events", "SQL", "webhook"). type: sync (request and response), async (events, jobs), media
+  (audio or video streams), data (reads and writes to a store).
+- flows: 1-4 key journeys through the system (signing up, paying, opening a lab), each an ordered list
+  of steps from one part to the next with what happens in label, in a few words.
+- Names, notes, groups and flow labels in the plan's language. Usually 6-30 components.
 
 SUGGESTIONS
 - Work the plan does not ask for but a careful team would do (security: secrets, authentication,
@@ -202,45 +212,110 @@ export function extractProjectJson(answer: string): string | null {
   return null;
 }
 
-/** The system the plan builds, as boxes and arrows: shown before the file is saved, not saved in it. */
+/** The system the plan builds, in layers with boxes and arrows: shown before the file is saved, not saved in it. */
 export interface Architecture {
-  components: Array<{ id: string; name: string; kind: ArchitectureKind; tech?: string; note?: string }>;
-  links: Array<{ from: string; to: string; label?: string }>;
+  components: ArchitectureComponent[];
+  links: ArchitectureLink[];
+  /** Key journeys through the system, step by step. */
+  flows: ArchitectureFlow[];
 }
 
-export const ARCHITECTURE_KINDS = ["client", "edge", "service", "worker", "database", "cache", "queue", "storage", "search", "external"] as const;
+export interface ArchitectureComponent {
+  id: string;
+  name: string;
+  kind: ArchitectureKind;
+  tech?: string;
+  note?: string;
+  /** How many copies at launch ("2 pod"). */
+  scale?: string;
+  /** The domain a service or worker belongs to. */
+  group?: string;
+}
+
+export interface ArchitectureLink {
+  from: string;
+  to: string;
+  label?: string;
+  type: ArchitectureLinkType;
+}
+
+export interface ArchitectureFlow {
+  id: string;
+  name: string;
+  steps: Array<{ from: string; to: string; label?: string }>;
+}
+
+export const ARCHITECTURE_KINDS = [
+  "client",
+  "edge",
+  "gateway",
+  "service",
+  "worker",
+  "queue",
+  "database",
+  "cache",
+  "storage",
+  "search",
+  "platform",
+  "external",
+] as const;
 export type ArchitectureKind = (typeof ARCHITECTURE_KINDS)[number];
 
-/** The architecture of an answer, checked: known kinds, links between components that exist. */
+export const ARCHITECTURE_LINK_TYPES = ["sync", "async", "media", "data"] as const;
+export type ArchitectureLinkType = (typeof ARCHITECTURE_LINK_TYPES)[number];
+
+const STORES = new Set<ArchitectureKind>(["database", "cache", "storage", "search"]);
+
+/**
+ * The architecture of an answer, checked: known kinds (an unknown one is a service), links and flow
+ * steps between components that exist, a link's type guessed from what it reaches when not given.
+ */
 export function readArchitecture(value: unknown): Architecture | null {
   if (!value || typeof value !== "object") return null;
   const o = value as Record<string, unknown>;
   const text = (v: unknown, n: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : undefined);
-  const components: Architecture["components"] = [];
-  for (const raw of (Array.isArray(o.components) ? o.components : []).slice(0, 60)) {
-    if (!raw || typeof raw !== "object") continue;
-    const c = raw as Record<string, unknown>;
+  const list = (v: unknown, n: number) => (Array.isArray(v) ? v : []).slice(0, n).filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === "object");
+  const components: ArchitectureComponent[] = [];
+  for (const c of list(o.components, 60)) {
     const id = text(c.id, 80);
     if (!id || components.some((x) => x.id === id)) continue;
     const kind = ARCHITECTURE_KINDS.includes(c.kind as ArchitectureKind) ? (c.kind as ArchitectureKind) : "service";
     const tech = text(c.tech, 80);
     const note = text(c.note, 200);
-    components.push({ id, name: text(c.name, 60) ?? id, kind, ...(tech && { tech }), ...(note && { note }) });
+    const scale = text(c.scale, 40);
+    const group = text(c.group, 40);
+    components.push({ id, name: text(c.name, 60) ?? id, kind, ...(tech && { tech }), ...(note && { note }), ...(scale && { scale }), ...(group && { group }) });
   }
   if (!components.length) return null;
-  const ids = new Set(components.map((c) => c.id));
-  const links: Architecture["links"] = [];
-  for (const raw of (Array.isArray(o.links) ? o.links : []).slice(0, 150)) {
-    if (!raw || typeof raw !== "object") continue;
-    const l = raw as Record<string, unknown>;
+  const kindOf = new Map(components.map((c) => [c.id, c.kind]));
+  const known = (id: string | undefined): id is string => Boolean(id && kindOf.has(id));
+  const links: ArchitectureLink[] = [];
+  for (const l of list(o.links, 150)) {
     const from = text(l.from, 80);
     const to = text(l.to, 80);
-    if (!from || !to || from === to || !ids.has(from) || !ids.has(to)) continue;
+    if (!known(from) || !known(to) || from === to) continue;
     if (links.some((x) => x.from === from && x.to === to)) continue;
     const label = text(l.label, 40);
-    links.push({ from, to, ...(label && { label }) });
+    const given = ARCHITECTURE_LINK_TYPES.includes(l.type as ArchitectureLinkType) ? (l.type as ArchitectureLinkType) : null;
+    const type = given ?? (kindOf.get(to) === "queue" || kindOf.get(from) === "queue" ? "async" : STORES.has(kindOf.get(to)!) ? "data" : "sync");
+    links.push({ from, to, ...(label && { label }), type });
   }
-  return { components, links };
+  const flows: ArchitectureFlow[] = [];
+  for (const [i, f] of list(o.flows, 8).entries()) {
+    const steps: ArchitectureFlow["steps"] = [];
+    for (const st of list(f.steps, 24)) {
+      const from = text(st.from, 80);
+      const to = text(st.to, 80);
+      if (!known(from) || !known(to) || from === to) continue;
+      const label = text(st.label, 80);
+      steps.push({ from, to, ...(label && { label }) });
+    }
+    if (!steps.length) continue;
+    let id = text(f.id, 80) ?? `flow-${i + 1}`;
+    if (flows.some((x) => x.id === id)) id = `${id}-${i + 1}`;
+    flows.push({ id, name: text(f.name, 60) ?? id, steps });
+  }
+  return { components, links, flows };
 }
 
 export interface GeneratedProject extends ParseResult {

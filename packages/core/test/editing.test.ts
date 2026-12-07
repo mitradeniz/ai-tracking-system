@@ -241,8 +241,9 @@ describe("authoring with AI", () => {
       architecture: {
         components: [
           { id: "web", name: "Web app", kind: "client", tech: "Next.js" },
-          { id: "api", name: "API", kind: "service", note: "Orders and accounts" },
+          { id: "api", name: "API", kind: "service", note: "Orders and accounts", scale: "2 pod", group: "Shop" },
           { id: "db", name: "Database", kind: "database", tech: "PostgreSQL" },
+          { id: "bus", name: "Events", kind: "queue" },
           { id: "mail", name: "Mail", kind: "external" },
           { id: "odd", kind: "mainframe" },
           { id: "api", name: "Twice", kind: "worker" },
@@ -253,8 +254,23 @@ describe("authoring with AI", () => {
           { from: "api", to: "db", label: "SQL" },
           { from: "api", to: "db", label: "again" },
           { from: "api", to: "mail" },
+          { from: "api", to: "bus", label: "events" },
+          { from: "web", to: "mail", type: "media" },
           { from: "api", to: "api" },
           { from: "api", to: "nowhere" },
+        ],
+        flows: [
+          {
+            id: "buy",
+            name: "Buying",
+            steps: [
+              { from: "web", to: "api", label: "Order" },
+              { from: "api", to: "ghost" },
+              { from: "api", to: "db", label: "Saved" },
+            ],
+          },
+          { name: "Nothing real", steps: [{ from: "ghost", to: "api" }] },
+          { name: "Unnamed id", steps: [{ from: "api", to: "mail" }] },
         ],
       },
       suggestions: [
@@ -273,16 +289,31 @@ describe("authoring with AI", () => {
     expect(res.text).not.toContain("architecture");
     expect(res.architecture!.components).toEqual([
       { id: "web", name: "Web app", kind: "client", tech: "Next.js" },
-      { id: "api", name: "API", kind: "service", note: "Orders and accounts" },
+      { id: "api", name: "API", kind: "service", note: "Orders and accounts", scale: "2 pod", group: "Shop" },
       { id: "db", name: "Database", kind: "database", tech: "PostgreSQL" },
+      { id: "bus", name: "Events", kind: "queue" },
       { id: "mail", name: "Mail", kind: "external" },
       // An unknown kind is drawn as a service; a missing name falls back to the id.
       { id: "odd", name: "odd", kind: "service" },
     ]);
+    // A link's type is guessed from what it reaches when the AI left it out.
     expect(res.architecture!.links).toEqual([
-      { from: "web", to: "api", label: "HTTPS" },
-      { from: "api", to: "db", label: "SQL" },
-      { from: "api", to: "mail" },
+      { from: "web", to: "api", label: "HTTPS", type: "sync" },
+      { from: "api", to: "db", label: "SQL", type: "data" },
+      { from: "api", to: "mail", type: "sync" },
+      { from: "api", to: "bus", label: "events", type: "async" },
+      { from: "web", to: "mail", type: "media" },
+    ]);
+    expect(res.architecture!.flows).toEqual([
+      {
+        id: "buy",
+        name: "Buying",
+        steps: [
+          { from: "web", to: "api", label: "Order" },
+          { from: "api", to: "db", label: "Saved" },
+        ],
+      },
+      { id: "flow-3", name: "Unnamed id", steps: [{ from: "api", to: "mail" }] },
     ]);
     // Suggestions point only at components the picture has.
     expect(res.suggestions.map((x) => x.components)).toEqual([["api"], undefined]);
