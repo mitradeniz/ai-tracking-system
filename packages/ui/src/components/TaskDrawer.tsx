@@ -25,6 +25,7 @@ import {
 import { allowSteps, choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, setProblemState, settledBy, type PermissionGrant } from "../problemActions.ts";
 import { usePlanEditing } from "../editing.ts";
 import { InfoTip, PromptPicker, useNow } from "./Info.tsx";
+import { LaterControl } from "./LaterControl.tsx";
 import { Markdown, splitReport } from "./Markdown.tsx";
 import { RunLog, StopButton, stopRun } from "./Runners.tsx";
 import { StepList } from "./StepList.tsx";
@@ -383,6 +384,8 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
                 />
               </div>
             )}
+
+            {(s === "waiting" || s === "ready" || s === "blocked" || s === "failed") && <LaterControl model={model} taskId={task.id} onInfo={(m) => onInfo?.(m)} onError={onError} />}
 
             {running && (
               <div className="run-strip">

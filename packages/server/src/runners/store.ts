@@ -104,6 +104,11 @@ export interface ProjectRunners {
   firstUp?: string[];
   /** How new chats of this project start (the person's template); over the one for all projects. */
   newChat?: ChatRunner;
+  /**
+   * Tasks to look at later: automatic dispatch does not send them and the manager leaves them alone
+   * until then; at that time they go first.
+   */
+  later?: Record<string, Later>;
 }
 
 /** Counters a CLI reports for a whole conversation, not for one run. */
@@ -127,6 +132,14 @@ const MAX_FACTS = 40;
 const MAX_TASK_SESSIONS = 200;
 const MAX_SESSION_RECORDS = 300;
 export const MAX_FIRST_UP = 30;
+
+/** A task held back until a time: who said so, and why. */
+export interface Later {
+  /** ISO time. */
+  at: string;
+  by: "person" | "manager";
+  note?: string;
+}
 
 /** The same fact in other words: letters and digits only, lower case. */
 const factKey = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -342,6 +355,15 @@ function normalizeProject(input: unknown): ProjectRunners {
     ...(typeof o.extraDirs === "string" && splitDirs(o.extraDirs).every((d) => path.isAbsolute(d)) && splitDirs(o.extraDirs).length && { extraDirs: splitDirs(o.extraDirs).join("\n") }),
     ...(firstUp.length && { firstUp }),
     ...(() => {
+      const later: Record<string, Later> = {};
+      for (const [task, v] of Object.entries(o.later && typeof o.later === "object" ? (o.later as Record<string, unknown>) : {})) {
+        const e = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+        if (typeof e.at !== "string" || Number.isNaN(Date.parse(e.at))) continue;
+        later[task] = { at: e.at, by: e.by === "manager" ? "manager" : "person", ...(typeof e.note === "string" && e.note.trim() && { note: e.note.slice(0, 300) }) };
+      }
+      return Object.keys(later).length ? { later } : {};
+    })(),
+    ...(() => {
       try {
         return o.newChat && typeof o.newChat === "object" ? { newChat: normalizeNewChat(o.newChat) } : {};
       } catch {
@@ -513,6 +535,23 @@ export class RunnerStore {
   /** Tasks put first, in order. */
   firstUp(key: string): string[] {
     return [...(this.data.projects[key]?.firstUp ?? [])];
+  }
+
+  /** Tasks held back until a time. */
+  later(key: string): Record<string, Later> {
+    return { ...(this.data.projects[key]?.later ?? {}) };
+  }
+
+  /** Holds a task back until a time, or (null) lets it go. */
+  async setLater(key: string, task: string, later: Later | null): Promise<void> {
+    const p = this.entry(key);
+    const all = { ...(p.later ?? {}) };
+    if (later) all[task] = later;
+    else if (task in all) delete all[task];
+    else return;
+    if (Object.keys(all).length) p.later = all;
+    else delete p.later;
+    await this.save();
   }
 
   async setFirstUp(key: string, ids: string[]): Promise<string[]> {

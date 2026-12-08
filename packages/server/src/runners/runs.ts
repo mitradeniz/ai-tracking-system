@@ -14,7 +14,7 @@ import { openInTerminal, promptArgument, RELAY, terminalAppName, terminalScript 
 import { TerminalWindows, type LiveWindow } from "./windows.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
 import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ProviderId, type RunUsage } from "./providers.ts";
-import { fromTemplate, normalizeRunner, splitDirs, type Fact, type ProjectRunners, type RunnerStore, type SessionUsage } from "./store.ts";
+import { fromTemplate, normalizeRunner, splitDirs, type Fact, type Later, type ProjectRunners, type RunnerStore, type SessionUsage } from "./store.ts";
 
 /** "terminal": handed to a Terminal window (an interactive Claude Code session the board follows through hooks). */
 export type RunState = "running" | "waiting" | "finished" | "failed" | "stopped" | "terminal";
@@ -236,6 +236,8 @@ export type PublicRunners = Pick<ProjectRunners, "autoDispatch" | "maxConcurrent
   /** The person's template for new chats of this project, and the one for all projects. */
   newChat?: ChatRunner;
   newChatAll?: ChatRunner;
+  /** Tasks held back until a time (automatic dispatch leaves them alone until then). */
+  later?: Record<string, Later>;
 };
 
 export interface RunnerState {
@@ -486,7 +488,10 @@ export class RunManager extends EventEmitter {
         .then(() => this.emit("runners", { key }))
         .catch(() => undefined);
     });
-    for (const key of this.manager.keys()) this.scheduleAuto(key);
+    for (const key of this.manager.keys()) {
+      this.scheduleAuto(key);
+      this.armLater(key);
+    }
   }
 
   // ---- state for the UI -------------------------------------------------------------------------
@@ -630,7 +635,54 @@ export class RunManager extends EventEmitter {
       ...(p.extraDirs && { extraDirs: p.extraDirs }),
       ...(p.newChat && { newChat: p.newChat }),
       ...(all && { newChatAll: all }),
+      ...(p.later && { later: p.later }),
     };
+  }
+
+  /** Tasks held back until a time that has not come yet. */
+  heldBack(key: string): Map<string, Later> {
+    const now = Date.now();
+    return new Map(Object.entries(this.store.later(key)).filter(([, l]) => Date.parse(l.at) > now));
+  }
+
+  /**
+   * Holds a task back until a time ("we look at it tomorrow at 10"), or (null) lets it go: until then
+   * automatic dispatch does not send it and the manager leaves it alone; at that time it goes first.
+   * Not for a task a chat is at work on.
+   */
+  async holdUntil(key: string, task: string, at: string | null, by: "person" | "manager", note?: string): Promise<PublicRunners> {
+    const view = this.manager.context(key).board.byId.get(task);
+    if (!view) throw new HttpError(404, `Unknown task "${task}"`);
+    if (at === null) await this.store.setLater(key, task, null);
+    else {
+      const when = Date.parse(at);
+      if (Number.isNaN(when)) throw new HttpError(400, `"${at}" is not a date and time.`);
+      if (when <= Date.now()) throw new HttpError(400, "That time has passed already.");
+      if (when > Date.now() + 366 * 86_400_000) throw new HttpError(400, "At most a year ahead.");
+      if (view.status === "dispatched" || view.status === "in_progress") throw new HttpError(409, `${task} is with a chat at work now: stop it first, or let it finish.`);
+      if (view.status === "done" || view.status === "review") throw new HttpError(409, `${task} is finished.`);
+      const text = note?.trim();
+      await this.store.setLater(key, task, { at: new Date(when).toISOString(), by, ...(text && { note: text.slice(0, 300) }) });
+    }
+    this.armLater(key);
+    this.emit("runners", { key });
+    this.scheduleAuto(key);
+    return { ...this.publicSettings(this.store.project(key)), firstUp: this.firstUp(key) };
+  }
+
+  /** Wakes automatic dispatch when the next task held back comes due. */
+  private armLater(key: string): void {
+    clearTimeout(this.laterTimers.get(key));
+    const next = [...this.heldBack(key).values()].map((l) => Date.parse(l.at)).sort((a, b) => a - b)[0];
+    if (next === undefined || this.closed) return;
+    const timer = setTimeout(() => {
+      this.laterTimers.delete(key);
+      this.emit("runners", { key });
+      this.scheduleAuto(key);
+      this.armLater(key);
+    }, Math.min(Math.max(next - Date.now() + 500, 1000), 6 * 3_600_000));
+    timer.unref?.();
+    this.laterTimers.set(key, timer);
   }
 
   /** Sets or clears (null) the person's template for new chats: of this project, or of all projects. */
@@ -865,9 +917,10 @@ export class RunManager extends EventEmitter {
     // The task goes to this chat only: another chat's window still on it ends.
     await this.releaseTask(key, taskId, agent);
     const started = await this.launch({ key, task: taskId, agent, runner, prompt: parts.join("\n\n---\n\n"), resume, kind: "task", auto: options.auto === true, sessionPrompt, retried: options.retried, extra });
-    // A task put first leaves that list once it starts.
+    // A task put first leaves that list once it starts; so does one held back until a time.
     const first = this.store.firstUp(key);
     if (first.includes(taskId)) await this.store.setFirstUp(key, first.filter((id) => id !== taskId)).catch(() => undefined);
+    if (taskId in this.store.later(key)) await this.store.setLater(key, taskId, null).catch(() => undefined);
     return started;
   }
 
@@ -1941,6 +1994,7 @@ export class RunManager extends EventEmitter {
         return [];
       }
       const taken = new Set<string>();
+      const held = this.heldBack(key);
       for (const view of board.agents) {
         if (this.activeCount(key) >= settings.maxConcurrent) break;
         const agent = view.agent.id;
@@ -1949,9 +2003,14 @@ export class RunManager extends EventEmitter {
         // A Terminal chat gets its next task when its window is free (or closed) and the tracker can type in it.
         if (this.terminalBlocker(key, agent)) continue;
         if (this.limits.has(limitKeyOf(runner))) continue;
-        // Tasks put first come before the board's own order.
-        const first = (settings.firstUp ?? []).filter((id) => view.dispatchable.includes(id));
-        const next = [...first, ...view.dispatchable].find((id) => !taken.has(id) && board.byId.get(id)?.status === "ready");
+        // Tasks put first come before the board's own order: those whose "later" came first of all;
+        // tasks held back until a time that has not come stay where they are.
+        const due = Object.entries(settings.later ?? {})
+          .filter(([, l]) => Date.parse(l.at) <= Date.now())
+          .sort((a, b) => Date.parse(a[1].at) - Date.parse(b[1].at))
+          .map(([id]) => id);
+        const first = [...due, ...(settings.firstUp ?? [])].filter((id) => view.dispatchable.includes(id));
+        const next = [...first, ...view.dispatchable].find((id) => !taken.has(id) && !held.has(id) && board.byId.get(id)?.status === "ready");
         if (!next) continue;
         taken.add(next);
         try {
@@ -1987,6 +2046,8 @@ export class RunManager extends EventEmitter {
   }
 
   /** When each answer to a permission prompt was last noted on a task (so a repeated one is noted once). */
+  /** A timer per project for the next task held back until a time. */
+  private laterTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private permissionNotes = new Map<string, number>();
 
   /**
@@ -2360,6 +2421,8 @@ export class RunManager extends EventEmitter {
     this.autoTimers.clear();
     for (const t of this.limitTimers.values()) clearTimeout(t);
     this.limitTimers.clear();
+    for (const t of this.laterTimers.values()) clearTimeout(t);
+    this.laterTimers.clear();
     for (const run of this.runs.values()) {
       if (run.state !== "running") continue;
       run.stopRequested = true;

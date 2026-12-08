@@ -717,6 +717,14 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     const tasks = body.tasks.filter((x: unknown): x is string => typeof x === "string").slice(0, 30);
     send(ctx.res, 200, { firstUp: await runs().setFirstUp(key!, tasks) });
   });
+  // A task held back until a time ("we look at it tomorrow at 10"), or (at: null) let go.
+  route("POST", "/api/projects/:key/later", async (ctx, [key]) => {
+    control(ctx);
+    const body = await readJson(ctx.req);
+    if (typeof body.task !== "string" || !body.task) throw new HttpError(400, '"task" is required.');
+    if (body.at !== null && typeof body.at !== "string") throw new HttpError(400, '"at" (a date and time, or null) is required.');
+    send(ctx.res, 200, await runs().holdUntil(key!, body.task, body.at, "person", typeof body.note === "string" ? body.note : undefined));
+  });
   // How new chats start: a template of run settings, for this project or for all projects (null clears it).
   route("POST", "/api/projects/:key/newchat", async (ctx, [key]) => {
     control(ctx);

@@ -508,6 +508,7 @@ export class Supervisor extends EventEmitter {
         chats: this.chatLines(key, project),
         ...(providers.length && { options: cliOptions(project, this.runs.store.project(key).chats, providers) }),
         firstUp: this.runs.firstUp(key),
+        later: this.runs.store.later(key),
         running: this.runs.health(key),
         ...(effective.fullAuthority && { inspect: settings.provider === "claude" ? ("commands" as const) : ("sandbox" as const) }),
         app: this.appSettings(key),
@@ -611,7 +612,10 @@ export class Supervisor extends EventEmitter {
   /** Tasks that wait for the person and that the manager may act on. */
   private attention(key: string, board: Board, settings: ManagerSettings, withLeft = false): Attention[] {
     const out: Attention[] = [];
+    // A task held back until a time is not for now.
+    const held = this.runs.heldBack(key);
     for (const view of board.tasks) {
+      if (held.has(view.task.id)) continue;
       if (!withLeft && this.leftFor.get(`${key}\u0000${view.task.id}`) === taskPrint(view)) continue;
       // Finished work that waits for approval, when the person let the manager approve it.
       if (view.status === "review") {
@@ -684,10 +688,35 @@ export class Supervisor extends EventEmitter {
     const note = (task: string, message: string) =>
       this.manager.addEvent(key, { type: "note", task, message: `Manager: ${message}`.slice(0, 2000) }, "manager").catch(() => undefined);
 
+    const held = this.runs.heldBack(key);
     for (const a of answer.actions) {
       const type = String(a.type ?? "");
       const task = typeof a.task === "string" ? a.task : undefined;
       try {
+        // Held back until a time: let go first (schedule with "at": null), or leave it alone.
+        if (task && held.has(task) && !["schedule", "leave", "close", "drop", "depend"].includes(type)) {
+          const l = held.get(task)!;
+          throw new Error(`${task} waits until ${localTime(l.at)} (${l.by === "person" ? "the person" : "you"} said so${l.note ? `: ${l.note}` : ""}); it is left alone until then.`);
+        }
+        // "We look at it tomorrow at 10": held back until then, then first.
+        if (type === "schedule") {
+          const asked = Boolean(run.message) && run.message !== OPTIMIZE_SHOWN;
+          if (!asked && !settings.fullAuthority) throw new Error("Holding a task back until a time needs the person's message or full authority; left for the person.");
+          if (!task) throw new Error("No task given.");
+          const why = typeof a.note === "string" ? clip(a.note, 300) : "";
+          if (a.at === null || a.at === "" || a.at === undefined) {
+            await this.runs.holdUntil(key, task, null, "manager");
+            await note(task, `let it go: no longer held back${why ? ` — ${why}` : ""}`);
+            done(type, task, true, `${task}: no longer held back`);
+            continue;
+          }
+          const at = parseLocalTime(String(a.at));
+          if (!at) throw new Error(`"${String(a.at)}" is not a date and time like "2026-12-09 10:00".`);
+          await this.runs.holdUntil(key, task, at, asked ? "person" : "manager", why || undefined);
+          await note(task, `held it back until ${localTime(at)}${why ? ` — ${why}` : ""}`);
+          done(type, task, true, `${task}: until ${localTime(at)}${why ? ` — ${why}` : ""}`);
+          continue;
+        }
         if (type === "leave") {
           const message = String(a.message ?? "").trim();
           if (!message) continue;
@@ -1530,6 +1559,8 @@ export interface PromptContext {
   /** One line per CLI the chats use: its models and efforts. */
   options?: string[];
   firstUp?: string[];
+  /** Tasks held back until a time. */
+  later?: Record<string, { at: string; by: string; note?: string }>;
   /** The runs going on now. */
   running?: RunHealth[];
   /** With full authority: it may run read-only commands (Claude Code), or what its CLI's sandbox allows. */
@@ -1611,8 +1642,31 @@ function chatsText(project: ProjectFile, lines: ChatLine[] | undefined): string 
     .join("\n");
 }
 
+/** A time on the person's computer, as the manager reads and writes it: "2026-12-09 10:00". */
+export function localTime(iso: string | number | Date): string {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Reads "2026-12-09 10:00" (the person's local time) or an ISO time; null when it is not one. */
+export function parseLocalTime(text: string): string | null {
+  const s = text.trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})(?::\d{2})?$/.exec(s);
+  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])) : new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+/** The local time zone, as "UTC+03:00". */
+function zoneText(): string {
+  const off = -new Date().getTimezoneOffset();
+  const sign = off >= 0 ? "+" : "-";
+  const a = Math.abs(off);
+  return `UTC${sign}${String(Math.floor(a / 60)).padStart(2, "0")}:${String(a % 60).padStart(2, "0")}`;
+}
+
 /** The plan as the manager sees it: with what goes first, and how often a task failed or was sent back. */
-function planText(project: ProjectFile, board: Board, firstUp: string[] = []): string {
+function planText(project: ProjectFile, board: Board, firstUp: string[] = [], later: Record<string, { at: string; by: string; note?: string }> = {}): string {
   return project.tasks
     .map((t) => {
       const v = board.byId.get(t.id);
@@ -1621,7 +1675,13 @@ function planText(project: ProjectFile, board: Board, firstUp: string[] = []): s
       const failed = v?.runtime.history.filter((e) => e.type === "failed").length ?? 0;
       const back = v?.runtime.history.filter((e) => e.type === "note" && e.message?.startsWith("Manager: sent back")).length ?? 0;
       const at = firstUp.indexOf(t.id);
-      const marks = [at >= 0 ? `FIRST #${at + 1}` : "", failed ? `failed ${failed}×` : "", back ? `sent back ${back}×` : ""].filter(Boolean);
+      const l = later[t.id] && Date.parse(later[t.id]!.at) > Date.now() ? later[t.id] : undefined;
+      const marks = [
+        at >= 0 ? `FIRST #${at + 1}` : "",
+        l ? `LATER: held back until ${localTime(l.at)} (${l.by}${l.note ? `: ${clip(l.note, 80)}` : ""})` : "",
+        failed ? `failed ${failed}×` : "",
+        back ? `sent back ${back}×` : "",
+      ].filter(Boolean);
       return `${t.id} | ${clip(t.title, 90)} | ${t.agent}${holder} | ${v?.status ?? "?"}${deps}${marks.length ? ` | ${marks.join(", ")}` : ""}`;
     })
     .join("\n");
@@ -1905,6 +1965,7 @@ Do what it asks with the actions you have, on the tasks listed below (a finished
   const proposals = board.proposals.filter((p) => p.state === "open");
   const notes = openNotes(board);
   return `You are the manager of the project "${project.project.name}" in AI Tracking System, standing in for the person while they are away. AI chats work on the tasks of the plan, and automatic dispatch sends ready tasks to free chats. Your job is to keep the work moving: decide what the person would decide when it is safe and easy to undo, answer the chats, and keep the plan up to date. You only read (you may look at the files in this folder${reviewsWork(settings) ? ", and run the read-only git and gh commands named below to review finished work" : ""}); the app carries out the actions you return.
+It is ${localTime(Date.now())} now on the person's computer (${zoneText()}); write times that way.
 
 ACTIONS
 - reply: answer a chat waiting on a task (its question, the approval of its plan, "go on"). Be concrete and decisive. Prefer the chat's own recommendation when it is sensible.
@@ -1915,6 +1976,7 @@ ACTIONS
 - close: mark problems of a task resolved or ignored when nothing has to be done about them.
 - leave: leave something for the person, in one clear sentence, when only they can do it.
 A problem titled "${WINDOW_ASKS}…" is Claude Code's own question in the chat's Terminal window, before or during its work: answer it with "choose" (the app picks that option in the window). Questions about the chat's own folders are answered by the app already; the full access warning is the person's. "This session belongs to another account" comes when a conversation started under another sign-in is resumed: pick "Copy to … and continue" when the person said so (a standing note) — the app then confirms Claude Code's "Copy this session to …?" itself —, or start a new conversation for the chat ("fresh"); otherwise leave it for the person.
+- schedule: hold a task back until a time ("task", "at": local date and time "YYYY-MM-DD HH:MM", "note": why; "at": null lets it go). When the person says to look at a task later — tomorrow, in two days at 10:00 — or, with full authority, when you decide it waits for a time: until then automatic dispatch does not send it and you leave it alone (LATER in the plan); at that time it goes first. Do not park such a task with "wait" or reopen it to keep it from starting: schedule it. Not for a task a chat is at work on.
 - settings: change the app's settings under APP SETTINGS ("autoDispatch": true or false, "atOnce": how many chats run at once, "review": "manager" or "person" for who reviews finished work, "chats": "never", "asked" or "auto" for when you add and remove chats, "note": why). Only when the person asks in their message, or, for automatic dispatch and "at once", with full authority. Who reviews finished work and whether you add or remove chats are only ever changed when the person asks.
 A problem marked [asks permission] or [needs permission] is not something its chat can fix: do not reply asking it to get the permission, another environment or a workaround${settings.fullAuthority ? "; grant it" : "; leave it for the person (one sentence, saying which permission)"}.${reviewActions(settings)}${authorityActions(settings)}${chatActions(settings)}
 - plan: fold the proposals and notes into the plan (rules below).
@@ -1946,7 +2008,7 @@ ${PLAN_RULES}
 - Write titles, instructions and acceptance in ${language}.
 
 Answer with one JSON object in a \`\`\`json fence, and nothing after it:
-{"actions":[{"type":"reply","task":"<id>","text":"…"},{"type":"settings","autoDispatch":true,"atOnce":2,"review":"manager","note":"…"},{"type":"choose","task":"<id>","issue":0,"choice":0},{"type":"allow","task":"<id>"},{"type":"wait","task":"<id>","for":["<task id>"]},{"type":"resend","task":"<id>","note":"…"},{"type":"close","task":"<id>","issues":[0],"state":"resolved"},{"type":"leave","task":"<id>","message":"…"}${reviewShapes(settings)}${
+{"actions":[{"type":"reply","task":"<id>","text":"…"},{"type":"settings","autoDispatch":true,"atOnce":2,"review":"manager","note":"…"},{"type":"schedule","task":"<id>","at":"YYYY-MM-DD HH:MM","note":"…"},{"type":"choose","task":"<id>","issue":0,"choice":0},{"type":"allow","task":"<id>"},{"type":"wait","task":"<id>","for":["<task id>"]},{"type":"resend","task":"<id>","note":"…"},{"type":"close","task":"<id>","issues":[0],"state":"resolved"},{"type":"leave","task":"<id>","message":"…"}${reviewShapes(settings)}${
     settings.fullAuthority
       ? ',{"type":"grant","task":"<id>","issue":0},{"type":"assign","task":"<id>","to":"<chat id>","note":"…"},{"type":"drop","task":"<id>","note":"…"},{"type":"tune","chat":"<chat id>","model":"…","effort":"…","note":"…"},{"type":"next","task":"<id>","note":"…"},{"type":"depend","task":"<id>","on":["<task id>"],"note":"…"},{"type":"stop","chat":"<chat id>","note":"…"},{"type":"send","task":"<id>","note":"…"},{"type":"fresh","chat":"<chat id>","task":"<id>","note":"…"},{"type":"settle","task":"<id>","to":"review","note":"…"}'
       : ""
@@ -1984,6 +2046,6 @@ CHATS (id | name | role${context.chats?.length ? " | CLI · model · effort · a
 ${chatsText(project, context.chats)}
 ${context.options?.length ? `\nCLI OPTIONS (models and efforts each CLI takes; "default" is the CLI's own)\n${context.options.join("\n")}\n` : ""}
 TASKS OF THE PLAN (id | title | chat | status | depends on | marks)
-${planText(project, board, context.firstUp)}
+${planText(project, board, context.firstUp, context.later)}
 `;
 }

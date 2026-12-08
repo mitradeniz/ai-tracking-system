@@ -1149,6 +1149,69 @@ describe("agent runners", () => {
     expect(state.settings.firstUp).toEqual([]);
   });
 
+  it("holds a task back until a time: automatic dispatch leaves it alone, then gives it first", { timeout: 25000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    await setRunner("a", { provider: "codex" });
+    await setRunner("b", { provider: "codex" });
+    const soon = new Date(Date.now() + 2500).toISOString();
+    let res = await call("POST", `/api/projects/${key}/later`, { task: "T1", at: soon, note: "after the meeting" });
+    expect(res.status).toBe(200);
+    expect(res.json.later.T1).toMatchObject({ by: "person", note: "after the meeting" });
+    // Times that passed, or a task a chat is not finished with, are refused.
+    expect((await call("POST", `/api/projects/${key}/later`, { task: "T1", at: "2020-01-01T10:00:00Z" })).status).toBe(400);
+    expect((await call("POST", `/api/projects/${key}/later`, { task: "NOPE", at: soon })).status).toBe(404);
+    expect((await call("POST", `/api/projects/${key}/later`, { task: "T3", at: soon }, false)).status).toBe(401);
+    await call("POST", `/api/projects/${key}/runners`, { autoDispatch: true, maxConcurrent: 2 });
+    // T3 (Agent B) goes; T1 (Agent A) waits for its time, though Agent A is free.
+    await waitFor("T3", "done");
+    expect(await statusOf("T1")).toBe("ready");
+    // At its time it goes, and leaves the list.
+    await waitFor("T1", "done", 9000);
+    expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.later).toBeUndefined();
+    // Let go before its time: it goes at once.
+    await call("POST", `/api/projects/${key}/later`, { task: "T2", at: new Date(Date.now() + 3_600_000).toISOString() });
+    await new Promise((r) => setTimeout(r, 700));
+    expect(await statusOf("T2")).toBe("ready");
+    res = await call("POST", `/api/projects/${key}/later`, { task: "T2", at: null });
+    expect(res.json.later).toBeUndefined();
+    await waitFor("T2", "done");
+  });
+
+  it("lets the manager hold a task back when the person asks, and leaves it alone until then", { timeout: 20000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    const look = async (actions: unknown[]) => {
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions, reply: "ok" });
+      const before = (await managerState()).log.length;
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "we look at T3 tomorrow at 10" });
+      let state = await managerState();
+      for (let i = 0; i < 250 && !(state.log.length > before && state.log[0]?.state === "done"); i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        state = await managerState();
+      }
+      return state.log[0].actions as Array<{ type: string; ok: boolean; detail: string }>;
+    };
+    try {
+      await call("POST", `/api/projects/${key}/manager`, { provider: "codex", binary: FAKE });
+      const tomorrow = new Date(Date.now() + 86_400_000);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const at = `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())} 10:00`;
+      let actions = await look([{ type: "schedule", task: "T3", at, note: "the person looks at it then" }]);
+      expect(actions[0]).toMatchObject({ type: "schedule", ok: true, detail: `T3: until ${at} — the person looks at it then` });
+      const later = (await call("GET", `/api/projects/${key}/runners`)).json.settings.later;
+      expect(later.T3).toMatchObject({ by: "person", note: "the person looks at it then" });
+      const prompt = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!.stdin;
+      expect(prompt).toMatch(/It is \d{4}-\d{2}-\d{2} \d{2}:\d{2} now on the person's computer \(UTC[+-]\d{2}:\d{2}\)/);
+      // Until then it leaves it alone; letting it go is allowed.
+      actions = await look([{ type: "send", task: "T3" }, { type: "schedule", task: "T3", at: null }]);
+      expect(actions.map((x) => `${x.type}:${x.ok}`)).toEqual(["send:false", "schedule:true"]);
+      expect(actions[0]!.detail).toContain(`T3 waits until ${at}`);
+      expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.later).toBeUndefined();
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
   it("in saving mode gives each task a conversation of its own and passes on what chats checked", { timeout: 20000 }, async () => {
     process.env.FAKE_FORMAT = "claude";
     process.env.FAKE_SCENARIO = "facts";

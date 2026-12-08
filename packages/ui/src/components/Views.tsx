@@ -4,6 +4,7 @@ import type { TaskSnapshot } from "@aitrack/core";
 import { api, copyText } from "../api.ts";
 import { useI18n } from "../i18n.ts";
 import {
+  heldUntil,
   activeRun,
   agentName,
   cardNote,
@@ -111,7 +112,9 @@ export function LanesView({
         const holding = (av?.holding ?? []).map((id) => model.snap.get(id)).filter((s): s is TaskSnapshot => Boolean(s));
         const sendable = (av?.dispatchable ?? []).map((id) => model.snap.get(id)).filter((s): s is TaskSnapshot => Boolean(s));
         const own = board.tasks.filter((s) => model.task.get(s.id)?.agent === agent.id);
-        const readyBusy = own.filter((s) => s.status === "ready" && !s.dispatchable).sort(urgency);
+        // Held back until a time ("we look at it tomorrow"): apart from what waits for a free chat.
+        const later = own.filter((s) => (s.status === "ready" || s.status === "waiting") && heldUntil(model, s.id)).sort((a, b) => Date.parse(heldUntil(model, a.id)!.at) - Date.parse(heldUntil(model, b.id)!.at));
+        const readyBusy = own.filter((s) => s.status === "ready" && !s.dispatchable && !later.includes(s)).sort(urgency);
         const waiting = own.filter((s) => s.status === "waiting").sort(step);
         const review = own.filter((s) => s.status === "review");
         // Parked until other tasks are done: the chat is free for other work meanwhile.
@@ -125,7 +128,7 @@ export function LanesView({
         const isIdle = av?.hasRoom ?? true;
         const helped = helpedChats(model.tasks, agent.id);
         const empty =
-          holding.length + parked.length + sendable.length + failed.length + review.length + readyBusy.length + waiting.length + doneAll.length === 0;
+          holding.length + parked.length + sendable.length + failed.length + review.length + readyBusy.length + later.length + waiting.length + doneAll.length === 0;
 
         const section = (title: string, items: TaskSnapshot[], extra?: React.ReactNode) =>
           items.length > 0 && (
@@ -259,7 +262,8 @@ export function LanesView({
             {section(t("problems"), doneWithProblems)}
             {section(t("inReview"), review)}
             {section(t("readyBusy"), readyBusy)}
-            {section(t("upcoming"), waiting)}
+            {section(t("later_section"), later)}
+            {section(t("upcoming"), waiting.filter((s) => !later.includes(s)))}
             {done.length > 0 && (
               <div className="lane-section">
                 <h3>

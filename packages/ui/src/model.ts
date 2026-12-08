@@ -17,18 +17,35 @@ export interface Model {
 
 export function buildModel(detail: ProjectDetail, runners: RunnerState | null = null): Model | null {
   if (!detail.project || !detail.board) return null;
+  // Tasks held back until a time are not to be sent now.
+  const now = Date.now();
+  const held = new Set(Object.entries(runners?.settings.later ?? {}).filter(([, l]) => Date.parse(l.at) > now).map(([id]) => id));
+  const project = detail.project;
+  if (held.size) {
+    const board = detail.board;
+    detail = {
+      ...detail,
+      project,
+      board: {
+        ...board,
+        tasks: board.tasks.map((t) => (held.has(t.id) && t.dispatchable ? { ...t, dispatchable: false } : t)),
+        agents: board.agents.map((a) => ({ ...a, dispatchable: a.dispatchable.filter((id) => !held.has(id)) })),
+      },
+    };
+  }
   const eventsByTask = new Map<string, TrackEvent[]>();
   for (const e of detail.events) {
     const list = eventsByTask.get(e.task) ?? [];
     list.push(e);
     eventsByTask.set(e.task, list);
   }
+  const board = detail.board!;
   return {
     detail,
-    tasks: detail.project.tasks,
-    task: new Map(detail.project.tasks.map((t) => [t.id, t])),
-    snap: new Map(detail.board.tasks.map((t) => [t.id, t])),
-    agent: new Map(detail.project.agents.map((a) => [a.id, a])),
+    tasks: project.tasks,
+    task: new Map(project.tasks.map((t) => [t.id, t])),
+    snap: new Map(board.tasks.map((t) => [t.id, t])),
+    agent: new Map(project.agents.map((a) => [a.id, a])),
     eventsByTask,
     runners: runners && detail.key ? runners : null,
   };
@@ -579,4 +596,21 @@ export function contextPercent(run: RunSummary | undefined): number | null {
 /** The chat's latest run that reported context usage. */
 export function lastContextRun(model: Model, agentId: string): RunSummary | undefined {
   return model.runners?.runs.find((r) => r.agent === agentId && r.usage?.context);
+}
+
+/** When a task is held back until (a time to come), and who said so; undefined otherwise. */
+export function heldUntil(model: Model, taskId: string): { at: string; by: "person" | "manager"; note?: string } | undefined {
+  const l = model.runners?.settings.later?.[taskId];
+  return l && Date.parse(l.at) > Date.now() ? l : undefined;
+}
+
+/** A time to come, short: "today 10:00", "tomorrow 10:00", "Dec 11, 10:00". */
+export function whenText(iso: string, t: T, lang: string): string {
+  const d = new Date(iso);
+  const hm = d.toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(d) - day(new Date())) / 86_400_000);
+  if (diff === 0) return t("later_today", { time: hm });
+  if (diff === 1) return t("later_tomorrow", { time: hm });
+  return `${d.toLocaleDateString(lang, { day: "numeric", month: "short", weekday: "short" })} ${hm}`;
 }

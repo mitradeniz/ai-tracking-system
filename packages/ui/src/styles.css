@@ -6710,3 +6710,34 @@ details.advanced[open] {
 .small-seg button {
   font-size: 12px;
 }
+
+/* A task held back until a time. */
+.later-row {
+  align-items: center;
+  gap: 4px;
+}
+.later-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-sm);
+}
+.later-when {
+  width: auto;
+}
+.later-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.later-mark {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}

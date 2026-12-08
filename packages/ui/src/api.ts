@@ -207,6 +207,8 @@ export interface RunnerState {
     /** How new chats start: the person's template for this project, and the one for all projects. */
     newChat?: ChatRunner;
     newChatAll?: ChatRunner;
+    /** Tasks held back until a time: automatic dispatch and the manager leave them alone until then. */
+    later?: Record<string, { at: string; by: "person" | "manager"; note?: string }>;
   };
   /** What chats checked about the environment and the project, newest last. */
   facts?: Array<{ text: string; task?: string; agent?: string; at: string }>;
@@ -568,6 +570,9 @@ export const api = {
     request<{ facts: NonNullable<RunnerState["facts"]> }>("POST", `/api/projects/${enc(key)}/facts/remove`, texts === "all" ? { all: true } : { texts }),
   saveRunner: (key: string, agent: string, runner: Partial<ChatRunner>) =>
     request<ChatRunner>("POST", `/api/projects/${enc(key)}/runners/${enc(agent)}`, { runner }),
+  /** Holds a task back until a time (ISO), or (null) lets it go. */
+  holdUntil: (key: string, task: string, at: string | null, note?: string) =>
+    request<RunnerState["settings"]>("POST", `/api/projects/${enc(key)}/later`, { task, at, note }),
   /** How new chats start (null clears it): for this project, or for all projects. */
   saveNewChat: (key: string, scope: "project" | "all", runner: Partial<ChatRunner> | null) =>
     request<RunnerState["settings"]>("POST", `/api/projects/${enc(key)}/newchat`, { scope, runner }),
