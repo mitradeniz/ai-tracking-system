@@ -56,6 +56,10 @@ export interface LiveWindow extends WindowMeta {
   autoContinue?: boolean;
   /** The reset of the limit it hit last, so the same notice drawn again is taken once. */
   limitUntil?: number;
+  /** The reset of a limit it has gone on past: the old notice drawn again is not a new limit. */
+  limitPast?: number;
+  /** The tracker is ending its session: no message goes into it any more. */
+  closing?: boolean;
   /** It ended its turn watching something it started (a gate, a monitor): what, and until when. */
   watchWhat?: string;
   watchUntil?: number;
@@ -394,6 +398,7 @@ export class TerminalWindows {
 
   /** Ends the session in the window (the relay passes it on to Claude Code), and waits a little for it. */
   async close(w: LiveWindow, waitMs = 8000): Promise<boolean> {
+    w.closing = true;
     let pid = 0;
     try {
       pid = Number(readFileSync(this.file(w.run, "pid"), "utf8").trim());
@@ -411,6 +416,7 @@ export class TerminalWindows {
     while (Date.now() < until && this.alive(w)) await sleep(200);
     const gone = !this.alive(w);
     if (gone) this.drop(w);
+    else w.closing = undefined;
     return gone;
   }
 }

@@ -14,7 +14,7 @@ import { openInTerminal, promptArgument, RELAY, terminalAppName, terminalScript 
 import { TerminalWindows, type LiveWindow } from "./windows.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
 import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ProviderId, type RunUsage } from "./providers.ts";
-import { fromTemplate, normalizeRunner, splitDirs, type Fact, type Later, type ProjectRunners, type RunnerStore, type SessionUsage } from "./store.ts";
+import { fromTemplate, normalizeRunner, splitDirs, type Fact, type Later, type ProjectPatch, type ProjectRunners, type RunnerStore, type SessionUsage } from "./store.ts";
 
 /** "terminal": handed to a Terminal window (an interactive Claude Code session the board follows through hooks). */
 export type RunState = "running" | "waiting" | "finished" | "failed" | "stopped" | "terminal";
@@ -231,6 +231,8 @@ const CONTINUE_AFTER_LIMIT =
 /** The run settings the app shows; what the tracker keeps for itself (sessions, counters) stays out. */
 export type PublicRunners = Pick<ProjectRunners, "autoDispatch" | "maxConcurrent" | "chats" | "manager" | "extraDirs"> & {
   saving: boolean;
+  /** The window of a finished task is closed at the end of its turn. */
+  closeDone: boolean;
   /** Tasks put first that no chat has started yet, in order: automatic dispatch gives these first. */
   firstUp: string[];
   /** The person's template for new chats of this project, and the one for all projects. */
@@ -480,7 +482,11 @@ export class RunManager extends EventEmitter {
     } catch {
       // No limits.
     }
-    this.manager.on("changed", ({ key }: { key: string }) => this.scheduleAuto(key));
+    this.manager.on("changed", ({ key }: { key: string }) => {
+      // A task approved, settled or marked done while its window waits: that window closes first.
+      this.closeFinished(key);
+      this.scheduleAuto(key);
+    });
     // What a chat checked is kept for the others.
     this.manager.on("facts", ({ key, task, agent, facts }: { key: string; task?: string; agent?: string; facts: string[] }) => {
       void this.store
@@ -608,7 +614,7 @@ export class RunManager extends EventEmitter {
     return runner;
   }
 
-  async saveProject(key: string, patch: { autoDispatch?: boolean; maxConcurrent?: number; saving?: boolean; extraDirs?: string }): Promise<PublicRunners> {
+  async saveProject(key: string, patch: ProjectPatch): Promise<PublicRunners> {
     this.manager.context(key);
     let p: ProjectRunners;
     try {
@@ -620,6 +626,7 @@ export class RunManager extends EventEmitter {
     // Switching automatic dispatch on again releases the chats the person stopped.
     if (patch.autoDispatch === true) for (const h of [...this.held]) if (h.startsWith(`${key}:`)) this.held.delete(h);
     this.emit("runners", { key });
+    if (patch.closeDone === true) this.closeFinished(key);
     this.scheduleAuto(key);
     return settings;
   }
@@ -632,6 +639,7 @@ export class RunManager extends EventEmitter {
       chats: p.chats,
       manager: p.manager,
       saving: p.saving === true,
+      closeDone: p.closeDone === true,
       ...(p.extraDirs && { extraDirs: p.extraDirs }),
       ...(p.newChat && { newChat: p.newChat }),
       ...(all && { newChatAll: all }),
@@ -1318,6 +1326,7 @@ export class RunManager extends EventEmitter {
       throw new HttpError(409, "This chat's Terminal window is still open and the tracker cannot type in it (Python 3 was not found on this Mac): write to it there, or quit Claude in that window (/exit) and send again.");
     }
     if (w.relay === undefined) throw new HttpError(409, "This chat's Terminal window is still opening: send again in a moment.");
+    if (w.closing) throw new HttpError(409, "This chat's Terminal window is closing: send again in a moment, and it opens a new one.");
     if (w.question) {
       throw new HttpError(409, `This chat's Terminal window waits for an answer to its question: "${w.question.text}". Pick an option on the task's card, or answer it in the window.`);
     }
@@ -1425,7 +1434,8 @@ export class RunManager extends EventEmitter {
         const news = this.terminals.limitNews(fresh);
         if (news.used) w.usage = news.used;
         if (news.hit) await this.windowLimit(w, news.hit, news.autoContinue === true);
-        else if (news.autoContinue && w.autoContinue === undefined) w.autoContinue = true;
+        // "Continuing automatically" says something only while the window waits for its limit.
+        else if (news.autoContinue && w.limitUntil !== undefined && w.autoContinue === undefined) w.autoContinue = true;
       }
       if (!w.idleChecked) {
         w.idleChecked = true;
@@ -1438,10 +1448,7 @@ export class RunManager extends EventEmitter {
         w.autoContinue = undefined;
         // Working again after the limit it hit (the reset came, or the person went on with extra
         // usage): the CLI no longer waits, and other chats on it get work again.
-        if (w.limitUntil !== undefined) {
-          this.liftLimit(limitKeyOf(this.store.chat(w.key, w.agent)), w.limitUntil);
-          w.limitUntil = undefined;
-        }
+        this.pastLimit(w);
         await this.goesOn(w);
         // What it watched told it something: it works on, no longer only watches.
         if (w.watchUntil !== undefined) await this.backFromWatch(w);
@@ -1518,6 +1525,8 @@ export class RunManager extends EventEmitter {
     const name = PROVIDER_INFO.claude.name;
     const hit = usageLimit(line, Date.now(), { provider: "claude", windowStart: this.windows.get(id) });
     if (!hit) return;
+    // The notice of a limit it has gone on past, drawn again as the screen changes: nothing new.
+    if (w.limitPast === hit.until) return;
     w.busy = false;
     w.activeSince = undefined;
     w.autoContinue = autoContinue || w.autoContinue === true;
@@ -1537,6 +1546,38 @@ export class RunManager extends EventEmitter {
       }
     } catch {
       // The project is no longer open.
+    }
+  }
+
+  /**
+   * The window works again after the limit it hit (the reset came, or the person went on with extra
+   * usage): it no longer waits for it, and other chats on that CLI get work again.
+   */
+  private pastLimit(w: LiveWindow): void {
+    w.autoContinue = undefined;
+    if (w.limitUntil === undefined) return;
+    w.limitPast = w.limitUntil;
+    w.limitUntil = undefined;
+    this.liftLimit(limitKeyOf(this.store.chat(w.key, w.agent)), w.limitPast);
+  }
+
+  /**
+   * A CLI's limit is over (its reset came, or the person said so): its windows no longer wait for it,
+   * except one whose task the limit stopped, which Claude Code goes on with by itself.
+   */
+  private windowsPastLimit(id: string): void {
+    for (const w of this.terminals.list()) {
+      if (w.limitUntil === undefined && !w.autoContinue) continue;
+      try {
+        if (limitKeyOf(this.store.chat(w.key, w.agent)) !== id) continue;
+        const view = this.manager.context(w.key).board.byId.get(w.task);
+        if (w.autoContinue && view?.status === "blocked" && parseLimitReason(view.runtime.reason)) continue;
+      } catch {
+        // The project is no longer open: the window does not wait for anything of it.
+      }
+      w.autoContinue = undefined;
+      if (w.limitUntil !== undefined) w.limitPast = w.limitUntil;
+      w.limitUntil = undefined;
     }
   }
 
@@ -1719,9 +1760,50 @@ export class RunManager extends EventEmitter {
     const w = this.terminals.of(key, agent);
     if (!w) return false;
     this.note(w, "■ The window's session was ended from the tracker.");
-    const gone = await this.terminals.close(w);
-    this.emit("runners", { key });
+    return this.endWindow(w);
+  }
+
+  /**
+   * Ends a window's session. Meanwhile nothing is written into it; once it is gone, the chat's next
+   * task goes out at once (in a window of its own), instead of when something else happens.
+   */
+  private async endWindow(w: LiveWindow, waitMs?: number): Promise<boolean> {
+    const gone = await this.terminals.close(w, waitMs);
+    this.emit("runners", { key: w.key });
+    if (gone) this.scheduleAuto(w.key);
+    else this.note(w, "⚠ The window's session did not end; quit Claude Code there (/exit) or close the window.");
     return gone;
+  }
+
+  /**
+   * With "close finished windows" on: a window whose task is finished (in review or done) and whose
+   * turn is over closes, so its chat's next task opens a window of its own. A window still at work,
+   * asking something or watching what it started stays (one given a new task is on that task).
+   */
+  private closeFinished(key: string): void {
+    let settings: ProjectRunners;
+    try {
+      settings = this.store.project(key);
+    } catch {
+      return;
+    }
+    if (!settings.closeDone) return;
+    let board;
+    try {
+      board = this.manager.context(key).board;
+    } catch {
+      return;
+    }
+    const now = Date.now();
+    for (const w of this.terminals.list()) {
+      if (w.key !== key || w.closing || w.busy || w.question || (w.watchUntil ?? 0) > now) continue;
+      const status = board.byId.get(w.task)?.status;
+      if (status !== "review" && status !== "done") continue;
+      if (!this.terminals.alive(w)) continue;
+      w.closing = true;
+      this.note(w, `■ ${w.task} is finished: this window's session ends; the chat's next task opens a window of its own.`);
+      void this.endWindow(w).catch((e) => this.emit("warning", e));
+    }
   }
 
   /**
@@ -1733,9 +1815,8 @@ export class RunManager extends EventEmitter {
     for (const w of this.terminals.list()) {
       if (w.key !== key || w.task !== task || w.agent === keep || !this.terminals.alive(w)) continue;
       this.note(w, `■ Task ${task} went to ${keep ?? "another chat"}: this window's session ends.`);
-      if (await this.terminals.close(w)) ended.push(w.agent);
+      if (await this.endWindow(w)) ended.push(w.agent);
     }
-    if (ended.length) this.emit("runners", { key });
     return ended;
   }
 
@@ -1752,6 +1833,7 @@ export class RunManager extends EventEmitter {
     this.terminals.checkRelay(w);
     if (w.relay === false) return "the tracker cannot type in its Terminal window (no Python 3 on this Mac)";
     if (w.relay === undefined) return "its Terminal window is still opening";
+    if (w.closing) return "its Terminal window is closing";
     if (w.question) return `its Terminal window waits for an answer: "${w.question.text}"`;
     if (w.busy) return `it is working in its Terminal window (task ${w.task})`;
     if (w.autoContinue) return "Claude Code goes on by itself in its Terminal window when the usage limit resets";
@@ -1918,25 +2000,20 @@ export class RunManager extends EventEmitter {
    * automatic dispatch leaves it alone until it gets a message. With a note (the manager's), the task
    * waits with that reason instead, and the chat is not held.
    */
-  stop(runId: string, options: { note?: string } = {}): RunSummary {
+  stop(runId: string, options: { note?: string } = {}): RunSummary | null {
     const run = this.runs.get(runId);
-    if (!run) throw new HttpError(404, `Unknown run "${runId}"`);
     const note = options.note?.trim();
+    if (!run) {
+      // A window that was open before the app started again: its run is not known here, the window is.
+      const w = this.terminals.list().find((x) => x.current === runId || x.run === runId);
+      if (!w || !this.terminals.alive(w)) throw new HttpError(404, `Unknown run "${runId}"`);
+      this.stopWindow(w, note);
+      return null;
+    }
     // A run in a Terminal window: its window's session ends.
     if (run.inTerminal) {
       const w = this.terminals.of(run.key, run.agent);
-      if (w && w.current === run.id) {
-        if (!note) this.held.add(`${run.key}:${run.agent}`);
-        void this.closeWindow(run.key, run.agent)
-          .then(() => {
-            if (!note) return undefined;
-            // Only a task still at work waits with the note; a finished, approved or parked task keeps its status.
-            const status = this.manager.context(run.key).board.byId.get(run.task)?.status;
-            if (status !== "dispatched" && status !== "in_progress") return undefined;
-            return this.manager.addEvent(run.key, { type: "blocked", task: run.task, agent: run.agent, reason: clip(note, 1000) }, "runner").then(() => undefined);
-          })
-          .catch(() => undefined);
-      }
+      if (w && w.current === run.id) this.stopWindow(w, note);
       return this.summary(run);
     }
     if (run.state !== "running" || !run.child) return this.summary(run);
@@ -1950,6 +2027,25 @@ export class RunManager extends EventEmitter {
       if (run.child === child) this.kill(run, "SIGKILL");
     }, 5000).unref?.();
     return this.summary(run);
+  }
+
+  /**
+   * Ends the session of a window, for the person (its chat is then held) or the manager (with its
+   * note, a task still at work waits with it).
+   */
+  private stopWindow(w: LiveWindow, note: string | undefined): void {
+    const { key, agent, task } = w;
+    if (!note) this.held.add(`${key}:${agent}`);
+    w.closing = true;
+    void this.closeWindow(key, agent)
+      .then(() => {
+        if (!note) return undefined;
+        // Only a task still at work waits with the note; a finished, approved or parked task keeps its status.
+        const status = this.manager.context(key).board.byId.get(task)?.status;
+        if (status !== "dispatched" && status !== "in_progress") return undefined;
+        return this.manager.addEvent(key, { type: "blocked", task, agent, reason: clip(note, 1000) }, "runner").then(() => undefined);
+      })
+      .catch(() => undefined);
   }
 
   private kill(run: Run, signal: NodeJS.Signals): void {
@@ -2090,6 +2186,16 @@ export class RunManager extends EventEmitter {
     }
   }
 
+  /** Whether a task is finished: in review or done. */
+  private finished(key: string, task: string): boolean {
+    try {
+      const status = this.manager.context(key).board.byId.get(task)?.status;
+      return status === "review" || status === "done";
+    } catch {
+      return false;
+    }
+  }
+
   /** Whether a Terminal window this chat was opened in still runs its session. */
   openWindow(key: string, agent: string): boolean {
     return Boolean(this.terminals.of(key, agent));
@@ -2102,7 +2208,14 @@ export class RunManager extends EventEmitter {
     for (const w of this.terminals.list()) {
       if (w.sessionId !== signal.sessionId) continue;
       w.busy = signal.event !== "stop";
-      if (signal.event === "stop") this.scheduleAuto(w.key);
+      // It used a tool: the model answers again, so the limit it hit is over for it.
+      if (signal.event === "tool") this.pastLimit(w);
+      if (signal.event === "stop") {
+        // Its task is finished: there is nothing it goes on with by itself.
+        if (w.autoContinue && this.finished(w.key, w.task)) w.autoContinue = undefined;
+        this.closeFinished(w.key);
+        this.scheduleAuto(w.key);
+      }
     }
     const run = [...this.runs.values()].reverse().find((r) => r.inTerminal && r.sessionId === signal.sessionId);
     if (run && (run.state === "terminal" || run.state === "waiting" || run.state === "finished")) {
@@ -2344,6 +2457,8 @@ export class RunManager extends EventEmitter {
     // A new window starts with the next run.
     this.windows.delete(id);
     await this.persistLimits();
+    // Windows that waited for it take messages again; one whose task it stopped goes on by itself.
+    this.windowsPastLimit(id);
     for (const key of this.manager.keys()) {
       let board;
       try {
@@ -2376,6 +2491,7 @@ export class RunManager extends EventEmitter {
     const limit = this.limits.get(id);
     if (!limit || limit.until !== until) return;
     this.limits.delete(id);
+    this.windowsPastLimit(id);
     const timer = this.limitTimers.get(id);
     if (timer) clearTimeout(timer);
     this.limitTimers.delete(id);

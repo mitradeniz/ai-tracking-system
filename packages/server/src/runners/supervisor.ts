@@ -744,6 +744,8 @@ export class Supervisor extends EventEmitter {
           if (!why) throw new Error("Say why it is stuck.");
           const health = this.runs.health(key).find((h) => h.agent === chat || (task && h.task === task));
           if (!health) throw new Error("No run of that chat or task is going on.");
+          // Its window went on to the chat's next task: ending it would end that one.
+          if (task && health.where === "terminal" && health.task !== task) throw new Error(`${health.agent}'s window went on to ${health.task}: it stays.`);
           if ((stops += 1) > MAX_STOPS) throw new Error(`At most ${MAX_STOPS} runs are stopped in one look.`);
           this.runs.stop(health.run, { note: `Stopped by the manager: ${why}` });
           await note(health.task, `stopped ${health.agent}'s run — ${why}`);
@@ -1184,8 +1186,9 @@ export class Supervisor extends EventEmitter {
   private async changeSettings(key: string, a: Record<string, unknown>, may: { asked: boolean; authority: boolean }): Promise<string> {
     const why = typeof a.note === "string" ? clip(a.note, 300) : "";
     const before = this.runs.store.project(key);
-    const patch: { autoDispatch?: boolean; maxConcurrent?: number } = {};
+    const patch: { autoDispatch?: boolean; maxConcurrent?: number; closeDone?: boolean } = {};
     if (typeof a.autoDispatch === "boolean" && a.autoDispatch !== before.autoDispatch) patch.autoDispatch = a.autoDispatch;
+    if (typeof a.closeDone === "boolean" && a.closeDone !== (before.closeDone === true)) patch.closeDone = a.closeDone;
     const atOnce = Number(a.atOnce ?? a.maxConcurrent);
     if (a.atOnce !== undefined || a.maxConcurrent !== undefined) {
       if (!Number.isInteger(atOnce) || atOnce < 1 || atOnce > 10) throw new Error("\"atOnce\" is a whole number from 1 to 10.");
@@ -1197,13 +1200,14 @@ export class Supervisor extends EventEmitter {
     const chatsChange = chats !== undefined && chats !== chatsPolicy(this.settings(key));
     if (chatsChange && !may.asked) throw new Error("Whether you add or remove chats is the person's to say: change it only when they ask you to.");
     if (!Object.keys(patch).length && !reviewChange && !chatsChange) throw new Error("The settings are so already.");
-    if (Object.keys(patch).length && !may.authority && !may.asked) throw new Error("Changing automatic dispatch needs full authority or the person's message; left for the person.");
+    if (Object.keys(patch).length && !may.authority && !may.asked) throw new Error("Changing automatic dispatch, \"at once\" or closing finished windows needs full authority or the person's message; left for the person.");
     if (reviewChange && !may.asked) throw new Error("Who reviews finished work is the person's to say: change it only when they ask you to.");
     const changes: string[] = [];
     if (Object.keys(patch).length) {
       await this.runs.saveProject(key, patch);
       if ("autoDispatch" in patch) changes.push(`automatic dispatch ${patch.autoDispatch ? "on" : "off"}`);
       if ("maxConcurrent" in patch) changes.push(`at once ${before.maxConcurrent} → ${patch.maxConcurrent}`);
+      if ("closeDone" in patch) changes.push(`the window of a finished task: ${patch.closeDone ? "closed by the app" : "stays open"}`);
     }
     if (reviewChange) {
       await this.runs.store.setManager(key, { review });
@@ -1459,7 +1463,14 @@ export class Supervisor extends EventEmitter {
   /** The app's settings the manager is shown. */
   private appSettings(key: string): AppSettings {
     const p = this.runs.store.project(key);
-    return { autoDispatch: p.autoDispatch, atOnce: p.maxConcurrent, saving: p.saving === true, review: approves({ ...p.manager, review: p.manager.review }) ? "manager" : "person", chats: chatsPolicy(p.manager) };
+    return {
+      autoDispatch: p.autoDispatch,
+      atOnce: p.maxConcurrent,
+      saving: p.saving === true,
+      review: approves({ ...p.manager, review: p.manager.review }) ? "manager" : "person",
+      chats: chatsPolicy(p.manager),
+      closeDone: p.closeDone === true,
+    };
   }
 
   /** The person removes notes that no longer hold (by their text), or all of them. */
@@ -1551,6 +1562,8 @@ export interface AppSettings {
   review: "manager" | "person";
   /** When the manager may add and remove chats. */
   chats?: "never" | "asked" | "auto";
+  /** The tracker closes the Terminal window of a finished task at the end of its turn. */
+  closeDone?: boolean;
 }
 
 /** What the manager is shown besides the board: the chats' settings, what each CLI offers, what goes first. */
@@ -1585,8 +1598,9 @@ APP SETTINGS (the person sees and changes these in the app; they ARE the rules a
 - automatic dispatch: ${app.autoDispatch ? "on" : "off"} · at once: ${app.atOnce} chat${app.atOnce === 1 ? "" : "s"} · saving mode: ${app.saving ? "on" : "off"}
 - finished work is reviewed by: ${app.review === "manager" ? "you, the manager" : "the person (do not approve or send back finished tasks unless the person asks you in a message)"}
 - adding and removing chats: ${app.chats === "auto" ? "you may, when the person asks or when the work needs it" : app.chats === "never" ? "only the person" : "you, only when the person asks in a message"}
+- the Terminal window of a finished task: ${app.closeDone ? "the app closes it when the task is in review or done and its turn is over, and the chat's next task opens a new window; do not stop it yourself" : "stays open, and the chat's next task is written into it"}
 ${changes.length ? `- changed by the person in the app (newest first): ${changes.slice(0, 8).map((c) => `${when(c.at)} ${c.text}`).join("; ")}
-` : ""}When the person gives a rule about one of these (how many chats run at once, automatic dispatch on or off, who reviews finished work, whether you add and remove chats, a new conversation or window for each task), it is that setting: change it with "settings"${authority ? ' (or "tune" with "session" for a chat)' : ""}, do not keep it as a standing note, and never stop runs or hold tasks back to keep to another number than "at once". A standing note that says otherwise is outdated, because the person changed the setting since: forget it.
+` : ""}When the person gives a rule about one of these (how many chats run at once, automatic dispatch on or off, who reviews finished work, whether you add and remove chats, a new conversation or window for each task, closing the window of a finished task), it is that setting: change it with "settings"${authority ? ' (or "tune" with "session" for a chat)' : ""}, do not keep it as a standing note, and never stop runs or hold tasks back to keep to another number than "at once". A standing note that says otherwise is outdated, because the person changed the setting since: forget it.
 `;
 }
 
@@ -1977,7 +1991,7 @@ ACTIONS
 - leave: leave something for the person, in one clear sentence, when only they can do it.
 A problem titled "${WINDOW_ASKS}…" is Claude Code's own question in the chat's Terminal window, before or during its work: answer it with "choose" (the app picks that option in the window). Questions about the chat's own folders are answered by the app already; the full access warning is the person's. "This session belongs to another account" comes when a conversation started under another sign-in is resumed: pick "Copy to … and continue" when the person said so (a standing note) — the app then confirms Claude Code's "Copy this session to …?" itself —, or start a new conversation for the chat ("fresh"); otherwise leave it for the person.
 - schedule: hold a task back until a time ("task", "at": local date and time "YYYY-MM-DD HH:MM", "note": why; "at": null lets it go). When the person says to look at a task later — tomorrow, in two days at 10:00 — or, with full authority, when you decide it waits for a time: until then automatic dispatch does not send it and you leave it alone (LATER in the plan); at that time it goes first. Do not park such a task with "wait" or reopen it to keep it from starting: schedule it. Not for a task a chat is at work on.
-- settings: change the app's settings under APP SETTINGS ("autoDispatch": true or false, "atOnce": how many chats run at once, "review": "manager" or "person" for who reviews finished work, "chats": "never", "asked" or "auto" for when you add and remove chats, "note": why). Only when the person asks in their message, or, for automatic dispatch and "at once", with full authority. Who reviews finished work and whether you add or remove chats are only ever changed when the person asks.
+- settings: change the app's settings under APP SETTINGS ("autoDispatch": true or false, "atOnce": how many chats run at once, "closeDone": true or false for the app closing the Terminal window of a finished task, "review": "manager" or "person" for who reviews finished work, "chats": "never", "asked" or "auto" for when you add and remove chats, "note": why). Only when the person asks in their message, or, for automatic dispatch, "at once" and "closeDone", with full authority. Who reviews finished work and whether you add or remove chats are only ever changed when the person asks.
 A problem marked [asks permission] or [needs permission] is not something its chat can fix: do not reply asking it to get the permission, another environment or a workaround${settings.fullAuthority ? "; grant it" : "; leave it for the person (one sentence, saying which permission)"}.${reviewActions(settings)}${authorityActions(settings)}${chatActions(settings)}
 - plan: fold the proposals and notes into the plan (rules below).
 At most one action per task, plus "close" (put "close" before the action it makes possible).

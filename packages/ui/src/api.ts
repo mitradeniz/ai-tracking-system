@@ -202,6 +202,8 @@ export interface RunnerState {
     chats: Record<string, ChatRunner>;
     saving?: boolean;
     extraDirs?: string;
+    /** The Terminal window of a finished task closes at the end of its turn (the chat's next task opens a new one). */
+    closeDone?: boolean;
     /** Tasks put first for automatic dispatch, in order (none started yet). */
     firstUp?: string[];
     /** How new chats start: the person's template for this project, and the one for all projects. */
@@ -564,7 +566,7 @@ export const api = {
   providers: (refresh = false) =>
     request<{ providers: DetectedProvider[] }>("GET", `/api/providers${refresh ? "?refresh=1" : ""}`).then((r) => r.providers),
   runners: (key: string) => request<RunnerState>("GET", `/api/projects/${enc(key)}/runners`),
-  saveRunnerProject: (key: string, patch: { autoDispatch?: boolean; maxConcurrent?: number; saving?: boolean; extraDirs?: string }) =>
+  saveRunnerProject: (key: string, patch: { autoDispatch?: boolean; maxConcurrent?: number; saving?: boolean; extraDirs?: string; closeDone?: boolean }) =>
     request<RunnerState["settings"]>("POST", `/api/projects/${enc(key)}/runners`, patch),
   removeFacts: (key: string, texts: string[] | "all") =>
     request<{ facts: NonNullable<RunnerState["facts"]> }>("POST", `/api/projects/${enc(key)}/facts/remove`, texts === "all" ? { all: true } : { texts }),
@@ -583,7 +585,7 @@ export const api = {
     request<RunSummary>("POST", `/api/projects/${enc(key)}/tasks/${enc(task)}/run`, { agent, extra }),
   reply: (key: string, agent: string, text: string, task?: string) =>
     request<RunSummary>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/reply`, { text, task }),
-  stopRun: (id: string) => request<RunSummary>("POST", `/api/runs/${enc(id)}/stop`, {}),
+  stopRun: (id: string) => request<RunSummary | { stopped: true }>("POST", `/api/runs/${enc(id)}/stop`, {}),
   closeWindow: (key: string, agent: string) => request<{ closed: boolean }>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/window/close`, {}),
   stopAll: (key: string) => request<{ stopped: number }>("POST", `/api/projects/${enc(key)}/runs/stop`, {}),
   activeRuns: () => request<{ count: number }>("GET", "/api/runs/active").then((r) => r.count),

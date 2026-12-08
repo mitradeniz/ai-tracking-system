@@ -2316,6 +2316,54 @@ describe("Terminal runs (computer use)", () => {
     expect(await statusOf("T3")).toBe(finished);
   });
 
+  it("closes the window of a finished task when the project says so, and sends the chat's next task at once in a new window", { timeout: 25000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("a", { provider: "claude", access: "full", terminal: true });
+    let res = await call("POST", `/api/projects/${key}/runners`, { closeDone: true }, false);
+    expect(res.status).toBe(401);
+    res = await call("POST", `/api/projects/${key}/runners`, { closeDone: true, autoDispatch: true, maxConcurrent: 1 });
+    expect(res.json.closeDone).toBe(true);
+    // T1 goes to Agent A's window.
+    await until(() => opened.length === 1, 8000);
+    const relay = await fakeRelay(opened[0]!.file);
+    const session = /'--session-id' '([^']+)'/.exec(opened[0]!.script)![1]!;
+    const hookA = (body: Record<string, unknown>) => hook({ chat: "a", session_id: session, cwd: dir, ...body });
+    await hookA({ hook_event_name: "UserPromptSubmit", prompt: "go" });
+    await waitFor("T1", "in_progress");
+    // Finished: its window closes, and T2 (free now) opens a window of its own on the same conversation.
+    await hookA({ hook_event_name: "Stop", last_assistant_message: 'Done.\n```aitrack-report\n{"task":"T1","status":"done","summary":"Built it."}\n```' });
+    await waitFor("T1", "done");
+    await until(() => opened.length === 2, 12000);
+    expect(() => process.kill(relay.pid, 0)).toThrow();
+    // T2 did not go into the window that closed: its files are gone, and T2 opened its own.
+    expect(existsSync(`${relay.ctl}.in`)).toBe(false);
+    expect(opened[1]!.script).toContain(`'--resume' '${session}'`);
+    await waitFor("T2", "dispatched");
+    // The manager is told the setting, and that it does not stop such windows itself.
+    const { appSettingsText } = await import("../src/runners/supervisor.ts");
+    expect(appSettingsText({ autoDispatch: true, atOnce: 1, saving: false, review: "manager", closeDone: true })).toMatch(/app closes it[^\n]*do not stop it yourself/);
+    await call("POST", `/api/projects/${key}/runners`, { autoDispatch: false, closeDone: false });
+  });
+
+  it("ends the window of a run from before the app started again, when the manager stops it", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: res.json.sessionId, cwd: dir, prompt: "go" });
+    await hook({ hook_event_name: "Stop", session_id: res.json.sessionId, cwd: dir, last_assistant_message: 'Done.\n```aitrack-report\n{"task":"T3","status":"done","summary":"Built it."}\n```' });
+    const finished = await statusOf("T3");
+    // The app started again: the window is known, its run is not.
+    (running.runs as unknown as { runs: Map<string, unknown> }).runs.delete(res.json.id);
+    expect(running.runs.health(key)).toMatchObject([{ run: res.json.id, where: "terminal" }]);
+    expect(running.runs.stop(res.json.id, { note: "Stopped by the manager: the task is done, its window closes" })).toBeNull();
+    expect(running.runs.terminalBlocker(key, "b")).toMatch(/closing/);
+    await until(async () => (await call("GET", `/api/projects/${key}/runners`)).json.windows.length === 0, 8000);
+    expect(() => process.kill(relay.pid, 0)).toThrow();
+    expect(await statusOf("T3")).toBe(finished);
+    expect(() => running.runs.stop("r-nope")).toThrow(/Unknown run/);
+  });
+
   it("writes a long message into a window whose relay is slow to take it, and fails only when it takes nothing for long", async () => {
     const term = await mkdtemp(path.join(tmpdir(), "aitrack-fifo-"));
     execFileSync("mkfifo", [path.join(term, "r-1.in")]);
@@ -2440,6 +2488,39 @@ describe("Terminal runs (computer use)", () => {
     // It works again, so the CLI no longer waits: other chats on it get work again.
     state = (await call("GET", `/api/projects/${key}/runners`)).json;
     expect(state.limits).toEqual([]);
+    // The old notice drawn again is not a new limit.
+    await relay.show("\r\n  ⚠ Usage limit reached · limit resets 3:30am\r\n  Continuing automatically at 3:30am · Esc to cancel\r\n");
+    await new Promise((r) => setTimeout(r, 2000));
+    expect((await call("GET", `/api/projects/${key}/runners`)).json.limits).toEqual([]);
+    // Its turn ends with the task finished: the window waits for nothing, so the next message goes in.
+    await hook({ hook_event_name: "Stop", session_id: res.json.sessionId, cwd: dir, last_assistant_message: 'Done.\n```aitrack-report\n{"task":"T3","status":"done","summary":"Built it."}\n```' });
+    await until(() => running.runs.terminalBlocker(key, "b") === null, 4000);
+    expect(running.runs.health(key)[0]?.window?.limited).toBeFalsy();
+  });
+
+  it("lets a window take messages again once the limit it waited for is over, unless its task waits to go on by itself", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: res.json.sessionId, cwd: dir, prompt: "go" });
+    await waitFor("T3", "in_progress");
+    await relay.show("\r\n  ⚠ Usage limit reached · limit resets 3:30am\r\n  Continuing automatically at 3:30am · Esc to cancel · /usage-credits to continue now\r\n");
+    await waitFor("T3", "blocked", 6000);
+    expect(running.runs.terminalBlocker(key, "b")).toMatch(/goes on by itself/);
+    // The person says the limit is over: the task it stopped goes on by itself, so its window still waits.
+    await running.runs.retryLimit(key, "b");
+    expect(running.runs.terminalBlocker(key, "b")).toMatch(/goes on by itself/);
+    // It used a tool (extra usage, say): it works again and waits for nothing.
+    await hook({ hook_event_name: "PostToolUse", session_id: res.json.sessionId, cwd: dir, tool_name: "Read", tool_input: { file_path: "x" } });
+    expect(running.runs.health(key)[0]?.window?.limited).toBeFalsy();
+    await hook({ hook_event_name: "Stop", session_id: res.json.sessionId, cwd: dir, last_assistant_message: 'Done.\n```aitrack-report\n{"task":"T3","status":"done","summary":"Built it."}\n```' });
+    await until(() => running.runs.terminalBlocker(key, "b") === null, 4000);
+    // Its task finished while the limit held: once the limit is over, its window takes messages again.
+    await relay.show("\r\n  ⚠ Usage limit reached · limit resets 4:30am\r\n  Continuing automatically at 4:30am · Esc to cancel\r\n");
+    await until(() => running.runs.terminalBlocker(key, "b")?.includes("goes on by itself") === true, 6000);
+    await running.runs.retryLimit(key, "b");
+    expect(running.runs.terminalBlocker(key, "b")).toBeNull();
   });
 
   it("keeps a task in progress while its window watches a gate it started, and counts the window as at work", { timeout: 25000 }, async () => {

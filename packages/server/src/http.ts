@@ -686,12 +686,14 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
       maxConcurrent: typeof body.maxConcurrent === "number" ? body.maxConcurrent : undefined,
       saving: typeof body.saving === "boolean" ? body.saving : undefined,
       extraDirs: typeof body.extraDirs === "string" ? body.extraDirs.slice(0, 4000) : undefined,
+      closeDone: typeof body.closeDone === "boolean" ? body.closeDone : undefined,
     });
     // The manager is told what the person changed, so a rule it kept about it is not followed any more.
     options.supervisor?.personChanged(key!, [
       saved.autoDispatch !== before.autoDispatch ? `automatic dispatch ${saved.autoDispatch ? "on" : "off"}` : "",
       saved.maxConcurrent !== before.maxConcurrent ? `at once ${before.maxConcurrent} → ${saved.maxConcurrent}` : "",
       saved.saving !== (before.saving === true) ? `saving mode ${saved.saving ? "on" : "off"}` : "",
+      saved.closeDone !== (before.closeDone === true) ? `closing the Terminal window of a finished task ${saved.closeDone ? "on: the tracker does it" : "off"}` : "",
     ]);
     send(ctx.res, 200, saved);
   });
@@ -776,7 +778,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   });
   route("POST", "/api/runs/:id/stop", async (ctx, [id]) => {
     control(ctx);
-    send(ctx.res, 200, runs().stop(decodeURIComponent(id!)));
+    send(ctx.res, 200, runs().stop(decodeURIComponent(id!)) ?? { stopped: true });
   });
   route("GET", "/api/runs/active", (ctx) => send(ctx.res, 200, { count: options.runs?.activeTotal() ?? 0 }));
   route("GET", "/api/runs/:id/log", (ctx, [id]) =>

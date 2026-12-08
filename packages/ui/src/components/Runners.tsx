@@ -66,6 +66,9 @@ export function RunnerDialog({
   // Folders every chat of the project may use: saved with the project, not with this chat.
   const sharedBefore = model.runners?.settings.extraDirs ?? "";
   const [shared, setShared] = useState(sharedBefore);
+  // Closing the window of a finished task: for every Terminal chat of the project.
+  const closeBefore = model.runners?.settings.closeDone === true;
+  const [closeDone, setCloseDone] = useState(closeBefore);
 
   const detect = (refresh = false) =>
     api.providers(refresh).then(setProviders, () => setProviders([]));
@@ -109,6 +112,7 @@ export function RunnerDialog({
         command: form.command ?? "",
       });
       if (dirLines(shared).join("\n") !== dirLines(sharedBefore).join("\n")) await api.saveRunnerProject(key, { extraDirs: dirLines(shared).join("\n") });
+      if (closeDone !== closeBefore) await api.saveRunnerProject(key, { closeDone });
       onSaved(t("run_saved", { agent: agentName(model, agentId) }));
       onClose();
     } catch (e) {
@@ -388,6 +392,15 @@ export function RunnerDialog({
                     onChange={(e) => set({ terminalApp: e.target.value })}
                   />
                 </div>
+              )}
+              {form.terminal && (
+                <label className="check plain">
+                  <input type="checkbox" checked={closeDone} onChange={(e) => setCloseDone(e.target.checked)} />
+                  <span>
+                    {t("run_closeDone")}
+                    <span className="small muted block">{t("run_closeDoneHint")}</span>
+                  </span>
+                </label>
               )}
             </div>
           )}

@@ -70,6 +70,15 @@ export const reviewsWork = (s: ManagerSettings): boolean => s.review !== false &
 /** Whether it may have chats merge green PRs into main. */
 export const mergesGreen = (s: ManagerSettings): boolean => (s.mergeGreen || s.fullAuthority) && approves(s);
 
+/** What the person (or the manager) changes in a project's run settings. */
+export interface ProjectPatch {
+  autoDispatch?: boolean;
+  maxConcurrent?: number;
+  saving?: boolean;
+  extraDirs?: string;
+  closeDone?: boolean;
+}
+
 export interface ProjectRunners {
   /** Give the next ready task to a chat as soon as it is free. */
   autoDispatch: boolean;
@@ -109,6 +118,11 @@ export interface ProjectRunners {
    * until then; at that time they go first.
    */
   later?: Record<string, Later>;
+  /**
+   * When a task that runs in a Terminal window is finished (in review or done) and the window's turn
+   * is over, the tracker ends the window's session, so the chat's next task opens a window of its own.
+   */
+  closeDone?: boolean;
 }
 
 /** Counters a CLI reports for a whole conversation, not for one run. */
@@ -349,6 +363,7 @@ function normalizeProject(input: unknown): ProjectRunners {
     ...(Object.keys(sessionPrompts).length && { sessionPrompts }),
     ...(Object.keys(promptSeen).length && { promptSeen }),
     ...(o.saving === true && { saving: true }),
+    ...(o.closeDone === true && { closeDone: true }),
     ...(Object.keys(taskSessions).length && { taskSessions }),
     ...(Object.keys(sessionUsage).length && { sessionUsage }),
     ...(facts.length && { facts }),
@@ -421,7 +436,7 @@ export class RunnerStore {
     return { ...p.manager };
   }
 
-  async setProject(key: string, patch: { autoDispatch?: boolean; maxConcurrent?: number; saving?: boolean; extraDirs?: string }): Promise<ProjectRunners> {
+  async setProject(key: string, patch: ProjectPatch): Promise<ProjectRunners> {
     if (typeof patch.extraDirs === "string") {
       for (const dir of splitDirs(patch.extraDirs)) {
         if (!path.isAbsolute(dir)) throw new Error(`"${dir}" is not an absolute path. Give each folder as a full path, one per line.`);
@@ -430,6 +445,8 @@ export class RunnerStore {
     const p = this.entry(key);
     if (typeof patch.autoDispatch === "boolean") p.autoDispatch = patch.autoDispatch;
     if (typeof patch.saving === "boolean") p.saving = patch.saving;
+    if (patch.closeDone === true) p.closeDone = true;
+    else if (patch.closeDone === false) delete p.closeDone;
     if (typeof patch.extraDirs === "string") {
       const dirs = splitDirs(patch.extraDirs);
       if (dirs.length) p.extraDirs = dirs.join("\n");
