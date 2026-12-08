@@ -7,7 +7,8 @@ import { ProjectGenerator } from "./runners/generate.ts";
 import { RunManager } from "./runners/runs.ts";
 import { RunnerStore } from "./runners/store.ts";
 import { Supervisor } from "./runners/supervisor.ts";
-import { defaultDataDir, Store } from "./store.ts";
+import path from "node:path";
+import { defaultDataDir, Store, sweepTempFiles } from "./store.ts";
 
 export { createHttpServer, VERSION } from "./http.ts";
 export { HttpError, ProjectManager } from "./manager.ts";
@@ -72,6 +73,7 @@ function listen(server: Server, port: number): Promise<number> {
 
 export async function startServer(options: StartOptions = {}): Promise<RunningServer> {
   const dataDir = options.dataDir ?? defaultDataDir();
+  await sweepTempFiles([dataDir, path.join(dataDir, "manager"), path.join(dataDir, "runs"), path.join(dataDir, "events")]);
   const manager = new ProjectManager(new Store(dataDir));
   await manager.init();
   for (const p of options.projects ?? []) await manager.addProject(p);

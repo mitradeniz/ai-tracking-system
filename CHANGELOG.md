@@ -104,6 +104,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A task stayed "in progress" with nobody on it when its Terminal window ended outside the tracker, was closed with **Close window**, or went on to another task before it reported; the manager did not see it and its chat took no other work. Now it waits, with why (reply to go on in a new window, send it again, or settle it), also for such tasks found when the app starts.
+- A window's launcher that Terminal did not run is opened once more; a window that ends in its first minutes says what it showed last on its task.
+- A menu pick in a window is confirmed only once the cursor is on the option: a lost arrow key followed by Enter picked the first option ("No, exit") and ended the session.
+- In Terminal, the window of a session that ended now closes (one tab, nothing running in it) instead of staying with "[Process completed]".
+- Waits that go round (a task waiting for tasks that, through their waits or the plan, wait for it) are refused or left out of a report, and ones already there show as **Waits in a circle** and go to the manager.
+- A chat saying it watches CI in the background was taken as waiting for a reply, and the manager sent it the same "go on" again and again. Such a turn now counts as watching, and the manager does not send nearly the same reply to a task within 30 minutes.
+- Claude Code's question tool (AskUserQuestion) was noted on the task as a permission it asked for.
+- Temp files of writes that never finished (older than an hour), and the relay files of long-gone windows, are removed when the app starts.
 - The manager could not let a held task go and act on it in the same look: it refused the reply because the task had been held when the look began, and listed only tasks that were not held. Now letting go comes first, whatever the order it wrote, and the task is then one it may act on. Its answer said "I started it" all the same: steps that could not be carried out are now shown right under its answer.
 - A task the manager added for later ("after the presentation") was free to start until its next look held it back, and automatic dispatch sent it in between. A new task in its `plan` can carry `at`: held back from the moment it is added.
 - Holding back a task its chat had started and that waited kept it with that chat (the chat could take no other work, and the hold changed nothing). Now it goes back to the plan until its time, and the chat is free.

@@ -109,9 +109,48 @@ function relayLines(relay: { script: string; ctl: string }, binary: string, args
  * The relay (Python 3, standard library only). It runs the CLI in a pseudo-terminal of its own,
  * passes the window's keys to it and its output to the window, keeps the output in <ctl>.screen,
  * types what the tracker writes to <ctl>.in, and writes <ctl>.relay while it runs and <ctl>.exit
- * when the CLI ends. Closing the window ends the CLI.
+ * when the CLI ends. Closing the window ends the CLI. In Terminal, once the CLI has ended, its window
+ * closes too (only a window of one tab, with nothing running in it any more).
  */
 export const RELAY = String.raw`import os, pty, select, signal, sys, termios, tty, fcntl
+
+FIND_WINDOW = '''on run argv
+  set t to item 1 of argv
+  tell application "Terminal"
+    repeat with w in windows
+      repeat with b in tabs of w
+        if tty of b is t then return id of w
+      end repeat
+    end repeat
+  end tell
+  return ""
+end run'''
+
+CLOSE_WINDOW = '''on run argv
+  set i to (item 1 of argv) as integer
+  tell application "Terminal"
+    repeat with w in windows
+      if id of w is i and (count of tabs of w) is 1 then
+        if busy of tab 1 of w is false then close w
+      end if
+    end repeat
+  end tell
+end run'''
+
+def close_window():
+    # Terminal keeps a window whose session ended open ("[Process completed]"): it is closed a moment
+    # after the shell ends, when it has one tab and nothing runs in it.
+    if os.environ.get("TERM_PROGRAM") != "Apple_Terminal" or not os.isatty(0):
+        return
+    try:
+        import subprocess
+        found = subprocess.run(["osascript", "-e", FIND_WINDOW, os.ttyname(0)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=3)
+        wid = found.stdout.decode("utf-8", "replace").strip()
+        if not wid.isdigit():
+            return
+        subprocess.Popen(["/bin/sh", "-c", 'sleep 1; osascript -e "$0" "$1" >/dev/null 2>&1', CLOSE_WINDOW, wid], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except Exception:
+        pass
 
 def main():
     ctl = sys.argv[1]
@@ -227,6 +266,7 @@ def main():
                 pass
         os.close(typed)
         os.close(keep)
+        close_window()
 
 main()
 `;

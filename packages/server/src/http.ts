@@ -709,7 +709,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   route("POST", "/api/projects/:key/agents/:agent/window/close", async (ctx, [key, agent]) => {
     control(ctx);
     manager.context(key!);
-    send(ctx.res, 200, { closed: await runs().closeWindow(key!, decodeURIComponent(agent!)) });
+    send(ctx.res, 200, { closed: await runs().closeWindow(key!, decodeURIComponent(agent!), { byPerson: true }) });
   });
   // Tasks put first for automatic dispatch, in order (an empty list clears it).
   route("POST", "/api/projects/:key/first-up", async (ctx, [key]) => {

@@ -186,6 +186,8 @@ export function reasonText(model: Model, reason: Reason, t: T): string {
       return t("why_awaiting_approval");
     case "cycle":
       return t("why_cycle", { cycle: reason.cycle.join(" → ") });
+    case "wait_cycle":
+      return t("why_wait_cycle", { cycle: reason.cycle.join(" → ") });
   }
 }
 

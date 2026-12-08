@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendFile, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { EventSchema, type TrackEvent } from "@aitrack/core";
@@ -21,6 +21,34 @@ export interface RegistryEntry {
 /** Stable key for a project file path. */
 export function projectKey(filePath: string): string {
   return "p-" + createHash("sha1").update(path.resolve(filePath)).digest("hex").slice(0, 12);
+}
+
+/**
+ * Temp files of atomic writes that never got renamed (the app quit, or two writes once shared one):
+ * removed from these folders when they are older than an hour.
+ */
+export async function sweepTempFiles(dirs: string[], olderThanMs = 3_600_000): Promise<number> {
+  let removed = 0;
+  for (const dir of dirs) {
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (!/\.\d+\.\d+(?:\.\d+)?\.tmp$/.test(name)) continue;
+      const file = path.join(dir, name);
+      try {
+        if (Date.now() - (await stat(file)).mtimeMs < olderThanMs) continue;
+        await unlink(file);
+        removed += 1;
+      } catch {
+        // Gone already.
+      }
+    }
+  }
+  return removed;
 }
 
 /** The write going on for each file, so the next one waits for it. */

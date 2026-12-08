@@ -225,6 +225,32 @@ export function asksPerson(message: string | undefined): boolean {
   return /\?\s*[*_)"'»]*\s*$/.test(text);
 }
 
+/**
+ * What a chat says it watches in the background at the end of its turn ("I keep watching CI in the
+ * background", "ci sonucunu arka planda izliyorum"), when it asks the person nothing: it is not waiting
+ * for a reply. Null otherwise.
+ */
+export function watchesInBackground(message: string | undefined): string | null {
+  const text = (message ?? "").replace(/```[\s\S]*?```/g, " ").trim();
+  if (!text || asksPerson(text)) return null;
+  const said =
+    /arka ?planda[^.\n]{0,80}(?:izl|takip|bekl|çalış)|(?:izliyorum|izlemeyi sürdürüyorum|izlemeye devam ediyorum|takip etmeyi sürdürüyorum)/i.exec(text) ??
+    /\b(?:in the background|i'?m (?:watching|polling)|keep (?:watching|polling)|i'?ll (?:keep )?(?:watch|poll))\b/i.exec(text);
+  if (!said) return null;
+  // The sentence that says it.
+  const start = Math.max(text.lastIndexOf(".", said.index) + 1, text.lastIndexOf("\n", said.index) + 1, 0);
+  const end = [text.indexOf(".", said.index), text.indexOf("\n", said.index)].filter((i) => i >= 0).sort((a, b) => a - b)[0] ?? text.length;
+  return clip(text.slice(start, end).replace(/[`*_]/g, "").trim(), 200) || "what it started";
+}
+
+/** Claude Code tools that ask the person something rather than ask to do a step: not permissions. */
+const QUESTION_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
+
+/** What a task whose window is gone waits for. */
+const WINDOW_GONE = "Reply to go on (a new window continues the same conversation), send it again, or settle it if its work is done.";
+/** A window that ends sooner than this after it opened tells what it showed last. */
+const EARLY_END_MS = 120_000;
+
 const CONTINUE_AFTER_LIMIT =
   "The usage limit has reset. Continue the task where you stopped; do not redo the steps you finished. Report with the aitrack-report block when you are done or need something.";
 
@@ -473,6 +499,7 @@ export class RunManager extends EventEmitter {
       // No interrupted runs.
     }
     await this.persistActive();
+    await this.sweepOrphans();
     // Limits that were running out when the app quit: wait for the rest, or go on now.
     try {
       const saved = JSON.parse(await readFile(this.limitsFile, "utf8")) as CliLimit[] | { limits?: CliLimit[]; windows?: Record<string, number> };
@@ -1318,7 +1345,7 @@ export class RunManager extends EventEmitter {
         { mode: 0o700 },
       );
       // Known before it opens: a message that comes while Terminal starts it goes to this window.
-      opened = this.terminals.add({ run: run.id, key: run.key, agent: run.agent, task: run.task, sessionId: run.sessionId, workdir: run.workdir, dirs: input.dirs, openedAt: now() });
+      opened = this.terminals.add({ run: run.id, key: run.key, agent: run.agent, task: run.task, sessionId: run.sessionId, workdir: run.workdir, dirs: input.dirs, openedAt: now(), app: input.app });
       await this.openTerminal(input.app, script);
     } catch (e) {
       if (opened) this.terminals.drop(opened);
@@ -1388,6 +1415,19 @@ export class RunManager extends EventEmitter {
     run.inTerminal = true;
     run.sessionId = w.sessionId ?? run.sessionId;
     run.pidFile = this.terminals.file(w.run, "pid");
+    // The window goes on to another task while the one it had is not finished: that one waits, so it
+    // does not stay "in progress" with nobody on it.
+    if (w.task !== run.task) {
+      const left = w.task;
+      try {
+        const status = this.manager.context(run.key).board.byId.get(left)?.status;
+        if (status === "dispatched" || status === "in_progress") {
+          await this.manager.addEvent(run.key, { type: "blocked", task: left, agent: w.agent, reason: `Its chat's window went on to ${run.task} before it reported on this one. ${WINDOW_GONE}` }, "runner");
+        }
+      } catch {
+        // The project is no longer open.
+      }
+    }
     w.task = run.task;
     w.current = run.id;
     w.busy = true;
@@ -1428,6 +1468,16 @@ export class RunManager extends EventEmitter {
     }
     for (const w of list) {
       if (!this.terminals.alive(w)) {
+        // Terminal did not run its launcher at all: opened once more.
+        if (!w.closing && !w.reopened && this.terminals.neverStarted(w)) {
+          w.reopened = true;
+          w.openedAt = now();
+          this.terminals.save(w);
+          this.note(w, `⚠ ${w.app ?? "Terminal"} did not start the window; it is opened once more.`);
+          await this.openTerminal(w.app ?? "Terminal", this.terminals.file(w.run, "command")).catch((e) => this.note(w, `⚠ Could not open it again: ${(e as Error).message}`));
+          continue;
+        }
+        const ended = w.closing ? null : { never: this.terminals.neverStarted(w), lived: Date.now() - Date.parse(w.openedAt), ...this.terminals.ending(w) };
         this.terminals.drop(w);
         const run = this.runs.get(w.current);
         if (run && (run.state === "terminal" || run.state === "waiting")) {
@@ -1435,6 +1485,8 @@ export class RunManager extends EventEmitter {
           run.endedAt = now();
           this.emit("run", { key: run.key, run: this.summary(run) });
         }
+        // Closed from outside the tracker (by hand, or Claude Code ended): its task does not stay "in progress" with nobody on it.
+        if (ended) await this.windowEnded(w, ended);
         this.emit("runners", { key: w.key });
         this.scheduleAuto(w.key);
         continue;
@@ -1533,6 +1585,61 @@ export class RunManager extends EventEmitter {
         }
       }
       await this.cardFor(w, q);
+    }
+  }
+
+  /**
+   * A window ended that the tracker did not close: its task, when its chat was still at work on it,
+   * waits with why, so the person or the manager sends it on (a reply opens a new window on the same
+   * conversation) instead of it staying "in progress" with nobody on it. A window that ended in its
+   * first minutes also tells what it showed last.
+   */
+  private async windowEnded(w: LiveWindow, ended: { never: boolean; lived: number; code?: number; last: string[] }): Promise<void> {
+    let status: string | undefined;
+    try {
+      status = this.manager.context(w.key).board.byId.get(w.task)?.status;
+    } catch {
+      return;
+    }
+    const early = ended.lived < EARLY_END_MS;
+    const shown = ended.last.length ? ` It showed last: ${clip(ended.last.join(" / "), 600)}` : "";
+    const how = ended.never
+      ? `${w.app ?? "Terminal"} did not start its window, also when it was opened once more.`
+      : early
+        ? `Its Terminal window ended ${Math.round(ended.lived / 1000)} s after it opened${ended.code !== undefined ? ` (Claude Code ended with code ${ended.code})` : ""}, before it reported.${shown}`
+        : `Its Terminal window closed while it was at work on it, before it reported.`;
+    try {
+      if (status === "dispatched" || status === "in_progress") {
+        await this.manager.addEvent(w.key, { type: "blocked", task: w.task, agent: w.agent, reason: `${how} ${WINDOW_GONE}` }, "runner");
+      } else if (early) {
+        await this.manager.addEvent(w.key, { type: "note", task: w.task, agent: w.agent, message: how }, "runner");
+      }
+    } catch {
+      // The project is no longer open.
+    }
+  }
+
+  /**
+   * Tasks of Terminal chats left "in progress" with no window on them (a window that closed while the
+   * app was not running, or before this version): they wait with why, like a window that ends now.
+   */
+  private async sweepOrphans(): Promise<void> {
+    const open = new Set(this.terminals.list().map((w) => `${w.key}\u0000${w.agent}\u0000${w.task}`));
+    for (const key of this.manager.keys()) {
+      let board;
+      try {
+        board = this.manager.context(key).board;
+      } catch {
+        continue;
+      }
+      for (const view of board.tasks) {
+        if (view.status !== "dispatched" && view.status !== "in_progress") continue;
+        const agent = view.runtime.agent ?? view.task.agent;
+        if (!opensInTerminal(this.store.chat(key, agent)) || this.activeFor(key, agent) || open.has(`${key}\u0000${agent}\u0000${view.task.id}`)) continue;
+        await this.manager
+          .addEvent(key, { type: "blocked", task: view.task.id, agent, reason: `No Terminal window works on it any more, and it did not report. ${WINDOW_GONE}` }, "runner")
+          .catch(() => undefined);
+      }
     }
   }
 
@@ -1778,12 +1885,26 @@ export class RunManager extends EventEmitter {
     this.emit("runners", { key });
   }
 
-  /** Ends a chat's Terminal window (its Claude Code session; the conversation stays and can be resumed). */
-  async closeWindow(key: string, agent: string): Promise<boolean> {
+  /**
+   * Ends a chat's Terminal window (its Claude Code session; the conversation stays and can be resumed).
+   * Closed by the person while its chat was at work on its task, that task waits (nobody is on it).
+   */
+  async closeWindow(key: string, agent: string, options: { byPerson?: boolean } = {}): Promise<boolean> {
     const w = this.terminals.of(key, agent);
     if (!w) return false;
     this.note(w, "■ The window's session was ended from the tracker.");
-    return this.endWindow(w);
+    const gone = await this.endWindow(w);
+    if (gone && options.byPerson) {
+      try {
+        const status = this.manager.context(key).board.byId.get(w.task)?.status;
+        if (status === "dispatched" || status === "in_progress") {
+          await this.manager.addEvent(key, { type: "blocked", task: w.task, agent, reason: `Its window was closed from the tracker before it reported. ${WINDOW_GONE}` }, "runner");
+        }
+      } catch {
+        // The project is no longer open.
+      }
+    }
+    return gone;
   }
 
   /**
@@ -2062,11 +2183,12 @@ export class RunManager extends EventEmitter {
     w.closing = true;
     void this.closeWindow(key, agent)
       .then(() => {
-        if (!note) return undefined;
-        // Only a task still at work waits with the note; a finished, approved or parked task keeps its status.
+        // Only a task still at work waits (with the manager's note, or as stopped by the person); a
+        // finished, approved or parked task keeps its status.
         const status = this.manager.context(key).board.byId.get(task)?.status;
         if (status !== "dispatched" && status !== "in_progress") return undefined;
-        return this.manager.addEvent(key, { type: "blocked", task, agent, reason: clip(note, 1000) }, "runner").then(() => undefined);
+        const reason = note ? clip(note, 1000) : "Stopped from the tracker. Reply to continue or send it again.";
+        return this.manager.addEvent(key, { type: "blocked", task, agent, reason }, "runner").then(() => undefined);
       })
       .catch(() => undefined);
   }
@@ -2183,6 +2305,8 @@ export class RunManager extends EventEmitter {
       (ask.sessionId && windows.find((x) => x.sessionId === ask.sessionId)) ||
       (ask.chat && ask.project ? windows.find((x) => x.agent === ask.chat && (x.key === ask.project || this.projectIdOf(x.key) === ask.project)) : undefined);
     if (!w) return {};
+    // A question for the person (its options show in the window), not a step to allow.
+    if (QUESTION_TOOLS.has(ask.toolName)) return {};
     const settings = this.store.project(w.key).manager;
     if (!settings.enabled || !settings.fullAuthority) return {};
     const verdict = permissionVerdict(ask.toolName, ask.input, [w.workdir, ...w.dirs, ...splitDirs(this.store.project(w.key).extraDirs)]);
@@ -2366,6 +2490,16 @@ export class RunManager extends EventEmitter {
         return { handled: true, detail: "watching", task };
       }
       for (const w of this.terminals.list()) if (w.sessionId === signal.sessionId && w.watchUntil !== undefined) this.terminals.setWatch(w);
+      // It says it watches something in the background (CI, a deploy) and asks nothing: it watches,
+      // for an hour at most, instead of waiting for a reply that only makes it say so again.
+      const watches = status === "dispatched" || status === "in_progress" ? watchesInBackground(signal.message) : null;
+      if (watches) {
+        const said = { key, agent, task, what: watches, until: Date.now() + 60 * 60_000 };
+        const at = new Date(said.until).toTimeString().slice(0, 5);
+        await this.manager.addEvent(key, { type: "progress", task, agent, message: clip(`Watching: ${watches} (until ${at}).${signal.message ? ` ${signal.message}` : ""}`, 4000) }, "hook");
+        this.watching(signal.sessionId, key, said);
+        return { handled: true, detail: "watching", task };
+      }
       if (status === "dispatched" || status === "in_progress") {
         await this.manager.addEvent(
           key,

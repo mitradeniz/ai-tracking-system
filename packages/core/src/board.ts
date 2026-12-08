@@ -82,7 +82,9 @@ export type Reason =
   | { kind: "blocked"; reason: string }
   | { kind: "failed"; reason: string }
   | { kind: "awaiting_approval" }
-  | { kind: "cycle"; cycle: string[] };
+  | { kind: "cycle"; cycle: string[] }
+  /** It waits for tasks that, through their own waits and the plan, wait for it: none goes on by itself. */
+  | { kind: "wait_cycle"; cycle: string[] };
 
 export interface TaskRuntime {
   status: RuntimeStatus;
@@ -263,6 +265,36 @@ export function computeBoard(project: ProjectFile, events: TrackEvent[]): Board 
     return r.status;
   };
 
+  // Waits that go round: a task its chat stopped until other tasks are done, while those (through
+  // their own such waits and their plan dependencies) wait for it. None of them goes on by itself.
+  const waitsOn = (id: string): string[] => {
+    const r = runtime.get(id);
+    if (r?.status === "done") return [];
+    const w = parked(r);
+    const deps = (graph.byId.get(id)?.dependsOn ?? []).filter((d) => graph.byId.has(d) && runtime.get(d)?.status !== "done");
+    return [...new Set([...(w?.state === "waiting" ? w.tasks : []), ...deps])];
+  };
+  const waitCycles = new Map<string, string[]>();
+  for (const task of project.tasks) {
+    const w = parked(runtime.get(task.id));
+    if (w?.state !== "waiting") continue;
+    const prev = new Map<string, string>(w.tasks.map((id) => [id, task.id]));
+    const queue = [...w.tasks];
+    while (queue.length) {
+      const n = queue.shift()!;
+      if (n === task.id) {
+        const back: string[] = [];
+        for (let cur = prev.get(task.id)!; cur !== task.id && back.length < 50; cur = prev.get(cur)!) back.push(cur);
+        waitCycles.set(task.id, [task.id, ...back.reverse(), task.id]);
+        break;
+      }
+      for (const m of waitsOn(n)) {
+        if (prev.has(m)) continue;
+        prev.set(m, n);
+        queue.push(m);
+      }
+    }
+  }
   const views: TaskView[] = project.tasks.map((task) => {
     const r = runtime.get(task.id) ?? { status: "idle" as const, history: [], issues: [] };
     const deps = task.dependsOn.filter((d) => graph.byId.has(d));
@@ -289,6 +321,8 @@ export function computeBoard(project: ProjectFile, events: TrackEvent[]): Board 
     } else if (wait?.state === "waiting") {
       status = "blocked";
       reasons.push({ kind: "waiting_for", tasks: wait.tasks });
+      const round = waitCycles.get(task.id);
+      if (round) reasons.push({ kind: "wait_cycle", cycle: round });
     } else if (r.status === "idle" || r.status === "failed") {
       if (!depsDone) {
         for (const d of deps) {

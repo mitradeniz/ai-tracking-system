@@ -176,6 +176,20 @@ describe("board", () => {
     expect(going.reasons).toEqual([]);
   });
 
+  it("marks waits that go round, through other waits and the plan", () => {
+    const p = project();
+    // T3 waits for T4, and T4 depends on T3 in the plan: neither goes on by itself.
+    const events = [ev("T1", "done"), ev("T3", "dispatched", { agent: "b" }), ev("T3", "blocked", { reason: "Needs T4", waitingFor: ["T4"] })];
+    const b = computeBoard(p, events);
+    expect(b.byId.get("T3")!.reasons).toContainEqual({ kind: "wait_cycle", cycle: ["T3", "T4", "T3"] });
+    // Two parked tasks waiting for each other.
+    const both = computeBoard(p, [...events, ev("T2", "dispatched", { agent: "b" }), ev("T2", "blocked", { reason: "Needs T3", waitingFor: ["T3"] }), ev("T3", "blocked", { reason: "Needs T2", waitingFor: ["T2"] })]);
+    expect(both.byId.get("T2")!.reasons).toContainEqual({ kind: "wait_cycle", cycle: ["T2", "T3", "T2"] });
+    // A wait that does not go round is only a wait.
+    const plain = computeBoard(p, [ev("T1", "dispatched", { agent: "a" }), ev("T3", "dispatched", { agent: "b" }), ev("T3", "blocked", { reason: "Needs T1", waitingFor: ["T1"] })]);
+    expect(plain.byId.get("T3")!.reasons.map((r) => r.kind)).toEqual(["waiting_for"]);
+  });
+
   it("lets a chat do the task its parked task waits for, then gives the parked one back", () => {
     const p = project();
     // T3 (chat b) waits for T2, which is chat b's own work: without freeing the chat neither would move.

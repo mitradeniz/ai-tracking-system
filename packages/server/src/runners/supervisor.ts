@@ -119,6 +119,19 @@ interface Options {
 }
 
 const STOPPED = "Stopped from the tracker.";
+/** A reply nearly the same as the last one to a task is not sent again within this time. */
+const SAME_REPLY_MS = 30 * 60_000;
+
+/** How much two texts share their words (0 to 1). */
+export function similarText(a: string, b: string): number {
+  const words = (s: string) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}#]+/u).filter((w) => w.length > 2));
+  const x = words(a);
+  const y = words(b);
+  if (!x.size || !y.size) return 0;
+  let both = 0;
+  for (const w of x) if (y.has(w)) both += 1;
+  return both / (x.size + y.size - both);
+}
 /** A finished task goes back to its chat at most this many times; then it is left for the person. */
 const MAX_SEND_BACKS = 2;
 /** Read-only commands the manager may run to review finished work itself (full automation, Claude Code). */
@@ -270,6 +283,8 @@ export class Supervisor extends EventEmitter {
   private handled = new Map<string, string>();
   /** Tasks the manager left for the person, and how they looked then: not shown to it again until they change. */
   private leftFor = new Map<string, string>();
+  /** The manager's last reply to each task (project and task), and when: the same one is not sent again soon. */
+  private lastReplies = new Map<string, { at: number; text: string }>();
   /** What the person wrote to the manager and it has not read yet ("shown": how its log shows a brief the app wrote). */
   private pending = new Map<string, Pending[]>();
   private closed = false;
@@ -645,7 +660,8 @@ export class Supervisor extends EventEmitter {
       if (view.status !== "blocked" && view.status !== "failed") continue;
       // A task parked by a usage limit goes on by itself when it resets; a chat whose CLI waits is left alone.
       if (parseLimitReason(view.runtime.reason)) continue;
-      if (view.reasons.some((r) => r.kind === "waiting_for")) continue;
+      // Parked until other tasks are done; unless the waits go round, and then nothing goes on by itself.
+      if (view.reasons.some((r) => r.kind === "waiting_for") && !view.reasons.some((r) => r.kind === "wait_cycle")) continue;
       const agent = view.runtime.agent ?? view.task.agent;
       if (this.runs.isBusy(key, agent) || this.runs.isLimited(key, agent)) continue;
       const stopped = (view.runtime.reason ?? "").startsWith(STOPPED);
@@ -934,7 +950,15 @@ export class Supervisor extends EventEmitter {
           case "reply": {
             const text = String(a.text ?? "").trim();
             if (!text) throw new Error("An empty reply.");
+            // Nearly the same reply again soon after: the chat got it and answered; saying it again only
+            // makes it answer the same (a chat watching CI, say).
+            const before = this.lastReplies.get(`${key}\u0000${task}`);
+            if (before && Date.now() - before.at < SAME_REPLY_MS && similarText(before.text, text) >= 0.6) {
+              throw new Error(`You sent nearly the same reply ${Math.max(1, Math.round((Date.now() - before.at) / 60_000))} min ago; it got it. Wait for what it is doing, or tell it something new.`);
+            }
             await this.say(key, item, view, text);
+            this.lastReplies.set(`${key}\u0000${task}`, { at: Date.now(), text });
+            if (this.lastReplies.size > 500) this.lastReplies.delete(this.lastReplies.keys().next().value!);
             await note(task, `replied — ${text}`);
             done(type, task, true, text);
             break;
@@ -1854,6 +1878,12 @@ function attentionText(a: Attention, settings: ManagerSettings): string {
     `### ${v.task.id} · ${clip(v.task.title, 100)} · chat ${a.agent} (${a.provider === "manual" ? "run by hand: you cannot reply, only leave it for the person" : a.canReply ? `${a.provider}, can reply` : `${a.provider}, no session: a reply sends the task again`}) · ${v.status}${a.stopped ? " · STOPPED BY THE PERSON" : ""}`,
   ];
   if (v.runtime.reason) lines.push(`Reason: ${clip(v.runtime.reason, 800)}`);
+  const round = v.reasons.find((r) => r.kind === "wait_cycle");
+  if (round?.kind === "wait_cycle") {
+    lines.push(
+      `WAITS IN A CIRCLE: ${round.cycle.join(" → ")}. None of these goes on by itself. Decide which goes first from the plan (a task waits for what it depends on, not for what depends on it) and ${settings.fullAuthority ? 'settle the other one to "ready" (it starts again)' : "leave it for the person, saying which wait to take away"}.`,
+    );
+  }
   if (v.runtime.lastMessage) lines.push(`Last message: ${clip(v.runtime.lastMessage, 1500)}`);
   const open = v.runtime.issues.map((i, index) => ({ i, index })).filter(({ i }) => !i.state);
   const problems = open.filter(({ i }) => !i.title.startsWith(REFUSED));

@@ -546,6 +546,11 @@ export class ProjectManager extends EventEmitter {
     if (!UI_EVENT_TYPES.has(type)) throw new HttpError(400, `Unknown event type "${type}"`);
     const task = String(input.task ?? "");
     if (!project.tasks.some((t) => t.id === task)) throw new HttpError(400, `Unknown task "${task}"`);
+    // Waiting for tasks that wait for it (through their waits or the plan) would leave all of them stuck.
+    if (type === "blocked" && Array.isArray(input.waitingFor) && input.waitingFor.length) {
+      const round = this.waitCycle(key, task, input.waitingFor.map(String));
+      if (round) throw new HttpError(409, `${task} would wait in a circle: ${round.join(" → ")}. None of these would go on by itself; let the task that comes first in the plan go on instead.`);
+    }
     const now = new Date();
     const parsed = EventSchema.safeParse({
       id: newEventId(now),
@@ -593,6 +598,16 @@ export class ProjectManager extends EventEmitter {
       throw new HttpError(404, `No open project has task "${report.task}"${report.project ? ` (project "${report.project}")` : ""}.`);
     }
     const event = reportToEvent(report, source);
+    // A chat that would wait for tasks that wait for it: those waits are left out (it waits for the person).
+    let circle: string[] | null = null;
+    if (event.type === "blocked" && event.waitingFor?.length) {
+      const keep = event.waitingFor.filter((id) => {
+        const round = this.waitCycle(target!.key, report.task, [id]);
+        if (round) circle = round;
+        return !round;
+      });
+      event.waitingFor = keep.length ? keep : undefined;
+    }
     await this.store.appendEvents(target.key, [event]);
     target.events.push(event);
     this.changed(target.key);
@@ -601,6 +616,9 @@ export class ProjectManager extends EventEmitter {
     if (report.facts?.length) this.emit("facts", { key: target.key, task: report.task, agent: report.agent, facts: report.facts });
     if (event.type === "blocked" && event.waitingFor?.length) {
       await this.addWaitDependencies(target.key, report.task, event.waitingFor).catch((e) => this.emit("warning", e));
+    }
+    if (circle) {
+      await this.addEvent(target.key, { type: "note", task: report.task, message: `Not waiting in a circle: ${(circle as string[]).join(" → ")}. That wait was left out.` }, "runner").catch(() => undefined);
     }
 
     const project = target.project as ProjectFile;
@@ -614,6 +632,41 @@ export class ProjectManager extends EventEmitter {
    * A chat stopped a task until other tasks are done: those become dependencies of the task in the
    * plan, so it is not sent too early next time. One that would make a cycle is left out.
    */
+  /**
+   * How a task would wait for itself if it waited for these tasks: their own waits and their plan
+   * dependencies lead back to it (none of them would go on by itself). Null when they do not.
+   */
+  waitCycle(key: string, taskId: string, ids: string[]): string[] | null {
+    const { board } = this.context(key);
+    const waitsOn = (id: string): string[] => {
+      const v = board.byId.get(id);
+      if (!v || v.status === "done") return [];
+      const parked = v.reasons.find((r) => r.kind === "waiting_for");
+      const w = parked?.kind === "waiting_for" ? parked.tasks : [];
+      const deps = v.task.dependsOn.filter((d) => board.byId.has(d) && board.byId.get(d)!.status !== "done");
+      return [...new Set([...w, ...deps])];
+    };
+    for (const start of ids) {
+      const prev = new Map<string, string>([[start, taskId]]);
+      const queue = [start];
+      while (queue.length) {
+        const n = queue.shift()!;
+        if (n === taskId) {
+          const back: string[] = [];
+          for (let cur = prev.get(taskId)!; cur !== taskId && back.length < 50; cur = prev.get(cur)!) back.push(cur);
+          return [taskId, ...back.reverse(), taskId];
+        }
+        for (const m of waitsOn(n)) {
+          if (prev.has(m) && m !== taskId) continue;
+          if (m === taskId && prev.has(taskId)) continue;
+          prev.set(m, n);
+          queue.push(m);
+        }
+      }
+    }
+    return null;
+  }
+
   async addWaitDependencies(key: string, taskId: string, ids: string[]): Promise<string[]> {
     const added: string[] = [];
     for (const id of ids) {

@@ -22,9 +22,13 @@ export interface WindowMeta {
   /** Folders the tracker gave it (its working folder and --add-dir): Claude Code's questions about them are answered. */
   dirs: string[];
   openedAt: string;
+  /** The terminal app it opened in. */
+  app?: string;
 }
 
 export interface LiveWindow extends WindowMeta {
+  /** Terminal did not start its launcher, and it was opened once more. */
+  reopened?: boolean;
   /** The run that shows what it does now (the last message written into it). */
   current: string;
   /** The relay runs, so the tracker can read the window and type in it; undefined until it is known. */
@@ -80,6 +84,8 @@ export interface LiveWindow extends WindowMeta {
 const TAIL = 30_000;
 /** How long the screen must stay still before a menu on it counts as a question. */
 export const QUIET_MS = 1_200;
+/** How long a menu has to show its cursor on the option picked, before it is confirmed. */
+const CURSOR_MS = 2_000;
 /** How long writing into a window may wait for its relay to take what it was given. */
 export const TYPE_WAIT_MS = 20_000;
 /** A window whose relay did not start in this time runs without it (no Python 3 on this Mac). */
@@ -149,12 +155,13 @@ export class TerminalWindows {
     // launcher or prompt that never ran.
     const known = new Set(names.map((n) => n.slice(0, -5)));
     for (const name of all) {
-      const m = /^(r-[\w-]+)\.(pid|screen|exit|command|prompt)$/.exec(name);
+      const m = /^(r-[\w-]+)\.(pid|screen|exit|command|prompt|relay|in)$/.exec(name);
       if (!m || known.has(m[1]!)) continue;
       const file = path.join(this.dir, name);
       try {
         const old = Date.now() - statSync(file).mtimeMs > 24 * 3600_000;
-        if ((m[2] === "command" || m[2] === "prompt") && !old) continue;
+        // A launcher or prompt that never ran, and the relay files of a window long gone.
+        if ((m[2] === "command" || m[2] === "prompt" || m[2] === "relay" || m[2] === "in") && !old) continue;
         if (m[2] !== "command" && m[2] !== "prompt" && this.running(m[1]!)) continue;
         unlinkSync(file);
       } catch {
@@ -220,6 +227,43 @@ export class TerminalWindows {
     return undefined;
   }
 
+  /** Its launcher never ran: Terminal did not start it (the launcher deletes itself when it runs). */
+  neverStarted(w: Pick<WindowMeta, "run">): boolean {
+    return !existsSync(this.file(w.run, "pid")) && existsSync(this.file(w.run, "command"));
+  }
+
+  /** How a window that no longer runs ended: Claude Code's exit code, and the last lines it showed. */
+  ending(w: LiveWindow): { code?: number; last: string[] } {
+    let code: number | undefined;
+    try {
+      const n = Number(readFileSync(this.file(w.run, "exit"), "utf8").trim());
+      if (Number.isInteger(n)) code = n;
+    } catch {
+      code = undefined;
+    }
+    let tail = w.tail;
+    try {
+      const file = this.file(w.run, "screen");
+      const size = statSync(file).size;
+      const from = Math.max(0, size - 6000);
+      const buf = Buffer.alloc(size - from);
+      const fd = openSync(file, "r");
+      try {
+        readSync(fd, buf, 0, buf.length, from);
+      } finally {
+        closeSync(fd);
+      }
+      tail = buf.toString("utf8");
+    } catch {
+      // Only what was read before.
+    }
+    const last = screenText(tail)
+      .split("\n")
+      .filter((l) => l.trim() && !/^[─━╌┄┈-]{8,}$/.test(l))
+      .slice(-6);
+    return { ...(code !== undefined && { code }), last };
+  }
+
   /** A window that no longer runs: forgotten, its files removed. */
   drop(w: LiveWindow): void {
     this.live.delete(w.run);
@@ -227,7 +271,7 @@ export class TerminalWindows {
   }
 
   cleanup(run: string): void {
-    for (const ext of ["json", "pid", "screen", "in", "relay", "exit"]) {
+    for (const ext of ["json", "pid", "screen", "in", "relay", "exit", "command", "prompt"]) {
       try {
         unlinkSync(this.file(run, ext));
       } catch {
@@ -396,8 +440,24 @@ export class TerminalWindows {
     if (option < 0 || option >= q.options.length) throw new Error("No such option.");
     const move = menuKeys(q.selected, option);
     if (move) {
+      // Enter only once the cursor is on the option: keys typed before the menu takes them are lost,
+      // and Enter on the first option ("No, exit") would end the session.
+      const target = q.options[option]!;
+      let from = this.screenSize(w);
       await this.type(w, move);
-      await sleep(350);
+      let drawn = await this.drawnSince(w, from, target, CURSOR_MS);
+      if (drawn === "nothing") {
+        // Nothing drawn at all: the keys were lost; once more.
+        from = this.screenSize(w);
+        await this.type(w, move);
+        drawn = await this.drawnSince(w, from, target, CURSOR_MS);
+      }
+      if (drawn !== "there") {
+        // Counted as a try: the same question is tried once more at most, then left to a person.
+        w.answered.set(q.signature, (w.answered.get(q.signature) ?? 0) + 1);
+        throw new Error(`the cursor did not move to "${target}" in its window, so it was not confirmed`);
+      }
+      await sleep(150);
     }
     await this.type(w, "\r");
     w.answered.set(q.signature, (w.answered.get(q.signature) ?? 0) + 1);
@@ -406,6 +466,45 @@ export class TerminalWindows {
     w.carded = false;
     // What it shows next is read fresh.
     w.changedAt = Date.now();
+  }
+
+  /** How much its screen file holds. */
+  private screenSize(w: LiveWindow): number {
+    try {
+      return statSync(this.file(w.run, "screen")).size;
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
+   * Waits for the menu to show its cursor on an option after keys were typed: "there" when it does,
+   * "other" when it drew something else, "nothing" when it drew nothing at all.
+   */
+  private async drawnSince(w: LiveWindow, from: number, option: string, waitMs: number): Promise<"there" | "other" | "nothing"> {
+    const want = option.replace(/\s+/g, "").toLowerCase();
+    const until = Date.now() + waitMs;
+    let drew = false;
+    while (Date.now() < until) {
+      await sleep(80);
+      const size = this.screenSize(w);
+      if (size <= from) continue;
+      drew = true;
+      const buf = Buffer.alloc(Math.min(size - from, 20_000));
+      try {
+        const fd = openSync(this.file(w.run, "screen"), "r");
+        try {
+          readSync(fd, buf, 0, buf.length, size - buf.length);
+        } finally {
+          closeSync(fd);
+        }
+      } catch {
+        continue;
+      }
+      const lines = screenText(buf.toString("utf8")).split("\n");
+      if (lines.some((l) => /^❯/.test(l) && l.replace(/^❯/, "").replace(/\s+/g, "").toLowerCase().startsWith(want.slice(0, 24)))) return "there";
+    }
+    return drew ? "other" : "nothing";
   }
 
   /** Ends the session in the window (the relay passes it on to Claude Code), and waits a little for it. */
