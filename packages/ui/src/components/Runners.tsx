@@ -157,6 +157,25 @@ export function RunnerDialog({
   };
   const lock = (field: LockField) => <LockToggle field={field} on={locks.includes(field)} disabled={busy} onClick={() => lockOne(field)} />;
 
+  // How new chats start: these settings (with what is changed here), for this project or all projects.
+  const templates = { project: model.runners?.settings.newChat, all: model.runners?.settings.newChatAll };
+  const saveTemplate = async (scope: "project" | "all", runner: Partial<ChatRunner> | null) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.saveNewChat(key, scope, runner);
+      onSaved(t(runner ? (scope === "all" ? "run_newChatSavedAll" : "run_newChatSaved") : "run_newChatCleared"));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const asTemplate = (): Partial<ChatRunner> => {
+    const { workdir: _w, sessionId: _s, sessionProvider: _p, ...rest } = form;
+    return { ...rest, model: form.model ?? "", effort: form.effort ?? "" };
+  };
+
   const providerName = (id: RunnerProvider) =>
     id === "manual" ? t("run_manual") : id === "custom" ? t("run_custom") : (providers?.find((x) => x.id === id)?.name ?? PROVIDER_LABEL[id]);
 
@@ -508,6 +527,32 @@ export function RunnerDialog({
         </details>
       )}
 
+      <details className="more new-chat">
+        <summary>
+          {t("run_newChat")}
+          {templates.project || templates.all ? <span className="small muted"> · {t(templates.project ? "run_newChatProject" : "run_newChatAll")}</span> : null}
+        </summary>
+        <p className="small muted">{t("run_newChatHint")}</p>
+        {(["project", "all"] as const).map((scope) => {
+          const tpl = templates[scope];
+          return (
+            <div key={scope} className="row wrap new-chat-row">
+              <span className="small grow">
+                <strong>{t(scope === "project" ? "run_newChatProject" : "run_newChatAll")}:</strong>{" "}
+                {tpl ? templateText(tpl, t) : <span className="muted">{t("run_newChatNone")}</span>}
+              </span>
+              <button className="btn small" disabled={busy || hasToken === false} onClick={() => void saveTemplate(scope, asTemplate())}>
+                {t("run_newChatUse")}
+              </button>
+              {tpl && (
+                <button className="btn small ghost" disabled={busy} onClick={() => void saveTemplate(scope, null)}>
+                  {t("run_newChatClear")}
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </details>
       <div className="small muted">{t("run_safety")}</div>
       {hasToken === false && <div className="warn small">{t("run_noToken")}</div>}
       {error && <div className="error">{error}</div>}
@@ -968,6 +1013,21 @@ export function StopButton({
 export async function stopRun(model: Model, run: RunSummary, t: T): Promise<string> {
   await api.stopRun(run.id);
   return t("run_stoppedToast", { task: run.task, agent: agentName(model, run.agent) });
+}
+
+/** A template for new chats, in a line: CLI, model, effort, access, window, conversations, locks. */
+function templateText(r: ChatRunner, t: T): string {
+  return [
+    PROVIDER_LABEL[r.provider] ?? r.provider,
+    r.model,
+    r.effort ? (EFFORT_ORDER.includes(r.effort) ? t(`effort_${r.effort}` as Key) : r.effort) : "",
+    r.provider !== "manual" ? t(`run_access_${r.access}` as Key) : "",
+    r.terminal ? t("run_newChatTerminal") : "",
+    r.session ? t(`run_session_${r.session}` as Key) : "",
+    r.locks?.length ? `${t("run_newChatLocks")}: ${r.locks.map((f) => t(`lock_${f}` as Key)).join(", ")}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** The padlock next to a setting: locks it alone against the manager and Optimize. */

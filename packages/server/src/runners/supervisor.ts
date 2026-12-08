@@ -1204,19 +1204,26 @@ export class Supervisor extends EventEmitter {
     const role = typeof a.role === "string" ? clip(a.role.replace(/\s+/g, " ").trim(), 400) : "";
     const why = typeof a.note === "string" ? clip(a.note, 300) : "";
     const id = agentIdFromName(name, project.agents.map((x) => x.id));
+    // The person's template for new chats comes first: its CLI and run settings (and its locks).
+    const template = this.runs.store.templateFor(key);
+    const tool = template && template.provider !== "manual" && template.provider !== "custom" ? template.provider : (base?.tool ?? (typeof a.tool === "string" ? a.tool.trim() : ""));
     await this.manager.saveAgent(key, {
       agent: {
         id,
         name,
-        ...((base?.tool ?? (typeof a.tool === "string" && a.tool.trim())) && { tool: base?.tool ?? String(a.tool).trim() }),
+        ...(tool && { tool }),
         ...((role || base?.role) && { role: role || base!.role }),
         ...(base?.capabilities?.length && { capabilities: base.capabilities }),
         ...(base?.bootstrapPrompts?.length && { bootstrapPrompts: base.bootstrapPrompts }),
         ...(base?.quickPrompts?.length && { quickPrompts: base.quickPrompts }),
       },
     });
-    // Run like that chat: its CLI, model, effort, access, window and steps; not its conversation,
-    // its folder (the project's) or the person's locks.
+    if (template) {
+      await this.runs.startNewChat(key, id, tool || undefined);
+      return `${id} (${name}) added, run as the person set new chats to start${why ? ` — ${why}` : ""}`;
+    }
+    // Else run like that chat: its CLI, model, effort, access, window and steps; not its
+    // conversation, its folder (the project's) or the person's locks.
     const from = base ? this.runs.store.chat(key, base.id) : undefined;
     if (from && from.provider !== "manual") {
       const { provider, model, effort, access, session, unattended, network, workCommands, autoPermissions, terminal, terminalApp, allowedTools, extraDirs, binary } = from;
@@ -1841,7 +1848,7 @@ function chatActions(s: ManagerSettings): string {
   const policy = chatsPolicy(s);
   if (policy === "never") return "";
   return `
-- addChat: add a chat to the project ("name", "role": what it does, "like": the chat whose CLI and run settings it copies, "note": why). It starts with a conversation of its own in the project's folder and gets tasks the way the others do (the plan, "assign", automatic dispatch). More chats only help when "at once" lets them run.
+- addChat: add a chat to the project ("name", "role": what it does, "like": the chat whose role and, when the person set no settings for new chats, CLI and run settings it copies, "note": why). It starts with a conversation of its own in the project's folder and gets tasks the way the others do (the plan, "assign", automatic dispatch). More chats only help when "at once" lets them run.
 - removeChat: take a chat out of the project ("chat", "to": the chat that takes its tasks in the plan, "note": why). Never a chat with settings LOCKED BY THE PERSON, one at work (RUNNING NOW) or one that holds tasks.
 ${
   policy === "auto"

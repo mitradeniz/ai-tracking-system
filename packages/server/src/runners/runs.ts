@@ -14,7 +14,7 @@ import { openInTerminal, promptArgument, RELAY, terminalAppName, terminalScript 
 import { TerminalWindows, type LiveWindow } from "./windows.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
 import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ProviderId, type RunUsage } from "./providers.ts";
-import { normalizeRunner, splitDirs, type Fact, type ProjectRunners, type RunnerStore, type SessionUsage } from "./store.ts";
+import { fromTemplate, normalizeRunner, splitDirs, type Fact, type ProjectRunners, type RunnerStore, type SessionUsage } from "./store.ts";
 
 /** "terminal": handed to a Terminal window (an interactive Claude Code session the board follows through hooks). */
 export type RunState = "running" | "waiting" | "finished" | "failed" | "stopped" | "terminal";
@@ -233,6 +233,9 @@ export type PublicRunners = Pick<ProjectRunners, "autoDispatch" | "maxConcurrent
   saving: boolean;
   /** Tasks put first that no chat has started yet, in order: automatic dispatch gives these first. */
   firstUp: string[];
+  /** The person's template for new chats of this project, and the one for all projects. */
+  newChat?: ChatRunner;
+  newChatAll?: ChatRunner;
 };
 
 export interface RunnerState {
@@ -617,7 +620,42 @@ export class RunManager extends EventEmitter {
   }
 
   private publicSettings(p: ProjectRunners): Omit<PublicRunners, "firstUp"> {
-    return { autoDispatch: p.autoDispatch, maxConcurrent: p.maxConcurrent, chats: p.chats, manager: p.manager, saving: p.saving === true, ...(p.extraDirs && { extraDirs: p.extraDirs }) };
+    const all = this.store.newChat("").all;
+    return {
+      autoDispatch: p.autoDispatch,
+      maxConcurrent: p.maxConcurrent,
+      chats: p.chats,
+      manager: p.manager,
+      saving: p.saving === true,
+      ...(p.extraDirs && { extraDirs: p.extraDirs }),
+      ...(p.newChat && { newChat: p.newChat }),
+      ...(all && { newChatAll: all }),
+    };
+  }
+
+  /** Sets or clears (null) the person's template for new chats: of this project, or of all projects. */
+  async saveNewChat(key: string, scope: "project" | "all", input: unknown): Promise<PublicRunners> {
+    this.manager.context(key);
+    try {
+      await this.store.setNewChat(key, scope, input);
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+    this.emit("runners", { key });
+    return { ...this.publicSettings(this.store.project(key)), firstUp: this.firstUp(key) };
+  }
+
+  /**
+   * A chat just added starts from the person's template (this project's, else the one for all
+   * projects): all of it when the chat's CLI is the template's or it has none, else what does not
+   * depend on the CLI (access, conversations, plan approval, locks) with its own CLI. Without a
+   * template it only gets its CLI. Returns its run settings, or null when nothing was set.
+   */
+  async startNewChat(key: string, agentId: string, tool?: string): Promise<ChatRunner | null> {
+    const template = this.store.templateFor(key);
+    const patch = template ? fromTemplate(template, tool) : tool && PROVIDER_INFO[tool as ProviderId] ? { provider: tool as ProviderId } : null;
+    if (!patch) return null;
+    return this.saveChat(key, agentId, patch);
   }
 
   /** Tasks put first that no chat has started yet, in order. */

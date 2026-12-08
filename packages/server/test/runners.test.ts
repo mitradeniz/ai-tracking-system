@@ -983,9 +983,51 @@ describe("agent runners", () => {
       expect(actions.map((x) => `${x.type}:${x.ok}`)).toEqual(["addChat:false"]);
       await call("POST", `/api/projects/${key}/manager`, { chats: "asked" });
       expect((await managerState()).settings.chats).toBeUndefined();
+      // With the person's settings for new chats, the manager's new chat starts with them.
+      await call("POST", `/api/projects/${key}/newchat`, { scope: "project", runner: { provider: "claude", model: "opus", access: "full", locks: ["model"] } });
+      actions = await look([{ type: "addChat", name: "Claude Z", like: "a" }]);
+      expect(actions[0]!.detail).toBe("claude-z (Claude Z) added, run as the person set new chats to start");
+      const z = (await call("GET", `/api/projects/${key}/runners`)).json.settings.chats["claude-z"];
+      expect(z).toMatchObject({ provider: "claude", model: "opus", access: "full", locks: ["model"] });
+      detail = (await call("GET", `/api/projects/${key}`)).json;
+      expect(detail.project.agents.find((x: { id: string }) => x.id === "claude-z").tool).toBe("claude");
     } finally {
       delete process.env.FAKE_MANAGER_ANSWER;
     }
+  });
+
+  it("starts new chats the way the person set them to start", { timeout: 20000 }, async () => {
+    // From a chat's settings: not its folder or its conversation.
+    const template = { provider: "claude", model: "opus", effort: "high", access: "full", terminal: true, session: "perTask", locks: ["model", "access"], workdir: dir, sessionId: "not-this" };
+    let res = await call("POST", `/api/projects/${key}/newchat`, { scope: "project", runner: template });
+    expect(res.status).toBe(200);
+    expect(res.json.newChat).toMatchObject({ provider: "claude", model: "opus", effort: "high", access: "full", terminal: true, session: "perTask", locks: ["model", "access"] });
+    expect(res.json.newChat.workdir).toBeUndefined();
+    expect(res.json.newChat.sessionId).toBeUndefined();
+    expect((await call("POST", `/api/projects/${key}/newchat`, { scope: "project", runner: template }, false)).status).toBe(401);
+    // A chat the person adds with the same CLI gets all of it; one of another CLI what fits any CLI.
+    await call("POST", `/api/projects/${key}/agents`, { agent: { id: "c", name: "Agent C", tool: "claude" } });
+    await call("POST", `/api/projects/${key}/agents`, { agent: { id: "d", name: "Agent D", tool: "codex" } });
+    let chats = (await call("GET", `/api/projects/${key}/runners`)).json.settings.chats;
+    expect(chats.c).toMatchObject({ provider: "claude", model: "opus", effort: "high", access: "full", terminal: true, session: "perTask", locks: ["model", "access"] });
+    expect(chats.c.sessionId).toBeUndefined();
+    expect(chats.d).toMatchObject({ provider: "codex", access: "full", session: "perTask", locks: ["model", "access"] });
+    expect(chats.d.model).toBeUndefined();
+    expect(chats.d.terminal).toBeUndefined();
+    // Without the app's token a chat is added but gets no settings from the template.
+    await call("POST", `/api/projects/${key}/agents`, { agent: { id: "e", name: "Agent E", tool: "claude" } }, false);
+    expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.chats.e).toBeUndefined();
+    // For all projects: a new project's chat starts from it (this project keeps its own).
+    res = await call("POST", `/api/projects/${key}/newchat`, { scope: "all", runner: { provider: "codex", model: "gpt-fast", access: "edit" } });
+    expect(res.json.newChatAll).toMatchObject({ provider: "codex", model: "gpt-fast" });
+    await call("POST", `/api/projects/${key}/newchat`, { scope: "project", runner: null });
+    expect((await call("POST", `/api/projects/${key}/runners/b/start`, { tool: "codex" })).json).toMatchObject({ provider: "codex", model: "gpt-fast", access: "edit" });
+    // With no template at all, a started chat only gets its CLI.
+    await call("POST", `/api/projects/${key}/newchat`, { scope: "all", runner: null });
+    expect((await call("POST", `/api/projects/${key}/runners/a/start`, { tool: "claude" })).json).toMatchObject({ provider: "claude" });
+    chats = (await call("GET", `/api/projects/${key}/runners`)).json.settings;
+    expect(chats.newChat).toBeUndefined();
+    expect(chats.newChatAll).toBeUndefined();
   });
 
   it("optimizes for tokens and speed: saving mode on, and with full authority it sets model and effort, puts tasks first, makes tasks wait", { timeout: 20000 }, async () => {

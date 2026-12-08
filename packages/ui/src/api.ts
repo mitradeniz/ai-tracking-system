@@ -204,6 +204,9 @@ export interface RunnerState {
     extraDirs?: string;
     /** Tasks put first for automatic dispatch, in order (none started yet). */
     firstUp?: string[];
+    /** How new chats start: the person's template for this project, and the one for all projects. */
+    newChat?: ChatRunner;
+    newChatAll?: ChatRunner;
   };
   /** What chats checked about the environment and the project, newest last. */
   facts?: Array<{ text: string; task?: string; agent?: string; at: string }>;
@@ -565,6 +568,12 @@ export const api = {
     request<{ facts: NonNullable<RunnerState["facts"]> }>("POST", `/api/projects/${enc(key)}/facts/remove`, texts === "all" ? { all: true } : { texts }),
   saveRunner: (key: string, agent: string, runner: Partial<ChatRunner>) =>
     request<ChatRunner>("POST", `/api/projects/${enc(key)}/runners/${enc(agent)}`, { runner }),
+  /** How new chats start (null clears it): for this project, or for all projects. */
+  saveNewChat: (key: string, scope: "project" | "all", runner: Partial<ChatRunner> | null) =>
+    request<RunnerState["settings"]>("POST", `/api/projects/${enc(key)}/newchat`, { scope, runner }),
+  /** A chat of a new project starts from the template for new chats, or with its CLI. */
+  startRunner: (key: string, agent: string, tool?: string) =>
+    request<ChatRunner>("POST", `/api/projects/${enc(key)}/runners/${enc(agent)}/start`, { tool }),
   runTask: (key: string, task: string, agent?: string, extra?: string) =>
     request<RunSummary>("POST", `/api/projects/${enc(key)}/tasks/${enc(task)}/run`, { agent, extra }),
   reply: (key: string, agent: string, text: string, task?: string) =>

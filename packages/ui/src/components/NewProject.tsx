@@ -223,7 +223,8 @@ export function NewProjectWizard({
         const finalChats = source === "empty" ? input.chats : (result?.summary?.chats ?? []).map((c) => ({ id: c.id, name: c.name, tool: c.tool ?? undefined }));
         for (const c of finalChats) {
           if (c.tool && installed.has(c.tool)) {
-            await api.saveRunner(res.key, c.id, { provider: c.tool as GenerateJob["provider"] }).catch(() => undefined);
+            // Its CLI, and how the person set new chats to start, when they did.
+            await api.startRunner(res.key, c.id, c.tool).catch(() => undefined);
           }
         }
       }

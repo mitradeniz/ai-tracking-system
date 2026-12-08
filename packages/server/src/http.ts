@@ -357,10 +357,8 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     }
     const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : undefined);
     const text = (v: unknown) => (typeof v === "string" ? v : undefined);
-    send(
-      ctx.res,
-      200,
-      await manager.saveAgent(key!, {
+    const isNew = !manager.context(key!).project.agents.some((a) => a.id === agent.id);
+    const saved = await manager.saveAgent(key!, {
         agent: {
           id: agent.id,
           name: agent.name,
@@ -373,8 +371,13 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
           quickPrompts: list(agent.quickPrompts),
         },
         helpsWith: list(body.helpsWith),
-      }),
-    );
+    });
+    // A chat just added starts the way the person set new chats to start, when they did (from the
+    // app, which holds the control token: a template may give full access).
+    const given = ctx.req.headers["x-aitrack-token"];
+    const fromApp = Boolean(options.controlToken) && tokenMatches(options.controlToken!, typeof given === "string" ? given : undefined);
+    if (isNew && fromApp && options.runs && runs().store.templateFor(key!)) await runs().startNewChat(key!, agent.id, text(agent.tool));
+    send(ctx.res, 200, saved);
   });
   route("POST", "/api/projects/:key/agents/:agent/remove", async (ctx, [key, agent]) => {
     const body = await readJson(ctx.req);
@@ -713,6 +716,21 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     if (!Array.isArray(body.tasks)) throw new HttpError(400, '"tasks" is required.');
     const tasks = body.tasks.filter((x: unknown): x is string => typeof x === "string").slice(0, 30);
     send(ctx.res, 200, { firstUp: await runs().setFirstUp(key!, tasks) });
+  });
+  // How new chats start: a template of run settings, for this project or for all projects (null clears it).
+  route("POST", "/api/projects/:key/newchat", async (ctx, [key]) => {
+    control(ctx);
+    const body = await readJson(ctx.req);
+    const scope = body.scope === "all" ? "all" : "project";
+    if (body.runner !== null && (!body.runner || typeof body.runner !== "object")) throw new HttpError(400, '"runner" (or null) is required.');
+    send(ctx.res, 200, await runs().saveNewChat(key!, scope, body.runner));
+  });
+  // A chat of a new project starts from the template for new chats, or with its CLI.
+  route("POST", "/api/projects/:key/runners/:agent/start", async (ctx, [key, agent]) => {
+    control(ctx);
+    const body = await readJson(ctx.req);
+    const saved = await runs().startNewChat(key!, decodeURIComponent(agent!), typeof body.tool === "string" ? body.tool : undefined);
+    send(ctx.res, 200, saved ?? runs().store.chat(key!, decodeURIComponent(agent!)));
   });
   route("POST", "/api/projects/:key/runners/:agent", async (ctx, [key, agent]) => {
     control(ctx);

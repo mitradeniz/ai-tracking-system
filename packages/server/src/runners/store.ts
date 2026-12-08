@@ -102,6 +102,8 @@ export interface ProjectRunners {
    * that can take them before any other ready task, in this order. A task leaves the list when it starts.
    */
   firstUp?: string[];
+  /** How new chats of this project start (the person's template); over the one for all projects. */
+  newChat?: ChatRunner;
 }
 
 /** Counters a CLI reports for a whole conversation, not for one run. */
@@ -138,6 +140,28 @@ function keepLast<T>(record: Record<string, T>, max: number): Record<string, T> 
 interface RunnerFile {
   version: 1;
   projects: Record<string, ProjectRunners>;
+  /** How new chats start in every project without a template of its own. */
+  newChat?: ChatRunner;
+}
+
+/**
+ * A template for new chats: run settings as a chat has them, without what belongs to one chat — its
+ * folder and its conversation.
+ */
+export function normalizeNewChat(input: unknown): ChatRunner {
+  const { workdir: _w, sessionId: _s, sessionProvider: _p, ...rest } = normalizeRunner(input);
+  return rest as ChatRunner;
+}
+
+/** Settings of a template that do not depend on the CLI: given to a new chat of another CLI too. */
+const ANY_CLI: Array<keyof ChatRunner> = ["access", "session", "unattended", "locks"];
+
+/** How a new chat with this tool starts from a template: all of it for its CLI, else what fits any CLI. */
+export function fromTemplate(template: ChatRunner, tool?: string): Partial<ChatRunner> {
+  if (!tool || tool === template.provider || !PROVIDERS.includes(tool as never)) return { ...template };
+  const out: Partial<ChatRunner> = { provider: tool as ChatRunner["provider"] };
+  for (const k of ANY_CLI) if (template[k] !== undefined) (out as Record<string, unknown>)[k] = template[k];
+  return out;
 }
 
 export const DEFAULT_PROJECT_RUNNERS: ProjectRunners = { autoDispatch: false, maxConcurrent: 2, chats: {}, manager: { ...DEFAULT_MANAGER } };
@@ -317,6 +341,13 @@ function normalizeProject(input: unknown): ProjectRunners {
     ...(facts.length && { facts }),
     ...(typeof o.extraDirs === "string" && splitDirs(o.extraDirs).every((d) => path.isAbsolute(d)) && splitDirs(o.extraDirs).length && { extraDirs: splitDirs(o.extraDirs).join("\n") }),
     ...(firstUp.length && { firstUp }),
+    ...(() => {
+      try {
+        return o.newChat && typeof o.newChat === "object" ? { newChat: normalizeNewChat(o.newChat) } : {};
+      } catch {
+        return {};
+      }
+    })(),
   };
 }
 
@@ -331,10 +362,16 @@ export class RunnerStore {
 
   async load(): Promise<void> {
     try {
-      const raw = JSON.parse(await readFile(this.file, "utf8")) as { projects?: Record<string, unknown> };
+      const raw = JSON.parse(await readFile(this.file, "utf8")) as { projects?: Record<string, unknown>; newChat?: unknown };
       const projects: Record<string, ProjectRunners> = {};
       for (const [key, value] of Object.entries(raw.projects ?? {})) projects[key] = normalizeProject(value);
-      this.data = { version: 1, projects };
+      let newChat: ChatRunner | undefined;
+      try {
+        newChat = raw.newChat && typeof raw.newChat === "object" ? normalizeNewChat(raw.newChat) : undefined;
+      } catch {
+        newChat = undefined;
+      }
+      this.data = { version: 1, projects, ...(newChat && { newChat }) };
     } catch {
       this.data = { version: 1, projects: {} };
     }
@@ -381,6 +418,30 @@ export class RunnerStore {
     }
     await this.save();
     return this.project(key);
+  }
+
+  /** The person's templates for new chats: this project's, and the one for all projects. */
+  newChat(key: string): { project?: ChatRunner; all?: ChatRunner } {
+    return { project: this.data.projects[key]?.newChat, all: this.data.newChat };
+  }
+
+  /** The template a new chat of this project starts from, if the person set one. */
+  templateFor(key: string): ChatRunner | undefined {
+    return this.data.projects[key]?.newChat ?? this.data.newChat;
+  }
+
+  /** Sets or clears (null) the template for new chats of this project, or of all projects. */
+  async setNewChat(key: string, scope: "project" | "all", input: unknown): Promise<void> {
+    const template = input === null ? undefined : normalizeNewChat(input);
+    if (scope === "all") {
+      if (template) this.data.newChat = template;
+      else delete this.data.newChat;
+    } else {
+      const p = this.entry(key);
+      if (template) p.newChat = template;
+      else delete p.newChat;
+    }
+    await this.save();
   }
 
   private entry(key: string): ProjectRunners {

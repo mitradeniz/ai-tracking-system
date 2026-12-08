@@ -6255,6 +6255,11 @@ details.advanced[open] {
 .lock-line {
   align-items: flex-start;
 }
+.new-chat-row {
+  align-items: center;
+  padding: 6px 0;
+  border-top: 1px solid var(--edge);
+}
 
 /* The plan an AI wrote, before it is saved: the team, suggestions to pick from, and its picture. */
 .plan-h {
