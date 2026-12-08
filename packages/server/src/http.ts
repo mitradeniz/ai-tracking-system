@@ -6,7 +6,7 @@ import { authoringPrompt, parsePlan, readGeneratedProject, ReportSchema, type Au
 import { tokenMatches } from "./control.ts";
 import { HttpError, type ProjectManager } from "./manager.ts";
 import { detectProviders } from "./runners/env.ts";
-import { normalizeHook } from "./runners/hooks.ts";
+import { normalizeHook, readPermissionAsk } from "./runners/hooks.ts";
 import { GENERATOR_PROVIDERS, type GeneratorProvider, type ProjectGenerator } from "./runners/generate.ts";
 import { applyPlan, checkPlan, integrationPrompt, openNotes, taskFromProposal } from "./proposals.ts";
 import { planFolder, type RunManager } from "./runners/runs.ts";
@@ -792,6 +792,18 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
       return;
     }
     send(ctx.res, 200, await options.runs.hook(signal));
+  });
+
+  // Claude Code is about to ask for a permission in a Terminal window the tracker opened: the answer
+  // under the manager's full authority, or nothing (the prompt shows as usual).
+  route("POST", "/api/hook/permission", async (ctx) => {
+    const body = await readJson(ctx.req);
+    const header = (name: string) => {
+      const v = ctx.req.headers[name];
+      return typeof v === "string" && v.trim() ? v.trim() : undefined;
+    };
+    const ask = readPermissionAsk(body, { chat: header("x-aitrack-chat"), project: header("x-aitrack-project") });
+    send(ctx.res, 200, ask && options.runs ? await options.runs.permission(ask) : {});
   });
 
   const server = createServer((req, res) => {

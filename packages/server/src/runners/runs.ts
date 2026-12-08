@@ -6,10 +6,10 @@ import { EventEmitter } from "node:events";
 import { homedir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { limitReason, parseLimitReason, parseReports, renderBootstrapPrompt, renderTaskPrompt, WINDOW_ANSWER, WINDOW_ASKS, windowAnswer, type Report, type TaskIssue } from "@aitrack/core";
+import { limitReason, parseLimitReason, parseReports, permissionVerdict, renderBootstrapPrompt, renderTaskPrompt, WINDOW_ANSWER, WINDOW_ASKS, windowAnswer, type Report, type TaskIssue } from "@aitrack/core";
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, resolveBinary, which } from "./env.ts";
-import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal } from "./hooks.ts";
+import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
 import { openInTerminal, promptArgument, RELAY, terminalAppName, terminalScript } from "./terminal.ts";
 import { TerminalWindows, type LiveWindow } from "./windows.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
@@ -1605,6 +1605,11 @@ export class RunManager extends EventEmitter {
     const q = w?.question;
     if (!w || !q) throw new HttpError(409, "This chat's Terminal window asks nothing now.");
     if (by === "manager" && q.kind === "bypass") throw new HttpError(409, "Accepting Claude Code's full access warning is the person's to do, once.");
+    // A permission prompt: the manager says yes only to what it may allow on its own.
+    if (by === "manager" && q.kind === "permission" && /^yes\b/i.test(q.options[option] ?? "")) {
+      const verdict = permissionVerdict("Bash", { command: q.command ?? "" }, [w.workdir, ...w.dirs]);
+      if (!verdict.allow) throw new HttpError(409, `It asks to run a step the manager does not allow on its own (${verdict.why ?? "risky"}): left for the person.`);
+    }
     // Only the question it still asks: keys meant for a menu that is gone would go into its prompt.
     const shown = this.terminals.shown(w);
     if (!shown || shown.signature !== q.signature || this.terminals.stillShowsAnswered(w, shown)) {
@@ -1979,6 +1984,49 @@ export class RunManager extends EventEmitter {
     const result = await this.handleHook(signal);
     this.followTerminal(signal);
     return result;
+  }
+
+  /** When each answer to a permission prompt was last noted on a task (so a repeated one is noted once). */
+  private permissionNotes = new Map<string, number>();
+
+  /**
+   * Answers a permission prompt Claude Code is about to show in a Terminal window the tracker opened,
+   * when the project's manager is on with full authority (the person's authority): reading,
+   * searching, editing inside the chat's folders and commands that change only the project are
+   * allowed at once, before the prompt's countdown blocks them; deleting, pushing, admin rights,
+   * stopping processes, network commands and anything else are left to the prompt, for the person.
+   * Each answer is noted on the window's task. Returns the hook's output (empty: no answer).
+   */
+  async permission(ask: PermissionAsk): Promise<Record<string, unknown>> {
+    const windows = this.terminals.list();
+    const w =
+      (ask.sessionId && windows.find((x) => x.sessionId === ask.sessionId)) ||
+      (ask.chat && ask.project ? windows.find((x) => x.agent === ask.chat && (x.key === ask.project || this.projectIdOf(x.key) === ask.project)) : undefined);
+    if (!w) return {};
+    const settings = this.store.project(w.key).manager;
+    if (!settings.enabled || !settings.fullAuthority) return {};
+    const verdict = permissionVerdict(ask.toolName, ask.input, [w.workdir, ...w.dirs, ...splitDirs(this.store.project(w.key).extraDirs)]);
+    const seen = `${w.key}|${w.task}|${verdict.allow}|${verdict.shown}`;
+    const last = this.permissionNotes.get(seen) ?? 0;
+    if (Date.now() - last > 10 * 60_000) {
+      this.permissionNotes.set(seen, Date.now());
+      if (this.permissionNotes.size > 500) this.permissionNotes.delete(this.permissionNotes.keys().next().value!);
+      const message = verdict.allow
+        ? `Manager: allowed in its Terminal window (full authority) — ${clip(verdict.shown, 300)}`
+        : `Manager: left for you — its Terminal window asks to ${clip(verdict.shown, 300)}; not something it allows on its own (${verdict.why ?? "risky"})`;
+      await this.manager.addEvent(w.key, { type: "note", task: w.task, agent: w.agent, message }, "manager").catch(() => undefined);
+    }
+    if (!verdict.allow) return {};
+    return { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } } };
+  }
+
+  /** A project's own id, for a hook that names it. */
+  private projectIdOf(key: string): string | undefined {
+    try {
+      return this.manager.context(key).project.project.id;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Whether a Terminal window this chat was opened in still runs its session. */

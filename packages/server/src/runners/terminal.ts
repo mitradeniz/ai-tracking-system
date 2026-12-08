@@ -297,11 +297,13 @@ export interface WindowQuestion {
    * warning; account: "This session belongs to another account" (a conversation started while signed
    * in to another account: copy it to this one and go on, change login, or exit).
    */
-  kind: "trust" | "addDir" | "bypass" | "account" | "other";
+  kind: "trust" | "addDir" | "bypass" | "account" | "permission" | "other";
   /** The question in one line. */
   text: string;
   /** The folder it asks about (trust, addDir), as shown. */
   folder?: string;
+  /** permission: the command it asks to run, as shown in its box. */
+  command?: string;
   options: string[];
   /** The option the cursor is on. */
   selected: number;
@@ -338,6 +340,13 @@ export function readQuestion(text: string): WindowQuestion | null {
     block.unshift(lines[i]!);
     i -= 1;
   }
+  // A hint under a long menu ("↑ 2 more lines") is not an option.
+  while (block.length && /^[↑↓…]\s*\d+\s+more\b/i.test(block[block.length - 1]!.trim())) block.pop();
+  // The question may sit right above numbered options, with no empty line between them
+  // ("Do you want to proceed?" / "❯ 1. Yes" / "2. No").
+  const numbered = (l: string) => /^\d+\.\s/.test(l.replace(POINTER, "").trim());
+  const lead: string[] = [];
+  if (block.filter(numbered).length >= 2) while (block.length && !numbered(block[0]!)) lead.push(block.shift()!);
   if (block.length < 2 || block.length > 9 || block.some((l) => l.length > 120)) return null;
   const options = block.map((l) => l.replace(POINTER, "").replace(/^\d+\.\s*/, "").trim());
   let selected = block.findIndex((l) => POINTER.test(l));
@@ -351,9 +360,10 @@ export function readQuestion(text: string): WindowQuestion | null {
   // The question: the text above the options, back to the line under the menu's top rule.
   const above: string[] = [];
   for (let j = i; j >= 0 && above.length < 14; j -= 1) {
-    if (/^[─━-]{8,}$/.test(lines[j]!)) break;
+    if (/^[─━╌┄┈-]{8,}$/.test(lines[j]!)) break;
     if (lines[j]) above.unshift(lines[j]!);
   }
+  above.push(...lead);
   const all = above.join("\n");
   const folderAfter = (label: RegExp) => {
     const at = above.findIndex((l) => label.test(l));
@@ -369,6 +379,7 @@ export function readQuestion(text: string): WindowQuestion | null {
   };
   let kind: WindowQuestion["kind"] = "other";
   let folder: string | undefined;
+  let command: string | undefined;
   if (/belongs to another (?:account|organization)/i.test(all)) kind = "account";
   else if (/bypass permissions mode/i.test(all)) kind = "bypass";
   else if (/adding a new directory/i.test(all)) {
@@ -377,6 +388,10 @@ export function readQuestion(text: string): WindowQuestion | null {
   } else if (/accessing workspace/i.test(all) && /trust/i.test(all)) {
     kind = "trust";
     folder = folderAfter(/accessing workspace/i);
+  } else if (/do you want to (?:proceed|make this edit|create|allow)/i.test(all)) {
+    // A permission prompt: the command it asks to run is in the box under "Run shell command".
+    kind = "permission";
+    command = commandAbove(lines, i);
   }
   // A menu that asks nothing (a list the person opened with a slash command, say) is not a question.
   if (kind === "other" && !above.some((l) => /\?/.test(l))) return null;
@@ -388,8 +403,44 @@ export function readQuestion(text: string): WindowQuestion | null {
     return [title.trim(), ...who].join(" · ");
   };
   const textLine =
-    kind === "bypass" ? "Claude Code runs with full access (Bypass Permissions mode): go on?" : kind === "account" ? accountLine().replace(/\s+/g, " ").slice(0, 240) : asked.replace(/\s+/g, " ").slice(0, 240);
-  return { kind, text: textLine, ...(folder && { folder }), options, selected: Math.max(0, selected), signature: `${kind}|${folder ?? ""}|${textLine}|${options.join("|")}` };
+    kind === "bypass"
+      ? "Claude Code runs with full access (Bypass Permissions mode): go on?"
+      : kind === "account"
+        ? accountLine().replace(/\s+/g, " ").slice(0, 240)
+        : kind === "permission" && command
+          ? `${asked.trim()} — ${command.replace(/\s+/g, " ").slice(0, 200)}`.slice(0, 240)
+          : asked.replace(/\s+/g, " ").slice(0, 240);
+  return {
+    kind,
+    text: textLine,
+    ...(folder && { folder }),
+    ...(command && { command }),
+    options,
+    selected: Math.max(0, selected),
+    signature: `${kind}|${folder ?? ""}|${textLine}|${options.join("|")}`,
+  };
+}
+
+/**
+ * The command in the box of a permission prompt above a line: the lines marked "│" between the
+ * dashed rules under "Run shell command" (or "Bash command").
+ */
+function commandAbove(lines: string[], from: number): string | undefined {
+  for (let j = from; j >= 0 && j > from - 120; j -= 1) {
+    if (!/^(?:run shell command|bash command)\b/i.test(lines[j]!.trim())) continue;
+    const out: string[] = [];
+    let rules = 0;
+    for (const l of lines.slice(j + 1, from + 1)) {
+      if (/^[─━╌┄┈-]{8,}$/.test(l.trim())) {
+        rules += 1;
+        if (rules === 2) break;
+        continue;
+      }
+      if (rules === 1 && l.trim()) out.push(l.replace(/^\s*│\s?/, ""));
+    }
+    return out.length ? out.join("\n").slice(0, 4000) : undefined;
+  }
+  return undefined;
 }
 
 /** The keys that move a menu's pointer from one option to another and pick it. */

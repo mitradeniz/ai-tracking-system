@@ -154,7 +154,30 @@ export function trackerHookSettings(serverUrl: string): string {
   const headers = `-H 'Content-Type: application/json' -H "X-Aitrack-Chat: \${AITRACK_CHAT:-}" -H "X-Aitrack-Project: \${AITRACK_PROJECT:-}"`;
   const command = `curl -s -m 3 -X POST '${serverUrl}/api/hook?tool=claude' ${headers} --data-binary @- >/dev/null 2>&1 || true`;
   const entry = [{ hooks: [{ type: "command", command }] }];
+  // PermissionRequest: before Claude Code shows a permission prompt, the tracker may answer it under
+  // the manager's full authority; its answer is the hook's output. No answer: the prompt shows.
+  const ask = `curl -s -m 8 -X POST '${serverUrl}/api/hook/permission?tool=claude' ${headers} --data-binary @- 2>/dev/null || true`;
+  const permission = [{ hooks: [{ type: "command", command: ask, timeout: 15 }] }];
   // PostToolUse: after the person answered a question in the window, the session goes on with no new
   // prompt; its next tool call tells the board it works again.
-  return JSON.stringify({ hooks: { UserPromptSubmit: entry, Stop: entry, Notification: entry, PostToolUse: entry } });
+  return JSON.stringify({ hooks: { UserPromptSubmit: entry, Stop: entry, Notification: entry, PostToolUse: entry, PermissionRequest: permission } });
+}
+
+/** A permission prompt Claude Code is about to show (its PermissionRequest hook input). */
+export interface PermissionAsk {
+  sessionId?: string;
+  cwd?: string;
+  toolName: string;
+  input: Record<string, unknown>;
+  chat?: string;
+  project?: string;
+}
+
+/** Reads a PermissionRequest hook payload. Null for anything else. */
+export function readPermissionAsk(body: Record<string, unknown>, hints: { chat?: string; project?: string } = {}): PermissionAsk | null {
+  if (body.hook_event_name !== "PermissionRequest") return null;
+  const toolName = text(body.tool_name, 120);
+  if (!toolName) return null;
+  const input = body.tool_input && typeof body.tool_input === "object" && !Array.isArray(body.tool_input) ? (body.tool_input as Record<string, unknown>) : {};
+  return { toolName, input, sessionId: text(body.session_id, 200), cwd: text(body.cwd, 2000), chat: text(hints.chat, 80), project: text(hints.project, 80) };
 }

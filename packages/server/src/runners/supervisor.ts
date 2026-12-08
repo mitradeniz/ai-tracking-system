@@ -1831,6 +1831,7 @@ function reviewShapes(s: ManagerSettings): string {
 function authorityActions(s: ManagerSettings): string {
   if (!s.fullAuthority) return "";
   return `
+- Permission prompts in the chats' Terminal windows ("Do you want to proceed?") are answered by the app under your authority before you look: reading, editing inside the chat's folders and commands that change only the project are allowed; deleting, pushing, network and admin steps are left to the prompt, for the person (a note on the task says which). On such a card, choose "Yes" only for the same kind of step.
 - grant: give a task's chat, for good, the permission one of its problems needs (marked [asks permission] or [needs permission]; "issue" is its number, or leave it out). The app changes the chat's run settings: an allowed command, network in its sandbox, another folder, full access when its CLI has nothing finer, or for computer use (Claude Code only) runs that open in a Terminal window, which the person then sends. Then the chat goes on.
 - assign: give a task to another chat ("to": the chat id, "note": why). Any task of the plan that waits, is ready, blocked or failed; one its chat holds starts over with the new chat. Use it to spread work (PR and computer-use work to the chat that can do it, say) and for a chat that cannot do the task.
 - drop: take a task no chat has started out of the plan when it is not needed: it duplicates another task, or another task covers it ("note": which one). Tasks that depended on it take over its dependencies.

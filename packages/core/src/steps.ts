@@ -179,3 +179,66 @@ export function permissionRules(tool: string): string[] {
   }
   return [...rules];
 }
+
+/**
+ * What a command line could do that no rule-based answer should allow on its own, wherever it hides
+ * (a heredoc, a script given inline, a shell expansion): deleting, force or history rewrites,
+ * pushing, admin rights, piping a download into a shell.
+ */
+const DANGER = [
+  /(?:^|[\s;&|(`$])(?:rm|rmdir|unlink|shred|srm|trash)\s/,
+  /\b(?:shutil\.rmtree|os\.(?:remove|unlink|rmdir|removedirs)|fs\.(?:rm|rmSync|rmdir|rmdirSync|unlink|unlinkSync)|Path\([^)]*\)\.unlink|\.unlink\(\)|rimraf)\b/,
+  /(?:^|[\s;&|(`$])(?:sudo|su|doas)\s/,
+  /\bgit\s+(?:push|reset\s+--hard|clean\s+-|rebase|filter-branch|filter-repo|checkout\s+--\s|branch\s+-D|tag\s+-d)/,
+  /--force\b|\s-f\s+origin\b|--no-verify\b/,
+  /\b(?:mkfs|diskutil|dd\s+if=|chmod\s+-R|chown\s+-R)\b/,
+  /(?:curl|wget)[^\n|]*\|\s*(?:sh|bash|zsh|python3?)\b/,
+  /\b(?:npm|pnpm|yarn)\s+publish\b/,
+  /\b(?:kill|killall|pkill|launchctl)\s/,
+  />\s*\/(?:etc|usr|bin|System|Library)\//,
+];
+
+/** Whether a path is inside one of the folders. */
+function within(file: string, folders: string[]): boolean {
+  return folders.some((f) => inside(file.replace(/\/+$/, ""), f.replace(/\/+$/, "")));
+}
+
+/** A permission prompt Claude Code would show, judged by rule: allowed, or left for the person. */
+export interface PermissionVerdict {
+  allow: boolean;
+  /** What it asks to do, in one line. */
+  shown: string;
+  /** Why it is left for the person (when not allowed). */
+  why?: string;
+}
+
+/**
+ * Judges a permission prompt (Claude Code's PermissionRequest hook: the tool and its input) the way
+ * the manager may answer it with full authority: reading, searching, editing inside the chat's
+ * folders and commands that change only the project are allowed; deleting, pushing, admin rights,
+ * stopping processes, network commands, editing outside its folders and tools it does not know are
+ * left for the person.
+ */
+export function permissionVerdict(toolName: string, input: Record<string, unknown>, folders: string[]): PermissionVerdict {
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  if (toolName === "Bash") {
+    const command = str(input.command);
+    const shown = command.replace(/\s+/g, " ").trim().slice(0, 300);
+    if (!command.trim()) return { allow: false, shown, why: "no command" };
+    const step = explainStep(`Bash ${command}`, folders[0]);
+    if (step.risk === "risky") return { allow: false, shown, why: step.what };
+    if (DANGER.some((d) => d.test(command))) return { allow: false, shown, why: "delete" };
+    return { allow: true, shown };
+  }
+  if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(toolName)) {
+    const file = str(input.file_path) || str(input.notebook_path);
+    const shown = `${toolName} ${file}`.trim();
+    if (!file || !file.startsWith("/")) return { allow: false, shown, why: "edit" };
+    return within(file, folders) ? { allow: true, shown } : { allow: false, shown, why: "outside" };
+  }
+  if (/^(Read|Glob|Grep|LS|NotebookRead|WebFetch|WebSearch|TodoWrite|Monitor)$/.test(toolName)) {
+    const target = str(input.file_path) || str(input.path) || str(input.pattern) || str(input.url) || str(input.query);
+    return { allow: true, shown: `${toolName} ${target}`.trim().slice(0, 300) };
+  }
+  return { allow: false, shown: toolName, why: "other" };
+}
