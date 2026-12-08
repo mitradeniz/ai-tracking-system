@@ -6255,10 +6255,30 @@ details.advanced[open] {
 .lock-line {
   align-items: flex-start;
 }
-.new-chat-row {
+.new-chat-settings[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.new-chat-from {
   align-items: center;
-  padding: 6px 0;
-  border-top: 1px solid var(--edge);
+}
+.new-chat-settings .new-chat-from .input {
+  width: auto;
+  flex: 0 1 280px;
+  min-width: 220px;
+}
+.new-chat-settings #nc-cli {
+  width: auto;
+  min-width: 220px;
+  max-width: 320px;
+  align-self: flex-start;
+}
+.new-chat-settings .field {
+  margin: 0;
+}
+.new-chat-locks {
+  gap: 4px 14px;
 }
 
 /* The plan an AI wrote, before it is saved: the team, suggestions to pick from, and its picture. */

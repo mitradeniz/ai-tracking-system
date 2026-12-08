@@ -4,6 +4,7 @@ import { useI18n, type Key } from "../i18n.ts";
 import { formatTime, localError, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
+import { NewChatSettings } from "./NewChatSettings.tsx";
 import { useEyeHidden } from "./ManagerEye.tsx";
 import { CLI_NAME, GENERATORS, useProviders } from "./NewProject.tsx";
 import { waitingForYou } from "../waiting.ts";
@@ -470,6 +471,7 @@ export function ManagerDialog({
         ))}
         <InfoTip text={t("mgr_chatsHint")} />
       </div>
+      <NewChatSettings model={model} providers={providers} onInfo={onInfo} onError={onError} />
       <label className="check" title={personReviews ? t("mgr_reviewMeHint") : reviewing ? t(authority ? "mgr_authorityIncludes" : "mgr_fullAutoIncludes") : undefined}>
         <input
           type="checkbox"
