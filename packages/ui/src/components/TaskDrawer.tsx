@@ -8,6 +8,7 @@ import {
   formatDuration,
   formatTime,
   formatTokens,
+  heldUntil,
   lastRunOf,
   localMessage,
   localReason,
@@ -385,7 +386,9 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
               </div>
             )}
 
-            {(s === "waiting" || s === "ready" || s === "blocked" || s === "failed") && <LaterControl model={model} taskId={task.id} onInfo={(m) => onInfo?.(m)} onError={onError} />}
+            {(s === "waiting" || s === "ready" || s === "blocked" || s === "failed" || heldUntil(model, task.id)) && (
+              <LaterControl model={model} taskId={task.id} started={s === "blocked"} onInfo={(m) => onInfo?.(m)} onError={onError} />
+            )}
 
             {running && (
               <div className="run-strip">

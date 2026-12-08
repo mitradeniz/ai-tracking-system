@@ -8,34 +8,9 @@ import { NewChatSettings } from "./NewChatSettings.tsx";
 import { useEyeHidden } from "./ManagerEye.tsx";
 import { CLI_NAME, GENERATORS, useProviders } from "./NewProject.tsx";
 import { waitingForYou } from "../waiting.ts";
+import { ACTIONS, NotDone } from "./ManagerNotDone.tsx";
 
-const ACTIONS = new Set([
-  "reply",
-  "choose",
-  "allow",
-  "wait",
-  "resend",
-  "close",
-  "plan",
-  "leave",
-  "approve",
-  "revise",
-  "merge",
-  "grant",
-  "assign",
-  "drop",
-  "notes",
-  "tune",
-  "next",
-  "depend",
-  "stop",
-  "send",
-  "settings",
-  "fresh",
-  "settle",
-  "addChat",
-  "removeChat",
-]);
+
 /** How the server writes the optimize brief into the manager's log (see OPTIMIZE_SHOWN). */
 const OPTIMIZE_SHOWN = "⚡ Optimize for tokens and speed";
 
@@ -292,12 +267,13 @@ function RunEntry({ run, lang, onOpenTask }: { run: ManagerRun; lang: string; on
           <strong>{t("mgr_reply")}:</strong> {run.reply}
         </div>
       )}
+      {run.reply && <NotDone run={run} />}
       {run.summary && <div className="small">{run.summary}</div>}
       {run.error && <div className="error small">{run.error}</div>}
       {run.actions.length > 0 && (
         <ul className="mgr-actions small">
           {run.actions.map((a, i) => (
-            <li key={i} className={a.ok ? "" : "muted"}>
+            <li key={i} className={a.ok ? "" : "mgr-action-failed"}>
               <span aria-hidden="true">{a.ok ? "✓" : "✕"}</span>{" "}
               <strong>{ACTIONS.has(a.type) ? t(`mgr_action_${a.type}` as Key) : a.type}</strong>{" "}
               {a.task &&

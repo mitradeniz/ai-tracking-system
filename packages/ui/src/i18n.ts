@@ -338,6 +338,7 @@ const en = {
   later_note: "Why",
   later_notePlaceholder: "Why (optional)",
   later_save: "Hold back",
+  later_hintStarted: "Its chat started it and it waits: held back, its chat lets it go (and can take other work), and it is sent to it again at that time.",
   later_until: "Held back until {when}",
   later_byYou: "you said so",
   later_byManager: "the manager said so",
@@ -1050,6 +1051,7 @@ const en = {
   mgr_action_stop: "Stopped a stuck run",
   mgr_action_send: "Sent",
   mgr_action_settings: "Changed a setting",
+  mgr_action_schedule: "Held back / let go",
   mgr_action_fresh: "New conversation",
   mgr_action_settle: "Put the status right",
   mgr_action_addChat: "Added a chat",
@@ -1149,6 +1151,7 @@ const en = {
   eye_sendHint: "Enter sends, Shift+Enter makes a new line. It looks at once, acts within its rules and answers here.",
   mgr_message: "You wrote",
   mgr_reply: "Its answer",
+  mgr_notDone: "Not done — {n} of its steps could not be carried out:",
 };
 
 export type Key = keyof typeof en;
@@ -1489,6 +1492,7 @@ const tr: Record<Key, string> = {
   later_note: "Neden",
   later_notePlaceholder: "Neden (isteğe bağlı)",
   later_save: "Beklet",
+  later_hintStarted: "Sohbeti bunu başlatmış ve bekliyor: bekletirsen sohbet görevi bırakır (bu arada başka iş alabilir), zamanı gelince görev ona yeniden gönderilir.",
   later_until: "Bekletiliyor: {when}",
   later_byYou: "senin kararın",
   later_byManager: "yöneticinin kararı",
@@ -2211,6 +2215,7 @@ const tr: Record<Key, string> = {
   mgr_action_stop: "Takılan çalışmayı durdurdu",
   mgr_action_send: "Gönderdi",
   mgr_action_settings: "Bir ayarı değiştirdi",
+  mgr_action_schedule: "Bekletti / serbest bıraktı",
   mgr_action_fresh: "Yeni konuşma",
   mgr_action_settle: "Durumu düzeltti",
   mgr_action_addChat: "Sohbet ekledi",
@@ -2300,6 +2305,7 @@ const tr: Record<Key, string> = {
   eye_sendHint: "Enter gönderir, Shift+Enter yeni satır açar. Hemen bakar, kuralları içinde gereğini yapar ve burada yanıtlar.",
   mgr_message: "Senin yazdığın",
   mgr_reply: "Yanıtı",
+  mgr_notDone: "Yapılamadı — {n} adımı uygulanamadı:",
 };
 
 const dictionaries: Record<Lang, Record<Key, string>> = { en, tr };

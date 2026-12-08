@@ -688,8 +688,11 @@ export class Supervisor extends EventEmitter {
     const note = (task: string, message: string) =>
       this.manager.addEvent(key, { type: "note", task, message: `Manager: ${message}`.slice(0, 2000) }, "manager").catch(() => undefined);
 
+    // Held back until a time: what it lets go in this look it may act on in this look too, so letting
+    // go comes first, whatever the order it wrote.
     const held = this.runs.heldBack(key);
-    for (const a of answer.actions) {
+    const letsGo = (a: Record<string, unknown>) => a.type === "schedule" && (a.at === null || a.at === "" || a.at === undefined);
+    for (const a of [...answer.actions.filter(letsGo), ...answer.actions.filter((x) => !letsGo(x))]) {
       const type = String(a.type ?? "");
       const task = typeof a.task === "string" ? a.task : undefined;
       try {
@@ -706,6 +709,10 @@ export class Supervisor extends EventEmitter {
           const why = typeof a.note === "string" ? clip(a.note, 300) : "";
           if (a.at === null || a.at === "" || a.at === undefined) {
             await this.runs.holdUntil(key, task, null, "manager");
+            // It may act on it now: it is a task like the others again.
+            held.delete(task);
+            const item = this.attention(key, this.manager.context(key).board, settings, true).find((x) => x.view.task.id === task);
+            if (item) listed.set(task, item);
             await note(task, `let it go: no longer held back${why ? ` — ${why}` : ""}`);
             done(type, task, true, `${task}: no longer held back`);
             continue;
@@ -713,6 +720,8 @@ export class Supervisor extends EventEmitter {
           const at = parseLocalTime(String(a.at));
           if (!at) throw new Error(`"${String(a.at)}" is not a date and time like "2026-12-09 10:00".`);
           await this.runs.holdUntil(key, task, at, asked ? "person" : "manager", why || undefined);
+          held.set(task, this.runs.store.later(key)[task]!);
+          listed.delete(task);
           await note(task, `held it back until ${localTime(at)}${why ? ` — ${why}` : ""}`);
           done(type, task, true, `${task}: until ${localTime(at)}${why ? ` — ${why}` : ""}`);
           continue;
@@ -1062,9 +1071,23 @@ export class Supervisor extends EventEmitter {
 
     if (answer.plan && (answer.plan.tasks.length || answer.plan.links.length || answer.plan.ignore.length)) {
       try {
-        const result = await applyPlan(this.manager, key, answer.plan, "manager");
+        // Work for later is held back from the moment it is added.
+        const holds: string[] = [];
+        const result = await applyPlan(this.manager, key, answer.plan, "manager", {
+          before: async (t) => {
+            if (!t.at) return;
+            const at = parseLocalTime(t.at);
+            if (!at) throw new Error(`"${t.at}" is not a date and time like "2026-12-09 10:00"; not added`);
+            await this.runs.holdBeforeAdding(key, t.id!, at, "manager", t.atNote);
+            holds.push(`${t.id} until ${localTime(at)}`);
+          },
+          undo: async (t) => {
+            if (t.at) await this.runs.store.setLater(key, t.id!, null);
+          },
+        });
         const parts = [
           result.created.length ? `added ${result.created.join(", ")}` : "",
+          holds.length ? `held back: ${holds.join(", ")}` : "",
           result.linked.length ? `linked ${result.linked.length}` : "",
           result.ignored.length ? `ignored ${result.ignored.length}` : "",
           result.closedNotes ? `closed ${result.closedNotes} notes` : "",
@@ -1972,7 +1995,7 @@ export function managerPrompt(
   const fromPerson = messages.length
     ? `MESSAGE FROM THE PERSON (written to you just now; it comes before your usual choices, never before NEVER)
 ${messages.map((m) => `> ${m.replace(/\n/g, "\n> ")}`).join("\n\n")}
-Do what it asks with the actions you have, on the tasks listed below (a finished task in review may be approved when it asks). Answer it in "reply", in ${language}: what you did, or why you could not and what the person can do.
+Do what it asks with the actions you have, on the tasks listed below (a finished task in review may be approved when it asks). Answer it in "reply", in ${language}: what you do with your actions, or why you cannot and what the person can do. Your actions are carried out after you answer, and the person sees any that could not be: write what you do ("I let it go and wrote to Claude A"), not that it is done.
 
 `
     : "";
@@ -1990,7 +2013,7 @@ ACTIONS
 - close: mark problems of a task resolved or ignored when nothing has to be done about them.
 - leave: leave something for the person, in one clear sentence, when only they can do it.
 A problem titled "${WINDOW_ASKS}…" is Claude Code's own question in the chat's Terminal window, before or during its work: answer it with "choose" (the app picks that option in the window). Questions about the chat's own folders are answered by the app already; the full access warning is the person's. "This session belongs to another account" comes when a conversation started under another sign-in is resumed: pick "Copy to … and continue" when the person said so (a standing note) — the app then confirms Claude Code's "Copy this session to …?" itself —, or start a new conversation for the chat ("fresh"); otherwise leave it for the person.
-- schedule: hold a task back until a time ("task", "at": local date and time "YYYY-MM-DD HH:MM", "note": why; "at": null lets it go). When the person says to look at a task later — tomorrow, in two days at 10:00 — or, with full authority, when you decide it waits for a time: until then automatic dispatch does not send it and you leave it alone (LATER in the plan); at that time it goes first. Do not park such a task with "wait" or reopen it to keep it from starting: schedule it. Not for a task a chat is at work on.
+- schedule: hold a task back until a time ("task", "at": local date and time "YYYY-MM-DD HH:MM", "note": why; "at": null lets it go). When the person says to look at a task later — tomorrow, in two days at 10:00 — or, with full authority, when you decide it waits for a time: until then automatic dispatch does not send it and you leave it alone (LATER in the plan); at that time it goes first. Do not park such a task with "wait" or reopen it to keep it from starting: schedule it. Not for a task a chat is at work on; one its chat started and that waits goes back to the plan (its chat takes other work) and is sent again at that time. To act on a held task now, let it go and act in the same answer ("schedule" with "at": null, then "reply", say): the app lets it go first; a task that is ready goes to its chat as soon as it is let go.
 - settings: change the app's settings under APP SETTINGS ("autoDispatch": true or false, "atOnce": how many chats run at once, "closeDone": true or false for the app closing the Terminal window of a finished task, "review": "manager" or "person" for who reviews finished work, "chats": "never", "asked" or "auto" for when you add and remove chats, "note": why). Only when the person asks in their message, or, for automatic dispatch, "at once" and "closeDone", with full authority. Who reviews finished work and whether you add or remove chats are only ever changed when the person asks.
 A problem marked [asks permission] or [needs permission] is not something its chat can fix: do not reply asking it to get the permission, another environment or a workaround${settings.fullAuthority ? "; grant it" : "; leave it for the person (one sentence, saying which permission)"}.${reviewActions(settings)}${authorityActions(settings)}${chatActions(settings)}
 - plan: fold the proposals and notes into the plan (rules below).
@@ -2019,6 +2042,7 @@ Write replies, notes, checks and the summary in ${language}.
 
 PLAN RULES
 ${PLAN_RULES}
+- A new task that is work for later ("tomorrow morning", "after the presentation", "not before 09:10") gets "at": the local date and time it may start, "YYYY-MM-DD HH:MM", and "atNote": why. It is held back from the moment it is added, like "schedule". Never add such a task without "at" to schedule it in a later look: automatic dispatch may send it in between.
 - Write titles, instructions and acceptance in ${language}.
 
 Answer with one JSON object in a \`\`\`json fence, and nothing after it:

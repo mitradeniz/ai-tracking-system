@@ -7,6 +7,7 @@ import type { EyeProject } from "../eyeOverview.ts";
 import { readJson, usePref, usePrefsTick } from "../prefs.ts";
 import { waitingForYou } from "../waiting.ts";
 import { useNow } from "./Info.tsx";
+import { NotDone } from "./ManagerNotDone.tsx";
 import { CLI_NAME } from "./NewProject.tsx";
 import { QuickTask } from "./QuickTask.tsx";
 
@@ -834,6 +835,7 @@ export function ManagerEye({
                   <b>{t("eye_managerSays")}:</b>{" "}
                   {run.state === "running" ? <span className="holo-thinking">{t("eye_thinking")}</span> : run.state === "failed" ? <span className="holo-err">{run.error}</span> : run.reply ?? run.summary ?? "—"}
                 </p>
+                <NotDone run={run} className="holo-err" />
               </div>
             ))}
             <div className="holo-input" style={line()}>

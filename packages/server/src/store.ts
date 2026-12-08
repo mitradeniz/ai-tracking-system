@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { EventSchema, type TrackEvent } from "@aitrack/core";
@@ -23,12 +23,38 @@ export function projectKey(filePath: string): string {
   return "p-" + createHash("sha1").update(path.resolve(filePath)).digest("hex").slice(0, 12);
 }
 
-/** Writes a file atomically: temp file in the same directory, then rename. */
-export async function writeFileAtomic(target: string, content: string): Promise<void> {
-  await mkdir(path.dirname(target), { recursive: true });
-  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(tmp, content, "utf8");
-  await rename(tmp, target);
+/** The write going on for each file, so the next one waits for it. */
+const writing = new Map<string, Promise<void>>();
+let written = 0;
+
+/**
+ * Writes a file atomically: temp file in the same directory, then rename. Writes of the same file go
+ * one after another, in the order they were asked for, each with a temp file of its own: two in the
+ * same millisecond do not share one (the second then failed, and the file kept the older content),
+ * and an older content never lands after a newer one.
+ */
+export function writeFileAtomic(target: string, content: string): Promise<void> {
+  const before = writing.get(target) ?? Promise.resolve();
+  const next = before
+    .catch(() => undefined)
+    .then(async () => {
+      await mkdir(path.dirname(target), { recursive: true });
+      const tmp = `${target}.${process.pid}.${Date.now()}.${(written += 1)}.tmp`;
+      try {
+        await writeFile(tmp, content, "utf8");
+        await rename(tmp, target);
+      } catch (e) {
+        await unlink(tmp).catch(() => undefined);
+        throw e;
+      }
+    });
+  writing.set(target, next);
+  next
+    .finally(() => {
+      if (writing.get(target) === next) writing.delete(target);
+    })
+    .catch(() => undefined);
+  return next;
 }
 
 export class Store {

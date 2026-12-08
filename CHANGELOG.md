@@ -104,6 +104,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The manager could not let a held task go and act on it in the same look: it refused the reply because the task had been held when the look began, and listed only tasks that were not held. Now letting go comes first, whatever the order it wrote, and the task is then one it may act on. Its answer said "I started it" all the same: steps that could not be carried out are now shown right under its answer.
+- A task the manager added for later ("after the presentation") was free to start until its next look held it back, and automatic dispatch sent it in between. A new task in its `plan` can carry `at`: held back from the moment it is added.
+- Holding back a task its chat had started and that waited kept it with that chat (the chat could take no other work, and the hold changed nothing). Now it goes back to the plan until its time, and the chat is free.
+- Claude Code compacting the conversation while it waited (idle compaction) was taken for work going on: a task waiting for an answer was put back in progress though nothing ran.
+- Files written in quick succession (the manager's log, run settings) could keep an older content: two writes in the same millisecond shared a temp file. Writes of a file now go one after another, each with its own temp file.
+- **Let it go now** shows on every held task, also one that shows as at work.
 - A window the tracker (or the manager's `stop`) closes now lets the chat's next task go at once; before, it went only when something else happened in the project. Meanwhile nothing is written into the closing window (a next task half-typed into a window that was then closed is lost).
 - The manager could not close a Terminal window that was open before the app started again (`Unknown run`): `stop` now ends the window by its run. It also no longer closes a window that has gone on to the chat's next task.
 - A Terminal window that had hit the plan's limit kept waiting for its reset after it went on (extra usage, or the limit lifted with ⏳): the chat's next task was not written into it until the window was closed by hand. Now a window that uses a tool again, finishes its task, or whose limit is over waits for nothing; one whose task the limit stopped still goes on by itself. An old limit notice drawn again on its screen is no longer taken for a new limit.

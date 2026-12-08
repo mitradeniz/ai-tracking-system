@@ -192,7 +192,14 @@ export interface ApplyResult {
 }
 
 /** Writes a checked plan into the project: the new tasks, then what happened to the proposals and notes. */
-export async function applyPlan(manager: ProjectManager, key: string, input: IntegrationPlan, source: "ui" | "manager" = "ui"): Promise<ApplyResult> {
+export interface ApplyHooks {
+  /** Runs before a new task is written (the manager holds back work for later from the start); throwing leaves the task out. */
+  before?: (task: PlannedTask) => Promise<void>;
+  /** Runs when writing a task failed after "before" ran. */
+  undo?: (task: PlannedTask) => Promise<void>;
+}
+
+export async function applyPlan(manager: ProjectManager, key: string, input: IntegrationPlan, source: "ui" | "manager" = "ui", hooks: ApplyHooks = {}): Promise<ApplyResult> {
   const { project, board } = manager.context(key);
   const { plan, dropped } = checkPlan(project, board, input);
   const result: ApplyResult = { created: [], linked: [], ignored: [], closedNotes: 0, errors: [...dropped] };
@@ -213,6 +220,12 @@ export async function applyPlan(manager: ProjectManager, key: string, input: Int
       ...(t.estimateDays && { estimateDays: t.estimateDays }),
     };
     try {
+      await hooks.before?.(t);
+    } catch (e) {
+      result.errors.push(`${t.title}: ${(e as Error).message}`);
+      continue;
+    }
+    try {
       await manager.saveTask(key, input, "create");
       result.created.push(t.id!);
       for (const p of t.covers?.proposals ?? []) updates.push({ id: p, state: "added", task: t.id });
@@ -221,6 +234,7 @@ export async function applyPlan(manager: ProjectManager, key: string, input: Int
         if (title) notes.set(n.task, [...(notes.get(n.task) ?? []), { index: n.index, title }]);
       }
     } catch (e) {
+      await hooks.undo?.(t).catch(() => undefined);
       result.errors.push(`${t.title}: ${(e as Error).message}`);
     }
   }

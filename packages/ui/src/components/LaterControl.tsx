@@ -22,7 +22,20 @@ const daysAt = (n: number, hour: number) => {
  * "We look at it later": holds a task back until a time. Until then automatic dispatch does not send
  * it and the manager leaves it alone; at that time it goes first.
  */
-export function LaterControl({ model, taskId, onInfo, onError }: { model: Model; taskId: string; onInfo: (m: string) => void; onError: (m: string) => void }) {
+export function LaterControl({
+  model,
+  taskId,
+  started = false,
+  onInfo,
+  onError,
+}: {
+  model: Model;
+  taskId: string;
+  /** Its chat started it and it waits: held back, it goes back to the plan until then. */
+  started?: boolean;
+  onInfo: (m: string) => void;
+  onError: (m: string) => void;
+}) {
   const { t, lang } = useI18n();
   const key = model.detail.key;
   const held = heldUntil(model, taskId);
@@ -69,7 +82,7 @@ export function LaterControl({ model, taskId, onInfo, onError }: { model: Model;
         <button className="btn small ghost" onClick={() => setOpen(true)}>
           ⏰ {t("later_open")}
         </button>
-        <InfoTip text={t("later_hint")} />
+        <InfoTip text={started ? `${t("later_hint")} ${t("later_hintStarted")}` : t("later_hint")} />
       </div>
     );
   }

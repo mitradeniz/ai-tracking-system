@@ -22,6 +22,9 @@ export interface PlannedTask {
   estimateDays?: number;
   /** The proposals and notes this task takes care of. */
   covers?: { proposals?: string[]; notes?: Array<{ task: string; index: number }> };
+  /** Work for later: held back from the moment it is added until this local time ("YYYY-MM-DD HH:MM"), and why. */
+  at?: string;
+  atNote?: string;
 }
 
 export interface IntegrationPlan {
@@ -48,6 +51,8 @@ const PlannedTaskSchema = z.object({
   covers: z
     .object({ proposals: z.array(z.string().max(160)).max(30).optional(), notes: z.array(NoteRef).max(30).optional() })
     .optional(),
+  at: z.string().max(40).optional(),
+  atNote: z.string().max(300).optional(),
 });
 const PlanSchema = z.object({
   tasks: z.array(PlannedTaskSchema).max(40).default([]),

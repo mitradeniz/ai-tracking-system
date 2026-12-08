@@ -52,6 +52,8 @@ export interface LiveWindow extends WindowMeta {
   /** Since when Claude Code's spinner has kept turning, and when it last turned. */
   activeSince?: number;
   spunAt?: number;
+  /** When it last showed "Compacting conversation…": that spinner is not a turn going on. */
+  compactingAt?: number;
   /** It hit its plan's limit and Claude Code goes on by itself when it resets. */
   autoContinue?: boolean;
   /** The reset of the limit it hit last, so the same notice drawn again is taken once. */
@@ -86,6 +88,10 @@ const RELAY_WAIT_MS = 15_000;
 const WORKING_MS = 3_000;
 /** Claude Code's spinner glyphs, and its "esc to interrupt" hint. */
 const SPINNER = /[✢✳✶✻✽]|esc to interrupt/;
+/** Claude Code compacting the conversation (on its own while idle, too): its spinner turns, but no turn goes on. */
+const COMPACTING = /compacting/i;
+/** How long after "Compacting…" was last drawn its spinner is still taken for the compaction. */
+const COMPACT_MS = 3_000;
 /** A window just opened counts as open this long before its launcher has written its process id. */
 const STARTING_MS = 60_000;
 
@@ -315,10 +321,16 @@ export class TerminalWindows {
   /**
    * Whether Claude Code works in the window now: its spinner (✢ ✳ ✶ ✻ ✽ and a word, redrawn several
    * times a second) has kept turning for a few seconds. A question waiting for an answer, the prompt
-   * waiting for a message, a limit notice or typing do not turn it.
+   * waiting for a message, a limit notice or typing do not turn it, and neither does compacting the
+   * conversation (Claude Code does that on its own while it waits).
    */
   working(w: LiveWindow, fresh: string | null): boolean {
     const now = Date.now();
+    if (fresh !== null && COMPACTING.test(fresh)) w.compactingAt = now;
+    if (now - (w.compactingAt ?? 0) < COMPACT_MS) {
+      w.activeSince = undefined;
+      return false;
+    }
     if (fresh !== null && SPINNER.test(fresh)) {
       w.activeSince ??= now;
       w.spunAt = now;

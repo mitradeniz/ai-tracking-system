@@ -4729,6 +4729,23 @@ details.advanced[open] {
   padding-left: 2px;
 }
 
+.mgr-actions .mgr-action-failed {
+  color: var(--blocked);
+}
+
+.mgr-notdone {
+  margin-top: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--blocked-line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--blocked-line) 18%, transparent);
+}
+
+.mgr-notdone ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+
 .section.notes .note-item + .row {
   margin-top: 12px;
 }

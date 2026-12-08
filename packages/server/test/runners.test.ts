@@ -12,6 +12,7 @@ import { clearAutoModeCache, helpHasAutoMode, parseAgyModels, parseCodexModels, 
 import { claudeMemoryDir, conversationUsage, gitCommonDir, runUsage } from "../src/runners/runs.ts";
 import { idleNotice, normalizeHook, watchOf } from "../src/runners/hooks.ts";
 import { normalizeRunner, RunnerStore } from "../src/runners/store.ts";
+import { writeFileAtomic } from "../src/store.ts";
 import { buildInvocation, DEFAULT_RUNNER, OutputParser, splitArgs } from "../src/runners/providers.ts";
 import { menuKeys, pasteKeys, promptArgument, readQuestion, RELAY, sameFolder, screenText, shq, terminalAppName, terminalScript } from "../src/runners/terminal.ts";
 import { TerminalWindows, type LiveWindow } from "../src/runners/windows.ts";
@@ -1202,14 +1203,110 @@ describe("agent runners", () => {
       expect(later.T3).toMatchObject({ by: "person", note: "the person looks at it then" });
       const prompt = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!.stdin;
       expect(prompt).toMatch(/It is \d{4}-\d{2}-\d{2} \d{2}:\d{2} now on the person's computer \(UTC[+-]\d{2}:\d{2}\)/);
-      // Until then it leaves it alone; letting it go is allowed.
-      actions = await look([{ type: "send", task: "T3" }, { type: "schedule", task: "T3", at: null }]);
-      expect(actions.map((x) => `${x.type}:${x.ok}`)).toEqual(["send:false", "schedule:true"]);
+      // Until then it leaves it alone.
+      actions = await look([{ type: "send", task: "T3" }]);
+      expect(actions[0]).toMatchObject({ type: "send", ok: false });
       expect(actions[0]!.detail).toContain(`T3 waits until ${at}`);
+      // Letting it go comes first, whatever the order: what it then does is not refused for the hold.
+      actions = await look([{ type: "send", task: "T3" }, { type: "schedule", task: "T3", at: null }]);
+      expect(actions.map((x) => `${x.type}:${x.ok}`)).toEqual(["schedule:true", "send:false"]);
+      expect(actions[1]!.detail).not.toContain("waits until");
       expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.later).toBeUndefined();
     } finally {
       delete process.env.FAKE_MANAGER_ANSWER;
     }
+  });
+
+  it("lets the manager let a task go and write to its chat in the same look", { timeout: 20000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    process.env.FAKE_SCENARIO = "ask";
+    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    try {
+      await setRunner("b", { provider: "codex" });
+      await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      await waitFor("T3", "blocked");
+      // Held back after its chat started it (as before this version): it stays with its chat.
+      await running.runs.store.setLater(key, "T3", { at: new Date(Date.now() + 86_400_000).toISOString(), by: "manager" });
+      process.env.FAKE_SCENARIO = "done";
+      // The person: "we do it today". The reply comes first in its answer, the let-go second.
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({
+        actions: [
+          { type: "reply", task: "T3", text: "No need to wait: go on now." },
+          { type: "schedule", task: "T3", at: null, note: "the person wants it today" },
+        ],
+        reply: "I let T3 go and wrote to Agent B.",
+      });
+      await call("POST", `/api/projects/${key}/manager`, { provider: "codex", binary: FAKE });
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "we do T3 today" });
+      let state = await managerState();
+      for (let i = 0; i < 250 && !(state.log[0]?.message && state.log[0]?.state === "done"); i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        state = await managerState();
+      }
+      expect(state.log[0].actions.map((x: { type: string; ok: boolean }) => `${x.type}:${x.ok}`)).toEqual(["schedule:true", "reply:true"]);
+      await waitFor("T3", "done");
+      expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.later).toBeUndefined();
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
+  it("holds back from the start a task the manager adds for later", { timeout: 25000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const at = `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())} 09:10`;
+    try {
+      await setRunner("a", { provider: "codex" });
+      await call("POST", `/api/projects/${key}/runners`, { autoDispatch: true, maxConcurrent: 2 });
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({
+        actions: [],
+        plan: { tasks: [{ title: "After the meeting", agent: "a", at, atNote: "after the presentation" }, { title: "Bad time", agent: "a", at: "soon" }] },
+        summary: "added work for tomorrow",
+      });
+      await call("POST", `/api/projects/${key}/manager`, { provider: "codex", binary: FAKE });
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "add the follow-up for tomorrow" });
+      let state = (await call("GET", `/api/projects/${key}/runners`)).json;
+      for (let i = 0; i < 250 && !(state.manager.log[0]?.message && state.manager.log[0]?.state === "done"); i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        state = (await call("GET", `/api/projects/${key}/runners`)).json;
+      }
+      const plan = state.manager.log[0].actions.find((x: { type: string }) => x.type === "plan");
+      const id = /added ([\w-]+)/.exec(plan.detail)![1]!;
+      expect(plan.detail).toContain(`held back: ${id} until ${at}`);
+      // A time that is not one leaves the task out rather than add it free to start.
+      expect(plan.detail).toMatch(/Bad time: "soon" is not a date and time/);
+      expect(state.settings.later[id]).toMatchObject({ by: "manager", note: "after the presentation" });
+      // Agent A does T1 and T2; the task for later stays where it is.
+      await waitFor("T2", "done", 15000);
+      await new Promise((r) => setTimeout(r, 800));
+      expect(await statusOf(id)).toBe("ready");
+      const detail = (await call("GET", `/api/projects/${key}`)).json;
+      expect(detail.events.filter((e: { task: string; type: string }) => e.task === id && e.type === "dispatched")).toEqual([]);
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+      await call("POST", `/api/projects/${key}/runners`, { autoDispatch: false });
+    }
+  });
+
+  it("takes a task its chat started back to the plan when it is held back, so the chat is free", { timeout: 20000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    process.env.FAKE_SCENARIO = "ask";
+    await setRunner("b", { provider: "codex" });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    await waitFor("T3", "blocked");
+    const at = new Date(Date.now() + 86_400_000).toISOString();
+    const res = await call("POST", `/api/projects/${key}/later`, { task: "T3", at });
+    expect(res.status).toBe(200);
+    await waitFor("T3", "ready");
+    const detail = (await call("GET", `/api/projects/${key}`)).json;
+    expect(detail.board.agents.find((a: { id: string }) => a.id === "b")).toMatchObject({ holding: [], hasRoom: true });
+    expect(detail.events.find((e: { task: string; type: string }) => e.task === "T3" && e.type === "reopened").message).toMatch(/^Held back until \d{4}-\d{2}-\d{2} \d{2}:\d{2}: b lets it go/);
+    // Automatic dispatch leaves it until then.
+    await call("POST", `/api/projects/${key}/runners`, { autoDispatch: true });
+    await new Promise((r) => setTimeout(r, 900));
+    expect(await statusOf("T3")).toBe("ready");
+    await call("POST", `/api/projects/${key}/runners`, { autoDispatch: false });
   });
 
   it("in saving mode gives each task a conversation of its own and passes on what chats checked", { timeout: 20000 }, async () => {
@@ -2005,6 +2102,21 @@ describe("provider adapters", () => {
   });
 });
 
+describe("writing files", () => {
+  it("writes a file many times at once in order, each through a temp file of its own", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "aitrack-atomic-"));
+    const file = path.join(dir, "state.json");
+    await Promise.all(Array.from({ length: 40 }, (_, i) => writeFileAtomic(file, JSON.stringify({ n: i }))));
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ n: 39 });
+    expect((await import("node:fs")).readdirSync(dir)).toEqual(["state.json"]);
+    // A write that fails does not stop the next one.
+    await expect(writeFileAtomic(path.join(file, "no"), "x")).rejects.toThrow();
+    await writeFileAtomic(file, "{\"n\":40}");
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ n: 40 });
+    await rm(dir, { recursive: true, force: true });
+  });
+});
+
 describe("Terminal runs (computer use)", () => {
   /** Replaces opening Terminal: keeps the launcher's text instead. */
   function catchTerminal(): { app: string; file: string; script: string }[] {
@@ -2521,6 +2633,32 @@ describe("Terminal runs (computer use)", () => {
     await until(() => running.runs.terminalBlocker(key, "b")?.includes("goes on by itself") === true, 6000);
     await running.runs.retryLimit(key, "b");
     expect(running.runs.terminalBlocker(key, "b")).toBeNull();
+  });
+
+  it("does not take Claude Code compacting the conversation while it waits for work going on", { timeout: 25000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: res.json.sessionId, cwd: dir, prompt: "go" });
+    await hook({ hook_event_name: "Stop", session_id: res.json.sessionId, cwd: dir, last_assistant_message: "Which branch should I use?" });
+    await waitFor("T3", "blocked");
+    // Idle compaction: its spinner turns for seconds, the elapsed time redrawn now and then.
+    for (let i = 0; i < 26; i += 1) {
+      await relay.show(i % 5 === 0 ? `\r\x1b[2K${"·✢✳✶✻✽"[i % 6]}\x1b[1CCompacting conversation… \x1b[2m(${Math.floor(i / 5)}s)\x1b[22m` : `\r\x1b[1C${"·✢✳✶✻✽"[i % 6]}`);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    await relay.show('\r\n∷ Compacted while idle, before the prompt cache expired · turn off with "idleCompaction": false in settings.json\r\n❯ \r\n');
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await statusOf("T3")).toBe("blocked");
+    expect(running.runs.terminalBlocker(key, "b")).toBeNull();
+    // Real work afterwards still counts.
+    await new Promise((r) => setTimeout(r, 1600));
+    for (let i = 0; i < 26; i += 1) {
+      await relay.show(`\r\x1b[2K${"✢✳✶✻✽"[i % 5]}\x1b[2C${i % 2 ? "Orbiting…" : "Zesting…"}`);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    await waitFor("T3", "in_progress", 4000);
   });
 
   it("keeps a task in progress while its window watches a gate it started, and counts the window as at work", { timeout: 25000 }, async () => {

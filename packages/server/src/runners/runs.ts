@@ -669,13 +669,36 @@ export class RunManager extends EventEmitter {
       if (when > Date.now() + 366 * 86_400_000) throw new HttpError(400, "At most a year ahead.");
       if (view.status === "dispatched" || view.status === "in_progress") throw new HttpError(409, `${task} is with a chat at work now: stop it first, or let it finish.`);
       if (view.status === "done" || view.status === "review") throw new HttpError(409, `${task} is finished.`);
+      const agent = view.runtime.agent ?? view.task.agent;
+      if (view.status === "blocked" && this.isBusy(key, agent)) throw new HttpError(409, `${task}'s chat is at work on it now: let it finish its turn first.`);
       const text = note?.trim();
       await this.store.setLater(key, task, { at: new Date(when).toISOString(), by, ...(text && { note: text.slice(0, 300) }) });
+      // A task its chat started and that waits: the chat lets it go (it takes other work meanwhile), and
+      // the task goes to it again at that time.
+      if (view.status === "blocked") {
+        const d = new Date(when);
+        const pad = (n: number) => String(n).padStart(2, "0");
+        const until = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        await this.manager.addEvent(key, { type: "reopened", task, message: `Held back until ${until}: ${agent} lets it go until then, and it is sent again at that time.` }, "runner");
+      }
     }
     this.armLater(key);
     this.emit("runners", { key });
     this.scheduleAuto(key);
     return { ...this.publicSettings(this.store.project(key)), firstUp: this.firstUp(key) };
+  }
+
+  /**
+   * Holds back a task that is about to be added (the manager adds work for later): held from the
+   * moment it exists, so automatic dispatch never sends it before its time.
+   */
+  async holdBeforeAdding(key: string, task: string, at: string, by: "person" | "manager", note?: string): Promise<void> {
+    const when = Date.parse(at);
+    if (Number.isNaN(when) || when <= Date.now()) throw new Error(`"${at}" is not a time to come.`);
+    if (when > Date.now() + 366 * 86_400_000) throw new Error("At most a year ahead.");
+    const text = note?.trim();
+    await this.store.setLater(key, task, { at: new Date(when).toISOString(), by, ...(text && { note: text.slice(0, 300) }) });
+    this.armLater(key);
   }
 
   /** Wakes automatic dispatch when the next task held back comes due. */
