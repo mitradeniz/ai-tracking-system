@@ -14,6 +14,8 @@ import type { Supervisor } from "./runners/supervisor.ts";
 
 export const VERSION = "0.1.0";
 const MAX_BODY = 1024 * 1024;
+/** How the manager is told who may add and remove chats. */
+const CHATS_SHOWN = { never: "only the person", asked: "the manager when the person asks", auto: "the manager, also on its own when the work needs it" } as const;
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -558,6 +560,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
       flag("merging green PRs", before.mergeGreen, after.mergeGreen),
       flag("full authority", before.fullAuthority, after.fullAuthority),
       flag("continuing stopped tasks", before.resumeStopped, after.resumeStopped),
+      (before.chats ?? "asked") !== (after.chats ?? "asked") ? `adding and removing chats: ${CHATS_SHOWN[after.chats ?? "asked"]}` : "",
     ]);
     send(ctx.res, 200, state);
   });

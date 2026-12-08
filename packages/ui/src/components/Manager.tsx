@@ -8,7 +8,33 @@ import { useEyeHidden } from "./ManagerEye.tsx";
 import { CLI_NAME, GENERATORS, useProviders } from "./NewProject.tsx";
 import { waitingForYou } from "../waiting.ts";
 
-const ACTIONS = new Set(["reply", "choose", "allow", "wait", "resend", "close", "plan", "leave", "approve", "revise", "merge", "grant", "assign", "drop", "notes", "tune", "next", "depend", "stop", "send"]);
+const ACTIONS = new Set([
+  "reply",
+  "choose",
+  "allow",
+  "wait",
+  "resend",
+  "close",
+  "plan",
+  "leave",
+  "approve",
+  "revise",
+  "merge",
+  "grant",
+  "assign",
+  "drop",
+  "notes",
+  "tune",
+  "next",
+  "depend",
+  "stop",
+  "send",
+  "settings",
+  "fresh",
+  "settle",
+  "addChat",
+  "removeChat",
+]);
 /** How the server writes the optimize brief into the manager's log (see OPTIMIZE_SHOWN). */
 const OPTIMIZE_SHOWN = "⚡ Optimize for tokens and speed";
 
@@ -350,6 +376,7 @@ export function ManagerDialog({
     mergeGreen: Boolean(draft.mergeGreen),
     fullAuthority: authority,
     review: !personReviews,
+    chats: draft.chats ?? "asked",
   });
   const optimize = async () => {
     setBusy(true);
@@ -426,6 +453,22 @@ export function ManagerDialog({
           {t("mgr_reviewMe")}
         </label>
         <InfoTip text={t("mgr_reviewHint")} />
+      </div>
+      <div className="review-who" role="radiogroup" aria-label={t("mgr_chatsWho")}>
+        <span>{t("mgr_chatsWho")}</span>
+        {(["never", "asked", "auto"] as const).map((c) => (
+          <label key={c} className="radio">
+            <input
+              type="radio"
+              name="mgr-chats"
+              checked={(draft.chats ?? "asked") === c}
+              disabled={busy}
+              onChange={() => setDraft({ ...draft, chats: c === "asked" ? undefined : c })}
+            />
+            {t(`mgr_chats_${c}` as Key)}
+          </label>
+        ))}
+        <InfoTip text={t("mgr_chatsHint")} />
       </div>
       <label className="check" title={personReviews ? t("mgr_reviewMeHint") : reviewing ? t(authority ? "mgr_authorityIncludes" : "mgr_fullAutoIncludes") : undefined}>
         <input

@@ -126,6 +126,8 @@ export interface ManagerSettings {
   fullAuthority?: boolean;
   /** Who reviews finished work: the manager (true or not set, as the options above allow) or the person (false). */
   review?: boolean;
+  /** Adding and removing chats: only when the person asks (not set, or "asked"), also on its own ("auto"), or never. */
+  chats?: "never" | "asked" | "auto";
 }
 
 /** Whether the manager approves finished tasks with these settings (the person did not keep reviewing for themselves). */

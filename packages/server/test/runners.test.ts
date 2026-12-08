@@ -936,6 +936,58 @@ describe("agent runners", () => {
     }
   });
 
+  it("adds and removes chats when the person lets it, never one with locked settings", { timeout: 20000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    const look = async (actions: unknown[]) => {
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions, reply: "ok" });
+      const before = (await managerState()).log.length;
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "please" });
+      let state = await managerState();
+      for (let i = 0; i < 250 && !(state.log.length > before && state.log[0]?.state === "done"); i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        state = await managerState();
+      }
+      return state.log[0].actions as Array<{ type: string; ok: boolean; detail: string }>;
+    };
+    try {
+      await setRunner("a", { provider: "codex", model: "gpt-fast", effort: "low", sessionId: "a-conversation" });
+      await setRunner("b", { provider: "claude", locks: ["model"] });
+      await call("POST", `/api/projects/${key}/manager`, { provider: "codex", binary: FAKE });
+      // By default only when the person asks: a message is asking.
+      let actions = await look([
+        { type: "addChat", name: "Codex C", role: "UI pages", like: "a", note: "the UI queue is long" },
+        { type: "removeChat", chat: "b", to: "a" },
+      ]);
+      expect(actions.map((x) => `${x.type}:${x.ok}`)).toEqual(["addChat:true", "removeChat:false"]);
+      expect(actions[0]!.detail).toBe("codex-c (Codex C) added, run like a — the UI queue is long");
+      expect(actions[1]!.detail).toMatch(/locked settings of b \(model\)/);
+      let detail = (await call("GET", `/api/projects/${key}`)).json;
+      expect(detail.project.agents.find((x: { id: string }) => x.id === "codex-c")).toMatchObject({ name: "Codex C", tool: "codex", role: "UI pages" });
+      const chats = (await call("GET", `/api/projects/${key}/runners`)).json.settings.chats;
+      expect(chats["codex-c"]).toMatchObject({ provider: "codex", model: "gpt-fast", effort: "low" });
+      expect(chats["codex-c"].sessionId).toBeUndefined();
+      const prompt = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!.stdin;
+      expect(prompt).toContain("- adding and removing chats: you, only when the person asks in a message");
+      expect(prompt).toContain('{"type":"addChat"');
+      // A chat that owns tasks needs a chat to take them; one without is simply removed.
+      actions = await look([{ type: "removeChat", chat: "a" }, { type: "removeChat", chat: "codex-c", note: "not needed" }]);
+      expect(actions.map((x) => `${x.type}:${x.ok}`)).toEqual(["removeChat:false", "removeChat:true"]);
+      expect(actions[0]!.detail).toMatch(/give "to"/);
+      detail = (await call("GET", `/api/projects/${key}`)).json;
+      expect(detail.project.agents.map((x: { id: string }) => x.id)).toEqual(["a", "b"]);
+      // Only the person: never.
+      await call("POST", `/api/projects/${key}/manager`, { chats: "never" });
+      expect((await managerState()).settings.chats).toBe("never");
+      actions = await look([{ type: "addChat", name: "Codex D" }]);
+      expect(actions.map((x) => `${x.type}:${x.ok}`)).toEqual(["addChat:false"]);
+      await call("POST", `/api/projects/${key}/manager`, { chats: "asked" });
+      expect((await managerState()).settings.chats).toBeUndefined();
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
   it("optimizes for tokens and speed: saving mode on, and with full authority it sets model and effort, puts tasks first, makes tasks wait", { timeout: 20000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
     process.env.FAKE_MANAGER_ANSWER = JSON.stringify({

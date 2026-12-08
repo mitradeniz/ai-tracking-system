@@ -42,7 +42,16 @@ export interface ManagerSettings {
    * authority; they wait for the person).
    */
   review?: boolean;
+  /**
+   * Adding chats to the project and taking chats out: only when the person asks in a message (not
+   * set), also on its own when the work needs it ("auto"), or never ("never"). A chat whose settings
+   * the person locked is not taken out.
+   */
+  chats?: "never" | "auto";
 }
+
+/** When the manager may add or remove chats. */
+export const chatsPolicy = (s: ManagerSettings): "never" | "asked" | "auto" => s.chats ?? "asked";
 
 export const DEFAULT_MANAGER: ManagerSettings = {
   enabled: false,
@@ -157,6 +166,10 @@ export function normalizeManager(input: unknown, base: ManagerSettings = DEFAULT
     mergeGreen: typeof o.mergeGreen === "boolean" ? o.mergeGreen : (base.mergeGreen ?? false),
     fullAuthority: typeof o.fullAuthority === "boolean" ? o.fullAuthority : (base.fullAuthority ?? false),
     ...((typeof o.review === "boolean" ? o.review : base.review) === false && { review: false }),
+    ...(() => {
+      const chats = o.chats === "never" || o.chats === "auto" || o.chats === "asked" ? o.chats : base.chats;
+      return chats === "never" || chats === "auto" ? { chats } : {};
+    })(),
   };
 }
 

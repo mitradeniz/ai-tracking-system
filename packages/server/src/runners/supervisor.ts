@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
+  agentIdFromName,
   explainStep,
   jsonObjectsIn,
   neededPermission,
@@ -26,7 +27,7 @@ import { detectProviders, type DetectedProvider } from "./env.ts";
 import { usageLimit } from "./limits.ts";
 import { LOCK_OF, PROVIDER_INFO, type ChatRunner, type LockField, type ModelChoice } from "./providers.ts";
 import { defaultWorkdir, lockedMessage, opensInTerminal, planFolder, type RunHealth, type RunManager } from "./runs.ts";
-import { approves, mergesGreen, reviewsWork, type ManagerSettings } from "./store.ts";
+import { approves, chatsPolicy, mergesGreen, reviewsWork, type ManagerSettings } from "./store.ts";
 
 /**
  * The manager: an AI CLI that stands in for the person while they are away. When something waits
@@ -173,6 +174,9 @@ export const INSPECT_TOOLS = [
 ];
 /** At most this many runs stopped in one look. */
 const MAX_STOPS = 5;
+/** Chats added or taken out in one look, and the most a project has. */
+const MAX_CHAT_CHANGES = 2;
+const MAX_CHATS = 12;
 
 /** What a chat asked to merge its PRs may run for that one reply (Claude Code). */
 export const MERGE_TOOLS = [
@@ -669,6 +673,7 @@ export class Supervisor extends EventEmitter {
     let dropped = 0;
     let depends = 0;
     let stops = 0;
+    let chatChanges = 0;
     /** Tasks it put first in this look, in its order; chats whose settings it changed. */
     const first: string[] = [];
     const tuned = new Set<string>();
@@ -721,6 +726,17 @@ export class Supervisor extends EventEmitter {
         if (type === "settings") {
           const asked = Boolean(run.message);
           const detail = await this.changeSettings(key, a, { asked, authority: settings.fullAuthority });
+          done(type, undefined, true, detail);
+          continue;
+        }
+        // Chats come and go: when the person asks in this look, or on its own when the person lets it.
+        if (type === "addChat" || type === "removeChat") {
+          const policy = chatsPolicy(settings);
+          if (policy === "never") throw new Error("Adding and removing chats is the person's; left for the person.");
+          // The person's own message, not the optimize brief.
+          if (policy === "asked" && (!run.message || run.message === OPTIMIZE_SHOWN)) throw new Error("A chat is added or removed only when the person asks for it; left for the person.");
+          if ((chatChanges += 1) > MAX_CHAT_CHANGES) throw new Error(`At most ${MAX_CHAT_CHANGES} chats are added or removed in one look.`);
+          const detail = type === "addChat" ? await this.addChat(key, a) : await this.removeChat(key, a);
           done(type, undefined, true, detail);
           continue;
         }
@@ -1148,7 +1164,10 @@ export class Supervisor extends EventEmitter {
     }
     const review = a.review === "manager" ? true : a.review === "person" ? false : undefined;
     const reviewChange = review !== undefined && review !== (this.settings(key).review !== false);
-    if (!Object.keys(patch).length && !reviewChange) throw new Error("The settings are so already.");
+    const chats = a.chats === "never" || a.chats === "asked" || a.chats === "auto" ? a.chats : undefined;
+    const chatsChange = chats !== undefined && chats !== chatsPolicy(this.settings(key));
+    if (chatsChange && !may.asked) throw new Error("Whether you add or remove chats is the person's to say: change it only when they ask you to.");
+    if (!Object.keys(patch).length && !reviewChange && !chatsChange) throw new Error("The settings are so already.");
     if (Object.keys(patch).length && !may.authority && !may.asked) throw new Error("Changing automatic dispatch needs full authority or the person's message; left for the person.");
     if (reviewChange && !may.asked) throw new Error("Who reviews finished work is the person's to say: change it only when they ask you to.");
     const changes: string[] = [];
@@ -1161,7 +1180,79 @@ export class Supervisor extends EventEmitter {
       await this.runs.store.setManager(key, { review });
       changes.push(review ? "finished work: reviewed by the manager" : "finished work: reviewed by the person");
     }
+    if (chatsChange) {
+      await this.runs.store.setManager(key, { chats });
+      changes.push(`adding and removing chats: ${chats === "never" ? "only the person" : chats === "auto" ? "the manager, also on its own" : "the manager when the person asks"}`);
+    }
     return `${changes.join(", ")}${why ? ` — ${why}` : ""}`;
+  }
+
+  /**
+   * Adds a chat to the project: in the project file, and run like an existing chat ("like", else the
+   * first chat that runs itself), with a conversation of its own. Returns what it did.
+   */
+  private async addChat(key: string, a: Record<string, unknown>): Promise<string> {
+    const { project } = this.manager.context(key);
+    if (project.agents.length >= MAX_CHATS) throw new Error(`A project has at most ${MAX_CHATS} chats.`);
+    const name = typeof a.name === "string" ? clip(a.name.replace(/\s+/g, " ").trim(), 60) : "";
+    if (!name) throw new Error('Give the new chat a "name".');
+    if (project.agents.some((x) => x.name.toLowerCase() === name.toLowerCase())) throw new Error(`A chat named "${name}" is in the project already.`);
+    const likeId = typeof a.like === "string" ? a.like.trim() : "";
+    const like = likeId ? project.agents.find((x) => x.id === likeId) : undefined;
+    if (likeId && !like) throw new Error(`Unknown chat "${likeId}".`);
+    const base = like ?? project.agents.find((x) => this.runs.store.chat(key, x.id).provider !== "manual");
+    const role = typeof a.role === "string" ? clip(a.role.replace(/\s+/g, " ").trim(), 400) : "";
+    const why = typeof a.note === "string" ? clip(a.note, 300) : "";
+    const id = agentIdFromName(name, project.agents.map((x) => x.id));
+    await this.manager.saveAgent(key, {
+      agent: {
+        id,
+        name,
+        ...((base?.tool ?? (typeof a.tool === "string" && a.tool.trim())) && { tool: base?.tool ?? String(a.tool).trim() }),
+        ...((role || base?.role) && { role: role || base!.role }),
+        ...(base?.capabilities?.length && { capabilities: base.capabilities }),
+        ...(base?.bootstrapPrompts?.length && { bootstrapPrompts: base.bootstrapPrompts }),
+        ...(base?.quickPrompts?.length && { quickPrompts: base.quickPrompts }),
+      },
+    });
+    // Run like that chat: its CLI, model, effort, access, window and steps; not its conversation,
+    // its folder (the project's) or the person's locks.
+    const from = base ? this.runs.store.chat(key, base.id) : undefined;
+    if (from && from.provider !== "manual") {
+      const { provider, model, effort, access, session, unattended, network, workCommands, autoPermissions, terminal, terminalApp, allowedTools, extraDirs, binary } = from;
+      await this.runs.saveChat(
+        key,
+        id,
+        { provider, model, effort, access, session, unattended, network, workCommands, autoPermissions, terminal, terminalApp, allowedTools, extraDirs, binary },
+        { by: "manager" },
+      );
+    }
+    return `${id} (${name}) added${from && from.provider !== "manual" ? `, run like ${base!.id}` : ", run by hand"}${why ? ` — ${why}` : ""}`;
+  }
+
+  /**
+   * Takes a chat out of the project: not one whose settings the person locked, one at work or one
+   * that holds tasks. Its tasks in the plan go to another chat ("to"). Returns what it did.
+   */
+  private async removeChat(key: string, a: Record<string, unknown>): Promise<string> {
+    const chat = String(a.chat ?? a.agent ?? "").trim();
+    const { project, board } = this.manager.context(key);
+    if (!project.agents.some((x) => x.id === chat)) throw new Error(`Unknown chat "${chat}".`);
+    if (project.agents.length <= 1) throw new Error("The last chat of a project stays.");
+    const locks = this.runs.store.chat(key, chat).locks ?? [];
+    if (locks.length) throw new Error(`The person locked settings of ${chat} (${locks.join(", ")}): it stays; left for the person.`);
+    const atWork = this.runs.health(key).some((h) => h.agent === chat && (h.where !== "terminal" || h.window?.busy || h.window?.watching || h.window?.question));
+    if (this.runs.isBusy(key, chat) || atWork) throw new Error(`${chat} is at work (RUNNING NOW): it stays for now.`);
+    const holding = board.agents.find((x) => x.agent.id === chat)?.holding ?? [];
+    if (holding.length) throw new Error(`${chat} holds ${holding.join(", ")}: settle, assign or finish those first.`);
+    const to = typeof a.to === "string" ? a.to.trim() : "";
+    const owned = project.tasks.filter((t) => t.agent === chat).length;
+    if (owned && !to) throw new Error(`${owned} task(s) of the plan belong to ${chat}: give "to", the chat that takes them.`);
+    if (to && (to === chat || !project.agents.some((x) => x.id === to))) throw new Error(`Unknown chat "${to}".`);
+    const why = typeof a.note === "string" ? clip(a.note, 300) : "";
+    await this.runs.closeWindow(key, chat).catch(() => false);
+    await this.manager.removeAgent(key, chat, owned ? to : undefined);
+    return `${chat} removed${owned ? `, its ${owned} task(s) to ${to}` : ""}${why ? ` — ${why}` : ""}`;
   }
 
   /**
@@ -1332,7 +1423,7 @@ export class Supervisor extends EventEmitter {
   /** The app's settings the manager is shown. */
   private appSettings(key: string): AppSettings {
     const p = this.runs.store.project(key);
-    return { autoDispatch: p.autoDispatch, atOnce: p.maxConcurrent, saving: p.saving === true, review: approves({ ...p.manager, review: p.manager.review }) ? "manager" : "person" };
+    return { autoDispatch: p.autoDispatch, atOnce: p.maxConcurrent, saving: p.saving === true, review: approves({ ...p.manager, review: p.manager.review }) ? "manager" : "person", chats: chatsPolicy(p.manager) };
   }
 
   /** The person removes notes that no longer hold (by their text), or all of them. */
@@ -1422,6 +1513,8 @@ export interface AppSettings {
   saving: boolean;
   /** Who reviews finished work. */
   review: "manager" | "person";
+  /** When the manager may add and remove chats. */
+  chats?: "never" | "asked" | "auto";
 }
 
 /** What the manager is shown besides the board: the chats' settings, what each CLI offers, what goes first. */
@@ -1453,8 +1546,9 @@ export function appSettingsText(app: AppSettings | undefined, changes: SettingsC
 APP SETTINGS (the person sees and changes these in the app; they ARE the rules about what they set)
 - automatic dispatch: ${app.autoDispatch ? "on" : "off"} · at once: ${app.atOnce} chat${app.atOnce === 1 ? "" : "s"} · saving mode: ${app.saving ? "on" : "off"}
 - finished work is reviewed by: ${app.review === "manager" ? "you, the manager" : "the person (do not approve or send back finished tasks unless the person asks you in a message)"}
+- adding and removing chats: ${app.chats === "auto" ? "you may, when the person asks or when the work needs it" : app.chats === "never" ? "only the person" : "you, only when the person asks in a message"}
 ${changes.length ? `- changed by the person in the app (newest first): ${changes.slice(0, 8).map((c) => `${when(c.at)} ${c.text}`).join("; ")}
-` : ""}When the person gives a rule about one of these (how many chats run at once, automatic dispatch on or off, who reviews finished work, a new conversation or window for each task), it is that setting: change it with "settings"${authority ? ' (or "tune" with "session" for a chat)' : ""}, do not keep it as a standing note, and never stop runs or hold tasks back to keep to another number than "at once". A standing note that says otherwise is outdated, because the person changed the setting since: forget it.
+` : ""}When the person gives a rule about one of these (how many chats run at once, automatic dispatch on or off, who reviews finished work, whether you add and remove chats, a new conversation or window for each task), it is that setting: change it with "settings"${authority ? ' (or "tune" with "session" for a chat)' : ""}, do not keep it as a standing note, and never stop runs or hold tasks back to keep to another number than "at once". A standing note that says otherwise is outdated, because the person changed the setting since: forget it.
 `;
 }
 
@@ -1541,7 +1635,7 @@ export function optimizeBrief(s: ManagerSettings): string {
 4. Repeats: a task that failed or was sent back twice or more is split into smaller tasks (plan) or given to a chat that can do it (assign); a task another one covers is dropped.
 5. Terminal windows: a chat marked "Terminal window" whose coming tasks do not need the screen (native apps, simulators) goes back to the background ("tune" with "terminal": false), where nobody has to watch a window.
 6. Keep what you decided as standing notes ("remember"), for example "CI fixes run at low effort on Codex", so later looks keep to it.
-Do not stop or send again running work, do not grant permissions for this, do not change your own settings, and leave alone the settings the person locked (LOCKED BY THE PERSON). In "reply", say in short lines what you changed and why, and what needs the person.`;
+Do not stop or send again running work, do not grant permissions for this, do not change your own settings, do not add or remove chats, and leave alone the settings the person locked (LOCKED BY THE PERSON). In "reply", say in short lines what you changed and why, and what needs the person.`;
 }
 
 interface ManagerAnswer {
@@ -1742,6 +1836,20 @@ function authorityActions(s: ManagerSettings): string {
 - send: send a ready task to its chat now ("task", "chat" when another chat that may take it should, "note": what to add), instead of waiting for automatic dispatch.`;
 }
 
+/** Adding chats and taking them out, when the person lets the manager. */
+function chatActions(s: ManagerSettings): string {
+  const policy = chatsPolicy(s);
+  if (policy === "never") return "";
+  return `
+- addChat: add a chat to the project ("name", "role": what it does, "like": the chat whose CLI and run settings it copies, "note": why). It starts with a conversation of its own in the project's folder and gets tasks the way the others do (the plan, "assign", automatic dispatch). More chats only help when "at once" lets them run.
+- removeChat: take a chat out of the project ("chat", "to": the chat that takes its tasks in the plan, "note": why). Never a chat with settings LOCKED BY THE PERSON, one at work (RUNNING NOW) or one that holds tasks.
+${
+  policy === "auto"
+    ? "Add or remove chats when the person asks, and on your own when the work needs it: many ready tasks wait for one busy chat while it could be split → add a chat like it; a chat has nothing left in the plan and nothing coming → remove it (its tasks to another). Say why in \"note\"; at most " + MAX_CHAT_CHANGES + " per look, " + MAX_CHATS + " chats in all."
+    : "Only when the person asks for it in their message; at most " + MAX_CHAT_CHANGES + " per look, " + MAX_CHATS + " chats in all."
+}`;
+}
+
 /**
  * What the manager did in its last looks, newest first, and what the person and it said: its memory,
  * so it can answer for what it did (a task it took out of the plan is no longer in the plan) and
@@ -1799,8 +1907,8 @@ ACTIONS
 - close: mark problems of a task resolved or ignored when nothing has to be done about them.
 - leave: leave something for the person, in one clear sentence, when only they can do it.
 A problem titled "${WINDOW_ASKS}…" is Claude Code's own question in the chat's Terminal window, before or during its work: answer it with "choose" (the app picks that option in the window). Questions about the chat's own folders are answered by the app already; the full access warning is the person's. "This session belongs to another account" comes when a conversation started under another sign-in is resumed: pick "Copy to … and continue" when the person said so (a standing note) — the app then confirms Claude Code's "Copy this session to …?" itself —, or start a new conversation for the chat ("fresh"); otherwise leave it for the person.
-- settings: change the app's settings under APP SETTINGS ("autoDispatch": true or false, "atOnce": how many chats run at once, "review": "manager" or "person" for who reviews finished work, "note": why). Only when the person asks in their message, or, for automatic dispatch and "at once", with full authority. Who reviews finished work is only ever changed when the person asks.
-A problem marked [asks permission] or [needs permission] is not something its chat can fix: do not reply asking it to get the permission, another environment or a workaround${settings.fullAuthority ? "; grant it" : "; leave it for the person (one sentence, saying which permission)"}.${reviewActions(settings)}${authorityActions(settings)}
+- settings: change the app's settings under APP SETTINGS ("autoDispatch": true or false, "atOnce": how many chats run at once, "review": "manager" or "person" for who reviews finished work, "chats": "never", "asked" or "auto" for when you add and remove chats, "note": why). Only when the person asks in their message, or, for automatic dispatch and "at once", with full authority. Who reviews finished work and whether you add or remove chats are only ever changed when the person asks.
+A problem marked [asks permission] or [needs permission] is not something its chat can fix: do not reply asking it to get the permission, another environment or a workaround${settings.fullAuthority ? "; grant it" : "; leave it for the person (one sentence, saying which permission)"}.${reviewActions(settings)}${authorityActions(settings)}${chatActions(settings)}
 - plan: fold the proposals and notes into the plan (rules below).
 At most one action per task, plus "close" (put "close" before the action it makes possible).
 ${
@@ -1834,7 +1942,7 @@ Answer with one JSON object in a \`\`\`json fence, and nothing after it:
     settings.fullAuthority
       ? ',{"type":"grant","task":"<id>","issue":0},{"type":"assign","task":"<id>","to":"<chat id>","note":"…"},{"type":"drop","task":"<id>","note":"…"},{"type":"tune","chat":"<chat id>","model":"…","effort":"…","note":"…"},{"type":"next","task":"<id>","note":"…"},{"type":"depend","task":"<id>","on":["<task id>"],"note":"…"},{"type":"stop","chat":"<chat id>","note":"…"},{"type":"send","task":"<id>","note":"…"},{"type":"fresh","chat":"<chat id>","task":"<id>","note":"…"},{"type":"settle","task":"<id>","to":"review","note":"…"}'
       : ""
-  }],"plan":${PLAN_SHAPE},"remember":["<a standing note>"],"forget":[0],"summary":"<what you did, in one or two sentences>"${messages.length ? ',"reply":"<your answer to the person>"' : ""}}
+  }${chatsPolicy(settings) === "never" ? "" : ',{"type":"addChat","name":"…","role":"…","like":"<chat id>","note":"…"},{"type":"removeChat","chat":"<chat id>","to":"<chat id>","note":"…"}'}],"plan":${PLAN_SHAPE},"remember":["<a standing note>"],"forget":[0],"summary":"<what you did, in one or two sentences>"${messages.length ? ',"reply":"<your answer to the person>"' : ""}}
 Leave out what you do not use.
 
 ${fromPerson}ATTENTION (tasks waiting for a decision, failed${approves(settings) ? ", or finished and waiting for approval" : ""})
