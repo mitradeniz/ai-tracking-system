@@ -1,5 +1,5 @@
 import { closeSync, constants as fsConstants, existsSync, openSync, readFileSync, readSync, writeFileSync, writeSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -15,7 +15,7 @@ import { normalizeRunner, RunnerStore } from "../src/runners/store.ts";
 import { sweepTempFiles, writeFileAtomic } from "../src/store.ts";
 import { similarText } from "../src/runners/supervisor.ts";
 import { buildInvocation, DEFAULT_RUNNER, OutputParser, splitArgs } from "../src/runners/providers.ts";
-import { menuKeys, pasteKeys, promptArgument, readQuestion, RELAY, sameFolder, screenText, shq, terminalAppName, terminalScript } from "../src/runners/terminal.ts";
+import { menuKeys, pasteKeys, promptArgument, readQuestion, RELAY, relayPython, sameFolder, screenText, shq, terminalAppName, terminalScript } from "../src/runners/terminal.ts";
 import { TerminalWindows, type LiveWindow } from "../src/runners/windows.ts";
 import { WINDOW_ASKS } from "@aitrack/core";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -2190,12 +2190,14 @@ describe("writing files", () => {
 });
 
 describe("Terminal runs (computer use)", () => {
-  /** Replaces opening Terminal: keeps the launcher's text instead. */
-  function catchTerminal(): { app: string; file: string; script: string }[] {
-    const opened: { app: string; file: string; script: string }[] = [];
+  /** Replaces opening Terminal: keeps the launcher's text instead (and when it was opened). */
+  function catchTerminal(): { app: string; file: string; script: string; at: number }[] {
+    const opened: { app: string; file: string; script: string; at: number }[] = [];
     running.runs.terminalPlatform = "darwin";
+    running.runs.pythonHere = () => true;
+    running.runs.windowGapMs = 0;
     running.runs.openTerminal = async (app, f) => {
-      opened.push({ app, file: f, script: await readFile(f, "utf8") });
+      opened.push({ app, file: f, script: await readFile(f, "utf8"), at: Date.now() });
     };
     return opened;
   }
@@ -2533,6 +2535,8 @@ describe("Terminal runs (computer use)", () => {
     await setRunner("a", { provider: "claude", access: "full", terminal: true });
     let res = await call("POST", `/api/projects/${key}/runners`, { closeDone: true }, false);
     expect(res.status).toBe(401);
+    // The next window opens a moment after the last one ended, while Terminal closes that one.
+    running.runs.windowGapMs = 1000;
     res = await call("POST", `/api/projects/${key}/runners`, { closeDone: true, autoDispatch: true, maxConcurrent: 1 });
     expect(res.json.closeDone).toBe(true);
     // T1 goes to Agent A's window.
@@ -2547,6 +2551,7 @@ describe("Terminal runs (computer use)", () => {
     await waitFor("T1", "done");
     await until(() => opened.length === 2, 12000);
     expect(() => process.kill(relay.pid, 0)).toThrow();
+    expect(opened[1]!.at - running.runs.terminals.goneAt).toBeGreaterThanOrEqual(990);
     // T2 did not go into the window that closed: its files are gone, and T2 opened its own.
     expect(existsSync(`${relay.ctl}.in`)).toBe(false);
     expect(opened[1]!.script).toContain(`'--resume' '${session}'`);
@@ -2774,7 +2779,12 @@ describe("Terminal runs (computer use)", () => {
     expect(opened).toHaveLength(1);
     // No launcher ran: no process id, the launcher file still there. A minute later it is opened again.
     const w = running.runs.terminals.list()[0]!;
+    // Not while Terminal still closes a window that ended a moment ago.
+    running.runs.windowGapMs = 2000;
+    running.runs.terminals.goneAt = Date.now();
     w.openedAt = new Date(Date.now() - 61_000).toISOString();
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(opened).toHaveLength(1);
     await until(() => opened.length === 2, 5000);
     expect(opened[1]!.file).toBe(opened[0]!.file);
     expect(await statusOf("T3")).toBe("dispatched");
@@ -2784,6 +2794,69 @@ describe("Terminal runs (computer use)", () => {
     const t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
     expect(t3.reason).toMatch(/did not start its window, also when it was opened once more/);
     expect(opened).toHaveLength(2);
+  });
+
+  /** A launcher that ran a while ago (its process id written then), and its relay's screen. */
+  async function launcherRan(file: string, secondsAgo = 20): Promise<string> {
+    const ctl = file.replace(/\.command$/, "");
+    const sleeper = spawn("sleep", ["60"], { stdio: "ignore" });
+    sleepers.push(sleeper);
+    await writeFile(`${ctl}.screen`, "");
+    await writeFile(`${ctl}.pid`, String(sleeper.pid));
+    const then = new Date(Date.now() - secondsAgo * 1000);
+    await utimes(`${ctl}.pid`, then, then);
+    return ctl;
+  }
+
+  it("does not take a window Terminal has not started yet for no Python 3, and a window without its relay stops only its own chat", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("a", { provider: "claude", access: "full", terminal: true });
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    expect(opened).toHaveLength(1);
+    const log = async () => ((await call("GET", `/api/runs/${res.json.id}/log`)).json.lines as string[]).join("\n");
+    // Terminal has not run its launcher for 20 seconds: the window is still opening, nothing is said about Python.
+    const w = running.runs.terminals.list()[0]!;
+    w.openedAt = new Date(Date.now() - 20_000).toISOString();
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(w.relay).toBeUndefined();
+    expect(running.runs.terminalBlocker(key, "b")).toMatch(/still opening/);
+    expect(running.runs.terminalBlocker(key, "a")).toBeNull();
+    expect(await log()).not.toMatch(/Python 3|relay did not start/);
+    // Its launcher ran and the relay did not start, with Python 3 on this Mac: that window alone.
+    const ctl = await launcherRan(opened[0]!.file);
+    await until(() => w.relay === false, 5000);
+    expect(await log()).toMatch(/relay did not start[^\n]*Python 3 is on this Mac/);
+    expect(running.runs.terminalBlocker(key, "b")).toMatch(/relay did not start/);
+    expect(running.runs.terminalBlocker(key, "a")).toBeNull();
+    const reply = await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "go on", task: "T3" });
+    expect(reply.status).toBe(409);
+    expect(reply.json.error).toMatch(/relay did not start/);
+    // The relay starts late after all: the window is the tracker's again.
+    await writeFile(`${ctl}.relay`, "1");
+    await until(() => w.relay === true, 5000);
+    expect(await log()).toMatch(/started after all/);
+    expect(running.runs.terminalBlocker(key, "b")).toBeNull();
+  });
+
+  it("leaves Terminal chats to the person while this Mac has no Python 3, and sends them work again once a relay starts", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    running.runs.pythonHere = () => false;
+    await setRunner("a", { provider: "claude", access: "full", terminal: true });
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const ctl = await launcherRan(opened[0]!.file);
+    await until(() => running.runs.terminals.list()[0]?.relay === false, 5000);
+    expect(((await call("GET", `/api/runs/${res.json.id}/log`)).json.lines as string[]).join("\n")).toMatch(/Python 3 was not found on this Mac/);
+    // A window nobody answers would only wait: nothing sends a Terminal chat work by itself.
+    expect(running.runs.terminalBlocker(key, "a")).toMatch(/Python 3 was not found/);
+    await expect(running.runs.start(key, "T1", "a", { auto: true })).rejects.toThrow(/Python 3 was not found/);
+    expect(opened).toHaveLength(1);
+    // Python 3 installed, and a relay started: Terminal chats get work again.
+    running.runs.pythonHere = () => true;
+    await writeFile(`${ctl}.relay`, "1");
+    await until(() => running.runs.terminals.list()[0]?.relay === true, 5000);
+    expect(running.runs.terminalBlocker(key, "a")).toBeNull();
   });
 
   it("puts a task back to waiting when its chat's window goes on to another task, and at start one no window works on", { timeout: 20000 }, async () => {
@@ -3087,6 +3160,18 @@ describe("Terminal runs (computer use)", () => {
     expect(hooks.PermissionRequest[0].hooks[0].command).not.toMatch(/[^2]>\/dev\/null/);
     // Not a Terminal run: the background command line as before.
     expect(buildInvocation({ runner, prompt: "x", cwd: "/repo", newSessionId: "s-3" }).args.slice(0, 1)).toEqual(["-p"]);
+  });
+
+  it("finds the Python 3 a launcher starts the relay with, as the launcher looks for it", () => {
+    const only = (...files: string[]) => (f: string) => files.includes(f);
+    expect(relayPython(only("/opt/homebrew/bin/python3", "/usr/bin/python3"), () => true)).toBe("/opt/homebrew/bin/python3");
+    expect(relayPython(only("/usr/local/bin/python3"), () => false)).toBe("/usr/local/bin/python3");
+    // Apple's only with the command line tools: without them it only offers to install them.
+    expect(relayPython(only("/usr/bin/python3"), () => true)).toBe("/usr/bin/python3");
+    expect(relayPython(only("/usr/bin/python3"), () => false)).toBeNull();
+    expect(relayPython(only(), () => true)).toBeNull();
+    const script = terminalScript({ cwd: "/w", binary: "claude", args: [], promptFile: "/t/p", path: "/bin", env: {}, title: "b", relay: { script: "/t/relay.py", ctl: "/t/r-1" } });
+    for (const p of ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"]) expect(script).toContain(p);
   });
 
   it("writes a launcher that starts the CLI with the prompt first, quoted, and deletes the prompt", async () => {

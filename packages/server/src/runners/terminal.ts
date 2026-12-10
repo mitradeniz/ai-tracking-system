@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
 
 /**
@@ -92,6 +93,30 @@ export function terminalScript(s: TerminalScript): string {
   ].join("\n");
 }
 
+/** Where the launcher looks for Python 3 (see relayLines), in that order. */
+const PYTHONS = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3"];
+const APPLE_PYTHON = "/usr/bin/python3";
+
+/**
+ * The Python 3 a launcher would start the relay with, as it looks for one, or null when there is
+ * none: the tracker asks this itself instead of taking a window without its relay for "no Python".
+ */
+export function relayPython(
+  canRun: (file: string) => boolean = (file) => {
+    try {
+      accessSync(file, constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  commandLineTools: () => boolean = () => spawnSync("xcode-select", ["-p"], { stdio: "ignore", timeout: 3000 }).status === 0,
+): string | null {
+  for (const c of PYTHONS) if (canRun(c)) return c;
+  if (canRun(APPLE_PYTHON) && commandLineTools()) return APPLE_PYTHON;
+  return null;
+}
+
 /**
  * Starts the CLI through the relay when Python 3 is here: Homebrew's, or Apple's when the command
  * line tools are installed (without them /usr/bin/python3 only offers to install them).
@@ -99,8 +124,8 @@ export function terminalScript(s: TerminalScript): string {
 function relayLines(relay: { script: string; ctl: string }, binary: string, args: string[]): string[] {
   return [
     'PY=""',
-    'for c in /opt/homebrew/bin/python3 /usr/local/bin/python3; do [ -x "$c" ] && PY="$c" && break; done',
-    'if [ -z "$PY" ] && [ -x /usr/bin/python3 ] && xcode-select -p >/dev/null 2>&1; then PY=/usr/bin/python3; fi',
+    `for c in ${PYTHONS.join(" ")}; do [ -x "$c" ] && PY="$c" && break; done`,
+    `if [ -z "$PY" ] && [ -x ${APPLE_PYTHON} ] && xcode-select -p >/dev/null 2>&1; then PY=${APPLE_PYTHON}; fi`,
     `if [ -n "$PY" ] && [ -f ${shq(relay.script)} ] && "$PY" -c 'import pty, select, termios, tty, fcntl' >/dev/null 2>&1; then exec "$PY" ${shq(relay.script)} ${shq(relay.ctl)} -- ${shq(binary)} "$PROMPT" ${args.map(shq).join(" ")}; fi`,
   ];
 }

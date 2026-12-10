@@ -88,7 +88,10 @@ export const QUIET_MS = 1_200;
 const CURSOR_MS = 2_000;
 /** How long writing into a window may wait for its relay to take what it was given. */
 export const TYPE_WAIT_MS = 20_000;
-/** A window whose relay did not start in this time runs without it (no Python 3 on this Mac). */
+/**
+ * A window whose relay did not start this long after its launcher ran (it writes its process id just
+ * before) runs without it. A window Terminal has not started yet is still opening, however long it takes.
+ */
 const RELAY_WAIT_MS = 15_000;
 /** How long Claude Code's spinner must keep turning before the window counts as working. */
 const WORKING_MS = 3_000;
@@ -105,6 +108,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class TerminalWindows {
   private live = new Map<string, LiveWindow>();
+  /** When a window whose session ran last ended (Terminal may still be closing it for a moment). */
+  goneAt = 0;
 
   constructor(readonly dir: string) {}
 
@@ -182,7 +187,9 @@ export class TerminalWindows {
         w.current = typeof meta.current === "string" ? meta.current : run;
         if (typeof meta.watch?.until === "number") this.setWatch(w, { what: typeof meta.watch.what === "string" ? meta.watch.what : "what it started", until: meta.watch.until });
         else if (w.current !== run) this.save(w);
-        w.relay = existsSync(this.file(run, "relay"));
+        // Known again from its files: one without its relay yet is looked at like a window just opened.
+        if (existsSync(this.file(run, "relay"))) w.relay = true;
+        else this.checkRelay(w);
         // The end of what it shows: a question it still asks is seen again.
         try {
           w.offset = Math.max(0, statSync(this.file(run, "screen")).size - TAIL);
@@ -267,6 +274,7 @@ export class TerminalWindows {
   /** A window that no longer runs: forgotten, its files removed. */
   drop(w: LiveWindow): void {
     this.live.delete(w.run);
+    if (existsSync(this.file(w.run, "pid"))) this.goneAt = Date.now();
     this.cleanup(w.run);
   }
 
@@ -280,11 +288,26 @@ export class TerminalWindows {
     }
   }
 
-  /** Whether the relay started (or, after a while, that it did not). */
+  /**
+   * Whether the relay started, or that it did not start a while after the launcher ran. Until the
+   * launcher runs the window is still opening: Terminal may take its time, or not start it at all
+   * (then it is opened once more), and neither says anything about Python. A relay that starts late
+   * is taken then.
+   */
   checkRelay(w: LiveWindow): void {
-    if (w.relay !== undefined) return;
-    if (existsSync(this.file(w.run, "relay"))) w.relay = true;
-    else if (Date.now() - Date.parse(w.openedAt) > RELAY_WAIT_MS) w.relay = false;
+    if (w.relay === true) return;
+    if (existsSync(this.file(w.run, "relay"))) {
+      w.relay = true;
+      return;
+    }
+    if (w.relay === false) return;
+    let ran: number;
+    try {
+      ran = statSync(this.file(w.run, "pid")).mtimeMs;
+    } catch {
+      return;
+    }
+    if (Date.now() - ran > RELAY_WAIT_MS) w.relay = false;
   }
 
   /** Reads what the window showed since the last look. Returns the new text, or null when nothing changed. */

@@ -10,7 +10,7 @@ import { limitReason, parseLimitReason, parseReports, permissionVerdict, renderB
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
-import { openInTerminal, promptArgument, RELAY, terminalAppName, terminalScript } from "./terminal.ts";
+import { openInTerminal, promptArgument, RELAY, relayPython, terminalAppName, terminalScript } from "./terminal.ts";
 import { TerminalWindows, type LiveWindow } from "./windows.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
 import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ProviderId, type RunUsage } from "./providers.ts";
@@ -250,6 +250,11 @@ const QUESTION_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
 const WINDOW_GONE = "Reply to go on (a new window continues the same conversation), send it again, or settle it if its work is done.";
 /** A window that ends sooner than this after it opened tells what it showed last. */
 const EARLY_END_MS = 120_000;
+/** How long after a window ended the next one opens, while Terminal closes the ended one. */
+const WINDOW_GAP_MS = 4_000;
+/** How long "no Python 3 on this Mac" holds before it is asked again. */
+const PYTHON_AGAIN_MS = 60_000;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const CONTINUE_AFTER_LIMIT =
   "The usage limit has reset. Continue the task where you stopped; do not redo the steps you finished. Report with the aitrack-report block when you are done or need something.";
@@ -440,6 +445,13 @@ export class RunManager extends EventEmitter {
   openTerminal: (app: string, file: string) => Promise<void> = openInTerminal;
   /** The platform Terminal runs are allowed on (macOS); replaced in tests. */
   terminalPlatform: NodeJS.Platform = process.platform;
+  /** Whether this Mac has the Python 3 a window's relay runs with; replaced in tests. */
+  pythonHere: () => boolean = () => relayPython() !== null;
+  /**
+   * How long after a window ended the next one opens. Terminal closes an ended window a moment later
+   * (the relay asks it to): a window opened while it does so was sometimes never started.
+   */
+  windowGapMs = WINDOW_GAP_MS;
   /** Hook signals seen in the last seconds: the tracker's own hooks and the person's may both send one. */
   private recentHooks = new Map<string, number>();
   /** What a session (by its id) started and waits for: a monitor, a background command. */
@@ -448,8 +460,13 @@ export class RunManager extends EventEmitter {
   readonly terminals: TerminalWindows;
   private windowTimer: NodeJS.Timeout | null = null;
   private windowTicking = false;
-  /** A window opened here ran without its relay (no Python 3): Terminal chats are then the person's to answer. */
-  private relayMissing = false;
+  /**
+   * This Mac has no Python 3 for the relay (asked when a window's relay did not start): new Terminal
+   * windows would be the person's to answer, so nothing sends one by itself. Asked again a minute
+   * later, and forgotten when a relay starts. A window without its relay on a Mac that has Python
+   * is that window's matter alone.
+   */
+  private noPython: { at: number } | null = null;
 
   constructor(
     private readonly manager: ProjectManager,
@@ -1051,7 +1068,7 @@ export class RunManager extends EventEmitter {
     if (terminal && this.terminalPlatform !== "darwin") {
       throw new HttpError(400, "Opening a chat in a Terminal window works on macOS only. Turn it off in the chat's run settings.");
     }
-    if (terminal && auto && this.relayMissing) {
+    if (terminal && auto && !this.terminals.of(key, agent) && this.pythonMissing()) {
       throw new HttpError(409, "This chat opens in a Terminal window that the tracker cannot type in here (Python 3 was not found on this Mac): a person answers it, so send it from the board yourself.");
     }
     // One window per chat: a second one on the same conversation would run beside the first, each
@@ -1346,6 +1363,13 @@ export class RunManager extends EventEmitter {
       );
       // Known before it opens: a message that comes while Terminal starts it goes to this window.
       opened = this.terminals.add({ run: run.id, key: run.key, agent: run.agent, task: run.task, sessionId: run.sessionId, workdir: run.workdir, dirs: input.dirs, openedAt: now(), app: input.app });
+      // Not while Terminal still closes the window that ended a moment ago.
+      const wait = this.windowGap();
+      if (wait > 0) {
+        await sleep(wait);
+        opened.openedAt = now();
+        this.terminals.save(opened);
+      }
       await this.openTerminal(input.app, script);
     } catch (e) {
       if (opened) this.terminals.drop(opened);
@@ -1373,7 +1397,7 @@ export class RunManager extends EventEmitter {
     if (!w) return undefined;
     this.terminals.checkRelay(w);
     if (w.relay === false) {
-      throw new HttpError(409, "This chat's Terminal window is still open and the tracker cannot type in it (Python 3 was not found on this Mac): write to it there, or quit Claude in that window (/exit) and send again.");
+      throw new HttpError(409, "This chat's Terminal window is still open and the tracker cannot type in it (its relay did not start): write to it there, or quit Claude in that window (/exit) and send again.");
     }
     if (w.relay === undefined) throw new HttpError(409, "This chat's Terminal window is still opening: send again in a moment.");
     if (w.closing) throw new HttpError(409, "This chat's Terminal window is closing: send again in a moment, and it opens a new one.");
@@ -1470,7 +1494,10 @@ export class RunManager extends EventEmitter {
       if (!this.terminals.alive(w)) {
         // Terminal did not run its launcher at all: opened once more.
         if (!w.closing && !w.reopened && this.terminals.neverStarted(w)) {
+          // Not while Terminal still closes a window that ended a moment ago: on the next look.
+          if (this.windowGap() > 0) continue;
           w.reopened = true;
+          w.relay = undefined;
           w.openedAt = now();
           this.terminals.save(w);
           this.note(w, `⚠ ${w.app ?? "Terminal"} did not start the window; it is opened once more.`);
@@ -1494,14 +1521,12 @@ export class RunManager extends EventEmitter {
       const knew = w.relay;
       this.terminals.checkRelay(w);
       if (w.relay === false) {
-        if (knew === undefined) {
-          this.relayMissing = true;
-          this.note(w, "⚠ Python 3 was not found on this Mac, so the tracker cannot read or type in this window: answer it there yourself. Install Python 3 (xcode-select --install, or Homebrew) to let the tracker do it.");
-        }
+        if (knew !== false) this.relayDidNotStart(w);
         continue;
       }
       if (w.relay !== true) continue;
-      if (knew !== true) this.relayMissing = false;
+      if (knew !== true) this.noPython = null;
+      if (knew === false) this.note(w, "✓ Its relay started after all: the tracker reads and types in this window again.");
       const fresh = this.terminals.read(w);
       this.terminals.settle(w);
       // The plan's limit, as Claude Code says it in the window (no hook tells it).
@@ -1965,6 +1990,37 @@ export class RunManager extends EventEmitter {
   }
 
   /**
+   * A window's relay did not start after its launcher ran. Without Python 3 on this Mac no window
+   * would have one, so Terminal chats are the person's until it is installed; with Python 3 it is
+   * this window alone (the person answers it there, or closes it and the next message opens a new one).
+   */
+  private relayDidNotStart(w: LiveWindow): void {
+    if (this.pythonHere()) {
+      this.note(w, "⚠ This window's relay did not start, so the tracker cannot read or type in it (Python 3 is on this Mac): answer it there yourself, or quit Claude there (/exit) and the next message opens a new window.");
+      return;
+    }
+    this.noPython = { at: Date.now() };
+    this.note(w, "⚠ Python 3 was not found on this Mac, so the tracker cannot read or type in this window: answer it there yourself. Install Python 3 (xcode-select --install, or Homebrew) to let the tracker do it.");
+  }
+
+  /** This Mac has no Python 3 for the relay, as last found (asked again after a minute). */
+  private pythonMissing(): boolean {
+    if (!this.noPython) return false;
+    if (Date.now() - this.noPython.at < PYTHON_AGAIN_MS) return true;
+    if (this.pythonHere()) {
+      this.noPython = null;
+      return false;
+    }
+    this.noPython = { at: Date.now() };
+    return true;
+  }
+
+  /** How much longer the next window waits for Terminal to close the one that ended last. */
+  private windowGap(): number {
+    return Math.max(0, this.terminals.goneAt + this.windowGapMs - Date.now());
+  }
+
+  /**
    * Why the tracker cannot send a message to this chat's Terminal window now (nobody to type in it,
    * busy, waiting for an answer), or null when it can.
    */
@@ -1973,9 +2029,9 @@ export class RunManager extends EventEmitter {
     if (!opensInTerminal(runner)) return null;
     if (this.terminalPlatform !== "darwin") return "Terminal windows open on macOS only";
     const w = this.terminals.of(key, agent);
-    if (!w) return this.relayMissing ? "Python 3 was not found on this Mac, so the tracker cannot answer its Terminal window" : null;
+    if (!w) return this.pythonMissing() ? "Python 3 was not found on this Mac, so the tracker cannot answer its Terminal window" : null;
     this.terminals.checkRelay(w);
-    if (w.relay === false) return "the tracker cannot type in its Terminal window (no Python 3 on this Mac)";
+    if (w.relay === false) return "the tracker cannot type in its Terminal window (its relay did not start)";
     if (w.relay === undefined) return "its Terminal window is still opening";
     if (w.closing) return "its Terminal window is closing";
     if (w.question) return `its Terminal window waits for an answer: "${w.question.text}"`;
