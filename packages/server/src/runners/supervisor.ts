@@ -832,11 +832,35 @@ export class Supervisor extends EventEmitter {
           if (status !== "ready") throw new Error(`It is ${status ?? "not in the plan"}; only a ready task is sent.`);
           const chat = typeof a.chat === "string" && a.chat.trim() ? a.chat.trim() : undefined;
           const why = typeof a.note === "string" && a.note.trim() ? a.note.trim() : undefined;
+          // A chat the task is not given to takes it over first (full authority moves tasks too),
+          // once it is clear that it can start it now: otherwise the task stays with its chat.
+          const view = this.manager.context(key).board.byId.get(task)!;
+          const moves = chat !== undefined && chat !== view.task.agent && !view.task.alsoAgents.includes(chat);
+          if (moves) {
+            if (acted.has(task)) throw new Error("Only one action per task.");
+            if (!this.manager.context(key).project.agents.some((x) => x.id === chat)) throw new Error(`Unknown chat "${chat}".`);
+            if (this.runs.store.chat(key, chat).provider === "manual") throw new Error(`${chat} is run by hand; the task stays with ${view.task.agent}.`);
+            if (this.runs.isBusy(key, chat)) throw new Error(`Not now: ${chat} is at work; the task stays with ${view.task.agent}.`);
+          }
           const blocked = chat ? this.runs.terminalBlocker(key, chat) : null;
           if (blocked) throw new Error(`Not now: ${blocked}.`);
-          const started = await this.runs.start(key, task, chat, { auto: true, ...(why && { extra: why }) });
-          await note(task, `sent it to ${started.agent}${why ? ` — ${why}` : ""}`);
-          done(type, task, true, `to ${started.agent}${why ? ` — ${clip(why, 200)}` : ""}`);
+          const from = view.task.agent;
+          if (moves) await this.assign(key, task, { to: chat, note: why ?? "sent to it now" });
+          let started: Awaited<ReturnType<RunManager["start"]>>;
+          try {
+            started = await this.runs.start(key, task, chat, { auto: true, ...(why && { extra: why }) });
+          } catch (e) {
+            // It could not start after all: the task goes back to its chat.
+            if (moves) {
+              const back = this.manager.context(key).board.byId.get(task);
+              if (back) await this.manager.saveTask(key, { id: task, title: back.task.title, agent: from }, "update").catch(() => undefined);
+              await note(task, `moved it back to ${from}: ${chat} could not start it (${clip((e as Error).message, 200)})`);
+            }
+            throw e;
+          }
+          if (moves) acted.add(task);
+          await note(task, `${moves ? `moved it from ${from} and ` : ""}sent it to ${started.agent}${why ? ` — ${why}` : ""}`);
+          done(type, task, true, `to ${started.agent}${moves ? ` (moved from ${from})` : ""}${why ? ` — ${clip(why, 200)}` : ""}`);
           continue;
         }
         // With full authority it decides what goes first, and what waits for what, among tasks nobody started.
@@ -1968,7 +1992,7 @@ function authorityActions(s: ManagerSettings): string {
 - next: put a task no chat has started first ("note": why): automatic dispatch gives it to a free chat that can take it before other ready tasks. Several "next" actions keep your order. Use it for tasks that unblock others.
 - depend: make a task no chat has started wait for other tasks ("on": their ids, "note": why), in the plan: when it would touch what they are fixing, or needs their result.
 - stop: stop a run that is really stuck ("chat", "note": why): a loop, a hung command, no output for a long time with no process doing work. Look first (RUNNING NOW, its log, its processes): a chat waiting for a command it left in the background, or for a long build or test, is quiet but not stuck. A Terminal window's session ends. A task still at work then waits with your note, and you reply or resend it in a later look; a task that is finished, in review or approved keeps its status (so "stop" also closes the window of a finished task). At most ${MAX_STOPS} per look.
-- send: send a ready task to its chat now ("task", "chat" when another chat that may take it should, "note": what to add), instead of waiting for automatic dispatch.`;
+- send: send a ready task to its chat now ("task", "chat" to send it to another chat, "note": what to add), instead of waiting for automatic dispatch. A chat the task is not given to takes it over (like "assign"), only when it can start it now; no separate "assign" is needed.`;
 }
 
 /** Adding chats and taking them out, when the person lets the manager. */

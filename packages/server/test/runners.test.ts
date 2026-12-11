@@ -779,6 +779,58 @@ describe("agent runners", () => {
     }
   });
 
+  it("sends a ready task to a chat it is not given to by moving it there first, and keeps it with its chat when that chat cannot start it", { timeout: 20000 }, async () => {
+    process.env.FAKE_FORMAT = "claude";
+    process.env.FAKE_SCENARIO = "done";
+    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    try {
+      await setRunner("a", { provider: "claude" });
+      await setRunner("b", { provider: "manual" });
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({
+        actions: [
+          { type: "send", task: "T1", chat: "b", note: "b is free" },
+          { type: "send", task: "T1", chat: "nobody" },
+          { type: "send", task: "T3", chat: "a", note: "a is free now" },
+        ],
+        reply: "sent",
+      });
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "claude", binary: FAKE, fullAuthority: true });
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "send them" });
+      let state = await managerState();
+      for (let i = 0; i < 250 && !(state.log.length && state.log[0].state === "done"); i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        state = await managerState();
+      }
+      const actions = state.log[0].actions as { type: string; ok: boolean; detail: string }[];
+      expect(actions.map((a) => `${a.type}:${a.ok}`)).toEqual(["send:false", "send:false", "send:true"]);
+      expect(actions[0]!.detail).toMatch(/b is run by hand; the task stays with a/);
+      expect(actions[1]!.detail).toMatch(/Unknown chat "nobody"/);
+      expect(actions[2]!.detail).toMatch(/^to a \(moved from b\)/);
+      const tasks = (await call("GET", `/api/projects/${key}`)).json.project.tasks as { id: string; agent: string }[];
+      expect(tasks.find((t) => t.id === "T1")!.agent).toBe("a");
+      expect(tasks.find((t) => t.id === "T3")!.agent).toBe("a");
+      await waitFor("T3", "done");
+      // It moved, and then the chat could not start it: the task goes back to its chat.
+      const gone = path.join(dir, "gone-folder");
+      await mkdir(gone);
+      await setRunner("b", { provider: "claude", workdir: gone });
+      await rm(gone, { recursive: true });
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [{ type: "send", task: "T1", chat: "b" }], reply: "sent" });
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "send T1 to b" });
+      state = await managerState();
+      for (let i = 0; i < 250 && !(state.log.length >= 2 && state.log[0].state === "done"); i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        state = await managerState();
+      }
+      expect(state.log[0].actions[0]).toMatchObject({ type: "send", ok: false, detail: expect.stringMatching(/working folder was not found/) });
+      const detail = (await call("GET", `/api/projects/${key}`)).json;
+      expect(detail.project.tasks.find((t: { id: string }) => t.id === "T1").agent).toBe("a");
+      expect(detail.events.some((e: { task: string; message?: string }) => e.task === "T1" && /moved it back to a/.test(e.message ?? ""))).toBe(true);
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
   it("keeps a task a chat holds when it moves it: the new chat starts it over; and takes out only tasks nobody started", { timeout: 20000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
     process.env.FAKE_SCENARIO = "sandbox";
