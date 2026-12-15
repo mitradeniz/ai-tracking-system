@@ -27,6 +27,7 @@ import { allowSteps, choiceReply, continueAfterAllow, continueAfterPermission, p
 import { usePlanEditing } from "../editing.ts";
 import { InfoTip, PromptPicker, useNow } from "./Info.tsx";
 import { LaterControl } from "./LaterControl.tsx";
+import { PersonControl } from "./PersonControl.tsx";
 import { Markdown, splitReport } from "./Markdown.tsx";
 import { RunLog, StopButton, stopRun } from "./Runners.tsx";
 import { StepList } from "./StepList.tsx";
@@ -388,6 +389,10 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
 
             {(s === "waiting" || s === "ready" || s === "blocked" || s === "failed" || heldUntil(model, task.id)) && (
               <LaterControl model={model} taskId={task.id} started={s === "blocked"} onInfo={(m) => onInfo?.(m)} onError={onError} />
+            )}
+
+            {(s === "dispatched" || s === "in_progress" || s === "blocked" || s === "failed" || s === "review") && (
+              <PersonControl model={model} taskId={task.id} onInfo={(m) => onInfo?.(m)} onError={onError} />
             )}
 
             {running && (

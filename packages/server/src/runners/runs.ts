@@ -6,7 +6,7 @@ import { EventEmitter } from "node:events";
 import { homedir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { limitReason, parseLimitReason, parseReports, permissionVerdict, renderBootstrapPrompt, renderTaskPrompt, WINDOW_ANSWER, WINDOW_ASKS, windowAnswer, type Report, type TaskIssue } from "@aitrack/core";
+import { handsToManager, limitReason, parseLimitReason, parseReports, permissionVerdict, renderBootstrapPrompt, renderTaskPrompt, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, windowAnswer, type Report, type TaskIssue } from "@aitrack/core";
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
@@ -14,7 +14,7 @@ import { openInTerminal, promptArgument, RELAY, relayPython, terminalAppName, te
 import { TerminalWindows, type LiveWindow } from "./windows.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
 import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ProviderId, type RunUsage } from "./providers.ts";
-import { fromTemplate, normalizeRunner, splitDirs, type Fact, type Later, type ProjectPatch, type ProjectRunners, type RunnerStore, type SessionUsage } from "./store.ts";
+import { fromTemplate, normalizeRunner, splitDirs, type Fact, type Later, type ProjectPatch, type ProjectRunners, type RunnerStore, type SessionUsage, type WithPerson } from "./store.ts";
 
 /** "terminal": handed to a Terminal window (an interactive Claude Code session the board follows through hooks). */
 export type RunState = "running" | "waiting" | "finished" | "failed" | "stopped" | "terminal";
@@ -232,7 +232,7 @@ export function asksPerson(message: string | undefined): boolean {
  */
 export function watchesInBackground(message: string | undefined): string | null {
   const text = (message ?? "").replace(/```[\s\S]*?```/g, " ").trim();
-  if (!text || asksPerson(text)) return null;
+  if (!text || asksPerson(text) || waitsForPerson(text)) return null;
   const said =
     /arka ?planda[^.\n]{0,80}(?:izl|takip|bekl|çalış)|(?:izliyorum|izlemeyi sürdürüyorum|izlemeye devam ediyorum|takip etmeyi sürdürüyorum)/i.exec(text) ??
     /\b(?:in the background|i'?m (?:watching|polling)|keep (?:watching|polling)|i'?ll (?:keep )?(?:watch|poll))\b/i.exec(text);
@@ -255,6 +255,11 @@ const WINDOW_GAP_MS = 4_000;
 /** How long "no Python 3 on this Mac" holds before it is asked again. */
 const PYTHON_AGAIN_MS = 60_000;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** A prompt a window's session gets this soon after the tracker wrote into it is the tracker's. */
+const TYPED_MS = 20_000;
+/** The note on a task the person works on with its chat, and on one they handed back. */
+export const WITH_PERSON = "With you: you wrote to its chat yourself, so the manager leaves this task to you until you hand it back";
+export const HANDED_BACK = "Handed back to the manager";
 
 const CONTINUE_AFTER_LIMIT =
   "The usage limit has reset. Continue the task where you stopped; do not redo the steps you finished. Report with the aitrack-report block when you are done or need something.";
@@ -271,6 +276,8 @@ export type PublicRunners = Pick<ProjectRunners, "autoDispatch" | "maxConcurrent
   newChatAll?: ChatRunner;
   /** Tasks held back until a time (automatic dispatch leaves them alone until then). */
   later?: Record<string, Later>;
+  /** Tasks the person works on with their chat themselves: the manager leaves them alone. */
+  withPerson?: Record<string, WithPerson>;
 };
 
 export interface RunnerState {
@@ -688,7 +695,77 @@ export class RunManager extends EventEmitter {
       ...(p.newChat && { newChat: p.newChat }),
       ...(all && { newChatAll: all }),
       ...(p.later && { later: p.later }),
+      ...(p.withPerson && { withPerson: p.withPerson }),
     };
+  }
+
+  /**
+   * Tasks the person works on with their chat themselves: they wrote to it, in its Terminal window or
+   * from the app. The manager leaves them alone until the person hands them back; a task that is done,
+   * or that went to another chat, is no longer theirs.
+   */
+  withPerson(key: string): Map<string, WithPerson> {
+    const out = new Map<string, WithPerson>();
+    const all = Object.entries(this.store.withPerson(key));
+    if (!all.length) return out;
+    let board;
+    try {
+      board = this.manager.context(key).board;
+    } catch {
+      return out;
+    }
+    for (const [task, w] of all) {
+      const view = board.byId.get(task);
+      if (!view || view.status === "done" || (view.runtime.agent ?? view.task.agent) !== w.agent) {
+        void this.store.setWithPerson(key, task, null).catch(() => undefined);
+        continue;
+      }
+      out.set(task, w);
+    }
+    return out;
+  }
+
+  /** The person wrote to a task's chat themselves: the task is theirs until they hand it back. */
+  async personTakes(key: string, task: string, agent: string, where: "window" | "app"): Promise<boolean> {
+    const view = this.manager.context(key).board.byId.get(task);
+    if (!view || view.status === "done") return false;
+    if (!(await this.store.setWithPerson(key, task, { agent, since: now() }))) return false;
+    await this.manager.addEvent(key, { type: "note", task, agent, message: `${WITH_PERSON} (${where === "window" ? "in its Terminal window" : "from the app"}).` }, "runner").catch(() => undefined);
+    this.emit("runners", { key });
+    return true;
+  }
+
+  /** The person hands a task they worked on with its chat back to the manager (in the app, to the manager, or in the chat). */
+  async handBack(key: string, task: string, how: "app" | "manager" | "chat"): Promise<boolean> {
+    if (!(await this.store.setWithPerson(key, task, null))) return false;
+    const said = how === "chat" ? " (you said so to its chat)" : how === "manager" ? " (you asked the manager)" : "";
+    await this.manager.addEvent(key, { type: "note", task, message: `${HANDED_BACK}${said}.` }, "runner").catch(() => undefined);
+    this.emit("runners", { key });
+    this.scheduleAuto(key);
+    return true;
+  }
+
+  /** The person takes a task from the app, or hands it back (the task drawer's switch). */
+  async setWithPerson(key: string, task: string, yours: boolean): Promise<PublicRunners> {
+    const view = this.manager.context(key).board.byId.get(task);
+    if (!view) throw new HttpError(404, `Unknown task "${task}"`);
+    if (yours) {
+      if (view.status === "done") throw new HttpError(409, `${task} is done.`);
+      await this.personTakes(key, task, view.runtime.agent ?? view.task.agent, "app");
+    } else await this.handBack(key, task, "app");
+    return { ...this.publicSettings(this.store.project(key)), firstUp: this.firstUp(key) };
+  }
+
+  /** Whether a prompt a window's session got is what the tracker wrote into it, not something the person typed. */
+  private trackerTyped(w: LiveWindow, prompt: string): boolean {
+    const t = w.typed;
+    if (!t) return false;
+    if (Date.now() - t.at < TYPED_MS) return true;
+    const norm = (s: string) => s.replace(/\s+/g, " ").trim();
+    const a = norm(prompt);
+    const b = norm(t.text);
+    if (!a) return true;
+    return a === b || (a.length >= 40 && b.startsWith(a.slice(0, 200))) || (b.length >= 40 && a.startsWith(b.slice(0, 200)));
   }
 
   /** Tasks held back until a time that has not come yet. */
@@ -924,6 +1001,11 @@ export class RunManager extends EventEmitter {
       eligible.find(runnable);
     if (!agent || !project.agents.some((a) => a.id === agent)) throw new HttpError(400, "No chat with a runner can take this task.");
     if (!options.auto) this.held.delete(`${key}:${agent}`);
+    // A chat the person talks with about a task gets no other work by itself until that is done or handed back.
+    if (options.auto) {
+      const talk = [...this.withPerson(key).entries()].find(([t, w]) => w.agent === agent && t !== taskId);
+      if (talk) throw new HttpError(409, `${agent} talks with the person about ${talk[0]}: no other work goes to it until that is done or handed back.`);
+    }
     const runner = this.store.chat(key, agent);
     if (runner.provider === "manual") throw new HttpError(409, "This chat is run by hand. Set up how it runs first, or copy the prompt.");
     if ([...this.runs.values()].some((r) => r.key === key && r.task === taskId && r.state === "running")) {
@@ -1000,7 +1082,7 @@ export class RunManager extends EventEmitter {
   }
 
   /** Continues a chat's session with the person's message (an answer, an approval, a correction). */
-  async reply(key: string, agentId: string, message: string, taskId?: string, options: { extraTools?: string[]; auto?: boolean } = {}): Promise<RunSummary> {
+  async reply(key: string, agentId: string, message: string, taskId?: string, options: { extraTools?: string[]; auto?: boolean; person?: boolean } = {}): Promise<RunSummary> {
     const text = message.trim();
     if (!text) throw new HttpError(400, "The reply is empty.");
     const { board } = this.manager.context(key);
@@ -1026,7 +1108,14 @@ export class RunManager extends EventEmitter {
     // Steps allowed for this one run (Claude Code rules), on top of the chat's own.
     const extra = runner.provider === "claude" ? (options.extraTools ?? []) : [];
     const forRun = extra.length ? { ...runner, allowedTools: [runner.allowedTools ?? "", ...extra].filter(Boolean).join("\n") } : runner;
-    return this.launch({ key, task, agent: agentId, runner: forRun, prompt: text, resume, kind: "reply", auto: options.auto === true, extra: text });
+    const sent = await this.launch({ key, task, agent: agentId, runner: forRun, prompt: text, resume, kind: "reply", auto: options.auto === true, extra: text });
+    // The person wrote to the chat from the app: the task is theirs until they hand it back (which
+    // they may do in the same words, "yöneticiye raporla").
+    if (options.person && !options.auto && option === undefined) {
+      if (handsToManager(text)) await this.handBack(key, task, "chat");
+      else await this.personTakes(key, task, agentId, "app");
+    }
+    return sent;
   }
 
   private async launch(input: {
@@ -1363,6 +1452,7 @@ export class RunManager extends EventEmitter {
       );
       // Known before it opens: a message that comes while Terminal starts it goes to this window.
       opened = this.terminals.add({ run: run.id, key: run.key, agent: run.agent, task: run.task, sessionId: run.sessionId, workdir: run.workdir, dirs: input.dirs, openedAt: now(), app: input.app });
+      opened.typed = { text: input.prompt, at: Date.now() };
       // Not while Terminal still closes the window that ended a moment ago.
       const wait = this.windowGap();
       if (wait > 0) {
@@ -1418,6 +1508,8 @@ export class RunManager extends EventEmitter {
 
   /** Writes a message (a reply, or the next task) into the chat's open Terminal window. */
   private async writeToWindow(run: Run, w: LiveWindow, prompt: string): Promise<void> {
+    const typedBefore = w.typed;
+    w.typed = { text: prompt, at: Date.now() };
     try {
       await this.terminals.paste(w, prompt);
     } catch (e) {
@@ -1425,6 +1517,7 @@ export class RunManager extends EventEmitter {
       // after another (automatic dispatch would otherwise hand it the next task at once).
       w.refuseUntil = Date.now() + REFUSE_MS;
       w.refuseWhy = (e as Error).message;
+      w.typed = typedBefore;
       await this.finish(run, { ok: false, error: `Could not write into the Terminal window: ${(e as Error).message}`, final: "" });
       return;
     }
@@ -1964,10 +2057,13 @@ export class RunManager extends EventEmitter {
       return;
     }
     const now = Date.now();
+    const yours = this.withPerson(key);
     for (const w of this.terminals.list()) {
       if (w.key !== key || w.closing || w.busy || w.question || (w.watchUntil ?? 0) > now) continue;
       const status = board.byId.get(w.task)?.status;
       if (status !== "review" && status !== "done") continue;
+      // The person works on it with the chat: its window stays until they approve it.
+      if (status === "review" && yours.get(w.task)?.agent === w.agent) continue;
       if (!this.terminals.alive(w)) continue;
       w.closing = true;
       this.note(w, `■ ${w.task} is finished: this window's session ends; the chat's next task opens a window of its own.`);
@@ -2292,7 +2388,10 @@ export class RunManager extends EventEmitter {
       }
       const taken = new Set<string>();
       const held = this.heldBack(key);
+      // Chats the person talks with about a task: no other work goes to them until it is done or handed back.
+      const withPerson = new Set([...this.withPerson(key).values()].map((w) => w.agent));
       for (const view of board.agents) {
+        if (withPerson.has(view.agent.id)) continue;
         if (this.activeCount(key) >= settings.maxConcurrent) break;
         const agent = view.agent.id;
         const runner = settings.chats[agent];
@@ -2502,6 +2601,17 @@ export class RunManager extends EventEmitter {
     const status = board.byId.get(task)?.status;
     const tool = signal.tool === "claude" ? "Claude Code" : signal.tool === "codex" ? "Codex" : signal.tool;
     if (signal.event === "prompt") {
+      // The person wrote to it in its window (the tracker did not): the task is theirs until they
+      // hand it back, which they may do in the same words ("yöneticiye raporla").
+      const w = signal.sessionId ? this.terminals.list().find((x) => x.key === key && x.sessionId === signal.sessionId) : undefined;
+      // Not what Claude Code starts by itself: going on when a usage limit resets, the note that a
+      // background command ended (it comes as a tag), a slash command.
+      const typed = signal.message?.trim() ?? "";
+      const byItself = !typed || /^[/<]|^caveat:/i.test(typed) || w?.autoContinue === true || (w?.limitUntil !== undefined && Math.abs(Date.now() - w.limitUntil) < 15 * 60_000);
+      if (w && !byItself && !this.trackerTyped(w, typed)) {
+        if (handsToManager(typed)) await this.handBack(key, task, "chat");
+        else await this.personTakes(key, task, agent, "window");
+      }
       if (status === "dispatched" || status === "blocked") {
         await this.manager.addEvent(key, { type: "started", task, agent, message: `${tool} is working.` }, "hook");
         return { handled: true, detail: "started", task };
@@ -2526,7 +2636,13 @@ export class RunManager extends EventEmitter {
       return { handled: false, detail: "Already in progress.", task };
     }
     if (signal.event === "stop") {
-      const report = signal.message ? this.reportFrom(signal.message, task) : null;
+      const found = signal.message ? this.reportFrom(signal.message, task) : null;
+      // "Watching: the person's test" is waiting for the person, not watching: it is for them to see.
+      const report = found?.status === "progress" && waitsForPerson(found.summary)
+        ? { ...found, status: "blocked" as const, reason: clip((found.summary ?? "").replace(/^\s*watching:\s*/i, ""), 4000) || "Waiting for your reply." }
+        : found;
+      // A conversation the person holds with the chat: its turn's end answers them.
+      const yours = this.withPerson(key).get(task)?.agent === agent;
       // What it watches: from its tool calls, or kept with its window (across a restart of the app).
       const kept = this.terminals.list().find((w) => w.sessionId && w.sessionId === signal.sessionId && w.task === task && (w.watchUntil ?? 0) > Date.now());
       const watch = (signal.sessionId ? this.watches.get(signal.sessionId) : undefined) ?? (kept && { key: kept.key, agent: kept.agent, task: kept.task, what: kept.watchWhat ?? "what it started", until: kept.watchUntil! });
@@ -2538,8 +2654,9 @@ export class RunManager extends EventEmitter {
         return { handled: true, detail: `report ${report.status}`, task };
       }
       // It ended its turn while something it started still runs (a gate, a monitor), and it asks the
-      // person nothing: it watches, it does not wait for a reply.
-      if ((status === "dispatched" || status === "in_progress") && watch && watch.until > Date.now() && watch.task === task && !asksPerson(signal.message)) {
+      // person nothing: it watches, it does not wait for a reply. Not when it answers the person, or
+      // says it waits for them (a server it started in the background runs on meanwhile).
+      if ((status === "dispatched" || status === "in_progress") && watch && watch.until > Date.now() && watch.task === task && !yours && !asksPerson(signal.message) && !waitsForPerson(signal.message)) {
         const at = new Date(watch.until).toTimeString().slice(0, 5);
         await this.manager.addEvent(key, { type: "progress", task, agent, message: clip(`Watching: ${watch.what} (until ${at}).${signal.message ? ` ${signal.message}` : ""}`, 4000) }, "hook");
         this.watching(signal.sessionId, key, watch);

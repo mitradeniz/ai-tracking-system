@@ -187,6 +187,16 @@ describe("refused steps and decisions", () => {
     const own = needsYou(model({ settings: { ...settings, review: false }, log, approvals: [], notes: [], running: false, unseen: 0 }), tr);
     expect([...own.keys()].sort()).toEqual(["T2", "T3"]);
     expect(own.get("T2")).toBe(tr("needs_review"));
+    // What it left for the person many looks ago still counts while the task waits as it was.
+    const older = needsYou(model({ settings, log: [], left: [{ task: "T3", message: "Sign in to the store yourself." }], approvals: [], notes: [], running: false, unseen: 0 }), tr);
+    expect([...older.entries()]).toEqual([["T3", "Sign in to the store yourself."]]);
+    // A task the person talks with its chat about is theirs, with the manager on: its question and its report.
+    const withYou = (m: Model) =>
+      ({ ...m, snap: new Map(snaps.map((x) => [x.id, { ...x, agent: "a" }])), runners: { ...m.runners, settings: { withPerson: { T1: { agent: "a", since: "x" }, T2: { agent: "a", since: "x" } } } } }) as unknown as Model;
+    const yours = needsYou(withYou(model({ settings, log, approvals: [], notes: [], running: false, unseen: 0 })), tr);
+    expect(yours.get("T1")).toBe(tr("withYou_wait"));
+    expect(yours.get("T2")).toBe(tr("withYou_review"));
+    expect(shownStatus(snaps[0]!, yours)).toBe("needs_you");
   });
 
   it("keeps notes apart from problems: they need no answer", () => {

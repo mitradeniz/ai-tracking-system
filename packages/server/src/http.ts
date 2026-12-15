@@ -766,11 +766,19 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     const extra = typeof body.extra === "string" ? body.extra.slice(0, 20000) : undefined;
     send(ctx.res, 201, await runs().start(key!, decodeURIComponent(task!), agent, { extra }));
   });
+  // The person works on a task with its chat themselves (yours: true), or hands it back to the manager.
+  route("POST", "/api/projects/:key/tasks/:task/person", async (ctx, [key, task]) => {
+    control(ctx);
+    const body = await readJson(ctx.req);
+    if (typeof body.yours !== "boolean") throw new HttpError(400, '"yours" (true or false) is required.');
+    send(ctx.res, 200, await runs().setWithPerson(key!, decodeURIComponent(task!), body.yours));
+  });
   route("POST", "/api/projects/:key/agents/:agent/reply", async (ctx, [key, agent]) => {
     control(ctx);
     const body = await readJson(ctx.req);
     const task = typeof body.task === "string" && body.task ? body.task : undefined;
-    send(ctx.res, 201, await runs().reply(key!, decodeURIComponent(agent!), String(body.text ?? ""), task));
+    // The person writes to the chat: its task is theirs until they hand it back.
+    send(ctx.res, 201, await runs().reply(key!, decodeURIComponent(agent!), String(body.text ?? ""), task, { person: true }));
   });
   route("POST", "/api/projects/:key/runs/stop", async (ctx, [key]) => {
     control(ctx);

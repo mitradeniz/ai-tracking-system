@@ -104,6 +104,8 @@ export interface ManagerState {
   unseen: number;
   /** What it keeps across looks, oldest first. */
   notes: ManagerNote[];
+  /** Tasks it left for the person that still wait as it left them (however many looks ago), with what it wrote. */
+  left: Array<{ task: string; message: string }>;
 }
 
 interface Options {
@@ -119,6 +121,8 @@ interface Options {
 }
 
 const STOPPED = "Stopped from the tracker.";
+/** The note the manager puts on a task it left for the person, before what it wrote. */
+const LEFT_NOTE = "Manager: left for you — ";
 /** A reply nearly the same as the last one to a task is not sent again within this time. */
 const SAME_REPLY_MS = 30 * 60_000;
 
@@ -346,7 +350,42 @@ export class Supervisor extends EventEmitter {
       approvals: approvals.slice(-50).reverse(),
       unseen: approvals.filter((a) => !a.seen).length,
       notes: [...this.notes(key)],
+      left: this.leftForPerson(key),
     };
+  }
+
+  /**
+   * Tasks the manager left for the person that still wait as they were then: its "left for you" note
+   * came after the task last changed. Read from the tasks' history, so they stay marked however many
+   * looks ago that was, and after the app restarts.
+   */
+  private leftForPerson(key: string): Array<{ task: string; message: string }> {
+    let board: Board;
+    try {
+      board = this.manager.context(key).board;
+    } catch {
+      return [];
+    }
+    const out: Array<{ task: string; message: string }> = [];
+    for (const view of board.tasks) {
+      if (view.status !== "blocked" && view.status !== "failed" && view.status !== "review") continue;
+      const history = view.runtime.history;
+      let message: string | undefined;
+      for (let i = history.length - 1; i >= 0; i -= 1) {
+        const e = history[i]!;
+        if (e.type === "note") {
+          if (e.message?.startsWith(LEFT_NOTE)) {
+            message = e.message.slice(LEFT_NOTE.length);
+            break;
+          }
+          continue;
+        }
+        // The task changed after it: what the manager wrote then is not about now.
+        if (e.type !== "progress") break;
+      }
+      if (message) out.push({ task: view.task.id, message: clip(message, 500) });
+    }
+    return out;
   }
 
   /** The person looked over approvals: these tasks, or all of them. */
@@ -524,6 +563,7 @@ export class Supervisor extends EventEmitter {
         ...(providers.length && { options: cliOptions(project, this.runs.store.project(key).chats, providers) }),
         firstUp: this.runs.firstUp(key),
         later: this.runs.store.later(key),
+        withPerson: Object.fromEntries(this.runs.withPerson(key)),
         running: this.runs.health(key),
         ...(effective.fullAuthority && { inspect: settings.provider === "claude" ? ("commands" as const) : ("sandbox" as const) }),
         app: this.appSettings(key),
@@ -629,8 +669,10 @@ export class Supervisor extends EventEmitter {
     const out: Attention[] = [];
     // A task held back until a time is not for now.
     const held = this.runs.heldBack(key);
+    // The person works on it with its chat themselves: theirs until they hand it back.
+    const yours = this.runs.withPerson(key);
     for (const view of board.tasks) {
-      if (held.has(view.task.id)) continue;
+      if (held.has(view.task.id) || yours.has(view.task.id)) continue;
       if (!withLeft && this.leftFor.get(`${key}\u0000${view.task.id}`) === taskPrint(view)) continue;
       // Finished work that waits for approval, when the person let the manager approve it.
       if (view.status === "review") {
@@ -708,10 +750,31 @@ export class Supervisor extends EventEmitter {
     // go comes first, whatever the order it wrote.
     const held = this.runs.heldBack(key);
     const letsGo = (a: Record<string, unknown>) => a.type === "schedule" && (a.at === null || a.at === "" || a.at === undefined);
-    for (const a of [...answer.actions.filter(letsGo), ...answer.actions.filter((x) => !letsGo(x))]) {
+    // Tasks the person works on with their chat: handed back first ("take"), or left alone.
+    const yours = this.runs.withPerson(key);
+    const takes = (a: Record<string, unknown>) => a.type === "take";
+    for (const a of [...answer.actions.filter(letsGo), ...answer.actions.filter(takes), ...answer.actions.filter((x) => !letsGo(x) && !takes(x))]) {
       const type = String(a.type ?? "");
       const task = typeof a.task === "string" ? a.task : undefined;
       try {
+        if (type === "take") {
+          if (!task) throw new Error("No task given.");
+          const w = yours.get(task);
+          if (!w) throw new Error(`${task} is not with the person.`);
+          if (!run.message || run.message === OPTIMIZE_SHOWN) throw new Error(`The person talks with ${w.agent} about ${task} themselves; only their message hands it back to you.`);
+          await this.runs.handBack(key, task, "manager");
+          yours.delete(task);
+          const item = this.attention(key, this.manager.context(key).board, settings, true).find((x) => x.view.task.id === task);
+          if (item) listed.set(task, item);
+          done(type, task, true, `${task}: yours again`);
+          continue;
+        }
+        if (task && yours.has(task)) {
+          throw new Error(`The person talks with ${yours.get(task)!.agent} about ${task} themselves; it is left alone until they hand it back.`);
+        }
+        const chatOf = typeof a.chat === "string" ? a.chat.trim() : "";
+        const talking = chatOf && ["stop", "fresh", "send"].includes(type) ? [...yours.entries()].find(([, w]) => w.agent === chatOf) : undefined;
+        if (talking) throw new Error(`The person talks with ${chatOf} about ${talking[0]} themselves; it is left alone until they hand it back.`);
         // Held back until a time: let go first (schedule with "at": null), or leave it alone.
         if (task && held.has(task) && !["schedule", "leave", "close", "drop", "depend"].includes(type)) {
           const l = held.get(task)!;
@@ -747,7 +810,7 @@ export class Supervisor extends EventEmitter {
           if (!message) continue;
           if (task && listed.has(task)) this.leftFor.set(`${key}\u0000${task}`, taskPrint(listed.get(task)!.view));
           run.forYou.push(task ? `${task}: ${message}` : message);
-          if (task && this.manager.context(key).board.byId.has(task)) await note(task, `left for you — ${message}`);
+          if (task && this.manager.context(key).board.byId.has(task)) await note(task, `${LEFT_NOTE.slice("Manager: ".length)}${message}`);
           done(type, task, true, message);
           continue;
         }
@@ -1645,6 +1708,8 @@ export interface PromptContext {
   firstUp?: string[];
   /** Tasks held back until a time. */
   later?: Record<string, { at: string; by: string; note?: string }>;
+  /** Tasks the person works on with their chat themselves. */
+  withPerson?: Record<string, { agent: string; since: string }>;
   /** The runs going on now. */
   running?: RunHealth[];
   /** With full authority: it may run read-only commands (Claude Code), or what its CLI's sandbox allows. */
@@ -1751,7 +1816,13 @@ function zoneText(): string {
 }
 
 /** The plan as the manager sees it: with what goes first, and how often a task failed or was sent back. */
-function planText(project: ProjectFile, board: Board, firstUp: string[] = [], later: Record<string, { at: string; by: string; note?: string }> = {}): string {
+function planText(
+  project: ProjectFile,
+  board: Board,
+  firstUp: string[] = [],
+  later: Record<string, { at: string; by: string; note?: string }> = {},
+  withPerson: Record<string, { agent: string }> = {},
+): string {
   return project.tasks
     .map((t) => {
       const v = board.byId.get(t.id);
@@ -1764,6 +1835,7 @@ function planText(project: ProjectFile, board: Board, firstUp: string[] = [], la
       const marks = [
         at >= 0 ? `FIRST #${at + 1}` : "",
         l ? `LATER: held back until ${localTime(l.at)} (${l.by}${l.note ? `: ${clip(l.note, 80)}` : ""})` : "",
+        withPerson[t.id] ? `WITH THE PERSON: they talk with ${withPerson[t.id]!.agent} about it themselves` : "",
         failed ? `failed ${failed}×` : "",
         back ? `sent back ${back}×` : "",
       ].filter(Boolean);
@@ -2068,6 +2140,7 @@ ACTIONS
 - leave: leave something for the person, in one clear sentence, when only they can do it.
 A problem titled "${WINDOW_ASKS}…" is Claude Code's own question in the chat's Terminal window, before or during its work: answer it with "choose" (the app picks that option in the window). Questions about the chat's own folders are answered by the app already; the full access warning is the person's. "This session belongs to another account" comes when a conversation started under another sign-in is resumed: pick "Copy to … and continue" when the person said so (a standing note) — the app then confirms Claude Code's "Copy this session to …?" itself —, or start a new conversation for the chat ("fresh"); otherwise leave it for the person.
 - schedule: hold a task back until a time ("task", "at": local date and time "YYYY-MM-DD HH:MM", "note": why; "at": null lets it go). When the person says to look at a task later — tomorrow, in two days at 10:00 — or, with full authority, when you decide it waits for a time: until then automatic dispatch does not send it and you leave it alone (LATER in the plan); at that time it goes first. Do not park such a task with "wait" or reopen it to keep it from starting: schedule it. Not for a task a chat is at work on; one its chat started and that waits goes back to the plan (its chat takes other work) and is sent again at that time. To act on a held task now, let it go and act in the same answer ("schedule" with "at": null, then "reply", say): the app lets it go first; a task that is ready goes to its chat as soon as it is let go.
+- take: the person hands back a task marked WITH THE PERSON in the plan ("task"), only when their message asks you to go on with it ("yöneticiyle devam et", "sen devam ettir"): it is yours again, and you may act on it in the same answer ("take", then "reply", say). A task WITH THE PERSON is theirs: they talk with its chat themselves, so do nothing else on it and do not stop, send work to or restart its chat.
 - settings: change the app's settings under APP SETTINGS ("autoDispatch": true or false, "atOnce": how many chats run at once, "closeDone": true or false for the app closing the Terminal window of a finished task, "review": "manager" or "person" for who reviews finished work, "chats": "never", "asked" or "auto" for when you add and remove chats, "note": why). Only when the person asks in their message, or, for automatic dispatch, "at once" and "closeDone", with full authority. Who reviews finished work and whether you add or remove chats are only ever changed when the person asks.
 A problem marked [asks permission] or [needs permission] is not something its chat can fix: do not reply asking it to get the permission, another environment or a workaround${settings.fullAuthority ? "; grant it" : "; leave it for the person (one sentence, saying which permission)"}.${reviewActions(settings)}${authorityActions(settings)}${chatActions(settings)}
 - plan: fold the proposals and notes into the plan (rules below).
@@ -2100,7 +2173,7 @@ ${PLAN_RULES}
 - Write titles, instructions and acceptance in ${language}.
 
 Answer with one JSON object in a \`\`\`json fence, and nothing after it:
-{"actions":[{"type":"reply","task":"<id>","text":"…"},{"type":"settings","autoDispatch":true,"atOnce":2,"review":"manager","note":"…"},{"type":"schedule","task":"<id>","at":"YYYY-MM-DD HH:MM","note":"…"},{"type":"choose","task":"<id>","issue":0,"choice":0},{"type":"allow","task":"<id>"},{"type":"wait","task":"<id>","for":["<task id>"]},{"type":"resend","task":"<id>","note":"…"},{"type":"close","task":"<id>","issues":[0],"state":"resolved"},{"type":"leave","task":"<id>","message":"…"}${reviewShapes(settings)}${
+{"actions":[{"type":"reply","task":"<id>","text":"…"},{"type":"settings","autoDispatch":true,"atOnce":2,"review":"manager","note":"…"},{"type":"schedule","task":"<id>","at":"YYYY-MM-DD HH:MM","note":"…"},{"type":"take","task":"<id>"},{"type":"choose","task":"<id>","issue":0,"choice":0},{"type":"allow","task":"<id>"},{"type":"wait","task":"<id>","for":["<task id>"]},{"type":"resend","task":"<id>","note":"…"},{"type":"close","task":"<id>","issues":[0],"state":"resolved"},{"type":"leave","task":"<id>","message":"…"}${reviewShapes(settings)}${
     settings.fullAuthority
       ? ',{"type":"grant","task":"<id>","issue":0},{"type":"assign","task":"<id>","to":"<chat id>","note":"…"},{"type":"drop","task":"<id>","note":"…"},{"type":"tune","chat":"<chat id>","model":"…","effort":"…","note":"…"},{"type":"next","task":"<id>","note":"…"},{"type":"depend","task":"<id>","on":["<task id>"],"note":"…"},{"type":"stop","chat":"<chat id>","note":"…"},{"type":"send","task":"<id>","note":"…"},{"type":"fresh","chat":"<chat id>","task":"<id>","note":"…"},{"type":"settle","task":"<id>","to":"review","note":"…"}'
       : ""
@@ -2138,6 +2211,6 @@ CHATS (id | name | role${context.chats?.length ? " | CLI · model · effort · a
 ${chatsText(project, context.chats)}
 ${context.options?.length ? `\nCLI OPTIONS (models and efforts each CLI takes; "default" is the CLI's own)\n${context.options.join("\n")}\n` : ""}
 TASKS OF THE PLAN (id | title | chat | status | depends on | marks)
-${planText(project, board, context.firstUp, context.later)}
+${planText(project, board, context.firstUp, context.later, context.withPerson)}
 `;
 }

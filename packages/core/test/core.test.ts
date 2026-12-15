@@ -14,6 +14,8 @@ import {
   serializeProject,
   type ProjectFile,
   type TrackEvent,
+  handsToManager,
+  waitsForPerson,
 } from "../src/index.ts";
 
 function project(overrides: Partial<ProjectFile> = {}): ProjectFile {
@@ -452,5 +454,39 @@ describe("file io", () => {
   it("rejects files that are not aitrack projects", () => {
     expect(parseProjectFile("{}").project).toBeNull();
     expect(parseProjectFile("nope").issues[0]!.message).toMatch(/Not valid JSON/);
+  });
+});
+
+describe("what a chat says about the person", () => {
+  it("tells waiting for the person from watching something else", () => {
+    for (const text of [
+      "Watching: kişinin KT3 sonucunu bekliyorum. Kişi ne gerektiğini sordu.",
+      "Ortam açık. Burada senden hâlâ yalnızca Firefox'ta gerçek Meta girişiyle yapılacak test lazım; başka bir şey gerekmiyor.",
+      "F4 hazır. Artık senin gerçek Meta girişiyle denemeni bekliyorum; Meta girişini ben denemedim.",
+      "Şu an bir şey yapmanız gerekmiyor. Sizden yalnız bir karar bekliyorum, o da acil değil: hangi roller görsün?",
+      "Site hazır. Canlıya çıkmadan önce sizin onaylarınız ve sürüm adımları kaldı.",
+      "Main 7 commit önde. Birleştirme kuralı için karar bekleniyor.",
+      "Waiting for your approval before merging.",
+    ]) {
+      expect(waitsForPerson(text), text).toBe(true);
+    }
+    for (const text of [
+      "Watching: koşu 4894. Kişinin kararı: hook kurulumu kuyrukta beklesin, bitince haber verilsin.",
+      "Şu an senden bir şey gerekmiyor. Sana bir kez ihtiyacım olacak, o da 4. adımdaki parola.",
+      "Codex'in 7 görseli bitirmesini bekliyorum; klasörü izleyen bir arka plan işi çalışıyor.",
+      "PR #80'in 'ci' koşusunu bekliyorum; yeşil olunca sahibin onayıyla birleşecek.",
+      "Kişinin kararıyla LinkedIn şirket sayfası onayına kadar bekliyor.",
+      "I keep watching CI in the background.",
+      "",
+    ]) {
+      expect(waitsForPerson(text), text).toBe(false);
+    }
+  });
+
+  it("hears the person hand the conversation back to the manager", () => {
+    for (const text of ["Tamam, kendini done yap ve yöneticiye raporla.", "yöneticiyle devam et", "Bunu yöneticiye bırak", "Report to the manager.", "continue with the manager"]) {
+      expect(handsToManager(text), text).toBe(true);
+    }
+    for (const text of ["yönetici ne dedi?", "yöneticinin notuna bak", "done yap"]) expect(handsToManager(text), text).toBe(false);
   });
 });

@@ -119,6 +119,11 @@ export interface ProjectRunners {
    */
   later?: Record<string, Later>;
   /**
+   * Tasks the person works on with their chat themselves (they wrote to it): the manager leaves
+   * them alone until the person hands them back.
+   */
+  withPerson?: Record<string, WithPerson>;
+  /**
    * When a task that runs in a Terminal window is finished (in review or done) and the window's turn
    * is over, the tracker ends the window's session, so the chat's next task opens a window of its own.
    */
@@ -153,6 +158,13 @@ export interface Later {
   at: string;
   by: "person" | "manager";
   note?: string;
+}
+
+/** A task the person works on with its chat: which chat, and since when. */
+export interface WithPerson {
+  agent: string;
+  /** ISO time. */
+  since: string;
 }
 
 /** The same fact in other words: letters and digits only, lower case. */
@@ -379,6 +391,15 @@ function normalizeProject(input: unknown): ProjectRunners {
       return Object.keys(later).length ? { later } : {};
     })(),
     ...(() => {
+      const withPerson: Record<string, WithPerson> = {};
+      for (const [task, v] of Object.entries(o.withPerson && typeof o.withPerson === "object" ? (o.withPerson as Record<string, unknown>) : {})) {
+        const e = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+        if (typeof e.agent !== "string" || !e.agent || typeof e.since !== "string" || Number.isNaN(Date.parse(e.since))) continue;
+        withPerson[task] = { agent: e.agent, since: e.since };
+      }
+      return Object.keys(withPerson).length ? { withPerson } : {};
+    })(),
+    ...(() => {
       try {
         return o.newChat && typeof o.newChat === "object" ? { newChat: normalizeNewChat(o.newChat) } : {};
       } catch {
@@ -569,6 +590,26 @@ export class RunnerStore {
     if (Object.keys(all).length) p.later = all;
     else delete p.later;
     await this.save();
+  }
+
+  /** Tasks the person works on with their chat themselves. */
+  withPerson(key: string): Record<string, WithPerson> {
+    return { ...(this.data.projects[key]?.withPerson ?? {}) };
+  }
+
+  /** The person works on a task with its chat themselves, or (null) hands it back to the manager. */
+  async setWithPerson(key: string, task: string, value: WithPerson | null): Promise<boolean> {
+    const p = this.entry(key);
+    const all = { ...(p.withPerson ?? {}) };
+    if (value) {
+      if (all[task]?.agent === value.agent) return false;
+      all[task] = value;
+    } else if (task in all) delete all[task];
+    else return false;
+    if (Object.keys(all).length) p.withPerson = all;
+    else delete p.withPerson;
+    await this.save();
+    return true;
   }
 
   async setFirstUp(key: string, ids: string[]): Promise<string[]> {

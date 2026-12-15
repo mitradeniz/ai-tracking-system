@@ -52,7 +52,7 @@ export function useEyeOverview(projects: ProjectSummary[], t: T, enabled = true)
           pct: total ? Math.round(((counts?.done ?? 0) / total) * 100) : 0,
           problems,
           work,
-          waiting: waitingForYou(model, runners.manager.log ?? [], runners.manager.settings, tRef.current).map((w) => w.id),
+          waiting: waitingForYou(model, runners.manager.log ?? [], runners.manager.settings, tRef.current, runners.manager.left).map((w) => w.id),
         };
         setByKey((m) => new Map(m).set(key, entry));
       } catch {

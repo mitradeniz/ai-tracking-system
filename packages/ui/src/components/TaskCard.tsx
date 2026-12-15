@@ -2,6 +2,7 @@ import type { TaskSnapshot } from "@aitrack/core";
 import { useI18n } from "../i18n.ts";
 import {
   heldUntil,
+  withPerson,
   whenText,
   agentName,
   cardNote,
@@ -27,6 +28,7 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
   const task = model.task.get(snap.id);
   if (!task) return null;
   const held = heldUntil(model, snap.id);
+  const yours = withPerson(model, snap.id);
   const shown = shownStatus(snap, needsYou(model, t));
   const note = (shown === "needs_you" && needsYouNote(model, snap.id, snap.status, t)) || cardNote(model, snap, t);
   const problems = problemsOf(model, snap, t);
@@ -63,6 +65,11 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
         {held && (
           <span className="later-mark" title={t("later_until", { when: whenText(held.at, t, lang) })}>
             ⏰ {whenText(held.at, t, lang)}
+          </span>
+        )}
+        {yours && (
+          <span className="later-mark with-you-mark" title={t("withYou_strip", { agent: agentName(model, yours.agent) })}>
+            👤 {t("withYou_mark")}
           </span>
         )}
         <span className="spacer" />

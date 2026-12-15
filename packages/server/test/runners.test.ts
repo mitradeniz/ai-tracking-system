@@ -3034,6 +3034,152 @@ describe("Terminal runs (computer use)", () => {
     void relay;
   });
 
+  it("leaves a task to the person once they write to its chat in its window, until they hand it back there", { timeout: 30000 }, async () => {
+    const opened = catchTerminal();
+    process.env.FAKE_FORMAT = "claude";
+    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    const look = async (actions: unknown[]) => {
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions, summary: "looked" });
+      const before = (await managerState()).log.length;
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "look at T3" });
+      let state = await managerState();
+      for (let i = 0; i < 250 && !(state.log.length > before && state.log[0]?.state === "done"); i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        state = await managerState();
+      }
+      return state.log[0].actions as { type: string; ok: boolean; detail: string }[];
+    };
+    try {
+      await setRunner("b", { provider: "claude", access: "full", terminal: true });
+      expect((await call("POST", `/api/projects/${key}/info`, { requireApproval: true })).status).toBe(200);
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "claude", binary: FAKE, fullAuthority: true });
+      const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      await fakeRelay(opened[0]!.file);
+      const session = res.json.sessionId as string;
+      const w = running.runs.terminals.of(key, "b")!;
+      // Its first prompt is the tracker's, also when the hook comes a while later.
+      w.typed!.at -= 60_000;
+      const prompt = await readFile(opened[0]!.file.replace(/\.command$/, ".prompt"), "utf8");
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt });
+      await waitFor("T3", "in_progress");
+      expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.withPerson).toBeUndefined();
+      // The person types in the window: the task is theirs.
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "Bunu böyle yapma, şöyle dene." });
+      expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.withPerson).toMatchObject({ T3: { agent: "b" } });
+      const notes = (await call("GET", `/api/projects/${key}`)).json.events.filter((e: { task: string; message?: string }) => e.task === "T3" && e.message?.startsWith("With you"));
+      expect(notes).toHaveLength(1);
+      // Its turn answers the person, while a server it started still runs: it waits for them, not watching.
+      await hook({ hook_event_name: "PostToolUse", session_id: session, cwd: dir, tool_name: "Bash", tool_input: { command: "npm run dev", run_in_background: true, description: "Start the test panel" } });
+      await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Tamam, öyle denedim. Panel açık." });
+      await waitFor("T3", "blocked");
+      // The manager leaves it alone, even when told to answer it.
+      let actions = await look([{ type: "reply", task: "T3", text: "Go on." }]);
+      expect(actions[0]).toMatchObject({ type: "reply", ok: false, detail: expect.stringMatching(/The person talks with b about T3 themselves/) });
+      // Nothing else goes to its chat meanwhile.
+      await expect(running.runs.start(key, "T1", "b", { auto: true })).rejects.toThrow(/talks with the person about T3/);
+      // Its report waits for the person: the manager does not approve it.
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "tamam, bitir" });
+      await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: 'Done.\n```aitrack-report\n{"task":"T3","status":"done","summary":"Built it."}\n```' });
+      await waitFor("T3", "review");
+      actions = await look([{ type: "approve", task: "T3", note: "looks done" }]);
+      expect(actions[0]).toMatchObject({ type: "approve", ok: false });
+      expect(await statusOf("T3")).toBe("review");
+      // "yöneticiye raporla" in the window hands it back: the manager reviews it again.
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "Tamam, kendini done yap ve yöneticiye raporla." });
+      expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.withPerson).toBeUndefined();
+      actions = await look([{ type: "approve", task: "T3", note: "The report covers the task." }]);
+      expect(actions[0]).toMatchObject({ type: "approve", ok: true });
+      await waitFor("T3", "done");
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
+  it("takes a task for the person when they reply from the app, and hands it back from the app or through the manager", { timeout: 30000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    process.env.FAKE_SCENARIO = "ask";
+    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    const look = async (actions: unknown[], text: string) => {
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions, summary: "looked" });
+      const before = (await managerState()).log.length;
+      await call("POST", `/api/projects/${key}/manager/message`, { text });
+      let state = await managerState();
+      for (let i = 0; i < 250 && !(state.log.length > before && state.log[0]?.state === "done"); i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        state = await managerState();
+      }
+      return state.log[0]?.actions as { type: string; ok: boolean; detail: string }[];
+    };
+    try {
+      await setRunner("b", { provider: "codex" });
+      await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      await waitFor("T3", "blocked");
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "codex", binary: FAKE, fullAuthority: true });
+      // The person answers from the app.
+      expect((await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "Önce testleri düzelt.", task: "T3" })).status).toBe(201);
+      await waitFor("T3", "blocked");
+      expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.withPerson).toMatchObject({ T3: { agent: "b" } });
+      // The person's message hands it back to the manager, who may answer it in the same look.
+      const actions = await look([{ type: "take", task: "T3" }, { type: "reply", task: "T3", text: "Testleri düzelttiysen PR'ı aç." }], "T3'e sen devam et");
+      expect(actions.map((a) => `${a.type}:${a.ok}`)).toEqual(["take:true", "reply:true"]);
+      expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.withPerson).toBeUndefined();
+      await waitFor("T3", "blocked");
+      // The drawer's switch both ways (the control token is needed).
+      expect((await call("POST", `/api/projects/${key}/tasks/T3/person`, { yours: true }, false)).status).toBe(401);
+      expect((await call("POST", `/api/projects/${key}/tasks/T3/person`, { yours: true })).json.withPerson).toMatchObject({ T3: { agent: "b" } });
+      expect((await call("POST", `/api/projects/${key}/tasks/T3/person`, { yours: false })).json.withPerson).toBeUndefined();
+      // A reply that says to go on with the manager does not take it.
+      expect((await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "Tamam, yöneticiyle devam et.", task: "T3" })).status).toBe(201);
+      await waitFor("T3", "blocked");
+      expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.withPerson).toBeUndefined();
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
+  it("takes a turn that says it waits for the person for waiting for them, not for watching what it started", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    await fakeRelay(opened[0]!.file);
+    const session = res.json.sessionId as string;
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await waitFor("T3", "in_progress");
+    // A test panel it started runs on in the background; its turn asks the person for a test.
+    await hook({ hook_event_name: "PostToolUse", session_id: session, cwd: dir, tool_name: "Bash", tool_input: { command: "npm run dev", run_in_background: true, description: "Start the test panel in the background" } });
+    expect((await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Ortam açık. Burada senden yalnızca Firefox'ta gerçek Meta girişiyle yapılacak test lazım; başka bir şey gerekmiyor." })).detail).toBe("waiting");
+    expect(await statusOf("T3")).toBe("blocked");
+    // A report that says it watches for the person's test waits for the person too.
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "ok" });
+    await waitFor("T3", "in_progress");
+    const report = 'Rehber hazır.\n```aitrack-report\n{"task":"T3","status":"progress","summary":"Watching: kişinin KT2 testini preprod\u0027da yapıp sonuçları yazmasını bekliyorum."}\n```';
+    expect((await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: report })).detail).toBe("report blocked");
+    expect(await statusOf("T3")).toBe("blocked");
+    const t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    expect(t3.reason).toMatch(/^kişinin KT2 testini/);
+  });
+
+  it("keeps marking what the manager left for the person, however many looks ago, until the task changes", { timeout: 20000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    process.env.FAKE_SCENARIO = "ask";
+    try {
+      await setRunner("b", { provider: "codex" });
+      await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      await waitFor("T3", "blocked");
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [{ type: "leave", task: "T3", message: "Firefox'ta gerçek girişle dene." }], summary: "left it" });
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "codex", binary: FAKE });
+      await until(async () => ((await call("GET", `/api/projects/${key}/runners`)).json.manager.left ?? []).length > 0, 8000);
+      expect((await call("GET", `/api/projects/${key}/runners`)).json.manager.left).toEqual([{ task: "T3", message: "Firefox'ta gerçek girişle dene." }]);
+      // The chat goes on and waits again: what the manager wrote then is not about now.
+      await running.manager.addEvent(key, { type: "started", task: "T3", agent: "b" }, "hook");
+      await running.manager.addEvent(key, { type: "blocked", task: "T3", agent: "b", reason: "Waiting for your reply." }, "hook");
+      expect((await call("GET", `/api/projects/${key}/runners`)).json.manager.left).toEqual([]);
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+      await call("POST", `/api/projects/${key}/manager`, { enabled: false });
+    }
+  });
+
   it("knows what a tool call starts that the session then waits for", () => {
     expect(watchOf("Monitor", { description: "Wait for the image builds", timeout_ms: 300_000 })).toEqual({ what: "Wait for the image builds", minutes: 5 });
     expect(watchOf("Monitor", { description: "gate", timeout: "30m" })).toEqual({ what: "gate", minutes: 30 });

@@ -135,7 +135,7 @@ export function ManagerSwitch({ model, onOpen, onError, onInfo }: { model: Model
   if (!state) return null;
   const on = state.settings.enabled;
   // What waits for the person, as the eye counts it.
-  const waiting = waitingForYou(model, state.log, state.settings, t).length;
+  const waiting = waitingForYou(model, state.log, state.settings, t, state.left).length;
   // Who reviews finished work: the manager, or the person. Also a rule the person may give the manager.
   const reviews = managerReviews(state.settings);
   const toggleReview = async () => {

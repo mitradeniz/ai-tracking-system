@@ -12,7 +12,7 @@ export interface HookSignal {
   event: HookEvent;
   sessionId?: string;
   cwd?: string;
-  /** The last assistant message (turn end) or the notification text. */
+  /** The last assistant message (turn end), the notification text, or the prompt (turn start). */
   message?: string;
   /** Chat id, when the session was started with AITRACK_CHAT set. */
   chat?: string;
@@ -98,7 +98,7 @@ export function normalizeHook(
       event,
       sessionId: text(body.session_id, 200),
       cwd: text(body.cwd, 2000),
-      message: event === "attention" ? text(body.message) : event === "stop" ? text(body.last_assistant_message) : undefined,
+      message: event === "attention" ? text(body.message) : event === "stop" ? text(body.last_assistant_message) : event === "prompt" ? text(body.prompt) : undefined,
       ...(event === "attention" && text(body.notification_type, 60) && { notice: text(body.notification_type, 60) }),
       ...(event === "tool" && { toolName: text(body.tool_name, 80) }),
       ...(event === "tool" && watchOf(text(body.tool_name, 80), body.tool_input) && { watch: watchOf(text(body.tool_name, 80), body.tool_input) }),

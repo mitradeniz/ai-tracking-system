@@ -181,6 +181,8 @@ export interface ManagerState {
   unseen?: number;
   /** What it keeps across its looks (the person's decisions and rules, facts), oldest first. */
   notes?: Array<{ text: string; at: string; from: "manager" | "person" }>;
+  /** Tasks it left for the person that still wait as it left them, with what it wrote. */
+  left?: Array<{ task: string; message: string }>;
 }
 
 /** What writing a plan changed. */
@@ -211,6 +213,8 @@ export interface RunnerState {
     newChatAll?: ChatRunner;
     /** Tasks held back until a time: automatic dispatch and the manager leave them alone until then. */
     later?: Record<string, { at: string; by: "person" | "manager"; note?: string }>;
+    /** Tasks the person works on with their chat themselves: the manager leaves them alone until handed back. */
+    withPerson?: Record<string, { agent: string; since: string }>;
   };
   /** What chats checked about the environment and the project, newest last. */
   facts?: Array<{ text: string; task?: string; agent?: string; at: string }>;
@@ -575,6 +579,9 @@ export const api = {
   /** Holds a task back until a time (ISO), or (null) lets it go. */
   holdUntil: (key: string, task: string, at: string | null, note?: string) =>
     request<RunnerState["settings"]>("POST", `/api/projects/${enc(key)}/later`, { task, at, note }),
+  /** The person works on a task with its chat themselves (true), or hands it back to the manager (false). */
+  setWithPerson: (key: string, task: string, yours: boolean) =>
+    request<RunnerState["settings"]>("POST", `/api/projects/${enc(key)}/tasks/${enc(task)}/person`, { yours }),
   /** How new chats start (null clears it): for this project, or for all projects. */
   saveNewChat: (key: string, scope: "project" | "all", runner: Partial<ChatRunner> | null) =>
     request<RunnerState["settings"]>("POST", `/api/projects/${enc(key)}/newchat`, { scope, runner }),

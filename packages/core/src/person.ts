@@ -1,0 +1,68 @@
+/**
+ * What a chat's words say about the person: that it waits for them (a test only they can do, their
+ * approval or decision), or that the person hands the conversation back to the manager. Turkish
+ * and English, as the chats write.
+ */
+
+/** Its parts that stand on their own: sentences and clauses, without code. */
+function clauses(text: string): string[] {
+  return text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`\n]*`/g, " x ")
+    .replace(/[*_]/g, "")
+    .split(/[.;!?\n,:]+(?=\s|$)|\n+/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+}
+
+/** Saying that nothing is needed from the person (now). */
+const NOTHING = /gerekmiyor|gerek yok|ihtiyaç yok|beklemiyorum|şimdi değil|nothing (?:is )?needed|no action|not needed|nothing (?:to do )?from you|don'?t need (?:anything|you)/i;
+
+/** What happens by a decision the person already made: "kişinin kararıyla", "sahibin onayıyla". */
+const DECIDED = /(?:kişinin|sahibin|kullanıcının|senin|sizin)\s+(?:karar|onay)\p{L}*?(?:yla|yle)(?=\s|$)|\bby the (?:person|owner|user)'?s (?:decision|approval)\b/giu;
+
+const WAITS: RegExp[] = [
+  // "kişinin KT3 testini bekliyorum", "senin gerçek girişinle denemeni bekliyorum"
+  /(?:^|\s)(?:kişinin|sahibin|kullanıcının|senin|sizin)\s.{0,160}?(?:bekliyorum|bekleniyor|bekliyor)(?:\s|$)/iu,
+  // "senden yalnızca bir test lazım", "sizden bir karar bekliyorum"
+  /(?:^|\s)(?:senden|sizden)\s.{0,160}?(?:bekliyorum|istiyorum|gerekiyor|gerekli|lazım|rica ediyorum)(?:\s|$)/iu,
+  /(?:^|\s)(?:sana|size)\s(?:.{0,40}\s)?ihtiyacım var(?:\s|$)/iu,
+  // "denemeni bekliyorum", "onaylamanızı istiyorum"
+  /\p{L}+m[ae]n[ıi](?:z[ıi])?\s+(?:bekliyorum|istiyorum|rica ediyorum)(?:\s|$)/iu,
+  // "onayınızı bekliyorum", "onaylarınız kaldı", "kararınız gerekiyor"
+  /(?:^|\s)(?:onay|karar)(?:lar)?ı(?:n|nız)ı?\s(?:.{0,80}\s)?(?:bekliyorum|bekleniyor|bekliyor|gerekiyor|lazım|kaldı)(?:\s|$)/iu,
+  // "birleştirme kuralı için karar bekleniyor", "kararı hâlâ açık"
+  /(?:^|\s)kararı?\s(?:hâlâ\s|henüz\s)?(?:bekleniyor|açık)(?:\s|$)/iu,
+  /\bwait(?:ing)? for (?:you|your|the (?:person|owner|user))\b/i,
+  /\bneed (?:you|your)\b/i,
+  /\byour (?:approval|decision|answer|input|go-ahead|confirmation|test)\b.{0,40}\b(?:needed|required|pending)\b/i,
+  /^please (?:test|try|confirm|approve|check|sign in|log in|review)\b/i,
+];
+
+/**
+ * Whether a chat's words say it waits for the person: a test only they can do, their approval, their
+ * decision ("kişinin KT3 testini bekliyorum", "Senden yalnız bir karar bekliyorum", "waiting for your
+ * approval"). Saying nothing is needed now, or what the person already decided, does not count.
+ */
+export function waitsForPerson(text: string | null | undefined): boolean {
+  for (const raw of clauses(text ?? "")) {
+    if (NOTHING.test(raw)) continue;
+    const clause = raw.replace(DECIDED, " ");
+    if (/\bzaman[ıi]\s+bekliyorum/i.test(clause)) continue;
+    if (WAITS.some((re) => re.test(clause))) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether the person hands the conversation back to the manager in what they wrote to a chat:
+ * "yöneticiye raporla", "yöneticiyle devam et", "yöneticiye bırak", "report to the manager".
+ */
+export function handsToManager(text: string | null | undefined): boolean {
+  const t = (text ?? "").toLowerCase();
+  return (
+    /yönetici(?:ye|yle|ile|ye de)\s+(?:\p{L}+\s+){0,2}(?:devam|bırak|rapor|ver|geç|devret|döndür|aktar)/u.test(t) ||
+    /\b(?:report|hand (?:it |this )?(?:back |over )?|give (?:it |this )?back|leave (?:it|this)) to the manager\b/.test(t) ||
+    /\b(?:continue|go on) with the manager\b/.test(t)
+  );
+}

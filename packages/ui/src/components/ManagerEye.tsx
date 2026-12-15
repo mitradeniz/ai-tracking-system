@@ -368,7 +368,7 @@ export function ManagerEye({
         ? t("eye_alertOther", { n: othersProblems })
         : t("eye_watching");
   const tabs = projects.length > 1 ? projects : [];
-  const waiting = waitingForYou(model, state.log, state.settings, t).filter((w) => !seenWaiting.includes(w.id));
+  const waiting = waitingForYou(model, state.log, state.settings, t, state.left).filter((w) => !seenWaiting.includes(w.id));
   const markWaiting = (id: string) => setSeenWaiting((list) => [...list.filter((x) => x !== id), id].slice(-100));
   // What waits for the person in every project the manager runs: the badge counts them all, each
   // tab shows its own count in its corner, and the badge opens where they wait.

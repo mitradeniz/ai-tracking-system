@@ -152,6 +152,10 @@ export function localMessage(message: string, t: T): string {
   if (m) return t("run_msg_reply", { text: m[1]! });
   m = /^Runner: (.+?) did not find the conversation to continue \(([^)]*)\); the task started again in a new conversation\.$/.exec(message);
   if (m) return t("msg_runner_sessionGone", { cli: m[1]!, id: m[2]! });
+  m = /^With you: you wrote to its chat yourself, so the manager leaves this task to you until you hand it back \((in its Terminal window|from the app)\)\.$/.exec(message);
+  if (m) return t(m[1] === "from the app" ? "msg_withYou_app" : "msg_withYou_window");
+  m = /^Handed back to the manager(?: \((you said so to its chat|you asked the manager)\))?\.$/.exec(message);
+  if (m) return t(m[1] === "you said so to its chat" ? "msg_handedBack_chat" : m[1] ? "msg_handedBack_manager" : "msg_handedBack");
   m = /^Manager: moved to (\S+)(?: — ([\s\S]*))?$/.exec(message);
   if (m) return t("msg_manager_moved", { to: m[1]!, text: m[2] ?? "" });
   m = /^Manager: (replied|left for you|allowed|sent it again|approved|sent back|asked to merge|granted)(?: — )?([\s\S]*)$/.exec(message);
@@ -604,6 +608,14 @@ export function lastContextRun(model: Model, agentId: string): RunSummary | unde
 export function heldUntil(model: Model, taskId: string): { at: string; by: "person" | "manager"; note?: string } | undefined {
   const l = model.runners?.settings.later?.[taskId];
   return l && Date.parse(l.at) > Date.now() ? l : undefined;
+}
+
+/** The chat the person talks with about a task themselves, while the task is not done (the manager leaves it to them). */
+export function withPerson(model: Model, taskId: string): { agent: string; since: string } | undefined {
+  const w = model.runners?.settings?.withPerson?.[taskId];
+  if (!w) return undefined;
+  const s = model.snap.get(taskId);
+  return s && s.status !== "done" && (s.agent ?? model.task.get(taskId)?.agent) === w.agent ? w : undefined;
 }
 
 /** A time to come, short: "today 10:00", "tomorrow 10:00", "Dec 11, 10:00". */

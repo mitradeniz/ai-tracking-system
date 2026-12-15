@@ -79,6 +79,8 @@ export interface LiveWindow extends WindowMeta {
   confirmSeenAt?: number;
   /** How much of a limit Claude Code says is used ("94% of the 5-hour limit, resets 3:30am"). */
   usage?: string;
+  /** What the tracker last wrote into it (its first prompt, a message), and when: a prompt it did not write is the person's. */
+  typed?: { text: string; at: number };
 }
 
 const TAIL = 30_000;

@@ -1,7 +1,7 @@
 import { parseLimitReason, WINDOW_ASKS } from "@aitrack/core";
 import { managerReviews, type ManagerRun, type ManagerSettings } from "./api.ts";
 import type { T } from "./i18n.ts";
-import { localReason, problemsOf, waitingFor, type Model, type Problem } from "./model.ts";
+import { localReason, problemsOf, waitingFor, withPerson, type Model, type Problem } from "./model.ts";
 
 /**
  * What waits for the person while a manager runs the project: what the manager left for them
@@ -34,7 +34,13 @@ function fingerprint(text: string): string {
 
 const needsPerson = (p: Problem) => Boolean(p.permission || p.steps?.length || p.choices?.length || p.kind === "needs-you");
 
-export function waitingForYou(model: Model, log: ManagerRun[], settings: Partial<ManagerSettings> | undefined, t: T): WaitingItem[] {
+export function waitingForYou(
+  model: Model,
+  log: ManagerRun[],
+  settings: Partial<ManagerSettings> | undefined,
+  t: T,
+  left: Array<{ task: string; message: string }> = [],
+): WaitingItem[] {
   const items = new Map<string, Omit<WaitingItem, "id">>();
   const general: string[] = [];
   // Newest look first: the first message about a task is the one that counts.
@@ -53,8 +59,19 @@ export function waitingForYou(model: Model, log: ManagerRun[], settings: Partial
       items.set(task, { task, message: m![2]!.trim(), problems: [] });
     }
   });
+  // What it left for the person in an older look, while the task still waits as it was then.
+  for (const l of left) {
+    if (items.has(l.task) || !model.task.has(l.task)) continue;
+    const status = model.snap.get(l.task)?.status;
+    if (status && WAITING.has(status)) items.set(l.task, { task: l.task, message: l.message, problems: [] });
+  }
   for (const s of model.snap.values()) {
     if (!WAITING.has(s.status)) continue;
+    // The person talks with its chat themselves: it is theirs, and shown as such.
+    if (withPerson(model, s.id)) {
+      items.set(s.id, { task: s.id, message: t(s.status === "review" ? "withYou_review" : "withYou_wait"), problems: [] });
+      continue;
+    }
     const item = items.get(s.id);
     const problems = problemsOf(model, s, t).filter(needsPerson);
     // A permission is the person's to give unless the manager has full authority; the rest of a
@@ -87,10 +104,15 @@ export function needsYou(model: Model, t: T): Map<string, string> {
   const manager = model.runners?.manager;
   const on = Boolean(manager?.settings.enabled);
   if (on && manager) {
-    for (const w of waitingForYou(model, manager.log, manager.settings, t)) if (w.task) out.set(w.task, w.message ?? w.problems[0]?.title ?? "");
+    for (const w of waitingForYou(model, manager.log, manager.settings, t, manager.left)) if (w.task) out.set(w.task, w.message ?? w.problems[0]?.title ?? "");
   }
   for (const s of model.snap.values()) {
     if (out.has(s.id)) continue;
+    // The person talks with its chat themselves: its question or its report waits for them.
+    if (withPerson(model, s.id) && (s.status === "blocked" || s.status === "failed" || s.status === "review")) {
+      out.set(s.id, t(s.status === "review" ? "withYou_review" : "withYou_wait"));
+      continue;
+    }
     if (s.status === "review" && !(on && managerReviews(manager?.settings))) {
       out.set(s.id, t("needs_review"));
       continue;
@@ -113,7 +135,8 @@ export function needsYou(model: Model, t: T): Map<string, string> {
 export function needsYouNote(model: Model, id: string, status: string, t: T): string | null {
   const forYou = needsYou(model, t);
   if (!forYou.has(id)) return null;
-  if (status === "review") return t("needs_review");
   const why = forYou.get(id);
+  if (withPerson(model, id) && why) return why;
+  if (status === "review") return t("needs_review");
   return model.runners?.manager?.settings.enabled && why ? why : null;
 }

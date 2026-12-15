@@ -10,3 +10,4 @@ export * from "./steps.ts";
 export * from "./plan.ts";
 export * from "./limit.ts";
 export * from "./permissions.ts";
+export * from "./person.ts";
