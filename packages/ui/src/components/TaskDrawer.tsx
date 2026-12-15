@@ -19,6 +19,8 @@ import {
   REFUSED,
   runnerOf,
   shownStatus,
+  statusClass,
+  statusLabel,
   type IssueChoice,
   type Model,
   type Problem,
@@ -289,7 +291,7 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
         <div className="drawer-head">
           <div className="row">
             <span className="mono muted">{task.id}</span>
-            <span className={`pill ${snap.dispatchable ? "sendable" : shownStatus(snap, needsYou(model, t))}`}>{snap.dispatchable ? t("sendable") : t(`status_${shownStatus(snap, needsYou(model, t))}`)}</span>
+            <span className={`pill ${snap.dispatchable ? "sendable" : statusClass(snap, shownStatus(snap, needsYou(model, t)))}`}>{snap.dispatchable ? t("sendable") : statusLabel(snap, shownStatus(snap, needsYou(model, t)), t)}</span>
             {snap.critical && <span className="crit">● {t("critical")}</span>}
             <span className="spacer" />
             {planEditing && (

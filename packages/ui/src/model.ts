@@ -1,6 +1,6 @@
 import { neededPermission, type NeededPermission } from "@aitrack/core";
 import type { Agent, BoardStatus, Reason, Task, TaskIssue, TaskSnapshot, TrackEvent } from "@aitrack/core";
-import { explainStep, parseLimitReason, REFUSED, type RefusedStep } from "@aitrack/core";
+import { explainStep, parseLimitReason, REFUSED, watchKind, type RefusedStep, type WatchKind } from "@aitrack/core";
 import type { ChatRunner, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { T } from "./i18n.ts";
 
@@ -224,6 +224,8 @@ export interface AtWork {
   /** What it does or says now. */
   activity?: string;
   run?: RunSummary;
+  /** What a watching chat waits for: CI, its queue, a merge, tests, a deploy… */
+  watch?: WatchKind;
 }
 
 const AT_WORK_ORDER: AtWork["state"][] = ["running", "working", "asks", "watching", "waits", "progress", "sent", "open"];
@@ -257,7 +259,8 @@ export function atWork(model: Model, t: T): AtWork[] {
               : "open";
       const said = snap?.lastMessage ? localMessage(snap.lastMessage, t) : undefined;
       const activity = state === "asks" ? w.question : state === "watching" && w.watching ? w.watching : state === "waits" && snap?.reason ? localReason(snap.reason, t) : said;
-      out.push({ agent, task: w.task, state, provider: r?.provider ?? "claude", model: r?.usage?.model, since: r?.startedAt ?? w.since, activity, run: r, inWindow: true });
+      const watch = state === "watching" ? watchKind(snap && watching(snap) ? snap.lastMessage : `Watching: ${w.watching ?? ""}`) : undefined;
+      out.push({ agent, task: w.task, state, provider: r?.provider ?? "claude", model: r?.usage?.model, since: r?.startedAt ?? w.since, activity, run: r, inWindow: true, ...(watch && { watch }) });
       continue;
     }
     // Followed by hooks only (a chat the person runs by hand): its task in progress or sent.
@@ -270,10 +273,26 @@ export function atWork(model: Model, t: T): AtWork[] {
         state: busy.status === "dispatched" ? "sent" : watching(busy) ? "watching" : "progress",
         since: busy.startedAt ?? undefined,
         activity: busy.lastMessage ? localMessage(busy.lastMessage, t) : undefined,
+        ...(watching(busy) && { watch: watchKind(busy.lastMessage) }),
       });
     }
   }
   return out.sort((a, b) => AT_WORK_ORDER.indexOf(a.state) - AT_WORK_ORDER.indexOf(b.state));
+}
+
+/**
+ * What a status pill says: for a task that watches something it started, what it waits for (CI, CI
+ * still queued, a merge, tests or a build, a deploy, a device test, a time); otherwise its status.
+ * Only the words differ: the status is the same.
+ */
+export function statusLabel(s: TaskSnapshot, shown: ReturnType<typeof shownStatus>, t: T): string {
+  if (shown === "watching") return t(`watch_${watchKind(s.lastMessage)}`);
+  return t(`status_${shown}`);
+}
+
+/** The pill's extra class for a watching task: its queue shows apart. */
+export function statusClass(s: TaskSnapshot, shown: ReturnType<typeof shownStatus>): string {
+  return shown === "watching" ? `${shown} w-${watchKind(s.lastMessage)}` : shown;
 }
 
 export function shownStatus(s: TaskSnapshot, forYou?: ReadonlyMap<string, string>): BoardStatus | "watching" | "needs_you" {

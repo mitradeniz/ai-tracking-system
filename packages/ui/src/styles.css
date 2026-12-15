@@ -871,6 +871,16 @@ a {
   border-color: var(--progress-line);
   border-style: dashed;
 }
+/* Still in the runner's queue: nothing runs yet. */
+.pill.watching.w-ci_queued {
+  color: var(--muted);
+  border-color: var(--edge-strong, var(--edge));
+}
+/* An older "Watching" that waits for the person. */
+.pill.watching.w-person {
+  color: var(--needs, #f0b44c);
+  border-color: var(--needs-line, rgba(240, 180, 76, 0.6));
+}
 
 .pill.blocked,
 .pill.failed {

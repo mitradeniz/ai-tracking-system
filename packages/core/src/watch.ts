@@ -1,0 +1,54 @@
+import { waitsForPerson } from "./person.ts";
+
+/**
+ * What a chat that watches something it started waits for, read from its words ("Watching: PR #42's
+ * ci run (until 14:05). …"): CI (and whether it still waits for a runner), a merge, tests or a
+ * build, a deploy, a test on a device or simulator, a time, or the person (older reports said
+ * "Watching" for that too). Only for showing it: the task's status is the same whatever it watches.
+ */
+export type WatchKind = "ci_queued" | "ci" | "merge" | "build" | "deploy" | "device" | "time" | "person" | "other";
+
+const KINDS: Array<[Exclude<WatchKind, "ci_queued" | "time" | "person" | "other">, RegExp]> = [
+  ["device", /emülatör|emulator|simülatör|simulator|\bios\b|android|iphone|ipad|cihaz|device|telefon/i],
+  ["ci", /\bci\b|['`]ci['`]|\bgate\b|\bkapı|\bchecks?\b(?!\.sh)|kontrol|gh run|run watch|\bkoşu|workflow|actions\/runs|lighthouse|pipeline|\b\d{10,12}\b/i],
+  ["merge", /birleştirme zinciri|merge[- ]chain|merge gate|birleştir(?:il)?(?:ecek|eceğim|mesi|mesini|me\b)|birleştiriyor|\bmerg(?:e|ing) (?:pr\b|#|\d|loop)/i],
+  ["deploy", /deploy|dağıtım|rollout|argo|staging'(?:de|e|deki)\b|preprod'(?:da|a|daki)\b|production'|canlıya|yayına|publish|yayınlan/i],
+  ["build", /\bbuild|derle|\btest|vitest|jest|check\.sh|npm run|pnpm|verify|typecheck|\blint|\bimaj|\bimage|\bapk\b|gradle|xcodebuild/i],
+];
+const TIME = /\d\d:\d\d.{0,4}\s+kadar|zamanlan|saatlik|uygun an|until after|\bat \d\d:\d\d|\bcron\b/i;
+
+/** Still waiting for a runner to take it, not running yet. */
+const QUEUED = /kuyruk|sırada|sıra bekl|sırasını bekl|\bqueued\b|in the queue|runner(?:ı)? bekl|boş çalıştırıcı|waiting for a runner|başlamadı|başlamamış|not started yet|önünde \d+ (?:koşu|iş)/i;
+const RUNNING = /koşuyor|çalışıyor|sürüyor|\brunning\b|in progress/i;
+
+function kindOf(text: string): WatchKind | null {
+  let best: { kind: WatchKind; at: number } | null = null;
+  for (const [kind, re] of KINDS) {
+    const m = re.exec(text);
+    if (m && (!best || m.index < best.at)) best = { kind, at: m.index };
+  }
+  return best?.kind ?? null;
+}
+
+/** Local checks a chat runs itself: tests and builds, even when it calls them a gate. */
+const LOCAL = /check\.sh|npm run|pnpm|yarn |vitest|jest/i;
+
+/**
+ * What it watches, from the text after "Watching:": what the app saw it start ("… (until 14:05).")
+ * or, in its own report, its first sentence (then the next ones, when that names nothing).
+ */
+export function watchKind(message: string | null | undefined): WatchKind {
+  const text = (message ?? "").replace(/^\s*watching:\s*/i, "").replace(/[`*_]/g, "");
+  if (!text.trim()) return "other";
+  const until = /^([\s\S]*?) \(until \d\d:\d\d\)\./.exec(text);
+  const head = (until ? until[1]! : text.split(/(?<=[.!?;])\s|\n/)[0]!).slice(0, 300);
+  if (waitsForPerson(head)) return "person";
+  let kind: WatchKind = kindOf(head) ?? (TIME.test(head) ? "time" : null) ?? (until ? null : kindOf(text.slice(0, 300))) ?? "other";
+  if (kind === "ci" && LOCAL.test(head)) kind = "build";
+  if (kind !== "ci") return kind;
+  const start = text.slice(0, 250);
+  const queued = QUEUED.exec(start);
+  if (!queued) return "ci";
+  const running = RUNNING.exec(start);
+  return running && running.index < queued.index ? "ci" : "ci_queued";
+}

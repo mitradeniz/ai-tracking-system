@@ -18,6 +18,8 @@ import {
   PROVIDER_LABEL,
   runnerOf,
   shownStatus,
+  statusClass,
+  statusLabel,
   waitingFor,
   type Model,
 } from "./model.ts";
@@ -513,13 +515,13 @@ export function MiniApp() {
                           {t("approve")}
                         </button>
                       ) : (
-                        <span className={`pill ${shownStatus(s, model ? forYouOf(model, t) : undefined)}`}>{t(`status_${shownStatus(s, model ? forYouOf(model, t) : undefined)}`)}</span>
+                        <span className={`pill ${statusClass(s, shownStatus(s, model ? forYouOf(model, t) : undefined))}`}>{statusLabel(s, shownStatus(s, model ? forYouOf(model, t) : undefined), t)}</span>
                       ),
                     ),
                   )}
                 {settings.sections.active &&
                   section(t("sec_active"), active, (s) =>
-                    taskLine("active")(s, <span className={`pill ${shownStatus(s, model ? forYouOf(model, t) : undefined)}`}>{t(`status_${shownStatus(s, model ? forYouOf(model, t) : undefined)}`)}</span>),
+                    taskLine("active")(s, <span className={`pill ${statusClass(s, shownStatus(s, model ? forYouOf(model, t) : undefined))}`}>{statusLabel(s, shownStatus(s, model ? forYouOf(model, t) : undefined), t)}</span>),
                   )}
                 {settings.sections.done && section(t("sec_done"), done, (s) => taskLine("done")(s))}
               </>

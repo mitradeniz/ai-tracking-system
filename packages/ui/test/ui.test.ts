@@ -3,7 +3,7 @@ import { splitReport } from "../src/components/Markdown.tsx";
 import type { TaskSnapshot } from "@aitrack/core";
 import type { RunSummary } from "../src/api.ts";
 import { translator } from "../src/i18n.ts";
-import { askedIn, atWork, cardNote, explainStep, foreignSession, localMessage, notesOf, permissionRules, problemsOf, shownStatus, type Model } from "../src/model.ts";
+import { askedIn, atWork, cardNote, explainStep, foreignSession, localMessage, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy } from "../src/problemActions.ts";
 import { needsYou, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
@@ -197,6 +197,17 @@ describe("refused steps and decisions", () => {
     expect(yours.get("T1")).toBe(tr("withYou_wait"));
     expect(yours.get("T2")).toBe(tr("withYou_review"));
     expect(shownStatus(snaps[0]!, yours)).toBe("needs_you");
+  });
+
+  it("says on a watching task's pill what it waits for, and nothing else changes", () => {
+    const tr = translator("tr");
+    const ci = snap({ status: "in_progress", lastMessage: "Watching: PR #42'nin 'ci' koşusu Mac mini'de sırada. Yeşil olunca birleştireceğim." });
+    expect(shownStatus(ci)).toBe("watching");
+    expect(statusLabel(ci, shownStatus(ci), tr)).toBe("CI sırada");
+    expect(statusClass(ci, shownStatus(ci))).toBe("watching w-ci_queued");
+    const working = snap({ status: "in_progress", lastMessage: "Claude Code is working." });
+    expect(statusLabel(working, shownStatus(working), tr)).toBe(tr("status_in_progress"));
+    expect(statusClass(working, shownStatus(working))).toBe("in_progress");
   });
 
   it("keeps notes apart from problems: they need no answer", () => {

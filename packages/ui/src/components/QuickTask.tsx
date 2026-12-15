@@ -12,6 +12,8 @@ import {
   problemsOf,
   runnerOf,
   shownStatus,
+  statusClass,
+  statusLabel,
   type IssueChoice,
   type Model,
   type Problem,
@@ -145,7 +147,7 @@ export function QuickTask({
     <div className="mini-quick" onClick={(e) => e.stopPropagation()}>
       <div className="mini-quick-head">
         <span className="mono">{taskId}</span>
-        <span className={`pill ${snap.dispatchable ? "sendable" : shownStatus(snap, needsYou(model, t))}`}>{snap.dispatchable ? t("sendable") : t(`status_${shownStatus(snap, needsYou(model, t))}`)}</span>
+        <span className={`pill ${snap.dispatchable ? "sendable" : statusClass(snap, shownStatus(snap, needsYou(model, t)))}`}>{snap.dispatchable ? t("sendable") : statusLabel(snap, shownStatus(snap, needsYou(model, t)), t)}</span>
         <span className="grow ellipsis" title={task.title}>
           {task.title}
         </span>

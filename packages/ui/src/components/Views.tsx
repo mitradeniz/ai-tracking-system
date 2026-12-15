@@ -15,6 +15,8 @@ import {
   lastContextRun,
   problemsOf,
   shownStatus,
+  statusClass,
+  statusLabel,
   waitingFor,
   type Model,
 } from "../model.ts";
@@ -406,8 +408,8 @@ export function ListView({ model, onOpen, agents }: Omit<ViewProps, "onError">) 
                 </td>
                 <td>{agentName(model, s.agent ?? task.agent)}</td>
                 <td>
-                  <span className={`pill ${s.dispatchable ? "sendable" : shownStatus(s)}`}>
-                    {s.dispatchable ? t("sendable") : t(`status_${shownStatus(s)}`)}
+                  <span className={`pill ${s.dispatchable ? "sendable" : statusClass(s, shownStatus(s))}`}>
+                    {s.dispatchable ? t("sendable") : statusLabel(s, shownStatus(s), t)}
                   </span>
                 </td>
                 <td className="mono small">{task.dependsOn.join(", ")}</td>

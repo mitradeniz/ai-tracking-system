@@ -9,6 +9,8 @@ import {
   formatDuration,
   problemsOf,
   shownStatus,
+  statusClass,
+  statusLabel,
   type Model,
 } from "../model.ts";
 import { needsYou, needsYouNote } from "../waiting.ts";
@@ -80,7 +82,7 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
           </span>
         )}
         {showAgent && <span className="agent-chip">{agentName(model, who)}</span>}
-        <span className={`pill ${snap.dispatchable ? "sendable" : shown}`}>{snap.dispatchable ? t("sendable") : t(`status_${shown}`)}</span>
+        <span className={`pill ${snap.dispatchable ? "sendable" : statusClass(snap, shown)}`}>{snap.dispatchable ? t("sendable") : statusLabel(snap, shown, t)}</span>
       </div>
       <div className="title">{task.title}</div>
       {note && <div className="note">{note}</div>}

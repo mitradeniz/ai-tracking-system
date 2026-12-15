@@ -11,3 +11,4 @@ export * from "./plan.ts";
 export * from "./limit.ts";
 export * from "./permissions.ts";
 export * from "./person.ts";
+export * from "./watch.ts";

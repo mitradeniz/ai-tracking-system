@@ -383,7 +383,7 @@ export function ManagerEye({
     jump.current = true;
     setOpen(true);
   };
-  const workLabel = (w: AtWork) => t(`eye_at_${w.state}` as Key);
+  const workLabel = (w: AtWork) => (w.state === "watching" && w.watch && w.watch !== "other" ? `${t("eye_at_watching")} · ${t(`watch_${w.watch}`)}` : t(`eye_at_${w.state}` as Key));
   let i = 0;
   const line = (): CSSProperties => ({ ["--i" as string]: i++ });
 

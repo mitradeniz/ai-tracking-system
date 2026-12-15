@@ -16,6 +16,7 @@ import {
   type TrackEvent,
   handsToManager,
   waitsForPerson,
+  watchKind,
 } from "../src/index.ts";
 
 function project(overrides: Partial<ProjectFile> = {}): ProjectFile {
@@ -488,5 +489,28 @@ describe("what a chat says about the person", () => {
       expect(handsToManager(text), text).toBe(true);
     }
     for (const text of ["yönetici ne dedi?", "yöneticinin notuna bak", "done yap"]) expect(handsToManager(text), text).toBe(false);
+  });
+});
+
+describe("what a watching chat waits for", () => {
+  it("reads it from what the app saw it start, or from its own report", () => {
+    const cases: Array<[string, string]> = [
+      ["Watching: PR #990'ın 'ci' koşusu 49558758254 (head b326c74c). Main ilerledi.", "ci"],
+      ["Watching: #702'nin 'ci' koşusu 47623890442 (Mac mini'de sırada, önünde #701 ve T-F89-F1). Yeşil gelince birleşecek.", "ci_queued"],
+      ["Watching: #885'in 'ci' çalışması Mac mini'de koşuyor; tanı ve kanca işleri sırada.", "ci"],
+      ["Watching: Wait for the PR #42 gate (until 14:05). The gate is running.", "ci"],
+      ["Watching: Merge PR 996 via the merge gate and verify main (until 00:44). PR #996 main'e alındı.", "merge"],
+      ["Watching: birleştirme zinciri sürüyor.", "merge"],
+      ["Watching: PR #956 birleşmeden sonraki main tam koşusu 49246165969 (1f79794f); 15:16'da çalışıyor.", "ci"],
+      ["Watching: Panelin tam doğrulaması (npm run check) arka planda sürüyor.", "build"],
+      ["Watching: yerel kalite kapısı (aws/scripts/check.sh) arka planda çalışıyor.", "build"],
+      ["Watching: staging'de web-bff'in yeni imaja geçmesi; Argo CD henüz eski commit'te.", "deploy"],
+      ["Watching: iOS simülatöründe harita testleri koşuyor.", "device"],
+      ["Watching: Docker Desktop'ı yeniden başlatmak için uygun anı bekliyorum.", "time"],
+      ["Watching: kişinin KT3 sonucunu bekliyorum. Rehber hazır.", "person"],
+      ["Watching: Start the AWS login in Chrome's profile (until 11:49). Coolify'ı kontrol edemedim.", "other"],
+      ["", "other"],
+    ];
+    for (const [text, kind] of cases) expect(watchKind(text), text).toBe(kind);
   });
 });
