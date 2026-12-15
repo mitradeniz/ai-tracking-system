@@ -31,7 +31,7 @@ $ cat /etc/manifesto
 <details>
 <summary><b>İçindekiler</b></summary>
 
-- [Ra'nın Gözü](#-ranın-gözü)
+- [The Eye Watch](#-the-eye-watch)
 - [Döngü](#-döngü)
 - [Neler var](#-neler-var)
 - [Sisteme gir](#-sisteme-gir)
@@ -50,11 +50,11 @@ $ cat /etc/manifesto
 
 </details>
 
-## 👁 Ra'nın Gözü
+## 👁 The Eye Watch
 
 `>_ sen uyu. ra nöbette.`
 
-<img src="docs/images/ra-tr.svg" width="100%" alt="Siyah cam bir diskte yeşil neon Ra'nın Gözü, arkasında akan kod; bir terminal izlediklerini sıralıyor: Codex T-07'yi derliyor, T-12 için CI sırada, Claude T-09 için soruyor, T-04 onaylandı ve birleşti, T-11 sende, Ra susuyor.">
+<img src="docs/images/ra-tr.svg" width="100%" alt="THE EYE WATCH: siyah cam bir diskte yeşil neon Ra'nın Gözü, arkasında akan kod; bir terminal izlediklerini sıralıyor: Codex T-07'yi derliyor, T-12 için CI sırada, Claude T-09 için soruyor, T-04 onaylandı ve birleşti, T-11 sende, Ra susuyor.">
 
 **Yönetici** anahtarını aç ve projeyi seçtiğin bir yapay zekâ CLI'ına devret — gece için, hafta sonu için, sıkıcı kısım için. O yöneticidir; gözü de Ra.
 
@@ -145,7 +145,7 @@ Ayrıntı: [docs/agent-runners.md → The manager](docs/agent-runners.md#the-man
 | 🟢 **Sırada ne olduğunu bilen pano** | Görevler bağımlılıkları bitince ve sohbetinde yer varken açılır; diğer her görev neden beklediğini söyler. |
 | 🤖 **Kendi kendine çalışan sohbetler** | Codex CLI, Claude Code, Copilot CLI, Antigravity CLI, Cursor CLI, DeepSeek CLI ya da herhangi bir komut; kendi oturumunda, senin deponda, canlı akışla. |
 | ⚡ **Otomatik dağıtım** | Boştaki sohbetler en acil hazır görevlerini alır, aynı anda en çok *N* tane. |
-| 👁 **Ra, yönetici** | Sen yokken projeyi bir yapay zekâ CLI'ı yürütür — [yukarıda](#-ranın-gözü). |
+| 👁 **Ra, yönetici** | Sen yokken projeyi bir yapay zekâ CLI'ı yürütür — [yukarıda](#-the-eye-watch). |
 | 🖥️ **Bilgisayar kullanımı** | Claude Code sohbetleri bir Terminal penceresinde açılabilir; uygulama pencereyi okur, klasör sorularını yanıtlar, sıradaki mesajları yazar. |
 | ⏰ **Sonra bakarız** | Bir görevi bir zamana kadar beklet; zamanı gelince sıranın başına geçer. |
 | 📋 **Önerilen görevler** | Bir sohbetin sonraya bıraktığı iş önerilen görev olur: ekle, yok say ya da hepsini plana kat. |

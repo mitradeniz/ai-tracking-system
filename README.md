@@ -31,7 +31,7 @@ $ cat /etc/manifesto
 <details>
 <summary><b>Contents</b></summary>
 
-- [The Eye of Ra](#-the-eye-of-ra)
+- [The Eye Watch](#-the-eye-watch)
 - [The loop](#-the-loop)
 - [What's inside](#-whats-inside)
 - [Jack in](#-jack-in)
@@ -50,11 +50,11 @@ $ cat /etc/manifesto
 
 </details>
 
-## 👁 The Eye of Ra
+## 👁 The Eye Watch
 
 `>_ sleep. ra keeps watch.`
 
-<img src="docs/images/ra.svg" width="100%" alt="The Eye of Ra in green neon on a black glass disk over falling code; a terminal lists what it watches: Codex building T-07, CI queued for T-12, Claude asking about T-09, T-04 approved and merged, T-11 with you while Ra stays quiet.">
+<img src="docs/images/ra.svg" width="100%" alt="THE EYE WATCH: the Eye of Ra in green neon on a black glass disk over falling code; a terminal lists what it watches: Codex building T-07, CI queued for T-12, Claude asking about T-09, T-04 approved and merged, T-11 with you while Ra stays quiet.">
 
 Flip the **Manager** switch and hand the project to an AI CLI you choose — for the night, for the weekend, for the boring part. It is the manager; its eye is Ra.
 
@@ -145,7 +145,7 @@ Switch on **Auto-dispatch** and free chats start their ready tasks on their own;
 | 🟢 **A board that knows what's next** | Tasks unlock when their dependencies are done and their chat has room; every other task says why it waits. |
 | 🤖 **Chats that run themselves** | Codex CLI, Claude Code, Copilot CLI, Antigravity CLI, Cursor CLI, DeepSeek CLI or any command, in their own session, in your repository, streaming live. |
 | ⚡ **Auto-dispatch** | Free chats pick up their most urgent ready task, up to *N* at once. |
-| 👁 **Ra, the manager** | An AI CLI runs the project while you are away — [above](#-the-eye-of-ra). |
+| 👁 **Ra, the manager** | An AI CLI runs the project while you are away — [above](#-the-eye-watch). |
 | 🖥️ **Computer use** | Claude Code chats can open in a Terminal window; the tracker reads it, answers its folder questions and types the next messages in. |
 | ⏰ **Look at it later** | Hold a task back until a time; then it goes first. |
 | 📋 **Proposed tasks** | Work a chat left for later becomes a proposed task: add it, ignore it, or fold them all into the plan. |
