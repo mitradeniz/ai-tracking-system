@@ -6,7 +6,7 @@ import { EventEmitter } from "node:events";
 import { homedir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { handsToManager, limitReason, parseLimitReason, parseReports, permissionVerdict, renderBootstrapPrompt, renderTaskPrompt, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, windowAnswer, type Report, type TaskIssue } from "@aitrack/core";
+import { asksStatus, handsToManager, limitReason, parseLimitReason, parseReports, permissionVerdict, renderBootstrapPrompt, renderTaskPrompt, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, windowAnswer, type Report, type TaskIssue } from "@aitrack/core";
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
@@ -260,6 +260,14 @@ const TYPED_MS = 20_000;
 /** The note on a task the person works on with its chat, and on one they handed back. */
 export const WITH_PERSON = "With you: you wrote to its chat yourself, so the manager leaves this task to you until you hand it back";
 export const HANDED_BACK = "Handed back to the manager";
+/** The note on a task whose chat the person asked how it goes (it stays the manager's). */
+export const ASKED_STATUS = "You asked its chat how it goes: the manager leaves this task alone until the chat answered, and for a moment after";
+/** How long the manager leaves a task alone after its chat answered the person's status question. */
+export const GLANCE_MS = 90_000;
+/** The longest it waits for that answer. */
+const GLANCE_MAX_MS = 10 * 60_000;
+/** A chat that does not look at work this soon after the person asked it has answered already. */
+const GLANCE_START_MS = 5_000;
 
 const CONTINUE_AFTER_LIMIT =
   "The usage limit has reset. Continue the task where you stopped; do not redo the steps you finished. Report with the aitrack-report block when you are done or need something.";
@@ -461,6 +469,8 @@ export class RunManager extends EventEmitter {
   windowGapMs = WINDOW_GAP_MS;
   /** Hook signals seen in the last seconds: the tracker's own hooks and the person's may both send one. */
   private recentHooks = new Map<string, number>();
+  /** Tasks whose chat the person asked how it goes ("ne durumda?"): when, and when the chat answered. */
+  private glances = new Map<string, { agent: string; at: number; answered?: number }>();
   /** What a session (by its id) started and waits for: a monitor, a background command. */
   private watches = new Map<string, { key: string; agent: string; task: string; what: string; until: number }>();
   /** The Terminal windows chats run in (kept on disk, known again after a restart). */
@@ -725,8 +735,56 @@ export class RunManager extends EventEmitter {
     return out;
   }
 
+  /**
+   * The person only asked a task's chat how it goes ("ne durumda?"): the task stays the manager's,
+   * but it leaves it alone while the chat answers them and for a moment after, so that it does not
+   * write into the window while they read the answer, nor close it. A task already theirs stays so.
+   */
+  async personAsks(key: string, task: string, agent: string): Promise<void> {
+    if (this.withPerson(key).get(task)?.agent === agent) return;
+    const view = this.manager.context(key).board.byId.get(task);
+    if (!view || view.status === "done") return;
+    this.glances.set(`${key}\u0000${task}`, { agent, at: Date.now() });
+    await this.manager.addEvent(key, { type: "note", task, agent, message: `${ASKED_STATUS}.` }, "runner").catch(() => undefined);
+    this.emit("runners", { key });
+  }
+
+  /**
+   * Tasks whose chat the person just asked how it goes, with when the manager may act on them again:
+   * a while after the chat answered (while it still answers, at the latest GLANCE_MAX_MS after they asked).
+   */
+  glancing(key: string): Map<string, { agent: string; until: number }> {
+    const out = new Map<string, { agent: string; until: number }>();
+    const now = Date.now();
+    for (const [id, g] of this.glances) {
+      const at = id.indexOf("\u0000");
+      if (id.slice(0, at) !== key) continue;
+      const task = id.slice(at + 1);
+      if (g.answered === undefined && now - g.at > GLANCE_START_MS && !this.answering(key, g.agent)) g.answered = now;
+      const until = g.answered !== undefined ? g.answered + GLANCE_MS : g.at + GLANCE_MAX_MS;
+      if (until <= now) {
+        this.glances.delete(id);
+        continue;
+      }
+      out.set(task, { agent: g.agent, until });
+    }
+    return out;
+  }
+
+  /** Whether a chat is at work on a turn: a run in the background, or its window working or asking. */
+  private answering(key: string, agent: string): boolean {
+    return Boolean(this.activeFor(key, agent)) || this.terminals.list().some((w) => w.key === key && w.agent === agent && (w.busy || w.question));
+  }
+
+  /** The chat answered the person's status question: the manager waits a moment more, then acts. */
+  private answered(key: string, task: string, agent: string): void {
+    const g = this.glances.get(`${key}\u0000${task}`);
+    if (g && g.agent === agent && g.answered === undefined) g.answered = Date.now();
+  }
+
   /** The person wrote to a task's chat themselves: the task is theirs until they hand it back. */
   async personTakes(key: string, task: string, agent: string, where: "window" | "app"): Promise<boolean> {
+    this.glances.delete(`${key}\u0000${task}`);
     const view = this.manager.context(key).board.byId.get(task);
     if (!view || view.status === "done") return false;
     if (!(await this.store.setWithPerson(key, task, { agent, since: now() }))) return false;
@@ -737,6 +795,7 @@ export class RunManager extends EventEmitter {
 
   /** The person hands a task they worked on with its chat back to the manager (in the app, to the manager, or in the chat). */
   async handBack(key: string, task: string, how: "app" | "manager" | "chat"): Promise<boolean> {
+    this.glances.delete(`${key}\u0000${task}`);
     if (!(await this.store.setWithPerson(key, task, null))) return false;
     const said = how === "chat" ? " (you said so to its chat)" : how === "manager" ? " (you asked the manager)" : "";
     await this.manager.addEvent(key, { type: "note", task, message: `${HANDED_BACK}${said}.` }, "runner").catch(() => undefined);
@@ -1113,6 +1172,7 @@ export class RunManager extends EventEmitter {
     // they may do in the same words, "yöneticiye raporla").
     if (options.person && !options.auto && option === undefined) {
       if (handsToManager(text)) await this.handBack(key, task, "chat");
+      else if (asksStatus(text)) await this.personAsks(key, task, agentId);
       else await this.personTakes(key, task, agentId, "app");
     }
     return sent;
@@ -2058,12 +2118,14 @@ export class RunManager extends EventEmitter {
     }
     const now = Date.now();
     const yours = this.withPerson(key);
+    const glancing = this.glancing(key);
     for (const w of this.terminals.list()) {
       if (w.key !== key || w.closing || w.busy || w.question || (w.watchUntil ?? 0) > now) continue;
       const status = board.byId.get(w.task)?.status;
       if (status !== "review" && status !== "done") continue;
-      // The person works on it with the chat: its window stays until they approve it.
-      if (status === "review" && yours.get(w.task)?.agent === w.agent) continue;
+      // The person works on it with the chat: its window stays until they approve it. Nor is it
+      // closed while they read what it answered to "ne durumda?".
+      if (status === "review" && (yours.get(w.task)?.agent === w.agent || glancing.get(w.task)?.agent === w.agent)) continue;
       if (!this.terminals.alive(w)) continue;
       w.closing = true;
       this.note(w, `■ ${w.task} is finished: this window's session ends; the chat's next task opens a window of its own.`);
@@ -2610,6 +2672,8 @@ export class RunManager extends EventEmitter {
       const byItself = !typed || /^[/<]|^caveat:/i.test(typed) || w?.autoContinue === true || (w?.limitUntil !== undefined && Math.abs(Date.now() - w.limitUntil) < 15 * 60_000);
       if (w && !byItself && !this.trackerTyped(w, typed)) {
         if (handsToManager(typed)) await this.handBack(key, task, "chat");
+        // Only "ne durumda?": it stays the manager's once the chat answered.
+        else if (asksStatus(typed)) await this.personAsks(key, task, agent);
         else await this.personTakes(key, task, agent, "window");
       }
       if (status === "dispatched" || status === "blocked") {
@@ -2636,6 +2700,7 @@ export class RunManager extends EventEmitter {
       return { handled: false, detail: "Already in progress.", task };
     }
     if (signal.event === "stop") {
+      this.answered(key, task, agent);
       const found = signal.message ? this.reportFrom(signal.message, task) : null;
       // "Watching: the person's test" is waiting for the person, not watching: it is for them to see.
       const report = found?.status === "progress" && waitsForPerson(found.summary)

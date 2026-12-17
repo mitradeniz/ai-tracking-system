@@ -48,3 +48,40 @@ export function PersonControl({ model, taskId, onInfo, onError }: { model: Model
     </div>
   );
 }
+
+/**
+ * Hands a task the person works on with its chat back to the manager in one click, where the task is
+ * shown (its card, the eye's list): a button of its own, so that opening the card does not do it.
+ */
+export function HandBack({ model, taskId, className = "btn small ghost", onDone }: { model: Model; taskId: string; className?: string; onDone?: (m: string) => void }) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const handBack = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setWithPerson(model.detail.key, taskId, false);
+      onDone?.(t("withYou_handedBack", { task: taskId }));
+    } catch (e) {
+      setError(localError((e as Error).message, t));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button
+      type="button"
+      className={className}
+      disabled={busy}
+      title={error ?? t("withYou_handBackCard")}
+      onClick={(e) => {
+        e.stopPropagation();
+        void handBack();
+      }}
+    >
+      {error ? "⚠ " : ""}
+      {t("withYou_handBack")}
+    </button>
+  );
+}

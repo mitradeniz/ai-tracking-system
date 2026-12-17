@@ -504,7 +504,7 @@ No. **New project** writes the file, and tasks, prompts and chats are edited in 
 <details>
 <summary><b>Will Ra answer a chat I am talking to?</b></summary>
 
-No. Once you write to a chat yourself, its task is **With you** until you hand it back — with the button in the task's drawer, by telling the chat *"report to the manager"* or *"continue with the manager"*, or by telling Ra.
+No. Once you write to a chat yourself, its task is **With you** until you hand it back — with **Hand to the manager** under its card, by telling the chat *"report to the manager"* or *"continue with the manager"*, or by telling Ra. Just asking *"status?"* or *"ne durumda?"* does not take it: Ra waits until the chat has answered you, then goes on.
 
 </details>
 

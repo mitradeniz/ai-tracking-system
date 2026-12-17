@@ -15,6 +15,7 @@ import {
 } from "../model.ts";
 import { needsYou, needsYouNote } from "../waiting.ts";
 import { Bang, useNow } from "./Info.tsx";
+import { HandBack } from "./PersonControl.tsx";
 
 interface Props {
   model: Model;
@@ -47,7 +48,7 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
     .join(" ");
   const who = snap.agent ?? task.agent;
 
-  return (
+  const card = (
     <button
       type="button"
       className={classes}
@@ -87,5 +88,13 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
       <div className="title">{task.title}</div>
       {note && <div className="note">{note}</div>}
     </button>
+  );
+  if (!yours) return card;
+  // The person talks with its chat themselves: handed back to the manager here, in one click.
+  return (
+    <div className="card-with-you">
+      {card}
+      <HandBack model={model} taskId={snap.id} className="card-hand-back" />
+    </div>
   );
 }

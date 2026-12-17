@@ -8,7 +8,7 @@ import { NewChatSettings } from "./NewChatSettings.tsx";
 import { useEyeHidden } from "./ManagerEye.tsx";
 import { CLI_NAME, GENERATORS, useProviders } from "./NewProject.tsx";
 import { waitingForYou } from "../waiting.ts";
-import { ACTIONS, NotDone } from "./ManagerNotDone.tsx";
+import { ACTIONS, NotDone, Skipped } from "./ManagerNotDone.tsx";
 
 
 /** How the server writes the optimize brief into the manager's log (see OPTIMIZE_SHOWN). */
@@ -269,12 +269,13 @@ function RunEntry({ run, lang, onOpenTask }: { run: ManagerRun; lang: string; on
       )}
       {run.reply && <NotDone run={run} />}
       {run.summary && <div className="small">{run.summary}</div>}
+      {!run.reply && <Skipped n={run.actions.filter((a) => a.skipped === "person").length} />}
       {run.error && <div className="error small">{run.error}</div>}
       {run.actions.length > 0 && (
         <ul className="mgr-actions small">
           {run.actions.map((a, i) => (
-            <li key={i} className={a.ok ? "" : "mgr-action-failed"}>
-              <span aria-hidden="true">{a.ok ? "✓" : "✕"}</span>{" "}
+            <li key={i} className={a.ok ? "" : a.skipped ? "mgr-action-skipped" : "mgr-action-failed"}>
+              <span aria-hidden="true">{a.ok ? "✓" : a.skipped ? "👤" : "✕"}</span>{" "}
               <strong>{ACTIONS.has(a.type) ? t(`mgr_action_${a.type}` as Key) : a.type}</strong>{" "}
               {a.task &&
                 (onOpenTask ? (
@@ -284,7 +285,9 @@ function RunEntry({ run, lang, onOpenTask }: { run: ManagerRun; lang: string; on
                 ) : (
                   <span className="mono">{a.task}</span>
                 ))}{" "}
-              <span className="muted">{a.detail}</span>
+              <span className="muted" title={a.skipped ? a.detail : undefined}>
+                {a.skipped ? t("mgr_skippedPerson") : a.detail}
+              </span>
             </li>
           ))}
         </ul>

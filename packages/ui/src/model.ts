@@ -154,6 +154,7 @@ export function localMessage(message: string, t: T): string {
   if (m) return t("msg_runner_sessionGone", { cli: m[1]!, id: m[2]! });
   m = /^With you: you wrote to its chat yourself, so the manager leaves this task to you until you hand it back \((in its Terminal window|from the app)\)\.$/.exec(message);
   if (m) return t(m[1] === "from the app" ? "msg_withYou_app" : "msg_withYou_window");
+  if (message.startsWith("You asked its chat how it goes: the manager leaves this task alone")) return t("msg_askedStatus");
   m = /^Handed back to the manager(?: \((you said so to its chat|you asked the manager)\))?\.$/.exec(message);
   if (m) return t(m[1] === "you said so to its chat" ? "msg_handedBack_chat" : m[1] ? "msg_handedBack_manager" : "msg_handedBack");
   m = /^Manager: moved to (\S+)(?: — ([\s\S]*))?$/.exec(message);

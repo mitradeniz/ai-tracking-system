@@ -230,6 +230,8 @@ describe("refused steps and decisions", () => {
     expect(localMessage("Manager: left for you — Buy the domain.", tr)).toBe("Yönetici sana bıraktı: Buy the domain.");
     expect(localMessage("Manager: approved — Tests pass.", tr)).toBe("Yönetici onayladı. Tests pass.");
     expect(localMessage("Proposed tasks: Add CI → ignored", tr)).toBe("Önerilen görevler: Add CI → yoksayıldı");
+    // The person only asked its chat how it goes (the server's note, word for word).
+    expect(localMessage("You asked its chat how it goes: the manager leaves this task alone until the chat answered, and for a moment after.", tr)).toBe(tr("msg_askedStatus"));
   });
 
   it("tells the chat what was allowed and what the person picked", () => {

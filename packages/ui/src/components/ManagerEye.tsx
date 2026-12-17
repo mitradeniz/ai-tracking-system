@@ -2,12 +2,13 @@ import type { TrackEvent } from "@aitrack/core";
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { api, desktop } from "../api.ts";
 import { useI18n, type Key } from "../i18n.ts";
-import { agentName, atWork, formatDuration, formatTime, localMessage, localReason, problemsOf, PROVIDER_LABEL, untilText, type AtWork, type Model } from "../model.ts";
+import { agentName, atWork, formatDuration, formatTime, localMessage, localReason, problemsOf, PROVIDER_LABEL, untilText, withPerson, type AtWork, type Model } from "../model.ts";
 import type { EyeProject } from "../eyeOverview.ts";
 import { readJson, usePref, usePrefsTick } from "../prefs.ts";
 import { waitingForYou } from "../waiting.ts";
 import { useNow } from "./Info.tsx";
-import { NotDone } from "./ManagerNotDone.tsx";
+import { NotDone, Skipped } from "./ManagerNotDone.tsx";
+import { HandBack } from "./PersonControl.tsx";
 import { CLI_NAME } from "./NewProject.tsx";
 import { QuickTask } from "./QuickTask.tsx";
 
@@ -561,6 +562,17 @@ export function ManagerEye({
                         <button className="holo-go" title={t("eye_waitingSeenHint")} onClick={() => markWaiting(w.id)}>
                           ✓ {t("appr_seen")}
                         </button>
+                        {w.task && withPerson(model, w.task) && (
+                          <HandBack
+                            model={model}
+                            taskId={w.task}
+                            className="holo-go"
+                            onDone={(m) => {
+                              setFlash(m);
+                              window.setTimeout(() => setFlash((cur) => (cur === m ? null : cur)), 6000);
+                            }}
+                          />
+                        )}
                         {w.task && <ShowInApp label={t("eye_showInApp")} onClick={() => onOpenTask(w.task!)} />}
                       </div>
                     }
@@ -810,6 +822,7 @@ export function ManagerEye({
                 more={
                   <>
                     {lastRun.summary && <p className="holo-quote">{lastRun.summary}</p>}
+                    {!lastRun.message && <Skipped n={lastRun.actions.filter((a) => a.skipped === "person").length} className="holo-quote" />}
                     {lastRun.forYou.length > 0 && (
                       <>
                         <p className="holo-foryou">{t("mgr_forYou")}</p>

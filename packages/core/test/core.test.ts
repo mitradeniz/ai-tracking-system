@@ -14,6 +14,7 @@ import {
   serializeProject,
   type ProjectFile,
   type TrackEvent,
+  asksStatus,
   handsToManager,
   waitsForPerson,
   watchKind,
@@ -489,6 +490,47 @@ describe("what a chat says about the person", () => {
       expect(handsToManager(text), text).toBe(true);
     }
     for (const text of ["yönetici ne dedi?", "yöneticinin notuna bak", "done yap"]) expect(handsToManager(text), text).toBe(false);
+  });
+
+  it("tells a question that only asks how it goes from what tells the chat what to do", () => {
+    for (const text of [
+      "ne durumda",
+      "Ne durumda?",
+      "ne durumdayız?",
+      "durum ne",
+      "Durumu nedir",
+      "son durum ne",
+      "hangi aşamadasın",
+      "nerede kaldın",
+      "bitti mi?",
+      "BİTTİ Mİ",
+      "CI ne durumda",
+      "#1044 ve #1045 ne durumda?",
+      "PR'lar ne durumda acaba",
+      "peki ne durumda",
+      "gelişme var mı?",
+      "status?",
+      "what's the status?",
+      "how's it going?",
+      "any updates?",
+    ]) {
+      expect(asksStatus(text), text).toBe(true);
+    }
+    for (const text of [
+      "ne durumda, birleştir",
+      "ne durumda? birleştirip staging'e al",
+      "birleştir bitti mi",
+      "birleştir",
+      "evet",
+      "done",
+      "neden ci kırmızı",
+      "durum ne olursa olsun devam et",
+      "the login page is broken, what's the status",
+      "yöneticiye raporla",
+      "",
+    ]) {
+      expect(asksStatus(text), text).toBe(false);
+    }
   });
 });
 

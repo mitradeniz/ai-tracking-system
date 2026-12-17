@@ -352,8 +352,9 @@ const en = {
   withYou_mark: "With you",
   withYou_strip: "With you: you talk with {agent} about this task yourself. The manager leaves it alone, and its finished report waits for you.",
   withYou_handBack: "Hand to the manager",
+  withYou_handBackCard: "The task is the manager's again: it may answer its chat, approve it or merge its pull requests.",
   withYou_take: "I'll go on with it",
-  withYou_hint: "When you write to a chat — in its Terminal window or here — its task is yours: the manager does not answer it, approve it, move it or stop its chat, no other task goes to that chat, and its window stays open until you approve it. Hand it back here, by writing \"report to the manager\" or \"continue with the manager\" (or \"yöneticiye raporla\", \"yöneticiyle devam et\") to the chat, or by telling the manager.",
+  withYou_hint: "When you write to a chat — in its Terminal window or here — its task is yours: the manager does not answer it, approve it, move it or stop its chat, no other task goes to that chat, and its window stays open until you approve it. Hand it back here or on its card, by writing \"report to the manager\" or \"continue with the manager\" (or \"yöneticiye raporla\", \"yöneticiyle devam et\") to the chat, or by telling the manager. Only asking how it goes (\"status?\", \"ne durumda?\", \"bitti mi?\") does not make it yours: the manager waits until the chat answered you, and a minute and a half more.",
   withYou_taken: "{task} is with you: the manager leaves it alone.",
   withYou_handedBack: "{task} is the manager's again.",
   withYou_wait: "With you: its chat waits for your reply",
@@ -1103,6 +1104,7 @@ const en = {
   msg_handedBack: "Handed back to the manager.",
   msg_handedBack_chat: "Handed back to the manager (you said so to its chat).",
   msg_handedBack_manager: "Handed back to the manager (you asked the manager).",
+  msg_askedStatus: "You asked its chat how it goes: the manager leaves this task alone until the chat answered, and a minute and a half more.",
   save_mode: "Saving",
   save_modeHint: "Saving mode uses fewer tokens. Each task gets a conversation of its own: answers and resumes go on in it, but a chat no longer carries every earlier task into each step (long conversations are read again with every step). What chats checked — a tool that is installed, a service that answers — is kept as facts and given to the next tasks, so it is not checked again.",
   facts_button: "Facts · {n}",
@@ -1176,6 +1178,8 @@ const en = {
   mgr_message: "You wrote",
   mgr_reply: "Its answer",
   mgr_notDone: "Not done — {n} of its steps could not be carried out:",
+  mgr_skippedPerson: "skipped: you wrote to its chat while the manager looked, so it was left to you",
+  mgr_skippedSteps: "{n} of its steps were skipped: you wrote to that chat while it looked, so they were left to you.",
 };
 
 export type Key = keyof typeof en;
@@ -1530,8 +1534,9 @@ const tr: Record<Key, string> = {
   withYou_mark: "Sende",
   withYou_strip: "Sende: bu görevi {agent} ile kendin yürütüyorsun. Yönetici karışmıyor; bitince raporu da seni bekliyor.",
   withYou_handBack: "Yöneticiye bırak",
+  withYou_handBackCard: "Görev yeniden yöneticiye geçer: sohbetine cevap verebilir, onaylayabilir, PR'larını birleştirebilir.",
   withYou_take: "Ben devam edeyim",
-  withYou_hint: "Bir sohbete yazınca — Terminal penceresinde ya da burada — görevi sende olur: yönetici ona cevap vermez, onaylamaz, taşımaz, sohbetini durdurmaz; o sohbete başka görev gitmez ve sen onaylayana kadar penceresi açık kalır. Yöneticiye geri bırakmak için buradaki düğmeye bas, sohbete \"yöneticiye raporla\" ya da \"yöneticiyle devam et\" yaz, ya da yöneticiye söyle.",
+  withYou_hint: "Bir sohbete yazınca — Terminal penceresinde ya da burada — görevi sende olur: yönetici ona cevap vermez, onaylamaz, taşımaz, sohbetini durdurmaz; o sohbete başka görev gitmez ve sen onaylayana kadar penceresi açık kalır. Yöneticiye geri bırakmak için buradaki ya da karttaki düğmeye bas, sohbete \"yöneticiye raporla\" ya da \"yöneticiyle devam et\" yaz, ya da yöneticiye söyle. Yalnız durumunu sormak (\"ne durumda?\", \"bitti mi?\") görevi sana geçirmez: yönetici sohbet sana cevap verene kadar ve ardından bir buçuk dakika bekler.",
   withYou_taken: "{task} sende: yönetici karışmıyor.",
   withYou_handedBack: "{task} yeniden yöneticide.",
   withYou_wait: "Sende: sohbet senin yanıtını bekliyor",
@@ -2291,6 +2296,7 @@ const tr: Record<Key, string> = {
   msg_handedBack: "Yöneticiye geri bırakıldı.",
   msg_handedBack_chat: "Yöneticiye geri bırakıldı (sohbete sen söyledin).",
   msg_handedBack_manager: "Yöneticiye geri bırakıldı (yöneticiye sen söyledin).",
+  msg_askedStatus: "Sohbetine durumunu sordun: sohbet cevap verene kadar ve ardından bir buçuk dakika yönetici bu göreve dokunmuyor.",
   mgr_approvals: "Onayladıkları",
   mgr_approvalsHint: "İstediğinde göz gezdir. Bir şey yanlışsa görevi kendi sayfasından yeniden aç.",
   appr_check: "Göz at",
@@ -2354,6 +2360,8 @@ const tr: Record<Key, string> = {
   mgr_message: "Senin yazdığın",
   mgr_reply: "Yanıtı",
   mgr_notDone: "Yapılamadı — {n} adımı uygulanamadı:",
+  mgr_skippedPerson: "atlandı: yönetici bakarken sohbetine sen yazdın, sana bırakıldı",
+  mgr_skippedSteps: "{n} adımı atlandı: yönetici bakarken o sohbete sen yazdın, sana bırakıldı.",
 };
 
 const dictionaries: Record<Lang, Record<Key, string>> = { en, tr };

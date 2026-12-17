@@ -504,7 +504,7 @@ Hayır. **Yeni proje** dosyayı yazar; görevler, promptlar ve sohbetler uygulam
 <details>
 <summary><b>Konuştuğum bir sohbete Ra yanıt verir mi?</b></summary>
 
-Hayır. Bir sohbete kendin yazdığın anda görevi **Sende** olur, sen geri bırakana kadar — görev çekmecesindeki düğmeyle, sohbete *"yöneticiye raporla"* ya da *"yöneticiyle devam et"* diyerek ya da Ra'ya söyleyerek.
+Hayır. Bir sohbete kendin yazdığın anda görevi **Sende** olur, sen geri bırakana kadar — kartın altındaki **Yöneticiye bırak** ile, sohbete *"yöneticiye raporla"* ya da *"yöneticiyle devam et"* diyerek ya da Ra'ya söyleyerek. Yalnız *"ne durumda?"* ya da *"bitti mi?"* diye sormak görevi almaz: Ra sohbet sana cevap verene kadar bekler, sonra devam eder.
 
 </details>
 

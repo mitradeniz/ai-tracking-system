@@ -153,6 +153,8 @@ export interface ManagerAction {
   task?: string;
   ok: boolean;
   detail: string;
+  /** Not carried out because the person wrote to the task's chat while the manager looked. */
+  skipped?: "person";
 }
 
 export interface ManagerRun {

@@ -48,6 +48,11 @@ export interface ManagerAction {
   task?: string;
   ok: boolean;
   detail: string;
+  /**
+   * Not carried out because the person wrote to the task's chat while the manager looked (or had just
+   * asked it how it goes): left to them, not a failure.
+   */
+  skipped?: "person";
 }
 
 export interface ManagerRun {
@@ -518,6 +523,9 @@ export class Supervisor extends EventEmitter {
     const ctxPlan = planFolder(filePath);
     // A look the person asked for also shows what was left for them.
     const attention = this.attention(key, board, effective, trigger === "manual" || asked);
+    // A task whose chat the person just asked how it goes is looked at again once that is over.
+    const glances = [...this.runs.glancing(key).values()].map((g) => g.until);
+    if (glances.length) this.schedule(key, Math.min(...glances) - Date.now() + 1000);
     const proposals = board.proposals.filter((p) => p.state === "open");
     const notes = openNotes(board);
     if (!asked && !attention.length && !proposals.length && !notes.length) {
@@ -573,6 +581,7 @@ export class Supervisor extends EventEmitter {
         firstUp: this.runs.firstUp(key),
         later: this.runs.store.later(key),
         withPerson: Object.fromEntries(this.runs.withPerson(key)),
+        glancing: Object.fromEntries(this.runs.glancing(key)),
         running: this.runs.health(key),
         ...(effective.fullAuthority && { inspect: settings.provider === "claude" ? ("commands" as const) : ("sandbox" as const) }),
         app: this.appSettings(key),
@@ -678,10 +687,12 @@ export class Supervisor extends EventEmitter {
     const out: Attention[] = [];
     // A task held back until a time is not for now.
     const held = this.runs.heldBack(key);
-    // The person works on it with its chat themselves: theirs until they hand it back.
+    // The person works on it with its chat themselves: theirs until they hand it back. Or they just
+    // asked its chat how it goes: left alone while they read the answer.
     const yours = this.runs.withPerson(key);
+    const glancing = this.runs.glancing(key);
     for (const view of board.tasks) {
-      if (held.has(view.task.id) || yours.has(view.task.id)) continue;
+      if (held.has(view.task.id) || yours.has(view.task.id) || glancing.has(view.task.id)) continue;
       if (!withLeft && this.leftFor.get(`${key}\u0000${view.task.id}`) === taskPrint(view)) continue;
       // Finished work that waits for approval, when the person let the manager approve it.
       if (view.status === "review") {
@@ -748,8 +759,8 @@ export class Supervisor extends EventEmitter {
     /** Tasks it put first in this look, in its order; chats whose settings it changed. */
     const first: string[] = [];
     const tuned = new Set<string>();
-    const done = (type: string, task: string | undefined, ok: boolean, detail: string) => {
-      run.actions.push({ type, ...(task && { task }), ok, detail: clip(detail, 500) });
+    const done = (type: string, task: string | undefined, ok: boolean, detail: string, skipped?: "person") => {
+      run.actions.push({ type, ...(task && { task }), ok, detail: clip(detail, 500), ...(skipped && { skipped }) });
       this.record(key, run);
     };
     const note = (task: string, message: string) =>
@@ -791,8 +802,13 @@ export class Supervisor extends EventEmitter {
     // go comes first, whatever the order it wrote.
     const held = this.runs.heldBack(key);
     const letsGo = (a: Record<string, unknown>) => a.type === "schedule" && (a.at === null || a.at === "" || a.at === undefined);
-    // Tasks the person works on with their chat: handed back first ("take"), or left alone.
+    // Tasks the person works on with their chat: handed back first ("take"), or left alone. What they
+    // took while this look went on, or whose chat they just asked how it goes, is skipped, not refused:
+    // it was not the manager's to do by the time it acted.
     const yours = this.runs.withPerson(key);
+    const glancing = this.runs.glancing(key);
+    const lookedAt = Date.parse(run.startedAt);
+    const meanwhile = (task: string) => glancing.has(task) || Date.parse(yours.get(task)?.since ?? "") >= lookedAt;
     const takes = (a: Record<string, unknown>) => a.type === "take";
     // A task it adds in its plan may be acted on in the same answer (sent, put first, held back):
     // actions on a task that is not on the board yet come after the plan is written.
@@ -829,12 +845,23 @@ export class Supervisor extends EventEmitter {
           done(type, task, true, `${task}: yours again`);
           continue;
         }
-        if (task && yours.has(task)) {
-          throw new Error(`The person talks with ${yours.get(task)!.agent} about ${task} themselves; it is left alone until they hand it back.`);
+        if (task && (yours.has(task) || glancing.has(task))) {
+          const who = yours.get(task)?.agent ?? glancing.get(task)!.agent;
+          if (meanwhile(task)) {
+            done(type, task, false, yours.has(task) ? `The person wrote to ${who} about ${task} while you looked; left to them.` : `The person asked ${who} how ${task} goes; left alone until ${localTime(glancing.get(task)!.until)}, then looked at again.`, "person");
+            continue;
+          }
+          throw new Error(`The person talks with ${who} about ${task} themselves; it is left alone until they hand it back.`);
         }
         const chatOf = typeof a.chat === "string" ? a.chat.trim() : "";
-        const talking = chatOf && ["stop", "fresh", "send"].includes(type) ? [...yours.entries()].find(([, w]) => w.agent === chatOf) : undefined;
-        if (talking) throw new Error(`The person talks with ${chatOf} about ${talking[0]} themselves; it is left alone until they hand it back.`);
+        const talking = chatOf && ["stop", "fresh", "send"].includes(type) ? [...yours.entries(), ...glancing.entries()].find(([, w]) => w.agent === chatOf) : undefined;
+        if (talking) {
+          if (meanwhile(talking[0])) {
+            done(type, task, false, `The person wrote to ${chatOf} about ${talking[0]} while you looked; left to them.`, "person");
+            continue;
+          }
+          throw new Error(`The person talks with ${chatOf} about ${talking[0]} themselves; it is left alone until they hand it back.`);
+        }
         // Held back until a time: let go first (schedule with "at": null), or leave it alone.
         if (task && held.has(task) && !["schedule", "leave", "close", "drop", "depend"].includes(type)) {
           const l = held.get(task)!;
@@ -1756,6 +1783,8 @@ export interface PromptContext {
   later?: Record<string, { at: string; by: string; note?: string }>;
   /** Tasks the person works on with their chat themselves. */
   withPerson?: Record<string, { agent: string; since: string }>;
+  /** Tasks whose chat the person just asked how it goes: left alone until then (epoch ms). */
+  glancing?: Record<string, { agent: string; until: number }>;
   /** The runs going on now. */
   running?: RunHealth[];
   /** With full authority: it may run read-only commands (Claude Code), or what its CLI's sandbox allows. */
@@ -1868,6 +1897,7 @@ function planText(
   firstUp: string[] = [],
   later: Record<string, { at: string; by: string; note?: string }> = {},
   withPerson: Record<string, { agent: string }> = {},
+  glancing: Record<string, { agent: string; until: number }> = {},
 ): string {
   return project.tasks
     .map((t) => {
@@ -1882,6 +1912,7 @@ function planText(
         at >= 0 ? `FIRST #${at + 1}` : "",
         l ? `LATER: held back until ${localTime(l.at)} (${l.by}${l.note ? `: ${clip(l.note, 80)}` : ""})` : "",
         withPerson[t.id] ? `WITH THE PERSON: they talk with ${withPerson[t.id]!.agent} about it themselves` : "",
+        glancing[t.id] && !withPerson[t.id] ? `THE PERSON ASKED ${glancing[t.id]!.agent} HOW IT GOES: leave it alone until ${localTime(glancing[t.id]!.until)}` : "",
         failed ? `failed ${failed}×` : "",
         back ? `sent back ${back}×` : "",
       ].filter(Boolean);
@@ -2142,7 +2173,7 @@ export function historyText(history: ManagerRun[]): string {
   for (const run of [...history].reverse()) {
     for (const a of run.actions) {
       if (lines.length >= HISTORY_ACTIONS) break;
-      lines.push(`- ${when(run.startedAt)} ${a.type}${a.task ? ` ${a.task}` : ""} ${a.ok ? "done" : "refused"} — ${clip(a.detail, 220)}`);
+      lines.push(`- ${when(run.startedAt)} ${a.type}${a.task ? ` ${a.task}` : ""} ${a.ok ? "done" : a.skipped ? "skipped (the person wrote to its chat meanwhile)" : "refused"} — ${clip(a.detail, 220)}`);
     }
   }
   const talks = history
@@ -2262,6 +2293,6 @@ CHATS (id | name | role${context.chats?.length ? " | CLI · model · effort · a
 ${chatsText(project, context.chats)}
 ${context.options?.length ? `\nCLI OPTIONS (models and efforts each CLI takes; "default" is the CLI's own)\n${context.options.join("\n")}\n` : ""}
 TASKS OF THE PLAN (id | title | chat | status | depends on | marks)
-${planText(project, board, context.firstUp, context.later, context.withPerson)}
+${planText(project, board, context.firstUp, context.later, context.withPerson, context.glancing)}
 `;
 }

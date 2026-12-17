@@ -66,3 +66,44 @@ export function handsToManager(text: string | null | undefined): boolean {
     /\b(?:continue|go on) with the manager\b/.test(t)
   );
 }
+
+/** Small words around a status question: "peki", "acaba", "şu an", "hey". */
+const AROUND = "(?:peki|acaba|şimdi|şuan|şu an|hocam|abi|selam|merhaba|hey|so|and|now|then|currently)";
+/** What a status question may be about: "#1044", "CI", "PR'lar", "testler", "staging". */
+const ABOUT =
+  "(?:#?\\d+|ve|and|the|ci|pr|prı|prlar|prler|prs|test|testler|tests|iş|işler|görev|task|birleştirme|merge|staging|deploy|dağıtım|kurulum|yükleme|build|derleme|sürüm|koşu|run|bu|o|son|this|it)";
+const STATUS = [
+  // Turkish
+  "ne durumda(?:yız|yiz|sın|sin|sınız|siniz|lar|ler)?",
+  "durum(?:u|un|unuz)?(?: ne| nedir| nasıl)?",
+  "son durum(?: ne| nedir| nasıl)?",
+  "(?:ne|hangi) aşamada(?:yız|yiz|sın|sin|sınız|siniz)?",
+  "ne(?:re)?de kaldı(?:n|k|nız)",
+  "nerdesin|neredesin|nerdeyiz|neredeyiz",
+  "bitti m[iı]|bitirdin m[iı]|tamamlandı m[ıi]|hazır m[ıi]",
+  "ne oldu|ne yapıyorsun|ne alemde(?:sin)?|naber|nasıl gidiyor",
+  "gelişme var m[ıi]|haber var m[ıi]|yeni (?:bir şey|bişey) var m[ıi]",
+  "ilerleme (?:ne|nasıl)",
+  // English
+  "status(?: update)?|whats the status|what is the status",
+  "where are (?:we|you)(?: at)?|hows it going|how is it going|how are things",
+  "any updates?|updates?|progress|are you done|is it done|done yet",
+].join("|");
+const ASKS_STATUS = new RegExp(`^(?:(?:${AROUND}|${ABOUT}) ){0,4}(?:${STATUS})(?: ${AROUND})?$`, "u");
+
+/**
+ * Whether what the person wrote to a chat only asks how it goes: "ne durumda?", "durum ne",
+ * "bitti mi", "CI ne durumda", "status?". The whole message, and a short one: anything that also
+ * tells the chat what to do ("ne durumda, birleştir") is not.
+ */
+export function asksStatus(text: string | null | undefined): boolean {
+  const t = (text ?? "")
+    .replace(/İ/g, "i")
+    .toLowerCase()
+    .replace(/['’`]/g, "")
+    .replace(/[?!.,;:…"“”()[\]{}*_~-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!t || t.split(" ").length > 7) return false;
+  return ASKS_STATUS.test(t);
+}
