@@ -892,6 +892,43 @@ describe("agent runners", () => {
     }
   });
 
+  it("sends a task the manager adds in the same answer, after the plan has added it", { timeout: 20000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    process.env.FAKE_SCENARIO = "done";
+    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    try {
+      await setRunner("b", { provider: "codex" });
+      await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      await waitFor("T3", "done");
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "codex", binary: FAKE, fullAuthority: true });
+      // It writes the send first and the new task in its plan: the plan goes first.
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({
+        actions: [
+          { type: "send", task: "T9", note: "a new demo request" },
+          { type: "send", task: "T8" },
+        ],
+        plan: { tasks: [{ id: "T9", title: "Demo request", agent: "b", instructions: "Answer the demo request." }], links: [], ignore: [] },
+        reply: "Added T9 and sent it.",
+      });
+      const before = (await managerState()).log.length;
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "yeni demo talebi geldi" });
+      let state = await managerState();
+      for (let i = 0; i < 250 && !(state.log.length > before && state.log[0]?.state === "done"); i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        state = await managerState();
+      }
+      const actions = state.log[0].actions as { type: string; ok: boolean; detail: string; task?: string }[];
+      expect(actions.map((a) => `${a.type}:${a.task ?? ""}:${a.ok}`)).toEqual(["plan::true", "send:T9:true", "send:T8:false"]);
+      expect(actions[0]!.detail).toContain("added T9");
+      expect(actions[2]!.detail).toMatch(/not in the plan/);
+      await waitFor("T9", "done");
+      const prompt = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!.stdin;
+      expect(prompt).toContain("the app adds the plan's tasks before such actions");
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
   it("keeps a task a chat holds when it moves it: the new chat starts it over; and takes out only tasks nobody started", { timeout: 20000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
     process.env.FAKE_SCENARIO = "sandbox";

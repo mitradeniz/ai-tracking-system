@@ -755,6 +755,38 @@ export class Supervisor extends EventEmitter {
     const note = (task: string, message: string) =>
       this.manager.addEvent(key, { type: "note", task, message: `Manager: ${message}`.slice(0, 2000) }, "manager").catch(() => undefined);
 
+    // The plan it wrote: tasks it adds, proposals it links or ignores.
+    const applyItsPlan = async (): Promise<void> => {
+      if (answer.plan && (answer.plan.tasks.length || answer.plan.links.length || answer.plan.ignore.length)) {
+        try {
+          // Work for later is held back from the moment it is added.
+          const holds: string[] = [];
+          const result = await applyPlan(this.manager, key, answer.plan, "manager", {
+            before: async (t) => {
+              if (!t.at) return;
+              const at = parseLocalTime(t.at);
+              if (!at) throw new Error(`"${t.at}" is not a date and time like "2026-12-09 10:00"; not added`);
+              await this.runs.holdBeforeAdding(key, t.id!, at, "manager", t.atNote);
+              holds.push(`${t.id} until ${localTime(at)}`);
+            },
+            undo: async (t) => {
+              if (t.at) await this.runs.store.setLater(key, t.id!, null);
+            },
+          });
+          const parts = [
+            result.created.length ? `added ${result.created.join(", ")}` : "",
+            holds.length ? `held back: ${holds.join(", ")}` : "",
+            result.linked.length ? `linked ${result.linked.length}` : "",
+            result.ignored.length ? `ignored ${result.ignored.length}` : "",
+            result.closedNotes ? `closed ${result.closedNotes} notes` : "",
+          ].filter(Boolean);
+          done("plan", undefined, result.errors.length === 0, [parts.join(", ") || "no change", ...result.errors].join(" · "));
+        } catch (e) {
+          done("plan", undefined, false, (e as Error).message);
+        }
+      }
+    };
+
     // Held back until a time: what it lets go in this look it may act on in this look too, so letting
     // go comes first, whatever the order it wrote.
     const held = this.runs.heldBack(key);
@@ -762,7 +794,26 @@ export class Supervisor extends EventEmitter {
     // Tasks the person works on with their chat: handed back first ("take"), or left alone.
     const yours = this.runs.withPerson(key);
     const takes = (a: Record<string, unknown>) => a.type === "take";
-    for (const a of [...answer.actions.filter(letsGo), ...answer.actions.filter(takes), ...answer.actions.filter((x) => !letsGo(x) && !takes(x))]) {
+    // A task it adds in its plan may be acted on in the same answer (sent, put first, held back):
+    // actions on a task that is not on the board yet come after the plan is written.
+    const PLAN = { type: "\u0000plan" };
+    const ordered = [...answer.actions.filter(letsGo), ...answer.actions.filter(takes), ...answer.actions.filter((x) => !letsGo(x) && !takes(x))];
+    const adds = Boolean(answer.plan?.tasks.length);
+    const onNew = (x: Record<string, unknown>) => {
+      if (!adds || typeof x.task !== "string") return false;
+      try {
+        return !this.manager.context(key).board.byId.has(x.task);
+      } catch {
+        return false;
+      }
+    };
+    for (const a of [...ordered.filter((x) => !onNew(x)), PLAN, ...ordered.filter(onNew)] as Array<Record<string, unknown>>) {
+      if (a === PLAN) {
+        await applyItsPlan();
+        // What it added held back until a time is left alone like the rest.
+        for (const [id, l] of this.runs.heldBack(key)) held.set(id, l);
+        continue;
+      }
       const type = String(a.type ?? "");
       const task = typeof a.task === "string" ? a.task : undefined;
       try {
@@ -1203,34 +1254,6 @@ export class Supervisor extends EventEmitter {
       done("notes", undefined, true, [added.length ? `kept: ${added.join(" | ")}` : "", drop.size ? `dropped: ${[...drop].map((n) => n.text).join(" | ")}` : ""].filter(Boolean).join(" · "));
     }
 
-    if (answer.plan && (answer.plan.tasks.length || answer.plan.links.length || answer.plan.ignore.length)) {
-      try {
-        // Work for later is held back from the moment it is added.
-        const holds: string[] = [];
-        const result = await applyPlan(this.manager, key, answer.plan, "manager", {
-          before: async (t) => {
-            if (!t.at) return;
-            const at = parseLocalTime(t.at);
-            if (!at) throw new Error(`"${t.at}" is not a date and time like "2026-12-09 10:00"; not added`);
-            await this.runs.holdBeforeAdding(key, t.id!, at, "manager", t.atNote);
-            holds.push(`${t.id} until ${localTime(at)}`);
-          },
-          undo: async (t) => {
-            if (t.at) await this.runs.store.setLater(key, t.id!, null);
-          },
-        });
-        const parts = [
-          result.created.length ? `added ${result.created.join(", ")}` : "",
-          holds.length ? `held back: ${holds.join(", ")}` : "",
-          result.linked.length ? `linked ${result.linked.length}` : "",
-          result.ignored.length ? `ignored ${result.ignored.length}` : "",
-          result.closedNotes ? `closed ${result.closedNotes} notes` : "",
-        ].filter(Boolean);
-        done("plan", undefined, result.errors.length === 0, [parts.join(", ") || "no change", ...result.errors].join(" · "));
-      } catch (e) {
-        done("plan", undefined, false, (e as Error).message);
-      }
-    }
   }
 
   /**
@@ -2197,6 +2220,7 @@ Write replies, notes, checks and the summary in ${language}.
 PLAN RULES
 ${PLAN_RULES}
 - A new task that is work for later ("tomorrow morning", "after the presentation", "not before 09:10") gets "at": the local date and time it may start, "YYYY-MM-DD HH:MM", and "atNote": why. It is held back from the moment it is added, like "schedule". Never add such a task without "at" to schedule it in a later look: automatic dispatch may send it in between.
+- To act on a task you add here in the same answer (send it, put it first, make it wait), give it an "id" that is not in the plan yet (like "T-F12-F1") and name that id in the action: the app adds the plan's tasks before such actions.
 - Write titles, instructions and acceptance in ${language}.
 
 Answer with one JSON object in a \`\`\`json fence, and nothing after it:
