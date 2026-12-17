@@ -195,6 +195,15 @@ const MAX_STOPS = 5;
 const MAX_CHAT_CHANGES = 2;
 const MAX_CHATS = 12;
 
+/** Whether a merge names PRs (#123) that no earlier merge of the task named. */
+export function newPrs(which: string, earlier: string[]): boolean {
+  const prs = (text: string) => new Set([...text.matchAll(/#(\d{1,7})\b/g)].map((m) => m[1]!));
+  const now = prs(which);
+  if (!now.size) return false;
+  const before = new Set(earlier.flatMap((text) => [...prs(text)]));
+  return [...now].every((n) => !before.has(n));
+}
+
 /** What a chat asked to merge its PRs may run for that one reply (Claude Code). */
 export const MERGE_TOOLS = [
   "Bash(git fetch:*)",
@@ -1021,17 +1030,31 @@ export class Supervisor extends EventEmitter {
           case "merge": {
             // A task in review merges its own PRs; with full authority a waiting task may also have the PRs it needs merged.
             if (!mergesGreen(settings) || (view.status !== "review" && !settings.fullAuthority)) throw new Error("Merging is not turned on.");
-            if (view.runtime.history.some((e) => e.type === "note" && e.message?.startsWith("Manager: asked to merge"))) {
-              throw new Error("Its chat was asked to merge once already; approve it, or it is left for the person.");
-            }
-            const open = view.runtime.issues.filter((i) => !i.state && i.kind !== "warning");
-            if (open.length) throw new Error("It has open problems; close them or leave it for the person.");
-            if (!item.canReply) throw new Error("Its chat has no session to continue; left for the person.");
             const which = typeof a.note === "string" ? a.note.trim() : "";
             if (view.status !== "review" && !which) throw new Error("Name the PRs to merge.");
+            // Once per task; a task that waits may come back for other PRs later (the next ones of its work).
+            const asked = view.runtime.history.filter((e) => e.type === "note" && e.message?.startsWith("Manager: asked to merge")).map((e) => e.message ?? "");
+            if (asked.length && (view.status === "review" || !newPrs(which, asked))) {
+              throw new Error("Its chat was asked to merge these once already; approve it, or it is left for the person.");
+            }
+            // The problems this merge answers (its request for the go-ahead, the bug its PRs fix) do not
+            // hold it back; any other open problem does, so it is never merged past one unseen.
+            const answers = new Set((Array.isArray(a.answers) ? a.answers : a.answers === undefined ? [] : [a.answers]).map(Number).filter((n) => Number.isInteger(n)));
+            const open = view.runtime.issues.map((i, index) => ({ i, index })).filter(({ i }) => !i.state && i.kind !== "warning");
+            const holding = open.filter(({ index }) => !answers.has(index));
+            if (holding.length) {
+              throw new Error(`Open problems hold it back: ${holding.map(({ i, index }) => `[${index}] ${clip(i.title, 120)}`).join("; ")}. Put the ones this merge answers in "answers", or leave it for the person.`);
+            }
+            if (!item.canReply) throw new Error("Its chat has no session to continue; left for the person.");
             await this.runs.reply(key, item.agent, mergeText(task, which || view.runtime.pr || "", settings.fullAuthority), task, { extraTools: MERGE_TOOLS, auto: true });
-            await note(task, `asked to merge${which ? ` — ${which}` : ""}`);
-            done(type, task, true, which || "asked its chat to merge its PRs");
+            // The chat has the go-ahead now: its request for it is answered. The rest (the bug its PRs
+            // fix, say) stays open until the chat reports again.
+            const answered = open.filter(({ index }) => answers.has(index));
+            const goAhead = answered.filter(({ i }) => i.kind === "needs-you");
+            if (goAhead.length) await this.manager.setIssueStates(key, task, goAhead.map(({ i, index }) => ({ index, title: i.title })), "resolved").catch(() => undefined);
+            const about = answered.length ? ` (answers: ${answered.map(({ i }) => clip(i.title, 80)).join("; ")})` : "";
+            await note(task, `asked to merge${which ? ` — ${which}` : ""}${about}`);
+            done(type, task, true, `${which || "asked its chat to merge its PRs"}${about}`);
             break;
           }
           case "reply": {
@@ -2022,7 +2045,7 @@ function reviewActions(s: ManagerSettings): string {
   const lines: string[] = [];
   if (reviewsWork(s)) {
     lines.push(
-      "- approve: you review finished work for the person. Accept a task IN REVIEW when the work does what the task and its acceptance ask. Look at the change yourself when you can, read-only: the chat's folder, git status/log/diff/show there, gh pr view/diff/checks for its PR (with --repo or the PR's URL); if you cannot, judge from the report and say so in \"note\". Gaps that do not stop other work do not hold it back: a test that is skipped or not in CI yet, a check only a person can do (comparing with a design, a real device), a small deviation the chat explains. Close those problems first (\"close\"), add real remaining work to the plan, put what the person may want to look at in \"check\" (what and how, in one or two sentences), and approve. Give the reason in \"note\".",
+      "- approve: you review finished work for the person. Accept a task IN REVIEW when the work does what the task and its acceptance ask. Look at the change yourself when you can, read-only: the chat's folder, git status/log/diff/show there, gh pr view/diff/checks for its PR (with --repo or the PR's URL); if you cannot, judge from the report and say so in \"note\". Gaps that do not stop other work do not hold it back: a test that is skipped or not in CI yet, a check only a person can do (comparing with a design, a real device), a small deviation the chat explains. Close those problems first as ignored (\"close\" with \"state\": \"ignored\"; resolved is only for what is fixed), add real remaining work to the plan, put what the person may want to look at in \"check\" (what and how, in one or two sentences), and approve. Give the reason in \"note\".",
       `- revise: send a task IN REVIEW back to its chat with what to fix ("text"), when the work does not do what was asked or its checks fail. At most ${MAX_SEND_BACKS} times per task; after that leave it for the person.`,
     );
   } else {
@@ -2032,21 +2055,25 @@ function reviewActions(s: ManagerSettings): string {
   }
   if (mergeAllowed(s) && s.fullAuthority) {
     lines.push(
-      "- merge: have a task's chat merge green PRs into main (\"note\": which PRs, in what order). For a task IN REVIEW that is good to approve: its own PRs. For a task that waits because PRs of other tasks are not in main yet: those PRs (name them). The chat merges only with green checks and reports again. Once per task.",
+      "- merge: have a task's chat merge green PRs into main (\"note\": which PRs, in what order, as #numbers). For a task IN REVIEW that is good to approve: its own PRs. For a task that waits because its PRs, or PRs of other tasks, are not in main yet: those PRs (name them). The chat merges only with green checks and reports again. Once per task and PRs. " + MERGE_ANSWERS,
     );
   } else if (mergeAllowed(s)) {
     lines.push(
-      "- merge: when a task IN REVIEW is good to approve but its own PRs are not merged into main yet, have its chat merge them (\"note\": which PRs, in what order). The chat merges only with green checks, then reports again and you approve it then. Once per task; do not use it for work that is not done, or whose PRs belong to other tasks or are already merged.",
+      "- merge: when a task IN REVIEW is good to approve but its own PRs are not merged into main yet, have its chat merge them (\"note\": which PRs, in what order). The chat merges only with green checks, then reports again and you approve it then. Once per task; do not use it for work that is not done, or whose PRs belong to other tasks or are already merged. " + MERGE_ANSWERS,
     );
   }
   return `\n${lines.join("\n")}`;
 }
 
+/** How the manager says which open problems a merge answers. */
+const MERGE_ANSWERS =
+  'Open problems hold a merge back unless it answers them: put their numbers in "answers" (the chat asking for the go-ahead to merge, the bug its PRs fix). The request for the go-ahead is closed once the chat has your message; the rest stay open until the chat reports again. Never close a problem as resolved just to merge.';
+
 function reviewShapes(s: ManagerSettings): string {
   if (!approves(s)) return "";
   return [
     reviewsWork(s) ? ',{"type":"approve","task":"<id>","note":"…","check":"…"},{"type":"revise","task":"<id>","text":"…"}' : ',{"type":"approve","task":"<id>","note":"…"}',
-    mergeAllowed(s) ? ',{"type":"merge","task":"<id>","note":"…"}' : "",
+    mergeAllowed(s) ? ',{"type":"merge","task":"<id>","note":"…","answers":[0]}' : "",
   ].join("");
 }
 
@@ -2136,7 +2163,7 @@ ACTIONS
 - allow: allow the refused steps of a task marked [safe], and let its chat go on.
 - wait: when a task cannot go on until other tasks of the plan are done, park it; it goes back to its chat when they are done.
 - resend: send a failed task again, with a short note on what to do differently.
-- close: mark problems of a task resolved or ignored when nothing has to be done about them.
+- close: mark problems of a task resolved (fixed: say so only when it is) or ignored (nothing has to be done about them, or a gap that stays, such as a check only a person can do).
 - leave: leave something for the person, in one clear sentence, when only they can do it.
 A problem titled "${WINDOW_ASKS}…" is Claude Code's own question in the chat's Terminal window, before or during its work: answer it with "choose" (the app picks that option in the window). Questions about the chat's own folders are answered by the app already; the full access warning is the person's. "This session belongs to another account" comes when a conversation started under another sign-in is resumed: pick "Copy to … and continue" when the person said so (a standing note) — the app then confirms Claude Code's "Copy this session to …?" itself —, or start a new conversation for the chat ("fresh"); otherwise leave it for the person.
 - schedule: hold a task back until a time ("task", "at": local date and time "YYYY-MM-DD HH:MM", "note": why; "at": null lets it go). When the person says to look at a task later — tomorrow, in two days at 10:00 — or, with full authority, when you decide it waits for a time: until then automatic dispatch does not send it and you leave it alone (LATER in the plan); at that time it goes first. Do not park such a task with "wait" or reopen it to keep it from starting: schedule it. Not for a task a chat is at work on; one its chat started and that waits goes back to the plan (its chat takes other work) and is sent again at that time. To act on a held task now, let it go and act in the same answer ("schedule" with "at": null, then "reply", say): the app lets it go first; a task that is ready goes to its chat as soon as it is let go.

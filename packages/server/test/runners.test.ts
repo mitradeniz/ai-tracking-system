@@ -616,6 +616,67 @@ describe("agent runners", () => {
     }
   });
 
+  it("merges a waiting task's PRs past the problems the merge answers, never past another one, and closes only its request for the go-ahead", { timeout: 25000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    process.env.FAKE_SCENARIO = "ask";
+    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    const look = async (actions: unknown[]) => {
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions, summary: "looked" });
+      const before = (await managerState()).log.length;
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "T3'ü ilerlet" });
+      let state = await managerState();
+      for (let i = 0; i < 250 && !(state.log.length > before && state.log[0]?.state === "done"); i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        state = await managerState();
+      }
+      return state.log[0].actions as { type: string; ok: boolean; detail: string }[];
+    };
+    const issues = async () => (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3").issues as { title: string; state?: string }[];
+    try {
+      await setRunner("b", { provider: "codex" });
+      await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      await waitFor("T3", "blocked");
+      // The chat fixed a bug in #12, made #13 to put it on staging, and asks for the go-ahead.
+      await call("POST", "/api/report", {
+        task: "T3",
+        status: "blocked",
+        reason: "#12 ve #13'ü bu sırayla birleştireyim mi?",
+        issues: [
+          { title: "#12 ve #13 için birleştirme izni", kind: "needs-you" },
+          { title: "Ataması olan sevkiyatta değişiklik uygulanmıyor", kind: "error" },
+          { title: "Veritabanı değişikliği gözden geçirilmedi", kind: "needs-you" },
+          { title: "Eski imaj hâlâ staging'de", kind: "warning" },
+        ],
+      });
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "codex", binary: FAKE, fullAuthority: true });
+      // Only the problems it answers: the one it did not name holds it back, by name.
+      let actions = await look([{ type: "merge", task: "T3", note: "#12, then #13", answers: [0, 1] }]);
+      expect(actions[0]).toMatchObject({ type: "merge", ok: false, detail: expect.stringMatching(/hold it back: \[2\] Veritabanı değişikliği gözden geçirilmedi\. Put the ones this merge answers in "answers"/) });
+      expect((await issues()).filter((i) => i.state)).toEqual([]);
+      // Once that is dealt with, the merge goes: its request for the go-ahead is closed, the bug stays open until the chat reports again.
+      actions = await look([
+        { type: "close", task: "T3", issues: [2], state: "ignored" },
+        { type: "merge", task: "T3", note: "#12, then #13", answers: [0, 1] },
+      ]);
+      expect(actions.map((a) => `${a.type}:${a.ok}`)).toEqual(["close:true", "merge:true"]);
+      expect(actions[1]!.detail).toMatch(/^#12, then #13 \(answers: #12 ve #13 için birleştirme izni; Ataması olan sevkiyatta değişiklik uygulanmıyor\)$/);
+      expect((await issues()).map((i) => i.state ?? "open")).toEqual(["resolved", "open", "ignored", "open"]);
+      const merged = async () => (await invocations()).some((i) => [...i.args, i.stdin].join("\n").includes("go into main now: #12, then #13"));
+      for (let i = 0; i < 50 && !(await merged()); i += 1) await new Promise((r) => setTimeout(r, 100));
+      expect(await merged()).toBe(true);
+      // The same PRs are not asked again; others of the same task are.
+      const { newPrs } = await import("../src/runners/supervisor.ts");
+      expect(newPrs("#12, then #13", ["Manager: asked to merge — #12, then #13"])).toBe(false);
+      expect(newPrs("#14 and #15", ["Manager: asked to merge — #12, then #13"])).toBe(true);
+      expect(newPrs("the PRs", ["Manager: asked to merge — #12"])).toBe(false);
+      const prompt = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!.stdin;
+      expect(prompt).toContain('"answers":[0]');
+      expect(prompt).toContain("Never close a problem as resolved just to merge.");
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
   it("acts with the person's authority only when given: grants what a sandbox kept out, moves a task, takes a duplicate out", { timeout: 30000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
     process.env.FAKE_SCENARIO = "sandbox";
