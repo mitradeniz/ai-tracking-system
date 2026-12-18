@@ -3,6 +3,7 @@ import { useI18n } from "../i18n.ts";
 import {
   heldUntil,
   withPerson,
+  windowOf,
   whenText,
   agentName,
   cardNote,
@@ -17,6 +18,7 @@ import { openAsks } from "@aitrack/core";
 import { asksWhileWatching, needsYou, needsYouNote } from "../waiting.ts";
 import { Bang, useNow } from "./Info.tsx";
 import { HandBack } from "./PersonControl.tsx";
+import { ShowWindow } from "./ShowWindow.tsx";
 
 interface Props {
   model: Model;
@@ -98,11 +100,21 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
       {note && <div className="note">{note}</div>}
     </button>
   );
-  if (!yours) return card;
+  // It runs in a Terminal window: one click brings that window to the front.
+  const win = windowOf(model, snap.id);
+  const placed = win ? (
+    <div className="card-wrap has-window">
+      {card}
+      <ShowWindow model={model} agent={win.agent} compact className="card-window" />
+    </div>
+  ) : (
+    card
+  );
+  if (!yours) return placed;
   // The person talks with its chat themselves: handed back to the manager here, in one click.
   return (
     <div className="card-with-you">
-      {card}
+      {placed}
       <HandBack model={model} taskId={snap.id} className="card-hand-back" />
     </div>
   );

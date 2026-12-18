@@ -5,6 +5,7 @@ import { useI18n, type Key, type T } from "../i18n.ts";
 import { activeRun, agentName, foreignSession, INSTALL, PROVIDER_LABEL, runnerOf, untilText, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
+import { ShowWindow } from "./ShowWindow.tsx";
 
 // Antigravity CLI follows Gemini CLI: Gemini is offered only to a chat that is set to it already.
 const PROVIDERS: RunnerProvider[] = ["manual", "codex", "claude", "copilot", "antigravity", "cursor", "deepseek", "custom"];
@@ -369,6 +370,7 @@ export function RunnerDialog({
                       : t(openWin.busy ? "win_busy" : "win_idle", { task: openWin.task })}
                     {openWin.relay === false && <span className="muted block">{t("win_noRelay")}</span>}
                   </span>
+                  <ShowWindow model={model} agent={agentId} className="btn tiny" onError={setError} />
                   <button
                     className="btn tiny"
                     disabled={busy}

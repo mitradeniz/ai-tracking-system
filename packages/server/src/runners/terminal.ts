@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
 
@@ -525,4 +525,85 @@ export function sameFolder(shown: string, known: string, home = homedir()): bool
   const a = norm(shown);
   const b = norm(known);
   return a === b || (a.startsWith("/private/") && a.slice(8) === b) || (b.startsWith("/private/") && b.slice(8) === a);
+}
+
+/** Brings the Terminal tab on a tty to the front: its window first, out of the Dock, that tab chosen. */
+const SHOW_TERMINAL = `on run argv
+  set t to item 1 of argv
+  tell application "Terminal"
+    repeat with w in windows
+      repeat with b in tabs of w
+        if tty of b is t then
+          if miniaturized of w then set miniaturized of w to false
+          set selected tab of w to b
+          set index of w to 1
+          activate
+          return "shown"
+        end if
+      end repeat
+    end repeat
+  end tell
+  return "none"
+end run`;
+
+/** The same for iTerm2: its window, tab and session. */
+const SHOW_ITERM = `on run argv
+  set t to item 1 of argv
+  tell application id "com.googlecode.iterm2"
+    repeat with w in windows
+      repeat with b in tabs of w
+        repeat with s in sessions of b
+          if tty of s is t then
+            select w
+            tell b to select
+            tell s to select
+            activate
+            return "shown"
+          end if
+        end repeat
+      end repeat
+    end repeat
+  end tell
+  return "none"
+end run`;
+
+/** What bringing a window to the front did: its tab is in front, it was not found, or only its app came to the front. */
+export type ShownWindow = "shown" | "none" | "activated";
+
+/** Runs a program and gives what it printed; it fails with what it said on stderr. */
+export function runProgram(command: string, args: string[], timeoutMs: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(command, args, { timeout: timeoutMs, encoding: "utf8" }, (error, stdout, stderr) => {
+      if (error) reject(new Error((stderr || error.message).trim()));
+      else resolve(stdout);
+    });
+  });
+}
+
+/**
+ * Brings the window a chat runs in to the front (macOS): the tab on its tty in Terminal or iTerm2,
+ * through AppleScript (macOS asks the person once to let the app control that terminal). In another
+ * terminal app only the app comes to the front.
+ */
+export async function showTerminalWindow(app: string, tty: string, run: typeof runProgram = runProgram): Promise<ShownWindow> {
+  const name = terminalAppName(app);
+  const script = /^terminal$/i.test(name) ? SHOW_TERMINAL : /^iterm/i.test(name) ? SHOW_ITERM : null;
+  if (!script || !tty) {
+    await run("open", ["-a", name], 10_000);
+    return "activated";
+  }
+  // Long enough for the person to answer macOS's question the first time.
+  const out = await run("osascript", ["-e", script, tty], 90_000);
+  return out.trim() === "shown" ? "shown" : "none";
+}
+
+/** The terminal (tty) a process runs on ("/dev/ttys003"), or null. */
+export async function ttyOfProcess(pid: number, run: typeof runProgram = runProgram): Promise<string | null> {
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  try {
+    const name = (await run("ps", ["-o", "tty=", "-p", String(pid)], 5000)).trim();
+    return /^ttys?\d+$|^tty[\w.]+$/.test(name) && name !== "??" ? `/dev/${name}` : null;
+  } catch {
+    return null;
+  }
 }

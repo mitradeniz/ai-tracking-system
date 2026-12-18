@@ -126,6 +126,9 @@ const DEEPSEEK_NO_KEY = /MISSING_CREDENTIAL[\s\S]*deepseek|no API key for provid
 
 export function localError(message: string, t: T): string {
   if (DEEPSEEK_NO_KEY.test(message)) return t("err_deepseekKey");
+  if (message.startsWith("macOS does not let the app control the terminal app.")) return t("err_automation");
+  if (message.startsWith("Its window was not found in the terminal app")) return t("err_windowGone");
+  if (message === "This chat has no open Terminal window.") return t("err_noWindow");
   let m = /^The project's code folder does not exist yet: (.+) \(settings\.repoPath in the project file\)\./.exec(message);
   if (m) return t("err_codeFolderMissing", { path: m[1]! });
   m = /^This chat's working folder was not found: (.+)\. Choose another one/.exec(message);
@@ -631,6 +634,11 @@ export function lastContextRun(model: Model, agentId: string): RunSummary | unde
 export function heldUntil(model: Model, taskId: string): { at: string; by: "person" | "manager"; note?: string } | undefined {
   const l = model.runners?.settings.later?.[taskId];
   return l && Date.parse(l.at) > Date.now() ? l : undefined;
+}
+
+/** The open Terminal window a task runs in, if any. */
+export function windowOf(model: Model, taskId: string): { agent: string; task: string } | undefined {
+  return model.runners?.windows?.find((w) => w.task === taskId);
 }
 
 /** The chat the person talks with about a task themselves, while the task is not done (the manager leaves it to them). */

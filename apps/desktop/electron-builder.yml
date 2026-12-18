@@ -21,6 +21,9 @@ fileAssociations:
     role: Editor
 mac:
   category: public.app-category.developer-tools
+  # "Show window" asks Terminal (or iTerm2) to bring a chat's window to the front: macOS shows this when it asks the person once.
+  extendInfo:
+    NSAppleEventsUsageDescription: AI Tracking System brings the Terminal window a chat works in to the front when you ask it to.
   target:
     - dmg
     - zip

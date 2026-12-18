@@ -10,7 +10,7 @@ import { asksStatus, handsToManager, limitReason, parseLimitReason, parseReports
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
-import { openInTerminal, promptArgument, RELAY, relayPython, terminalAppName, terminalScript } from "./terminal.ts";
+import { openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, terminalAppName, terminalScript, ttyOfProcess, type ShownWindow } from "./terminal.ts";
 import { TerminalWindows, type LiveWindow } from "./windows.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
 import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ProviderId, type RunUsage } from "./providers.ts";
@@ -201,6 +201,9 @@ const WATCH_GRACE_MS = 10 * 60_000;
  * and the spinner has not turned for this long: no turn went on there.
  */
 const WENT_ON_MS = 60_000;
+/** macOS refused to let the app control the terminal app (its Automation permission). */
+export const AUTOMATION_REFUSED =
+  "macOS does not let the app control the terminal app. Allow it in System Settings → Privacy & Security → Automation (AI Tracking System → Terminal), then try again.";
 /** The reason a task waits with when the report its turn ended with could not be read. */
 export const UNREAD_REPORT = "Its report could not be read, so the tracker did not take it: ";
 /** The note on such a task. */
@@ -468,6 +471,9 @@ export class RunManager extends EventEmitter {
 
   /** Opens a launcher in a terminal app; replaced in tests. */
   openTerminal: (app: string, file: string) => Promise<void> = openInTerminal;
+  /** Brings a window to the front by its tty, and finds the tty of a process (macOS; tests replace them). */
+  showWindowIn: (app: string, tty: string) => Promise<ShownWindow> = showTerminalWindow;
+  ttyOf: (pid: number) => Promise<string | null> = ttyOfProcess;
   /** The platform Terminal runs are allowed on (macOS); replaced in tests. */
   terminalPlatform: NodeJS.Platform = process.platform;
   /** Whether this Mac has the Python 3 a window's relay runs with; replaced in tests. */
@@ -2105,6 +2111,40 @@ export class RunManager extends EventEmitter {
    * Ends a chat's Terminal window (its Claude Code session; the conversation stays and can be resumed).
    * Closed by the person while its chat was at work on its task, that task waits (nobody is on it).
    */
+  /**
+   * Brings a chat's open Terminal window to the front, with the tab it runs in chosen, so the person
+   * finds it among their windows. Found by the tty of the process the window runs (its relay, or its
+   * launcher).
+   */
+  async showWindow(key: string, agent: string): Promise<{ shown: ShownWindow }> {
+    this.manager.context(key);
+    const w = this.terminals.of(key, agent);
+    if (!w) throw new HttpError(404, "This chat has no open Terminal window.");
+    if (process.platform !== "darwin" && this.showWindowIn === showTerminalWindow) throw new HttpError(409, "Bringing a Terminal window to the front works on macOS only.");
+    let tty: string | null = null;
+    for (const kind of ["relay", "pid"] as const) {
+      let pid = NaN;
+      try {
+        pid = Number.parseInt(readFileSync(this.terminals.file(w.run, kind), "utf8").trim(), 10);
+      } catch {
+        continue;
+      }
+      tty = await this.ttyOf(pid);
+      if (tty) break;
+    }
+    const app = w.app ?? terminalAppName(this.store.chat(key, agent).terminalApp);
+    let shown: ShownWindow;
+    try {
+      shown = await this.showWindowIn(app, tty ?? "");
+    } catch (e) {
+      const message = (e as Error).message;
+      if (/-1743|not authori[sz]ed|not allowed to send/i.test(message)) throw new HttpError(403, AUTOMATION_REFUSED);
+      throw new HttpError(500, `Could not bring its window to the front: ${clip(message, 300)}`);
+    }
+    if (shown === "none") throw new HttpError(404, "Its window was not found in the terminal app; it may have been closed there.");
+    return { shown };
+  }
+
   async closeWindow(key: string, agent: string, options: { byPerson?: boolean } = {}): Promise<boolean> {
     const w = this.terminals.of(key, agent);
     if (!w) return false;

@@ -596,6 +596,7 @@ export const api = {
     request<RunSummary>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/reply`, { text, task }),
   stopRun: (id: string) => request<RunSummary | { stopped: true }>("POST", `/api/runs/${enc(id)}/stop`, {}),
   closeWindow: (key: string, agent: string) => request<{ closed: boolean }>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/window/close`, {}),
+  showWindow: (key: string, agent: string) => request<{ shown: "shown" | "activated" }>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/window/show`, {}),
   stopAll: (key: string) => request<{ stopped: number }>("POST", `/api/projects/${enc(key)}/runs/stop`, {}),
   activeRuns: () => request<{ count: number }>("GET", "/api/runs/active").then((r) => r.count),
   /** A CLI waits for its usage limit: go on now. */

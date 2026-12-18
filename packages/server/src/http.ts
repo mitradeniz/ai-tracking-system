@@ -705,6 +705,11 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     if (!texts) throw new HttpError(400, '"texts" or "all" is required.');
     send(ctx.res, 200, { facts: await runs().removeFacts(key!, texts) });
   });
+  // Brings a chat's Terminal window to the front (macOS), with its tab chosen.
+  route("POST", "/api/projects/:key/agents/:agent/window/show", async (ctx, [key, agent]) => {
+    control(ctx);
+    send(ctx.res, 200, await runs().showWindow(key!, decodeURIComponent(agent!)));
+  });
   // Ends a chat's Terminal window (its session; the conversation can be resumed).
   route("POST", "/api/projects/:key/agents/:agent/window/close", async (ctx, [key, agent]) => {
     control(ctx);

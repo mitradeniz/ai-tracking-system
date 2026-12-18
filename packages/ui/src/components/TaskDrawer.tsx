@@ -24,12 +24,14 @@ import {
   type IssueChoice,
   type Model,
   type Problem,
+  windowOf,
 } from "../model.ts";
 import { allowSteps, choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, setProblemState, settledBy, type PermissionGrant } from "../problemActions.ts";
 import { usePlanEditing } from "../editing.ts";
 import { InfoTip, PromptPicker, useNow } from "./Info.tsx";
 import { LaterControl } from "./LaterControl.tsx";
 import { PersonControl } from "./PersonControl.tsx";
+import { ShowWindow } from "./ShowWindow.tsx";
 import { Markdown, splitReport } from "./Markdown.tsx";
 import { RunLog, StopButton, stopRun } from "./Runners.tsx";
 import { StepList } from "./StepList.tsx";
@@ -395,6 +397,12 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
 
             {(s === "dispatched" || s === "in_progress" || s === "blocked" || s === "failed" || s === "review") && (
               <PersonControl model={model} taskId={task.id} onInfo={(m) => onInfo?.(m)} onError={onError} />
+            )}
+
+            {windowOf(model, task.id) && (
+              <div className="row later-row">
+                <ShowWindow model={model} agent={windowOf(model, task.id)!.agent} onError={onError} />
+              </div>
             )}
 
             {running && (

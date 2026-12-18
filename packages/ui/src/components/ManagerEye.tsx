@@ -9,6 +9,7 @@ import { waitingForYou } from "../waiting.ts";
 import { useNow } from "./Info.tsx";
 import { NotDone, Skipped } from "./ManagerNotDone.tsx";
 import { HandBack, HandBackAll, tasksWithPerson } from "./PersonControl.tsx";
+import { ShowWindow } from "./ShowWindow.tsx";
 import { CLI_NAME } from "./NewProject.tsx";
 import { QuickTask } from "./QuickTask.tsx";
 
@@ -669,7 +670,12 @@ export function ManagerEye({
                       {w.run?.lastMessage && w.run.lastMessage !== w.activity && <p className="holo-quote">{clip(w.run.lastMessage, 600)}</p>}
                     </>
                   }
-                  action={<ShowInApp label={t("eye_showInApp")} onClick={() => onOpenTask(w.task)} />}
+                  action={
+                    <div className="holo-actions">
+                      {w.inWindow && <ShowWindow model={model} agent={w.agent} className="holo-go" />}
+                      <ShowInApp label={t("eye_showInApp")} onClick={() => onOpenTask(w.task)} />
+                    </div>
+                  }
                 />
               ))
             )}

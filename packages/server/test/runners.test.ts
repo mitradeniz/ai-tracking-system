@@ -15,7 +15,7 @@ import { normalizeRunner, RunnerStore } from "../src/runners/store.ts";
 import { sweepTempFiles, writeFileAtomic } from "../src/store.ts";
 import { similarText } from "../src/runners/supervisor.ts";
 import { buildInvocation, DEFAULT_RUNNER, OutputParser, splitArgs } from "../src/runners/providers.ts";
-import { menuKeys, pasteKeys, promptArgument, readQuestion, RELAY, relayPython, sameFolder, screenText, shq, terminalAppName, terminalScript } from "../src/runners/terminal.ts";
+import { menuKeys, pasteKeys, promptArgument, readQuestion, RELAY, relayPython, sameFolder, screenText, showTerminalWindow, shq, terminalAppName, terminalScript, ttyOfProcess } from "../src/runners/terminal.ts";
 import { spinning, TerminalWindows, type LiveWindow } from "../src/runners/windows.ts";
 import { WINDOW_ASKS } from "@aitrack/core";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -2789,6 +2789,57 @@ describe("Terminal runs (computer use)", () => {
     } finally {
       delete process.env.FAKE_MANAGER_ANSWER;
     }
+  });
+
+  it("brings a chat's Terminal window to the front by the tty of the process it runs", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    const calls: string[][] = [];
+    const ttys: number[] = [];
+    running.runs.ttyOf = async (pid) => {
+      ttys.push(pid);
+      return "/dev/ttys009";
+    };
+    running.runs.showWindowIn = async (app, tty) => {
+      calls.push([app, tty]);
+      return "shown";
+    };
+    // The control token is needed.
+    expect((await call("POST", `/api/projects/${key}/agents/b/window/show`, {}, false)).status).toBe(401);
+    expect((await call("POST", `/api/projects/${key}/agents/b/window/show`, {})).json).toEqual({ shown: "shown" });
+    expect(ttys).toEqual([relay.pid]);
+    expect(calls).toEqual([["Terminal", "/dev/ttys009"]]);
+    // A chat with no window, a window gone from the terminal app, and macOS refusing: said so.
+    expect((await call("POST", `/api/projects/${key}/agents/c/window/show`, {})).status).toBe(404);
+    running.runs.showWindowIn = async () => "none";
+    expect((await call("POST", `/api/projects/${key}/agents/b/window/show`, {})).json.error).toMatch(/not found in the terminal app/);
+    running.runs.showWindowIn = async () => {
+      throw new Error("execution error: Not authorized to send Apple events to Terminal. (-1743)");
+    };
+    const refused = await call("POST", `/api/projects/${key}/agents/b/window/show`, {});
+    expect(refused.status).toBe(403);
+    expect(refused.json.error).toMatch(/^macOS does not let the app control the terminal app/);
+  });
+
+  it("asks Terminal or iTerm2 for the tab on a tty, and only brings another terminal app to the front", async () => {
+    const ran: Array<{ command: string; args: string[] }> = [];
+    const run = (answer: string) => async (command: string, args: string[]) => {
+      ran.push({ command, args });
+      return answer;
+    };
+    expect(await showTerminalWindow("Terminal", "/dev/ttys003", run("shown\n"))).toBe("shown");
+    expect(ran[0]!.command).toBe("osascript");
+    expect(ran[0]!.args.at(-1)).toBe("/dev/ttys003");
+    expect(ran[0]!.args[1]).toMatch(/tell application "Terminal"[\s\S]*set index of w to 1/);
+    expect(await showTerminalWindow("iTerm2", "/dev/ttys004", run("none"))).toBe("none");
+    expect(ran[1]!.args[1]).toMatch(/com\.googlecode\.iterm2/);
+    expect(await showTerminalWindow("Warp", "/dev/ttys005", run(""))).toBe("activated");
+    expect(ran[2]).toEqual({ command: "open", args: ["-a", "Warp"] });
+    expect(await ttyOfProcess(42, run(" ttys003\n"))).toBe("/dev/ttys003");
+    expect(await ttyOfProcess(42, run("??\n"))).toBeNull();
+    expect(await ttyOfProcess(0, run("ttys001"))).toBeNull();
   });
 
   it("does not take a finished turn's line, drawn again as the person types, for a turn going on", () => {

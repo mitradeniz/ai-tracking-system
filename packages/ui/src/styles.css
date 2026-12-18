@@ -6826,9 +6826,44 @@ details.advanced[open] {
   display: flex;
   flex-direction: column;
 }
-.card-with-you > .card {
+.card-with-you > .card,
+.card-with-you > .card-wrap > .card {
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
+}
+/* A card whose task runs in a Terminal window: its icon brings that window to the front. */
+.card-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.card-wrap.has-window > .card .title,
+.card-wrap.has-window > .card .note {
+  padding-right: 26px;
+}
+.card-wrap.has-window > .card .ask-chip {
+  max-width: calc(100% - 26px);
+}
+.card-window {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  font-size: 12px;
+  line-height: 1;
+  padding: 3px 4px;
+  border-radius: 6px;
+  border: 1px solid var(--edge);
+  background: var(--glass-2);
+  cursor: pointer;
+  opacity: 0.8;
+}
+.card-window:hover {
+  opacity: 1;
+  border-color: var(--edge-strong);
+}
+.card-window:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .card-hand-back {
   text-align: right;
