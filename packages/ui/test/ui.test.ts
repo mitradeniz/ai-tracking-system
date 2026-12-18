@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { splitReport } from "../src/components/Markdown.tsx";
+import { tasksWithPerson } from "../src/components/PersonControl.tsx";
 import type { TaskSnapshot } from "@aitrack/core";
 import type { RunSummary } from "../src/api.ts";
 import { translator } from "../src/i18n.ts";
@@ -315,6 +316,28 @@ describe("refused steps and decisions", () => {
     expect(waitingForYou(model, log, { fullAuthority: true }, t).map((i) => i.task ?? null)).toEqual(["T2", null]);
     // An item keeps its id while it says the same thing.
     expect(waitingForYou(model, log, { fullAuthority: false }, t)[0]!.id).toBe(items[0]!.id);
+  });
+
+  it("lists the tasks that are with the person, to hand them all back at once", () => {
+    const snaps = [
+      { id: "T1", agent: "c", status: "blocked", reasons: [], issues: [] },
+      { id: "T2", agent: "d", status: "in_progress", reasons: [], issues: [] },
+      { id: "T3", agent: "c", status: "done", reasons: [], issues: [] },
+      { id: "T4", agent: "c", status: "in_progress", reasons: [], issues: [] },
+    ] as unknown as TaskSnapshot[];
+    const model = {
+      task: new Map(["T1", "T2", "T3", "T4"].map((id) => [id, { id, title: id, agent: "c" }])),
+      snap: new Map(snaps.map((s) => [s.id, s])),
+      runners: {
+        runs: [],
+        settings: { chats: {}, withPerson: { T1: { agent: "c", since: "x" }, T2: { agent: "c", since: "x" }, T3: { agent: "c", since: "x" }, T4: { agent: "c", since: "x" } } },
+      },
+    } as unknown as Model;
+    // Done, or gone to another chat since: no longer theirs.
+    expect(tasksWithPerson(model)).toEqual([
+      { task: "T1", agent: "c" },
+      { task: "T4", agent: "c" },
+    ]);
   });
 
   it("tells when a chat's saved conversation is another CLI's", () => {

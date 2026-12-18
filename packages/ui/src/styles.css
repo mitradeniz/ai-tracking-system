@@ -455,6 +455,12 @@ a {
 .count.needs-you b {
   color: var(--needs, #f0b44c);
 }
+/* Tasks the person talks about with their chats: one click (and a confirmation) hands them all back. */
+.count.with-you {
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
 
 .pill.needs_you {
   color: #1a1200;
@@ -5902,6 +5908,19 @@ details.advanced[open] {
 }
 .eye-holo h4.holo-waiting-head {
   color: var(--holo-warn);
+}
+.eye-holo .holo-with-you {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.eye-holo .holo-with-you .holo-what {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .holo-ask {
   flex-shrink: 0;

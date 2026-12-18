@@ -89,11 +89,11 @@ const STATUS = [
   "where are (?:we|you)(?: at)?|hows it going|how is it going|how are things",
   "any updates?|updates?|progress|are you done|is it done|done yet",
 ].join("|");
-const ASKS_STATUS = new RegExp(`^(?:(?:${AROUND}|${ABOUT}) ){0,4}(?:${STATUS})(?: ${AROUND})?$`, "u");
+const ASKS_STATUS = new RegExp(`^(?:(?:${AROUND}|${ABOUT}) ){0,4}(?:${STATUS})(?: (?:${AROUND}|${ABOUT})){0,3}$`, "u");
 
 /**
  * Whether what the person wrote to a chat only asks how it goes: "ne durumda?", "durum ne",
- * "bitti mi", "CI ne durumda", "status?". The whole message, and a short one: anything that also
+ * "bitti mi", "CI ne durumda", "bitti mi bu task", "status?". The whole message, and a short one: anything that also
  * tells the chat what to do ("ne durumda, birleştir") is not.
  */
 export function asksStatus(text: string | null | undefined): boolean {

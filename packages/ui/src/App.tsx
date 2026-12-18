@@ -8,6 +8,7 @@ import { CodeFolderBanner, ProjectList, ProjectSettingsDialog, RemoveProjectDial
 import { AutoDispatch, RunnerDialog } from "./components/Runners.tsx";
 import { ManagerDialog, ManagerSwitch } from "./components/Manager.tsx";
 import { ManagerEye } from "./components/ManagerEye.tsx";
+import { HandBackAll, tasksWithPerson } from "./components/PersonControl.tsx";
 import { useEyeOverview } from "./eyeOverview.ts";
 import { ProposalsDialog, ProposalsStrip } from "./components/Proposals.tsx";
 import { SettingsDialog } from "./components/Settings.tsx";
@@ -383,6 +384,11 @@ export function App() {
                         >
                           {t("count_needsYou")} <b>{forYou.size}</b>
                         </button>
+                      )}
+                      {model && (
+                        <HandBackAll model={model} className="count with-you" onDone={(m) => toast(m, "done")} onError={(m) => toast(m, "failed")}>
+                          👤 {t("withYou_mark")} <b>{tasksWithPerson(model).length}</b>
+                        </HandBackAll>
                       )}
                       <span className="count blocked">
                         {t("count_blocked")} <b>{counts.blocked + counts.failed}</b>

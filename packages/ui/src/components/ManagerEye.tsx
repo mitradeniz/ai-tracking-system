@@ -8,7 +8,7 @@ import { readJson, usePref, usePrefsTick } from "../prefs.ts";
 import { waitingForYou } from "../waiting.ts";
 import { useNow } from "./Info.tsx";
 import { NotDone, Skipped } from "./ManagerNotDone.tsx";
-import { HandBack } from "./PersonControl.tsx";
+import { HandBack, HandBackAll, tasksWithPerson } from "./PersonControl.tsx";
 import { CLI_NAME } from "./NewProject.tsx";
 import { QuickTask } from "./QuickTask.tsx";
 
@@ -513,6 +513,24 @@ export function ManagerEye({
               </div>
             </div>
 
+            {tasksWithPerson(model).length > 0 && (
+              <div className="holo-with-you" style={line()}>
+                <span className="holo-what">{t("eye_withYou", { tasks: tasksWithPerson(model).map((x) => x.task).join(", ") })}</span>
+                <HandBackAll
+                  model={model}
+                  className="holo-go"
+                  onDone={(m) => {
+                    setFlash(m);
+                    window.setTimeout(() => setFlash((cur) => (cur === m ? null : cur)), 6000);
+                  }}
+                  onError={(m) => {
+                    setFlash(`⚠ ${m}`);
+                    window.setTimeout(() => setFlash((cur) => (cur === `⚠ ${m}` ? null : cur)), 6000);
+                  }}
+                />
+              </div>
+            )}
+            {flash && !waiting.length && <p className={flash.startsWith("⚠") ? "holo-err" : "holo-flash"}>{flash}</p>}
             {waiting.length > 0 && (
               <>
                 <h4 className="holo-waiting-head" style={line()}>

@@ -513,6 +513,9 @@ describe("what a chat says about the person", () => {
       "what's the status?",
       "how's it going?",
       "any updates?",
+      "bitti mi bu task",
+      "ne durumda task",
+      "ne durumda bu iş",
     ]) {
       expect(asksStatus(text), text).toBe(true);
     }
@@ -527,6 +530,8 @@ describe("what a chat says about the person", () => {
       "durum ne olursa olsun devam et",
       "the login page is broken, what's the status",
       "yöneticiye raporla",
+      "ne durumda devam",
+      "bitti mi bu task, kendini done yap",
       "",
     ]) {
       expect(asksStatus(text), text).toBe(false);
