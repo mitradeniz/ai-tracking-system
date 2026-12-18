@@ -13,7 +13,8 @@ import {
   statusLabel,
   type Model,
 } from "../model.ts";
-import { needsYou, needsYouNote } from "../waiting.ts";
+import { openAsks } from "@aitrack/core";
+import { asksWhileWatching, needsYou, needsYouNote } from "../waiting.ts";
 import { Bang, useNow } from "./Info.tsx";
 import { HandBack } from "./PersonControl.tsx";
 
@@ -33,6 +34,9 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
   const held = heldUntil(model, snap.id);
   const yours = withPerson(model, snap.id);
   const shown = shownStatus(snap, needsYou(model, t));
+  // It asks something while it watches what it started: the manager answers it (red), or the person (amber).
+  const ask = asksWhileWatching(snap) ? openAsks(snap.issues)[0]!.issue : undefined;
+  const askMine = Boolean(ask) && needsYou(model, t).has(snap.id);
   const note = (shown === "needs_you" && needsYouNote(model, snap.id, snap.status, t)) || cardNote(model, snap, t);
   const problems = problemsOf(model, snap, t);
   const run = model.runners?.runs.find((r) => r.task === snap.id && r.state === "running");
@@ -86,6 +90,11 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
         <span className={`pill ${snap.dispatchable ? "sendable" : statusClass(snap, shown)}`}>{snap.dispatchable ? t("sendable") : statusLabel(snap, shown, t)}</span>
       </div>
       <div className="title">{task.title}</div>
+      {ask && (
+        <div className={`ask-chip ${askMine ? "mine" : "manager"}`} title={`${ask.title}${ask.detail ? `\n${ask.detail}` : ""}`}>
+          <span aria-hidden="true">{askMine ? "🟠" : "🔴"}</span> {t(askMine ? "ask_person" : "ask_manager")} · {ask.title}
+        </div>
+      )}
       {note && <div className="note">{note}</div>}
     </button>
   );

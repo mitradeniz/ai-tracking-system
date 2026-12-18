@@ -11,6 +11,7 @@ import {
   parseLimitReason,
   parsePlan,
   permissionGrant,
+  openAsks,
   REFUSED,
   WINDOW_ASKS,
   type Board,
@@ -276,6 +277,12 @@ export interface Attention {
   provider: string;
   canReply: boolean;
   stopped: boolean;
+  /**
+   * A task in progress whose chat watches what it started (its turn over, its window free): it asks
+   * something now ("asks": an open "needs-you" problem), or the person's message names it ("named").
+   * An answer goes into its session; the watch goes on.
+   */
+  watching?: "asks" | "named";
   /** Where its chat worked (finished tasks): the manager may read it when it reviews the work. */
   folder?: string;
 }
@@ -382,7 +389,9 @@ export class Supervisor extends EventEmitter {
     }
     const out: Array<{ task: string; message: string }> = [];
     for (const view of board.tasks) {
-      if (view.status !== "blocked" && view.status !== "failed" && view.status !== "review") continue;
+      // A task that watches what it started and asks something now waits for the person too, once left to them.
+      const asking = view.status === "in_progress" && openAsks(view.runtime.issues).length > 0;
+      if (view.status !== "blocked" && view.status !== "failed" && view.status !== "review" && !asking) continue;
       const history = view.runtime.history;
       let message: string | undefined;
       for (let i = history.length - 1; i >= 0; i -= 1) {
@@ -394,8 +403,9 @@ export class Supervisor extends EventEmitter {
           }
           continue;
         }
-        // The task changed after it: what the manager wrote then is not about now.
-        if (e.type !== "progress") break;
+        // The task changed after it: what the manager wrote then is not about now. (For a watching task,
+        // a later report is such a change.)
+        if (e.type !== "progress" || asking) break;
       }
       if (message) out.push({ task: view.task.id, message: clip(message, 500) });
     }
@@ -521,8 +531,9 @@ export class Supervisor extends EventEmitter {
     const effective: ManagerSettings = { ...settings, ...(asked && { approveDone: true, review: undefined }), ...(settings.fullAuthority && { resumeStopped: true }) };
     const { project, board, filePath } = this.manager.context(key);
     const ctxPlan = planFolder(filePath);
-    // A look the person asked for also shows what was left for them.
-    const attention = this.attention(key, board, effective, trigger === "manual" || asked);
+    // A look the person asked for also shows what was left for them, and the tasks their message names.
+    const named = new Set(asked ? board.tasks.map((v) => v.task.id).filter((id) => messages.some((m) => namesTask(m, id))) : []);
+    const attention = this.attention(key, board, effective, trigger === "manual" || asked, named);
     // A task whose chat the person just asked how it goes is looked at again once that is over.
     const glances = [...this.runs.glancing(key).values()].map((g) => g.until);
     if (glances.length) this.schedule(key, Math.min(...glances) - Date.now() + 1000);
@@ -683,7 +694,7 @@ export class Supervisor extends EventEmitter {
   }
 
   /** Tasks that wait for the person and that the manager may act on. */
-  private attention(key: string, board: Board, settings: ManagerSettings, withLeft = false): Attention[] {
+  private attention(key: string, board: Board, settings: ManagerSettings, withLeft = false, named: ReadonlySet<string> = new Set()): Attention[] {
     const out: Attention[] = [];
     // A task held back until a time is not for now.
     const held = this.runs.heldBack(key);
@@ -716,6 +727,25 @@ export class Supervisor extends EventEmitter {
           canReply: runner.provider !== "manual" && Boolean(lastRun?.sessionId || runner.sessionId),
           stopped: false,
           ...(folder && { folder }),
+        });
+        continue;
+      }
+      // In progress, its chat watching what it started, and it asks something now (or the person asks
+      // about it): answered while the watch goes on, when its chat's turn is over.
+      if (view.status === "in_progress") {
+        const asks = openAsks(view.runtime.issues).length > 0;
+        if (!asks && !named.has(view.task.id)) continue;
+        const agent = view.runtime.agent ?? view.task.agent;
+        if (this.runs.isBusy(key, agent) || this.runs.isLimited(key, agent)) continue;
+        const runner = this.runs.store.chat(key, agent);
+        const lastRun = this.runs.state(key).runs.find((r) => r.task === view.task.id && r.agent === agent);
+        out.push({
+          view,
+          agent,
+          provider: runner.provider,
+          canReply: runner.provider !== "manual" && Boolean(lastRun?.sessionId || runner.sessionId),
+          stopped: false,
+          watching: asks ? "asks" : "named",
         });
         continue;
       }
@@ -1145,6 +1175,11 @@ export class Supervisor extends EventEmitter {
               throw new Error(`You sent nearly the same reply ${Math.max(1, Math.round((Date.now() - before.at) / 60_000))} min ago; it got it. Wait for what it is doing, or tell it something new.`);
             }
             await this.say(key, item, view, text);
+            // What a watching chat asked is answered by the reply: it asks again in its next report if not.
+            if (item.watching === "asks") {
+              const answered = openAsks(view.runtime.issues).map(({ issue, index }) => ({ index, title: issue.title }));
+              if (answered.length) await this.manager.setIssueStates(key, task, answered, "resolved").catch(() => undefined);
+            }
             this.lastReplies.set(`${key}\u0000${task}`, { at: Date.now(), text });
             if (this.lastReplies.size > 500) this.lastReplies.delete(this.lastReplies.keys().next().value!);
             await note(task, `replied — ${text}`);
@@ -1573,10 +1608,12 @@ export class Supervisor extends EventEmitter {
     // A Terminal chat: the app types the message into its open window (or opens one), unless it cannot now.
     const blocked = this.runs.terminalBlocker(key, item.agent);
     if (blocked) throw new Error(/Python|macOS/.test(blocked) ? `${blocked}; left for the person.` : `Not now: ${blocked}.`);
-    if (item.canReply && view.status === "blocked") {
+    if (item.canReply && (view.status === "blocked" || item.watching)) {
       await this.runs.reply(key, item.agent, text, view.task.id);
       return;
     }
+    // A task its chat still works on is not sent again: there is no session to write into.
+    if (item.watching) throw new Error("Its chat has no session to write into; left for the person.");
     await this.runs.start(key, view.task.id, item.agent, { auto: true, extra: text });
   }
 
@@ -2025,6 +2062,14 @@ function lastEvent(v: TaskView): string | undefined {
   return undefined;
 }
 
+/** Whether the person's message names a task by its id ("T-F145", not "T-F145-F1"). */
+export function namesTask(message: string, id: string): boolean {
+  const at = message.indexOf(id);
+  if (at < 0) return false;
+  const re = new RegExp(`(^|[^\\w-])${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "u");
+  return re.test(message);
+}
+
 function attentionText(a: Attention, settings: ManagerSettings): string {
   const v = a.view;
   if (v.status === "review") {
@@ -2047,8 +2092,14 @@ function attentionText(a: Attention, settings: ManagerSettings): string {
     }
     return lines.join("\n");
   }
+  const watching =
+    a.watching === "asks"
+      ? " · WATCHING WHAT IT STARTED AND ASKS YOU NOW (its needs-you problem below): answer it; your answer goes into its session and the watch goes on"
+      : a.watching === "named"
+        ? " · WATCHING WHAT IT STARTED; THE PERSON'S MESSAGE ASKS ABOUT IT: do what they ask; your answer goes into its session and the watch goes on"
+        : "";
   const lines = [
-    `### ${v.task.id} · ${clip(v.task.title, 100)} · chat ${a.agent} (${a.provider === "manual" ? "run by hand: you cannot reply, only leave it for the person" : a.canReply ? `${a.provider}, can reply` : `${a.provider}, no session: a reply sends the task again`}) · ${v.status}${a.stopped ? " · STOPPED BY THE PERSON" : ""}`,
+    `### ${v.task.id} · ${clip(v.task.title, 100)} · chat ${a.agent} (${a.provider === "manual" ? "run by hand: you cannot reply, only leave it for the person" : a.canReply ? `${a.provider}, can reply` : `${a.provider}, no session: a reply sends the task again`}) · ${v.status}${a.stopped ? " · STOPPED BY THE PERSON" : ""}${watching}`,
   ];
   if (v.runtime.reason) lines.push(`Reason: ${clip(v.runtime.reason, 800)}`);
   const round = v.reasons.find((r) => r.kind === "wait_cycle");
@@ -2262,7 +2313,7 @@ Answer with one JSON object in a \`\`\`json fence, and nothing after it:
   }${chatsPolicy(settings) === "never" ? "" : ',{"type":"addChat","name":"…","role":"…","like":"<chat id>","note":"…"},{"type":"removeChat","chat":"<chat id>","to":"<chat id>","note":"…"}'}],"plan":${PLAN_SHAPE},"remember":["<a standing note>"],"forget":[0],"summary":"<what you did, in one or two sentences>"${messages.length ? ',"reply":"<your answer to the person>"' : ""}}
 Leave out what you do not use.
 
-${fromPerson}ATTENTION (tasks waiting for a decision, failed${approves(settings) ? ", or finished and waiting for approval" : ""})
+${fromPerson}ATTENTION (tasks waiting for a decision, failed, in progress but asking something while they watch what they started${approves(settings) ? ", or finished and waiting for approval" : ""}. A task in progress here is not stuck: answer what it asks, or leave it for the person; do not stop, resend or settle it)
 ${attention.length ? attention.map((a) => attentionText(a, settings)).join("\n\n") : "(none)"}
 
 ${historyText(history)}STANDING NOTES (kept across your looks; follow them, keep them true)

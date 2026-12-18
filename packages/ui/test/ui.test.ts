@@ -6,7 +6,7 @@ import type { RunSummary } from "../src/api.ts";
 import { translator } from "../src/i18n.ts";
 import { askedIn, atWork, cardNote, explainStep, foreignSession, localMessage, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy } from "../src/problemActions.ts";
-import { needsYou, waitingForYou } from "../src/waiting.ts";
+import { asksWhileWatching, needsYou, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
 
 describe("permission rules", () => {
@@ -198,6 +198,35 @@ describe("refused steps and decisions", () => {
     expect(yours.get("T1")).toBe(tr("withYou_wait"));
     expect(yours.get("T2")).toBe(tr("withYou_review"));
     expect(shownStatus(snaps[0]!, yours)).toBe("needs_you");
+  });
+
+  it("marks what a watching task asks now: the manager's to answer, or the person's once left to them", () => {
+    const tr = translator("tr");
+    const asking = snap({
+      id: "T4",
+      status: "in_progress",
+      reasons: [],
+      lastMessage: "Watching: PR #93'ün ci koşusu.",
+      issues: [{ title: "#90 birleştirilsin mi?", kind: "needs-you", choices: [{ label: "Birleştir" }, { label: "Bekle" }] }],
+    });
+    const model = (manager?: Record<string, unknown>) =>
+      ({
+        task: new Map([["T4", { id: "T4", title: "T4" }]]),
+        snap: new Map([["T4", asking]]),
+        detail: { key: "k", board: { agents: [] } },
+        runners: { runs: [], ...(manager && { manager }) },
+      }) as unknown as Model;
+    expect(asksWhileWatching(asking)).toBe(true);
+    expect(asksWhileWatching({ ...asking, issues: [{ ...asking.issues[0]!, state: "resolved" }] })).toBe(false);
+    // No manager: the person answers it; the pill still says what it watches.
+    const alone = needsYou(model(), tr);
+    expect(alone.get("T4")).toBe("#90 birleştirilsin mi?");
+    expect(statusLabel(asking, shownStatus(asking, alone), tr)).toBe("CI bekleniyor");
+    // A manager: its to answer, unless it left it to the person.
+    const settings = { enabled: true, provider: "claude", resumeStopped: true, approveDone: true, fullAuto: true, fullAuthority: true };
+    const base = { settings, log: [], approvals: [], notes: [], running: false, unseen: 0 };
+    expect(needsYou(model(base), tr).has("T4")).toBe(false);
+    expect(needsYou(model({ ...base, left: [{ task: "T4", message: "#90 senin onayınla." }] }), tr).get("T4")).toBe("#90 senin onayınla.");
   });
 
   it("says on a watching task's pill what it waits for, and nothing else changes", () => {

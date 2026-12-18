@@ -1,4 +1,4 @@
-import { parseLimitReason, WINDOW_ASKS } from "@aitrack/core";
+import { openAsks, parseLimitReason, WINDOW_ASKS, type TaskSnapshot } from "@aitrack/core";
 import { managerReviews, type ManagerRun, type ManagerSettings } from "./api.ts";
 import type { T } from "./i18n.ts";
 import { localReason, problemsOf, waitingFor, withPerson, type Model, type Problem } from "./model.ts";
@@ -20,6 +20,10 @@ export interface WaitingItem {
 
 /** Statuses in which a task still waits for something. */
 const WAITING = new Set(["blocked", "failed", "review"]);
+/** In progress, watching what it started, and asking something now (an open "needs-you" problem). */
+export const asksWhileWatching = (s: Pick<TaskSnapshot, "status" | "issues"> | undefined): boolean => s?.status === "in_progress" && openAsks(s.issues).length > 0;
+/** It waits for something: blocked, failed, finished, or asking while it watches. */
+const waits = (s: TaskSnapshot | undefined): boolean => Boolean(s && (WAITING.has(s.status) || asksWhileWatching(s)));
 const FOR_TASK = /^([A-Za-z0-9][\w.-]*): ([\s\S]+)$/;
 
 /** A short, stable fingerprint of a text (FNV-1a). */
@@ -54,19 +58,17 @@ export function waitingForYou(
         continue;
       }
       if (items.has(task)) continue;
-      const status = model.snap.get(task)?.status;
-      if (!status || !WAITING.has(status)) continue;
+      if (!waits(model.snap.get(task))) continue;
       items.set(task, { task, message: m![2]!.trim(), problems: [] });
     }
   });
   // What it left for the person in an older look, while the task still waits as it was then.
   for (const l of left) {
     if (items.has(l.task) || !model.task.has(l.task)) continue;
-    const status = model.snap.get(l.task)?.status;
-    if (status && WAITING.has(status)) items.set(l.task, { task: l.task, message: l.message, problems: [] });
+    if (waits(model.snap.get(l.task))) items.set(l.task, { task: l.task, message: l.message, problems: [] });
   }
   for (const s of model.snap.values()) {
-    if (!WAITING.has(s.status)) continue;
+    if (!waits(s)) continue;
     // The person talks with its chat themselves: it is theirs, and shown as such.
     if (withPerson(model, s.id)) {
       items.set(s.id, { task: s.id, message: t(s.status === "review" ? "withYou_review" : "withYou_wait"), problems: [] });
@@ -109,8 +111,13 @@ export function needsYou(model: Model, t: T): Map<string, string> {
   for (const s of model.snap.values()) {
     if (out.has(s.id)) continue;
     // The person talks with its chat themselves: its question or its report waits for them.
-    if (withPerson(model, s.id) && (s.status === "blocked" || s.status === "failed" || s.status === "review")) {
+    if (withPerson(model, s.id) && (s.status === "blocked" || s.status === "failed" || s.status === "review" || asksWhileWatching(s))) {
       out.set(s.id, t(s.status === "review" ? "withYou_review" : "withYou_wait"));
+      continue;
+    }
+    // It asks something while it watches: with the manager off, the person answers it.
+    if (asksWhileWatching(s)) {
+      if (!on) out.set(s.id, openAsks(s.issues)[0]!.issue.title);
       continue;
     }
     if (s.status === "review" && !(on && managerReviews(manager?.settings))) {

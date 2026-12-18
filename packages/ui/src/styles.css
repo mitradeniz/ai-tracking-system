@@ -777,6 +777,25 @@ a {
   overflow: hidden;
 }
 
+/* What a watching task asks now: red while the manager answers it, amber when it is the person's. */
+.card .ask-chip {
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 2px 7px;
+  align-self: flex-start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid var(--blocked-line, rgba(226, 92, 92, 0.5));
+  background: color-mix(in srgb, var(--blocked, #e25c5c) 12%, transparent);
+  color: var(--text);
+}
+.card .ask-chip.mine {
+  border-color: var(--needs-line, rgba(240, 180, 76, 0.6));
+  background: var(--needs-bg, rgba(240, 180, 76, 0.1));
+}
+
 .card .note {
   font-size: 12px;
   color: var(--muted);

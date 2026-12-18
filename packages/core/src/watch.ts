@@ -1,4 +1,5 @@
 import { waitsForPerson } from "./person.ts";
+import type { TaskIssue } from "./schema.ts";
 
 /**
  * What a chat that watches something it started waits for, read from its words ("Watching: PR #42's
@@ -51,4 +52,13 @@ export function watchKind(message: string | null | undefined): WatchKind {
   if (!queued) return "ci";
   const running = RUNNING.exec(start);
   return running && running.index < queued.index ? "ci" : "ci_queued";
+}
+
+/**
+ * What a task asks while it goes on: an approval or a decision its chat needs now (a green pull
+ * request to merge, a choice), reported as an open "needs-you" problem while it watches something
+ * it started. Whoever answers writes into its session; the watch goes on.
+ */
+export function openAsks(issues: readonly TaskIssue[] | null | undefined): Array<{ issue: TaskIssue; index: number }> {
+  return (issues ?? []).map((issue, index) => ({ issue, index })).filter(({ issue }) => issue.kind === "needs-you" && !issue.state);
 }

@@ -3382,6 +3382,61 @@ describe("Terminal runs (computer use)", () => {
     expect(t3.reason).toMatch(/^kişinin KT2 testini/);
   });
 
+  it("answers what a watching chat asks now, and a watching task the person's message names, while the watch goes on", { timeout: 30000 }, async () => {
+    const opened = catchTerminal();
+    process.env.FAKE_FORMAT = "claude";
+    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    const look = async (actions: unknown[], text: string) => {
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions, summary: "looked" });
+      const before = (await managerState()).log.length;
+      await call("POST", `/api/projects/${key}/manager/message`, { text });
+      let state = await managerState();
+      for (let i = 0; i < 250 && !(state.log.length > before && state.log[0]?.state === "done"); i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        state = await managerState();
+      }
+      return state.log[0].actions as { type: string; ok: boolean; detail: string }[];
+    };
+    const issuesOf = async () => (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3").issues as { title: string; state?: string }[];
+    try {
+      await setRunner("b", { provider: "claude", access: "full", terminal: true });
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "claude", binary: FAKE, fullAuthority: true });
+      const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      await fakeRelay(opened[0]!.file);
+      const session = res.json.sessionId as string;
+      const w = running.runs.terminals.of(key, "b")!;
+      w.typed!.at -= 60_000;
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: await readFile(opened[0]!.file.replace(/\.command$/, ".prompt"), "utf8") });
+      await waitFor("T3", "in_progress");
+      // It watches #93's CI in the background, and #90 is green: it asks for the merge now.
+      await hook({ hook_event_name: "PostToolUse", session_id: session, cwd: dir, tool_name: "Bash", tool_input: { command: "gh run watch 93", run_in_background: true, description: "Watch CI for PR 93" } });
+      const report =
+        'PR #90 yeşil.\n```aitrack-report\n{"task":"T3","status":"progress","summary":"Watching: PR #93\u0027ün ci koşusu.","issues":[{"title":"#90 birleştirilsin mi?","kind":"needs-you","choices":[{"label":"Birleştir","recommended":true},{"label":"Bekle"}]}]}\n```';
+      await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: report });
+      expect(await statusOf("T3")).toBe("in_progress");
+      expect((await issuesOf()).filter((i) => !i.state).map((i) => i.title)).toEqual(["#90 birleştirilsin mi?"]);
+      // The manager answers it (no message names T3): into its session; the task goes on watching.
+      let actions = await look([{ type: "reply", task: "T3", text: "#90'ı birleştir." }], "bir bak");
+      expect(actions[0]).toMatchObject({ type: "reply", ok: true });
+      expect(await statusOf("T3")).toBe("in_progress");
+      expect((await issuesOf()).filter((i) => !i.state)).toEqual([]);
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "The manager: #90'ı birleştir." });
+      await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: 'Birleştirdim.\n```aitrack-report\n{"task":"T3","status":"progress","summary":"Watching: PR #93\u0027ün ci koşusu."}\n```' });
+      expect(await statusOf("T3")).toBe("in_progress");
+      // Watching and asking nothing: not the manager's, unless the person's message names it.
+      actions = await look([{ type: "reply", task: "T3", text: "#93 için de bekle." }], "bir bak");
+      expect(actions[0]).toMatchObject({ type: "reply", ok: false, detail: "Not a task waiting for a decision." });
+      actions = await look([{ type: "reply", task: "T3", text: "#93 için de bekle." }], "T3'te #93'ü de beklesin");
+      expect(actions[0]).toMatchObject({ type: "reply", ok: true });
+      // Not one whose chat is at work.
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "The manager: #93 için de bekle." });
+      actions = await look([{ type: "reply", task: "T3", text: "dur" }], "T3 ne yapıyor");
+      expect(actions[0]).toMatchObject({ type: "reply", ok: false, detail: "Not a task waiting for a decision." });
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
   it("keeps marking what the manager left for the person, however many looks ago, until the task changes", { timeout: 20000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
     process.env.FAKE_SCENARIO = "ask";
