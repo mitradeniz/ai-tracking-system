@@ -24,13 +24,15 @@ Every task prompt copied from the app ends with a **REPORTING** section, so you 
 | `agent` | no | Chat id. Defaults to the chat the task was sent to, or its owner. |
 | `summary` / `message` | no | What changed (`done`) or what is happening (`progress`). |
 | `reason` | for `blocked` / `failed` | Why. Shown on the board. |
-| `pr` | no | Pull request URL or branch. |
+| `pr` | no | Pull request URL or branch; several as a list (`["…/1066", "…/1068"]`) are kept, each shown as a link. |
 | `verify` | no | How a human can check the result. |
 | `issues` | no | Problems: what failed or what a person must do or decide. See below. |
 | `followUps` | no | Work left for later, proposed as new tasks. See below. |
 | `waitingFor` | no | With `blocked`: ids of tasks of the plan the chat waits for. See below. |
 
 Text fields are limited to 20 000 characters (`pr`: 2 000). Inbox files and pasted text may also hold a JSON array of reports.
+
+Reports are read the way chats write them: `null` fields are left out, an unknown problem `kind` is dropped, a problem written as `text`, `message` or `summary` (or as one string) gets its first line as its title and the rest as its detail, `type` is read as its `kind`, and a sentence in `waitingFor` (not a task id) becomes the `reason` when there is none. A turn that ends with an `aitrack-report` block the tracker still cannot read (not valid JSON, a status it does not know) is not taken for a turn without a report: the task waits with **Its report could not be read: …** and why, so the manager or you tell the chat what to fix and to send it again.
 
 ### Waiting for another task (`waitingFor`)
 

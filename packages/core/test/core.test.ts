@@ -265,6 +265,24 @@ describe("reports", () => {
     expect(parseReports("Not a report at all.").reports).toEqual([]);
   });
 
+  it("reads a report whose pr is a list, whose problems say their title another way, and whose waitingFor is a sentence", () => {
+    const prs = '```aitrack-report\n{"task":"T1","status":"done","summary":"merged","pr":["https://x/pull/1066","https://x/pull/1068",""]}\n```';
+    expect(parseReports(prs).reports).toEqual([{ task: "T1", status: "done", summary: "merged", pr: "https://x/pull/1066 https://x/pull/1068" }]);
+    const issues =
+      '```aitrack-report\n{"task":"T1","status":"progress","issues":[{"kind":"warning","message":"Translations need a native check."},{"type":"needs-you","text":"#79 needs a merge approval.\\nThe one given was for #71 only.","fix":"Ask the person."},"Just a line",{"kind":"bug","text":"5 iOS tests red"}]}\n```';
+    expect(parseReports(issues).reports[0]!.issues).toEqual([
+      { title: "Translations need a native check.", kind: "warning" },
+      { title: "#79 needs a merge approval.", detail: "#79 needs a merge approval.\nThe one given was for #71 only.", kind: "needs-you", fix: "Ask the person." },
+      { title: "Just a line" },
+      { title: "5 iOS tests red" },
+    ]);
+    // A sentence in waitingFor is not a task: it is the reason, unless there is one; task ids stay.
+    const waits = '```aitrack-report\n{"task":"T1","status":"blocked","waitingFor":"Kişinin Coolify\u0027daki AI değerlerini kontrol etmesi"}\n```';
+    expect(parseReports(waits).reports).toEqual([{ task: "T1", status: "blocked", reason: "Kişinin Coolify'daki AI değerlerini kontrol etmesi" }]);
+    const both = '```aitrack-report\n{"task":"T1","status":"blocked","reason":"T2 first","waitingFor":["T2","the person to look at it"]}\n```';
+    expect(parseReports(both).reports).toEqual([{ task: "T1", status: "blocked", reason: "T2 first", waitingFor: ["T2"] }]);
+  });
+
   it("reads reports written as key: value lines, other names for a status, and reports that name no task", () => {
     const yaml = [
       "Bitti.",

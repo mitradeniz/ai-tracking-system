@@ -4,7 +4,7 @@ import { tasksWithPerson } from "../src/components/PersonControl.tsx";
 import type { TaskSnapshot } from "@aitrack/core";
 import type { RunSummary } from "../src/api.ts";
 import { translator } from "../src/i18n.ts";
-import { askedIn, atWork, cardNote, explainStep, foreignSession, localMessage, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
+import { askedIn, atWork, cardNote, localReason, explainStep, foreignSession, localMessage, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy } from "../src/problemActions.ts";
 import { asksWhileWatching, needsYou, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
@@ -263,6 +263,7 @@ describe("refused steps and decisions", () => {
     // The person only asked its chat how it goes (the server's note, word for word).
     expect(localMessage("You asked its chat how it goes: the manager leaves this task alone until the chat answered, and for a moment after.", tr)).toBe(tr("msg_askedStatus"));
     expect(localMessage("It did not go on in its Terminal window after all: no turn started there, so it waits again.", tr)).toBe(tr("msg_didNotGoOn"));
+    expect(localReason("Its report could not be read, so the tracker did not take it: pr: Invalid input", tr)).toBe(tr("run_reason_unreadReport", { why: "pr: Invalid input" }));
   });
 
   it("tells the chat what was allowed and what the person picked", () => {

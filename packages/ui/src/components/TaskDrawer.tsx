@@ -722,13 +722,19 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
                   <>
                     <dt>{t("pr")}</dt>
                     <dd>
-                      {/^https?:\/\//.test(snap.pr) ? (
-                        <a href={snap.pr} target="_blank" rel="noreferrer">
-                          {snap.pr}
-                        </a>
-                      ) : (
-                        snap.pr
-                      )}
+                      {/^https?:\/\/\S+(\s+https?:\/\/\S+)*$/.test(snap.pr.trim())
+                        ? // One link, or several one after the other.
+                          snap.pr
+                            .trim()
+                            .split(/\s+/)
+                            .map((link, i) => (
+                              <div key={i}>
+                                <a href={link} target="_blank" rel="noreferrer">
+                                  {link}
+                                </a>
+                              </div>
+                            ))
+                        : snap.pr}
                     </dd>
                   </>
                 )}

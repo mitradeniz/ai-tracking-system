@@ -201,6 +201,8 @@ const WATCH_GRACE_MS = 10 * 60_000;
  * and the spinner has not turned for this long: no turn went on there.
  */
 const WENT_ON_MS = 60_000;
+/** The reason a task waits with when the report its turn ended with could not be read. */
+export const UNREAD_REPORT = "Its report could not be read, so the tracker did not take it: ";
 /** The note on such a task. */
 export const DID_NOT_GO_ON = "It did not go on in its Terminal window after all: no turn started there, so it waits again";
 /** Why the manager may not change some of a chat's settings. */
@@ -2310,9 +2312,10 @@ export class RunManager extends EventEmitter {
           const issues = finishedAnyway(report.status) ? report.issues : withDenied(report.issues);
           await this.manager.recordReport({ ...report, agent: report.agent ?? agent, project: undefined, issues }, "runner", key);
         } else if (status === "dispatched" || status === "in_progress") {
+          const unread = this.unreadReport(outcome.final ?? "");
           await this.manager.addEvent(
             key,
-            { type: "blocked", task, agent, reason: "Waiting for your reply.", message: clip(outcome.final || "(no message)", 4000), issues: withDenied(undefined) },
+            { type: "blocked", task, agent, reason: unread ? `${UNREAD_REPORT}${unread}` : "Waiting for your reply.", message: clip(outcome.final || "(no message)", 4000), issues: withDenied(undefined) },
             "runner",
           );
         }
@@ -2372,6 +2375,17 @@ export class RunManager extends EventEmitter {
     const { reports } = parseReports(text, { task });
     const mine = reports.filter((r) => r.task === task && r.summary !== "..." && r.summary !== "<what changed>");
     return mine[mine.length - 1] ?? null;
+  }
+
+  /**
+   * Why the report a turn ends with could not be read (it has an aitrack-report block, and nothing in
+   * it is a report): the task waits with that, instead of the turn passing for one without a report.
+   */
+  private unreadReport(text: string): string | null {
+    if (!/```aitrack-report/.test(text)) return null;
+    const { reports, errors } = parseReports(text);
+    if (reports.length || !errors.length) return null;
+    return clip(errors.join("; "), 300);
   }
 
   /** Stops every run of a project and switches its automatic dispatch off. */
@@ -2756,6 +2770,13 @@ export class RunManager extends EventEmitter {
       const kept = this.terminals.list().find((w) => w.sessionId && w.sessionId === signal.sessionId && w.task === task && (w.watchUntil ?? 0) > Date.now());
       const watch = (signal.sessionId ? this.watches.get(signal.sessionId) : undefined) ?? (kept && { key: kept.key, agent: kept.agent, task: kept.task, what: kept.watchWhat ?? "what it started", until: kept.watchUntil! });
       if (watch && watch.until <= Date.now()) this.watches.delete(signal.sessionId!);
+      // It ended with a report that could not be read: it waits with why, so the manager (or the
+      // person) tells it what to fix. Not taken for a turn that watches what it started.
+      const unread = report ? null : this.unreadReport(signal.message ?? "");
+      if (unread && (status === "dispatched" || status === "in_progress")) {
+        await this.manager.addEvent(key, { type: "blocked", task, agent, reason: `${UNREAD_REPORT}${unread}`, message: clip(signal.message ?? "", 4000) }, "hook");
+        return { handled: true, detail: "report unread", task };
+      }
       if (report) {
         await this.manager.recordReport({ ...report, agent: report.agent ?? agent, project: undefined }, "hook", key);
         // "Watching: …" in a progress report: it waits for what it started.

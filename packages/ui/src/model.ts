@@ -100,6 +100,8 @@ export function localReason(reason: string, t: T): string {
   if (reason.startsWith("Stopped from the tracker.")) return t("run_reason_stopped");
   if (reason.startsWith("The run stopped when the app closed.")) return t("run_reason_closed");
   if (reason.startsWith("Needs you: ")) return t("run_reason_needs", { message: reason.slice(11) });
+  const unread = "Its report could not be read, so the tracker did not take it: ";
+  if (reason.startsWith(unread)) return t("run_reason_unreadReport", { why: reason.slice(unread.length) });
   const watched = /^It watched ([\s\S]*) until (\d\d:\d\d) and has not gone on since\.$/.exec(reason);
   if (watched) return t("run_reason_watchedOut", { what: watched[1]!, time: watched[2]! });
   if (DEEPSEEK_NO_KEY.test(reason)) return t("err_deepseekKey");

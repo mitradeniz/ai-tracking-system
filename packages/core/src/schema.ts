@@ -244,6 +244,9 @@ const STATUS_ALIASES: Record<string, (typeof REPORT_STATUSES)[number]> = {
 };
 
 /** Drops null fields (an AI writes `"pr": null` for "none") and issue kinds the tracker does not know. */
+/** What a task id looks like ("T-F147-F1", "dagitim-preprod-F3"): one word, not a sentence. */
+const TASK_ID = /^[A-Za-z0-9][\w.-]{0,79}$/;
+
 function cleanReport(value: unknown): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
   const drop = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null));
@@ -252,13 +255,23 @@ function cleanReport(value: unknown): unknown {
     const status = out.status.trim().toLowerCase().replace(/[\s_-]+/g, " ");
     out.status = STATUS_ALIASES[status] ?? status;
   }
-  // "waitingFor": "T-01" or ["T-01", …]; anything else is dropped.
+  // "waitingFor": "T-01" or ["T-01", …]; anything else is dropped. A sentence there ("the person's
+  // check of the keys") is not a task: it becomes the reason when there is none.
   if (typeof out.waitingFor === "string") out.waitingFor = [out.waitingFor];
   if (Array.isArray(out.waitingFor)) {
-    const ids = [...new Set(out.waitingFor.filter((x): x is string => typeof x === "string").map((x) => x.trim()).filter(Boolean))];
+    const all = [...new Set(out.waitingFor.filter((x): x is string => typeof x === "string").map((x) => x.trim()).filter(Boolean))];
+    const ids = all.filter((x) => TASK_ID.test(x));
+    const said = all.filter((x) => !TASK_ID.test(x));
+    if (said.length && (typeof out.reason !== "string" || !out.reason.trim())) out.reason = said.join("; ").slice(0, 20000);
     if (ids.length) out.waitingFor = ids.slice(0, 20);
     else delete out.waitingFor;
   } else if (out.waitingFor !== undefined) delete out.waitingFor;
+  // "pr": one link; several ("pr": ["…/1066", "…/1068"]) are kept, one after the other.
+  if (Array.isArray(out.pr)) {
+    const links = [...new Set(out.pr.filter((x): x is string => typeof x === "string").map((x) => x.trim()).filter(Boolean))];
+    if (links.length) out.pr = links.join(" ").slice(0, 2000);
+    else delete out.pr;
+  } else if (out.pr !== undefined && typeof out.pr !== "string") delete out.pr;
   // Work left for later: objects with a title; "after" may be one id.
   if (Array.isArray(out.followUps)) {
     const list = out.followUps
@@ -285,9 +298,21 @@ function cleanReport(value: unknown): unknown {
   } else if (out.facts !== undefined) delete out.facts;
   if (Array.isArray(out.issues)) {
     out.issues = out.issues
+      // A problem said in one string is its title.
+      .map((i) => (typeof i === "string" && i.trim() ? { title: i } : i))
       .filter((i): i is Record<string, unknown> => Boolean(i) && typeof i === "object" && !Array.isArray(i))
       .map((i) => {
         const issue = drop(i);
+        // Its title written as "text", "message", "summary" or "description": the first line is the title.
+        if (typeof issue.title !== "string" || !issue.title.trim()) {
+          const said = [issue.text, issue.message, issue.summary, issue.description].find((x): x is string => typeof x === "string" && x.trim() !== "");
+          if (said) {
+            const line = said.trim().split(/\n/)[0]!.trim();
+            issue.title = line.length > 300 ? `${line.slice(0, 299)}…` : line;
+            if (said.trim() !== issue.title && (typeof issue.detail !== "string" || !issue.detail.trim())) issue.detail = said.trim().slice(0, 4000);
+          }
+        } else if (issue.title.length > 300) issue.title = `${issue.title.slice(0, 299)}…`;
+        if (issue.kind === undefined && typeof issue.type === "string") issue.kind = issue.type;
         if (issue.kind !== undefined && !(ISSUE_KINDS as readonly unknown[]).includes(issue.kind)) delete issue.kind;
         if (Array.isArray(issue.choices)) {
           const choices = issue.choices

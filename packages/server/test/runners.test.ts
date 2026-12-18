@@ -3437,6 +3437,31 @@ describe("Terminal runs (computer use)", () => {
     }
   });
 
+  it("does not take a turn whose report it cannot read for watching: the task waits with why; a list of PRs is read", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    await fakeRelay(opened[0]!.file);
+    const session = res.json.sessionId as string;
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await waitFor("T3", "in_progress");
+    // It watched CI with a monitor (still on record for an hour), and ends with a report that is not valid JSON.
+    await hook({ hook_event_name: "PostToolUse", session_id: session, cwd: dir, tool_name: "Bash", tool_input: { command: "gh run watch 5", run_in_background: true, description: "Watch CI run 5" } });
+    const broken = 'Both merged.\n```aitrack-report\n{"task":"T3","status":"done","summary":"merged" "pr":"x"}\n```';
+    expect((await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: broken })).detail).toBe("report unread");
+    let t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    expect(t3.status).toBe("blocked");
+    expect(t3.reason).toMatch(/^Its report could not be read, so the tracker did not take it: Not valid JSON/);
+    // Sent again with its PRs as a list: read, finished.
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "send it again" });
+    await waitFor("T3", "in_progress");
+    const prs = 'Both merged.\n```aitrack-report\n{"task":"T3","status":"done","summary":"merged","pr":["https://x/pull/1066","https://x/pull/1068"]}\n```';
+    expect((await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: prs })).detail).toBe("report done");
+    t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    expect(["review", "done"]).toContain(t3.status);
+    expect(t3.pr).toBe("https://x/pull/1066 https://x/pull/1068");
+  });
+
   it("keeps marking what the manager left for the person, however many looks ago, until the task changes", { timeout: 20000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
     process.env.FAKE_SCENARIO = "ask";
