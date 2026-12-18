@@ -232,6 +232,7 @@ describe("refused steps and decisions", () => {
     expect(localMessage("Proposed tasks: Add CI → ignored", tr)).toBe("Önerilen görevler: Add CI → yoksayıldı");
     // The person only asked its chat how it goes (the server's note, word for word).
     expect(localMessage("You asked its chat how it goes: the manager leaves this task alone until the chat answered, and for a moment after.", tr)).toBe(tr("msg_askedStatus"));
+    expect(localMessage("It did not go on in its Terminal window after all: no turn started there, so it waits again.", tr)).toBe(tr("msg_didNotGoOn"));
   });
 
   it("tells the chat what was allowed and what the person picked", () => {

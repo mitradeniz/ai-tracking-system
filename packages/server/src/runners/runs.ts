@@ -196,6 +196,13 @@ export function opensInTerminal(runner: Pick<ChatRunner, "provider" | "terminal"
 
 /** A window that watched what it started gets this long past the time it gave before it counts as stalled. */
 const WATCH_GRACE_MS = 10 * 60_000;
+/**
+ * A task its window's spinner put back in progress waits again when no hook came from the window
+ * and the spinner has not turned for this long: no turn went on there.
+ */
+const WENT_ON_MS = 60_000;
+/** The note on such a task. */
+export const DID_NOT_GO_ON = "It did not go on in its Terminal window after all: no turn started there, so it waits again";
 /** Why the manager may not change some of a chat's settings. */
 export function lockedMessage(fields: LockField[]): string {
   return `The person locked this chat's settings (${fields.join(", ")}): the manager does not change them; left for the person.`;
@@ -1706,6 +1713,8 @@ export class RunManager extends EventEmitter {
         // What it watched told it something: it works on, no longer only watches.
         if (w.watchUntil !== undefined) await this.backFromWatch(w);
       }
+      // Its spinner seemed to turn, but no turn went on: no hook came, and the spinner stopped.
+      if (w.wentOn && !w.question && Date.now() - w.wentOn.at > WENT_ON_MS && Date.now() - (w.spunAt ?? 0) > WENT_ON_MS) await this.didNotGoOn(w);
       // It watched until the time it gave and did not go on: the task waits, so the manager or the person looks.
       if (w.watchUntil && !w.busy && Date.now() > w.watchUntil + WATCH_GRACE_MS) {
         const what = w.watchWhat ?? "what it started";
@@ -1943,12 +1952,38 @@ export class RunManager extends EventEmitter {
       const last = view.runtime.history[view.runtime.history.length - 1];
       // Only work that started after it began to wait.
       if (last && w.activeSince && Date.parse(last.ts) > w.activeSince) return;
+      w.wentOn = { at: Date.now(), reason: view.runtime.reason, message: view.runtime.lastMessage };
       await this.manager.addEvent(w.key, { type: "started", task: w.task, agent: w.agent, message: "It goes on in its Terminal window." }, "runner");
       const run = this.runs.get(w.current);
       if (run && run.state !== "terminal") {
         run.state = "terminal";
         this.emit("run", { key: run.key, run: this.summary(run) });
       }
+    } catch {
+      // The project is no longer open.
+    }
+  }
+
+  /**
+   * The tracker took its window's spinner for the task going on, but no turn started there (no hook
+   * came, and the spinner stopped): the task waits again with what it waited with, so the manager or
+   * the person sees it. Before, it stayed in progress with nobody on it.
+   */
+  private async didNotGoOn(w: LiveWindow): Promise<void> {
+    const was = w.wentOn!;
+    w.wentOn = undefined;
+    w.busy = false;
+    w.activeSince = undefined;
+    try {
+      const view = this.manager.context(w.key).board.byId.get(w.task);
+      if (view?.status !== "in_progress") return;
+      // Only when it is still where its spinner put it: nothing but notes since.
+      const history = view.runtime.history;
+      const at = history.map((e) => e.type === "started" && e.message === "It goes on in its Terminal window.").lastIndexOf(true);
+      if (at < 0 || history.slice(at + 1).some((e) => e.type !== "note")) return;
+      await this.manager.addEvent(w.key, { type: "note", task: w.task, agent: w.agent, message: `${DID_NOT_GO_ON}.` }, "runner");
+      await this.manager.addEvent(w.key, { type: "blocked", task: w.task, agent: w.agent, reason: was.reason || "Waiting for your reply.", ...(was.message && { message: was.message }) }, "runner");
+      this.note(w, "↺ It did not go on after all (no turn started in this window): its task waits again.");
     } catch {
       // The project is no longer open.
     }
@@ -2572,6 +2607,14 @@ export class RunManager extends EventEmitter {
     for (const w of this.terminals.list()) {
       if (w.sessionId !== signal.sessionId) continue;
       w.busy = signal.event !== "stop";
+      // A turn goes on there indeed (or just ended): the hooks tell from now on.
+      w.wentOn = undefined;
+      // Its turn ended: the spinner that turned in it is over. (Read a moment later, it would mark the
+      // window at work again, and keep it so while its screen changes.)
+      if (signal.event === "stop") {
+        w.activeSince = undefined;
+        w.spunAt = undefined;
+      }
       // It used a tool: the model answers again, so the limit it hit is over for it.
       if (signal.event === "tool") this.pastLimit(w);
       if (signal.event === "stop") {

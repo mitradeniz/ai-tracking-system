@@ -58,6 +58,11 @@ export interface LiveWindow extends WindowMeta {
   spunAt?: number;
   /** When it last showed "Compacting conversation…": that spinner is not a turn going on. */
   compactingAt?: number;
+  /**
+   * When its spinner put its waiting task back in progress, and what the task waited with: a turn
+   * that really goes on sends a hook soon; if none comes and the spinner stops, it waits again.
+   */
+  wentOn?: { at: number; reason?: string; message?: string };
   /** It hit its plan's limit and Claude Code goes on by itself when it resets. */
   autoContinue?: boolean;
   /** The reset of the limit it hit last, so the same notice drawn again is taken once. */
@@ -99,6 +104,13 @@ const RELAY_WAIT_MS = 15_000;
 const WORKING_MS = 3_000;
 /** Claude Code's spinner glyphs, and its "esc to interrupt" hint. */
 const SPINNER = /[✢✳✶✻✽]|esc to interrupt/;
+/**
+ * The line Claude Code leaves under a finished turn: "✻ Cooked for 8s · done 2:46 AM". It has a
+ * spinner glyph but does not turn: Claude Code draws it again whenever the bottom of its screen
+ * changes (the person typing at its prompt, a background command's line), so it is not a turn going
+ * on. ("thought for 3s" inside a turning spinner is.)
+ */
+const TURN_DONE = /[✢✳✶✻✽]\s*(?!thought\b)\p{L}+ for (?:\d+\s*[hms]\s*)+(?:·\s*done\b[^\n]*)?/gu;
 /** Claude Code compacting the conversation (on its own while idle, too): its spinner turns, but no turn goes on. */
 const COMPACTING = /compacting/i;
 /** How long after "Compacting…" was last drawn its spinner is still taken for the compaction. */
@@ -107,6 +119,12 @@ const COMPACT_MS = 3_000;
 const STARTING_MS = 60_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Whether what a window drew has Claude Code's spinner turning in it, not only a finished turn's line. */
+export function spinning(raw: string): boolean {
+  if (!SPINNER.test(raw)) return false;
+  return SPINNER.test(screenText(raw).replace(TURN_DONE, " "));
+}
 
 export class TerminalWindows {
   private live = new Map<string, LiveWindow>();
@@ -400,7 +418,7 @@ export class TerminalWindows {
       w.activeSince = undefined;
       return false;
     }
-    if (fresh !== null && SPINNER.test(fresh)) {
+    if (fresh !== null && spinning(fresh)) {
       w.activeSince ??= now;
       w.spunAt = now;
     } else if (now - (w.spunAt ?? 0) > 1500) w.activeSince = undefined;

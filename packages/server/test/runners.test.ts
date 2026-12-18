@@ -16,7 +16,7 @@ import { sweepTempFiles, writeFileAtomic } from "../src/store.ts";
 import { similarText } from "../src/runners/supervisor.ts";
 import { buildInvocation, DEFAULT_RUNNER, OutputParser, splitArgs } from "../src/runners/providers.ts";
 import { menuKeys, pasteKeys, promptArgument, readQuestion, RELAY, relayPython, sameFolder, screenText, shq, terminalAppName, terminalScript } from "../src/runners/terminal.ts";
-import { TerminalWindows, type LiveWindow } from "../src/runners/windows.ts";
+import { spinning, TerminalWindows, type LiveWindow } from "../src/runners/windows.ts";
 import { WINDOW_ASKS } from "@aitrack/core";
 import { spawn, type ChildProcess } from "node:child_process";
 import { trackerHookSettings } from "../src/runners/hooks.ts";
@@ -2791,6 +2791,21 @@ describe("Terminal runs (computer use)", () => {
     }
   });
 
+  it("does not take a finished turn's line, drawn again as the person types, for a turn going on", () => {
+    // Claude Code's spinner turning: in full, or only its glyph drawn again.
+    expect(spinning("\r\x1b[2K✻\x1b[2CZesting…")).toBe(true);
+    expect(spinning("\r\x1b[1C✢")).toBe(true);
+    expect(spinning("✳     thought for 3s)")).toBe(true);
+    expect(spinning("(12s · esc to interrupt)")).toBe(true);
+    // The line under a finished turn, with what is drawn with it again: the prompt being typed, a background command.
+    expect(spinning("\x1b[38;5;174m✻\x1b[39m Cooked for 8s · done 2:46 AM")).toBe(false);
+    expect(spinning("\r\n\x1b[38;5;174m✻\x1b[39m \x1b[2mCooked for 8s · done 2:46 AM\x1b[22m\r\n\x1b[2m────\x1b[22m\r\n❯ tamam yaptın mı")).toBe(false);
+    expect(spinning("✻ Sautéed for 1m 37s · done 3:12 AM\r\n     ❯  Staging'e g")).toBe(false);
+    expect(spinning("✻ Brewed for 2m 5s · done 1:02 AM  ⏺  Background command \"gh run watch\" running")).toBe(false);
+    expect(spinning("✻ Worked for 12s")).toBe(false);
+    expect(spinning("❯ tamam yaptın mı")).toBe(false);
+  });
+
   it("puts a task back in progress when its window goes on after the person answered there", { timeout: 25000 }, async () => {
     const opened = catchTerminal();
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
@@ -2816,6 +2831,35 @@ describe("Terminal runs (computer use)", () => {
     await waitFor("T3", "in_progress", 4000);
     const events = (await call("GET", `/api/projects/${key}`)).json.events.filter((e: { task: string; message?: string }) => e.task === "T3" && e.message === "It goes on in its Terminal window.");
     expect(events).toHaveLength(1);
+    // It went on indeed: its turn ends with a question again.
+    await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Which one, A or B?" });
+    await waitFor("T3", "blocked");
+    // The person types at its prompt: Claude Code draws the finished turn's line again with each key. No turn goes on.
+    const typed = "tamam yaptın mı";
+    for (let i = 1; i <= typed.length * 2; i += 1) {
+      await relay.show(`\r\x1b[3A\x1b[2K\x1b[38;5;174m✻\x1b[39m Cooked for 8s · done 2:46 AM\r\n\x1b[2m────\x1b[22m\r\n\x1b[2K❯ ${typed.slice(0, Math.ceil(i / 2))}`);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    expect(await statusOf("T3")).toBe("blocked");
+    expect(running.runs.isBusy(key, "b")).toBe(false);
+    // A spinner that turned without a turn going on (no hook came, and it stopped): the task waits again.
+    for (let i = 0; i < 26; i += 1) {
+      await relay.show(`\r\x1b[2K${"✢✳✶✻✽"[i % 5]}\x1b[2C${i % 2 ? "Orbiting…" : "Zesting…"}`);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    await waitFor("T3", "in_progress", 4000);
+    const w = running.runs.terminals.of(key, "b")!;
+    expect(w.wentOn).toBeDefined();
+    // (Its last frames read, a minute and more ago.)
+    await new Promise((r) => setTimeout(r, 1500));
+    w.wentOn!.at -= 120_000;
+    w.spunAt = Date.now() - 120_000;
+    await waitFor("T3", "blocked", 4000);
+    const detail = (await call("GET", `/api/projects/${key}`)).json;
+    const t3 = detail.board.tasks.find((t: { id: string }) => t.id === "T3");
+    expect(t3.lastMessage).toBe("Which one, A or B?");
+    expect(detail.events.filter((e: { task: string; message?: string }) => e.task === "T3" && e.message?.startsWith("It did not go on in its Terminal window after all"))).toHaveLength(1);
+    expect(running.runs.isBusy(key, "b")).toBe(false);
   });
 
   it("catches the plan's limit Claude Code hits in a window: the CLI waits, the task waits, Claude Code goes on by itself", { timeout: 25000 }, async () => {
