@@ -7,7 +7,7 @@
 **Bir yapay zekâ kod sohbetleri sürüsü için kontrol masası.**
 Yerel. Efendisiz. Ra'nın gözetiminde.
 
-![sürüm](https://img.shields.io/badge/s%C3%BCr%C3%BCm-0.1.0-f5f4ef?style=flat-square&labelColor=111111)
+![sürüm](https://img.shields.io/badge/s%C3%BCr%C3%BCm-0.2.0-f5f4ef?style=flat-square&labelColor=111111)
 ![platformlar](https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-masa%C3%BCst%C3%BC-f5f4ef?style=flat-square&labelColor=111111)
 ![ajanlar](https://img.shields.io/badge/%C3%A7al%C4%B1%C5%9Ft%C4%B1r%C4%B1r-Codex%20%C2%B7%20Claude%20Code%20%C2%B7%20Copilot%20%C2%B7%20Antigravity-f5f4ef?style=flat-square&labelColor=111111)
 ![yerel](https://img.shields.io/badge/%C3%A7al%C4%B1%C5%9Ft%C4%B1%C4%9F%C4%B1%20yer-127.0.0.1-8fcfa6?style=flat-square&labelColor=111111)
@@ -63,10 +63,12 @@ $ cat /etc/manifesto
 **Sen yokken yaptıkları**
 
 - bekleyen sohbetlere yanıt verir, sorularında seçenek seçer, başka görevleri bekleyenleri bekletir, başarısız olanları yeniden gönderir, sonraya bırakılan işleri plana katar
+- başlattığı bir şeyi izlerken onay isteyen sohbete yanıt verir — diğer PR'ın CI'ı sürerken yeşil olanı birleştir — izleme de sürer
 - *Tam otomatik* ile: biten işi kendisi inceler (değişikliği ve kontrollerini), olmayanı geri gönderir, kalanı onaylar
 - *Yeşil PR'ları main'e birleştirsin* ile: incelenen görevin kendi sohbetine, kontroller yeşilse PR'larını birleştirtir
 - *Tam yetki* ile: senin yerine karar verir — sohbetlerin ihtiyaç duyduğu izinleri verir, görevleri sohbetler arasında taşır, tekrar edenleri çıkarır, her sohbetin modelini ve düşünme düzeyini ayarlar, neyin önce gideceğine karar verir, makineye salt okunur komutlarla bakar, gerçekten takılanı durdurur
 - **⚡ Token ve hız optimizasyonu** bütün projeye bir kez baktırır
+- **🧭 Yöneticiye kontrol ettir** tek bir göreve hemen baktırır — bitmiş ama engelli, hiçbir şey çalışmazken *CI bekleniyor*, raporu kaybolmuş — ve görevi gerçekte olduğu yere koyar: incelenip onaylanır, sohbetine ne yapacağı söylenir ya da neyle sana bırakılır
 
 **Göz.** Yönetici çalışırken Ra bütün uygulamaların üstünde süzülür — istediğin yere sürükle. Her şey sakinken etrafa bakar, yönetici düşünürken hızlanır, bir şey bozulunca kırmızıya döner. Tıkla, bir hologram yansıtsın:
 
@@ -81,7 +83,7 @@ $ cat /etc/manifesto
 <img src="docs/images/eye-tr.gif" alt="Yönetici anahtarı açılıyor ve panonun üstünde yeşil bir göz beliriyor; tıklanınca bir ışık konisi ve hologram panel açılıyor: projenin %11'i bitti, görevleri ve süreleriyle çalışan üç model ve son haberler" width="100%">
 
 > [!IMPORTANT]
-> **Sen konuşunca Ra susar.** Bir sohbete kendin yaz — Terminal penceresinde ya da uygulamadan — görevi **Sende** olur: Ra ona yanıt vermez, onaylamaz, taşımaz, durdurmaz; raporu seni bekler. Geri bırakmak için **Yöneticiye bırak**'a bas, sohbete *"yöneticiye raporla"* de ya da Ra'ya söyle.
+> **Sen konuşunca Ra susar.** Bir sohbete kendin yaz — Terminal penceresinde ya da uygulamadan — görevi **Sende** olur: Ra ona yanıt vermez, onaylamaz, taşımaz, durdurmaz; raporu seni bekler. Yalnız durumunu sormak (*"ne durumda?"*, *"bitti mi?"*) görevi Ra'dan almaz. Geri bırakmak için kartın altındaki **Yöneticiye bırak**'a bas, sohbete *"yöneticiye raporla"* de ya da Ra'ya söyle; üst çubuktaki **👤 Sende** hepsini birden geri bırakır.
 >
 > **Bazı anahtarlar elinden hiç çıkmaz:** ödemeler, hesaplar, yasal koşullar, yayınlama, silme. **İşe özerklik. İnsana egemenlik.**
 
@@ -145,8 +147,8 @@ Ayrıntı: [docs/agent-runners.md → The manager](docs/agent-runners.md#the-man
 | 🟢 **Sırada ne olduğunu bilen pano** | Görevler bağımlılıkları bitince ve sohbetinde yer varken açılır; diğer her görev neden beklediğini söyler. |
 | 🤖 **Kendi kendine çalışan sohbetler** | Codex CLI, Claude Code, Copilot CLI, Antigravity CLI, Cursor CLI, DeepSeek CLI ya da herhangi bir komut; kendi oturumunda, senin deponda, canlı akışla. |
 | ⚡ **Otomatik dağıtım** | Boştaki sohbetler en acil hazır görevlerini alır, aynı anda en çok *N* tane. |
-| 👁 **Ra, yönetici** | Sen yokken projeyi bir yapay zekâ CLI'ı yürütür — [yukarıda](#-the-eye-watch). |
-| 🖥️ **Bilgisayar kullanımı** | Claude Code sohbetleri bir Terminal penceresinde açılabilir; uygulama pencereyi okur, klasör sorularını yanıtlar, sıradaki mesajları yazar. |
+| 👁 **Ra, yönetici** | Sen yokken projeyi bir yapay zekâ CLI'ı yürütür — [yukarıda](#-the-eye-watch). Takılmış bir karttaki **🧭** o göreve hemen baktırır. |
+| 🖥️ **Bilgisayar kullanımı** | Claude Code sohbetleri bir Terminal penceresinde açılabilir; uygulama pencereyi okur, klasör sorularını yanıtlar, sıradaki mesajları yazar. Karttaki **🪟** o pencereyi öne getirir. |
 | ⏰ **Sonra bakarız** | Bir görevi bir zamana kadar beklet; zamanı gelince sıranın başına geçer. |
 | 📋 **Önerilen görevler** | Bir sohbetin sonraya bıraktığı iş önerilen görev olur: ekle, yok say ya da hepsini plana kat. |
 | ❗ **Anlaşılır sorunlar** | Başarısız olan, atlanan ya da senden bir şey bekleyen — kendi dilinde, çözüm promptuyla ve kararlar için düğmelerle. |
@@ -296,9 +298,9 @@ Bir şeridin **⚙ elle** rozetine bir kez tıkla, bir CLI seç; **Gönder** gö
 | **Model ve düşünme düzeyi** | Her CLI'ın kendi listesinden seçilir; **Varsayılan** seçimi CLI'a bırakır. |
 | **Nerede** | Projenin kod klasöründe ya da sohbet başına bir klasörde (birden çok sohbet kod düzenliyorsa bir git worktree). |
 | **Erişim** | Salt okunur · dosya düzenleme (varsayılan) · tam erişim. Reddedilen adımlar **İzin ver ve devam et** ile tek kartta gelir. |
-| **Bilgisayar kullanımı** | macOS'te Claude Code: **Terminal penceresinde aç**. Python 3 varsa uygulama pencereyi okur, klasör sorularını yanıtlar, diğer sorularını göreve koyar ve sıradaki mesajları yazar. |
+| **Bilgisayar kullanımı** | macOS'te Claude Code: **Terminal penceresinde aç**. Python 3 varsa uygulama pencereyi okur, klasör sorularını yanıtlar, diğer sorularını göreve koyar ve sıradaki mesajları yazar. **🪟 Pencereyi göster** onu sekmesi seçili olarak öne getirir. |
 | **Sohbet oturumu** | Devam eden tek oturum ya da her görev için yenisi. |
-| **Durum** | *Başladı*, rapordan *bitti*, sorduğunda **yanıtını bekliyor** — **Yanıtla** ile (<kbd>⌘</kbd><kbd>↵</kbd>). Başlattığı bir şeyi izleyen sohbet neyi izlediğini söyler: *CI sırada*, *Birleştiriyor*, *Test / derleme*… |
+| **Durum** | *Başladı*, rapordan *bitti*, sorduğunda **yanıtını bekliyor** — **Yanıtla** ile (<kbd>⌘</kbd><kbd>↵</kbd>). Başlattığı bir şeyi izleyen sohbet neyi izlediğini söyler: *CI sırada*, *Birleştiriyor*, *Test / derleme*… — aynı anda soru da sorabilir: 🔴 *Onay bekliyor* (Ra yanıtlar) ya da 🟠 *Seni bekliyor*. Başka biçimde yazılmış rapor yine okunur; okunamayan rapor görevi nedeniyle birlikte engelli yapar. |
 | **Durdur ve devam et** | Her yerden **Durdur**; **Yanıtla** ya da **Gönder** kaldığı yerden sürdürür. |
 | **Kullanım sınırları** | Görev sıfırlanma saatiyle bekler; o CLI'a yeni bir şey gitmez; saati gelince kendiliğinden devam eder. |
 | **Kendi oturumların** | Claude Code ve Codex için tek satırlık bir hook, kendin açtığın oturumda çalışırken panoyu ilerletir. |
@@ -595,6 +597,7 @@ Gerçek, durum değil; oraya nasıl gelindiğinin hikâyesidir. Pano yalnızca g
 - [x] Ra: yönetici, gözü, tam yetki, *Sende*
 - [x] Terminal pencerelerinde bilgisayar kullanımı, kullanım sınırları, sonra bakarız
 - [x] macOS'te tek tıkla güncelleme, yeni proje sihirbazı, plan düzenleyici, disk görüntüsü
+- [x] Pencereyi göster, yöneticiye kontrol ettir, izlerken sor
 - [ ] GitHub Releases'ta imzalı ve onaylı sürümler (klon yok, Node.js yok)
 - [ ] Windows ve Linux'ta tek tıkla güncelleme
 - [ ] Güncelleme kanalları: `stable` ve `beta`
@@ -610,6 +613,6 @@ Gerçek, durum değil; oraya nasıl gelindiğinin hikâyesidir. Pano yalnızca g
 
 <sub>Ⓐ ░▒▓ insanlar ve ajanları tarafından, ajanlar ve insanları için yapıldı ▓▒░ Ⓐ</sub>
 
-Sürüm 0.1 · dosya biçimi sürümlüdür ve bir ana sürüm içinde geriye dönük uyumlu kalır · [Katkıda bulunma](CONTRIBUTING.md) · [Değişiklik günlüğü](CHANGELOG.md)
+Sürüm 0.2 · dosya biçimi sürümlüdür ve bir ana sürüm içinde geriye dönük uyumlu kalır · [Katkıda bulunma](CONTRIBUTING.md) · [Değişiklik günlüğü](CHANGELOG.md)
 
 </div>

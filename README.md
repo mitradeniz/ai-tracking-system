@@ -7,7 +7,7 @@
 **Mission control for a swarm of AI coding chats.**
 Local. Masterless. Watched over by Ra.
 
-![version](https://img.shields.io/badge/version-0.1.0-f5f4ef?style=flat-square&labelColor=111111)
+![version](https://img.shields.io/badge/version-0.2.0-f5f4ef?style=flat-square&labelColor=111111)
 ![platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-f5f4ef?style=flat-square&labelColor=111111)
 ![agents](https://img.shields.io/badge/runs-Codex%20%C2%B7%20Claude%20Code%20%C2%B7%20Copilot%20%C2%B7%20Antigravity-f5f4ef?style=flat-square&labelColor=111111)
 ![local first](https://img.shields.io/badge/runs%20on-127.0.0.1-8fcfa6?style=flat-square&labelColor=111111)
@@ -63,10 +63,12 @@ Flip the **Manager** switch and hand the project to an AI CLI you choose — for
 **What it does while you are away**
 
 - answers chats that wait, picks options on their questions, parks tasks that wait for others, sends failed ones again, folds work left for later into the plan
+- answers a chat that asks for an approval while it watches what it started — merge the green PR while the other one's CI runs — and the watch goes on
 - with *Full automation*: reviews finished work itself (the change and its checks), sends back what is not done, approves the rest
 - with *Merge green PRs into main*: has a reviewed task's own chat merge its PRs when the checks are green
 - with *Full authority*: decides as you would — grants the permissions chats need, moves tasks between chats, takes duplicates out, sets each chat's model and effort, decides what goes first, looks at the machine with read-only commands, stops what is really stuck
 - **⚡ Optimize tokens & speed** has it go over the whole project once
+- **🧭 Have the manager check** has it look at one task at once — finished but blocked, *Waiting for CI* with nothing running, its report lost — and put it where it really is: reviewed and approved, its chat told what to do, or left to you with what
 
 **The eye.** While it runs, Ra floats above every app — drag it anywhere. It looks around while all is calm, spins up while the manager thinks, and turns red when something breaks. Click it and it projects a hologram:
 
@@ -81,7 +83,7 @@ Three skins: green hologram, the Eye of Ra in black glass, white liquid glass.
 <img src="docs/images/eye.gif" alt="The Manager switch is turned on and a green eye pops up over the board; clicking it opens a cone of light and a hologram panel: 11% of the project done, three models at work with their tasks and timers, and the latest news" width="100%">
 
 > [!IMPORTANT]
-> **You speak, Ra goes quiet.** Write to a chat yourself — in its Terminal window or from the app — and its task is **With you**: Ra does not answer it, approve it, move it or stop it, and its report waits for you. Hand it back with **Hand to the manager**, by telling the chat *"report to the manager"*, or by telling Ra.
+> **You speak, Ra goes quiet.** Write to a chat yourself — in its Terminal window or from the app — and its task is **With you**: Ra does not answer it, approve it, move it or stop it, and its report waits for you. Only asking how it goes (*"ne durumda?"*, *"status?"*) leaves it with Ra. Hand it back with **Hand to the manager** under its card, by telling the chat *"report to the manager"*, or by telling Ra; **👤 With you** in the header hands them all back at once.
 >
 > **Some keys never leave your hand:** payments, accounts, legal terms, publishing, deleting. **Autonomy for the work. Sovereignty for the human.**
 
@@ -145,8 +147,8 @@ Switch on **Auto-dispatch** and free chats start their ready tasks on their own;
 | 🟢 **A board that knows what's next** | Tasks unlock when their dependencies are done and their chat has room; every other task says why it waits. |
 | 🤖 **Chats that run themselves** | Codex CLI, Claude Code, Copilot CLI, Antigravity CLI, Cursor CLI, DeepSeek CLI or any command, in their own session, in your repository, streaming live. |
 | ⚡ **Auto-dispatch** | Free chats pick up their most urgent ready task, up to *N* at once. |
-| 👁 **Ra, the manager** | An AI CLI runs the project while you are away — [above](#-the-eye-watch). |
-| 🖥️ **Computer use** | Claude Code chats can open in a Terminal window; the tracker reads it, answers its folder questions and types the next messages in. |
+| 👁 **Ra, the manager** | An AI CLI runs the project while you are away — [above](#-the-eye-watch). **🧭** on a stuck card has it check that task now. |
+| 🖥️ **Computer use** | Claude Code chats can open in a Terminal window; the tracker reads it, answers its folder questions and types the next messages in. **🪟** on the card brings that window to the front. |
 | ⏰ **Look at it later** | Hold a task back until a time; then it goes first. |
 | 📋 **Proposed tasks** | Work a chat left for later becomes a proposed task: add it, ignore it, or fold them all into the plan. |
 | ❗ **Problems in plain words** | What failed, was skipped or needs you — in your language, with a fix prompt and buttons for decisions. |
@@ -296,9 +298,9 @@ Click a lane's **⚙ by hand** badge once, pick a CLI, and **Send** gives it the
 | **Model and effort** | Picked from each CLI's own list; **Default** leaves it to the CLI. |
 | **Where** | The project's code folder, or a folder per chat (a git worktree when several chats edit code). |
 | **Access** | Read only · edit files (default) · full access. Refused steps come on one card with **Allow and continue**. |
-| **Computer use** | Claude Code on macOS: **Open in a Terminal window**. With Python 3 the tracker reads the window, answers its folder questions, puts its other questions on the task and types the next messages in. |
+| **Computer use** | Claude Code on macOS: **Open in a Terminal window**. With Python 3 the tracker reads the window, answers its folder questions, puts its other questions on the task and types the next messages in. **🪟 Show window** brings it to the front with its tab chosen. |
 | **Conversation** | One session that goes on, or a new one per task. |
-| **Status** | *Started*, *done* from the report, **waiting for your reply** when it asks — answer with **Reply** (<kbd>⌘</kbd><kbd>↵</kbd>). A chat that watches what it started says what: *CI queued*, *Merging*, *Tests & build*… |
+| **Status** | *Started*, *done* from the report, **waiting for your reply** when it asks — answer with **Reply** (<kbd>⌘</kbd><kbd>↵</kbd>). A chat that watches what it started says what: *CI queued*, *Merging*, *Tests & build*… — and can ask at the same time: 🔴 *Awaits approval* (Ra answers) or 🟠 *Needs you*. A report it wrote another way is still read; one that cannot be read blocks the task with the reason. |
 | **Stop and go on** | **Stop** anywhere; **Reply** or **Send** goes on where it stopped. |
 | **Usage limits** | The task waits with the reset time; nothing new goes to that CLI; at the reset it goes on by itself. |
 | **Your own sessions** | A one-line hook for Claude Code and Codex moves the board while you work in a session you opened yourself. |
@@ -595,6 +597,7 @@ Many minds, one plan, no master. **Autonomy for the work. Sovereignty for the hu
 - [x] Ra: the manager, its eye, full authority, *With you*
 - [x] Computer use in Terminal windows, usage limits, look at it later
 - [x] One-click updates on macOS, new project wizard, plan editor, disk image
+- [x] Show window, have the manager check, watch and ask at once
 - [ ] Signed and notarized releases on GitHub Releases (no clone, no Node.js)
 - [ ] One-click updates on Windows and Linux
 - [ ] Update channels: `stable` and `beta`
@@ -610,6 +613,6 @@ Many minds, one plan, no master. **Autonomy for the work. Sovereignty for the hu
 
 <sub>Ⓐ ░▒▓ built by humans and their agents, for agents and their humans ▓▒░ Ⓐ</sub>
 
-Version 0.1 · the file format is versioned and stays backward compatible within a major version · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+Version 0.2 · the file format is versioned and stays backward compatible within a major version · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 </div>

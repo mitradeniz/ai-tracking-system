@@ -12,7 +12,7 @@ import { applyPlan, checkPlan, integrationPrompt, openNotes, taskFromProposal } 
 import { planFolder, type RunManager } from "./runners/runs.ts";
 import type { Supervisor } from "./runners/supervisor.ts";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 const MAX_BODY = 1024 * 1024;
 /** How the manager is told who may add and remove chats. */
 const CHATS_SHOWN = { never: "only the person", asked: "the manager when the person asks", auto: "the manager, also on its own when the work needs it" } as const;

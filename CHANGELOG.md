@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
+Ra, the manager, and chats that run themselves: the manager runs a project while you are away, chats run in the background or in their own Terminal window, and the tracker tells what each one does, waits for and needs from you.
+
 ### Added
 
 - **🧭 Have the manager check**: for a task that may be finished but stuck (finished but blocked, "waiting for CI" with nothing running, its report lost, its finished work with the person and forgotten), a button in its drawer and on its card (blocked, failed, in review, watching or with you) has the manager look at it at once and put it where it really is — settled to review and reviewed, its chat told what to do, or left to the person with what. A task with the person is handed back first. `POST /api/projects/:key/manager/check`.

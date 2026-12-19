@@ -1,6 +1,6 @@
 {
   "name": "@aitrack/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Project file format, task graph, readiness rules and prompt rendering for AI Tracking System.",
   "type": "module",

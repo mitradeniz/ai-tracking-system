@@ -1,6 +1,6 @@
 {
   "name": "@aitrack/ui",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Web UI of AI Tracking System, served by the local server and shown in the desktop app.",
   "type": "module",
@@ -9,7 +9,7 @@
     "dev": "vite"
   },
   "dependencies": {
-    "@aitrack/core": "0.1.0",
+    "@aitrack/core": "0.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
