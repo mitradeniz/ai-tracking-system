@@ -2,7 +2,7 @@ import { neededPermission, type NeededPermission } from "@aitrack/core";
 import type { Agent, BoardStatus, Reason, Task, TaskIssue, TaskSnapshot, TrackEvent } from "@aitrack/core";
 import { explainStep, parseLimitReason, REFUSED, watchKind, type RefusedStep, type WatchKind } from "@aitrack/core";
 import type { ChatRunner, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
-import type { T } from "./i18n.ts";
+import type { Key, T } from "./i18n.ts";
 
 export interface Model {
   detail: ProjectDetail;
@@ -129,6 +129,9 @@ export function localError(message: string, t: T): string {
   if (message.startsWith("macOS does not let the app control the terminal app.")) return t("err_automation");
   if (message.startsWith("Its window was not found in the terminal app")) return t("err_windowGone");
   if (message === "This chat has no open Terminal window.") return t("err_noWindow");
+  if (message === "The manager is off.") return t("err_managerOff");
+  const nothing = /^(\S+) is (\w+): there is nothing to check\.$/.exec(message);
+  if (nothing) return t("err_nothingToCheck", { task: nothing[1]!, status: t(`status_${nothing[2]}` as Key) });
   let m = /^The project's code folder does not exist yet: (.+) \(settings\.repoPath in the project file\)\./.exec(message);
   if (m) return t("err_codeFolderMissing", { path: m[1]! });
   m = /^This chat's working folder was not found: (.+)\. Choose another one/.exec(message);
@@ -634,6 +637,14 @@ export function lastContextRun(model: Model, agentId: string): RunSummary | unde
 export function heldUntil(model: Model, taskId: string): { at: string; by: "person" | "manager"; note?: string } | undefined {
   const l = model.runners?.settings.later?.[taskId];
   return l && Date.parse(l.at) > Date.now() ? l : undefined;
+}
+
+/** What the person asked the manager, as its log shows it: a button's brief in the person's language. */
+export function askedOfManager(message: string, t: T): string {
+  if (message === "⚡ Optimize for tokens and speed") return t("mgr_optimizeAsked");
+  const m = /^🧭 Check (\S+)$/.exec(message);
+  if (m) return t("mgr_checkAsked", { task: m[1]! });
+  return message;
 }
 
 /** The open Terminal window a task runs in, if any. */

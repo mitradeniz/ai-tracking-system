@@ -6837,17 +6837,28 @@ details.advanced[open] {
   display: flex;
   flex-direction: column;
 }
-.card-wrap.has-window > .card .title,
-.card-wrap.has-window > .card .note {
+.card-wrap.has-icons-1 > .card .title,
+.card-wrap.has-icons-1 > .card .note {
   padding-right: 26px;
 }
-.card-wrap.has-window > .card .ask-chip {
+.card-wrap.has-icons-2 > .card .title,
+.card-wrap.has-icons-2 > .card .note {
+  padding-right: 52px;
+}
+.card-wrap.has-icons-1 > .card .ask-chip {
   max-width: calc(100% - 26px);
 }
-.card-window {
+.card-wrap.has-icons-2 > .card .ask-chip {
+  max-width: calc(100% - 52px);
+}
+.card-icons {
   position: absolute;
   right: 7px;
   bottom: 7px;
+  display: flex;
+  gap: 4px;
+}
+.card-icon {
   font-size: 12px;
   line-height: 1;
   padding: 3px 4px;
@@ -6857,11 +6868,11 @@ details.advanced[open] {
   cursor: pointer;
   opacity: 0.8;
 }
-.card-window:hover {
+.card-icon:hover {
   opacity: 1;
   border-color: var(--edge-strong);
 }
-.card-window:disabled {
+.card-icon:disabled {
   opacity: 0.5;
   cursor: default;
 }

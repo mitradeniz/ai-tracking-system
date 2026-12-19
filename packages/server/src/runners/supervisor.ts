@@ -503,6 +503,22 @@ export class Supervisor extends EventEmitter {
   }
 
   /**
+   * "Have the manager check": the person points the manager at one task that may be finished or stuck
+   * while its status says otherwise (finished but blocked, "waiting for CI" with nothing running, its
+   * report lost). It looks at once — or right after the look it is in — and puts the task where it
+   * really is: settled and reviewed, its chat told what to do, or left for the person. A task with
+   * the person is handed back first.
+   */
+  async check(key: string, task: string): Promise<ManagerState> {
+    const view = this.manager.context(key).board.byId.get(task);
+    if (!view) throw new HttpError(404, `Unknown task "${task}"`);
+    if (!["dispatched", "in_progress", "blocked", "failed", "review"].includes(view.status)) throw new HttpError(409, `${task} is ${view.status}: there is nothing to check.`);
+    if (!this.settings(key).enabled) throw new HttpError(409, "The manager is off.");
+    if (this.runs.withPerson(key).has(task)) await this.runs.handBack(key, task, "manager");
+    return this.message(key, checkBrief(task, view.status), checkShown(task));
+  }
+
+  /**
    * "Optimize for tokens and speed": turns saving mode on and has the manager go over the whole
    * project once (effort and models, what goes first, what waits for what, tasks that keep failing).
    * Without full authority it changes nothing and lists what it would change.
@@ -1960,6 +1976,22 @@ function planText(
 
 /** How the manager's log shows the optimize brief. */
 export const OPTIMIZE_SHOWN = "⚡ Optimize for tokens and speed";
+
+/** How the manager's log shows the person's "Have the manager check" for a task. */
+export function checkShown(task: string): string {
+  return `🧭 Check ${task}`;
+}
+
+/** What the manager is asked when the person presses "Have the manager check" on a task. */
+export function checkBrief(task: string, status: string): string {
+  return [
+    `The person pressed "Have the manager check" on task ${task} (now ${status}). It may be finished, or stuck while its status says otherwise: finished but blocked, "watching" CI that is over, its report lost or unreadable, its finished work waiting for nobody. Look at ${task} now — its last messages and report, its pull requests and their checks (gh pr view/checks), its window under RUNNING NOW — and put it where it really is:`,
+    `- Finished: if it shows sent, in progress or blocked, settle it to "review" with what you found (when its chat is still at work on it, reply instead and ask it to send its report again); if it is in review, review it as your rules say (merge its green PRs first where they apply) and approve it when it does what it asks.`,
+    `- Not finished: tell its chat what to do next. If its report could not be read, say what to fix and to send it again.`,
+    `- Only the person can move it on: leave it for them, saying exactly what.`,
+    `Act on ${task} only, and say in "reply" what you found and did.`,
+  ].join("\n");
+}
 
 /** What the manager is asked when the person presses "Optimize for tokens and speed". */
 export function optimizeBrief(s: ManagerSettings): string {

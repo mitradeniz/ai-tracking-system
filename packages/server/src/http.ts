@@ -581,6 +581,14 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     const body = await readJson(ctx.req);
     send(ctx.res, 202, await supervisor().message(key!, typeof body.text === "string" ? body.text : ""));
   });
+  // "Have the manager check" a task that may be finished or stuck while its status says otherwise.
+  route("POST", "/api/projects/:key/manager/check", async (ctx, [key]) => {
+    control(ctx);
+    const body = await readJson(ctx.req);
+    const task = typeof body.task === "string" ? body.task.trim() : "";
+    if (!task) throw new HttpError(400, '"task" is required.');
+    send(ctx.res, 202, await supervisor().check(key!, task));
+  });
   // "Optimize for tokens and speed": saving mode on, and the manager goes over the whole project once.
   route("POST", "/api/projects/:key/manager/optimize", async (ctx, [key]) => {
     control(ctx);

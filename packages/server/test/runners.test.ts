@@ -3513,6 +3513,38 @@ describe("Terminal runs (computer use)", () => {
     expect(t3.pr).toBe("https://x/pull/1066 https://x/pull/1068");
   });
 
+  it("has the manager check a task that may be finished but stuck: handed back first, settled where it really is", { timeout: 30000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    process.env.FAKE_SCENARIO = "ask";
+    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    try {
+      await setRunner("b", { provider: "codex" });
+      await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      await waitFor("T3", "blocked");
+      // The manager off: nothing to ask; a task not started: nothing to check.
+      expect((await call("POST", `/api/projects/${key}/manager/check`, { task: "T3" })).status).toBe(409);
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "codex", binary: FAKE, fullAuthority: true });
+      expect((await call("POST", `/api/projects/${key}/manager/check`, { task: "T1" })).json.error).toMatch(/there is nothing to check/);
+      expect((await call("POST", `/api/projects/${key}/manager/check`, { task: "T3" }, false)).status).toBe(401);
+      // It is with the person, and finished though it shows blocked: the manager settles it.
+      await call("POST", `/api/projects/${key}/tasks/T3/person`, { yours: true });
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [{ type: "settle", task: "T3", to: "review", note: "Its PR is merged and its checks are green." }], summary: "checked", reply: "T3 was finished." });
+      const before = (await managerState()).log.length;
+      expect((await call("POST", `/api/projects/${key}/manager/check`, { task: "T3" })).status).toBe(202);
+      let state = await managerState();
+      for (let i = 0; i < 250 && !(state.log.length > before && state.log[0]?.state === "done"); i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        state = await managerState();
+      }
+      expect(state.log[0].message).toBe("🧭 Check T3");
+      expect(state.log[0].actions).toMatchObject([{ type: "settle", task: "T3", ok: true }]);
+      expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.withPerson).toBeUndefined();
+      expect(["review", "done"]).toContain(await statusOf("T3"));
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
   it("keeps marking what the manager left for the person, however many looks ago, until the task changes", { timeout: 20000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
     process.env.FAKE_SCENARIO = "ask";

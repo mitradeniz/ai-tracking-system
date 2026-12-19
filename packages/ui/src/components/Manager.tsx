@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, managerReviews, type ManagerApproval, type ManagerProvider, type ManagerRun, type ManagerSettings, type ManagerState } from "../api.ts";
 import { useI18n, type Key } from "../i18n.ts";
-import { formatTime, localError, type Model } from "../model.ts";
+import { askedOfManager, formatTime, localError, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
 import { NewChatSettings } from "./NewChatSettings.tsx";
@@ -11,8 +11,6 @@ import { waitingForYou } from "../waiting.ts";
 import { ACTIONS, NotDone, Skipped } from "./ManagerNotDone.tsx";
 
 
-/** How the server writes the optimize brief into the manager's log (see OPTIMIZE_SHOWN). */
-const OPTIMIZE_SHOWN = "⚡ Optimize for tokens and speed";
 
 /** Tasks put first for automatic dispatch: the person sees the order and can take tasks off. */
 function FirstUp({ projectKey, tasks, onOpenTask, onError }: { projectKey: string; tasks: string[]; onOpenTask?: (id: string) => void; onError: (m: string) => void }) {
@@ -258,7 +256,7 @@ function RunEntry({ run, lang, onOpenTask }: { run: ManagerRun; lang: string; on
           <strong>{t("mgr_message")}:</strong>{" "}
           {run.message
             .split("\n\n")
-            .map((m) => (m === OPTIMIZE_SHOWN ? t("mgr_optimizeAsked") : m))
+            .map((m) => askedOfManager(m, t))
             .join("\n\n")}
         </div>
       )}

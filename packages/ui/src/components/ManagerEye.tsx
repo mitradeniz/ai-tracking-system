@@ -2,7 +2,7 @@ import type { TrackEvent } from "@aitrack/core";
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { api, desktop } from "../api.ts";
 import { useI18n, type Key } from "../i18n.ts";
-import { agentName, atWork, formatDuration, formatTime, localMessage, localReason, problemsOf, PROVIDER_LABEL, untilText, withPerson, type AtWork, type Model } from "../model.ts";
+import { agentName, askedOfManager, atWork, formatDuration, formatTime, localMessage, localReason, problemsOf, PROVIDER_LABEL, untilText, withPerson, type AtWork, type Model } from "../model.ts";
 import type { EyeProject } from "../eyeOverview.ts";
 import { readJson, usePref, usePrefsTick } from "../prefs.ts";
 import { waitingForYou } from "../waiting.ts";
@@ -866,7 +866,7 @@ export function ManagerEye({
             {talks.map((run) => (
               <div key={run.id} className="holo-talk" style={line()}>
                 <p className="holo-you">
-                  <b>{t("eye_you")}:</b> {run.message}
+                  <b>{t("eye_you")}:</b> {askedOfManager(run.message!, t)}
                 </p>
                 <p className="holo-answer">
                   <b>{t("eye_managerSays")}:</b>{" "}

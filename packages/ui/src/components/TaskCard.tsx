@@ -19,6 +19,7 @@ import { asksWhileWatching, needsYou, needsYouNote } from "../waiting.ts";
 import { Bang, useNow } from "./Info.tsx";
 import { HandBack } from "./PersonControl.tsx";
 import { ShowWindow } from "./ShowWindow.tsx";
+import { canCheck, ManagerCheck } from "./ManagerCheck.tsx";
 
 interface Props {
   model: Model;
@@ -100,12 +101,18 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
       {note && <div className="note">{note}</div>}
     </button>
   );
-  // It runs in a Terminal window: one click brings that window to the front.
+  // It runs in a Terminal window: one click brings that window to the front. It may be finished but
+  // stuck (waiting, watching, finished, or with the person): one click has the manager check it.
   const win = windowOf(model, snap.id);
-  const placed = win ? (
-    <div className="card-wrap has-window">
+  const check = canCheck(model, snap.id) && (Boolean(yours) || ["blocked", "failed", "review", "needs_you", "watching"].includes(shown));
+  const icons = (win ? 1 : 0) + (check ? 1 : 0);
+  const placed = icons ? (
+    <div className={`card-wrap has-icons-${icons}`}>
       {card}
-      <ShowWindow model={model} agent={win.agent} compact className="card-window" />
+      <div className="card-icons">
+        {check && <ManagerCheck model={model} taskId={snap.id} compact className="card-icon" />}
+        {win && <ShowWindow model={model} agent={win.agent} compact className="card-icon" />}
+      </div>
     </div>
   ) : (
     card

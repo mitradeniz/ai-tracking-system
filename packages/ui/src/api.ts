@@ -608,6 +608,7 @@ export const api = {
   setFirstUp: (key: string, tasks: string[]) => request<{ firstUp: string[] }>("POST", `/api/projects/${enc(key)}/first-up`, { tasks }),
   /** Writes to the manager: it looks at once with the message and answers. */
   messageManager: (key: string, text: string) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/message`, { text }),
+  checkWithManager: (key: string, task: string) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/check`, { task }),
   addManagerNote: (key: string, text: string) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/notes`, { text }),
   removeManagerNotes: (key: string, texts: string[] | "all") =>
     request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/notes/remove`, texts === "all" ? { all: true } : { texts }),

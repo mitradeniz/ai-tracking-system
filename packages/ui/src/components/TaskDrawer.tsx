@@ -32,6 +32,7 @@ import { InfoTip, PromptPicker, useNow } from "./Info.tsx";
 import { LaterControl } from "./LaterControl.tsx";
 import { PersonControl } from "./PersonControl.tsx";
 import { ShowWindow } from "./ShowWindow.tsx";
+import { canCheck, ManagerCheck } from "./ManagerCheck.tsx";
 import { Markdown, splitReport } from "./Markdown.tsx";
 import { RunLog, StopButton, stopRun } from "./Runners.tsx";
 import { StepList } from "./StepList.tsx";
@@ -399,9 +400,10 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
               <PersonControl model={model} taskId={task.id} onInfo={(m) => onInfo?.(m)} onError={onError} />
             )}
 
-            {windowOf(model, task.id) && (
+            {(windowOf(model, task.id) || canCheck(model, task.id)) && (
               <div className="row later-row">
-                <ShowWindow model={model} agent={windowOf(model, task.id)!.agent} onError={onError} />
+                {windowOf(model, task.id) && <ShowWindow model={model} agent={windowOf(model, task.id)!.agent} onError={onError} />}
+                {canCheck(model, task.id) && <ManagerCheck model={model} taskId={task.id} onInfo={(m) => onInfo?.(m)} onError={onError} />}
               </div>
             )}
 
