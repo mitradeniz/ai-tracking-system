@@ -1,0 +1,672 @@
+package server
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"sync"
+
+	"github.com/mitradeniz/ai-tracking-system/hub/envelope"
+)
+
+// The hub keeps its data in plain files under one folder: what it saved is there after a crash or
+// a restart, and a backup is a copy of the folder. Events and document revisions are only ever
+// appended (one JSON object per line); devices and projects are small files written whole and
+// renamed into place. Folders are 0700 and files 0600.
+
+var (
+	projectPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	docPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+)
+
+// Device states.
+const (
+	Pending = "pending"
+	Active  = "active"
+	Revoked = "revoked"
+)
+
+// Device is a computer (node), the phone or desktop app, or a browser, known by its public key.
+type Device struct {
+	Kid  string       `json:"kid"`
+	Name string       `json:"name"`
+	Kind string       `json:"kind"`
+	JWK  envelope.JWK `json:"jwk"`
+	// Strong: its key asks for the person (Face ID, fingerprint) every time it signs.
+	Strong    bool   `json:"strong,omitempty"`
+	State     string `json:"state"`
+	Owner     bool   `json:"owner,omitempty"`
+	CreatedAt int64  `json:"createdAt"`
+	// While pending: the code it shows, to compare when approving it; until when it may be approved.
+	PairCode  string `json:"pairCode,omitempty"`
+	PairUntil int64  `json:"pairUntil,omitempty"`
+	// Who approved it and the envelope they signed: anyone can check it again.
+	ApprovedAt int64              `json:"approvedAt,omitempty"`
+	ApprovedBy string             `json:"approvedBy,omitempty"`
+	Approval   *envelope.Envelope `json:"approval,omitempty"`
+	RevokedAt  int64              `json:"revokedAt,omitempty"`
+	Revocation *envelope.Envelope `json:"revocation,omitempty"`
+}
+
+// Project on the hub: its id is the plan's project.id.
+type Project struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	CreatedAt int64  `json:"createdAt"`
+	CreatedBy string `json:"createdBy"`
+}
+
+// EventRecord is an event as the hub keeps it: numbered in the order it arrived.
+type EventRecord struct {
+	Seq    int64           `json:"seq"`
+	At     int64           `json:"at"`
+	Origin string          `json:"origin"`
+	Oid    string          `json:"oid"`
+	Event  json.RawMessage `json:"event"`
+}
+
+// DocRev is one revision of a document (the plan, the manager's state).
+type DocRev struct {
+	Rev  int64           `json:"rev"`
+	At   int64           `json:"at"`
+	By   string          `json:"by"`
+	Body json.RawMessage `json:"body,omitempty"`
+}
+
+type eventLog struct {
+	file  *os.File
+	recs  []EventRecord
+	byOid map[string]int64
+}
+
+type docLog struct {
+	file *os.File
+	revs []DocRev
+}
+
+// current is the newest revision number (0: none).
+func (l *docLog) current() int64 {
+	if len(l.revs) == 0 {
+		return 0
+	}
+	return l.revs[len(l.revs)-1].Rev
+}
+
+// Documents other than these keep only their last keepRevisions revisions (the board and the
+// manager's state change all the time; the plan's history is worth keeping).
+var fullHistory = map[string]bool{"plan": true}
+
+const (
+	keepRevisions = 10
+	compactAfter  = 100
+)
+
+// Store holds the hub's data in memory and on disk.
+type Store struct {
+	dir      string
+	mu       sync.RWMutex
+	devices  map[string]*Device
+	projects map[string]*Project
+	events   map[string]*eventLog
+	docs     map[string]map[string]*docLog
+	audit    *os.File
+}
+
+// ErrConflict: the document changed since the revision the writer started from.
+var ErrConflict = errors.New("conflict")
+
+// OpenStore reads what is in dir (creating it).
+func OpenStore(dir string) (*Store, error) {
+	for _, d := range []string{dir, filepath.Join(dir, "events"), filepath.Join(dir, "docs")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return nil, err
+		}
+		_ = os.Chmod(d, 0o700)
+	}
+	s := &Store{dir: dir, devices: map[string]*Device{}, projects: map[string]*Project{}, events: map[string]*eventLog{}, docs: map[string]map[string]*docLog{}}
+	if err := readJSON(filepath.Join(dir, "devices.json"), &s.devices); err != nil {
+		return nil, err
+	}
+	if err := readJSON(filepath.Join(dir, "projects.json"), &s.projects); err != nil {
+		return nil, err
+	}
+	for id := range s.projects {
+		if !projectPattern.MatchString(id) {
+			return nil, fmt.Errorf("projects.json: bad id %q", id)
+		}
+		if err := s.loadEvents(id); err != nil {
+			return nil, err
+		}
+		if err := s.loadDocs(id); err != nil {
+			return nil, err
+		}
+	}
+	audit, err := os.OpenFile(filepath.Join(dir, "audit.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	s.audit = audit
+	return s, nil
+}
+
+// Close closes the open files.
+func (s *Store) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.events {
+		_ = l.file.Close()
+	}
+	for _, docs := range s.docs {
+		for _, l := range docs {
+			_ = l.file.Close()
+		}
+	}
+	_ = s.audit.Close()
+}
+
+func readJSON(file string, into any) error {
+	raw, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, into)
+}
+
+// writeJSON writes a whole file and renames it into place, so it is never half written.
+func writeJSON(file string, value any) error {
+	raw, err := json.MarshalIndent(value, "", " ")
+	if err != nil {
+		return err
+	}
+	tmp := file + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(append(raw, '\n')); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, file)
+}
+
+// readLines reads one JSON object per line. A last line cut short (a crash while writing) is
+// dropped and the file truncated to the lines that are whole; a bad line anywhere else is an error.
+func readLines(file string, each func([]byte) error) (*os.File, error) {
+	f, err := os.OpenFile(file, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	good := 0
+	for len(raw[good:]) > 0 {
+		rest := raw[good:]
+		i := bytes.IndexByte(rest, '\n')
+		if i < 0 {
+			break // no newline: cut short
+		}
+		line := rest[:i]
+		if len(bytes.TrimSpace(line)) > 0 {
+			if err := each(line); err != nil {
+				if bytes.IndexByte(rest[i+1:], '\n') < 0 && len(bytes.TrimSpace(rest[i+1:])) == 0 {
+					break // the last line is broken: drop it
+				}
+				_ = f.Close()
+				return nil, fmt.Errorf("%s: %w", file, err)
+			}
+		}
+		good += i + 1
+	}
+	if good < len(raw) {
+		if err := f.Truncate(int64(good)); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+	}
+	if _, err := f.Seek(0, 2); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+func appendLine(f *os.File, value any) error {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(append(raw, '\n')); err != nil {
+		return err
+	}
+	return f.Sync()
+}
+
+func (s *Store) loadEvents(id string) error {
+	l := &eventLog{byOid: map[string]int64{}}
+	f, err := readLines(filepath.Join(s.dir, "events", id+".jsonl"), func(line []byte) error {
+		var r EventRecord
+		if err := json.Unmarshal(line, &r); err != nil {
+			return err
+		}
+		if r.Seq != int64(len(l.recs))+1 {
+			return fmt.Errorf("event %d out of order", r.Seq)
+		}
+		l.recs = append(l.recs, r)
+		l.byOid[r.Origin+"\x00"+r.Oid] = r.Seq
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	l.file = f
+	s.events[id] = l
+	return nil
+}
+
+func (s *Store) loadDocs(id string) error {
+	dir := filepath.Join(s.dir, "docs", id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	s.docs[id] = map[string]*docLog{}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name, ok := cutSuffix(e.Name(), ".jsonl")
+		if !ok || !docPattern.MatchString(name) {
+			continue
+		}
+		if _, err := s.openDoc(id, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func cutSuffix(s, suffix string) (string, bool) {
+	if len(s) > len(suffix) && s[len(s)-len(suffix):] == suffix {
+		return s[:len(s)-len(suffix)], true
+	}
+	return "", false
+}
+
+func (s *Store) openDoc(id, name string) (*docLog, error) {
+	if l, ok := s.docs[id][name]; ok {
+		return l, nil
+	}
+	l := &docLog{}
+	f, err := readLines(filepath.Join(s.dir, "docs", id, name+".jsonl"), func(line []byte) error {
+		var r DocRev
+		if err := json.Unmarshal(line, &r); err != nil {
+			return err
+		}
+		if r.Rev <= l.current() || (len(l.revs) == 0 && r.Rev < 1) {
+			return fmt.Errorf("revision %d out of order", r.Rev)
+		}
+		l.revs = append(l.revs, r)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	l.file = f
+	s.docs[id][name] = l
+	return l, nil
+}
+
+// compact rewrites a document's file with its last revisions only (renamed into place).
+func (s *Store) compact(id, name string, l *docLog) error {
+	keep := l.revs[len(l.revs)-keepRevisions:]
+	file := filepath.Join(s.dir, "docs", id, name+".jsonl")
+	tmp := file + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	for _, r := range keep {
+		if err := appendLine(f, r); err != nil {
+			_ = f.Close()
+			return err
+		}
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, file); err != nil {
+		return err
+	}
+	_ = l.file.Close()
+	nf, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	l.file = nf
+	l.revs = append([]DocRev(nil), keep...)
+	return nil
+}
+
+// --- devices -------------------------------------------------------------------------------
+
+// Devices, sorted by when they were added.
+func (s *Store) Devices() []Device {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Device, 0, len(s.devices))
+	for _, d := range s.devices {
+		out = append(out, *d)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt < out[j].CreatedAt })
+	return out
+}
+
+// Device by id.
+func (s *Store) Device(kid string) (Device, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	d, ok := s.devices[kid]
+	if !ok {
+		return Device{}, false
+	}
+	return *d, true
+}
+
+// ActiveKey is the public key of an active device.
+func (s *Store) ActiveKey(kid string) (envelope.JWK, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	d, ok := s.devices[kid]
+	if !ok || d.State != Active {
+		return envelope.JWK{}, false
+	}
+	return d.JWK, true
+}
+
+// CountActive counts active devices.
+func (s *Store) CountActive() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n := 0
+	for _, d := range s.devices {
+		if d.State == Active {
+			n++
+		}
+	}
+	return n
+}
+
+// PutDevice saves a device (whole file rewritten).
+func (s *Store) PutDevice(d Device) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	copy := d
+	s.devices[d.Kid] = &copy
+	return writeJSON(filepath.Join(s.dir, "devices.json"), s.devices)
+}
+
+// UpdateDevice changes a device under the lock; change returns an error to leave it as it was.
+func (s *Store) UpdateDevice(kid string, change func(*Device) error) (Device, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, ok := s.devices[kid]
+	if !ok {
+		return Device{}, errNotFound
+	}
+	next := *d
+	if err := change(&next); err != nil {
+		return Device{}, err
+	}
+	s.devices[kid] = &next
+	if err := writeJSON(filepath.Join(s.dir, "devices.json"), s.devices); err != nil {
+		s.devices[kid] = d
+		return Device{}, err
+	}
+	return next, nil
+}
+
+// DropExpiredPending forgets pending devices nobody approved in time.
+func (s *Store) DropExpiredPending(now int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := false
+	for kid, d := range s.devices {
+		if d.State == Pending && d.PairUntil < now {
+			delete(s.devices, kid)
+			changed = true
+		}
+	}
+	if changed {
+		_ = writeJSON(filepath.Join(s.dir, "devices.json"), s.devices)
+	}
+}
+
+// --- projects ------------------------------------------------------------------------------
+
+// Projects, sorted by id.
+func (s *Store) Projects() []Project {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Project, 0, len(s.projects))
+	for _, p := range s.projects {
+		out = append(out, *p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// HasProject tells whether the project exists.
+func (s *Store) HasProject(id string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, ok := s.projects[id]
+	return ok
+}
+
+// PutProject creates a project, or renames it.
+func (s *Store) PutProject(id, name, by string, now int64) (Project, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.projects[id]; ok {
+		if p.Name != name {
+			p.Name = name
+			if err := writeJSON(filepath.Join(s.dir, "projects.json"), s.projects); err != nil {
+				return Project{}, false, err
+			}
+		}
+		return *p, false, nil
+	}
+	if err := s.loadEvents(id); err != nil {
+		return Project{}, false, err
+	}
+	if err := s.loadDocs(id); err != nil {
+		return Project{}, false, err
+	}
+	p := &Project{ID: id, Name: name, CreatedAt: now, CreatedBy: by}
+	s.projects[id] = p
+	if err := writeJSON(filepath.Join(s.dir, "projects.json"), s.projects); err != nil {
+		delete(s.projects, id)
+		return Project{}, false, err
+	}
+	return *p, true, nil
+}
+
+// --- events --------------------------------------------------------------------------------
+
+// NewEvent is an event a device sends: its own id for it (oid) and the event.
+type NewEvent struct {
+	Oid   string          `json:"oid"`
+	Event json.RawMessage `json:"event"`
+}
+
+// AppendEvents numbers and saves events; one sent again (same origin and oid) is not saved twice.
+func (s *Store) AppendEvents(id, origin string, events []NewEvent, now int64) (added []EventRecord, last int64, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, ok := s.events[id]
+	if !ok {
+		return nil, 0, errNotFound
+	}
+	for _, e := range events {
+		key := origin + "\x00" + e.Oid
+		if _, dup := l.byOid[key]; dup {
+			continue
+		}
+		r := EventRecord{Seq: int64(len(l.recs)) + 1, At: now, Origin: origin, Oid: e.Oid, Event: e.Event}
+		if err := appendLine(l.file, r); err != nil {
+			return added, int64(len(l.recs)), err
+		}
+		l.recs = append(l.recs, r)
+		l.byOid[key] = r.Seq
+		added = append(added, r)
+	}
+	return added, int64(len(l.recs)), nil
+}
+
+// EventsAfter returns up to limit events after seq, and the last seq.
+func (s *Store) EventsAfter(id string, after int64, limit int) ([]EventRecord, int64, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	l, ok := s.events[id]
+	if !ok {
+		return nil, 0, errNotFound
+	}
+	last := int64(len(l.recs))
+	if after < 0 {
+		after = 0
+	}
+	if after >= last {
+		return []EventRecord{}, last, nil
+	}
+	end := after + int64(limit)
+	if end > last {
+		end = last
+	}
+	out := make([]EventRecord, end-after)
+	copy(out, l.recs[after:end])
+	return out, last, nil
+}
+
+// --- documents -----------------------------------------------------------------------------
+
+// Doc returns a document's revision (0 for the latest); rev 0 and no error when it has none.
+func (s *Store) Doc(id, name string, rev int64) (DocRev, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.projects[id]; !ok {
+		return DocRev{}, errNotFound
+	}
+	l, err := s.openDoc(id, name)
+	if err != nil {
+		return DocRev{}, err
+	}
+	if len(l.revs) == 0 {
+		return DocRev{}, nil
+	}
+	if rev == 0 {
+		return l.revs[len(l.revs)-1], nil
+	}
+	first := l.revs[0].Rev
+	if rev < first || rev > l.current() {
+		return DocRev{}, errNotFound
+	}
+	return l.revs[rev-first], nil
+}
+
+// PutDoc writes a new revision on top of base (the revision the writer read); ErrConflict if another came first.
+func (s *Store) PutDoc(id, name string, base int64, body json.RawMessage, by string, now int64) (DocRev, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.projects[id]; !ok {
+		return DocRev{}, errNotFound
+	}
+	l, err := s.openDoc(id, name)
+	if err != nil {
+		return DocRev{}, err
+	}
+	current := l.current()
+	if base != current {
+		return DocRev{Rev: current}, ErrConflict
+	}
+	r := DocRev{Rev: current + 1, At: now, By: by, Body: body}
+	if err := appendLine(l.file, r); err != nil {
+		return DocRev{}, err
+	}
+	l.revs = append(l.revs, r)
+	if !fullHistory[name] && len(l.revs) > compactAfter {
+		if err := s.compact(id, name, l); err != nil {
+			return r, err
+		}
+	}
+	return r, nil
+}
+
+// History lists a document's revisions, newest first, without their bodies.
+func (s *Store) History(id, name string, limit int) ([]DocRev, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.projects[id]; !ok {
+		return nil, errNotFound
+	}
+	l, err := s.openDoc(id, name)
+	if err != nil {
+		return nil, err
+	}
+	out := []DocRev{}
+	for i := len(l.revs) - 1; i >= 0 && len(out) < limit; i-- {
+		r := l.revs[i]
+		out = append(out, DocRev{Rev: r.Rev, At: r.At, By: r.By})
+	}
+	return out, nil
+}
+
+// --- audit ---------------------------------------------------------------------------------
+
+// Audit appends what happened, who did it and from where (never a secret).
+func (s *Store) Audit(entry map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = appendLine(s.audit, entry)
+}
+
+// ReadAudit reads the audit log (tests).
+func (s *Store) ReadAudit() []map[string]any {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	f, err := os.Open(filepath.Join(s.dir, "audit.jsonl"))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out []map[string]any
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		var m map[string]any
+		if json.Unmarshal(sc.Bytes(), &m) == nil {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+var errNotFound = errors.New("not found")

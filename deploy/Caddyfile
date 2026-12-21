@@ -1,0 +1,19 @@
+# HTTPS for the hub: Caddy gets and renews the certificate for HUB_HOST by itself.
+{$HUB_HOST} {
+	# Only the API: everything else is not found.
+	@api path /v1/*
+	handle @api {
+		reverse_proxy hub:8080 {
+			# Streams (server-sent events) go out as they are written.
+			flush_interval -1
+		}
+	}
+	handle {
+		respond 404
+	}
+	header -Server
+	log {
+		output stdout
+		format json
+	}
+}

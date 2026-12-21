@@ -1,0 +1,134 @@
+package envelope
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+type vectorCase struct {
+	Name     string          `json:"name"`
+	Aud      string          `json:"aud"`
+	Types    []string        `json:"types"`
+	Envelope Envelope        `json:"envelope"`
+	Payload  json.RawMessage `json:"payload"`
+	Now      int64           `json:"now"`
+	Error    string          `json:"error"`
+}
+
+type vectors struct {
+	Key struct {
+		Public JWK    `json:"public"`
+		Kid    string `json:"kid"`
+	} `json:"key"`
+	Other struct {
+		Public JWK    `json:"public"`
+		Kid    string `json:"kid"`
+	} `json:"other"`
+	Now     int64        `json:"now"`
+	Valid   []vectorCase `json:"valid"`
+	Invalid []vectorCase `json:"invalid"`
+}
+
+func load(t *testing.T) vectors {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "protocol", "vectors", "envelope.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v vectors
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestVectors(t *testing.T) {
+	v := load(t)
+	keys := map[string]JWK{v.Key.Kid: v.Key.Public, v.Other.Kid: v.Other.Public}
+	keyOf := func(kid string) (JWK, bool) { k, ok := keys[kid]; return k, ok }
+	if id, _ := DeviceID(v.Key.Public); id != v.Key.Kid {
+		t.Fatalf("device id %s, want %s", id, v.Key.Kid)
+	}
+	for _, c := range v.Valid {
+		p, err := Verify(c.Envelope, keyOf, Options{Aud: c.Aud, Types: c.Types, Now: time.UnixMilli(v.Now)})
+		if err != nil {
+			t.Fatalf("%s: %v", c.Name, err)
+		}
+		var want, got map[string]any
+		_ = json.Unmarshal(c.Payload, &want)
+		raw, _ := json.Marshal(p)
+		_ = json.Unmarshal(raw, &got)
+		if want["jti"] != got["jti"] || want["aud"] != got["aud"] || want["typ"] != got["typ"] {
+			t.Fatalf("%s: payload %v, want %v", c.Name, got, want)
+		}
+	}
+	for _, c := range v.Invalid {
+		now := v.Now
+		if c.Now != 0 {
+			now = c.Now
+		}
+		_, err := Verify(c.Envelope, keyOf, Options{Aud: c.Aud, Types: c.Types, Now: time.UnixMilli(now)})
+		if err == nil || err.Error() != c.Error {
+			t.Fatalf("%s: got %v, want %q", c.Name, err, c.Error)
+		}
+	}
+}
+
+func TestSignVerifyReplay(t *testing.T) {
+	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	jwk := FromPublicKey(&priv.PublicKey)
+	kid, err := DeviceID(jwk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	env, err := Sign(priv, kid, Payload{Typ: TypeCmd, Jti: RandomID(), Iat: now.UnixMilli(), Exp: now.Add(time.Minute).UnixMilli(), Aud: "d_target", Body: json.RawMessage(`{"project":"demo","action":"ping"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := NewNonceCache(10)
+	keyOf := func(k string) (JWK, bool) { return jwk, k == kid }
+	if _, err := Verify(env, keyOf, Options{Aud: "d_target", Types: []string{TypeCmd}, Seen: seen}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(env, keyOf, Options{Aud: "d_target", Types: []string{TypeCmd}, Seen: seen}); err == nil || err.Error() != "replayed" {
+		t.Fatalf("replay: %v", err)
+	}
+	long, _ := Sign(priv, kid, Payload{Typ: TypeCmd, Jti: RandomID(), Iat: now.UnixMilli(), Exp: now.Add(10 * time.Minute).UnixMilli(), Aud: "d_target", Body: json.RawMessage(`{}`)})
+	if _, err := Verify(long, keyOf, Options{Aud: "d_target", Types: []string{TypeCmd}}); err == nil || err.Error() != "validity too long" {
+		t.Fatalf("long: %v", err)
+	}
+	notObject, _ := Sign(priv, kid, Payload{Typ: TypeCmd, Jti: RandomID(), Iat: now.UnixMilli(), Exp: now.Add(time.Minute).UnixMilli(), Aud: "d_target", Body: json.RawMessage(`[1]`)})
+	if _, err := Verify(notObject, keyOf, Options{Aud: "d_target", Types: []string{TypeCmd}}); err == nil || err.Error() != "malformed payload" {
+		t.Fatalf("body: %v", err)
+	}
+}
+
+func TestPointMustBeOnCurve(t *testing.T) {
+	bad := JWK{Kty: "EC", Crv: "P-256", X: b64url.EncodeToString(make([]byte, 32)), Y: b64url.EncodeToString(make([]byte, 32))}
+	if bad.Valid() {
+		t.Fatal("the zero point passed")
+	}
+	if _, err := DeviceID(bad); err == nil {
+		t.Fatal("device id for an invalid key")
+	}
+}
+
+func TestNonceCacheFull(t *testing.T) {
+	c := NewNonceCache(2)
+	if !c.Add("a", 100, 0) || !c.Add("b", 100, 0) {
+		t.Fatal("add")
+	}
+	if c.Add("c", 100, 0) {
+		t.Fatal("a full cache of live ids must refuse")
+	}
+	if !c.Add("c", 300, 200) {
+		t.Fatal("expired ids make room")
+	}
+}

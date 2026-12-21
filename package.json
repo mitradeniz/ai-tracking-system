@@ -25,6 +25,8 @@
     "update:mac": "bash update-macos.command",
     "typecheck": "tsc -p packages/core && tsc -p packages/server && tsc -p packages/ui && tsc -p apps/desktop",
     "test": "vitest run",
+    "test:hub": "cd hub && test -z \"$(gofmt -l .)\" && go vet ./... && go test -race -count=1 ./...",
+    "audit:hub": "cd hub && go run golang.org/x/vuln/cmd/govulncheck@latest ./...",
     "schema": "tsx scripts/generate-schema.ts",
     "readme-art": "node scripts/readme-art.mjs",
     "validate": "tsx scripts/validate.ts"

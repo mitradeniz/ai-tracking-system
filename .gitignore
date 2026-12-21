@@ -12,3 +12,13 @@ coverage/
 .aitrack/inbox/
 # files an AI assistant's desktop app saves into a connected folder; never part of the repo
 Claude outputs/
+
+# The hub server settings (deploy/hub.env.example is the template)
+deploy/hub.env
+hub/data/
+
+# Mobile (Kotlin Multiplatform) build output
+mobile/.gradle/
+mobile/**/build/
+mobile/local.properties
+mobile/.kotlin/

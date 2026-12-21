@@ -1,0 +1,70 @@
+package com.aitrackingsystem.shared
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import io.ktor.client.HttpClient
+import io.ktor.client.HttpClientConfig
+import io.ktor.client.engine.okhttp.OkHttp
+import java.math.BigInteger
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.Signature
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+
+actual fun httpClient(config: HttpClientConfig<*>.() -> Unit): HttpClient = HttpClient(OkHttp, config)
+
+actual fun nowMillis(): Long = System.currentTimeMillis()
+
+/**
+ * The phone's key in the Android Keystore (hardware-backed where the phone has it). Not exportable.
+ * Strong keys (biometrics on every use) need a BiometricPrompt around sign(): next step.
+ */
+class KeystoreSigner(private val alias: String = "aitrack-device") : DeviceSigner {
+    private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+    init {
+        if (!store.containsAlias(alias)) {
+            val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+            kpg.initialize(
+                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+                    .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .build(),
+            )
+            kpg.generateKeyPair()
+        }
+    }
+
+    override val requiresPerson: Boolean = false
+
+    override fun publicKeyX963(): ByteArray {
+        val pub = store.getCertificate(alias).publicKey as ECPublicKey
+        return byteArrayOf(4) + fixed(pub.w.affineX) + fixed(pub.w.affineY)
+    }
+
+    override fun sign(data: ByteArray): ByteArray {
+        val key = store.getKey(alias, null) as PrivateKey
+        return Signature.getInstance("SHA256withECDSA").run {
+            initSign(key)
+            update(data)
+            sign() // DER; EnvelopeSigner converts it
+        }
+    }
+
+    private fun fixed(n: BigInteger): ByteArray {
+        val b = n.toByteArray().dropWhile { it == 0.toByte() }.toByteArray()
+        return ByteArray(32 - b.size) + b
+    }
+}
+
+/** SharedPreferences for the hub address and the phone's name (no secrets). */
+class AndroidPrefs(context: Context) : Prefs {
+    private val p = context.getSharedPreferences("aitrack", Context.MODE_PRIVATE)
+    override fun get(key: String): String? = p.getString(key, null)
+    override fun set(key: String, value: String?) {
+        p.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply()
+    }
+}

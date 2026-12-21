@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startServer, VERSION } from "./index.ts";
+import { CLOUD_HELP, cloudCommand } from "./cloud/cli.ts";
 
 const HELP = `AI Tracking System ${VERSION}
 
@@ -9,6 +10,8 @@ Usage:
   aitrack serve [project.aitrack ...] [--port 4317] [--data-dir ~/.aitrack] [--ui-dir path]
 
 Starts the local tracker on http://127.0.0.1:<port>. Agents report to POST /api/report.
+
+  aitrack cloud …   This computer and the cloud hub (aitrack cloud help).
 `;
 
 function arg(args: string[], name: string): string | undefined {
@@ -30,6 +33,11 @@ async function main(): Promise<void> {
   }
   if (command === "--version") {
     process.stdout.write(`${VERSION}\n`);
+    return;
+  }
+  if (command === "cloud") {
+    if (rest[0] === "help" || rest[0] === "--help") process.stdout.write(CLOUD_HELP);
+    else await cloudCommand(rest);
     return;
   }
   if (command !== "serve") {

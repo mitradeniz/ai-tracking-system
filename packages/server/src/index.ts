@@ -9,6 +9,7 @@ import { RunnerStore } from "./runners/store.ts";
 import { Supervisor } from "./runners/supervisor.ts";
 import path from "node:path";
 import { defaultDataDir, Store, sweepTempFiles } from "./store.ts";
+import { boardDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type NodeActions } from "./cloud/node.ts";
 
 export { createHttpServer, VERSION } from "./http.ts";
 export { HttpError, ProjectManager } from "./manager.ts";
@@ -38,6 +39,8 @@ export interface StartOptions {
   managerRetryMs?: number[];
   /** The CLIs and models the manager may choose from (tests give their own instead of looking them up). */
   managerProviders?: () => Promise<DetectedProvider[]>;
+  /** Connect to the cloud hub when this computer was set up for it (`aitrack cloud init`). Default: true. */
+  cloud?: boolean;
   /** A manager look that writes nothing for this long is stopped (tests: short). */
   managerQuietMs?: number;
   managerGraceMs?: number;
@@ -45,6 +48,8 @@ export interface StartOptions {
 
 export interface RunningServer {
   url: string;
+  /** The cloud node, when this computer was set up for a hub and it started. */
+  cloud: CloudNode | null;
   port: number;
   manager: ProjectManager;
   runs: RunManager;
@@ -113,8 +118,76 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   supervisor.start();
   if (options.watch !== false) manager.startWatching();
 
+  // The cloud hub: only on a computer set up for it. Its events go up as they are written.
+  const actions: NodeActions = {
+    projects: () => hubProjects(manager.list().map((p) => ({ key: p.key, id: p.id ?? undefined, name: p.name }))),
+    run: async (key, task) => {
+      const r = await runs.start(key, task);
+      return `started ${task} (${r.id})`;
+    },
+    reply: async (key, task, text) => {
+      const agent = manager.context(key).board.byId.get(task)?.task.agent;
+      if (!agent) throw new Error(`Unknown task "${task}".`);
+      if (!text.trim()) throw new Error("Nothing to send.");
+      await runs.reply(key, agent, text, task, { person: true });
+      return `sent to ${agent}`;
+    },
+    handBack: async (key, task) => ((await runs.handBack(key, task, "app")) ? `${task} is the manager's again` : `${task} was not with you`),
+    stopRuns: async (key) => `stopped ${(await runs.stopAll(key)).stopped}`,
+    stopLook: async (key, then) => {
+      supervisor.stopLook(key, then);
+      return "the manager's look was stopped";
+    },
+    message: async (key, text) => {
+      await supervisor.message(key, text);
+      return "the manager reads it now";
+    },
+    board: (key) => {
+      try {
+        const { project, board } = manager.context(key);
+        return boardDoc(project, board);
+      } catch {
+        return null;
+      }
+    },
+    manager: (key) => {
+      try {
+        return managerDoc(supervisor.state(key));
+      } catch {
+        return null;
+      }
+    },
+  };
+  let cloud: CloudNode | null = null;
+  if (options.cloud !== false) {
+    const node = new CloudNode(new NodeFiles(path.join(dataDir, "cloud")), path.join(dataDir, "events"), actions, (m) => manager.emit("warning", new Error(m)));
+    if (await node.start().catch(() => false)) {
+      cloud = node;
+      let timer: NodeJS.Timeout | null = null;
+      manager.on("changed", () => {
+        if (timer) return;
+        timer = setTimeout(() => {
+          timer = null;
+          void node.pushAll().then(() => node.publishAll());
+        }, 500);
+        timer.unref?.();
+      });
+      // The manager's state changes on its own (a look starts, a step): published at most every 3 seconds.
+      let managerTimer: NodeJS.Timeout | null = null;
+      supervisor.on("manager", () => {
+        if (managerTimer) return;
+        managerTimer = setTimeout(() => {
+          managerTimer = null;
+          void node.publishAll();
+        }, 3000);
+        managerTimer.unref?.();
+      });
+    }
+  }
+
   return {
     url,
+    cloud,
     port,
     manager,
     runs,
@@ -125,6 +198,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     controlUrl: `${url}/#token=${controlToken}`,
     close: () =>
       new Promise<void>((resolve) => {
+        cloud?.stop();
         supervisor.close();
         void runs.close();
         generator.close();

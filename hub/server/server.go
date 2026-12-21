@@ -1,0 +1,852 @@
+// Package server is the hub of AI Tracking System: it signs devices in, keeps the projects' events
+// and documents, carries signed commands between devices and holds the lead lease. It has no
+// business logic: it computes no board, reads no report and decides nothing for a project. It
+// cannot write a command either: commands are signed by the device that sends them and checked by
+// the computer that runs them (docs/cloud/protocol.md, docs/cloud/security.md).
+package server
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mitradeniz/ai-tracking-system/hub/envelope"
+)
+
+// Config of the hub.
+type Config struct {
+	// DataDir holds everything the hub keeps.
+	DataDir string
+	// HubID is who auth envelopes are for (the public host name, e.g. hub.aitrackingsystem.com).
+	HubID string
+	// TrustProxy: take the client's address from X-Forwarded-For (only behind a reverse proxy you run).
+	TrustProxy bool
+	// HSTS: send Strict-Transport-Security (only when served over HTTPS).
+	HSTS bool
+	// SetupCode registers the first device; empty: one is made and written to DataDir/setup-code.
+	SetupCode string
+	// OpenLimit: requests anyone may make per address (register, sign in) in a burst; 30 a
+	// minute come back. 0: 10.
+	OpenLimit int
+	// DeviceLimit: requests a signed-in device may make in a burst; ten times that a minute. 0: 60.
+	DeviceLimit int
+	Version     string
+	Logger      *log.Logger
+	// Now is the clock (tests).
+	Now func() time.Time
+}
+
+const (
+	sessionTTL      = 12 * time.Hour
+	challengeTTL    = time.Minute
+	pairTTL         = 10 * time.Minute
+	maxPending      = 20
+	maxSessions     = 20
+	maxBody         = 1 << 20
+	maxEventsBody   = 4 << 20
+	maxDocBody      = 8 << 20
+	maxEventBytes   = 64 << 10
+	maxEventsBatch  = 500
+	maxLeaseTTL     = 60 * time.Second
+	resultKeep      = 10 * time.Minute
+	streamBuffer    = 512
+	keepAlive       = 25 * time.Second
+	maxCommandQueue = 200
+)
+
+type session struct {
+	kid string
+	exp time.Time
+}
+
+type challenge struct {
+	kid string
+	exp time.Time
+}
+
+type command struct {
+	jti      string
+	from     string
+	to       string
+	exp      int64
+	env      envelope.Envelope
+	sent     bool
+	result   *commandResult
+	resultAt time.Time
+}
+
+type commandResult struct {
+	Jti    string `json:"jti"`
+	From   string `json:"from"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail,omitempty"`
+	At     int64  `json:"at"`
+}
+
+// Lease is held by one device at a time (the lead: the manager and dispatch).
+type Lease struct {
+	Project string `json:"project"`
+	Name    string `json:"name"`
+	Holder  string `json:"holder,omitempty"`
+	Until   int64  `json:"until,omitempty"`
+	// Epoch goes up each time the holder changes.
+	Epoch int64 `json:"epoch"`
+}
+
+// Server is the hub.
+type Server struct {
+	cfg   Config
+	store *Store
+	log   *log.Logger
+	now   func() time.Time
+
+	mu         sync.Mutex
+	setupCode  string
+	sessions   map[string]session // by SHA-256 of the token
+	challenges map[string]challenge
+	authSeen   *envelope.NonceCache
+	cmdSeen    *envelope.NonceCache
+	commands   map[string]*command
+	leases     map[string]*Lease
+	streams    map[string]map[*subscriber]struct{}
+	limits     *limiter
+}
+
+// New opens the store and makes the setup code when no device is active yet.
+func New(cfg Config) (*Server, error) {
+	if cfg.HubID == "" {
+		return nil, errors.New("HubID is required")
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = log.Default()
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	store, err := OpenStore(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{
+		cfg: cfg, store: store, log: cfg.Logger, now: cfg.Now,
+		sessions: map[string]session{}, challenges: map[string]challenge{},
+		authSeen: envelope.NewNonceCache(100_000), cmdSeen: envelope.NewNonceCache(100_000),
+		commands: map[string]*command{}, leases: map[string]*Lease{}, streams: map[string]map[*subscriber]struct{}{},
+		limits: newLimiter(),
+	}
+	if store.CountActive() == 0 {
+		s.setupCode = cfg.SetupCode
+		if s.setupCode == "" {
+			s.setupCode = newSetupCode()
+		}
+		if err := writeSecret(cfg.DataDir+"/setup-code", s.setupCode+"\n"); err != nil {
+			return nil, err
+		}
+		s.log.Printf("no device yet: register the first one with the setup code in %s/setup-code", cfg.DataDir)
+	}
+	return s, nil
+}
+
+// Close closes the store.
+func (s *Server) Close() { s.store.Close() }
+
+// Store gives tests the store.
+func (s *Server) Store() *Store { return s.store }
+
+// Handler is the HTTP API.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/health", s.health)
+	mux.HandleFunc("POST /v1/devices", s.limited(s.register))
+	mux.HandleFunc("POST /v1/auth/challenge", s.limited(s.challenge))
+	mux.HandleFunc("POST /v1/auth/session", s.limited(s.login))
+	mux.HandleFunc("DELETE /v1/auth/session", s.authed(s.logout))
+	mux.HandleFunc("GET /v1/devices", s.authed(s.listDevices))
+	mux.HandleFunc("POST /v1/devices/approve", s.authed(s.approve))
+	mux.HandleFunc("POST /v1/devices/revoke", s.authed(s.revoke))
+	mux.HandleFunc("GET /v1/projects", s.authed(s.listProjects))
+	mux.HandleFunc("PUT /v1/projects/{project}", s.authed(s.putProject))
+	mux.HandleFunc("POST /v1/projects/{project}/events", s.authed(s.postEvents))
+	mux.HandleFunc("GET /v1/projects/{project}/events", s.authed(s.getEvents))
+	mux.HandleFunc("GET /v1/projects/{project}/docs/{name}", s.authed(s.getDoc))
+	mux.HandleFunc("PUT /v1/projects/{project}/docs/{name}", s.authed(s.putDoc))
+	mux.HandleFunc("GET /v1/projects/{project}/docs/{name}/history", s.authed(s.docHistory))
+	mux.HandleFunc("GET /v1/projects/{project}/leases/{name}", s.authed(s.getLease))
+	mux.HandleFunc("POST /v1/projects/{project}/leases/{name}", s.authed(s.takeLease))
+	mux.HandleFunc("DELETE /v1/projects/{project}/leases/{name}", s.authed(s.dropLease))
+	mux.HandleFunc("POST /v1/commands", s.authed(s.postCommand))
+	mux.HandleFunc("GET /v1/commands/{jti}", s.authed(s.getCommand))
+	mux.HandleFunc("POST /v1/commands/{jti}/result", s.authed(s.postResult))
+	mux.HandleFunc("GET /v1/stream", s.authed(s.stream))
+	return s.headers(mux)
+}
+
+// --- plumbing ------------------------------------------------------------------------------
+
+func (s *Server) headers(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		h.Set("Cache-Control", "no-store")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		if s.cfg.HSTS {
+			h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) clientIP(r *http.Request) string {
+	if s.cfg.TrustProxy {
+		if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
+			parts := strings.Split(fwd, ",")
+			return strings.TrimSpace(parts[len(parts)-1])
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// limited: endpoints anyone may call, limited per address.
+func (s *Server) limited(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		burst, perMinute := 10.0, 30.0
+		if s.cfg.OpenLimit > 0 {
+			burst, perMinute = float64(s.cfg.OpenLimit), float64(3*s.cfg.OpenLimit)
+		}
+		if !s.limits.allow("ip:"+s.clientIP(r), burst, perMinute, s.now()) {
+			fail(w, http.StatusTooManyRequests, "too many requests")
+			return
+		}
+		h(w, r)
+	}
+}
+
+// authed: a session of an active device (Authorization: Bearer), limited per device.
+func (s *Server) authed(h func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || token == "" {
+			fail(w, http.StatusUnauthorized, "sign in first")
+			return
+		}
+		sum := sha256.Sum256([]byte(token))
+		key := string(sum[:])
+		s.mu.Lock()
+		sess, found := s.sessions[key]
+		if found && s.now().After(sess.exp) {
+			delete(s.sessions, key)
+			found = false
+		}
+		s.mu.Unlock()
+		if !found {
+			fail(w, http.StatusUnauthorized, "session expired")
+			return
+		}
+		if _, active := s.store.ActiveKey(sess.kid); !active {
+			fail(w, http.StatusUnauthorized, "device not active")
+			return
+		}
+		burst := 60.0
+		if s.cfg.DeviceLimit > 0 {
+			burst = float64(s.cfg.DeviceLimit)
+		}
+		if !s.limits.allow("dev:"+sess.kid, burst, 10*burst, s.now()) {
+			fail(w, http.StatusTooManyRequests, "too many requests")
+			return
+		}
+		h(w, r, sess.kid)
+	}
+}
+
+func readBody(w http.ResponseWriter, r *http.Request, max int64, into any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, max)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			fail(w, http.StatusRequestEntityTooLarge, "request too large")
+		} else {
+			fail(w, http.StatusBadRequest, "could not read the request")
+		}
+		return false
+	}
+	if err := json.Unmarshal(raw, into); err != nil {
+		fail(w, http.StatusBadRequest, "not valid JSON")
+		return false
+	}
+	return true
+}
+
+func send(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func fail(w http.ResponseWriter, status int, message string) {
+	send(w, status, map[string]string{"error": message})
+}
+
+func newToken() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// newSetupCode: 12 characters without look-alikes.
+func newSetupCode() string {
+	const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	for i := range b {
+		b[i] = alphabet[int(b[i])%len(alphabet)]
+	}
+	return string(b)
+}
+
+func newPairCode() string {
+	b := make([]byte, 4)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	n := (uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])) % 1_000_000
+	return fmt.Sprintf("%06d", n)
+}
+
+func (s *Server) audit(r *http.Request, kid, action string, extra map[string]any) {
+	entry := map[string]any{"at": s.now().UnixMilli(), "action": action, "ip": s.clientIP(r)}
+	if kid != "" {
+		entry["kid"] = kid
+	}
+	for k, v := range extra {
+		entry[k] = v
+	}
+	s.store.Audit(entry)
+}
+
+// --- health --------------------------------------------------------------------------------
+
+func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
+	send(w, http.StatusOK, map[string]any{"ok": true, "hub": s.cfg.HubID, "version": s.cfg.Version})
+}
+
+// --- devices and sessions ------------------------------------------------------------------
+
+type registerRequest struct {
+	Name      string       `json:"name"`
+	Kind      string       `json:"kind"`
+	JWK       envelope.JWK `json:"jwk"`
+	Strong    bool         `json:"strong"`
+	SetupCode string       `json:"setupCode"`
+}
+
+var kinds = map[string]bool{"node": true, "app": true, "browser": true}
+
+// register: a new device gives its public key. With the setup code (no device yet) it is the
+// owner and active at once; otherwise it waits, showing a code, until an active device approves it.
+func (s *Server) register(w http.ResponseWriter, r *http.Request) {
+	var req registerRequest
+	if !readBody(w, r, maxBody, &req) {
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" || len(req.Name) > 80 || !kinds[req.Kind] {
+		fail(w, http.StatusBadRequest, `"name" (up to 80 characters) and "kind" (node, app or browser) are required`)
+		return
+	}
+	kid, err := envelope.DeviceID(req.JWK)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "jwk is not a P-256 public key")
+		return
+	}
+	now := s.now()
+	s.store.DropExpiredPending(now.UnixMilli())
+	if d, ok := s.store.Device(kid); ok {
+		switch d.State {
+		case Active:
+			send(w, http.StatusOK, map[string]any{"kid": kid, "state": Active})
+		case Revoked:
+			fail(w, http.StatusForbidden, "this key was revoked: make a new one")
+		default:
+			send(w, http.StatusOK, map[string]any{"kid": kid, "state": Pending, "pairCode": d.PairCode, "pairUntil": d.PairUntil})
+		}
+		return
+	}
+	s.mu.Lock()
+	setup := s.setupCode
+	s.mu.Unlock()
+	if req.SetupCode != "" {
+		if setup == "" || subtle.ConstantTimeCompare([]byte(req.SetupCode), []byte(setup)) != 1 {
+			s.audit(r, kid, "setup code refused", nil)
+			fail(w, http.StatusForbidden, "wrong or used setup code")
+			return
+		}
+		d := Device{Kid: kid, Name: req.Name, Kind: req.Kind, JWK: req.JWK, Strong: req.Strong, State: Active, Owner: true, CreatedAt: now.UnixMilli(), ApprovedAt: now.UnixMilli(), ApprovedBy: "setup-code"}
+		if err := s.store.PutDevice(d); err != nil {
+			fail(w, http.StatusInternalServerError, "could not save")
+			return
+		}
+		s.mu.Lock()
+		s.setupCode = ""
+		s.mu.Unlock()
+		removeSecret(s.cfg.DataDir + "/setup-code")
+		s.audit(r, kid, "registered with the setup code", map[string]any{"name": req.Name, "kind": req.Kind})
+		send(w, http.StatusCreated, map[string]any{"kid": kid, "state": Active})
+		return
+	}
+	pending := 0
+	for _, d := range s.store.Devices() {
+		if d.State == Pending {
+			pending++
+		}
+	}
+	if pending >= maxPending {
+		fail(w, http.StatusTooManyRequests, "too many devices wait for approval")
+		return
+	}
+	d := Device{Kid: kid, Name: req.Name, Kind: req.Kind, JWK: req.JWK, Strong: req.Strong, State: Pending, CreatedAt: now.UnixMilli(), PairCode: newPairCode(), PairUntil: now.Add(pairTTL).UnixMilli()}
+	if err := s.store.PutDevice(d); err != nil {
+		fail(w, http.StatusInternalServerError, "could not save")
+		return
+	}
+	s.audit(r, kid, "registered, waits for approval", map[string]any{"name": req.Name, "kind": req.Kind})
+	send(w, http.StatusAccepted, map[string]any{"kid": kid, "state": Pending, "pairCode": d.PairCode, "pairUntil": d.PairUntil})
+}
+
+func (s *Server) challenge(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Kid string `json:"kid"`
+	}
+	if !readBody(w, r, maxBody, &req) {
+		return
+	}
+	if _, ok := s.store.ActiveKey(req.Kid); !ok {
+		fail(w, http.StatusForbidden, "not an active device")
+		return
+	}
+	c := newToken()
+	exp := s.now().Add(challengeTTL)
+	s.mu.Lock()
+	for k, v := range s.challenges {
+		if s.now().After(v.exp) {
+			delete(s.challenges, k)
+		}
+	}
+	s.challenges[c] = challenge{kid: req.Kid, exp: exp}
+	s.mu.Unlock()
+	send(w, http.StatusOK, map[string]any{"challenge": c, "exp": exp.UnixMilli(), "hub": s.cfg.HubID})
+}
+
+// login: an auth envelope for this hub, signed by the device, carrying a challenge it was given.
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Envelope envelope.Envelope `json:"envelope"`
+	}
+	if !readBody(w, r, maxBody, &req) {
+		return
+	}
+	p, err := envelope.Verify(req.Envelope, s.store.ActiveKey, envelope.Options{Aud: s.cfg.HubID, Types: []string{envelope.TypeAuth}, Now: s.now(), Seen: s.authSeen})
+	if err != nil {
+		s.audit(r, req.Envelope.Kid, "sign-in refused", map[string]any{"why": err.Error()})
+		fail(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	var body struct {
+		Challenge string `json:"challenge"`
+	}
+	_ = json.Unmarshal(p.Body, &body)
+	s.mu.Lock()
+	c, ok := s.challenges[body.Challenge]
+	if ok {
+		delete(s.challenges, body.Challenge)
+	}
+	s.mu.Unlock()
+	if !ok || c.kid != req.Envelope.Kid || s.now().After(c.exp) {
+		fail(w, http.StatusUnauthorized, "unknown or expired challenge")
+		return
+	}
+	token := newToken()
+	sum := sha256.Sum256([]byte(token))
+	exp := s.now().Add(sessionTTL)
+	s.mu.Lock()
+	s.sessions[string(sum[:])] = session{kid: c.kid, exp: exp}
+	s.trimSessions(c.kid)
+	s.mu.Unlock()
+	s.audit(r, c.kid, "signed in", nil)
+	send(w, http.StatusOK, map[string]any{"token": token, "exp": exp.UnixMilli(), "kid": c.kid})
+}
+
+// trimSessions keeps a device's newest sessions (s.mu held).
+func (s *Server) trimSessions(kid string) {
+	type entry struct {
+		key string
+		exp time.Time
+	}
+	var mine []entry
+	for k, v := range s.sessions {
+		if v.kid == kid {
+			mine = append(mine, entry{k, v.exp})
+		}
+	}
+	for len(mine) > maxSessions {
+		oldest := 0
+		for i := range mine {
+			if mine[i].exp.Before(mine[oldest].exp) {
+				oldest = i
+			}
+		}
+		delete(s.sessions, mine[oldest].key)
+		mine = append(mine[:oldest], mine[oldest+1:]...)
+	}
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request, kid string) {
+	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	sum := sha256.Sum256([]byte(token))
+	s.mu.Lock()
+	delete(s.sessions, string(sum[:]))
+	s.mu.Unlock()
+	send(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) listDevices(w http.ResponseWriter, _ *http.Request, _ string) {
+	send(w, http.StatusOK, map[string]any{"devices": s.store.Devices()})
+}
+
+type trustBody struct {
+	Device struct {
+		Kid    string       `json:"kid"`
+		Name   string       `json:"name"`
+		Kind   string       `json:"kind"`
+		JWK    envelope.JWK `json:"jwk"`
+		Strong bool         `json:"strong"`
+	} `json:"device"`
+}
+
+// approve: an active device signs a device.trust envelope for a pending one (after comparing the code).
+func (s *Server) approve(w http.ResponseWriter, r *http.Request, kid string) {
+	var req struct {
+		Envelope envelope.Envelope `json:"envelope"`
+	}
+	if !readBody(w, r, maxBody, &req) {
+		return
+	}
+	if req.Envelope.Kid != kid {
+		fail(w, http.StatusForbidden, "sign with this device's own key")
+		return
+	}
+	p, err := envelope.Verify(req.Envelope, s.store.ActiveKey, envelope.Options{Aud: "*", Types: []string{envelope.TypeTrust}, Now: s.now(), AllowBroadcast: true, Seen: s.cmdSeen})
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var body trustBody
+	if err := json.Unmarshal(p.Body, &body); err != nil {
+		fail(w, http.StatusBadRequest, "malformed device")
+		return
+	}
+	now := s.now().UnixMilli()
+	d, err := s.store.UpdateDevice(body.Device.Kid, func(d *Device) error {
+		if d.State != Pending {
+			return errors.New("not waiting for approval")
+		}
+		if d.PairUntil < now {
+			return errors.New("its pairing expired: register it again")
+		}
+		if d.JWK != body.Device.JWK || d.Kind != body.Device.Kind || d.Strong != body.Device.Strong {
+			return errors.New("the signed key, kind or strength is not the one that registered")
+		}
+		d.State = Active
+		d.Name = strings.TrimSpace(body.Device.Name)
+		if d.Name == "" {
+			d.Name = "device"
+		}
+		d.ApprovedAt = now
+		d.ApprovedBy = kid
+		env := req.Envelope
+		d.Approval = &env
+		d.PairCode = ""
+		d.PairUntil = 0
+		return nil
+	})
+	if err != nil {
+		status := http.StatusConflict
+		if errors.Is(err, errNotFound) {
+			status = http.StatusNotFound
+		}
+		fail(w, status, err.Error())
+		return
+	}
+	s.audit(r, kid, "approved a device", map[string]any{"device": d.Kid, "name": d.Name, "kind": d.Kind})
+	s.broadcast("", event{name: "device", data: map[string]any{"kid": d.Kid, "state": Active, "envelope": req.Envelope}})
+	send(w, http.StatusOK, map[string]any{"device": d})
+}
+
+// revoke: an active device signs a device.revoke envelope. The last active device cannot be revoked.
+func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
+	var req struct {
+		Envelope envelope.Envelope `json:"envelope"`
+	}
+	if !readBody(w, r, maxBody, &req) {
+		return
+	}
+	if req.Envelope.Kid != kid {
+		fail(w, http.StatusForbidden, "sign with this device's own key")
+		return
+	}
+	p, err := envelope.Verify(req.Envelope, s.store.ActiveKey, envelope.Options{Aud: "*", Types: []string{envelope.TypeRevoke}, Now: s.now(), AllowBroadcast: true, Seen: s.cmdSeen})
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var body struct {
+		Kid string `json:"kid"`
+	}
+	_ = json.Unmarshal(p.Body, &body)
+	target, ok := s.store.Device(body.Kid)
+	if !ok {
+		fail(w, http.StatusNotFound, "unknown device")
+		return
+	}
+	if target.State == Active && s.store.CountActive() <= 1 {
+		fail(w, http.StatusConflict, "the last active device cannot be revoked")
+		return
+	}
+	now := s.now().UnixMilli()
+	_, err = s.store.UpdateDevice(body.Kid, func(d *Device) error {
+		d.State = Revoked
+		d.RevokedAt = now
+		env := req.Envelope
+		d.Revocation = &env
+		d.PairCode = ""
+		return nil
+	})
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "could not save")
+		return
+	}
+	// Its sessions and streams end now.
+	s.mu.Lock()
+	for k, v := range s.sessions {
+		if v.kid == body.Kid {
+			delete(s.sessions, k)
+		}
+	}
+	for sub := range s.streams[body.Kid] {
+		sub.close()
+	}
+	delete(s.streams, body.Kid)
+	s.mu.Unlock()
+	s.audit(r, kid, "revoked a device", map[string]any{"device": body.Kid})
+	s.broadcast("", event{name: "device", data: map[string]any{"kid": body.Kid, "state": Revoked, "envelope": req.Envelope}})
+	send(w, http.StatusOK, map[string]any{"kid": body.Kid, "state": Revoked})
+}
+
+// --- projects, events, documents -----------------------------------------------------------
+
+func (s *Server) listProjects(w http.ResponseWriter, _ *http.Request, _ string) {
+	send(w, http.StatusOK, map[string]any{"projects": s.store.Projects()})
+}
+
+func (s *Server) projectOf(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := r.PathValue("project")
+	if !projectPattern.MatchString(id) {
+		fail(w, http.StatusBadRequest, "bad project id")
+		return "", false
+	}
+	return id, true
+}
+
+func (s *Server) putProject(w http.ResponseWriter, r *http.Request, kid string) {
+	id, ok := s.projectOf(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !readBody(w, r, maxBody, &req) {
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" || len(name) > 200 {
+		fail(w, http.StatusBadRequest, `"name" is required (up to 200 characters)`)
+		return
+	}
+	p, created, err := s.store.PutProject(id, name, kid, s.now().UnixMilli())
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "could not save")
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+		s.audit(r, kid, "created a project", map[string]any{"project": id})
+	}
+	send(w, status, map[string]any{"project": p})
+}
+
+func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) {
+	id, ok := s.projectOf(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Events []NewEvent `json:"events"`
+	}
+	if !readBody(w, r, maxEventsBody, &req) {
+		return
+	}
+	if len(req.Events) == 0 || len(req.Events) > maxEventsBatch {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("send 1 to %d events", maxEventsBatch))
+		return
+	}
+	for _, e := range req.Events {
+		raw := []byte(strings.TrimSpace(string(e.Event)))
+		if e.Oid == "" || len(e.Oid) > 128 || len(raw) < 2 || raw[0] != '{' || len(raw) > maxEventBytes {
+			fail(w, http.StatusBadRequest, "each event needs an oid (up to 128 characters) and a JSON object (up to 64 KB)")
+			return
+		}
+	}
+	added, last, err := s.store.AppendEvents(id, kid, req.Events, s.now().UnixMilli())
+	if errors.Is(err, errNotFound) {
+		fail(w, http.StatusNotFound, "unknown project")
+		return
+	}
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "could not save")
+		return
+	}
+	for _, rec := range added {
+		s.broadcast(id, event{name: "event", data: map[string]any{"project": id, "seq": rec.Seq, "at": rec.At, "origin": rec.Origin, "oid": rec.Oid, "event": rec.Event}})
+	}
+	send(w, http.StatusOK, map[string]any{"accepted": len(added), "last": last})
+}
+
+func intParam(r *http.Request, name string, def, min, max int64) int64 {
+	v, err := strconv.ParseInt(r.URL.Query().Get(name), 10, 64)
+	if err != nil {
+		return def
+	}
+	if v < min {
+		return min
+	}
+	if v > max {
+		return max
+	}
+	return v
+}
+
+func (s *Server) getEvents(w http.ResponseWriter, r *http.Request, _ string) {
+	id, ok := s.projectOf(w, r)
+	if !ok {
+		return
+	}
+	after := intParam(r, "after", 0, 0, 1<<62)
+	limit := intParam(r, "limit", 1000, 1, 5000)
+	recs, last, err := s.store.EventsAfter(id, after, int(limit))
+	if errors.Is(err, errNotFound) {
+		fail(w, http.StatusNotFound, "unknown project")
+		return
+	}
+	send(w, http.StatusOK, map[string]any{"events": recs, "last": last})
+}
+
+func (s *Server) docOf(w http.ResponseWriter, r *http.Request) (string, string, bool) {
+	id, ok := s.projectOf(w, r)
+	if !ok {
+		return "", "", false
+	}
+	name := r.PathValue("name")
+	if !docPattern.MatchString(name) {
+		fail(w, http.StatusBadRequest, "bad document name")
+		return "", "", false
+	}
+	return id, name, true
+}
+
+func (s *Server) getDoc(w http.ResponseWriter, r *http.Request, _ string) {
+	id, name, ok := s.docOf(w, r)
+	if !ok {
+		return
+	}
+	rev, err := s.store.Doc(id, name, intParam(r, "rev", 0, 0, 1<<62))
+	if errors.Is(err, errNotFound) {
+		fail(w, http.StatusNotFound, "unknown project or revision")
+		return
+	}
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "could not read")
+		return
+	}
+	send(w, http.StatusOK, rev)
+}
+
+func (s *Server) putDoc(w http.ResponseWriter, r *http.Request, kid string) {
+	id, name, ok := s.docOf(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Base int64           `json:"base"`
+		Body json.RawMessage `json:"body"`
+	}
+	if !readBody(w, r, maxDocBody, &req) {
+		return
+	}
+	body := []byte(strings.TrimSpace(string(req.Body)))
+	if len(body) < 2 || (body[0] != '{' && body[0] != '[') {
+		fail(w, http.StatusBadRequest, `"body" must be a JSON object or array`)
+		return
+	}
+	rev, err := s.store.PutDoc(id, name, req.Base, body, kid, s.now().UnixMilli())
+	switch {
+	case errors.Is(err, ErrConflict):
+		send(w, http.StatusConflict, map[string]any{"error": "changed since that revision", "rev": rev.Rev})
+		return
+	case errors.Is(err, errNotFound):
+		fail(w, http.StatusNotFound, "unknown project")
+		return
+	case err != nil:
+		fail(w, http.StatusInternalServerError, "could not save")
+		return
+	}
+	s.broadcast(id, event{name: "doc", data: map[string]any{"project": id, "name": name, "rev": rev.Rev, "at": rev.At, "by": rev.By}})
+	send(w, http.StatusOK, map[string]any{"rev": rev.Rev, "at": rev.At})
+}
+
+func (s *Server) docHistory(w http.ResponseWriter, r *http.Request, _ string) {
+	id, name, ok := s.docOf(w, r)
+	if !ok {
+		return
+	}
+	revs, err := s.store.History(id, name, int(intParam(r, "limit", 50, 1, 1000)))
+	if errors.Is(err, errNotFound) {
+		fail(w, http.StatusNotFound, "unknown project")
+		return
+	}
+	send(w, http.StatusOK, map[string]any{"revisions": revs})
+}
