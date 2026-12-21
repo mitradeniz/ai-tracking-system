@@ -6,7 +6,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { authoringPrompt, type AuthoringInput } from "@aitrack/core";
 import { HttpError } from "../manager.ts";
-import { agentPath, resolveBinary } from "./env.ts";
+import { agentPath, claudeHasOption, resolveBinary } from "./env.ts";
 import { buildInvocation, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ProviderId, type RunUsage } from "./providers.ts";
 
 /**
@@ -42,6 +42,12 @@ export interface GenerateJob {
   /** The CLI's final answer, which should contain the JSON document. */
   answer?: string;
   error?: string;
+  /** When the CLI last wrote anything. */
+  lastOutputAt?: string;
+  /** A command it runs now with a time of its own, until when, and why. */
+  long?: { command: string; ms: number; until: string; why?: string };
+  /** Stopped because it wrote nothing for too long (see PromptRequest.quietMs). */
+  stalled?: boolean;
 }
 
 interface Job extends GenerateJob {
@@ -64,6 +70,16 @@ export interface PromptRequest {
   readTools?: string[];
   /** More folders it may read. */
   addDirs?: string[];
+  /**
+   * Stop it when it writes nothing for this long (a command that waits, a network that hangs). A
+   * command given a time of its own is waited for until that time is up, and graceMs more.
+   */
+  quietMs?: number;
+  graceMs?: number;
+  /** More environment for the CLI (no secrets: they would show in the process list). */
+  env?: Record<string, string>;
+  /** Claude Code: stream its output as it is written (thinking included), when the CLI can. */
+  partial?: boolean;
 }
 
 const MAX_MINUTES = 20;
@@ -136,6 +152,10 @@ export class ProjectGenerator {
     if (!binary) {
       throw new HttpError(400, `${PROVIDER_INFO[req.provider].name} was not found. Install it and sign in once in a terminal, or choose "Use another AI".`);
     }
+    // Written as it comes, a long thought is output too: silence then means it waits for something.
+    if (req.partial && invocation.format === "claude" && (await claudeHasOption(binary, envPath, "--include-partial-messages"))) {
+      invocation.args.push("--include-partial-messages");
+    }
 
     let end = () => undefined as void;
     const ended = new Promise<void>((resolve) => (end = resolve));
@@ -146,6 +166,7 @@ export class ProjectGenerator {
       startedAt: new Date().toISOString(),
       activity: [],
       tools: 0,
+      lastOutputAt: new Date().toISOString(),
       child: null,
       stopRequested: false,
       ended,
@@ -159,6 +180,7 @@ export class ProjectGenerator {
       PATH: [path.dirname(binary), envPath].join(path.delimiter),
       NO_COLOR: "1",
       FORCE_COLOR: "0",
+      ...req.env,
     };
     delete env.ELECTRON_RUN_AS_NODE;
     const parser = new OutputParser(invocation.format);
@@ -191,7 +213,12 @@ export class ProjectGenerator {
     };
     if (child.stdout) {
       createInterface({ input: child.stdout }).on("line", (line) => {
+        const now = Date.now();
+        job.lastOutputAt = new Date(now).toISOString();
         for (const ev of parser.feed(line)) {
+          // A command with a time of its own runs until its result comes back (or the next call starts).
+          if (ev.kind === "tool") job.long = ev.wait ? { ...ev.wait, until: new Date(now + ev.wait.ms).toISOString() } : undefined;
+          if (ev.kind === "toolDone" || ev.kind === "result") job.long = undefined;
           if (ev.kind === "activity") note(ev.text);
           else if (ev.kind === "message" && !ev.partial) note(`» ${ev.text}`);
           else if (ev.kind === "error") note(`! ${ev.text}`);
@@ -212,12 +239,35 @@ export class ProjectGenerator {
       this.kill(job, "SIGTERM");
     }, MAX_MINUTES * 60_000);
     timer.unref?.();
+    // Nothing written for too long: it waits for something that does not come. Stopped, with its last step.
+    const quietMs = req.quietMs;
+    const graceMs = req.graceMs ?? 60_000;
+    const watchdog = quietMs
+      ? setInterval(() => {
+          if (job.state !== "running" || job.stalled || job.stopRequested) return;
+          const last = Date.parse(job.lastOutputAt ?? job.startedAt);
+          const deadline = Math.max(last + quietMs, job.long ? Date.parse(job.long.until) + graceMs : 0);
+          if (Date.now() <= deadline) return;
+          job.stalled = true;
+          const step = job.activity[job.activity.length - 1];
+          const minutes = Math.max(1, Math.round((Date.now() - last) / 60_000));
+          job.error = `Stalled: it wrote nothing for ${minutes} minute(s)${step ? `; its last step: ${step}` : ""}.`;
+          this.kill(job, "SIGTERM");
+          const stuck = job.child;
+          setTimeout(() => {
+            if (job.child === stuck) this.kill(job, "SIGKILL");
+          }, 5000).unref?.();
+        }, Math.max(100, Math.min(15_000, Math.floor(quietMs / 4))))
+      : null;
+    watchdog?.unref?.();
 
     let settled = false;
     const settle = (code: number | null, error?: string) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (watchdog) clearInterval(watchdog);
+      job.long = undefined;
       queueMicrotask(() => job.end());
       job.child = null;
       job.endedAt = new Date().toISOString();
@@ -229,7 +279,7 @@ export class ProjectGenerator {
         job.state = "stopped";
         return;
       }
-      const ok = !error && code === 0 && (result ? result.ok : true) && answer.length > 0;
+      const ok = !error && !job.stalled && code === 0 && (result ? result.ok : true) && answer.length > 0;
       if (ok) {
         job.state = "done";
         job.answer = answer;
@@ -298,6 +348,6 @@ export class ProjectGenerator {
 
   private view(job: Job): GenerateJob {
     const { child: _child, stopRequested: _stop, ended: _ended, end: _end, ...rest } = job;
-    return { ...rest, activity: [...rest.activity] };
+    return { ...rest, activity: [...rest.activity], ...(rest.long && { long: { ...rest.long } }) };
   }
 }

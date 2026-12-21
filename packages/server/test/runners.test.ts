@@ -14,6 +14,7 @@ import { idleNotice, normalizeHook, watchOf } from "../src/runners/hooks.ts";
 import { normalizeRunner, RunnerStore } from "../src/runners/store.ts";
 import { sweepTempFiles, writeFileAtomic } from "../src/store.ts";
 import { similarText } from "../src/runners/supervisor.ts";
+import { ProjectGenerator } from "../src/runners/generate.ts";
 import { buildInvocation, DEFAULT_RUNNER, OutputParser, splitArgs } from "../src/runners/providers.ts";
 import { menuKeys, pasteKeys, promptArgument, readQuestion, RELAY, relayPython, sameFolder, screenText, showTerminalWindow, shq, terminalAppName, terminalScript, ttyOfProcess } from "../src/runners/terminal.ts";
 import { spinning, TerminalWindows, type LiveWindow } from "../src/runners/windows.ts";
@@ -120,7 +121,7 @@ async function waitFor(task: string, status: string, timeout = 8000): Promise<vo
   throw new Error(`${task} stayed ${last}, expected ${status}`);
 }
 
-async function invocations(): Promise<{ args: string[]; stdin: string; run?: string; chat?: string; cwd: string }[]> {
+async function invocations(): Promise<{ args: string[]; stdin: string; run?: string; chat?: string; cwd: string; bashMax?: string }[]> {
   try {
     return (await readFile(fakeLog, "utf8")).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
   } catch {
@@ -3542,6 +3543,150 @@ describe("Terminal runs (computer use)", () => {
       expect(["review", "done"]).toContain(await statusOf("T3"));
     } finally {
       delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
+  it("stops a look when the person asks: not a failure, its last steps kept, and the next look is told where", { timeout: 40000 }, async () => {
+    process.env.FAKE_FORMAT = "claude";
+    process.env.FAKE_SCENARIO = "ask";
+    process.env.FAKE_PARTIAL = "1";
+    clearAutoModeCache();
+    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    const poll = async (check: (state: any) => boolean, ms = 10000) => {
+      const end = Date.now() + ms;
+      let state = await managerState();
+      while (!check(state) && Date.now() < end) {
+        await new Promise((r) => setTimeout(r, 80));
+        state = await managerState();
+      }
+      return state;
+    };
+    try {
+      await setRunner("b", { provider: "claude" });
+      await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      await waitFor("T3", "blocked");
+      // Nothing to stop yet.
+      expect((await call("POST", `/api/projects/${key}/manager/stop`, {})).status).toBe(409);
+      process.env.FAKE_MANAGER_SCENARIO = "slow";
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "claude", binary: FAKE, fullAuthority: true });
+      // While it looks, the person sees what it does: its steps and its last one.
+      let state = await poll((m) => Boolean(m.live?.last?.includes("gh pr checks 12 --watch")));
+      expect(state.live).toMatchObject({ steps: 1, about: ["T3"] });
+      expect(state.live.acting).toBeUndefined();
+      const look = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!;
+      // Its thinking comes as it is written; each command has two minutes, ten at most; it is told never to wait for CI.
+      expect(look.args).toContain("--include-partial-messages");
+      expect(look.bashMax).toBe("600000");
+      expect(look.stdin).toContain("COMMANDS: each command has 2 minutes");
+      expect(look.args.join(" ")).not.toContain("Bash(gh pr checks:*)");
+      // Still writing (thinking): not taken for stalled.
+      await new Promise((r) => setTimeout(r, 1200));
+      expect((await managerState()).live).toBeTruthy();
+      expect((await call("POST", `/api/projects/${key}/manager/stop`, {}, false)).status).toBe(401);
+      expect((await call("POST", `/api/projects/${key}/manager/stop`, { then: "later" })).status).toBe(400);
+      expect((await call("POST", `/api/projects/${key}/manager/stop`, {})).status).toBe(202);
+      state = await poll((m) => m.log[0]?.state === "stopped");
+      expect(state.log[0]).toMatchObject({ state: "stopped", error: "Stopped by the person.", steps: 1 });
+      expect(state.log[0].trail.join("\n")).toContain("gh pr checks 12 --watch");
+      expect(state.live).toBeUndefined();
+      expect(state.running).toBe(false);
+      // Left as it is: the same situation is not looked at again by itself.
+      const looks = (await invocations()).filter((i) => i.stdin.includes("You are the manager")).length;
+      await new Promise((r) => setTimeout(r, 600));
+      expect((await invocations()).filter((i) => i.stdin.includes("You are the manager")).length).toBe(looks);
+
+      // Stopped to look again: what the person wrote is read again, told where the last look was stopped.
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "T3 ne durumda?" });
+      await poll((m) => Boolean(m.live?.last));
+      delete process.env.FAKE_MANAGER_SCENARIO;
+      expect((await call("POST", `/api/projects/${key}/manager/stop`, { then: "again" })).status).toBe(202);
+      state = await poll((m) => m.log[0]?.state === "done" && m.log[1]?.state === "stopped");
+      expect(state.log[1].error).toBe("Stopped by the person, to look again.");
+      expect(state.log[0].message).toBe("T3 ne durumda?");
+      const again = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!;
+      expect(again.stdin).toContain("YOUR LAST LOOK DID NOT END\nThe person stopped your last look after 1 minute(s). Its last step was: ⚙ Bash gh pr checks 12 --watch");
+      expect(again.stdin).toContain("> T3 ne durumda?");
+      // A look that ended well: the next one is not told about it any more.
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "ve şimdi?" });
+      await poll((m) => m.log[0]?.message === "ve şimdi?" && m.log[0]?.state === "done");
+      const after = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!;
+      expect(after.stdin).not.toContain("YOUR LAST LOOK DID NOT END");
+    } finally {
+      delete process.env.FAKE_MANAGER_SCENARIO;
+      delete process.env.FAKE_PARTIAL;
+      clearAutoModeCache();
+      await call("POST", `/api/projects/${key}/manager`, { enabled: false });
+    }
+  });
+
+  it("stops a look that writes nothing for too long, looks again once told where it stalled, and fails the second time", { timeout: 40000 }, async () => {
+    await running.close();
+    running = await startServer({ port: 0, dataDir: path.join(dir, "data"), projects: [file], watch: false, controlToken: TOKEN, managerDelayMs: 80, managerProviders: PROVIDERS_HERE, managerQuietMs: 700, managerGraceMs: 300 });
+    key = running.manager.list()[0]!.key;
+    process.env.FAKE_FORMAT = "claude";
+    process.env.FAKE_SCENARIO = "ask";
+    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    const managerLooks = async () => (await invocations()).filter((i) => i.stdin.includes("You are the manager"));
+    const poll = async (check: (state: any) => boolean, ms = 12000) => {
+      const end = Date.now() + ms;
+      let state = await managerState();
+      while (!check(state) && Date.now() < end) {
+        await new Promise((r) => setTimeout(r, 80));
+        state = await managerState();
+      }
+      return state;
+    };
+    try {
+      await setRunner("b", { provider: "claude" });
+      await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      await waitFor("T3", "blocked");
+      process.env.FAKE_MANAGER_SCENARIO = "stallonce";
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "claude", binary: FAKE });
+      let state = await poll((m) => m.log[0]?.state === "done" && m.log[1]?.stalled === true);
+      expect(state.log[1]).toMatchObject({ state: "failed", stalled: true });
+      expect(state.log[1].error).toMatch(/^Stalled: it wrote nothing for 1 minute\(s\); its last step: ⚙ Bash gh pr checks 12 --watch\.$/);
+      expect(state.log[1].trail).toEqual(["⚙ Bash gh pr checks 12 --watch"]);
+      const looks = await managerLooks();
+      expect(looks).toHaveLength(2);
+      expect(looks[1]!.stdin).toContain("YOUR LAST LOOK DID NOT END\nYour last look was stopped because it wrote nothing for 1 minute(s). Its last step was: ⚙ Bash gh pr checks 12 --watch Do not wait for anything to end");
+
+      // Stalls again and again: once more right away, then a failure that waits like any other.
+      process.env.FAKE_MANAGER_SCENARIO = "stall";
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "T3'e bak" });
+      state = await poll((m) => m.log[0]?.stalled === true && m.log[1]?.stalled === true && m.log[1]?.message === "T3'e bak" && !m.running);
+      expect(state.log[0]).toMatchObject({ state: "failed", stalled: true, message: "T3'e bak" });
+      await new Promise((r) => setTimeout(r, 1500));
+      expect(await managerLooks()).toHaveLength(4);
+    } finally {
+      delete process.env.FAKE_MANAGER_SCENARIO;
+      await call("POST", `/api/projects/${key}/manager`, { enabled: false });
+    }
+  });
+
+  it("waits for a command given a time of its own, and stops one that is quiet past it", { timeout: 20000 }, async () => {
+    const generator = new ProjectGenerator();
+    process.env.FAKE_FORMAT = "claude";
+    process.env.FAKE_MANAGER_SCENARIO = "longcmd";
+    try {
+      // The command has 1.5 s of its own; it writes nothing for 1 s: waited for.
+      process.env.FAKE_LONG_MS = "1500";
+      process.env.FAKE_LONG_WAIT = "1000";
+      let job = await generator.startPrompt({ provider: "claude", binary: FAKE, cwd: dir, prompt: "You are the manager of the project Demo.", quietMs: 300, graceMs: 300 });
+      await new Promise((r) => setTimeout(r, 500));
+      expect(generator.get(job.id).long).toMatchObject({ command: "du -sh big", ms: 1500, why: "Size of the big folder" });
+      job = await generator.wait(job.id);
+      expect(job).toMatchObject({ state: "done" });
+      expect(job.stalled).toBeUndefined();
+      expect(job.long).toBeUndefined();
+      // It gave itself 0.1 s and is quiet for 1 s: stopped.
+      process.env.FAKE_LONG_MS = "100";
+      job = await generator.wait((await generator.startPrompt({ provider: "claude", binary: FAKE, cwd: dir, prompt: "You are the manager of the project Demo.", quietMs: 300, graceMs: 300 })).id);
+      expect(job).toMatchObject({ state: "failed", stalled: true });
+      expect(job.error).toContain("its last step: ⚙ Bash du -sh big");
+    } finally {
+      delete process.env.FAKE_MANAGER_SCENARIO;
+      delete process.env.FAKE_LONG_MS;
+      delete process.env.FAKE_LONG_WAIT;
     }
   });
 

@@ -23,7 +23,7 @@ import {
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { applyPlan, chatsTable, notesTable, openNotes, PLAN_RULES, PLAN_SHAPE, proposalsTable } from "../proposals.ts";
 import { writeFileAtomic } from "../store.ts";
-import type { ProjectGenerator } from "./generate.ts";
+import type { GenerateJob, ProjectGenerator } from "./generate.ts";
 import { detectProviders, type DetectedProvider } from "./env.ts";
 import { usageLimit } from "./limits.ts";
 import { LOCK_OF, PROVIDER_INFO, type ChatRunner, type LockField, type ModelChoice } from "./providers.ts";
@@ -60,7 +60,8 @@ export interface ManagerRun {
   id: string;
   trigger: "auto" | "manual";
   provider: ManagerSettings["provider"];
-  state: "running" | "done" | "failed";
+  /** "stopped": the person stopped it while it thought. */
+  state: "running" | "done" | "failed" | "stopped";
   startedAt: string;
   endedAt?: string;
   summary?: string;
@@ -71,7 +72,33 @@ export interface ManagerRun {
   message?: string;
   reply?: string;
   error?: string;
+  /** Commands and files it went through. */
+  steps?: number;
+  /** Its last steps, kept when the look did not end well (stopped, stalled, failed): what it was doing. */
+  trail?: string[];
+  /** It wrote nothing for too long and was stopped. */
+  stalled?: boolean;
 }
+
+/** What a look is doing right now. */
+export interface ManagerLive {
+  run: string;
+  startedAt: string;
+  /** Commands and files so far. */
+  steps: number;
+  /** Its last step, and when its CLI last wrote anything. */
+  last?: string;
+  lastAt?: string;
+  /** A command it gave a time of its own: what, until when, why. */
+  long?: { command: string; ms: number; until: string; why?: string };
+  /** It carries out what it decided: it cannot be stopped now. */
+  acting?: boolean;
+  /** The tasks it looks at (the first few). */
+  about: string[];
+}
+
+/** What the person wants after stopping a look: leave this as it is, look again now, or answer what they wrote. */
+export type AfterStop = "leave" | "again" | "answer";
 
 /** A finished task the manager approved: listed for the person to look over when they want. */
 export interface ManagerApproval {
@@ -112,6 +139,8 @@ export interface ManagerState {
   notes: ManagerNote[];
   /** Tasks it left for the person that still wait as it left them (however many looks ago), with what it wrote. */
   left: Array<{ task: string; message: string }>;
+  /** The look going on now. */
+  live?: ManagerLive;
 }
 
 interface Options {
@@ -124,9 +153,46 @@ interface Options {
   retryMs?: number[];
   /** The CLIs installed here and their models (tests give their own). */
   providers?: () => Promise<DetectedProvider[]>;
+  /** A look that writes nothing for this long is stopped (it waits for something); a command given its own time gets it, and graceMs more. */
+  quietMs?: number;
+  graceMs?: number;
 }
 
+/** A look its CLI writes nothing for this long waits for something that does not come. */
+const QUIET_MS = 5 * 60_000;
+/** Each command of the manager has this long, and at most MAX when it says it needs more (Claude Code). */
+const COMMAND_MS = 2 * 60_000;
+const COMMAND_MAX_MS = 10 * 60_000;
+/** How often the person is shown what a look does. */
+const LIVE_EVERY_MS = 3000;
+
+/** How long the manager's commands may take, and that it never waits for something to end. */
+export const COMMANDS_RULE = `COMMANDS: each command has ${COMMAND_MS / 60_000} minutes. Give one more time (its timeout, up to ${COMMAND_MAX_MS / 60_000} minutes) only when it really needs it, such as the size of a big folder or a long log, and say why in its description. Never wait for something to end: no --watch, no tail -f, no docker logs -f, no loop that sleeps. Read the state once (a PR's checks: gh pr view <number> --json statusCheckRollup) and decide. If checks or a deploy still run, say so and leave it: you are called again when they end. A look that writes nothing for ${QUIET_MS / 60_000} minutes is stopped.`;
+
 const STOPPED = "Stopped from the tracker.";
+/** The last steps kept of a look that did not end well. */
+const TRAIL_STEPS = 12;
+
+/** How a look's CLI ended when it gave no answer to act on. */
+class LookEnded extends Error {
+  constructor(
+    readonly how: "stopped" | "stalled" | "failed",
+    readonly job: GenerateJob,
+    message?: string,
+  ) {
+    super(message ?? job.error ?? how);
+  }
+}
+
+/** What the next look is told about the last one, which was stopped by the person or stalled. */
+export function lastLookNote(how: "stopped" | "stalled", run: ManagerRun, job: GenerateJob | undefined, quietMs: number): string {
+  const minutes = Math.max(1, Math.round((Date.now() - Date.parse(run.startedAt)) / 60_000));
+  const step = job?.activity[job.activity.length - 1];
+  const where = step ? ` Its last step was: ${step}` : "";
+  return how === "stopped"
+    ? `The person stopped your last look after ${minutes} minute(s).${where} Do not spend that long again: decide from what you can read quickly, and leave what needs waiting for a later look or the person.`
+    : `Your last look was stopped because it wrote nothing for ${Math.max(1, Math.round(quietMs / 60_000))} minute(s).${where} Do not wait for anything to end (a watch, a follow, CI, a deploy): read the state once and decide. If something still runs, say so and leave it: you are called again when it changes.`;
+}
 /** The note the manager puts on a task it left for the person, before what it wrote. */
 const LEFT_NOTE = "Manager: left for you — ";
 /** A reply nearly the same as the last one to a task is not sent again within this time. */
@@ -154,7 +220,7 @@ export const REVIEW_TOOLS = [
   "Bash(git show:*)",
   "Bash(gh pr view:*)",
   "Bash(gh pr diff:*)",
-  "Bash(gh pr checks:*)",
+  // Checks are read with "gh pr view --json statusCheckRollup": "gh pr checks --watch" would wait for CI.
   "Bash(gh pr list:*)",
   "Bash(gh run view:*)",
   "Bash(gh run list:*)",
@@ -312,10 +378,20 @@ export class Supervisor extends EventEmitter {
   private lastReplies = new Map<string, { at: number; text: string }>();
   /** What the person wrote to the manager and it has not read yet ("shown": how its log shows a brief the app wrote). */
   private pending = new Map<string, Pending[]>();
+  /** The look going on: its CLI job, what it does, and whether the person asked to stop it. */
+  private jobs = new Map<string, string>();
+  private live = new Map<string, ManagerLive>();
+  private stopAsked = new Map<string, AfterStop>();
+  /** How the last look ended when it did not end well: the next one is told (where it stopped, so it does not wait there again). */
+  private lastLook = new Map<string, string>();
+  /** Looks in a row that stalled. */
+  private stalls = new Map<string, number>();
   private closed = false;
   private readonly delayMs: number;
   private readonly retryMs: number[];
   private readonly providers: () => Promise<DetectedProvider[]>;
+  private readonly quietMs: number;
+  private readonly graceMs: number;
 
   constructor(
     private readonly manager: ProjectManager,
@@ -328,6 +404,8 @@ export class Supervisor extends EventEmitter {
     this.delayMs = options.delayMs ?? 15_000;
     this.retryMs = options.retryMs?.length ? options.retryMs : [2 * 60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000];
     this.providers = options.providers ?? (() => detectProviders());
+    this.quietMs = options.quietMs ?? QUIET_MS;
+    this.graceMs = options.graceMs ?? 60_000;
   }
 
   start(): void {
@@ -372,6 +450,7 @@ export class Supervisor extends EventEmitter {
       unseen: approvals.filter((a) => !a.seen).length,
       notes: [...this.notes(key)],
       left: this.leftForPerson(key),
+      ...(this.live.has(key) && { live: { ...this.live.get(key)!, about: [...this.live.get(key)!.about] } }),
     };
   }
 
@@ -592,7 +671,11 @@ export class Supervisor extends EventEmitter {
       forYou: [],
       ...(asked && { message: pending.map((m) => m.shown ?? m.text).join("\n\n") }),
     };
+    this.live.set(key, { run: run.id, startedAt: run.startedAt, steps: 0, about: attention.map((a) => a.view.task.id).slice(0, 5) });
     this.record(key, run);
+    let following: NodeJS.Timeout | null = null;
+    /** Look again right away: the person asked to, or the look stalled once. */
+    let again = false;
     try {
       // What it did in its last looks and what the person and it said: each look starts from nothing otherwise.
       const history = this.log(key)
@@ -613,6 +696,7 @@ export class Supervisor extends EventEmitter {
         ...(effective.fullAuthority && { inspect: settings.provider === "claude" ? ("commands" as const) : ("sandbox" as const) }),
         app: this.appSettings(key),
         changes: [...this.settingsChanges(key)].reverse(),
+        ...(this.lastLook.has(key) && { lastLook: this.lastLook.get(key) }),
       };
       const prompt = managerPrompt(project, board, attention, effective, messages, history, shownNotes, context);
       // Reviewing finished work itself: it may read the chats' folders and run read-only git and gh commands.
@@ -631,39 +715,143 @@ export class Supervisor extends EventEmitter {
         prompt,
         ...(tools.length && { readTools: tools }),
         ...(dirs.length && { addDirs: dirs }),
+        // A look that writes nothing for minutes waits for something: it is stopped and told so.
+        quietMs: this.quietMs,
+        graceMs: this.graceMs,
+        // Its thinking is written as it comes, and each command has two minutes unless it gives one more time.
+        ...(settings.provider === "claude" && {
+          partial: true,
+          env: { BASH_DEFAULT_TIMEOUT_MS: String(COMMAND_MS), BASH_MAX_TIMEOUT_MS: String(COMMAND_MAX_MS) },
+        }),
       });
+      this.jobs.set(key, job.id);
+      // The person asked to stop it while it was starting.
+      if (this.stopAsked.has(key)) this.generator.stop(job.id);
+      following = this.follow(key, job.id);
       const ended = await this.generator.wait(job.id);
-      if (ended.state !== "done" || !ended.answer) throw new Error(ended.error || "The manager gave no answer.");
+      run.steps = ended.tools;
+      if (ended.state === "stopped" && this.stopAsked.has(key)) throw new LookEnded("stopped", ended);
+      if (ended.stalled) throw new LookEnded("stalled", ended);
+      if (ended.state !== "done" || !ended.answer) throw new LookEnded("failed", ended, ended.error || "The manager gave no answer.");
       const answer = parseAnswer(ended.answer);
       run.summary = answer.summary;
       if (answer.reply) run.reply = answer.reply;
+      // What it decided is carried out now: a moment, and never cut in half.
+      const live = this.live.get(key);
+      if (live) {
+        live.acting = true;
+        this.changed(key);
+      }
       await this.carryOut(key, answer, attention, run, effective, shownNotes, providers);
       run.state = "done";
       this.handled.set(key, fingerprint);
       this.failures.delete(key);
       this.retryAt.delete(key);
+      this.lastLook.delete(key);
+      this.stalls.delete(key);
     } catch (e) {
-      run.state = "failed";
-      run.error = clip((e as Error).message, 1000);
-      // Its own CLI hit its usage limit: look again when it resets. Otherwise later, longer each time it fails in a row.
-      const limit = usageLimit(run.error ?? "", Date.now(), { provider: run.provider });
-      const n = this.failures.get(key) ?? 0;
-      this.failures.set(key, n + 1);
-      this.retryAt.set(key, limit?.known ? limit.until : Date.now() + Math.max(limit ? limit.until - Date.now() : 0, this.retryMs[Math.min(n, this.retryMs.length - 1)]!));
-      this.dirty.add(key);
+      const ended = e instanceof LookEnded ? e.job : undefined;
+      if (ended && ended.state !== "done") run.trail = ended.activity.slice(-TRAIL_STEPS);
       // What the person wrote is read again on the next look.
-      if (asked) this.pending.set(key, [...pending, ...(this.pending.get(key) ?? [])].slice(-5));
+      const giveBack = () => {
+        if (asked) this.pending.set(key, [...pending, ...(this.pending.get(key) ?? [])].slice(-5));
+      };
+      if (e instanceof LookEnded && e.how === "stopped") {
+        // Not a failure: no wait before the next look. The next look is told where this one was stopped.
+        const then = this.stopAsked.get(key) ?? "leave";
+        run.state = "stopped";
+        run.error = then === "again" ? "Stopped by the person, to look again." : then === "answer" ? "Stopped by the person, to answer them first." : "Stopped by the person.";
+        this.lastLook.set(key, lastLookNote("stopped", run, ended, this.quietMs));
+        // Left as it is: not looked at again until something there changes.
+        if (then === "leave") this.handled.set(key, fingerprint);
+        if (then === "again") {
+          giveBack();
+          again = true;
+        }
+      } else if (e instanceof LookEnded && e.how === "stalled" && !this.stalls.get(key)) {
+        // Stalled once: looked at again right away, told where it stopped. Twice in a row is a failure.
+        run.state = "failed";
+        run.stalled = true;
+        run.error = clip(e.message, 1000);
+        this.stalls.set(key, 1);
+        this.lastLook.set(key, lastLookNote("stalled", run, ended, this.quietMs));
+        giveBack();
+        again = true;
+      } else {
+        run.state = "failed";
+        run.error = clip((e as Error).message, 1000);
+        if (e instanceof LookEnded && e.how === "stalled") {
+          run.stalled = true;
+          this.stalls.set(key, (this.stalls.get(key) ?? 0) + 1);
+          this.lastLook.set(key, lastLookNote("stalled", run, ended, this.quietMs));
+        }
+        // Its own CLI hit its usage limit: look again when it resets. Otherwise later, longer each time it fails in a row.
+        const limit = usageLimit(run.error ?? "", Date.now(), { provider: run.provider });
+        const n = this.failures.get(key) ?? 0;
+        this.failures.set(key, n + 1);
+        this.retryAt.set(key, limit?.known ? limit.until : Date.now() + Math.max(limit ? limit.until - Date.now() : 0, this.retryMs[Math.min(n, this.retryMs.length - 1)]!));
+        this.dirty.add(key);
+        giveBack();
+      }
     } finally {
+      if (following) clearInterval(following);
       run.endedAt = new Date().toISOString();
       this.busy.delete(key);
+      this.jobs.delete(key);
+      this.live.delete(key);
+      this.stopAsked.delete(key);
       this.record(key, run);
     }
-    // A message that came in during this look gets its own look now, even with the manager off.
-    if (this.pending.get(key)?.length && run.state === "done") {
+    // A message that came in during this look (or that it gives back to look again) gets its own look now, even with the manager off.
+    if (this.pending.get(key)?.length && (run.state === "done" || run.state === "stopped" || again)) {
       this.dirty.delete(key);
       void this.run(key, "manual").catch((e) => this.emit("warning", e));
+    } else if (again) {
+      this.dirty.delete(key);
+      void this.run(key, trigger).catch((e) => this.emit("warning", e));
     } else if (this.dirty.delete(key)) this.schedule(key);
     return run;
+  }
+
+  /** The person stops the look going on, while it thinks: then leave things as they are, look again, or answer what they wrote. */
+  stopLook(key: string, then: AfterStop = "leave"): ManagerState {
+    this.manager.context(key);
+    const live = this.live.get(key);
+    if (!this.busy.has(key) || !live) throw new HttpError(409, "The manager is not looking at this project now.");
+    if (live.acting) throw new HttpError(409, "The manager is carrying out what it decided; it ends in a moment.");
+    this.stopAsked.set(key, then);
+    const id = this.jobs.get(key);
+    // Before its CLI started, it is stopped as soon as it does.
+    if (id) this.generator.stop(id);
+    return this.state(key);
+  }
+
+  /** Shows the person what the look does: its steps, its last one, a long command (at most every few seconds). */
+  private follow(key: string, id: string): NodeJS.Timeout {
+    let seen = "";
+    let shown = 0;
+    const timer = setInterval(() => {
+      const live = this.live.get(key);
+      if (!live) return;
+      let job: GenerateJob;
+      try {
+        job = this.generator.get(id);
+      } catch {
+        return;
+      }
+      live.steps = job.tools;
+      live.last = job.activity[job.activity.length - 1];
+      live.lastAt = job.lastOutputAt;
+      // Only a command given more than the usual time is worth saying.
+      live.long = job.long && job.long.ms > COMMAND_MS ? { ...job.long } : undefined;
+      const now = `${live.steps}|${live.last ?? ""}|${live.long?.until ?? ""}`;
+      if (now === seen || Date.now() - shown < LIVE_EVERY_MS) return;
+      seen = now;
+      shown = Date.now();
+      this.changed(key);
+    }, 1000);
+    timer.unref?.();
+    return timer;
   }
 
   /** Each chat's run settings and what it is doing, as the manager is shown them. */
@@ -1845,6 +2033,8 @@ export interface PromptContext {
   /** The app's settings now, and what the person changed in the app lately (newest first). */
   app?: AppSettings;
   changes?: SettingsChange[];
+  /** The last look was stopped or stalled: where, so this one does not wait there again. */
+  lastLook?: string;
 }
 
 /** A setting the person changed in the app. */
@@ -2182,7 +2372,7 @@ function reviewActions(s: ManagerSettings): string {
   const lines: string[] = [];
   if (reviewsWork(s)) {
     lines.push(
-      "- approve: you review finished work for the person. Accept a task IN REVIEW when the work does what the task and its acceptance ask. Look at the change yourself when you can, read-only: the chat's folder, git status/log/diff/show there, gh pr view/diff/checks for its PR (with --repo or the PR's URL); if you cannot, judge from the report and say so in \"note\". Gaps that do not stop other work do not hold it back: a test that is skipped or not in CI yet, a check only a person can do (comparing with a design, a real device), a small deviation the chat explains. Close those problems first as ignored (\"close\" with \"state\": \"ignored\"; resolved is only for what is fixed), add real remaining work to the plan, put what the person may want to look at in \"check\" (what and how, in one or two sentences), and approve. Give the reason in \"note\".",
+      "- approve: you review finished work for the person. Accept a task IN REVIEW when the work does what the task and its acceptance ask. Look at the change yourself when you can, read-only: the chat's folder, git status/log/diff/show there, gh pr view (its checks: --json statusCheckRollup) and gh pr diff for its PR (with --repo or the PR's URL); if you cannot, judge from the report and say so in \"note\". Gaps that do not stop other work do not hold it back: a test that is skipped or not in CI yet, a check only a person can do (comparing with a design, a real device), a small deviation the chat explains. Close those problems first as ignored (\"close\" with \"state\": \"ignored\"; resolved is only for what is fixed), add real remaining work to the plan, put what the person may want to look at in \"check\" (what and how, in one or two sentences), and approve. Give the reason in \"note\".",
       `- revise: send a task IN REVIEW back to its chat with what to fix ("text"), when the work does not do what was asked or its checks fail. At most ${MAX_SEND_BACKS} times per task; after that leave it for the person.`,
     );
   } else {
@@ -2345,7 +2535,10 @@ Answer with one JSON object in a \`\`\`json fence, and nothing after it:
   }${chatsPolicy(settings) === "never" ? "" : ',{"type":"addChat","name":"…","role":"…","like":"<chat id>","note":"…"},{"type":"removeChat","chat":"<chat id>","to":"<chat id>","note":"…"}'}],"plan":${PLAN_SHAPE},"remember":["<a standing note>"],"forget":[0],"summary":"<what you did, in one or two sentences>"${messages.length ? ',"reply":"<your answer to the person>"' : ""}}
 Leave out what you do not use.
 
-${fromPerson}ATTENTION (tasks waiting for a decision, failed, in progress but asking something while they watch what they started${approves(settings) ? ", or finished and waiting for approval" : ""}. A task in progress here is not stuck: answer what it asks, or leave it for the person; do not stop, resend or settle it)
+${fromPerson}${context.lastLook ? `YOUR LAST LOOK DID NOT END
+${context.lastLook}
+
+` : ""}ATTENTION (tasks waiting for a decision, failed, in progress but asking something while they watch what they started${approves(settings) ? ", or finished and waiting for approval" : ""}. A task in progress here is not stuck: answer what it asks, or leave it for the person; do not stop, resend or settle it)
 ${attention.length ? attention.map((a) => attentionText(a, settings)).join("\n\n") : "(none)"}
 
 ${historyText(history)}STANDING NOTES (kept across your looks; follow them, keep them true)
@@ -2361,10 +2554,10 @@ ${notes.length ? notesTable(notes) : "(none)"}
 
 RUNNING NOW (runs going on; quiet = minutes since their last output)
 ${runningText(context.running)}
-${
+${reviewsWork(settings) || context.inspect ? `\n${COMMANDS_RULE}\n` : ""}${
   context.inspect === "commands"
     ? `
-LOOKING AT THIS COMPUTER: with full authority you may run read-only commands to see what the person would see, before you decide: processes (ps, pgrep, top -l 1, lsof -i/-p), disk (df, du), Docker (docker ps, stats --no-stream, system df, images, logs, inspect, compose ps), files and logs (ls, cat, head, tail, grep, wc, stat; the runs' logs are named above), the chats' repositories and their worktrees (git status, log, diff, show, branch, worktree list: run them as "cd <folder> && git log …", since "git -C" is not allowed) and GitHub (gh pr view/diff/checks/list, gh run view/list). Use them to check whether a quiet run is stuck, what a chat really did, or why disk or a service is failing. They change nothing; anything that would (deleting, killing a process, docker prune, git push) is not yours to run: give it to a chat as a task or a reply.
+LOOKING AT THIS COMPUTER: with full authority you may run read-only commands to see what the person would see, before you decide: processes (ps, pgrep, top -l 1, lsof -i/-p), disk (df, du), Docker (docker ps, stats --no-stream, system df, images, logs, inspect, compose ps), files and logs (ls, cat, head, tail, grep, wc, stat; the runs' logs are named above), the chats' repositories and their worktrees (git status, log, diff, show, branch, worktree list: run them as "cd <folder> && git log …", since "git -C" is not allowed) and GitHub (gh pr view/diff/list, checks with gh pr view --json statusCheckRollup, gh run view/list). Use them to check whether a quiet run is stuck, what a chat really did, or why disk or a service is failing. They change nothing; anything that would (deleting, killing a process, docker prune, git push) is not yours to run: give it to a chat as a task or a reply.
 `
     : context.inspect === "sandbox"
       ? `

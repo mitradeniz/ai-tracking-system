@@ -9,6 +9,7 @@ import { useEyeHidden } from "./ManagerEye.tsx";
 import { CLI_NAME, GENERATORS, useProviders } from "./NewProject.tsx";
 import { waitingForYou } from "../waiting.ts";
 import { ACTIONS, NotDone, Skipped } from "./ManagerNotDone.tsx";
+import { ManagerLook, RunTrail, runErrorText } from "./ManagerLook.tsx";
 
 
 
@@ -244,7 +245,7 @@ function RunEntry({ run, lang, onOpenTask }: { run: ManagerRun; lang: string; on
   return (
     <div className={`mgr-run mgr-${run.state}`}>
       <div className="row small">
-        <span className={`pill run-${run.state === "running" ? "running" : run.state === "done" ? "done" : "failed"}`}>
+        <span className={`pill run-${run.state === "running" ? "running" : run.state === "done" ? "done" : run.state === "stopped" ? "stopped" : "failed"}`}>
           {t(`mgr_state_${run.state}` as Key)}
         </span>
         <span className="muted">
@@ -268,7 +269,8 @@ function RunEntry({ run, lang, onOpenTask }: { run: ManagerRun; lang: string; on
       {run.reply && <NotDone run={run} />}
       {run.summary && <div className="small">{run.summary}</div>}
       {!run.reply && <Skipped n={run.actions.filter((a) => a.skipped === "person").length} />}
-      {run.error && <div className="error small">{run.error}</div>}
+      {run.error && <div className={run.state === "stopped" ? "small muted" : "error small"}>{runErrorText(run, t)}</div>}
+      <RunTrail run={run} />
       {run.actions.length > 0 && (
         <ul className="mgr-actions small">
           {run.actions.map((a, i) => (
@@ -382,6 +384,7 @@ export function ManagerDialog({
   return (
     <Dialog title={t("mgr_title")} onClose={onClose} wide>
       <p className="small">{t("mgr_hint")}</p>
+      {state.live && <ManagerLook projectKey={key} live={state.live} onInfo={onInfo} onError={onError} />}
       <div className="row wrap">
         <div className="field">
           <label htmlFor="mgr-cli">{t("mgr_cli")}</label>

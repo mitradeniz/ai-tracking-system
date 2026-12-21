@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- **See and stop the manager's look.** While the manager looks, its dialog and the eye show what it does: the tasks it looks at, for how long, its steps and its last one, how long it has been quiet, and a command it gave more than the usual time, with why. **■ Stop** ends the look while it thinks; it is not a failure (no wait before the next look), what it looked at is left until something there changes, and the next look is told where it was stopped. **↻ Stop and look again** starts a new one at once, and writing to the manager during a look of two minutes or more offers **Stop and answer me**. `POST /api/projects/:key/manager/stop` with `{"then": "leave" | "again" | "answer"}`. A look that did not end well keeps its last steps in the log.
+
+### Fixed
+
+- A manager look could hang for 20 minutes and hold up the whole project: a command that waits (`gh pr checks --watch`, `tail -f`) or a network that hangs kept it busy, every other decision waited, and nothing showed what it did. A look that writes nothing for 5 minutes is now stopped and looked at again once, told where it stalled (a second stall in a row is a failure that waits like any other). With Claude Code the manager's thinking is written as it comes (`--include-partial-messages`, when the CLI has it), so a long thought is not taken for a stall. Each command has 2 minutes (`BASH_DEFAULT_TIMEOUT_MS`), 10 at most when the manager says why (`BASH_MAX_TIMEOUT_MS`), and the watch waits for a command given more. `gh pr checks` is no longer among its commands: it reads checks once with `gh pr view --json statusCheckRollup`, and is told never to wait for CI.
+
 ## [0.2.0] - 2026-12-19
 
 Ra, the manager, and chats that run themselves: the manager runs a project while you are away, chats run in the background or in their own Terminal window, and the tracker tells what each one does, waits for and needs from you.

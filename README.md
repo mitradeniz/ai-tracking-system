@@ -72,6 +72,7 @@ Flip the **Manager** switch and hand the project to an AI CLI you choose — for
 
 **The eye.** While it runs, Ra floats above every app — drag it anywhere. It looks around while all is calm, spins up while the manager thinks, and turns red when something breaks. Click it and it projects a hologram:
 
+- **what it does right now** — the task it looks at, its last step, a long command and why; **■ Stop** it any time
 - **models at work** — every running chat, its task, its last step, its timer
 - **what they watch** — *Waiting for CI*, *CI queued*, *Merging*, *Tests & build*, *Deploying*, *Device test*
 - **progress**, **errors**, **latest news**, and what it **approved** and why

@@ -554,7 +554,9 @@ export type StreamEvent =
   /** Claude Code: the permission mode the session really runs in. */
   | { kind: "mode"; mode: string }
   | { kind: "usage"; usage: RunUsage }
-  | { kind: "tool" }
+  | { kind: "tool"; wait?: ToolWait }
+  /** A tool call came back (Claude Code: its result). */
+  | { kind: "toolDone" }
   | { kind: "denied"; tool: string }
   | { kind: "activity"; text: string }
   | { kind: "message"; text: string; partial?: boolean }
@@ -565,6 +567,26 @@ const clip = (s: string, n = 240) => {
   const one = s.replace(/\s+/g, " ").trim();
   return one.length > n ? `${one.slice(0, n - 1)}…` : one;
 };
+
+/** A command run with a time of its own (Claude Code's Bash "timeout"): nothing is written until it ends or that time is up. */
+export interface ToolWait {
+  command: string;
+  ms: number;
+  /** Why, as the CLI described the command. */
+  why?: string;
+}
+
+/** The time a Bash call gave its command, if it gave one (run in the foreground). */
+function toolWait(name: string, input: unknown): ToolWait | undefined {
+  if (name !== "Bash" || !input || typeof input !== "object") return undefined;
+  const o = input as { command?: unknown; timeout?: unknown; description?: unknown; run_in_background?: unknown };
+  if (o.run_in_background === true || typeof o.timeout !== "number" || !(o.timeout > 0)) return undefined;
+  return {
+    command: clip(String(o.command ?? ""), 160),
+    ms: o.timeout,
+    ...(typeof o.description === "string" && o.description.trim() && { why: clip(o.description, 160) }),
+  };
+}
 
 function describeToolInput(name: string, input: unknown): string {
   if (!input || typeof input !== "object") return name;
@@ -630,6 +652,10 @@ function parseClaude(o: Record<string, unknown>): StreamEvent[] {
     if (typeof o.permissionMode === "string") out.push({ kind: "mode", mode: o.permissionMode });
     return out;
   }
+  if (type === "user") {
+    const content = ((o.message ?? {}) as { content?: unknown }).content;
+    return Array.isArray(content) && content.some((b) => (b as { type?: unknown } | null)?.type === "tool_result") ? [{ kind: "toolDone" }] : [];
+  }
   if (type === "assistant") {
     const message = (o.message ?? {}) as { content?: unknown[]; usage?: Record<string, unknown>; model?: string };
     const content = (message.content ?? []) as Record<string, unknown>[];
@@ -637,8 +663,9 @@ function parseClaude(o: Record<string, unknown>): StreamEvent[] {
     for (const block of content) {
       if (block.type === "text" && typeof block.text === "string" && block.text.trim()) out.push({ kind: "message", text: block.text });
       if (block.type === "tool_use") {
-        out.push({ kind: "tool" });
         const name = String(block.name ?? "tool");
+        const wait = toolWait(name, block.input);
+        out.push({ kind: "tool", ...(wait && { wait }) });
         // A command left running in the background: the chat may wait for it a long time with no output.
         const background = name === "Bash" && (block.input as { run_in_background?: unknown } | undefined)?.run_in_background === true;
         out.push({

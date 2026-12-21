@@ -589,6 +589,14 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     if (!task) throw new HttpError(400, '"task" is required.');
     send(ctx.res, 202, await supervisor().check(key!, task));
   });
+  // Stops the manager's look going on (while it thinks); then "leave" things as they are, look "again", or "answer" what the person wrote.
+  route("POST", "/api/projects/:key/manager/stop", async (ctx, [key]) => {
+    control(ctx);
+    const body = await readJson(ctx.req);
+    const then = body.then === undefined ? "leave" : body.then;
+    if (then !== "leave" && then !== "again" && then !== "answer") throw new HttpError(400, '"then" is "leave", "again" or "answer".');
+    send(ctx.res, 202, supervisor().stopLook(key!, then));
+  });
   // "Optimize for tokens and speed": saving mode on, and the manager goes over the whole project once.
   route("POST", "/api/projects/:key/manager/optimize", async (ctx, [key]) => {
     control(ctx);

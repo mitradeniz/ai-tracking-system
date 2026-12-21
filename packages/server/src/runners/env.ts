@@ -243,20 +243,31 @@ export function helpHasAutoMode(help: string): boolean {
   return /--permission-mode[^(]{0,200}\(choices:[^)]*["'`]auto["'`]/.test(help);
 }
 
-const autoModeCache = new Map<string, { at: number; value: Promise<boolean> }>();
+const helpCache = new Map<string, { at: number; value: Promise<string> }>();
 
-/** Forgets what was found out about auto mode (after an update of the CLI, and in tests). */
+/** Forgets what was found out about the CLIs' options (after an update of the CLI, and in tests). */
 export function clearAutoModeCache(): void {
-  autoModeCache.clear();
+  helpCache.clear();
 }
 
-/** Whether this Claude Code binary has auto mode. Cached for ten minutes per binary. */
-export function claudeHasAutoMode(file: string, envPath: string): Promise<boolean> {
-  const hit = autoModeCache.get(file);
+/** `claude --help` of this binary ("" when it cannot be read). Cached for ten minutes per binary. */
+function claudeHelp(file: string, envPath: string): Promise<string> {
+  const hit = helpCache.get(file);
   if (hit && Date.now() - hit.at < 10 * 60_000) return hit.value;
-  const value = output(file, ["--help"], envPath, 10_000).then((out) => Boolean(out && helpHasAutoMode(out)));
-  autoModeCache.set(file, { at: Date.now(), value });
+  const value = output(file, ["--help"], envPath, 10_000).then((out) => out ?? "");
+  helpCache.set(file, { at: Date.now(), value });
   return value;
+}
+
+/** Whether this Claude Code binary has auto mode. */
+export async function claudeHasAutoMode(file: string, envPath: string): Promise<boolean> {
+  return helpHasAutoMode(await claudeHelp(file, envPath));
+}
+
+/** Whether this Claude Code binary has an option (e.g. "--include-partial-messages"), as its help lists it. */
+export async function claudeHasOption(file: string, envPath: string, option: string): Promise<boolean> {
+  const help = await claudeHelp(file, envPath);
+  return new RegExp(`(^|\\s)${option.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|,|=|$)`, "m").test(help);
 }
 
 /** `codex debug models`: the model catalog with each model's effort levels. */

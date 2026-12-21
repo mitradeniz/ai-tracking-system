@@ -38,6 +38,9 @@ export interface StartOptions {
   managerRetryMs?: number[];
   /** The CLIs and models the manager may choose from (tests give their own instead of looking them up). */
   managerProviders?: () => Promise<DetectedProvider[]>;
+  /** A manager look that writes nothing for this long is stopped (tests: short). */
+  managerQuietMs?: number;
+  managerGraceMs?: number;
 }
 
 export interface RunningServer {
@@ -81,7 +84,13 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const runs = new RunManager(manager, new RunnerStore(dataDir), dataDir);
 
   const generator = new ProjectGenerator();
-  const supervisor = new Supervisor(manager, runs, generator, dataDir, { delayMs: options.managerDelayMs, retryMs: options.managerRetryMs, providers: options.managerProviders });
+  const supervisor = new Supervisor(manager, runs, generator, dataDir, {
+    delayMs: options.managerDelayMs,
+    retryMs: options.managerRetryMs,
+    providers: options.managerProviders,
+    quietMs: options.managerQuietMs,
+    graceMs: options.managerGraceMs,
+  });
   supervisor.on("warning", (e: unknown) => manager.emit("warning", e));
   const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, supervisor });
   const preferred = options.port ?? 4317;

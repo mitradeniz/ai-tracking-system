@@ -130,6 +130,8 @@ export function localError(message: string, t: T): string {
   if (message.startsWith("Its window was not found in the terminal app")) return t("err_windowGone");
   if (message === "This chat has no open Terminal window.") return t("err_noWindow");
   if (message === "The manager is off.") return t("err_managerOff");
+  if (message === "The manager is not looking at this project now.") return t("err_notLooking");
+  if (message === "The manager is carrying out what it decided; it ends in a moment.") return t("err_lookActing");
   const nothing = /^(\S+) is (\w+): there is nothing to check\.$/.exec(message);
   if (nothing) return t("err_nothingToCheck", { task: nothing[1]!, status: t(`status_${nothing[2]}` as Key) });
   let m = /^The project's code folder does not exist yet: (.+) \(settings\.repoPath in the project file\)\./.exec(message);

@@ -10,7 +10,7 @@ const args = process.argv.slice(2);
 // `claude --help`: lists auto mode among the permission modes when FAKE_AUTO is set.
 if (args.includes("--help")) {
   const modes = ['"acceptEdits"', ...(process.env.FAKE_AUTO ? ['"auto"'] : []), '"bypassPermissions"', '"plan"'];
-  process.stdout.write(`Usage: claude [options]\n  --permission-mode <mode>  Permission mode to use for the session\n                            (choices: ${modes.join(", ")})\n`);
+  process.stdout.write(`Usage: claude [options]\n  --permission-mode <mode>  Permission mode to use for the session\n                            (choices: ${modes.join(", ")})\n${process.env.FAKE_PARTIAL ? "  --include-partial-messages  Include partial message chunks as they arrive\n" : ""}`);
   process.exit(0);
 }
 const format = (args.includes("--fake-format") && args[args.indexOf("--fake-format") + 1]) || process.env.FAKE_FORMAT || "codex";
@@ -27,7 +27,7 @@ if (scenario === "limitonce") scenario = /usage limit has reset|ALREADY WORKED O
 if (process.env.FAKE_LOG) {
   appendFileSync(
     process.env.FAKE_LOG,
-    JSON.stringify({ args, stdin, cwd: process.cwd(), run: process.env.AITRACK_RUN, chat: process.env.AITRACK_CHAT }) + "\n",
+    JSON.stringify({ args, stdin, cwd: process.cwd(), run: process.env.AITRACK_RUN, chat: process.env.AITRACK_CHAT, bashMax: process.env.BASH_MAX_TIMEOUT_MS }) + "\n",
   );
 }
 const task = process.env.AITRACK_TASK;
@@ -94,6 +94,33 @@ if (scenario === "hang" && !role) {
   await new Promise((r) => setTimeout(r, 30_000));
 }
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+// The manager's look (Claude Code), FAKE_MANAGER_SCENARIO: stall (a command that waits, nothing written), stallonce
+// (stalls unless told its last look did not end), slow (works a while), longcmd (a command given a time of its own, then answers).
+const managerScenario = role === "manager" && format === "claude" ? process.env.FAKE_MANAGER_SCENARIO : undefined;
+if (managerScenario) {
+  const told = stdin.includes("YOUR LAST LOOK DID NOT END");
+  const init = { type: "system", subtype: "init", session_id: flag("--session-id"), permissionMode: "default" };
+  if (managerScenario === "stall" || (managerScenario === "stallonce" && !told) || managerScenario === "slow") {
+    out(init);
+    out({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "gh pr checks 12 --watch" } }] } });
+    if (managerScenario === "slow") {
+      for (let i = 0; i < 100; i += 1) {
+        await pause(200);
+        out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "thinking_delta", thinking: "…" } } });
+      }
+    }
+    await pause(60_000);
+    process.exit(0);
+  }
+  if (managerScenario === "longcmd") {
+    out(init);
+    out({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "du -sh big", timeout: Number(process.env.FAKE_LONG_MS ?? 1500), description: "Size of the big folder" } }] } });
+    // The end of that message comes after it, as with partial messages: the command still runs.
+    out({ type: "stream_event", event: { type: "message_stop" } });
+    await pause(Number(process.env.FAKE_LONG_WAIT ?? 1000));
+    out({ type: "user", message: { content: [{ type: "tool_result", content: "4.2G\tbig" }] } });
+  }
+}
 if ((scenario === "slow" || scenario === "steps") && format === "codex") {
   // A longer run, for screenshots: commands and messages arrive over time.
   out({ type: "thread.started", thread_id: "thread-slow" });

@@ -72,6 +72,7 @@ $ cat /etc/manifesto
 
 **Göz.** Yönetici çalışırken Ra bütün uygulamaların üstünde süzülür — istediğin yere sürükle. Her şey sakinken etrafa bakar, yönetici düşünürken hızlanır, bir şey bozulunca kırmızıya döner. Tıkla, bir hologram yansıtsın:
 
+- **şu an ne yaptığı** — baktığı görev, son adımı, uzun bir komut ve nedeni; istediğin an **■ Durdur**
 - **çalışan modeller** — her çalışan sohbet, görevi, son adımı, süresi
 - **ne izledikleri** — *CI bekleniyor*, *CI sırada*, *Birleştiriyor*, *Test / derleme*, *Dağıtım*, *Cihazda test*
 - **ilerleme**, **hatalar**, **son haberler** ve neyi neden **onayladığı**

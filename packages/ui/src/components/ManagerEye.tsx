@@ -8,6 +8,7 @@ import { readJson, usePref, usePrefsTick } from "../prefs.ts";
 import { waitingForYou } from "../waiting.ts";
 import { useNow } from "./Info.tsx";
 import { NotDone, Skipped } from "./ManagerNotDone.tsx";
+import { LONG_LOOK_MS, lookMinutes, ManagerLook, runErrorText, sendAndAnswer } from "./ManagerLook.tsx";
 import { HandBack, HandBackAll, tasksWithPerson } from "./PersonControl.tsx";
 import { ShowWindow } from "./ShowWindow.tsx";
 import { CLI_NAME } from "./NewProject.tsx";
@@ -217,13 +218,14 @@ export function ManagerEye({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [talkError, setTalkError] = useState<string | null>(null);
-  const send = async () => {
+  const send = async (answerFirst = false) => {
     const text = draft.trim();
     if (!text || sending) return;
     setSending(true);
     setTalkError(null);
     try {
-      await api.messageManager(key, text);
+      // While a long look goes on, the person may have it stopped so their message is answered first.
+      await (answerFirst ? sendAndAnswer(key, text) : api.messageManager(key, text));
       setDraft("");
     } catch (e) {
       setTalkError((e as Error).message);
@@ -513,6 +515,21 @@ export function ManagerEye({
                 </div>
               </div>
             </div>
+
+            {state.live && (
+              <div style={line()}>
+                <ManagerLook
+                  projectKey={key}
+                  live={state.live}
+                  className="holo-look"
+                  onInfo={(m) => {
+                    setFlash(m);
+                    window.setTimeout(() => setFlash((cur) => (cur === m ? null : cur)), 6000);
+                  }}
+                  onError={(m) => setTalkError(m)}
+                />
+              </div>
+            )}
 
             {tasksWithPerson(model).length > 0 && (
               <div className="holo-with-you" style={line()}>
@@ -870,12 +887,33 @@ export function ManagerEye({
                 </p>
                 <p className="holo-answer">
                   <b>{t("eye_managerSays")}:</b>{" "}
-                  {run.state === "running" ? <span className="holo-thinking">{t("eye_thinking")}</span> : run.state === "failed" ? <span className="holo-err">{run.error}</span> : run.reply ?? run.summary ?? "—"}
+                  {run.state === "running" ? (
+                    <span className="holo-thinking">{t("eye_thinking")}</span>
+                  ) : run.state === "failed" ? (
+                    <span className="holo-err">{runErrorText(run, t)}</span>
+                  ) : run.state === "stopped" ? (
+                    <span className="holo-thinking">{runErrorText(run, t)}</span>
+                  ) : (
+                    run.reply ?? run.summary ?? "—"
+                  )}
                 </p>
                 <NotDone run={run} className="holo-err" />
               </div>
             ))}
             <div className="holo-input" style={line()}>
+              {state.live && !state.live.acting && now - Date.parse(state.live.startedAt) >= LONG_LOOK_MS && (
+                <div className="holo-look-note">
+                  <span>
+                    {t("look_busyNote", {
+                      n: lookMinutes(state.live, now),
+                      tasks: state.live.about.length ? state.live.about.join(", ") : t("look_projectShort"),
+                    })}
+                  </span>
+                  <button className="holo-go" disabled={sending || !draft.trim()} title={t("look_answerFirstHint")} onClick={() => void send(true)}>
+                    {t("look_answerFirst")}
+                  </button>
+                </div>
+              )}
               <textarea
                 value={draft}
                 rows={2}

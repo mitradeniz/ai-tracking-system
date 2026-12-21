@@ -161,7 +161,8 @@ export interface ManagerRun {
   id: string;
   trigger: "auto" | "manual";
   provider: ManagerProvider;
-  state: "running" | "done" | "failed";
+  /** "stopped": the person stopped it while it thought. */
+  state: "running" | "done" | "failed" | "stopped";
   startedAt: string;
   endedAt?: string;
   summary?: string;
@@ -172,7 +173,30 @@ export interface ManagerRun {
   message?: string;
   reply?: string;
   error?: string;
+  /** Commands and files it went through. */
+  steps?: number;
+  /** Its last steps, kept when it did not end well. */
+  trail?: string[];
+  /** It wrote nothing for too long and was stopped. */
+  stalled?: boolean;
 }
+
+/** What the manager's look does right now. */
+export interface ManagerLive {
+  run: string;
+  startedAt: string;
+  steps: number;
+  last?: string;
+  lastAt?: string;
+  /** A command it gave more than the usual time: what, until when, why. */
+  long?: { command: string; ms: number; until: string; why?: string };
+  /** It carries out what it decided: it cannot be stopped now. */
+  acting?: boolean;
+  about: string[];
+}
+
+/** After stopping a look: leave things as they are, look again now, or answer what the person wrote. */
+export type AfterStop = "leave" | "again" | "answer";
 
 export interface ManagerState {
   settings: ManagerSettings;
@@ -185,6 +209,8 @@ export interface ManagerState {
   notes?: Array<{ text: string; at: string; from: "manager" | "person" }>;
   /** Tasks it left for the person that still wait as it left them, with what it wrote. */
   left?: Array<{ task: string; message: string }>;
+  /** The look going on now. */
+  live?: ManagerLive;
 }
 
 /** What writing a plan changed. */
@@ -609,6 +635,7 @@ export const api = {
   /** Writes to the manager: it looks at once with the message and answers. */
   messageManager: (key: string, text: string) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/message`, { text }),
   checkWithManager: (key: string, task: string) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/check`, { task }),
+  stopManagerLook: (key: string, then: AfterStop = "leave") => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/stop`, { then }),
   addManagerNote: (key: string, text: string) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/notes`, { text }),
   removeManagerNotes: (key: string, texts: string[] | "all") =>
     request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/notes/remove`, texts === "all" ? { all: true } : { texts }),
