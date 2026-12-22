@@ -1,10 +1,12 @@
 /**
  * What this computer publishes is closed for the devices it trusts (packages/core/src/seal.ts). It
  * has a key of its own per project, gives it to them, and makes a new one when one of them is no
- * longer trusted. Kept in ~/.aitrack/cloud/keys.json (0600).
+ * longer trusted. Kept in ~/.aitrack/cloud/keys.json (0600), which is closed too when this computer's
+ * own keys are in the Keychain.
  */
 
-import { newContentKey, openContent, openGrant, type Content, type ContentKey, type CryptoKeyLike, type PublicJwk } from "@aitrack/core";
+import { newContentKey, openContent, openGrant, parseSealed, sealContent, type Content, type ContentKey, type CryptoKeyLike, type PublicJwk } from "@aitrack/core";
+import type { DeviceKey } from "./device-key.ts";
 import { readJson, writeSecretJson, type TrustStore } from "./trust.ts";
 
 interface Mine extends ContentKey {
@@ -18,17 +20,57 @@ interface Saved {
   theirs?: Record<string, Record<string, ContentKey[]>>;
 }
 
+/** The place the file is closed for: no project of the hub's, so it opens as nothing else. */
+const HERE = "this-computer";
+const SLOT = "doc:keys";
+
 export class ContentKeys {
   private saved: Saved | null = null;
-  constructor(private readonly file: string) {}
+  private saving: Promise<void> = Promise.resolve();
+  constructor(
+    private readonly file: string,
+    /** This computer's keys; with "local" (they are in the Keychain) the file is closed with it. */
+    private readonly me?: Pick<DeviceKey, "kid" | "jwk" | "sign" | "local">,
+  ) {}
 
-  private async load(): Promise<Saved> {
-    this.saved ??= await readJson<Saved>(this.file, {});
-    return this.saved;
+  /** Reads the file; one that is still open is closed now, when it can be. */
+  async load(): Promise<this> {
+    if (this.saved) return this;
+    const raw = await readJson<unknown>(this.file, null);
+    if (parseSealed(raw)) {
+      // Closed with a key that is gone: this computer starts over. Its own keys are made anew, and the hub
+      // still has the ones other devices gave it.
+      this.saved ??= (await this.open(raw)) ?? {};
+    } else {
+      this.saved ??= (raw as Saved | null) ?? {};
+      if (raw && this.me?.local) await this.save().catch(() => undefined);
+    }
+    return this;
   }
 
+  private async all(): Promise<Saved> {
+    return (await this.load()).saved!;
+  }
+
+  private async open(value: unknown): Promise<Saved | null> {
+    const { me } = this;
+    if (!me?.local) return null;
+    const got = await openContent<Saved>(value, HERE, SLOT, (kid) => (kid === me.kid ? me.jwk : undefined), (_kid, id) => (id === me.local!.id ? me.local : undefined));
+    return got?.body ?? null;
+  }
+
+  /** One after another: closing takes a moment, and an older state must not land on a newer one. */
   private save(): Promise<void> {
-    return writeSecretJson(this.file, this.saved);
+    const write = async () => {
+      const { me } = this;
+      if (!me?.local) return writeSecretJson(this.file, this.saved);
+      const closed = await sealContent(me.sign, me.kid, me.local, HERE, SLOT, { at: Date.now(), seq: 0, body: this.saved });
+      if (!(await this.open(closed))) throw new Error("This computer's content keys could not be closed.");
+      await writeSecretJson(this.file, closed);
+    };
+    const next = this.saving.then(write, write);
+    this.saving = next.catch(() => undefined);
+    return next;
   }
 
   /**
@@ -36,7 +78,7 @@ export class ContentKeys {
    * is not trusted any more: a new key, so what is published from now on is closed for it.
    */
   async mine(project: string, trusted: Set<string>): Promise<{ key: ContentKey; missing: string[] }> {
-    const s = await this.load();
+    const s = await this.all();
     const all = (s.mine ??= {});
     let m = all[project];
     if (!m || m.to.some((kid) => !trusted.has(kid))) {
@@ -49,19 +91,19 @@ export class ContentKeys {
 
   /** These devices have it now (the hub took the grants, or says it still has them). */
   async given(project: string, key: string, to: string[]): Promise<void> {
-    const m = (await this.load()).mine?.[project];
+    const m = (await this.all()).mine?.[project];
     if (!m || m.id !== key) return;
     m.to = [...new Set(to)];
     await this.save();
   }
 
   async givenTo(project: string): Promise<string[]> {
-    return (await this.load()).mine?.[project]?.to ?? [];
+    return (await this.all()).mine?.[project]?.to ?? [];
   }
 
   /** A key another device gave this one. */
   async add(from: string, project: string, key: ContentKey): Promise<void> {
-    const s = await this.load();
+    const s = await this.all();
     const list = (((s.theirs ??= {})[project] ??= {})[from] ??= []);
     if (list.some((k) => k.id === key.id)) return;
     list.push(key);
@@ -70,7 +112,7 @@ export class ContentKeys {
   }
 
   async theirs(project: string, from: string): Promise<ContentKey[]> {
-    return (await this.load()).theirs?.[project]?.[from] ?? [];
+    return (await this.all()).theirs?.[project]?.[from] ?? [];
   }
 }
 

@@ -19,16 +19,25 @@ afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 describe("which app this is", () => {
   it("leaves the normal app as it was", () => {
-    expect(editionOf(["electron", "."], {}, home)).toEqual({ test: false, name: "AI Tracking System", dataDir: path.join(home, ".aitrack"), port: 4317 });
+    expect(editionOf(["electron", "."], {}, home, "darwin")).toEqual({ test: false, name: "AI Tracking System", dataDir: path.join(home, ".aitrack"), port: 4317, keychain: true });
     expect(editionOf(["electron", "."], { AITRACK_DATA_DIR: "/data", AITRACK_PORT: "5000" }, home)).toMatchObject({ test: false, dataDir: "/data", port: 5000 });
   });
 
   it("gives the test version its own data, port, name and Electron data", () => {
     const dataDir = path.join(home, ".aitrack-test");
-    expect(editionOf(TEST, {}, home)).toEqual({ test: true, name: "AI Tracking System TEST", dataDir, port: 4417, userData: path.join(dataDir, "electron") });
+    expect(editionOf(TEST, {}, home)).toEqual({ test: true, name: "AI Tracking System TEST", dataDir, port: 4417, userData: path.join(dataDir, "electron"), keychain: false });
     // A second one beside it: Electron's lock lies in its data folder, so they do not meet.
     const other = path.join(home, "other");
     expect(editionOf(TEST, { AITRACK_DATA_DIR: other, AITRACK_PORT: "4500" }, home)).toMatchObject({ dataDir: other, port: 4500, userData: path.join(other, "electron") });
+  });
+
+  it("keeps the cloud keys in the Mac's Keychain, and a try-out's out of the person's own", () => {
+    const at = (argv: string[], platform: string, AITRACK_KEYCHAIN?: string) => editionOf(argv, { AITRACK_KEYCHAIN }, home, platform).keychain;
+    expect(at(["electron", "."], "darwin")).toBe(true);
+    expect(at(["electron", "."], "linux")).toBe(false);
+    expect(at(TEST, "darwin")).toBe(false);
+    expect(at(TEST, "darwin", "/tmp/try.keychain-db")).toBe("/tmp/try.keychain-db");
+    expect(at(TEST, "linux", "/tmp/try.keychain-db")).toBe(false);
   });
 
   it("never opens the installed app's data, however the folder is named", () => {
