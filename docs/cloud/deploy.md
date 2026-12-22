@@ -1,6 +1,6 @@
 # Running the hub
 
-The hub needs very little: one small Linux server (for example AWS Lightsail, 1–2 GB, Frankfurt).
+The hub needs very little: one small Linux server (for example AWS Lightsail, 1 GB, Frankfurt).
 Two ways to reach it: on your own domain with HTTPS (Caddy), or only inside a private Tailscale
 network. Nothing runs AI on the server: chats and the manager run on your computers.
 
@@ -9,9 +9,9 @@ network. Nothing runs AI on the server: chats and the manager run on your comput
 Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the work.
 
 1. **Server.** Lightsail → *Create instance*: region Frankfurt, *Linux/Unix*, *OS Only*, **Ubuntu 24.04 LTS**,
-   the plan with 2 GB. Under *Add launch script* paste the whole of
-   [`deploy/server-setup.sh`](../../deploy/server-setup.sh) (change `HUB_HOST` at its top if your host is
-   another one). Tick automatic snapshots. The script installs Docker from Ubuntu's packages, turns on
+   the plan with 1 GB (7 dollars a month; building the hub needs about 150 MB of memory). Under *Add launch
+   script* paste the whole of [`deploy/server-setup.sh`](../../deploy/server-setup.sh) (change `HUB_HOST` at
+   its top if your host is another one). Tick automatic snapshots. The script installs Docker from Ubuntu's packages, turns on
    daily security updates, builds the hub from this repository and starts it behind Caddy: 5 to 10 minutes.
 2. **Address.** *Networking* → *Create static IP* and attach it to the instance (free while attached).
 3. **Firewall.** In the instance's *Networking* tab: keep HTTP 80, add **HTTPS 443**, and restrict SSH 22 to

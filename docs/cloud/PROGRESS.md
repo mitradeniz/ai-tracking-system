@@ -2,6 +2,7 @@
 
 Newest first. Plan and decisions: docs/cloud/README.md; the person's plan notes are outside the repo.
 
+- **The contract for the phone's task screen** (`packages/core/src/phone.ts`, [protocol](protocol.md), examples in `protocol/vectors/phone.json`): the board says what waits for the person (question, options, since when) and which commands make sense for each task; new commands `task.answer`, `task.show`, `task.later` and `task.stop`; how old and new versions get along. Computers do not publish or run any of it yet: they refuse the new commands. Fixed on the way: a command named like something every object has (`constructor`) passed the first check; the policy refused it.
 - **Ready for a server.** `deploy/server-setup.sh` turns a new Ubuntu server into the hub (Lightsail launch script): Docker, daily security updates, build, start, and the commands `aitrack-hub-code` and `aitrack-hub-update`. The container setup ran for the first time: the hub (from an empty image, as a user without rights, read-only) behind Caddy with HTTPS, and the desktop app and the phone's code through it: pairing, messages, images, a restart of the hub, a backup put back. Go and Caddy came from stand-in images there, as Docker Hub could not be reached. Found and fixed: the image was built with Go 1.24, which has had no security fixes since February 2026 (now 1.27); there was no way to read the setup code (the image has no shell; now `aitrack-hub -setup-code`); logs could fill the disk; the waiting phone asked faster than the hub's limit for one address.
 - **The chat with the manager, from the phone too.** Editing and taking back a message (`manager.edit`, `manager.unsend`), and images both ways: an image goes over the hub closed with a key of its own that travels in the command, and is deleted when it is taken (`files` in the protocol, `hub/server/files.go`). The phone asks for an image of the conversation with `manager.image`. The shared Kotlin code has all of it, with the conversation as the desktop shows it (`Talks.kt`); run against the real hub and app. The screens and the photo picker come with the new design.
 - **End to end encrypted.** Events, the board, the manager's state, commands and their results are encrypted for the devices the person approved and signed by the one that wrote them (`packages/core/src/seal.ts`, vectors in `protocol/vectors/seal.json`); the hub refuses content in the clear. Tested against the real hub: none of the words is on its disk.
@@ -24,6 +25,7 @@ Newest first. Plan and decisions: docs/cloud/README.md; the person's plan notes 
 
 ## Next
 
+- Publish what waits for the person: the rule for it (*Needs you*) is in `packages/ui/src/waiting.ts` and moves to `packages/core`, so the desktop app and the phone cannot differ. Then the new commands.
 - Build the mobile app on a Mac (Android Studio, Xcode) and fix what the compiler finds; strong keys on Android; notifications.
 - Pull other computers' events into this computer's board; plans as hub documents.
 - Notifications: ntfy / UnifiedPush now, APNs once there is an Apple Developer account.

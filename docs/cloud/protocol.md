@@ -80,7 +80,7 @@ receiver's encryption key, with this `info`, which is also the additional data:
 | what | context | purpose |
 |------|---------|---------|
 | a command's content | `aitrack-box-v1` | `command` |
-| a result `{ok, detail}` | `aitrack-box-v1` | `result:<command jti>` |
+| a result `{ok, detail, code?}` | `aitrack-box-v1` | `result:<command jti>` |
 | a content key (32 bytes) | `aitrack-grant-v1` | `<project>\n<key id>` |
 
 A box taken out of one message opens in no other: who sent it, to whom and what for are part of its key.
@@ -129,7 +129,11 @@ The envelope's `body` is `{"box": …}`; in the box:
 | `task.run` | `task` | low |
 | `task.reply` | `task`, `text` | low |
 | `task.handBack` | `task` | low |
-| `run.stop`, `stop.all` | | low |
+| `task.answer` | `task`, `id`, and either `choice` or `text`: answers what waits for the person | low; **high** when what waits is marked `strong` |
+| `task.show` | `task`: brings the Terminal window of its chat to the front, on its computer | low |
+| `task.later` | `task`, `at`, `note?`: holds the task back until a time; `at: null` lets it go | low |
+| `task.stop` | `task`: stops the chat of this task, and no other | low |
+| `run.stop`, `stop.all` | none: they stop every run of the project | low |
 | `manager.stop` | `then`: `leave`, `again`, `answer` | low |
 | `manager.message` | `text`, `images?`: written to the project's manager as the person | low |
 | `manager.edit` | `id`, `text`, `images?`: changes a message the manager has not answered (one it is reading: its look starts over) | low |
@@ -140,10 +144,54 @@ The envelope's `body` is `{"box": …}`; in the box:
 `images` is a list of at most 6: `{"file", "key"}` for a new image (see *Files*), `{"id"}` for one the
 message already had.
 
+`task.answer`, `task.show`, `task.later` and `task.stop` are agreed on here, and computers refuse them until
+they are built (see *The task screen*).
+
 A computer runs a command only if it is signed by a key **it** trusts (`~/.aitrack/cloud/trust.json`),
 is for it, is valid, was not seen before, and its own policy allows it (`~/.aitrack/cloud/policy.json`,
 default: every low action). The outcome goes back to the sender and into the computer's own log
 (`~/.aitrack/cloud/commands.jsonl`).
+
+### The task screen
+
+Types, limits and checks: `packages/core/src/phone.ts`. Examples, right and wrong ones:
+`protocol/vectors/phone.json`.
+
+**Which computer.** `task.answer`, `task.reply`, `task.show` and `task.stop` go to the computer the task's
+chat is on: the task's `computer` in the board, and without one the computer that wrote the board. All other
+commands go to the computer that wrote the board (the lead). The phone sends only to a computer it trusts
+itself: a board that names another one gets no command there. A computer that is not the right one (any more)
+answers `elsewhere` and does nothing.
+
+**`task.answer`** says which question it answers: `id` is the one in the board's `waiting`.
+
+- `choice` is the place of the option in `choices`, counted from 0. `text` is an answer in words, 1 to 4000
+  characters. Exactly one of the two; a longer text is refused, not cut.
+- The computer looks up what waits for the person **now**. When nothing has that `id` any more (answered,
+  changed, taken back), it does nothing and says `gone`. So an answer never reaches another question than
+  the one the person read, however late the hub delivers it, and one question is answered once.
+- It does what the same answer does in the desktop app: the chat goes on with it, the question is closed, and
+  the task becomes the person's or stays the manager's by the same rules.
+- What waits with `strong` gives a chat a right it does not have. Picking an option there needs a *strong* key,
+  like `access.set`; the computer decides that from the question, never from the command.
+- Only a question that the app itself read in a Terminal window picks an option in that window. Text never
+  does, whoever wrote it: a text with the app's own mark for such a pick (`⧉ answer <n>`) is refused, also in
+  `task.reply`.
+
+**`task.later`**: `at` is a time with its offset (ISO 8601), in the future and at most 366 days ahead. Not for a
+task a chat is at work on (`busy`), nor for one that is finished.
+
+**`task.stop`** is an action of its own, not an argument of `run.stop`: an app from before it would not know
+the argument and stop every chat.
+
+**Results.** `code` says why a command was not done, for the phone to say in its own language (`detail` is
+English): `gone`, `busy`, `elsewhere`, `refused` (this computer does not take it), `strong` (it needs a key
+that asks for the person), `invalid` (a command or arguments it does not know). An unknown code, or none:
+the phone shows `detail`.
+
+**No result.** A command lives for a minute, and the hub forgets it then. A phone without a result by that time
+does not know whether it was done (the computer may be off, or its answer got lost): it says so, keeps what
+the person wrote, and shows the next board. Sending `task.answer` again is safe.
 
 ## Trust
 
@@ -172,10 +220,77 @@ documents; events come from the computer they happened on.
 
 Closed as above. A computer publishes, when they change:
 
-- `board`: `{v, project: {id, name}, counts, tasks: [{id, title, status, agent?, reason?, last?}]}`,
-  computed by the app's own rules (`packages/core`), so the phone shows the board without them.
+- `board`: what every task is doing and what waits for the person, computed by the app's own rules, so the
+  phone shows it without them (below).
 - `manager`: `{v, enabled, provider, running, live?, log: [{id, state, trigger, startedAt, endedAt?, message?, reply?, summary?, error?}], left, queued?}`; a run has `messages: [{id, text, at, images?, edited?, brief?}]`, and `queued` lists the messages it has not read.
 - `plan`: the plan itself (next step). Its full history is kept; other documents keep their last 10 revisions.
+
+### `board`
+
+`{v, project: {id, name}, counts, chats?: [{id, name}], tasks: […], waiting?: […]}`. Example with every field:
+`protocol/vectors/phone.json`. Today a computer writes only `v`, `project`, `counts` and, in a task, `id`,
+`title`, `status`, `agent`, `reason` and `last`; the rest is agreed on here and is built next.
+
+A task:
+
+| field | what |
+|-------|------|
+| `id`, `title`, `status` | as on the board: `waiting`, `ready`, `dispatched`, `in_progress`, `blocked`, `review`, `done`, `failed` |
+| `shown?` | what the desktop app's pill says: the status, or `watching` (it goes on by itself), `needs_you`; a task its chat stopped until others are done is `waiting`, not `blocked` |
+| `agent?` | the chat that has it, else the one it is planned for; its name is in `chats` |
+| `waitsFor?` | the tasks it waits for (at most 20) |
+| `reason?` | why it is blocked or failed (300 characters) |
+| `last?` | what its chat wrote last (1000 characters; 300 when it is done or was not started) |
+| `at?` | when something last happened to it |
+| `later?` | `{at, by: person\|manager, note?}`: held back until then |
+| `computer?` | the device id of the computer its chat is on, when it is not the writer |
+| `can?` | the commands that do something for this task now. The phone shows buttons for these and no others; the computer checks again when one comes |
+
+`waiting` is what only the person can move on, oldest first, at most 50. It is the desktop app's *Needs you*:
+one rule, worked out by the computer and never by the phone. A task may be in it more than once (a question
+each), so "2 tasks wait for you" counts tasks, not entries.
+
+| field | what |
+|-------|------|
+| `id` | names this question (22 to 64 characters of base64url). Made from what is asked, its options and when it was asked (at least 128 bits of a SHA-256, so a chat cannot make a second question with the same id). It stays the same while the question does, over restarts too: a phone notifies once per `id` |
+| `task`, `agent?` | the task and its chat |
+| `kind` | `decision`: the chat asks something. `approval`: it needs a right it does not have (a command, a folder, a step that was refused). `signIn`: somebody has to sign in at the computer. `review`: finished work the person looks at. `failed`: the chat gave up or its run failed |
+| `since` | since when |
+| `question?`, `detail?` | the chat's words (500 and 1500 characters). Without them the phone has a sentence of its own per `kind` |
+| `note?` | what the manager wrote to the person about it (1000 characters) |
+| `choices?` | `[{label, recommended?, act?}]`, at most 5, in the chat's order. `act: "approve"` is the app's own option (finished work is good), which the phone says in its own language |
+| `text?` | `true`: an answer in words is taken |
+| `strong?` | `true`: picking an option needs a strong key. Until the phone has one, it says that this is answered at the computer |
+| `need?` | for `approval`: the sort of right, `command`, `network`, `folder` or `computer-use` |
+
+It can be answered when the task's `can` has `task.answer`. Otherwise the phone shows the question and no
+buttons for it.
+
+**No blind yes.** What is `strong` has `choices` only when `question` or `detail` says exactly what they allow.
+When that is cut, or cannot be said without something that never goes in, there are none, and it is answered at
+the computer.
+
+**What never goes in**: prompts, the plan's texts (a task's description, instructions, acceptance), the `fix` of
+a problem, what an option tells the chat (`reply`), environment variables and keys. A path on the computer in
+somebody's words is cut to its last part.
+
+What waits is part of `board` and not a document of its own: a question and its task are always of the same
+moment and under one signature, and the hub, which sees documents' names and when they change, does not learn
+when something waits for the person.
+
+### Old and new versions
+
+- A reader leaves out fields and `can` entries it does not know. An unknown `kind` is shown like `decision`, an
+  unknown `need`, `act` or `code` as if it were not there, an unknown `status` or `shown` as plain text.
+- An entry of `tasks`, `waiting` or `chats` that cannot be read is left out, and the rest counts. `choices` is
+  different: they are picked by their place, so one that cannot be read means that none is offered.
+- A writer leaves out a field that has nothing in it and never writes `null`; it never changes what a field
+  means. `v` goes up only when an old reader would get something wrong; a reader that meets a higher `v` than
+  it knows says that it needs an update.
+- An old computer writes no `can` and no `waiting`: the phone shows none of the new buttons, and says that this
+  computer cannot tell what waits, not that nothing does.
+- A computer refuses an action it does not know. So something new a command should do is a new action, not a
+  new argument of an old one.
 
 ## HTTP API (prefix `/v1`)
 
