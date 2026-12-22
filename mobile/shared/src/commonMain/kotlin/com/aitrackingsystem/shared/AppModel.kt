@@ -159,6 +159,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     private fun say(say: Say, detail: String? = null) = _state.update { it.copy(notice = Notice(say, detail?.ifBlank { null })) }
 
+    private fun say(notice: Notice) = say(notice.say, notice.detail)
+
     private fun say(e: Exception) = when (e) {
         is NoticeException -> say(e.say)
         is HubException -> say(Say.HubRefused, e.message)
@@ -424,7 +426,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                     it.complete(r)
                     return
                 }
-                if (r.ok) say(Say.Done) else say(Say.Failed, r.detail)
+                if (r.ok) say(Say.Done) else say(refusal(r))
             }
         }
     }
@@ -484,7 +486,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 put("text", text)
                 put("images", JsonArray(refs))
             })
-            if (r == null) say(Say.NoAnswer) else if (!r.ok) say(Say.Failed, r.detail)
+            if (r == null) say(Say.NoAnswer) else if (!r.ok) say(refusal(r))
             r?.ok == true
         } catch (e: CancellationException) {
             throw e
@@ -520,7 +522,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 try {
                     if (!_state.value.reaches(id)) throw NoticeException(Say.NotSent)
                     val r = ask(id, "stop.all", JsonObject(emptyMap()))
-                    if (r == null) Notice(Say.NoAnswer, names[id]) else if (r.ok) null else Notice(Say.Failed, "${names[id]}: ${r.detail}")
+                    if (r == null) Notice(Say.NoAnswer, names[id]) else if (r.ok) null else refusal(r).let { it.copy(detail = listOfNotNull(names[id], it.detail).joinToString(": ")) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -544,7 +546,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 val on = if (action in CHAT_ACTIONS) before.projects.find { it.id == project }?.board?.tasks?.find { it.id == task }?.computer else null
                 val other = on?.let { trust.get(it) ?: throw NoticeException(Say.OtherComputer) }
                 val r = ask(project, action, args, other = other)
-                if (r == null) say(Say.NoAnswer) else if (r.ok) done() else say(Say.Failed, r.detail)
+                if (r == null) say(Say.NoAnswer) else if (r.ok) done() else say(refusal(r))
                 r?.ok == true
             } catch (e: CancellationException) {
                 throw e

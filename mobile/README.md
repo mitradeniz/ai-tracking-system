@@ -46,8 +46,7 @@ What it does now:
 - Live updates over the hub's stream while the app is open.
 
 Not yet: strong keys (Face ID / fingerprint on every signature) on Android, notifications (ntfy /
-UnifiedPush first, APNs once there is an Apple Developer account), saying in the phone's language why a computer
-refused (it shows the computer's own English words), the screens on a computer that takes the four new commands.
+UnifiedPush first, APNs once there is an Apple Developer account), the screens on a computer that takes the four new commands.
 
 ## Layout
 

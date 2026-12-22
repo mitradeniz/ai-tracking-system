@@ -356,7 +356,10 @@ class AppModelTest {
         val w = app.asks("T-06")
         hub.answers = { said("""{"ok":false,"detail":"it was answered already","code":"gone"}""") }
         assertEquals(false, app.answer("landing-page", w, text = "Kırmızı"))
-        assertEquals(Say.Failed, app.state.value.notice?.say)
+        assertEquals(Notice(Say.Gone), app.state.value.notice)
+        hub.answers = { said("""{"ok":false,"detail":"in its own words","code":7}""") }
+        assertEquals(false, app.answer("landing-page", w, choice = 0))
+        assertEquals(Notice(Say.Failed, "in its own words"), app.state.value.notice)
         assertTrue(app.state.value.answered.isEmpty() && app.state.value.busy.isEmpty())
         val n = hub.commands.size
         assertEquals(false, app.answer("landing-page", w, text = "x".repeat(MAX_ANSWER_CHARS + 1)))

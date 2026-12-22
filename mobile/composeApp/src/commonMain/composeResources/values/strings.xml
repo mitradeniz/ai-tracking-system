@@ -201,6 +201,12 @@
     <string name="say_no_answer">The computer has not answered, so it is not known whether it was done. Look at the board.</string>
     <string name="say_done">The computer did it.</string>
     <string name="say_sent">The chat got it.</string>
+    <string name="say_gone">That is settled already.</string>
+    <string name="say_busy">The chat is busy. Try again in a moment.</string>
+    <string name="say_elsewhere">The chat is on another computer.</string>
+    <string name="say_refused">The computer's settings do not allow this from the phone.</string>
+    <string name="say_strong">This gives a right, so do it on your computer.</string>
+    <string name="say_invalid">The computer does not know this command. Its app may be older than the phone's.</string>
     <string name="say_failed">The computer did not do it.</string>
     <string name="say_close">Close</string>
 </resources>
