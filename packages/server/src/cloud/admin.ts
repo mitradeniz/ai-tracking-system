@@ -79,7 +79,9 @@ export class CloudAdmin {
     if (url.username || url.password) throw new HttpError(400, "Leave names and passwords out of the hub's address.");
     const name = plainName(input.name);
     const before = await this.config();
-    const config: CloudConfig = { hub: `${url.origin}${url.pathname}`, hubId: input.hubId?.trim() || url.hostname, name, enabled: true, ...(before?.lead && { lead: before.lead }) };
+    const hub = `${url.origin}${url.pathname}`;
+    // The same hub again (its approval ran out): the id it was set up with stays.
+    const config: CloudConfig = { hub, hubId: input.hubId?.trim() || (before?.hub === hub ? before.hubId : url.hostname), name, enabled: true, ...(before?.lead && { lead: before.lead }) };
     const c = new HubClient(config, await deviceKey(this.files));
     // Registered first: a wrong address or code leaves what was set up before.
     const r = await this.hub(() => c.register(input.setupCode?.trim() || undefined));

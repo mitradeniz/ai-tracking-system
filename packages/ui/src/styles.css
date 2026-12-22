@@ -6989,3 +6989,57 @@ details.advanced[open] {
   content: "·";
   margin-right: 5px;
 }
+
+/* The cloud hub: this computer's code, the devices, and who manages a project. */
+.cloud-state {
+  align-items: flex-start;
+}
+.cloud-state .dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.cloud-state .dot.live {
+  background: var(--ready);
+}
+.cloud-code {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+}
+.cloud-code b {
+  font-size: 20px;
+  letter-spacing: 0.06em;
+  user-select: text;
+}
+.cloud-devices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.cloud-devices li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--edge);
+}
+.cloud-devices li:last-child {
+  border-bottom: 0;
+}
+.cloud-devices .grow {
+  flex: 1;
+  min-width: 0;
+}
+.settings-h .pill {
+  margin-left: 8px;
+  text-transform: none;
+  letter-spacing: 0;
+}

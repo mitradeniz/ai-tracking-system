@@ -11,6 +11,7 @@ import { ManagerEye } from "./components/ManagerEye.tsx";
 import { HandBackAll, tasksWithPerson } from "./components/PersonControl.tsx";
 import { useEyeOverview } from "./eyeOverview.ts";
 import { ProposalsDialog, ProposalsStrip } from "./components/Proposals.tsx";
+import { CloudDialog, LeadNote } from "./components/Cloud.tsx";
 import { SettingsDialog } from "./components/Settings.tsx";
 import { TaskDrawer } from "./components/TaskDrawer.tsx";
 import { PromptsDialog, TaskEditorDialog } from "./components/TaskEditor.tsx";
@@ -59,6 +60,7 @@ export function App() {
     | "export"
     | "agent"
     | "settings"
+    | "cloud"
     | "runner"
     | "task"
     | "prompts"
@@ -411,6 +413,7 @@ export function App() {
                   )}
                   <span className="spacer" />
                   <div className="header-actions">
+                    {model && <LeadNote model={model} />}
                     {model && (
                       <AutoDispatch
                         model={model}
@@ -760,8 +763,10 @@ export function App() {
             setDialog(null);
             setTouring(true);
           }}
+          onCloud={() => setDialog("cloud")}
         />
       )}
+      {dialog === "cloud" && <CloudDialog onClose={() => setDialog(null)} onInfo={(m) => toast(m, "done")} />}
       {dialog === "paste" && detail && <PasteDialog projectKey={detail.key} onClose={() => setDialog(null)} />}
       {dialog === "export" && detail?.project && (
         <ExportDialog

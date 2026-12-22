@@ -266,6 +266,8 @@ export interface RunnerState {
   runs: RunSummary[];
   errors: Record<string, string>;
   hooks: { claude: string; codex: string; generic: string };
+  /** Another computer manages the project now, or it is not known yet which one does (cloud version). */
+  lead?: { here: boolean; name?: string; waiting?: boolean };
   /** Chats whose Terminal window is open: the task in it, whether it works, and the question it asks. */
   windows?: Array<{
     agent: string;
@@ -279,6 +281,33 @@ export interface RunnerState {
     model?: string;
     next?: string;
   }>;
+}
+
+export type LeadRole = "first" | "backup" | "never";
+
+/** A device on the hub, as the person sees it. */
+export interface CloudDevice {
+  kid: string;
+  name: string;
+  kind: "node" | "app" | "browser";
+  state: string;
+  me?: boolean;
+  trusted?: { name: string; strong?: boolean; by: string };
+  strong?: boolean;
+}
+
+/** This computer and the cloud hub. */
+export interface CloudView {
+  configured: boolean;
+  enabled?: boolean;
+  hub?: string;
+  name?: string;
+  kid?: string;
+  code?: string;
+  lead?: LeadRole;
+  status?: { connected: boolean; error?: string };
+  devices?: CloudDevice[];
+  error?: string;
 }
 
 export interface ModelChoice {
@@ -645,6 +674,14 @@ export const api = {
   activeRuns: () => request<{ count: number }>("GET", "/api/runs/active").then((r) => r.count),
   /** A CLI waits for its usage limit: go on now. */
   retryLimit: (key: string, agent: string) => request<RunnerState>("POST", `/api/projects/${enc(key)}/limits/retry`, { agent }),
+  // The cloud hub: this computer, and the devices it trusts.
+  cloud: () => request<CloudView>("GET", "/api/cloud"),
+  cloudConnect: (input: { hub: string; name: string; setupCode?: string }) => request<{ state: string; code: string }>("POST", "/api/cloud/connect", input),
+  cloudApprove: (code: string, strong: boolean) => request<CloudDevice>("POST", "/api/cloud/approve", { code, strong }),
+  cloudTrust: (code: string, strong: boolean) => request<CloudDevice>("POST", "/api/cloud/trust", { code, strong }),
+  cloudUntrust: (kid: string) => request<{ had: boolean }>("POST", "/api/cloud/untrust", { kid }),
+  cloudRevoke: (kid: string) => request<{ hub: boolean; error?: string }>("POST", "/api/cloud/revoke", { kid }),
+  cloudSettings: (patch: { enabled?: boolean; lead?: LeadRole }) => request<CloudView>("POST", "/api/cloud/settings", patch),
   // The manager: a CLI that answers waiting chats and keeps the plan up to date while the person is away.
   saveManager: (key: string, patch: Partial<ManagerSettings>) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager`, patch),
   runManager: (key: string) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/run`, {}),

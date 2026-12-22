@@ -38,6 +38,7 @@ export function SettingsDialog({
   updates,
   focusUpdates,
   onTour,
+  onCloud,
 }: {
   appearance: Appearance;
   onAppearance: (a: Appearance) => void;
@@ -50,6 +51,8 @@ export function SettingsDialog({
   focusUpdates?: boolean;
   /** Shows the intro again. */
   onTour?: () => void;
+  /** The cloud hub: this computer and the devices it trusts. */
+  onCloud?: () => void;
 }) {
   const { t } = useI18n();
   const set = <K extends keyof Appearance>(key: K, value: Appearance[K]) => onAppearance({ ...appearance, [key]: value });
@@ -142,6 +145,17 @@ export function SettingsDialog({
             ]}
           />
         </div>
+        {onCloud && (
+          <section className="updates">
+            <h3 className="settings-h">{t("cloud_title")}</h3>
+            <div className="row">
+              <span className="small muted grow">{t("cloud_settingsHint")}</span>
+              <button className="btn small" onClick={onCloud}>
+                {t("cloud_open")}
+              </button>
+            </div>
+          </section>
+        )}
         <section className="updates" ref={updatesRef}>
           <h3 className="settings-h">
             {t("updates")} <InfoTip text={t("upd_howItWorks")} />

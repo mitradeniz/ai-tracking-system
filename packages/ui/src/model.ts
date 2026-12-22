@@ -142,6 +142,13 @@ export function localError(message: string, t: T): string {
   if (message === "The manager is off.") return t("err_managerOff");
   if (message === "The manager is not looking at this project now.") return t("err_notLooking");
   if (message === "The manager is carrying out what it decided; it ends in a moment.") return t("err_lookActing");
+  if (/ has a key with that code\./.test(message)) return t("err_cloudCode");
+  if (message.startsWith("The hub cannot be reached")) return t("err_cloudUnreachable");
+  if (message.startsWith("The hub must be https") || message.startsWith("Give the hub's address")) return t("err_cloudHttps");
+  if (message.includes("wrong or used setup code")) return t("err_cloudSetupCode");
+  if (message.startsWith("That is this computer's own code")) return t("err_cloudOwnCode");
+  if (message.startsWith("That device says its key asks for you")) return t("err_cloudStrong");
+  if (/^(The hub: )?not an active device/.test(message)) return t("err_cloudPending");
   const nothing = /^(\S+) is (\w+): there is nothing to check\.$/.exec(message);
   if (nothing) return t("err_nothingToCheck", { task: nothing[1]!, status: t(`status_${nothing[2]}` as Key) });
   let m = /^The project's code folder does not exist yet: (.+) \(settings\.repoPath in the project file\)\./.exec(message);
