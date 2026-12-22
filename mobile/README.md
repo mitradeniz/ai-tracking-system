@@ -34,6 +34,26 @@ UnifiedPush first, APNs once there is an Apple Developer account), a nicer desig
 | `androidApp/` | the installable Android app: `MainActivity` and the manifest. A module of its own because the Android Gradle plugin 9 no longer builds an app out of a multiplatform module |
 | `iosApp/iosApp/` | the Swift entry and the Secure Enclave signer (CryptoKit) |
 
+## Looks and the eye
+
+`composeApp/…/Look.kt` has the three looks (green, Ra, liquid glass): colors, corners and font, in one place.
+`LookTheme(look) { … }` gives them to what is inside, Material's parts included; a screen takes its colors from
+`Look.current.colors` and never writes one itself. The app uses the green one until there is a setting.
+JetBrains Mono 2.304 and Inter 4.1 (SIL Open Font License, in `composeResources/files/licenses`, which goes
+into the app) and the texts (English and Turkish) are in `composeApp/src/commonMain/composeResources`.
+
+`Eye(ring, mood, size)` (`Eye.kt`) is drawn from the design's own paths, for 40 to 320 dp. The ring has one
+part per task (`shared/…/Ring.kt`: `ringOf` turns a board into parts, `ringArcs` into angles). It holds still
+when the phone's animations are off, and tells a screen reader what it shows ("2 tasks wait for you").
+
+![The four states in the three looks](docs/eye-moods.png)
+
+To see it with example data (debug builds only): `--es look holo|ra|liquid`, `--es page moods|sizes|rings`.
+
+```sh
+adb shell am start -S -n com.aitrackingsystem.app/.EyeGalleryActivity --es look ra --es page moods
+```
+
 ## Building
 
 What is needed: JDK 17 or newer (Android Studio's own does: `JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`)

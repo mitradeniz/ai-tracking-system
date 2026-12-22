@@ -15,6 +15,8 @@ kotlin {
             version = release(libs.versions.android.compileSdk.get().toInt()) { minorApiLevel = libs.versions.android.compileSdkMinor.get().toInt() }
         }
         minSdk = libs.versions.android.minSdk.get().toInt()
+        // The fonts and texts in composeResources go into the app.
+        androidResources { enable = true }
     }
     if (ios) {
         listOf(iosX64(), iosArm64(), iosSimulatorArm64()).forEach {
@@ -33,8 +35,13 @@ kotlin {
             implementation(libs.compose.foundation)
             implementation(libs.compose.material3)
             implementation(libs.compose.ui)
+            implementation(libs.compose.components.resources)
         }
     }
+}
+
+compose.resources {
+    packageOfResClass = "com.aitrackingsystem.app.res"
 }
 
 // The Android plugin wants the installable app in a module of its own (androidApp). The screens are

@@ -20,4 +20,7 @@ android {
 dependencies {
     implementation(project(":composeApp"))
     implementation(libs.androidx.activity.compose)
+    // The gallery of the eye (src/debug).
+    debugImplementation(libs.compose.foundation)
+    debugImplementation(libs.compose.material3)
 }
