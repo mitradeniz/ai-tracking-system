@@ -2,6 +2,7 @@
 
 Newest first. Plan and decisions: docs/cloud/README.md; the person's plan notes are outside the repo.
 
+- **The phone can take itself out** (its settings): a `device.revoke` envelope about itself, which the hub and the computers took already; then its keys, trust and last board are deleted and it has a new code. No change in the protocol, the hub or the computers.
 - **The Android app pairs and has its screens.** Pairing, the bar (projects, the eye, the manager), the board, writing to the manager, settings, English and Turkish. "No connection" tells the hub from the computer: the computer is off when no one holds the lease `lead`. The last board is kept closed, as it came from the hub, and opens without a connection. Tried on an Android 15 emulator with the real hub and the test version: a wrong code is refused also after the approval; the hub killed is noticed in about 2 seconds, frozen (the connection stays open) in about 70, and the phone comes back by itself. Not tried: a real phone, a message to a running manager. The eye cannot say yet what waits for the person, as computers do not publish it.
 - **A test version beside the installed app** (`npm run desktop:test`, [how it works](../test-version.md)): its own data, port, Electron data and lock, marked TEST, without updates; its chats report to it and not to the installed app. Try-outs of the cloud version are done with it.
 - **The eye on the phone, in three looks.** `mobile/composeApp`: the eye drawn with Compose from the design's own paths (four states, blinking, looking around, the ring with one part per task), and the looks (green, Ra, liquid glass) with their colors and fonts in one file. Compared with the design's SVG on an Android 15 emulator, pixel by pixel: the same but for the smoothing of edges. It holds still with "Remove animations", also when that changes while the app is open, and speaks English and Turkish to a screen reader. The skeleton screens take the green look; no screen shows the eye yet, only the debug build's gallery.
@@ -30,7 +31,7 @@ Newest first. Plan and decisions: docs/cloud/README.md; the person's plan notes 
 ## Next
 
 - Publish what waits for the person: the rule for it (*Needs you*) is in `packages/ui/src/waiting.ts` and moves to `packages/core`, so the desktop app and the phone cannot differ. Then the new commands.
-- The phone: removing it from its own settings, what waits for the person, images in the chat; strong keys on Android; notifications.
+- The phone: what waits for the person, images in the chat; strong keys on Android; notifications.
 - Pull other computers' events into this computer's board; plans as hub documents.
 - Notifications: ntfy / UnifiedPush now, APNs once there is an Apple Developer account.
 - Passkeys on aitrackingsystem.com; separate macOS user for chats.

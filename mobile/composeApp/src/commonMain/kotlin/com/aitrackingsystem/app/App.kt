@@ -29,6 +29,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
@@ -60,9 +61,16 @@ import org.jetbrains.compose.resources.stringResource
 
 enum class Place { Home, Projects, Project, Chat, Settings }
 
-/** The app: pairing with a computer, then the eye with the projects on one side and the manager on the other. */
+/**
+ * The app: pairing with a computer, then the eye with the projects on one side and the manager on the other.
+ * "onLeft": the phone was taken out (AppModel.leave); delete its keys and come back with a new model. Null: it
+ * cannot do that here, and does not offer it.
+ */
 @Composable
-fun App(model: AppModel, settings: Settings) = InLanguage(settings.language) {
+fun App(model: AppModel, settings: Settings, onLeft: (() -> Unit)? = null) = key(model) { AppOf(model, settings, onLeft) }
+
+@Composable
+private fun AppOf(model: AppModel, settings: Settings, onLeft: (() -> Unit)?) = InLanguage(settings.language) {
     LookTheme(settings.look) {
         val c = Look.current.colors
         SystemBars(c.dark)
@@ -71,7 +79,7 @@ fun App(model: AppModel, settings: Settings) = InLanguage(settings.language) {
             Box(Modifier.fillMaxSize().background(c.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Column(Modifier.fillMaxSize()) {
                     state.notice?.let { NoticeBar(it) { model.dismissNotice() } }
-                    Box(Modifier.weight(1f)) { Stage(state, model, settings) }
+                    Box(Modifier.weight(1f)) { Stage(state, model, settings, onLeft) }
                 }
             }
         }
@@ -79,7 +87,7 @@ fun App(model: AppModel, settings: Settings) = InLanguage(settings.language) {
 }
 
 @Composable
-private fun Stage(state: UiState, model: AppModel, settings: Settings) {
+private fun Stage(state: UiState, model: AppModel, settings: Settings, onLeft: (() -> Unit)?) {
     // The eye opens in front of the person when the pairing is done, before the app goes on.
     var pairing by remember { mutableStateOf(state.stage != UiState.Stage.Ready) }
     LaunchedEffect(state.stage) {
@@ -88,11 +96,11 @@ private fun Stage(state: UiState, model: AppModel, settings: Settings) {
             pairing = false
         }
     }
-    if (pairing) PairScreen(state, model, opened = state.stage == UiState.Stage.Ready) else Places(state, model, settings)
+    if (pairing) PairScreen(state, model, opened = state.stage == UiState.Stage.Ready, onLeft) else Places(state, model, settings, onLeft)
 }
 
 @Composable
-private fun Places(state: UiState, model: AppModel, settings: Settings) {
+private fun Places(state: UiState, model: AppModel, settings: Settings, onLeft: (() -> Unit)?) {
     /** The way here; the eye is always at its start. */
     var way by rememberSaveable(stateSaver = listSaver({ l -> l.map { it.name } }, { l -> l.map { Place.valueOf(it) } })) { mutableStateOf(listOf(Place.Home)) }
     val here = way.last()
@@ -118,7 +126,7 @@ private fun Places(state: UiState, model: AppModel, settings: Settings) {
                 Place.Projects -> ProjectsScreen(state, model, ::go)
                 Place.Project -> if (project != null) ProjectScreen(project, state, model, ::go) else ProjectsScreen(state, model, ::go)
                 Place.Chat -> ChatScreen(project, state, model)
-                Place.Settings -> SettingsScreen(state, settings) { back() }
+                Place.Settings -> SettingsScreen(state, model, settings, onLeft) { back() }
             }
         }
         // The keyboard takes the bar's place.

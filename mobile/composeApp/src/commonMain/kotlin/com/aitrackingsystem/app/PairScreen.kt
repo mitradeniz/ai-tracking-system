@@ -6,6 +6,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -17,18 +18,21 @@ import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.AppModel
 import com.aitrackingsystem.shared.RingPart
+import com.aitrackingsystem.shared.Say
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.ringOf
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 /** The first screen: the eye is closed until this phone and a computer know each other's code. "opened": they do now. */
 @Composable
-fun PairScreen(state: UiState, model: AppModel, opened: Boolean) {
+fun PairScreen(state: UiState, model: AppModel, opened: Boolean, onLeft: (() -> Unit)?) {
     val waiting = state.stage == UiState.Stage.Waiting
     var url by rememberSaveable { mutableStateOf(state.hubUrl.ifBlank { "https://hub.aitrackingsystem.com" }) }
     var name by rememberSaveable { mutableStateOf(state.name.ifBlank { phoneModel }) }
     var code by rememberSaveable { mutableStateOf("") }
     var more by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val plain = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri)
     Scrolling(gap = 20, center = true) {
         val ring = if (opened) state.projects.flatMap { ringOf(it.board?.tasks.orEmpty(), it.board?.needsPerson.orEmpty()) } else emptyList()
@@ -39,6 +43,11 @@ fun PairScreen(state: UiState, model: AppModel, opened: Boolean) {
         Panel(gap = 6) {
             Small(stringResource(Res.string.pair_phone_code))
             Code(state.code)
+        }
+        // A key that was taken out never comes in again: only a new one, with a new code, does.
+        if (state.notice?.say == Say.Revoked && onLeft != null) {
+            MainButton(stringResource(Res.string.pair_new_code), Modifier.fillMaxWidth()) { scope.launch { if (model.leave(hereOnly = true)) onLeft() } }
+            return@Scrolling
         }
         if (waiting) {
             MainButton(stringResource(Res.string.pair_waiting), Modifier.fillMaxWidth(), enabled = false) {}

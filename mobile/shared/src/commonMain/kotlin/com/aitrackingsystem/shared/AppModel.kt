@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -521,6 +522,30 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     /** Ends its work (tests; the app keeps it as long as it runs). */
     fun close() = scope.cancel()
+
+    /**
+     * Takes this phone out: first on the hub, then what it kept here. True: this model is closed and forgets,
+     * and whoever made it deletes the keys and makes a new one. False: the hub could not be told, and nothing
+     * changed. "hereOnly": without telling the hub; the computer then still lists the phone.
+     */
+    suspend fun leave(hereOnly: Boolean = false): Boolean {
+        if (!hereOnly) {
+            try {
+                (hub ?: newHub()).revokeSelf()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 403: the hub does not take this key any more, so it is out already.
+                if ((e as? HubException)?.status != 403) return false
+            }
+        }
+        // Nothing that still runs may write after it is cleared.
+        scope.coroutineContext[Job]?.cancelAndJoin()
+        for (p in cachedProjects()) for (k in listOf("doc/$p/board", "doc/$p/manager", "grants/$p")) cache?.set(k, null)
+        cache?.set("projects", null)
+        for (k in listOf("active", "trust", "newest", "seen", "hub", "hubId", "name")) prefs.set(k, null)
+        return true
+    }
 
     private companion object {
         const val FIRST_WAIT = 1_000L

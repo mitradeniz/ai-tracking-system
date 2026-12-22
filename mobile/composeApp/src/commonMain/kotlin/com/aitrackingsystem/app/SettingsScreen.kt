@@ -19,6 +19,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,14 +32,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
+import com.aitrackingsystem.shared.AppModel
 import com.aitrackingsystem.shared.Away
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.UiState
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-fun SettingsScreen(state: UiState, settings: Settings, back: () -> Unit) = Scrolling(gap = 20) {
+fun SettingsScreen(state: UiState, model: AppModel, settings: Settings, onLeft: (() -> Unit)?, back: () -> Unit) = Scrolling(gap = 20) {
     BackTo(stringResource(Res.string.back), back)
     Title(stringResource(Res.string.settings), 28.sp)
     Section(stringResource(Res.string.set_look)) {
@@ -77,6 +85,32 @@ fun SettingsScreen(state: UiState, settings: Settings, back: () -> Unit) = Scrol
         Panel(gap = 2) {
             Text(state.name, color = Look.current.colors.strong)
             Code(state.code, 15.sp)
+        }
+        if (onLeft != null) Remove(model, onLeft)
+    }
+}
+
+/** Takes the phone out, asked twice; on this phone alone only when the hub could not be told. */
+@Composable
+private fun Remove(model: AppModel, onLeft: () -> Unit) {
+    var asking by rememberSaveable { mutableStateOf(false) }
+    var untold by rememberSaveable { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val bad = Look.current.colors.bad
+    if (!asking) return LineButton(stringResource(Res.string.set_remove), Modifier.fillMaxWidth(), ink = bad) { asking = true }
+    Panel(edge = bad) {
+        Text(stringResource(if (untold) Res.string.set_remove_untold else Res.string.set_remove_text), color = Look.current.colors.strong)
+        LineButton(stringResource(if (untold) Res.string.set_remove_here else Res.string.set_remove_yes), Modifier.fillMaxWidth(), enabled = !busy, ink = bad) {
+            busy = true
+            scope.launch {
+                if (model.leave(hereOnly = untold)) onLeft() else untold = true
+                busy = false
+            }
+        }
+        PlainButton(stringResource(Res.string.cancel), Modifier.fillMaxWidth()) {
+            asking = false
+            untold = false
         }
     }
 }

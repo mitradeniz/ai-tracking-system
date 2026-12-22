@@ -32,6 +32,7 @@
     <string name="pair_waiting">Bilgisayarının onayı bekleniyor</string>
     <string name="pair_waiting_hint">Bilgisayarında Ayarlar → Bulut → Cihaz onayla. Bu telefonun kodunu oraya yaz.</string>
     <string name="pair_opened">Göz açıldı</string>
+    <string name="pair_new_code">Yeni kod oluştur</string>
     <string name="cancel">Vazgeç</string>
     <string name="status_live">%1$s, canlı</string>
     <string name="status_seen">%1$s, son görülen %2$s</string>
@@ -101,9 +102,14 @@
     <string name="set_hub">Hub</string>
     <string name="set_state">Durum</string>
     <string name="set_live">Bağlı</string>
-    <string name="set_computers">Bu telefonun güvendiği bilgisayarlar</string>
-    <string name="set_code_check">Aynı kod o bilgisayarın ekranında, Ayarlar → Bulut'ta yazar.</string>
+    <string name="set_computers">Bu telefonun güvendiği cihazlar</string>
+    <string name="set_code_check">Bilgisayarın ve onun onayladığı cihazlar. Her biri aynı kodu kendi ekranında gösterir.</string>
     <string name="set_this_phone">Bu telefon</string>
+    <string name="set_remove">Bu telefonu kaldır</string>
+    <string name="set_remove_text">Hub ve bilgisayarın bu telefonu artık kabul etmez; anahtarları ve son pano telefondan silinir. Yeniden kullanmak için yeni bir kodla eşleştirirsin.</string>
+    <string name="set_remove_yes">Evet, kaldır</string>
+    <string name="set_remove_untold">Hub'a haber verilemedi, hiçbir şey kaldırılmadı. İstersen yalnız bu telefondan sil; sonra bilgisayarında da Ayarlar → Bulut'tan kaldır.</string>
+    <string name="set_remove_here">Yalnız bu telefondan sil</string>
     <string name="say_https">Hub adresi https:// ile başlamalı.</string>
     <string name="say_not_a_code">Bu bir kod değil. Bilgisayarının Ayarlar → Bulut'ta gösterdiği 16 karakteri yaz.</string>
     <string name="say_own_code">Bu, telefonun kendi kodu. Bilgisayarındakini yaz.</string>
