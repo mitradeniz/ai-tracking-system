@@ -22,3 +22,7 @@ mobile/.gradle/
 mobile/**/build/
 mobile/local.properties
 mobile/.kotlin/
+
+# this project's own plan and its chats' worktrees: the repository is public (the example stays in it)
+/*.aitrack
+/.worktrees/
