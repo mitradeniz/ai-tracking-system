@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Cloud (in progress): **a computer tells the phone what waits for you**: each question with its options and since when, what the manager wrote about it, and each task's details (what its chat wrote last, what it waits for, until when it is held back, what can be done with it now). It is the desktop app's *Needs you*, worked out on the computer; a question that was answered or handed back is gone within a few seconds. No prompts, plan texts, folders, environment variables or keys go in. The phone's screens for it come next.
 - **A test version beside the installed app**: `npm run desktop:test` builds the code of this folder and opens it with its own data (`~/.aitrack-test`), port (4417) and settings, on a copy of the example project. It is marked **TEST** in its windows and the menu bar and has no updates. `docs/test-version.md`
 - Cloud (in progress): **what the phone's task screen will show and do** is written down before it is built: what waits for the person with its question and options, a task's details, and four commands (answer, bring the window to the front, look at it later, stop one chat). `docs/cloud/protocol.md`, types in `packages/core/src/phone.ts`, examples for TypeScript and Kotlin in `protocol/vectors/phone.json`. Nothing changes in the app yet.
 - **The eye on the phone** (`mobile/`, in progress): the eye and its ring of tasks, in the desktop app's three looks: green, Ra and liquid glass.
@@ -17,6 +18,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Cloud (in progress): a reply from the phone went to the chat a task was planned for, also when another chat had taken it. And what was written to a chat was published as what the chat wrote last.
 - The hook to paste into your own Claude Code or Codex settings always told the app on port 4317. It now tells the tracker that opened the session, when there is one (`AITRACK_SERVER`); paste it again if you use the test version.
 - What was being written to the manager in the eye stayed when the eye switched to another project, so it could be sent to the wrong one. It is now kept per project.
 - A look stopped in the moment its answer arrived could still carry its decisions out.

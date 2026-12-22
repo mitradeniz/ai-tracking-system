@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { deviceCode, newPayload, signEnvelope, type PublicJwk } from "@aitrack/core";
+import { deviceCode, newPayload, readPhoneBoard, signEnvelope, type PhoneBoard, type PublicJwk } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { CloudNode, ContentKeys, deviceKey, HubClient, HubReader, NodeFiles, TrustStore, type NodeActions } from "../src/cloud/node.ts";
+import { startServer } from "../src/index.ts";
 
 // The TypeScript node against the real Go hub: built here when Go is installed, skipped otherwise.
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -28,11 +29,11 @@ async function freePort(): Promise<number> {
   });
 }
 
-const until = async (check: () => boolean | Promise<boolean>, ms = 8000) => {
+const until = async (check: () => boolean | Promise<boolean>, ms = 8000, every = 50) => {
   const end = Date.now() + ms;
   while (!(await check())) {
     if (Date.now() > end) throw new Error("timed out");
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, every));
   }
 };
 
@@ -304,6 +305,112 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
     } finally {
       one.node.stop();
       two.node.stop();
+    }
+  });
+
+  it("shows the phone what waits for the person with its options, and drops it once it is answered", { timeout: 90_000 }, async () => {
+    // The app itself, with a copy of the example project, on this hub; its chats are a stand-in CLI.
+    const data = path.join(dir, "studio");
+    const token = "0123456789abcdef0123456789abcdef";
+    const plan = path.join(dir, "studio-plan", "page.aitrack");
+    await mkdir(path.dirname(plan), { recursive: true });
+    const example = JSON.parse(await readFile(path.join(repo, "examples", "landing-page.aitrack"), "utf8")) as { project: { id: string }; settings: object };
+    await writeFile(plan, JSON.stringify({ ...example, project: { ...example.project, id: "studio-page" }, settings: { ...example.settings, repoPath: path.dirname(plan) } }));
+    const files = new NodeFiles(path.join(data, "cloud"));
+    await mkdir(files.dir, { recursive: true });
+    await writeFile(files.config, JSON.stringify({ hub: url, hubId: "hub.test", name: "Studio" }));
+    const boss = new HubClient({ hub: url, hubId: "hub.test", name: "Mac mini" }, await deviceKey(new NodeFiles(path.join(dir, "node", "cloud"))));
+    const studio = new HubClient({ hub: url, hubId: "hub.test", name: "Studio" }, await deviceKey(files));
+    await studio.register(undefined, "node");
+    await boss.approve({ kid: studio.key.kid, name: "Studio", kind: "node", jwk: studio.key.jwk });
+    const phone = await phoneLike("Pocket");
+    await phone.client.register(undefined, "app");
+    await cloudCommand(["approve", phone.code, "--data-dir", data]);
+    await phone.trust.addLocal(studio.key.jwk, "Studio");
+    await phone.trust.sync(await phone.client.devices());
+
+    const before = { ...process.env };
+    Object.assign(process.env, { AITRACK_NO_LOGIN_SHELL: "1", FAKE_FORMAT: "codex", FAKE_SCENARIO: "sleep" });
+    const app = await startServer({ port: 0, dataDir: data, projects: [plan], watch: false, controlToken: token, managerDelayMs: 60_000 });
+    const key = app.manager.list()[0]!.key;
+    const post = async (at: string, body: unknown) => {
+      const res = await fetch(`${app.url}${at}`, { method: "POST", headers: { "content-type": "application/json", "x-aitrack-token": token }, body: JSON.stringify(body) });
+      expect(res.status, `${at}: ${await res.clone().text()}`).toBeLessThan(300);
+    };
+    // Until the app told the hub about the project there is none.
+    const board = async () => (await phone.reader.doc("studio-page", "board").catch(() => null))?.body;
+    /** The board the phone has, once it is as asked: at most a few seconds after what was done. */
+    const seen = async (check: (b: PhoneBoard) => boolean): Promise<PhoneBoard> => {
+      let b: PhoneBoard | null = null;
+      await until(async () => Boolean((b = readPhoneBoard(await board())) && check(b)), 7000, 250).catch(() => {
+        throw new Error(`the phone still has ${JSON.stringify(b)}`);
+      });
+      return b!;
+    };
+    const about = (b: PhoneBoard, task: string) => (b.waiting ?? []).filter((w) => w.task === task);
+    const asks = (task: string, agent: string, question: string) =>
+      post("/api/report", {
+        project: "studio-page", task, agent, status: "blocked", reason: "Zürafa kararı bekliyor", summary: "Zürafa sayfası hazır: /Users/zebra/gizli/plan.md",
+        issues: [{ title: question, detail: "Leylak ile FLAMINGO_KEY=kuzgun arasında kaldım.", kind: "needs-you", fix: "Bukalemun istemi", choices: [{ label: "Kestane rengi", reply: "Karabatak gibi yap", recommended: true }, { label: "Menekşe rengi", reply: "Pelikan gibi yap" }] }],
+      });
+    try {
+      // Codex A took T-01, which was planned for Codex B, and has a conversation to go on with.
+      await post(`/api/projects/${key}/runners/codex-a`, { runner: { provider: "codex", binary: path.join(repo, "packages/server/test/fixtures/fake-agent.mjs"), sessionId: "fake-session" } });
+      expect((await seen((b) => b.waiting !== undefined)).waiting).toEqual([]);
+
+      // Held back until a time: no task changes, only when it goes. The phone knows it as soon.
+      const later = new Date(Date.now() + 86_400_000).toISOString();
+      await post(`/api/projects/${key}/later`, { task: "T-04", at: later, note: "Zebra ile" });
+      expect((await seen((b) => Boolean(b.tasks.find((x) => x.id === "T-04")?.later))).tasks.find((x) => x.id === "T-04")?.later).toEqual({ at: later, by: "person", note: "Zebra ile" });
+
+      await asks("T-01", "codex-a", "Ornitorenk hangi renk olsun?");
+      const first = await seen((b) => about(b, "T-01").length > 0);
+      expect(about(first, "T-01")).toEqual([
+        {
+          id: expect.any(String), task: "T-01", kind: "decision", agent: "codex-a", since: expect.any(String),
+          question: "Ornitorenk hangi renk olsun?", detail: "Leylak ile FLAMINGO_KEY=••• arasında kaldım.",
+          choices: [{ label: "Kestane rengi", recommended: true }, { label: "Menekşe rengi" }], text: true,
+        },
+      ]);
+      expect(first.tasks.find((x) => x.id === "T-01")).toMatchObject({ shown: "needs_you", last: "Zürafa sayfası hazır: plan.md", can: ["task.reply"] });
+      for (const never of ["Bukalemun", "Karabatak", "Pelikan", "kuzgun", "zebra"]) expect(JSON.stringify(first), never).not.toContain(never);
+
+      // Answered from the phone, in words: the chat that has it works on it, and it waits no more.
+      const mac = { kid: studio.key.kid, jwk: studio.key.jwk, enc: studio.key.enc };
+      const { jti } = await phone.client.command(mac, "studio-page", "task.reply", { task: "T-01", text: "Kestane olsun" });
+      let result: Awaited<ReturnType<HubClient["result"]>> = null;
+      await until(async () => Boolean((result = await phone.client.result(jti, mac))), 8000, 250);
+      expect(result).toMatchObject({ ok: true });
+      const answered = await seen((b) => !about(b, "T-01").length);
+      expect(answered.tasks.find((x) => x.id === "T-01")).toMatchObject({ status: "in_progress" });
+      // What was written to the chat is not what the chat wrote.
+      expect(JSON.stringify(answered)).not.toContain("Kestane olsun");
+
+      // Another one: resolved in the desktop app, then one that the manager gets when it is turned on.
+      await asks("T-03", "codex-a", "Ornitorenk şapka taksın mı?");
+      await seen((b) => about(b, "T-03").length === 1);
+      await post(`/api/projects/${key}/tasks/T-03/issues`, { state: "resolved", title: "Ornitorenk şapka taksın mı?" });
+      await post("/api/report", { project: "studio-page", task: "T-03", agent: "codex-a", status: "progress", summary: "Devam ediyorum" });
+      await seen((b) => !about(b, "T-03").length);
+      await asks("T-03", "codex-a", "Ornitorenk gözlük taksın mı?");
+      await seen((b) => about(b, "T-03").length === 1);
+      // Nothing happens to the task itself here, only to who answers it.
+      await post(`/api/projects/${key}/tasks/T-03/person`, { yours: true });
+      await post(`/api/projects/${key}/manager`, { enabled: true, provider: "codex", binary: path.join(repo, "packages/server/test/fixtures/fake-agent.mjs") });
+      const mine = await seen((b) => Boolean(b.tasks.find((x) => x.id === "T-03")?.can?.includes("task.handBack")));
+      expect(about(mine, "T-03")).toHaveLength(1);
+      await phone.client.command(mac, "studio-page", "task.handBack", { task: "T-03" });
+      await seen((b) => !about(b, "T-03").length);
+
+      // None of the words is on the hub's disk, nor the board's own names for what waits.
+      const disk = await hubDisk();
+      expect(disk).toContain("studio-page");
+      const all = "Ornitorenk hangi renk olsun şapka taksın gözlük Leylak FLAMINGO kuzgun Kestane Menekşe Bukalemun Karabatak Pelikan Zürafa zebra Zebra gizli plan.md needs_you decision choices".split(" ");
+      for (const word of all) expect(disk, word).not.toContain(word);
+    } finally {
+      await app.close();
+      for (const k of ["AITRACK_NO_LOGIN_SHELL", "FAKE_FORMAT", "FAKE_SCENARIO"]) if (before[k] === undefined) delete process.env[k];
+        else process.env[k] = before[k];
     }
   });
 });
