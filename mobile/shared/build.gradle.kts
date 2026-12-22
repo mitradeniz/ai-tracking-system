@@ -53,3 +53,9 @@ kotlin {
         }
     }
 }
+
+// Read by the tests and not seen by Gradle otherwise: a change there runs them again.
+tasks.withType<Test>().configureEach {
+    inputs.dir(rootDir.resolve("../protocol/vectors")).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir(rootDir.resolve("composeApp/src")).withPathSensitivity(PathSensitivity.RELATIVE)
+}
