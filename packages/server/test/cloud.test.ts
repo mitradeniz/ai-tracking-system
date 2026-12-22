@@ -37,6 +37,18 @@ const until = async (check: () => boolean | Promise<boolean>, ms = 8000, every =
   }
 };
 
+/** What is written in a text, and in the base64url parts of it (an envelope's payload is one), two deep. */
+function readable(text: string, deep = 2): string {
+  const parts = deep ? (text.match(/[A-Za-z0-9_-]{16,}/g) ?? []) : [];
+  return [text, ...(parts.length ? [readable(parts.map((p) => Buffer.from(p, "base64url").toString("utf8")).join("\n"), deep - 1)] : [])].join("\n");
+}
+/**
+ * The words that are in a text. A short one counts only when it stands on its own: four letters in a row
+ * come up by chance in a signature or in closed content ("renk" in "…-frenkGS0…").
+ */
+const wordsIn = (text: string, words: string[]) =>
+  words.filter((w) => (w.length >= 8 ? text.includes(w) : new RegExp(`(?<![\\w-])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(text)));
+
 describe.skipIf(!go)("cloud node and the Go hub", () => {
   let dir: string;
   let hub: ChildProcess;
@@ -241,9 +253,11 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
       // Every command is in this computer's own log; none of the words is on the hub's disk.
       const log = (await readFile(nodeFiles.log, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { detail: string });
       expect(log.map((l) => l.detail)).toEqual(expect.arrayContaining(["started T-02", "refused: unknown or untrusted key", "pong"]));
-      const disk = await hubDisk();
+      const disk = readable(await hubDisk());
       expect(disk).toContain(PROJECT);
-      for (const word of ["Gizli", "T-01", "T-02", "started", "manager.message", "task.run", "ne durumda"]) expect(disk, word).not.toContain(word);
+      // It would be seen: what the hub may read (who approved whom) is in base64 there, and is found.
+      expect(wordsIn(disk, ["Phone", "device.trust"])).toEqual(["Phone", "device.trust"]);
+      expect(wordsIn(disk, ["Gizli", "T-01", "T-02", "started", "manager.message", "task.run", "ne durumda"])).toEqual([]);
     } finally {
       cloud.stop();
     }
@@ -403,10 +417,10 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
       await seen((b) => !about(b, "T-03").length);
 
       // None of the words is on the hub's disk, nor the board's own names for what waits.
-      const disk = await hubDisk();
-      expect(disk).toContain("studio-page");
+      const disk = readable(await hubDisk());
+      expect(wordsIn(disk, ["studio-page", "Pocket", "device.trust"])).toEqual(["studio-page", "Pocket", "device.trust"]);
       const all = "Ornitorenk hangi renk olsun şapka taksın gözlük Leylak FLAMINGO kuzgun Kestane Menekşe Bukalemun Karabatak Pelikan Zürafa zebra Zebra gizli plan.md needs_you decision choices".split(" ");
-      for (const word of all) expect(disk, word).not.toContain(word);
+      expect(wordsIn(disk, all)).toEqual([]);
     } finally {
       await app.close();
       for (const k of ["AITRACK_NO_LOGIN_SHELL", "FAKE_FORMAT", "FAKE_SCENARIO"]) if (before[k] === undefined) delete process.env[k];
