@@ -81,7 +81,7 @@ private fun headline(state: UiState, ring: List<RingPart>, you: Int): Pair<Strin
 /** "Mac mini, live", or when it was last seen. */
 @Composable
 fun statusText(state: UiState): String {
-    val names = state.projects.mapNotNull { it.computerName }.distinct().ifEmpty { state.computers.map { it.name } }
+    val names = state.projects.mapNotNull { it.computerName }.distinct().ifEmpty { state.computers.take(1).map { it.name } }
     val name = names.joinToString(", ").ifEmpty { stringResource(Res.string.status_computer) }
     val seen = state.seen
     return when {
@@ -103,5 +103,6 @@ private fun AwayPanel(away: Away, state: UiState, model: AppModel, go: (Place) -
     Text(listOfNotNull(stringResource(why), if (board) stringResource(Res.string.away_board) else null).joinToString(" "), color = Look.current.colors.strong)
     Text(stringResource(Res.string.away_not_sent), color = Look.current.colors.warn)
     if (board) LineButton(stringResource(Res.string.away_open_board), Modifier.fillMaxWidth()) { go(if (state.projects.size == 1) Place.Project else Place.Projects) }
+    if (away == Away.Refused) LineButton(stringResource(Res.string.set_remove), Modifier.fillMaxWidth()) { go(Place.Settings) }
     if (away != Away.Computer) LineButton(stringResource(Res.string.away_retry), Modifier.fillMaxWidth()) { model.retry() }
 }

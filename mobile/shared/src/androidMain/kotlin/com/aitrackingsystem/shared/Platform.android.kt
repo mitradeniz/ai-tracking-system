@@ -18,11 +18,23 @@ actual fun httpClient(config: HttpClientConfig<*>.() -> Unit): HttpClient = Http
 
 actual fun nowMillis(): Long = System.currentTimeMillis()
 
+private const val SIGNING_KEY = "aitrack-device"
+private const val SEALING_KEY = "aitrack-device-enc"
+
+/**
+ * Deletes the phone's two keys: when the person removes the phone (AppModel.leave), and never else. What was
+ * closed for them cannot be opened again; the next KeystoreSigner and KeystoreCrypto make new ones.
+ */
+fun forgetKeystoreKeys() {
+    val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    for (alias in listOf(SIGNING_KEY, SEALING_KEY)) store.deleteEntry(alias)
+}
+
 /**
  * The phone's key in the Android Keystore (hardware-backed where the phone has it). Not exportable.
  * Strong keys (biometrics on every use) need a BiometricPrompt around sign(): next step.
  */
-class KeystoreSigner(private val alias: String = "aitrack-device") : DeviceSigner {
+class KeystoreSigner(private val alias: String = SIGNING_KEY) : DeviceSigner {
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     init {
@@ -61,7 +73,7 @@ class KeystoreSigner(private val alias: String = "aitrack-device") : DeviceSigne
 }
 
 /** The phone's encryption key, another key than the one it signs with, in the Android Keystore too (Android 12 and newer). */
-class KeystoreCrypto(private val alias: String = "aitrack-device-enc") : JcaCrypto() {
+class KeystoreCrypto(private val alias: String = SEALING_KEY) : JcaCrypto() {
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     init {

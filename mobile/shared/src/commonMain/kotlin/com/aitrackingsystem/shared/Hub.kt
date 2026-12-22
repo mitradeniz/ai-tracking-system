@@ -63,6 +63,11 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
         token = text(call("POST", "v1/auth/session", wrapped("envelope", env), auth = false), "token") ?: throw HubException(502, "no session")
     }
 
+    /** Takes this phone out: the hub and every computer that trusts it stop taking what its key signs. It cannot come back with this key. */
+    suspend fun revokeSelf() {
+        call("POST", "v1/devices/revoke", wrapped("envelope", signer.sign("device.revoke", "*", buildJsonObject { put("kid", signer.kid) }, nowMillis())))
+    }
+
     suspend fun projects(): List<HubProject> = json.decodeFromJsonElement(call("GET", "v1/projects").jsonObject.getValue("projects"))
 
     /** A device that cannot be read is left out: the others still count. */
