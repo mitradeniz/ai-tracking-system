@@ -153,6 +153,8 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
       await writeFile(nodeFiles.state, "{}");
       await writeFile(eventsFile, JSON.stringify({ id: "ev-3", type: "note", task: "T-02" }) + "\n", { flag: "a" });
       await cloud.pushAll();
+      // One that was going on already takes the new line with it: pushAll does not wait for that.
+      await until(async () => (await phone.client.call<{ last: number }>("GET", `v1/projects/${PROJECT}/events`)).last === 3);
       const more = await phone.reader.events<{ id: string }>(PROJECT, 2);
       expect(more.events.map((e) => [e.seq, e.body.id])).toEqual([[3, "ev-3"]]);
 
