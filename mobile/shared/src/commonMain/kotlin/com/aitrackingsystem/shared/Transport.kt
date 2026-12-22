@@ -14,4 +14,7 @@ interface Transport {
 
     /** Server-sent events; returns when the connection ends. */
     suspend fun events(url: String, token: String, onEvent: suspend (HubEvent) -> Unit)
+
+    /** The phone's network is another one: what comes next goes over new connections. */
+    fun renew() = Unit
 }

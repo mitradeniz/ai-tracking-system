@@ -1,7 +1,11 @@
 package com.aitrackingsystem.app
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
@@ -21,7 +25,17 @@ class TrackerApp : Application() {
     val model get() = now.value.first
     val drafts get() = now.value.second
 
-    private fun newModel() = AppModel(KeystoreSigner(), KeystoreCrypto(), prefs, cache = FolderPrefs(File(noBackupFilesDir, "last")))
+    private val networks by lazy { getSystemService(ConnectivityManager::class.java) }
+
+    private fun newModel() = AppModel(KeystoreSigner(), KeystoreCrypto(), prefs, cache = FolderPrefs(File(noBackupFilesDir, "last"))).also { it.network(networks.activeNetwork?.toString()) }
+
+    override fun onCreate() {
+        super.onCreate()
+        networks.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = model.network(network.toString())
+            override fun onLost(network: Network) = model.network(networks.activeNetwork?.takeIf { it != network }?.toString())
+        }, Handler(Looper.getMainLooper()))
+    }
 
     /** The phone was taken out: new keys, and so a new code. */
     fun startAnew() {
