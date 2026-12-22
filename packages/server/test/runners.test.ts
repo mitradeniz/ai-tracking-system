@@ -3517,8 +3517,6 @@ describe("Terminal runs (computer use)", () => {
 
   it("answers what a watching chat asks now, and a watching task the person's message names, while the watch goes on", { timeout: 30000 }, async () => {
     const opened = catchTerminal();
-    // Only the looks a message asks for: one by itself, soon after the report, would answer the question first.
-    (running.supervisor as unknown as { delayMs: number }).delayMs = 60_000;
     process.env.FAKE_FORMAT = "claude";
     const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
     const look = async (actions: unknown[], text: string) => {
@@ -3543,6 +3541,11 @@ describe("Terminal runs (computer use)", () => {
       w.typed!.at -= 60_000;
       await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: await readFile(opened[0]!.file.replace(/\.command$/, ".prompt"), "utf8") });
       await waitFor("T3", "in_progress");
+      // From here on only the looks a message asks for: one by itself, soon after the report, would answer the
+      // question first. The one planned when the manager was switched on finds nothing to decide yet.
+      const own = running.supervisor as unknown as { delayMs: number; timers: Map<string, { at: number }> };
+      own.delayMs = 60_000;
+      await until(() => !((own.timers.get(key)?.at ?? Infinity) < Date.now() + 30_000));
       // It watches #93's CI in the background, and #90 is green: it asks for the merge now.
       await hook({ hook_event_name: "PostToolUse", session_id: session, cwd: dir, tool_name: "Bash", tool_input: { command: "gh run watch 93", run_in_background: true, description: "Watch CI for PR 93" } });
       const report =
