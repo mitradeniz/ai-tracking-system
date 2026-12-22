@@ -3,7 +3,9 @@
 > **Status: the Android app pairs with a computer and shows its projects.** Tried on an Android 15 emulator
 > against the real hub and the test version of the desktop app: pairing, a wrong code refused, the hub and
 > the computer going away and coming back, both languages, the three looks, type twice as large, what waits for
-> the person coming and going, approving finished work, holding a task back, stopping everything. An answer to a
+> the person coming and going, approving finished work, holding a task back, stopping everything; the chat with the manager (with a stand-in
+> for its CLI, no AI): changing, taking back, stopping, sending again, images from the picker and the camera, a
+> computer that falls silent. An answer to a
 > running chat, opening its window and stopping it are tried with example data and in the tests only. Not tried on
 > a real phone. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
 > off by default (see *Building*).
@@ -39,10 +41,18 @@ What it does now:
   not known whether it was done.
 - **Old and new versions**: the app reads the board entry by entry (`shared/…/Board.kt`), leaves out what it
   does not know and shows the rest; a board from a later version asks you to update the app.
-- **The manager**: its conversation, writing to it (`manager.message`), changing or taking back a
-  message (`manager.edit`, `manager.unsend`), images both ways (`AppModel.write` and `AppModel.image`;
-  the screens have no images, editing or taking back yet), stopping its look (`manager.stop`), handing a task to it (`task.handBack`), stopping all runs (`stop.all`). Each is a
-  command signed by the phone, closed for that computer and checked by it (docs/cloud/protocol.md).
+- **The manager**: its conversation, as in the eye on the desktop and by the same rules (`shared/…/Talks.kt`).
+  A message that waits can be changed or taken back; changing the one it is reading makes its look start over;
+  *Stop* ends the look; an answered one is changed and goes as a new one; a stopped or failed one is sent again. What
+  the app wrote for you (a button) cannot be changed. A look that takes long can be stopped for an answer.
+- **Images** in the conversation: up to 6 in a message, from the system's photo picker or the camera app; neither needs
+  a permission. The phone makes them anew from their pixels, upright and at most 2000 long (`Photos.android.kt`), and
+  takes out whatever else is in the file, such as where it was taken, before it is sent (`shared/…/Pictures.kt`): an
+  image that cannot be cleaned is not sent. Tapped, an image is shown large. They are kept in memory only.
+- **What is written stays** until the computer took it (`Drafts.kt`), one draft for each project, also when a message is
+  changed in between. When the system ends the app in the background the words come back, the images do not. The
+  field says how far a message is; when the computer does not answer it says that it is not known whether it arrived.
+- Everything is a command signed by the phone, closed for that computer and checked by it (docs/cloud/protocol.md).
 - Live updates over the hub's stream while the app is open.
 
 Not yet: strong keys (Face ID / fingerprint on every signature) on Android, notifications (ntfy /
@@ -99,6 +109,10 @@ from before, from after), `--es away hub|computer`, `--es look …`, `--es langu
 ```sh
 adb shell am start -S -n com.aitrackingsystem.app/.ExampleActivity --es language tr --es board board
 ```
+
+The chat with the manager in it:
+
+![The chat with the manager in the green look, adding an image in Ra, and the chat in liquid glass](docs/app-chat.png)
 
 ## Building
 

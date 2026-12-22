@@ -15,8 +15,22 @@ interface Phone {
 
     /** Sends a command to the computer that manages the project; what it answers is shown. */
     fun send(project: String, action: String, args: Map<String, String> = emptyMap())
-    fun stopLook(project: String, then: String = "leave")
-    suspend fun write(project: String, text: String, attached: List<Attached> = emptyList(), editing: String? = null): Boolean
+
+    /**
+     * Writes to the manager, or changes a message it has not answered ("editing": its id). Images are the ones it
+     * had, by their id, and new ones. True when the computer took it; UiState.writing says how far it is.
+     * "answerFirst": the look going on is stopped and the manager answers this first.
+     */
+    suspend fun write(project: String, text: String, attached: List<Attached> = emptyList(), editing: String? = null, answerFirst: Boolean = false): Boolean
+
+    /** Takes back a message the manager has not read yet. */
+    suspend fun unsend(project: String, id: String): Boolean
+
+    /** Stops what the manager is looking at now. */
+    suspend fun stopLook(project: String): Boolean
+
+    /** An image of the conversation, asked of the computer the first time; null when it did not come. */
+    suspend fun image(project: String, id: String): ByteArray?
 
     /**
      * Answers what waits for the person, with one of its options (by its place) or in words. True when the
@@ -36,6 +50,10 @@ interface Phone {
     /** Stops everything in these projects. One that did not stop is named, whatever the others answered. */
     suspend fun stopAll(projects: List<String>): Boolean
 }
+
+/** The names in UiState.busy of what is done with the manager's conversation. */
+fun unsendKey(project: String, id: String) = "$project/unsend/$id"
+fun stopKey(project: String) = "$project/stop"
 
 /** The name in UiState.busy of a command on its way. */
 fun busyKey(project: String, task: String, action: String) = "$project/$task/$action"

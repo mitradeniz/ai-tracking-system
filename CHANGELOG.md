@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- **The chat with the manager on the phone** (`mobile/`, in progress) does what the eye does on the desktop: change or take back a message that waits, change the one being read (the look starts over), stop the look, send again, copy. Up to 6 images in a message, from the photo picker or the camera, without giving the app a permission; where a photo was taken is removed before it is sent. What you write stays until your computer took it, and the app says so when no answer comes.
 - Cloud (in progress): **your Mac's cloud keys are in the Keychain** instead of a file. The app moves them by itself the first time it starts; you do nothing, and the computer stays the same device. This keeps the keys out of backups and copies of `~/.aitrack`; it does not stop a program that runs as you and looks for them. `docs/cloud/security.md`
 - **The phone answers what waits for you** (`mobile/`, in progress): the questions are cards under the eye, answered with one touch, the recommended option filled. Each project has its own eye and its board, and says when the computer wrote it. A task has its own screen: its question, what its chat wrote last, writing to the chat, leaving it to the manager, looking at it later, opening its window, stopping the chat. *Stop everything* asks first. Buttons appear only for what the computer can do now.
 - Cloud (in progress): **answer from the phone**: pick one of a question's options or write your own answer, bring the chat's Terminal window to the front, hold a task back until later, and stop one chat. An answer counts only for the question you read: when it changed or was answered meanwhile, nothing is sent and the phone is told why. If you narrowed what this computer takes (`~/.aitrack/cloud/policy.json`), add the new commands there to use them. `docs/cloud/protocol.md`
@@ -23,6 +24,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - A chat's Terminal window closed within a minute of opening could be reported as still open: the tracker waited 8 seconds, said the session did not end, and left its task *in progress* with nobody on it.
+- The phone app (in progress) forgot the open screen and a half-written answer when Android ended it in the background.
 - Cloud (in progress): a reply from the phone went to the chat a task was planned for, also when another chat had taken it. And what was written to a chat was published as what the chat wrote last.
 - The hook to paste into your own Claude Code or Codex settings always told the app on port 4317. It now tells the tracker that opened the session, when there is one (`AITRACK_SERVER`); paste it again if you use the test version.
 - What was being written to the manager in the eye stayed when the eye switched to another project, so it could be sent to the wrong one. It is now kept per project.

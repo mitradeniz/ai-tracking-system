@@ -1,5 +1,8 @@
 package com.aitrackingsystem.app
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -7,16 +10,23 @@ import com.aitrackingsystem.shared.Attached
 import com.aitrackingsystem.shared.BoardDoc
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.ManagerDoc
+import com.aitrackingsystem.shared.ManagerLiveDoc
+import com.aitrackingsystem.shared.ManagerRunDoc
 import com.aitrackingsystem.shared.Notice
+import com.aitrackingsystem.shared.PersonMessage
 import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.Prefs
 import com.aitrackingsystem.shared.ProjectView
 import com.aitrackingsystem.shared.Say
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.Waiting
+import com.aitrackingsystem.shared.Writing
 import com.aitrackingsystem.shared.busyKey
 import com.aitrackingsystem.shared.epochMs
 import com.aitrackingsystem.shared.readBoard
+import com.aitrackingsystem.shared.stopKey
+import com.aitrackingsystem.shared.unsendKey
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -38,7 +48,8 @@ class ExampleActivity : ComponentActivity() {
             override fun set(key: String, value: String?) = Unit
         })
         val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"))
-        setContent { App(phone, settings) }
+        val drafts = Drafts()
+        setContent { App(phone, settings, drafts) }
     }
 }
 
@@ -55,7 +66,7 @@ private class ExamplePhone(vectors: String, which: String, away: String?) : Phon
         val moved = iso.replace(example.toString()) { Instant.fromEpochMilliseconds(epochMs(it.value)!! - last + now - 4 * 60_000).toString() }
         val board = readBoard(Json.parseToJsonElement(moved))!!
         fun view(id: String, name: String, board: BoardDoc, busy: Boolean, computer: String) =
-            ProjectView(id, name, board, ManagerDoc(enabled = true, running = busy), id, computer, now - if (away == null) 60_000 else 3 * 3_600_000, on = away != "computer")
+            ProjectView(id, name, board, if (id == "landing-page") talks(now) else ManagerDoc(enabled = true, running = busy), id, computer, now - if (away == null) 60_000 else 3 * 3_600_000, on = away != "computer")
         val calm = readBoard(Json.parseToJsonElement("""{"v":1,"waiting":[],"tasks":[{"id":"N-01","title":"Taslak","status":"done"},{"id":"N-02","title":"Kapak","status":"in_progress","agent":"claude-a","can":[]},{"id":"N-03","title":"Baskı","status":"waiting","can":[]}]}"""))!!
         val projects = listOf(view("landing-page", board.project?.name ?: "Landing page", board, false, "Mac mini"), view("notes", "Notlar", calm, true, "MacBook"))
         state = MutableStateFlow(
@@ -81,7 +92,61 @@ private class ExamplePhone(vectors: String, which: String, away: String?) : Phon
     override suspend fun reply(project: String, task: String, text: String) = play(busyKey(project, task, "task.reply"), Say.Sent)
     override suspend fun later(project: String, task: String, at: Long?) = play(busyKey(project, task, "task.later"), Say.Done)
     override suspend fun stopAll(projects: List<String>) = play("stop", Say.Done)
-    override suspend fun write(project: String, text: String, attached: List<Attached>, editing: String?) = true
+
+    /** A conversation with one of each: answered, stopped, being read, waiting. */
+    private fun talks(now: Long): ManagerDoc {
+        fun at(minutes: Int) = Instant.fromEpochMilliseconds(now - minutes * 60_000L).toString()
+        fun run(id: String, state: String, minutes: Int, m: PersonMessage, reply: String? = null) = ManagerRunDoc(id, state, at(minutes), m.text, listOf(m), reply)
+        return ManagerDoc(
+            enabled = true, running = true, live = ManagerLiveDoc(at(1)),
+            queued = listOf(PersonMessage("m4", "Bir de fiyat tablosunu telefonda dener misin?", at(0), edited = true)),
+            log = listOf(
+                run("r3", "running", 1, PersonMessage("m3", "Yeni kapak görseli bu. Yazı üstünde okunuyor mu?", at(1), listOf("img-cover.png"))),
+                run("r2", "stopped", 12, PersonMessage("m2", "Renkleri de gözden geçir.", at(12))),
+                run("r1", "done", 30, PersonMessage("m1", "Bugün ne bitti?", at(30)), "İki iş bitti: başlık bölümü ve iletişim formu. Fiyat tablosu gözden geçiriliyor."),
+            ),
+        )
+    }
+
+    private fun manager(project: String, to: (ManagerDoc) -> ManagerDoc) =
+        state.update { s -> s.copy(projects = s.projects.map { if (it.id == project) it.copy(manager = to(it.manager ?: ManagerDoc())) else it }) }
+
+    private val images = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+
+    override suspend fun write(project: String, text: String, attached: List<Attached>, editing: String?, answerFirst: Boolean): Boolean {
+        val new = attached.count { it is Attached.New }
+        for (n in 0..new) {
+            state.update { it.copy(writing = it.writing + (project to Writing(n, new, asked = n == new))) }
+            delay(700)
+        }
+        val ids = attached.mapIndexed { i, a -> if (a is Attached.Kept) a.id else "img-${System.nanoTime()}-$i".also { images[it] = (a as Attached.New).bytes } }
+        val m = PersonMessage(editing ?: "m${System.nanoTime()}", text, Instant.fromEpochMilliseconds(System.currentTimeMillis()).toString(), ids, edited = editing != null)
+        manager(project) { d ->
+            if (d.queued.any { it.id == editing }) d.copy(queued = d.queued.map { if (it.id == editing) m else it })
+            else d.copy(queued = d.queued + m, log = if (editing == null) d.log else d.log.filter { r -> r.messages.none { it.id == editing } })
+        }
+        state.update { it.copy(writing = it.writing - project) }
+        return true
+    }
+
+    override suspend fun unsend(project: String, id: String) = play(unsendKey(project, id), null).also { manager(project) { d -> d.copy(queued = d.queued.filter { it.id != id }) } }
+
+    override suspend fun stopLook(project: String) = play(stopKey(project), null).also {
+        manager(project) { d -> d.copy(running = false, live = null, log = d.log.map { if (it.state == "running") it.copy(state = "stopped") else it }) }
+    }
+
+    /** Drawn: the example has no files. */
+    override suspend fun image(project: String, id: String): ByteArray? = images.getOrPut(id) {
+        delay(600)
+        val b = Bitmap.createBitmap(960, 640, Bitmap.Config.ARGB_8888)
+        Canvas(b).apply {
+            drawColor(0xff20404a.toInt())
+            drawCircle(700f, 260f, 150f, Paint().apply { color = 0xffe8b04a.toInt() })
+            drawRect(0f, 440f, 960f, 640f, Paint().apply { color = 0xff12262d.toInt() })
+        }
+        ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
     override suspend fun leave(hereOnly: Boolean) = false
     override fun register(url: String, name: String, computerCode: String) = Unit
     override fun cancelPairing() = Unit
@@ -89,5 +154,4 @@ private class ExamplePhone(vectors: String, which: String, away: String?) : Phon
     override fun select(project: String?) = state.update { it.copy(selected = project) }
     override fun dismissNotice() = state.update { it.copy(notice = null) }
     override fun send(project: String, action: String, args: Map<String, String>) = Unit
-    override fun stopLook(project: String, then: String) = Unit
 }
