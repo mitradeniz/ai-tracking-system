@@ -1,14 +1,17 @@
 package com.aitrackingsystem.shared
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -17,6 +20,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -30,7 +34,10 @@ data class BoardTask(val id: String, val title: String = "", val status: String,
 data class BoardProject(val id: String = "", val name: String = "")
 
 @Serializable
-data class BoardDoc(val v: Int = 1, val project: BoardProject? = null, val counts: Map<String, Int> = emptyMap(), val tasks: List<BoardTask> = emptyList())
+data class BoardDoc(val v: Int = 1, val project: BoardProject? = null, val counts: Map<String, Int> = emptyMap(), val tasks: List<BoardTask> = emptyList(), val waiting: JsonElement? = null) {
+    /** The tasks that wait for the person; null when this computer does not say (docs/cloud/protocol.md, "Old and new versions"). */
+    val needsPerson: Set<String>? get() = (waiting as? JsonArray)?.mapNotNullTo(mutableSetOf()) { ((it as? JsonObject)?.get("task") as? JsonPrimitive)?.takeIf { t -> t.isString }?.content }
+}
 
 @Serializable
 data class ManagerRunDoc(
@@ -74,7 +81,18 @@ data class ProjectView(
     val computerName: String? = null,
     /** When the computer wrote the board (epoch ms): a hub that holds back news shows here. */
     val at: Long? = null,
+    /** A computer manages it now, as the hub says; null when that is not known yet. */
+    val on: Boolean? = null,
 )
+
+/** The way to the hub. */
+enum class Link { Connecting, Live, Lost, /** The hub does not know this phone (any more). */ Refused }
+
+/** Why the eye is closed: nothing new comes, and nothing that is written goes. */
+enum class Away { Hub, Computer, Refused }
+
+/** A computer this phone believes, and the code that its screen shows. */
+data class ComputerView(val name: String, val code: String)
 
 data class UiState(
     val stage: Stage = Stage.Setup,
@@ -84,14 +102,31 @@ data class UiState(
     val code: String = "",
     val projects: List<ProjectView> = emptyList(),
     val selected: String? = null,
-    val message: String? = null,
-    val connected: Boolean = false,
+    val notice: Notice? = null,
+    val link: Link = Link.Connecting,
+    /** When the computer was last known to be on (epoch ms). */
+    val seen: Long? = null,
+    val computers: List<ComputerView> = emptyList(),
 ) {
     enum class Stage { Setup, Waiting, Ready }
+
+    val away: Away?
+        get() = when {
+            link == Link.Lost -> Away.Hub
+            link == Link.Refused -> Away.Refused
+            link == Link.Live && projects.isNotEmpty() && projects.all { it.on == false } -> Away.Computer
+            else -> null
+        }
+
+    /** What is written now for this project goes to its computer. */
+    fun reaches(project: String): Boolean = link == Link.Live && projects.find { it.id == project }?.on != false
 }
 
-/** What the screens show and do. All network work runs off the main thread. */
-class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport()) {
+/**
+ * What the screens show and do. All network work runs off the main thread. "cache" keeps the last board for
+ * when there is no connection, closed as it came from the hub: only this phone's own key opens it.
+ */
+class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json { ignoreUnknownKeys = true }
     private val envelopes = EnvelopeSigner(signer, crypto)
@@ -105,13 +140,17 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     private val lock = Mutex()
     private var hub: Hub? = null
     private var work: Job? = null
+    private var connection: Job? = null
+    /** Do not wait any longer before the next try. */
+    private val again = Channel<Unit>(Channel.CONFLATED)
+    private val foreground = MutableStateFlow(true)
     /** Commands this phone sent and has no answer to yet, and the computer each went to. */
     private val sent = mutableMapOf<String, String>()
     /** The ones whose answer something here waits for, instead of it being shown. */
     private val asked = mutableMapOf<String, CompletableDeferred<CommandResult>>()
     /** Images of the conversation this phone has: the ones it sent, and the ones it asked for. */
     private val images = LinkedHashMap<String, ByteArray>()
-    private val _state = MutableStateFlow(UiState(hubUrl = prefs.get("hub") ?: "", name = prefs.get("name") ?: "", code = envelopes.code))
+    private val _state = MutableStateFlow(UiState(hubUrl = prefs.get("hub") ?: "", name = prefs.get("name") ?: "", code = envelopes.code, seen = prefs.get("seen")?.toLongOrNull(), computers = computers()))
     val state: StateFlow<UiState> = _state
 
     init {
@@ -120,7 +159,26 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     private fun hubIdOf(url: String) = url.substringAfter("://").substringBefore("/").substringBefore(":")
 
-    private fun say(message: String) = _state.update { it.copy(message = message) }
+    private fun computers() = trust.list().map { ComputerView(it.name, deviceCode(it.jwk)) }
+
+    private fun say(say: Say, detail: String? = null) = _state.update { it.copy(notice = Notice(say, detail?.ifBlank { null })) }
+
+    private fun say(e: Exception) = when (e) {
+        is NoticeException -> say(e.say)
+        is HubException -> say(Say.HubRefused, e.message)
+        else -> say(Say.Unreachable)
+    }
+
+    /** The app is on the screen (again), or not: it connects at once, and asks whether the computer is on only then. */
+    fun foreground(on: Boolean) {
+        foreground.value = on
+        if (on) retry()
+    }
+
+    /** Tries to connect now instead of after the wait. */
+    fun retry() {
+        again.trySend(Unit)
+    }
 
     /**
      * Registers the phone on the hub and waits for a computer to approve it. "computerCode" is the
@@ -128,38 +186,66 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
      */
     fun register(url: String, name: String, computerCode: String, hubId: String = hubIdOf(url)) {
         val local = url.startsWith("http://127.0.0.1") || url.startsWith("http://localhost") || url.startsWith("http://10.0.2.2")
-        if (!url.startsWith("https://") && !local) return say("The hub's address must start with https://")
-        val code = parseDeviceCode(computerCode) ?: return say("Type the code your computer shows under Settings, Cloud (16 characters).")
-        if (code == envelopes.code) return say("That is this phone's own code. Type the one on your computer.")
+        if (!url.startsWith("https://") && !local) return say(Say.HttpsOnly)
+        val code = parseDeviceCode(computerCode) ?: return say(Say.NotACode)
+        if (code == envelopes.code) return say(Say.OwnCode)
         prefs.set("hub", url)
         prefs.set("hubId", hubId)
         prefs.set("name", name)
-        _state.update { it.copy(hubUrl = url, name = name, message = null) }
+        _state.update { it.copy(hubUrl = url, name = name, notice = null) }
         work?.cancel()
         work = scope.launch {
             try {
                 val h = newHub()
                 if (h.register(name).state != "active") {
                     _state.update { it.copy(stage = UiState.Stage.Waiting) }
-                    // Until a computer approves it: then signing in works. A registration waits ten minutes.
-                    while (runCatching { h.signIn() }.isFailure) {
-                        // Slower than the hub's limit for one address, which the computer at home shares.
-                        delay(5000)
-                        runCatching { h.register(name) }
-                    }
+                    approved(h, name)
                 }
-                if (trust.addByCode(h.devices(), code, nowMillis()) == null) {
-                    _state.update { it.copy(stage = UiState.Stage.Setup) }
-                    say("No computer on the hub has that code. Check it on your computer's own screen; if it is the same there, do not use this hub.")
-                    return@launch
-                }
+                if (trust.addByCode(h.devices(), code, nowMillis()) == null) throw NoticeException(Say.UnknownComputer)
                 prefs.set("active", "1")
+                _state.update { it.copy(notice = null, computers = computers()) }
                 connect()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _state.update { it.copy(stage = UiState.Stage.Setup) }
-                say(e.message ?: "could not register")
+                // The hub says 403 to a key that was revoked, and to nothing else here.
+                if (e is HubException && e.status == 403) say(Say.Revoked) else say(e)
             }
         }
+    }
+
+    /** Waits until a computer approves the phone: then signing in works. A registration waits ten minutes. */
+    private suspend fun approved(h: Hub, name: String) {
+        while (true) {
+            try {
+                return h.signIn()
+            } catch (e: HubException) {
+                // Not yet.
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say(Say.Unreachable)
+            }
+            // Slower than the hub's limit for one address, which the computer at home shares.
+            delay(5000)
+            try {
+                h.register(name)
+                _state.update { it.copy(notice = null) }
+            } catch (e: HubException) {
+                if (e.status == 403) throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say(Say.Unreachable)
+            }
+        }
+    }
+
+    /** Back to typing the codes, instead of waiting for the approval. */
+    fun cancelPairing() {
+        work?.cancel()
+        _state.update { it.copy(stage = UiState.Stage.Setup, notice = null) }
     }
 
     private fun newHub(): Hub {
@@ -169,55 +255,136 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     private fun connect() {
         val h = hub ?: newHub()
-        _state.update { it.copy(stage = UiState.Stage.Ready) }
-        scope.launch {
-            var wait = 1000L
+        _state.update { it.copy(stage = UiState.Stage.Ready, link = Link.Connecting) }
+        connection?.cancel()
+        connection = scope.launch {
+            openCached()
+            launch { watchComputers(h) }
+            var wait = FIRST_WAIT
             while (true) {
                 try {
                     refresh(h)
-                    _state.update { it.copy(connected = true, message = null) }
-                    h.stream { e -> onEvent(h, e) }
-                    wait = 1000
+                    seen(h)
+                    _state.update { it.copy(link = Link.Live) }
+                    wait = FIRST_WAIT
+                    try {
+                        h.stream { e -> onEvent(h, e) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Whether the hub is gone, the next try says.
+                    }
+                    delay(500)
+                    continue
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    say(e.message ?: "connection lost")
+                    val refused = e is HubException && (e.status == 401 || e.status == 403)
+                    _state.update { it.copy(link = if (refused) Link.Refused else Link.Lost) }
                 }
-                _state.update { it.copy(connected = false) }
-                delay(wait)
-                wait = (wait * 2).coerceAtMost(60_000)
+                withTimeoutOrNull(wait) { again.receive() }
+                wait = (wait * 2).coerceAtMost(LONGEST_WAIT)
             }
         }
     }
 
-    private suspend fun refresh(h: Hub) = lock.withLock {
-        trust.sync(h.devices(), nowMillis())
-        val projects = h.projects().map { p -> load(h, ProjectView(p.id, p.id)) }
-        _state.update { it.copy(projects = projects) }
+    private suspend fun watchComputers(h: Hub) {
+        while (true) {
+            delay(COMPUTER_CHECK)
+            foreground.first { it }
+            if (_state.value.link == Link.Live) seen(h)
+        }
     }
 
-    private suspend fun takeKeys(h: Hub, project: String) {
-        for (g in h.grants(project)) {
+    /** Asks the hub which projects a computer manages now. It holds that for 30 seconds at a time. */
+    private suspend fun seen(h: Hub) {
+        for (p in _state.value.projects) {
+            val on = try {
+                h.lead(p.id) != null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                continue
+            }
+            computerIs(p.id, on)
+        }
+    }
+
+    private fun computerIs(project: String, on: Boolean) {
+        val now = nowMillis()
+        if (on) prefs.set("seen", now.toString())
+        _state.update { s -> s.copy(projects = s.projects.map { if (it.id == project) it.copy(on = on) else it }, seen = if (on) now else s.seen) }
+    }
+
+    private suspend fun refresh(h: Hub) = lock.withLock {
+        trust.sync(h.devices(), nowMillis())
+        val from = Live(h)
+        val ids = h.projects().map { it.id }
+        val projects = ids.map { id -> load(from, _state.value.projects.find { it.id == id } ?: ProjectView(id, id)) }
+        cache?.let { c ->
+            for (gone in cachedProjects() - ids.toSet()) for (k in listOf("doc/$gone/board", "doc/$gone/manager", "grants/$gone")) c.set(k, null)
+            c.set("projects", json.encodeToString(ids))
+        }
+        // Whether a computer is on may have changed meanwhile, outside the lock.
+        _state.update { s -> s.copy(projects = projects.map { p -> p.copy(on = s.projects.find { it.id == p.id }?.on) }, computers = computers()) }
+    }
+
+    private fun cachedProjects(): List<String> = cache?.get("projects")?.let { runCatching { json.decodeFromString<List<String>>(it) }.getOrNull() }.orEmpty()
+
+    /** The last board, until there is a newer one. */
+    private suspend fun openCached() = lock.withLock {
+        val known = _state.value.projects.map { it.id }.toSet()
+        val projects = (cachedProjects() - known).map { load(Cached(), ProjectView(it, it)) }
+        if (projects.isNotEmpty()) _state.update { it.copy(projects = it.projects + projects) }
+    }
+
+    /** Where closed content and the keys to it come from. */
+    private interface Source {
+        suspend fun doc(project: String, name: String): JsonElement?
+        suspend fun grants(project: String): List<Envelope>
+
+        /** The document opened: it may be kept. */
+        fun opened(project: String, name: String, body: JsonElement) {}
+    }
+
+    private inner class Live(private val h: Hub) : Source {
+        override suspend fun doc(project: String, name: String) = h.doc(project, name).body
+        override suspend fun grants(project: String) = h.grants(project).also { cache?.set("grants/$project", json.encodeToString(it)) }
+        override fun opened(project: String, name: String, body: JsonElement) {
+            cache?.set("doc/$project/$name", body.toString())
+        }
+    }
+
+    private inner class Cached : Source {
+        override suspend fun doc(project: String, name: String) = cache?.get("doc/$project/$name")?.let { json.parseToJsonElement(it) }
+        override suspend fun grants(project: String): List<Envelope> = cache?.get("grants/$project")?.let { json.decodeFromString<List<Envelope>>(it) }.orEmpty()
+    }
+
+    private suspend fun takeKeys(from: Source, project: String) {
+        for (g in from.grants(project)) {
             val k = sealer.openGrant(g, trust.jwkOf(g.kid), nowMillis()) ?: continue
             if (k.project == project) keys["${k.project}/${k.from}/${k.id}"] = k
         }
     }
 
     /** A document, opened: only what a trusted computer wrote for this place, and nothing older than seen before. */
-    private suspend fun read(h: Hub, project: String, name: String): Content? {
-        val body = h.doc(project, name).body ?: return null
+    private suspend fun read(source: Source, project: String, name: String): Content? {
+        val body = source.doc(project, name) ?: return null
         fun open() = sealer.openContent(body, project, "doc:$name", trust::jwkOf) { from, id -> keys["$project/$from/$id"] }
         val c = open() ?: run {
-            takeKeys(h, project)
+            takeKeys(source, project)
             open()
         } ?: return null
         val place = "$project/$name/${c.by}"
         if (c.seq < (newest[place] ?: 0)) return null
         if (newest.put(place, c.seq) != c.seq) prefs.set("newest", json.encodeToString(newest.toMap()))
+        source.opened(project, name, body)
         return c
     }
 
-    private suspend fun load(h: Hub, view: ProjectView): ProjectView {
-        val board = runCatching { read(h, view.id, "board") }.getOrNull()
-        val manager = runCatching { read(h, view.id, "manager") }.getOrNull()
+    private suspend fun load(from: Source, view: ProjectView): ProjectView {
+        val board = runCatching { read(from, view.id, "board") }.getOrNull()
+        val manager = runCatching { read(from, view.id, "manager") }.getOrNull()
         val doc = board?.let { runCatching { json.decodeFromJsonElement<BoardDoc>(it.body) }.getOrNull() }
         return view.copy(
             name = doc?.project?.name?.ifBlank { null } ?: view.name,
@@ -237,10 +404,13 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             "device" -> refresh(h)
             "doc", "key" -> lock.withLock {
                 val project = text(data, "project") ?: return
-                val view = _state.value.projects.find { it.id == project } ?: ProjectView(project, project)
-                val fresh = load(h, view)
-                _state.update { s -> s.copy(projects = s.projects.filter { it.id != project } + fresh) }
+                val known = _state.value.projects.any { it.id == project }
+                if (!known) _state.update { it.copy(projects = it.projects + ProjectView(project, project)) }
+                val fresh = load(Live(h), _state.value.projects.first { it.id == project })
+                // Whether its computer is on may have changed meanwhile, outside the lock.
+                _state.update { s -> s.copy(projects = s.projects.map { if (it.id == project) fresh.copy(on = it.on) else it }) }
             }
+            "lease" -> if (text(data, "name") == "lead") computerIs(text(data, "project") ?: return, !text(data, "holder").isNullOrEmpty())
             "result" -> lock.withLock {
                 // Only an answer to something this phone asked, signed by the computer it asked.
                 val jti = text(data, "jti") ?: return
@@ -252,7 +422,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                     it.complete(r)
                     return
                 }
-                say(r.detail.ifBlank { if (r.ok) "done" else "it did not work" })
+                if (r.ok) say(Say.Done) else say(Say.Failed, r.detail)
             }
         }
     }
@@ -264,13 +434,16 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     /** Sends a command to the computer that manages the project; what it answers is shown. */
     fun send(project: String, action: String, args: Map<String, String> = emptyMap()) {
         val h = hub ?: return
-        val to = managerOf(project) ?: return say("No computer publishes this project yet.")
+        if (!_state.value.reaches(project)) return say(Say.NotSent)
+        val to = managerOf(project) ?: return say(Say.NoComputer)
         scope.launch {
             try {
                 // Held until its id is known: the answer may come before this returns.
                 lock.withLock { sent[h.command(to, project, action, JsonObject(args.mapValues { JsonPrimitive(it.value) }))] = to.kid }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                say(e.message ?: "could not send")
+                say(e)
             }
         }
     }
@@ -278,7 +451,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     /** Sends a command and waits for the answer; null when the computer does not answer in time. */
     private suspend fun ask(project: String, action: String, args: JsonObject, wait: Long = 90_000): CommandResult? {
         val h = hub ?: return null
-        val to = managerOf(project) ?: throw HubException(409, "No computer publishes this project yet.")
+        val to = managerOf(project) ?: throw NoticeException(Say.NoComputer)
         val answer = CompletableDeferred<CommandResult>()
         val jti = lock.withLock {
             h.command(to, project, action, args).also {
@@ -296,6 +469,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     suspend fun write(project: String, text: String, attached: List<Attached> = emptyList(), editing: String? = null): Boolean {
         val h = hub ?: return false
         return try {
+            if (!_state.value.reaches(project)) throw NoticeException(Say.NotSent)
+            if (attached.any { it is Attached.New && it.bytes.size > Protocol.MAX_FILE_BYTES }) throw NoticeException(Say.ImageTooLarge)
             val refs = attached.map { a ->
                 when (a) {
                     is Attached.Kept -> buildJsonObject { put("id", a.id) }
@@ -307,10 +482,12 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 put("text", text)
                 put("images", JsonArray(refs))
             })
-            if (r == null) say("The computer has not answered yet. It may be off.") else if (!r.ok) say(r.detail)
+            if (r == null) say(Say.NoAnswer) else if (!r.ok) say(Say.Failed, r.detail)
             r?.ok == true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            say(e.message ?: "could not send")
+            say(e)
             false
         }
     }
@@ -340,8 +517,14 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         }
     }
 
-    fun dismissMessage() = _state.update { it.copy(message = null) }
+    fun dismissNotice() = _state.update { it.copy(notice = null) }
 
     /** Ends its work (tests; the app keeps it as long as it runs). */
     fun close() = scope.cancel()
+
+    private companion object {
+        const val FIRST_WAIT = 1_000L
+        const val LONGEST_WAIT = 30_000L
+        const val COMPUTER_CHECK = 15_000L
+    }
 }

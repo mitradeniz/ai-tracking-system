@@ -1,11 +1,10 @@
 # Mobile app (Kotlin Multiplatform: iOS and Android)
 
-> **Status: the Android app builds and opens.** `:shared:jvmTest` passes, and the app was started on an
-> Android 15 emulator: it makes its keys in the Android Keystore, shows its own code (the same one after a
-> restart), and says so when it cannot reach a hub. The shared code (protocol, trust, the hub client, the
-> app's state) ran against the real hub and the real desktop app on the JVM; **pairing from the Android app
-> itself has not been tried yet**. The screens are a plain skeleton until the new design. The iOS part (the
-> iOS targets, the Swift files) has never been compiled and is off by default (see *Building*).
+> **Status: the Android app pairs with a computer and shows its projects.** Tried on an Android 15 emulator
+> against the real hub and the test version of the desktop app: pairing, a wrong code refused, the hub and
+> the computer going away and coming back, both languages, the three looks, type twice as large. Not tried
+> on a real phone. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
+> off by default (see *Building*).
 
 What it does now:
 
@@ -13,16 +12,25 @@ What it does now:
   exportable), registers on the hub and shows a code made from that key; you type it on your computer
   (Settings → Cloud → Approve a device). You type the computer's code on the phone too: so the phone
   knows your computer, and shows only what it, or a computer it approved, wrote.
+- **The eye** in the middle: whether something waits for you, and the ring of all tasks. Projects are on its
+  left, the manager on its right, the settings (look, language, hub, computers and their codes) at the top.
+- **No connection.** The eye closes when the hub cannot be reached, when the computer is off (no computer
+  holds the lease `lead`), or when the hub does not take the phone any more. The app then shows when the
+  computer was last seen and the last board, also after a restart; it says that what you write now is not
+  sent, and sends nothing. It tries again by itself (after 1 second, then up to 30) and when it is opened.
+  The last board is kept as it came from the hub, closed for this phone's key, and is not in backups.
 - **Projects** with their board (what each task is doing, what is blocked or in review), published by
   the computer that runs them (the hub document `board`).
 - **The manager**: its conversation, writing to it (`manager.message`), changing or taking back a
   message (`manager.edit`, `manager.unsend`), images both ways (`AppModel.write` and `AppModel.image`;
-  the screens do not use them yet), stopping its look (`manager.stop`), handing a task to it (`task.handBack`), stopping all runs (`stop.all`). Each is a
+  the screens have no images, editing or taking back yet), stopping its look (`manager.stop`), handing a task to it (`task.handBack`), stopping all runs (`stop.all`). Each is a
   command signed by the phone, closed for that computer and checked by it (docs/cloud/protocol.md).
 - Live updates over the hub's stream while the app is open.
 
 Not yet: strong keys (Face ID / fingerprint on every signature) on Android, notifications (ntfy /
-UnifiedPush first, APNs once there is an Apple Developer account), a nicer design, Turkish texts.
+UnifiedPush first, APNs once there is an Apple Developer account), removing the phone from its own settings
+(remove it on the computer: Settings → Cloud), what waits for you (the computers do not publish it yet: the
+eye says so).
 
 ## Layout
 
@@ -34,11 +42,23 @@ UnifiedPush first, APNs once there is an Apple Developer account), a nicer desig
 | `androidApp/` | the installable Android app: `MainActivity` and the manifest. A module of its own because the Android Gradle plugin 9 no longer builds an app out of a multiplatform module |
 | `iosApp/iosApp/` | the Swift entry and the Secure Enclave signer (CryptoKit) |
 
+![Pairing: the two codes, waiting for the approval, a wrong code, the eye opens](docs/app-pairing.png)
+
+![The eye, the projects, a board, the settings](docs/app-screens.png)
+
+![No connection: the hub, the computer, the manager's screen, large type](docs/app-no-connection.png)
+
+## Texts
+
+Every text is in `composeResources/values/strings.xml` (English) and `values-tr/strings.xml` (Turkish), and
+the app opens in the phone's language. `TextsTest` fails when one is missing in a language, is not used, or
+is written in the code. The shared code has no texts: it says what happened (`Notice`), the screens say it.
+
 ## Looks and the eye
 
 `composeApp/…/Look.kt` has the three looks (green, Ra, liquid glass): colors, corners and font, in one place.
 `LookTheme(look) { … }` gives them to what is inside, Material's parts included; a screen takes its colors from
-`Look.current.colors` and never writes one itself. The app uses the green one until there is a setting.
+`Look.current.colors` and never writes one itself. The app starts with the green one; the settings change it.
 JetBrains Mono 2.304 and Inter 4.1 (SIL Open Font License, in `composeResources/files/licenses`, which goes
 into the app) and the texts (English and Turkish) are in `composeApp/src/commonMain/composeResources`.
 
@@ -73,6 +93,20 @@ running emulator (Android 12 or newer):
 adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
 adb shell am start -n com.aitrackingsystem.app/.MainActivity
 ```
+
+**Trying it with a hub on this computer.** A debug build may talk to `10.0.2.2` (this computer, seen from the
+emulator) without https; a release build may not. The computer's side is the test version, never the
+installed app ([test version](../docs/test-version.md)):
+
+```sh
+(cd hub && go run . -addr 127.0.0.1:4480 -id 10.0.2.2 -data /tmp/try-hub)   # the setup code: /tmp/try-hub/setup-code
+npm run build && node packages/server/dist/cli.js cloud init --data-dir /tmp/try-mac --hub http://127.0.0.1:4480 \
+  --hub-id 10.0.2.2 --name "Mac mini" --setup-code <setup code>
+AITRACK_DATA_DIR=/tmp/try-mac npm run desktop:test
+```
+
+On the phone: *Hub address and this phone's name* → `http://10.0.2.2:4480`. The computer's code is in
+Settings → Cloud, or in `cloud status --data-dir /tmp/try-mac`.
 
 In Android Studio: open `mobile/` and run the `androidApp` configuration.
 

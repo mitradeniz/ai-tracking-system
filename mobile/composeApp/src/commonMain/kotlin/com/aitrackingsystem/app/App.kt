@@ -1,185 +1,203 @@
 package com.aitrackingsystem.app
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.AppModel
-import com.aitrackingsystem.shared.ProjectView
+import com.aitrackingsystem.shared.Notice
+import com.aitrackingsystem.shared.RingPart
+import com.aitrackingsystem.shared.Say
 import com.aitrackingsystem.shared.UiState
-import com.aitrackingsystem.shared.nowMillis
+import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.stringResource
 
-/** The app: set up (pair with a computer), then projects, each with its board and its manager. */
+enum class Place { Home, Projects, Project, Chat, Settings }
+
+/** The app: pairing with a computer, then the eye with the projects on one side and the manager on the other. */
 @Composable
-fun App(model: AppModel) {
-    val state by model.state.collectAsState()
-    LookTheme(Look.Holo) {
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
-                state.message?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.clickable { model.dismissMessage() })
-                    Spacer(Modifier.height(8.dp))
+fun App(model: AppModel, settings: Settings) = InLanguage(settings.language) {
+    LookTheme(settings.look) {
+        val c = Look.current.colors
+        SystemBars(c.dark)
+        val state by model.state.collectAsState()
+        CompositionLocalProvider(LocalContentColor provides c.text, LocalTextStyle provides LocalTextStyle.current.copy(fontSize = 15.sp, lineHeight = 1.4.em)) {
+            Box(Modifier.fillMaxSize().background(c.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
+                Column(Modifier.fillMaxSize()) {
+                    state.notice?.let { NoticeBar(it) { model.dismissNotice() } }
+                    Box(Modifier.weight(1f)) { Stage(state, model, settings) }
                 }
-                when (state.stage) {
-                    UiState.Stage.Setup -> Setup(state, model)
-                    UiState.Stage.Waiting -> Waiting(state)
-                    UiState.Stage.Ready -> {
-                        val selected = state.projects.find { it.id == state.selected }
-                        if (selected == null) Projects(state, model) else Project(selected, model)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Stage(state: UiState, model: AppModel, settings: Settings) {
+    // The eye opens in front of the person when the pairing is done, before the app goes on.
+    var pairing by remember { mutableStateOf(state.stage != UiState.Stage.Ready) }
+    LaunchedEffect(state.stage) {
+        if (state.stage != UiState.Stage.Ready) pairing = true else if (pairing) {
+            delay(1400)
+            pairing = false
+        }
+    }
+    if (pairing) PairScreen(state, model, opened = state.stage == UiState.Stage.Ready) else Places(state, model, settings)
+}
+
+@Composable
+private fun Places(state: UiState, model: AppModel, settings: Settings) {
+    /** The way here; the eye is always at its start. */
+    var way by rememberSaveable(stateSaver = listSaver({ l -> l.map { it.name } }, { l -> l.map { Place.valueOf(it) } })) { mutableStateOf(listOf(Place.Home)) }
+    val here = way.last()
+    fun go(to: Place) {
+        way = when (to) {
+            Place.Home -> listOf(Place.Home)
+            Place.Projects -> listOf(Place.Home, Place.Projects)
+            Place.Project -> listOf(Place.Home, Place.Projects, Place.Project)
+            else -> way.filter { it != to } + to
+        }
+    }
+    fun back() {
+        way = way.dropLast(1).ifEmpty { listOf(Place.Home) }
+    }
+    SystemBack(way.size > 1) { back() }
+    // The one that was opened last, else the first: the manager's screen is always some project's.
+    val project = state.projects.find { it.id == state.selected } ?: state.projects.firstOrNull()
+    Column(Modifier.fillMaxSize()) {
+        if (state.away != null && here != Place.Home) AwayLine(state)
+        Box(Modifier.weight(1f)) {
+            when (here) {
+                Place.Home -> HomeScreen(state, model, ::go)
+                Place.Projects -> ProjectsScreen(state, model, ::go)
+                Place.Project -> if (project != null) ProjectScreen(project, state, model, ::go) else ProjectsScreen(state, model, ::go)
+                Place.Chat -> ChatScreen(project, state, model)
+                Place.Settings -> SettingsScreen(state, settings) { back() }
+            }
+        }
+        // The keyboard takes the bar's place.
+        if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) Dock(state, here, ::go)
+    }
+}
+
+@Composable
+private fun AwayLine(state: UiState) = Row(Modifier.fillMaxWidth().background(Look.current.colors.panel2).padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+    Dot(Look.current.colors.bad)
+    val seen = state.seen
+    Small(if (seen == null) stringResource(Res.string.away_line_never) else stringResource(Res.string.away_line, clockText(seen)), color = Look.current.colors.strong)
+}
+
+/** Projects, the eye, the manager. Its words grow with the phone's type size only a little, as bars do; they are short. */
+@Composable
+private fun Dock(state: UiState, here: Place, go: (Place) -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f))) {
+        HorizontalDivider(color = Look.current.colors.line)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Tab(Icons.Projects, stringResource(Res.string.nav_projects), here == Place.Projects || here == Place.Project) { go(Place.Projects) }
+            Box(Modifier.weight(1f), Alignment.Center) {
+                val says = stringResource(Res.string.nav_eye)
+                Box(Modifier.clip(CircleShape).selectable(here == Place.Home, role = Role.Tab) { go(Place.Home) }.semantics { contentDescription = says }) {
+                    val gaze = when (here) {
+                        Place.Projects, Place.Project -> EyeGaze.Left
+                        Place.Chat -> EyeGaze.Right
+                        else -> EyeGaze.Up
                     }
+                    Eye(state.ring().ifEmpty { listOf(RingPart.Wait) }, state.mood(), 58.dp, gaze = gaze, spoken = false)
                 }
             }
+            Tab(Icons.Chat, stringResource(Res.string.nav_manager), here == Place.Chat) { go(Place.Chat) }
         }
     }
 }
 
 @Composable
-private fun Setup(state: UiState, model: AppModel) {
-    var url by remember { mutableStateOf(state.hubUrl.ifBlank { "https://hub.aitrackingsystem.com" }) }
-    var name by remember { mutableStateOf(state.name.ifBlank { "Phone" }) }
-    var code by remember { mutableStateOf("") }
-    Text("Connect to your hub", style = MaterialTheme.typography.headlineSmall)
-    Spacer(Modifier.height(12.dp))
-    OutlinedTextField(url, { url = it }, label = { Text("Hub address") }, modifier = Modifier.fillMaxWidth())
-    OutlinedTextField(name, { name = it }, label = { Text("This phone's name") }, modifier = Modifier.fillMaxWidth())
-    OutlinedTextField(code, { code = it.uppercase() }, label = { Text("Your computer's code") }, placeholder = { Text("XXXX-XXXX-XXXX-XXXX") }, modifier = Modifier.fillMaxWidth())
-    Text("On your computer: Settings, Cloud. Type it from that screen; it lets this phone know your computer, whatever the hub says.", style = MaterialTheme.typography.bodySmall)
-    Spacer(Modifier.height(12.dp))
-    Button(enabled = name.isNotBlank() && code.isNotBlank(), onClick = { model.register(url.trim(), name.trim(), code) }) { Text("Connect") }
-    Spacer(Modifier.height(12.dp))
-    Text("This phone's code: ${state.code}", style = MaterialTheme.typography.bodySmall)
+private fun RowScope.Tab(icon: ImageVector, text: String, chosen: Boolean, onClick: () -> Unit) {
+    val color = if (chosen) Look.current.colors.strong else Look.current.colors.soft
+    Column(
+        Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).selectable(chosen, role = Role.Tab, onClick = onClick).heightIn(min = 56.dp),
+        Arrangement.spacedBy(4.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, null, Modifier.size(22.dp), tint = color)
+        Text(text, color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
 }
 
+/** What the app has to say; good news goes by itself. */
 @Composable
-private fun Waiting(state: UiState) {
-    Text("Waiting for approval", style = MaterialTheme.typography.headlineSmall)
-    Spacer(Modifier.height(12.dp))
-    Text("On your computer, under Settings, Cloud, Approve a device, type:")
-    Spacer(Modifier.height(8.dp))
-    Text(state.code, style = MaterialTheme.typography.headlineMedium)
-    Spacer(Modifier.height(12.dp))
-    Text("The code is made from this phone's own key: no other device has it.", style = MaterialTheme.typography.bodySmall)
-}
-
-@Composable
-private fun Projects(state: UiState, model: AppModel) {
-    Text("Projects", style = MaterialTheme.typography.headlineSmall)
-    Spacer(Modifier.height(8.dp))
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(state.projects, key = { it.id }) { p ->
-            Card(Modifier.fillMaxWidth().clickable { model.select(p.id) }) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(p.name, style = MaterialTheme.typography.titleMedium)
-                    val c = p.board?.counts.orEmpty()
-                    Text("${c["done"] ?: 0}/${c["total"] ?: 0} done · ${c["blocked"] ?: 0} blocked · ${c["review"] ?: 0} in review", style = MaterialTheme.typography.bodySmall)
-                    if (p.manager?.running == true) Text("The manager is looking…", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
+private fun NoticeBar(notice: Notice, dismiss: () -> Unit) {
+    val good = notice.say == Say.Done
+    if (good) LaunchedEffect(notice) {
+        delay(4000)
+        dismiss()
+    }
+    val c = Look.current.colors
+    Panel(Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }.clickable(onClickLabel = stringResource(Res.string.say_close), onClick = dismiss), edge = if (good) c.line else c.bad, gap = 4) {
+        Text(stringResource(noticeText(notice.say)), color = c.strong)
+        notice.detail?.let { Small(it, color = c.text) }
     }
 }
 
-@Composable
-private fun Project(view: ProjectView, model: AppModel) {
-    var tab by remember { mutableStateOf(0) }
-    val id = view.id
-    Row {
-        TextButton(onClick = { model.select(null) }) { Text("‹ Projects") }
-    }
-    Text(view.name, style = MaterialTheme.typography.headlineSmall)
-    // Who wrote what is shown, and when: a hub that holds back news shows as an old time.
-    Text("${view.computerName ?: "No computer publishes it yet"}${view.at?.let { " · ${ago(nowMillis() - it)}" } ?: ""}", style = MaterialTheme.typography.bodySmall)
-    Row {
-        TextButton(onClick = { tab = 0 }) { Text(if (tab == 0) "• Board" else "Board") }
-        TextButton(onClick = { tab = 1 }) { Text(if (tab == 1) "• Manager" else "Manager") }
-    }
-    if (tab == 0) Board(view, model) else Manager(view, model)
-    Spacer(Modifier.height(8.dp))
-    OutlinedButton(onClick = { model.send(id, "stop.all") }) { Text("Stop all runs") }
-}
-
-@Composable
-private fun Board(view: ProjectView, model: AppModel) {
-    val tasks = view.board?.tasks.orEmpty().sortedBy { order(it.status) }
-    LazyColumn(Modifier.fillMaxWidth().height(480.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(tasks, key = { it.id }) { t ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(10.dp)) {
-                    Text("${t.id} · ${t.status}${t.agent?.let { " · $it" } ?: ""}", style = MaterialTheme.typography.labelMedium)
-                    Text(t.title, style = MaterialTheme.typography.bodyMedium)
-                    (t.reason ?: t.last)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                    if (t.status == "blocked" || t.status == "review") {
-                        Row {
-                            TextButton(onClick = { model.send(view.id, "task.handBack", mapOf("task" to t.id)) }) { Text("Hand to the manager") }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun ago(ms: Long) = when (val minutes = (ms / 60_000).coerceAtLeast(0)) {
-    0L -> "now"
-    in 1..59 -> "$minutes min ago"
-    in 60..1439 -> "${minutes / 60} h ago"
-    else -> "${minutes / 1440} days ago"
-}
-
-private fun order(status: String) = when (status) {
-    "blocked", "failed" -> 0
-    "review" -> 1
-    "in_progress", "dispatched" -> 2
-    "ready" -> 3
-    "waiting" -> 4
-    else -> 5
-}
-
-@Composable
-private fun Manager(view: ProjectView, model: AppModel) {
-    var text by remember { mutableStateOf("") }
-    val m = view.manager
-    if (m?.running == true) {
-        Row {
-            Text("Looking…", modifier = Modifier.padding(end = 8.dp))
-            OutlinedButton(onClick = { model.send(view.id, "manager.stop", mapOf("then" to "leave")) }) { Text("Stop") }
-        }
-    }
-    LazyColumn(Modifier.fillMaxWidth().height(380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(m?.log.orEmpty(), key = { it.id }) { r ->
-            Column {
-                r.message?.let { Text("You: $it", style = MaterialTheme.typography.bodyMedium) }
-                Text("Manager: ${r.reply ?: r.summary ?: r.error ?: r.state}", style = MaterialTheme.typography.bodySmall)
-            }
-        }
-    }
-    OutlinedTextField(text, { text = it }, label = { Text("Write to the manager") }, modifier = Modifier.fillMaxWidth())
-    Button(enabled = text.isNotBlank(), onClick = {
-        model.send(view.id, "manager.message", mapOf("text" to text.trim()))
-        text = ""
-    }) { Text("Send") }
+private fun noticeText(say: Say) = when (say) {
+    Say.HttpsOnly -> Res.string.say_https
+    Say.NotACode -> Res.string.say_not_a_code
+    Say.OwnCode -> Res.string.say_own_code
+    Say.UnknownComputer -> Res.string.say_unknown_computer
+    Say.Revoked -> Res.string.say_revoked
+    Say.Unreachable -> Res.string.say_unreachable
+    Say.HubRefused -> Res.string.say_hub_refused
+    Say.NotSent -> Res.string.say_not_sent
+    Say.NoComputer -> Res.string.say_no_computer
+    Say.NotReady -> Res.string.say_not_ready
+    Say.TooLong -> Res.string.say_too_long
+    Say.ImageTooLarge -> Res.string.say_image_too_large
+    Say.NoAnswer -> Res.string.say_no_answer
+    Say.Done -> Res.string.say_done
+    Say.Failed -> Res.string.say_failed
 }

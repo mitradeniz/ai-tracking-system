@@ -1,0 +1,147 @@
+package com.aitrackingsystem.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+
+/** The pieces the screens are made of, with the design's sizes. Heights are the least: large type makes them grow. */
+
+@Composable
+fun Title(text: String, size: TextUnit, modifier: Modifier = Modifier, align: TextAlign? = null) =
+    Text(text, modifier.semantics { heading() }, color = Look.current.colors.strong, fontSize = size, fontWeight = FontWeight.Bold, textAlign = align, lineHeight = 1.2.em)
+
+@Composable
+fun Small(text: String, modifier: Modifier = Modifier, color: Color = Look.current.colors.soft, align: TextAlign? = null) =
+    Text(text, modifier, color = color, fontSize = 13.sp, textAlign = align)
+
+/** A device's code. A screen reader spells it; in large type it breaks between its fours. */
+@Composable
+fun Code(code: String, size: TextUnit = 20.sp) =
+    Text(code, Modifier.semantics { contentDescription = code.filter { it != '-' }.toList().joinToString(" ") }, color = Look.current.colors.strong, fontSize = size, fontFamily = monoFont(), fontWeight = FontWeight.Bold)
+
+@Composable
+fun Panel(modifier: Modifier = Modifier, edge: Color = Look.current.colors.line, padding: PaddingValues = PaddingValues(16.dp), gap: Int = 12, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(Look.current.radius)
+    Column(modifier.fillMaxWidth().clip(shape).background(Look.current.colors.panel).border(1.dp, edge, shape).padding(padding), verticalArrangement = Arrangement.spacedBy(gap.dp), content = content)
+}
+
+@Composable
+private fun Press(text: String, modifier: Modifier, enabled: Boolean, back: Color, edge: Color?, ink: Color, weight: FontWeight, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(Look.current.buttonRadius)
+    Box(
+        modifier.alpha(if (enabled) 1f else 0.5f).clip(shape).background(back).then(if (edge != null) Modifier.border(1.dp, edge, shape) else Modifier)
+            .clickable(enabled, role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = ink, fontWeight = weight, textAlign = TextAlign.Center) }
+}
+
+@Composable
+fun MainButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) =
+    Look.current.colors.let { Press(text, modifier, enabled, it.main, null, it.ink, FontWeight.Bold, onClick) }
+
+@Composable
+fun LineButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, ink: Color = Look.current.colors.strong, onClick: () -> Unit) =
+    Look.current.colors.let { Press(text, modifier, enabled, Color.Transparent, it.line, ink, FontWeight.Medium, onClick) }
+
+@Composable
+fun PlainButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) =
+    Press(text, modifier, true, Color.Transparent, null, Look.current.colors.strong, FontWeight.Medium, onClick)
+
+@Composable
+fun IconButton(icon: ImageVector, says: String, modifier: Modifier = Modifier, onClick: () -> Unit) =
+    Box(modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = says, onClick = onClick).size(48.dp), contentAlignment = Alignment.Center) {
+        Icon(icon, says, Modifier.size(22.dp), tint = Look.current.colors.strong)
+    }
+
+/** "‹ Projects": where back goes. */
+@Composable
+fun BackTo(text: String, onClick: () -> Unit) =
+    Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(Icons.Back, null, Modifier.size(18.dp), tint = Look.current.colors.strong)
+        Text(text, color = Look.current.colors.strong)
+    }
+
+@Composable
+fun Dot(color: Color) = Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+
+@Composable
+fun Field(
+    value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, placeholder: String = "",
+    enabled: Boolean = true, mono: Boolean = false, lines: Int = 1, labelShown: Boolean = true, keys: KeyboardOptions = KeyboardOptions.Default,
+) {
+    val c = Look.current.colors
+    val shape = RoundedCornerShape(Look.current.buttonRadius)
+    val style = LocalTextStyle.current.let { if (mono) it.copy(fontFamily = monoFont(), fontSize = 17.sp) else it }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (labelShown) Small(label)
+        BasicTextField(
+            value, onChange, Modifier.fillMaxWidth().semantics { contentDescription = label }, enabled,
+            textStyle = style.copy(color = c.strong), keyboardOptions = keys, singleLine = lines == 1, maxLines = lines, cursorBrush = SolidColor(c.main),
+        ) { inner ->
+            Box(Modifier.clip(shape).background(c.panel).border(1.dp, c.line, shape).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) Text(placeholder, color = c.soft, style = style, maxLines = lines)
+                inner()
+            }
+        }
+    }
+}
+
+/** A screen that scrolls: with large type everything can be reached. */
+@Composable
+fun Scrolling(gap: Int = 16, center: Boolean = false, content: @Composable ColumnScope.() -> Unit) =
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(gap.dp), horizontalAlignment = if (center) Alignment.CenterHorizontally else Alignment.Start, content = content,
+    )
+
+object Icons {
+    private fun icon(name: String, width: Float, d: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+        .addPath(PathParser().parsePathString(d).toNodes(), stroke = SolidColor(Color.Black), strokeLineWidth = width, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round).build()
+
+    val Back by lazy { icon("back", 2.2f, "M15 5l-7 7 7 7") }
+    val Projects by lazy { icon("projects", 1.8f, "M6 4h12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M6 14h12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2z") }
+    val Chat by lazy { icon("chat", 1.8f, "M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 17h-7l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 5z") }
+    val Send by lazy { icon("send", 2.4f, "M12 20V5M5.5 11.5 12 5l6.5 6.5") }
+    val Settings by lazy { icon("settings", 1.8f, "M4 7h8 M18 7h2 M4 17h2 M12 17h8 M12 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M6 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0") }
+}
