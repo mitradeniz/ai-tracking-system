@@ -13,6 +13,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -149,6 +150,12 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     /** Do not wait any longer before the next try. */
     private val again = Channel<Unit>(Channel.CONFLATED)
     private val foreground = MutableStateFlow(true)
+    private var hiddenAt = 0L
+
+    /** The network the phone is on (null: none), and how often what goes over it was given up. */
+    private data class Net(val id: String?, val n: Int = 0)
+    private class NetworkChanged : Exception()
+    private val net = MutableStateFlow(Net(""))
     /** Commands this phone sent and has no answer to yet, and the computer each went to. */
     private val sent = mutableMapOf<String, String>()
     /** The ones whose answer something here waits for, instead of it being shown. */
@@ -179,8 +186,21 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     /** The app is on the screen (again), or not: it connects at once, and asks whether the computer is on only then. */
     fun foreground(on: Boolean) {
-        foreground.value = on
+        val was = foreground.getAndUpdate { on }
+        if (!on && was) hiddenAt = nowMillis()
+        // The phone may have slept, and its connection ended without a word: not trusted after the hub's own pause.
+        if (on && !was && nowMillis() - hiddenAt > HUB_PAUSE) net.update { it.copy(n = it.n + 1) }.also { transport.renew() }
         if (on) retry()
+    }
+
+    /**
+     * The phone's network, as the system tells it: any name for it, null for none. Without this the app would
+     * find out only when the hub has been silent for a minute, and what is sent meanwhile would be lost.
+     */
+    fun network(id: String?) {
+        if (net.value.id == id) return
+        if (id != null) transport.renew()
+        net.update { Net(id, it.n + 1) }
     }
 
     /** Tries to connect now instead of after the wait. */
@@ -272,19 +292,31 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             launch { watchComputers(h) }
             var wait = FIRST_WAIT
             while (true) {
-                try {
-                    refresh(h)
-                    seen(h)
-                    _state.update { it.copy(link = Link.Live) }
+                val on = net.value
+                if (on.id == null) {
+                    _state.update { it.copy(link = if (it.link == Link.Refused) it.link else Link.Lost) }
+                    net.first { it.id != null }
                     wait = FIRST_WAIT
-                    try {
-                        h.stream { e -> onEvent(h, e) }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        // Whether the hub is gone, the next try says.
+                    continue
+                }
+                try {
+                    whileOn(on) {
+                        refresh(h)
+                        seen(h)
+                        _state.update { it.copy(link = Link.Live) }
+                        wait = FIRST_WAIT
+                        try {
+                            h.stream { e -> onEvent(h, e) }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // Whether the hub is gone, the next try says.
+                        }
+                        delay(500)
                     }
-                    delay(500)
+                    continue
+                } catch (e: NetworkChanged) {
+                    wait = FIRST_WAIT
                     continue
                 } catch (e: CancellationException) {
                     throw e
@@ -295,6 +327,32 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 withTimeoutOrNull(wait) { again.receive() }
                 wait = (wait * 2).coerceAtMost(LONGEST_WAIT)
             }
+        }
+    }
+
+    /** Does it, and gives it up when the network is another one. */
+    private suspend fun whileOn(on: Net, work: suspend () -> Unit) = coroutineScope {
+        val watch = launch {
+            net.first { it != on }
+            throw NetworkChanged()
+        }
+        work()
+        watch.cancel()
+    }
+
+    /** What was answered while there was no stream: the hub keeps it for a while. */
+    private suspend fun missedResults(h: Hub) {
+        for (jti in lock.withLock { sent.keys.toList() }) {
+            val r = try {
+                h.result(jti)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The hub has forgotten it: nothing comes any more.
+                if (e is HubException && e.status == 404) lock.withLock { sent.remove(jti) }
+                null
+            }
+            if (r != null) onEvent(h, HubEvent("result", r.toString()))
         }
     }
 
@@ -424,6 +482,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 // Whether its computer is on may have changed meanwhile, outside the lock.
                 _state.update { s -> s.copy(projects = s.projects.map { if (it.id == project) fresh.copy(on = it.on) else it }).settled() }
             }
+            // The first word of each stream.
+            "hello" -> if (lock.withLock { sent.isNotEmpty() }) scope.launch { missedResults(h) }
             "lease" -> if (text(data, "name") == "lead") computerIs(text(data, "project") ?: return, !text(data, "holder").isNullOrEmpty())
             "result" -> lock.withLock {
                 // Only an answer to something this phone asked, signed by the computer it asked.
@@ -660,6 +720,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         const val FIRST_WAIT = 1_000L
         const val LONGEST_WAIT = 30_000L
         const val COMPUTER_CHECK = 15_000L
+        /** How often the hub writes at least (docs/cloud/protocol.md). */
+        const val HUB_PAUSE = 25_000L
         /** Bytes of the conversation's images kept at once. */
         const val IMAGES_KEPT = 32 * 1024 * 1024
     }

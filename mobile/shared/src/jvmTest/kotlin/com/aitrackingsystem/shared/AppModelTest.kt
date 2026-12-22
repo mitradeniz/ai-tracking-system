@@ -125,6 +125,11 @@ class AppModelTest {
         val commands = java.util.concurrent.CopyOnWriteArrayList<JsonObject>()
 
         private var lastJti = ""
+        /** Answered while the phone had no stream: only on the hub. */
+        @Volatile var missed: HubEvent? = null
+        fun answerMissed(body: JsonObject) { missed = computer.result(lastJti, body) }
+        @Volatile var renewed = 0
+        override fun renew() { renewed++ }
         fun answerLate(body: JsonObject) {
             stream.trySend(computer.result(lastJti, body))
         }
@@ -174,11 +179,13 @@ class AppModelTest {
                     answers(command)?.let { stream.trySend(computer.result(jti, it)) }
                     ok(buildJsonObject { put("jti", jti) })
                 }
+                path == "GET commands/$lastJti" -> ok(buildJsonObject { missed?.let { put("result", Json.parseToJsonElement(it.data)) } })
                 else -> HttpAnswer(404, """{"error":"not found"}""")
             }
         }
 
         override suspend fun events(url: String, token: String, onEvent: suspend (HubEvent) -> Unit) {
+            onEvent(HubEvent("hello", "{}"))
             for (e in stream) onEvent(e)
         }
     }
@@ -242,6 +249,39 @@ class AppModelTest {
         assertEquals(Say.NotSent, app.state.value.notice?.say)
         hub.up = true
         app.wait("live again, without being asked") { it.link == Link.Live }
+    }
+
+    @Test
+    fun followsThePhonesNetwork() {
+        val app = paired()
+        fun signs() = hub.calls.count { it == "GET devices" }
+        app.network("wifi")
+        app.wait("live") { it.link == Link.Live }
+        // The stream stays open and says nothing, as when a network goes away without a word.
+        app.network(null)
+        app.wait("no network") { it.away == Away.Hub }
+        val before = signs()
+        app.network("mobile")
+        app.wait("live on the other one") { it.link == Link.Live }
+        assertTrue(signs() > before && hub.renewed >= 2, "asked again, over new connections")
+        // From one to the other without a gap.
+        val then = signs()
+        app.network("wifi")
+        runBlocking { withTimeout(5_000) { while (signs() == then) delay(20) } }
+        app.wait("still live") { it.link == Link.Live }
+        assertEquals(null, app.state.value.notice)
+    }
+
+    @Test
+    fun hearsAnAnswerThatCameWhileTheNetworkChanged() = runBlocking {
+        val app = paired()
+        app.network("wifi")
+        val writing = async(Dispatchers.Default) { app.write("landing-page", "hello") }
+        withTimeout(5_000) { while (hub.commands.isEmpty()) delay(20) }
+        hub.answerMissed(said("""{"ok":true,"detail":"the manager reads it now"}"""))
+        app.network("mobile")
+        assertTrue(withTimeout(5_000) { writing.await() })
+        assertEquals(null, app.state.value.notice)
     }
 
     @Test

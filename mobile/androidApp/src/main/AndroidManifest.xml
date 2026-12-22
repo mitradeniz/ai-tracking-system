@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- To connect again as soon as the phone changes between Wi-Fi and mobile data. Nobody is asked for it. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- To know whether there is a camera app. It takes the photo itself, so this app needs no permission for it. -->
     <queries>
         <intent>
