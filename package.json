@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "description": "Desktop mission control for running many AI coding chats in parallel on one project: a task graph, live status reports from agents, and copy-ready prompts.",
-  "license": "UNLICENSED",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "workspaces": [
     "packages/core",

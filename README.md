@@ -614,6 +614,6 @@ Many minds, one plan, no master. **Autonomy for the work. Sovereignty for the hu
 
 <sub>Ⓐ ░▒▓ built by humans and their agents, for agents and their humans ▓▒░ Ⓐ</sub>
 
-Version 0.2 · the file format is versioned and stays backward compatible within a major version · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+Version 0.2 · the file format is versioned and stays backward compatible within a major version · [License](LICENSE.md): [FSL-1.1-ALv2](https://fsl.software), free to use and change, not to sell as a competing product; each version becomes Apache-2.0 after two years · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 </div>
