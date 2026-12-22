@@ -1,17 +1,28 @@
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.kotlinSerialization)
-    alias(libs.plugins.androidLibrary)
+    alias(libs.plugins.androidMultiplatformLibrary)
 }
 
+// Off unless asked for: see gradle.properties.
+val ios = providers.gradleProperty("aitrack.ios").get().toBoolean()
+
 kotlin {
-    androidTarget()
+    android {
+        namespace = "com.aitrackingsystem.shared"
+        compileSdk {
+            version = release(libs.versions.android.compileSdk.get().toInt()) { minorApiLevel = libs.versions.android.compileSdkMinor.get().toInt() }
+        }
+        minSdk = libs.versions.android.minSdk.get().toInt()
+    }
     // The JVM target runs the protocol tests on a computer: ./gradlew :shared:jvmTest
     jvm()
-    listOf(iosX64(), iosArm64(), iosSimulatorArm64()).forEach {
-        it.binaries.framework {
-            baseName = "Shared"
-            isStatic = true
+    if (ios) {
+        listOf(iosX64(), iosArm64(), iosSimulatorArm64()).forEach {
+            it.binaries.framework {
+                baseName = "Shared"
+                isStatic = true
+            }
         }
     }
 
@@ -34,19 +45,11 @@ kotlin {
             implementation(libs.ktor.client.okhttp)
             implementation(libs.kotlinx.coroutines.android)
         }
-        iosMain.dependencies {
+        if (ios) iosMain.dependencies {
             implementation(libs.ktor.client.darwin)
         }
         jvmMain.dependencies {
             implementation(libs.ktor.client.java)
         }
-    }
-}
-
-android {
-    namespace = "com.aitrackingsystem.shared"
-    compileSdk = libs.versions.android.compileSdk.get().toInt()
-    defaultConfig {
-        minSdk = libs.versions.android.minSdk.get().toInt()
     }
 }
