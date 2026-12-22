@@ -30,9 +30,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.mapSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,15 +54,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
-import com.aitrackingsystem.shared.AppModel
 import com.aitrackingsystem.shared.Notice
+import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.Say
 import com.aitrackingsystem.shared.UiState
+import com.aitrackingsystem.shared.nowMillis
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
-enum class Place { Home, Projects, Project, Chat, Settings }
+enum class Place { Home, Projects, Project, Task, Chat, Settings }
 
 /**
  * The app: pairing with a computer, then the eye with the projects on one side and the manager on the other.
@@ -67,15 +72,22 @@ enum class Place { Home, Projects, Project, Chat, Settings }
  * cannot do that here, and does not offer it.
  */
 @Composable
-fun App(model: AppModel, settings: Settings, onLeft: (() -> Unit)? = null) = key(model) { AppOf(model, settings, onLeft) }
+fun App(model: Phone, settings: Settings, onLeft: (() -> Unit)? = null) = key(model) { AppOf(model, settings, onLeft) }
 
 @Composable
-private fun AppOf(model: AppModel, settings: Settings, onLeft: (() -> Unit)?) = InLanguage(settings.language) {
+private fun AppOf(model: Phone, settings: Settings, onLeft: (() -> Unit)?) = InLanguage(settings.language) {
     LookTheme(settings.look) {
         val c = Look.current.colors
         SystemBars(c.dark)
         val state by model.state.collectAsState()
-        CompositionLocalProvider(LocalContentColor provides c.text, LocalTextStyle provides LocalTextStyle.current.copy(fontSize = 15.sp, lineHeight = 1.4.em)) {
+        var now by remember { mutableStateOf(nowMillis()) }
+        LaunchedEffect(state) {
+            while (true) {
+                now = nowMillis()
+                delay(15_000)
+            }
+        }
+        CompositionLocalProvider(LocalNow provides now, LocalContentColor provides c.text, LocalTextStyle provides LocalTextStyle.current.copy(fontSize = 15.sp, lineHeight = 1.4.em)) {
             Box(Modifier.fillMaxSize().background(c.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Column(Modifier.fillMaxSize()) {
                     state.notice?.let { NoticeBar(it) { model.dismissNotice() } }
@@ -87,7 +99,7 @@ private fun AppOf(model: AppModel, settings: Settings, onLeft: (() -> Unit)?) = 
 }
 
 @Composable
-private fun Stage(state: UiState, model: AppModel, settings: Settings, onLeft: (() -> Unit)?) {
+private fun Stage(state: UiState, model: Phone, settings: Settings, onLeft: (() -> Unit)?) {
     // The eye opens in front of the person when the pairing is done, before the app goes on.
     var pairing by remember { mutableStateOf(state.stage != UiState.Stage.Ready) }
     LaunchedEffect(state.stage) {
@@ -100,7 +112,7 @@ private fun Stage(state: UiState, model: AppModel, settings: Settings, onLeft: (
 }
 
 @Composable
-private fun Places(state: UiState, model: AppModel, settings: Settings, onLeft: (() -> Unit)?) {
+private fun Places(state: UiState, model: Phone, settings: Settings, onLeft: (() -> Unit)?) {
     /** The way here; the eye is always at its start. */
     var way by rememberSaveable(stateSaver = listSaver({ l -> l.map { it.name } }, { l -> l.map { Place.valueOf(it) } })) { mutableStateOf(listOf(Place.Home)) }
     val here = way.last()
@@ -109,12 +121,20 @@ private fun Places(state: UiState, model: AppModel, settings: Settings, onLeft: 
             Place.Home -> listOf(Place.Home)
             Place.Projects -> listOf(Place.Home, Place.Projects)
             Place.Project -> listOf(Place.Home, Place.Projects, Place.Project)
+            // The way back is the one the person came: the eye or the board.
+            Place.Task -> (if (here == Place.Home) way else listOf(Place.Home, Place.Projects, Place.Project)) + Place.Task
             else -> way.filter { it != to } + to
         }
     }
     fun back() {
         way = way.dropLast(1).ifEmpty { listOf(Place.Home) }
     }
+    var task by rememberSaveable { mutableStateOf("") }
+    var stopping by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    val drafts = rememberSaveable(saver = mapSaver({ it.toMap() }, { saved -> mutableStateMapOf<String, String>().apply { saved.forEach { (k, v) -> put(k, v as String) } } })) { mutableStateMapOf<String, String>() }
+    val scope = rememberCoroutineScope()
+    val desk = Desk(model, drafts, scope, ::go, open = { p, t -> model.select(p); task = t; go(Place.Task) }, stop = { stopping = ArrayList(it) })
+    if (stopping.isNotEmpty()) StopSheet(state, stopping, { stopping = emptyList() }) { scope.launch { model.stopAll(it) } }
     SystemBack(way.size > 1) { back() }
     // The one that was opened last, else the first: the manager's screen is always some project's.
     val project = state.projects.find { it.id == state.selected } ?: state.projects.firstOrNull()
@@ -122,9 +142,13 @@ private fun Places(state: UiState, model: AppModel, settings: Settings, onLeft: 
         if (state.away != null && here != Place.Home) AwayLine(state)
         Box(Modifier.weight(1f)) {
             when (here) {
-                Place.Home -> HomeScreen(state, model, ::go)
-                Place.Projects -> ProjectsScreen(state, model, ::go)
-                Place.Project -> if (project != null) ProjectScreen(project, state, model, ::go) else ProjectsScreen(state, model, ::go)
+                Place.Home -> HomeScreen(state, desk)
+                Place.Projects -> ProjectsScreen(state, desk)
+                Place.Project -> if (project != null) ProjectScreen(project, state, desk) else ProjectsScreen(state, desk)
+                // A task that is no longer on the board leaves its place to the board.
+                Place.Task -> project?.board?.tasks?.find { it.id == task }.let { t ->
+                    if (project == null) ProjectsScreen(state, desk) else if (t == null) ProjectScreen(project, state, desk) else key(t.id) { TaskScreen(project, t, state, desk) }
+                }
                 Place.Chat -> ChatScreen(project, state, model)
                 Place.Settings -> SettingsScreen(state, model, settings, onLeft) { back() }
             }
@@ -148,12 +172,12 @@ private fun Dock(state: UiState, here: Place, go: (Place) -> Unit) {
     CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f))) {
         HorizontalDivider(color = Look.current.colors.line)
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Tab(Icons.Projects, stringResource(Res.string.nav_projects), here == Place.Projects || here == Place.Project) { go(Place.Projects) }
+            Tab(Icons.Projects, stringResource(Res.string.nav_projects), here in setOf(Place.Projects, Place.Project, Place.Task)) { go(Place.Projects) }
             Box(Modifier.weight(1f), Alignment.Center) {
                 val says = stringResource(Res.string.nav_eye)
                 Box(Modifier.clip(CircleShape).selectable(here == Place.Home, role = Role.Tab) { go(Place.Home) }.semantics { contentDescription = says }) {
                     val gaze = when (here) {
-                        Place.Projects, Place.Project -> EyeGaze.Left
+                        Place.Projects, Place.Project, Place.Task -> EyeGaze.Left
                         Place.Chat -> EyeGaze.Right
                         else -> EyeGaze.Up
                     }
@@ -180,7 +204,7 @@ private fun RowScope.Tab(icon: ImageVector, text: String, chosen: Boolean, onCli
 /** What the app has to say; good news goes by itself. */
 @Composable
 private fun NoticeBar(notice: Notice, dismiss: () -> Unit) {
-    val good = notice.say == Say.Done
+    val good = notice.say == Say.Done || notice.say == Say.Sent
     if (good) LaunchedEffect(notice) {
         delay(4000)
         dismiss()
@@ -205,6 +229,8 @@ private fun noticeText(say: Say) = when (say) {
     Say.NotReady -> Res.string.say_not_ready
     Say.TooLong -> Res.string.say_too_long
     Say.ImageTooLarge -> Res.string.say_image_too_large
+    Say.OtherComputer -> Res.string.say_other_computer
+    Say.Sent -> Res.string.say_sent
     Say.NoAnswer -> Res.string.say_no_answer
     Say.Done -> Res.string.say_done
     Say.Failed -> Res.string.say_failed

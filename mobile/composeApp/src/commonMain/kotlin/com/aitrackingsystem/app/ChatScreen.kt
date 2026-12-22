@@ -2,7 +2,6 @@ package com.aitrackingsystem.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +15,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,15 +25,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
-import com.aitrackingsystem.shared.AppModel
 import com.aitrackingsystem.shared.ManagerDoc
 import com.aitrackingsystem.shared.PersonMessage
+import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.ProjectView
 import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.Talk
@@ -47,7 +43,7 @@ import org.jetbrains.compose.resources.stringResource
 
 /** The conversation with a project's manager. */
 @Composable
-fun ChatScreen(view: ProjectView?, state: UiState, model: AppModel) {
+fun ChatScreen(view: ProjectView?, state: UiState, model: Phone) {
     val m = view?.manager
     val talks = remember(m) { talksOf(m ?: ManagerDoc()).asReversed() }
     val reaches = view != null && state.reaches(view.id)
@@ -109,7 +105,7 @@ private fun Mine(msg: PersonMessage, t: Talk) = Row(Modifier.fillMaxWidth(), Arr
 
 /** What is written stays until the computer took it. */
 @Composable
-private fun Writing(view: ProjectView?, reaches: Boolean, model: AppModel) {
+private fun Writing(view: ProjectView?, reaches: Boolean, model: Phone) {
     var text by rememberSaveable(view?.id) { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -120,16 +116,13 @@ private fun Writing(view: ProjectView?, reaches: Boolean, model: AppModel) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             val label = stringResource(Res.string.chat_write)
             Field(text, { text = it }, label, Modifier.weight(1f), placeholder = label, enabled = !sending, lines = 5, labelShown = false)
-            Box(
-                Modifier.size(48.dp).alpha(if (can) 1f else 0.5f).clip(RoundedCornerShape(Look.current.buttonRadius)).background(c.main).clickable(can, role = Role.Button) {
-                    sending = true
-                    scope.launch {
-                        if (model.write(view!!.id, text.trim())) text = ""
-                        sending = false
-                    }
-                },
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Send, stringResource(Res.string.chat_send), Modifier.size(20.dp), tint = c.ink) }
+            SendButton(can) {
+                sending = true
+                scope.launch {
+                    if (model.write(view!!.id, text.trim())) text = ""
+                    sending = false
+                }
+            }
         }
     }
 }

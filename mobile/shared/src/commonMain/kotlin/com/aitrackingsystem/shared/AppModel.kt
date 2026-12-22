@@ -6,6 +6,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -13,6 +15,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -27,18 +30,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
-
-@Serializable
-data class BoardTask(val id: String, val title: String = "", val status: String, val agent: String? = null, val reason: String? = null, val last: String? = null)
-
-@Serializable
-data class BoardProject(val id: String = "", val name: String = "")
-
-@Serializable
-data class BoardDoc(val v: Int = 1, val project: BoardProject? = null, val counts: Map<String, Int> = emptyMap(), val tasks: List<BoardTask> = emptyList(), val waiting: JsonElement? = null) {
-    /** The tasks that wait for the person; null when this computer does not say (docs/cloud/protocol.md, "Old and new versions"). */
-    val needsPerson: Set<String>? get() = (waiting as? JsonArray)?.mapNotNullTo(mutableSetOf()) { ((it as? JsonObject)?.get("task") as? JsonPrimitive)?.takeIf { t -> t.isString }?.content }
-}
 
 @Serializable
 data class ManagerRunDoc(
@@ -108,6 +99,10 @@ data class UiState(
     /** When the computer was last known to be on (epoch ms). */
     val seen: Long? = null,
     val computers: List<ComputerView> = emptyList(),
+    /** Commands on their way (busyKey, or the id of what is answered): not sent twice. */
+    val busy: Set<String> = emptySet(),
+    /** What the person answered and the computer took, by its id, until a board comes without it. */
+    val answered: Set<String> = emptySet(),
 ) {
     enum class Stage { Setup, Waiting, Ready }
 
@@ -127,7 +122,7 @@ data class UiState(
  * What the screens show and do. All network work runs off the main thread. "cache" keeps the last board for
  * when there is no connection, closed as it came from the hub: only this phone's own key opens it.
  */
-class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null) {
+class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null) : Phone {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json { ignoreUnknownKeys = true }
     private val envelopes = EnvelopeSigner(signer, crypto)
@@ -152,7 +147,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     /** Images of the conversation this phone has: the ones it sent, and the ones it asked for. */
     private val images = LinkedHashMap<String, ByteArray>()
     private val _state = MutableStateFlow(UiState(hubUrl = prefs.get("hub") ?: "", name = prefs.get("name") ?: "", code = envelopes.code, seen = prefs.get("seen")?.toLongOrNull(), computers = computers()))
-    val state: StateFlow<UiState> = _state
+    override val state: StateFlow<UiState> = _state
 
     init {
         if (prefs.get("active") == "1" && _state.value.hubUrl.isNotBlank() && trust.list().isNotEmpty()) connect()
@@ -177,7 +172,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     }
 
     /** Tries to connect now instead of after the wait. */
-    fun retry() {
+    override fun retry() {
         again.trySend(Unit)
     }
 
@@ -185,7 +180,9 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
      * Registers the phone on the hub and waits for a computer to approve it. "computerCode" is the
      * code on that computer's screen: with it the phone knows the computer, whatever the hub says.
      */
-    fun register(url: String, name: String, computerCode: String, hubId: String = hubIdOf(url)) {
+    override fun register(url: String, name: String, computerCode: String) = register(url, name, computerCode, hubIdOf(url))
+
+    fun register(url: String, name: String, computerCode: String, hubId: String) {
         val local = url.startsWith("http://127.0.0.1") || url.startsWith("http://localhost") || url.startsWith("http://10.0.2.2")
         if (!url.startsWith("https://") && !local) return say(Say.HttpsOnly)
         val code = parseDeviceCode(computerCode) ?: return say(Say.NotACode)
@@ -244,7 +241,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     }
 
     /** Back to typing the codes, instead of waiting for the approval. */
-    fun cancelPairing() {
+    override fun cancelPairing() {
         work?.cancel()
         _state.update { it.copy(stage = UiState.Stage.Setup, notice = null) }
     }
@@ -327,7 +324,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             c.set("projects", json.encodeToString(ids))
         }
         // Whether a computer is on may have changed meanwhile, outside the lock.
-        _state.update { s -> s.copy(projects = projects.map { p -> p.copy(on = s.projects.find { it.id == p.id }?.on) }, computers = computers()) }
+        _state.update { s -> s.copy(projects = projects.map { p -> p.copy(on = s.projects.find { it.id == p.id }?.on) }, computers = computers()).settled() }
     }
 
     private fun cachedProjects(): List<String> = cache?.get("projects")?.let { runCatching { json.decodeFromString<List<String>>(it) }.getOrNull() }.orEmpty()
@@ -386,7 +383,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     private suspend fun load(from: Source, view: ProjectView): ProjectView {
         val board = runCatching { read(from, view.id, "board") }.getOrNull()
         val manager = runCatching { read(from, view.id, "manager") }.getOrNull()
-        val doc = board?.let { runCatching { json.decodeFromJsonElement<BoardDoc>(it.body) }.getOrNull() }
+        val doc = board?.let { readBoard(it.body) }
         return view.copy(
             name = doc?.project?.name?.ifBlank { null } ?: view.name,
             board = doc ?: view.board,
@@ -396,6 +393,10 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             at = board?.at ?: view.at,
         )
     }
+
+    /** Without the answers that the boards show as done. */
+    private fun UiState.settled(): UiState =
+        if (answered.isEmpty()) this else copy(answered = answered intersect projects.flatMap { it.board?.waiting.orEmpty() }.mapTo(mutableSetOf()) { it.id })
 
     private fun text(o: JsonObject, name: String): String? = (o[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
@@ -409,7 +410,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 if (!known) _state.update { it.copy(projects = it.projects + ProjectView(project, project)) }
                 val fresh = load(Live(h), _state.value.projects.first { it.id == project })
                 // Whether its computer is on may have changed meanwhile, outside the lock.
-                _state.update { s -> s.copy(projects = s.projects.map { if (it.id == project) fresh.copy(on = it.on) else it }) }
+                _state.update { s -> s.copy(projects = s.projects.map { if (it.id == project) fresh.copy(on = it.on) else it }).settled() }
             }
             "lease" -> if (text(data, "name") == "lead") computerIs(text(data, "project") ?: return, !text(data, "holder").isNullOrEmpty())
             "result" -> lock.withLock {
@@ -428,12 +429,12 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         }
     }
 
-    fun select(project: String?) = _state.update { it.copy(selected = project) }
+    override fun select(project: String?) = _state.update { it.copy(selected = project) }
 
     private fun managerOf(project: String): TrustedComputer? = _state.value.projects.find { it.id == project }?.computer?.let { trust.get(it) }
 
     /** Sends a command to the computer that manages the project; what it answers is shown. */
-    fun send(project: String, action: String, args: Map<String, String> = emptyMap()) {
+    override fun send(project: String, action: String, args: Map<String, String>) {
         val h = hub ?: return
         if (!_state.value.reaches(project)) return say(Say.NotSent)
         val to = managerOf(project) ?: return say(Say.NoComputer)
@@ -450,9 +451,9 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     }
 
     /** Sends a command and waits for the answer; null when the computer does not answer in time. */
-    private suspend fun ask(project: String, action: String, args: JsonObject, wait: Long = 90_000): CommandResult? {
+    private suspend fun ask(project: String, action: String, args: JsonObject, wait: Long = 90_000, other: TrustedComputer? = null): CommandResult? {
         val h = hub ?: return null
-        val to = managerOf(project) ?: throw NoticeException(Say.NoComputer)
+        val to = other ?: managerOf(project) ?: throw NoticeException(Say.NoComputer)
         val answer = CompletableDeferred<CommandResult>()
         val jti = lock.withLock {
             h.command(to, project, action, args).also {
@@ -467,7 +468,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
      * Writes to the manager, or changes a message it has not answered ("editing": its id). Images are
      * the ones it had, by their id, and new ones. True when the computer took it.
      */
-    suspend fun write(project: String, text: String, attached: List<Attached> = emptyList(), editing: String? = null): Boolean {
+    override suspend fun write(project: String, text: String, attached: List<Attached>, editing: String?): Boolean {
         val h = hub ?: return false
         return try {
             if (!_state.value.reaches(project)) throw NoticeException(Say.NotSent)
@@ -493,11 +494,74 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         }
     }
 
+    override suspend fun answer(project: String, waiting: Waiting, choice: Int?, text: String?): Boolean {
+        if (text != null && text.length > MAX_ANSWER_CHARS) return false.also { say(Say.TooLong) }
+        return command(project, waiting.task, "task.answer", TaskArgs.answer(waiting, choice, text), waiting.id) {
+            _state.update { it.copy(answered = it.answered + waiting.id).settled() }
+        }
+    }
+
+    override suspend fun act(project: String, task: String, action: String) = act(project, task, action, TaskArgs.of(task))
+
+    override suspend fun reply(project: String, task: String, text: String): Boolean {
+        if (text.length > MAX_REPLY_CHARS) return false.also { say(Say.TooLong) }
+        return act(project, task, "task.reply", TaskArgs.reply(task, text), Say.Sent)
+    }
+
+    override suspend fun later(project: String, task: String, at: Long?) = act(project, task, "task.later", TaskArgs.later(task, at))
+
+    private suspend fun act(project: String, task: String, action: String, args: JsonObject, then: Say = Say.Done) =
+        command(project, task, action, args, busyKey(project, task, action)) { say(then) }
+
+    override suspend fun stopAll(projects: List<String>): Boolean = scope.async {
+        val names = _state.value.projects.associate { it.id to it.name }
+        val failed = projects.map { id ->
+            async {
+                try {
+                    if (!_state.value.reaches(id)) throw NoticeException(Say.NotSent)
+                    val r = ask(id, "stop.all", JsonObject(emptyMap()))
+                    if (r == null) Notice(Say.NoAnswer, names[id]) else if (r.ok) null else Notice(Say.Failed, "${names[id]}: ${r.detail}")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Notice((e as? NoticeException)?.say ?: Say.Unreachable, names[id])
+                }
+            }
+        }.awaitAll().filterNotNull()
+        // One notice for all of them: a "done" must not cover the one that goes on.
+        if (failed.isEmpty()) say(Say.Done) else say(failed[0].say, failed.mapNotNull { it.detail }.joinToString("\n"))
+        failed.isEmpty()
+    }.await()
+
+    /** Runs to its end also when the screen that asked for it is left: what comes back is told all the same. */
+    private suspend fun command(project: String, task: String, action: String, args: JsonObject, key: String, done: () -> Unit): Boolean {
+        val before = _state.getAndUpdate { it.copy(busy = it.busy + key) }
+        if (key in before.busy) return false
+        return scope.async {
+            try {
+                if (!_state.value.reaches(project)) throw NoticeException(Say.NotSent)
+                // Only to a computer this phone believes itself, whatever the board names.
+                val on = if (action in CHAT_ACTIONS) before.projects.find { it.id == project }?.board?.tasks?.find { it.id == task }?.computer else null
+                val other = on?.let { trust.get(it) ?: throw NoticeException(Say.OtherComputer) }
+                val r = ask(project, action, args, other = other)
+                if (r == null) say(Say.NoAnswer) else if (r.ok) done() else say(Say.Failed, r.detail)
+                r?.ok == true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say(e)
+                false
+            } finally {
+                _state.update { it.copy(busy = it.busy - key) }
+            }
+        }.await()
+    }
+
     /** Takes back a message the manager has not read yet. */
     fun unsend(project: String, id: String) = send(project, "manager.unsend", mapOf("id" to id))
 
     /** Stops what the manager is looking at now ("answer": and it answers the waiting message first). */
-    fun stopLook(project: String, then: String = "leave") = send(project, "manager.stop", mapOf("then" to then))
+    override fun stopLook(project: String, then: String) = send(project, "manager.stop", mapOf("then" to then))
 
     /** An image of the conversation: asked of the computer the first time, null when it is not there any more. */
     suspend fun image(project: String, id: String): ByteArray? {
@@ -518,7 +582,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         }
     }
 
-    fun dismissNotice() = _state.update { it.copy(notice = null) }
+    override fun dismissNotice() = _state.update { it.copy(notice = null) }
 
     /** Ends its work (tests; the app keeps it as long as it runs). */
     fun close() = scope.cancel()
@@ -528,7 +592,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
      * and whoever made it deletes the keys and makes a new one. False: the hub could not be told, and nothing
      * changed. "hereOnly": without telling the hub; the computer then still lists the phone.
      */
-    suspend fun leave(hereOnly: Boolean = false): Boolean {
+    override suspend fun leave(hereOnly: Boolean): Boolean {
         if (!hereOnly) {
             try {
                 (hub ?: newHub()).revokeSelf()
