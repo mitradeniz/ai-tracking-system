@@ -1,0 +1,366 @@
+{
+  "note": "What a computer publishes for the phone and the commands of its task screen (docs/cloud/protocol.md). TypeScript and Kotlin read this file in their tests. \"board\" has every field; \"older\" comes from an app before them; \"newer\" from one after, and \"newerRead\" is what is left of it for a reader of this version.",
+  "computer": "d_jAlt0SsVQShTL7dDWw26zo",
+  "board": {
+    "v": 1,
+    "project": {"id": "landing-page", "name": "Example: SaaS landing page"},
+    "counts": {"waiting": 4, "ready": 0, "dispatched": 0, "in_progress": 1, "blocked": 2, "review": 1, "done": 3, "failed": 2, "total": 13},
+    "chats": [
+      {"id": "claude-a", "name": "Claude A"},
+      {"id": "codex-a", "name": "Codex A"},
+      {"id": "codex-b", "name": "Codex B"},
+      {"id": "claude-b", "name": "Claude B"}
+    ],
+    "tasks": [
+      {
+        "id": "T-01",
+        "title": "Repository, tooling and CI",
+        "status": "done",
+        "shown": "done",
+        "agent": "codex-b",
+        "last": "Repository, linting and tests are in place.",
+        "at": "2026-01-15T07:40:00.000Z"
+      },
+      {
+        "id": "T-02",
+        "title": "API contract for the signup endpoint",
+        "status": "done",
+        "shown": "done",
+        "agent": "claude-a",
+        "at": "2026-01-15T07:55:00.000Z"
+      },
+      {
+        "id": "T-03",
+        "title": "Design tokens and base components",
+        "status": "done",
+        "shown": "done",
+        "agent": "codex-a",
+        "at": "2026-01-15T08:20:00.000Z"
+      },
+      {
+        "id": "T-04",
+        "title": "Hero illustrations",
+        "status": "failed",
+        "shown": "needs_you",
+        "agent": "codex-b",
+        "reason": "Not logged in. Please run codex login.",
+        "at": "2026-01-15T08:31:00.000Z",
+        "can": ["task.run", "task.later"]
+      },
+      {
+        "id": "T-05",
+        "title": "Signup backend with rate limiting",
+        "status": "blocked",
+        "shown": "needs_you",
+        "agent": "claude-a",
+        "reason": "Waits for an answer in its Terminal window: Do you want to proceed?",
+        "last": "The limiter is written; I am installing the package for its test.",
+        "at": "2026-01-15T09:02:00.000Z",
+        "can": ["task.answer", "task.show", "task.stop"]
+      },
+      {
+        "id": "T-06",
+        "title": "Landing page with signup form (against the mock)",
+        "status": "blocked",
+        "shown": "needs_you",
+        "agent": "codex-a",
+        "reason": "Formdaki hata yazısı turuncu mu olsun, kırmızı mı?",
+        "last": "Form sahte API ile çalışıyor. Hata durumunun rengi için sana soru bıraktım, bu arada mobil düzene geçtim.",
+        "at": "2026-01-15T09:08:00.000Z",
+        "can": ["task.answer", "task.reply", "task.handBack", "task.show", "task.later", "task.stop"]
+      },
+      {
+        "id": "T-07",
+        "title": "Switch the form to the real API",
+        "status": "waiting",
+        "shown": "waiting",
+        "agent": "codex-a",
+        "waitsFor": ["T-05", "T-06"],
+        "can": ["task.later"]
+      },
+      {
+        "id": "T-08",
+        "title": "Browser QA and Lighthouse",
+        "status": "waiting",
+        "shown": "waiting",
+        "agent": "codex-b",
+        "waitsFor": ["T-04", "T-07"],
+        "can": ["task.later"]
+      },
+      {
+        "id": "T-09",
+        "title": "Security review before launch",
+        "status": "waiting",
+        "shown": "waiting",
+        "agent": "claude-a",
+        "waitsFor": ["T-07"],
+        "later": {"at": "2026-01-16T06:00:00.000Z", "by": "person", "note": "With the client on the call"},
+        "can": ["task.later"]
+      },
+      {
+        "id": "T-10",
+        "title": "Favicon and social preview",
+        "status": "review",
+        "shown": "needs_you",
+        "agent": "claude-a",
+        "last": "The icons and the preview image are ready.",
+        "at": "2026-01-15T08:50:00.000Z",
+        "can": ["task.answer", "task.reply"]
+      },
+      {
+        "id": "T-11",
+        "title": "Cookie notice",
+        "status": "failed",
+        "shown": "needs_you",
+        "agent": "codex-b",
+        "reason": "The consent library does not support this framework version.",
+        "at": "2026-01-15T08:44:00.000Z",
+        "can": ["task.answer", "task.run", "task.later"]
+      },
+      {
+        "id": "T-12",
+        "title": "Preview deployments",
+        "status": "in_progress",
+        "shown": "watching",
+        "agent": "claude-b",
+        "last": "Watching: the preview build of the second pull request.",
+        "at": "2026-01-15T09:10:00.000Z",
+        "computer": "d_-sxyiIdb8qMCLU2KbNMK4A",
+        "can": ["task.answer", "task.show", "task.stop"]
+      },
+      {
+        "id": "T-13",
+        "title": "Release notes page",
+        "status": "blocked",
+        "shown": "waiting",
+        "agent": "claude-b",
+        "waitsFor": ["T-12"],
+        "reason": "It lists the preview address.",
+        "at": "2026-01-15T08:58:00.000Z",
+        "computer": "d_-sxyiIdb8qMCLU2KbNMK4A",
+        "can": ["task.reply", "task.later"]
+      }
+    ],
+    "waiting": [
+      {
+        "id": "w_565xXSGxK1QhQg27djajo3",
+        "task": "T-04",
+        "kind": "signIn",
+        "agent": "codex-b",
+        "since": "2026-01-15T08:31:00.000Z",
+        "question": "Not logged in. Please run codex login."
+      },
+      {
+        "id": "w_XSipD0SYqBRh77r29iihnZ",
+        "task": "T-11",
+        "kind": "failed",
+        "agent": "codex-b",
+        "since": "2026-01-15T08:44:00.000Z",
+        "question": "The consent library does not support this framework version.",
+        "note": "Another library or a notice of our own: your choice, it decides what we maintain.",
+        "text": true
+      },
+      {
+        "id": "w_yXrOTI_vLO6PoPPJ9SqrGN",
+        "task": "T-10",
+        "kind": "review",
+        "agent": "claude-a",
+        "since": "2026-01-15T08:50:00.000Z",
+        "choices": [{"label": "Approve", "act": "approve"}],
+        "text": true
+      },
+      {
+        "id": "w_netluHiPQf-UoheEIBfbL4",
+        "task": "T-05",
+        "kind": "approval",
+        "agent": "claude-a",
+        "since": "2026-01-15T09:02:00.000Z",
+        "question": "Do you want to proceed?",
+      "detail": "It asks to run: npm install --save-dev fake-clock",
+        "choices": [{"label": "Yes"}, {"label": "No, and tell Claude what to do differently"}],
+        "strong": true,
+        "need": "command"
+      },
+      {
+        "id": "w_hq411Ypqo7V0LflO-dcWIh",
+        "task": "T-06",
+        "kind": "decision",
+        "agent": "codex-a",
+        "since": "2026-01-15T09:08:00.000Z",
+        "question": "Formdaki hata yazısı turuncu mu olsun, kırmızı mı?",
+        "detail": "Tasarım değişkenlerinde ikisi de var. Düğme turuncu olduğu için ben kırmızıyı öneriyorum.",
+        "choices": [{"label": "Kırmızı", "recommended": true}, {"label": "Turuncu"}],
+        "text": true
+      },
+      {
+        "id": "w_KDEorO8UlDwSf3Mnyo9X58",
+        "task": "T-12",
+        "kind": "decision",
+        "agent": "claude-b",
+        "since": "2026-01-15T09:10:00.000Z",
+        "question": "The first pull request is green. Merge it?",
+        "choices": [{"label": "Merge it", "recommended": true}, {"label": "Wait"}],
+        "text": true
+      }
+    ]
+  },
+  "older": {
+    "v": 1,
+    "project": {"id": "landing-page", "name": "Example: SaaS landing page"},
+    "counts": {"waiting": 1, "ready": 0, "dispatched": 0, "in_progress": 0, "blocked": 1, "review": 0, "done": 0, "failed": 0, "total": 2},
+    "tasks": [
+      {
+        "id": "T-06",
+        "title": "Landing page with signup form (against the mock)",
+        "status": "blocked",
+        "agent": "codex-a",
+        "reason": "Orange or red?",
+        "last": "The form works against the mock."
+      },
+      {"id": "T-07", "title": "Switch the form to the real API", "status": "waiting", "agent": "codex-a"}
+    ]
+  },
+  "newer": {
+    "v": 1,
+    "project": {"id": "landing-page", "name": "Example: SaaS landing page", "colour": "green"},
+    "counts": {"waiting": 0, "paused": 1, "blocked": 1, "total": 2},
+    "weather": {"sunny": true},
+    "chats": [{"id": "codex-a", "name": "Codex A", "mood": "calm"}],
+    "tasks": [
+      {
+        "id": "T-06",
+        "title": "Landing page with signup form (against the mock)",
+        "status": "blocked",
+        "shown": "needs_you",
+        "agent": "codex-a",
+        "energy": 3,
+        "can": ["task.answer", "task.teleport"]
+      },
+      {"id": "T-07", "title": "Switch the form to the real API", "status": "paused"},
+      {"title": "A task without an id cannot be read"}
+    ],
+    "waiting": [
+      {
+        "id": "w_hq411Ypqo7V0LflO-dcWIh",
+        "task": "T-06",
+        "kind": "vote",
+        "since": "2026-01-15T09:08:00.000Z",
+        "question": "Orange or red?",
+        "choices": [{"label": "Red", "act": "paint", "tone": "warm"}, {"label": "Orange"}],
+        "text": true,
+        "deadline": "2026-01-16T09:00:00.000Z"
+      },
+      {
+        "id": "w_netluHiPQf-UoheEIBfbL4",
+        "task": "T-06",
+        "kind": "approval",
+        "since": "2026-01-15T09:09:00.000Z",
+        "choices": [{"picture": "a choice this version cannot read"}, {"label": "No"}],
+        "need": "moon"
+      },
+      {"kind": "decision", "question": "Nobody could answer this: it has no id"}
+    ]
+  },
+  "newerRead": {
+    "v": 1,
+    "project": {"id": "landing-page", "name": "Example: SaaS landing page"},
+    "counts": {"waiting": 0, "paused": 1, "blocked": 1, "total": 2},
+    "chats": [{"id": "codex-a", "name": "Codex A"}],
+    "tasks": [
+      {
+        "id": "T-06",
+        "title": "Landing page with signup form (against the mock)",
+        "status": "blocked",
+        "shown": "needs_you",
+        "agent": "codex-a",
+        "can": ["task.answer"]
+      },
+      {"id": "T-07", "title": "Switch the form to the real API", "status": "paused"}
+    ],
+    "waiting": [
+      {
+        "id": "w_hq411Ypqo7V0LflO-dcWIh",
+        "task": "T-06",
+        "kind": "decision",
+        "since": "2026-01-15T09:08:00.000Z",
+        "question": "Orange or red?",
+        "choices": [{"label": "Red"}, {"label": "Orange"}],
+        "text": true
+      },
+      {"id": "w_netluHiPQf-UoheEIBfbL4", "task": "T-06", "kind": "approval", "since": "2026-01-15T09:09:00.000Z"}
+    ]
+  },
+  "commands": [
+    {
+      "name": "answers with an option",
+      "to": "chat",
+      "body": {"project": "landing-page", "action": "task.answer", "args": {"task": "T-06", "id": "w_hq411Ypqo7V0LflO-dcWIh", "choice": 0}}
+    },
+    {
+      "name": "answers in words",
+      "to": "chat",
+      "body": {
+        "project": "landing-page",
+        "action": "task.answer",
+        "args": {"task": "T-06", "id": "w_hq411Ypqo7V0LflO-dcWIh", "text": "Kırmızı, ama koyu temada daha açık bir ton."}
+      }
+    },
+    {
+      "name": "answers a chat on another computer",
+      "to": "chat",
+      "body": {"project": "landing-page", "action": "task.answer", "args": {"task": "T-12", "id": "w_KDEorO8UlDwSf3Mnyo9X58", "choice": 0}}
+    },
+    {"name": "brings the window to the front", "to": "chat", "body": {"project": "landing-page", "action": "task.show", "args": {"task": "T-06"}}},
+    {
+      "name": "looks at it later",
+      "to": "lead",
+      "body": {
+        "project": "landing-page",
+        "action": "task.later",
+        "args": {"task": "T-06", "at": "2026-01-16T09:00:00+03:00", "note": "After the design meeting"}
+      }
+    },
+    {"name": "lets it go again", "to": "lead", "body": {"project": "landing-page", "action": "task.later", "args": {"task": "T-09", "at": null}}},
+    {"name": "stops one chat", "to": "chat", "body": {"project": "landing-page", "action": "task.stop", "args": {"task": "T-06"}}}
+  ],
+  "invalid": [
+    {
+      "name": "an option and words",
+      "body": {"project": "landing-page", "action": "task.answer", "args": {"task": "T-06", "id": "w_hq411Ypqo7V0LflO-dcWIh", "choice": 0, "text": "Red"}}
+    },
+    {
+      "name": "neither an option nor words",
+      "body": {"project": "landing-page", "action": "task.answer", "args": {"task": "T-06", "id": "w_hq411Ypqo7V0LflO-dcWIh"}}
+    },
+    {"name": "no question", "body": {"project": "landing-page", "action": "task.answer", "args": {"task": "T-06", "choice": 0}}},
+    {
+      "name": "an option by its name",
+      "body": {"project": "landing-page", "action": "task.answer", "args": {"task": "T-06", "id": "w_hq411Ypqo7V0LflO-dcWIh", "choice": "Kırmızı"}}
+    },
+    {
+      "name": "an option before the first",
+      "body": {"project": "landing-page", "action": "task.answer", "args": {"task": "T-06", "id": "w_hq411Ypqo7V0LflO-dcWIh", "choice": -1}}
+    },
+    {
+      "name": "only spaces",
+      "body": {"project": "landing-page", "action": "task.answer", "args": {"task": "T-06", "id": "w_hq411Ypqo7V0LflO-dcWIh", "text": "  \n "}}
+    },
+    {"name": "a time in words", "body": {"project": "landing-page", "action": "task.later", "args": {"task": "T-06", "at": "tomorrow"}}},
+    {"name": "no time", "body": {"project": "landing-page", "action": "task.later", "args": {"task": "T-06"}}},
+    {"name": "no task to stop", "body": {"project": "landing-page", "action": "task.stop", "args": {}}},
+    {"name": "a path for a task", "body": {"project": "landing-page", "action": "task.show", "args": {"task": "../../etc"}}}
+  ],
+  "results": [
+    {"name": "done", "body": {"ok": true, "detail": "sent to codex-a"}, "read": {"ok": true, "detail": "sent to codex-a"}},
+    {
+      "name": "the question is not there any more",
+      "body": {"ok": false, "detail": "it was answered already", "code": "gone"},
+      "read": {"ok": false, "detail": "it was answered already", "code": "gone"}
+    },
+    {
+      "name": "a reason from a later version",
+      "body": {"ok": false, "detail": "the moon is full", "code": "moon", "until": 5},
+      "read": {"ok": false, "detail": "the moon is full"}
+    }
+  ]
+}

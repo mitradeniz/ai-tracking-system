@@ -14,4 +14,5 @@ export * from "./person.ts";
 export * from "./watch.ts";
 export * from "./cloud.ts";
 export * from "./seal.ts";
+export * from "./phone.ts";
 export * from "./models.ts";

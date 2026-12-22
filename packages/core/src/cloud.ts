@@ -75,6 +75,11 @@ export const COMMAND_ACTIONS = {
   "task.run": "low",
   "task.reply": "low",
   "task.handBack": "low",
+  // Answering what waits for the person, the chat's window, "look at it later", stopping one chat (phone.ts).
+  "task.answer": "low",
+  "task.show": "low",
+  "task.later": "low",
+  "task.stop": "low",
   "run.stop": "low",
   "manager.stop": "low",
   "manager.message": "low",
@@ -312,7 +317,7 @@ export function parseCommand(body: unknown): CommandBody | null {
   if (!body || typeof body !== "object") return null;
   const o = body as Record<string, unknown>;
   if (typeof o.project !== "string" || !PROJECT_ID.test(o.project)) return null;
-  if (typeof o.action !== "string" || !(o.action in COMMAND_ACTIONS)) return null;
+  if (typeof o.action !== "string" || !Object.hasOwn(COMMAND_ACTIONS, o.action)) return null;
   if (o.args !== undefined && (!o.args || typeof o.args !== "object" || Array.isArray(o.args))) return null;
   return { project: o.project, action: o.action as CommandAction, ...(o.args !== undefined && { args: o.args as Record<string, unknown> }) };
 }
