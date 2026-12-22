@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, copyText, desktop, LOCK_FIELDS, type ChatRunner, type DetectedProvider, type LockField, type RunLogEvent, type RunnerProvider, type RunSummary } from "../api.ts";
 import { RUNLOG_EVENT } from "../hooks.ts";
 import { useI18n, type Key, type T } from "../i18n.ts";
-import { activeRun, agentName, foreignSession, INSTALL, PROVIDER_LABEL, runnerOf, untilText, type Model } from "../model.ts";
+import { modelLabel } from "@aitrack/core";
+import { activeRun, agentName, foreignSession, INSTALL, modelName, modelOption, PROVIDER_LABEL, runnerOf, untilText, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
 import { ShowWindow } from "./ShowWindow.tsx";
@@ -368,6 +369,12 @@ export function RunnerDialog({
                     {openWin.question
                       ? t("win_asks", { q: openWin.question })
                       : t(openWin.busy ? "win_busy" : "win_idle", { task: openWin.task })}
+                    {openWin.model && (
+                      <span className="block">
+                        <b>{modelName(openWin.model)}</b>
+                        {openWin.next && ` · ${t("win_next", { model: modelName(openWin.next) })}`}
+                      </span>
+                    )}
                     {openWin.relay === false && <span className="muted block">{t("win_noRelay")}</span>}
                   </span>
                   <ShowWindow model={model} agent={agentId} className="btn tiny" onError={setError} />
@@ -578,17 +585,21 @@ export function ModelPicker({
   const models = provider?.models ?? [];
   const model = form.model ?? "";
   const known = models.find((m) => m.id === model);
-  const [other, setOther] = useState(Boolean(model) && !known);
+  // A version the list does not have (not seen on this computer lately) is still named.
+  const unlisted = model && !known ? modelLabel(model) : undefined;
+  const [typing, setTyping] = useState(false);
+  // While the CLI's list still loads, the model is shown as it is written.
+  const other = typing || (Boolean(model) && !known && !unlisted && Boolean(provider));
   const efforts = (known?.efforts?.length ? known.efforts : (provider?.efforts ?? [])).slice().sort(
     (a, b) => EFFORT_ORDER.indexOf(a) - EFFORT_ORDER.indexOf(b),
   );
   const invalid = Boolean(model) && !MODEL_ID.test(model);
   const effortLabel = (e: string) => (EFFORT_ORDER.includes(e) ? t(`effort_${e}` as Key) : e);
   const value = other ? OTHER : model;
-  const option = (m: { id: string; label: string }) => (
+  const option = (m: (typeof models)[number]) => (
     <option key={m.id} value={m.id}>
-      {m.label}
-      {m.label !== m.id ? ` (${m.id})` : ""}
+      {modelOption(m, t)}
+      {!m.latest && !m.pinned && m.label !== m.id ? ` (${m.id})` : ""}
     </option>
   );
   // Grouped by family when the list mixes them; in the order the CLI gave.
@@ -612,10 +623,10 @@ export function ModelPicker({
           value={value}
           onChange={(e) => {
             if (e.target.value === OTHER) {
-              setOther(true);
+              setTyping(true);
               return;
             }
-            setOther(false);
+            setTyping(false);
             const next = models.find((m) => m.id === e.target.value);
             set({ model: e.target.value, effort: next?.efforts && form.effort && !next.efforts.includes(form.effort) ? "" : form.effort });
           }}
@@ -628,13 +639,14 @@ export function ModelPicker({
                 </optgroup>
               ))
             : models.map(option)}
+          {!other && model && !known && <option value={model}>{unlisted ? t("run_modelPinned", { name: unlisted }) : model}</option>}
           <option value={OTHER}>{t("run_modelOther")}</option>
         </select>
         {other && (
           <input
             className="input mono"
             value={model}
-            placeholder={fallback === "claude" ? "claude-opus-5-5" : fallback === "codex" ? "gpt-6-sol" : "model-id"}
+            placeholder={fallback === "claude" ? "claude-opus-5-6" : fallback === "codex" ? "gpt-6-sol" : "model-id"}
             aria-label={t("run_modelOther")}
             autoFocus
             onChange={(e) => set({ model: e.target.value.trim() })}
@@ -647,7 +659,10 @@ export function ModelPicker({
         ) : fallback === "antigravity" && provider?.path ? (
           <span className="small muted">{t("run_modelsNotListed")}</span>
         ) : (
-          fallback === "claude" && !other && <span className="small muted">{t("run_modelAliasHint")}</span>
+          fallback === "claude" &&
+          (other ? known?.latest : true) && (
+            <span className="small muted">{other ? t("run_modelAliasTyped", { alias: model, name: known!.label }) : t("run_modelAliasHint")}</span>
+          )
         )}
       </div>
       {efforts.length > 0 && (
@@ -991,7 +1006,7 @@ export async function stopRun(model: Model, run: RunSummary, t: T): Promise<stri
 export function templateText(r: ChatRunner, t: T): string {
   return [
     PROVIDER_LABEL[r.provider] ?? r.provider,
-    r.model,
+    r.model ? modelName(r.model) : "",
     r.effort ? (EFFORT_ORDER.includes(r.effort) ? t(`effort_${r.effort}` as Key) : r.effort) : "",
     r.provider !== "manual" ? t(`run_access_${r.access}` as Key) : "",
     r.terminal ? t("run_newChatTerminal") : "",
@@ -1045,6 +1060,8 @@ export function RunnerBadge({ model, agentId, onClick }: { model: Model; agentId
   // Its saved conversation is another CLI's: the next run cannot continue it.
   const foreign = run ? null : foreignSession(runner);
   if (!model.runners) return null;
+  // The model that answers now: in its window, or in the run that goes on in the background.
+  const running = openWin ? openWin.model : run?.usage?.model;
   const warn = openWin?.question
     ? t("win_asks", { q: openWin.question })
     : foreign
@@ -1060,6 +1077,12 @@ export function RunnerBadge({ model, agentId, onClick }: { model: Model; agentId
     >
       {run ? <span className="pulse" aria-hidden="true" /> : <span aria-hidden="true">{runner ? "▶" : "⚙"}</span>}
       {runner ? PROVIDER_LABEL[runner.provider] : t("run_badgeManual")}
+      {running && (
+        <span className="run-model" title={openWin?.next ? `${t("win_runs", { model: modelName(running) })} · ${t("win_next", { model: modelName(openWin.next) })}` : t("win_runs", { model: modelName(running) })}>
+          {modelName(running)}
+          {openWin?.next && <span aria-hidden="true"> ↑</span>}
+        </span>
+      )}
       {openWin && (
         <span className="win-mark" title={openWin.question ? t("win_asks", { q: openWin.question }) : t(openWin.busy ? "win_busy" : "win_idle", { task: openWin.task })}>
           ⧉

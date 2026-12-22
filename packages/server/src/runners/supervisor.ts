@@ -60,6 +60,8 @@ export interface ManagerRun {
   id: string;
   trigger: "auto" | "manual";
   provider: ManagerSettings["provider"];
+  /** The model that answered. */
+  model?: string;
   /** "stopped": the person stopped it while it thought. */
   state: "running" | "done" | "failed" | "stopped";
   startedAt: string;
@@ -730,6 +732,10 @@ export class Supervisor extends EventEmitter {
       following = this.follow(key, job.id);
       const ended = await this.generator.wait(job.id);
       run.steps = ended.tools;
+      if (ended.usage?.model) {
+        run.model = ended.usage.model;
+        if (settings.provider === "claude") this.runs.ranModel(settings.model, run.model, Date.parse(ended.startedAt));
+      }
       if (ended.state === "stopped" && this.stopAsked.has(key)) throw new LookEnded("stopped", ended);
       if (ended.stalled) throw new LookEnded("stalled", ended);
       if (ended.state !== "done" || !ended.answer) throw new LookEnded("failed", ended, ended.error || "The manager gave no answer.");

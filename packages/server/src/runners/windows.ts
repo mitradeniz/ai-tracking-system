@@ -24,6 +24,8 @@ export interface WindowMeta {
   openedAt: string;
   /** The terminal app it opened in. */
   app?: string;
+  /** The model it was opened with, as set for the chat (an alias or a version). */
+  asked?: string;
 }
 
 export interface LiveWindow extends WindowMeta {
@@ -35,6 +37,11 @@ export interface LiveWindow extends WindowMeta {
   relay?: boolean;
   /** Claude Code works on a turn (between the prompt and the stop hook). */
   busy: boolean;
+  /** The model that answers in it, read from the conversation; when it was last looked up. */
+  model?: string;
+  modelAt?: number;
+  /** How long that conversation's record was then. */
+  modelSize?: number;
   /** When the tracker last opened it or wrote a message into it. */
   sentAt: number;
   /** The question it asks in the window now, if any. */
@@ -151,7 +158,7 @@ export class TerminalWindows {
   }
 
   save(w: LiveWindow): void {
-    const meta: WindowMeta = { run: w.run, key: w.key, agent: w.agent, task: w.task, sessionId: w.sessionId, workdir: w.workdir, dirs: w.dirs, openedAt: w.openedAt };
+    const meta: WindowMeta = { run: w.run, key: w.key, agent: w.agent, task: w.task, sessionId: w.sessionId, workdir: w.workdir, dirs: w.dirs, openedAt: w.openedAt, ...(w.asked && { asked: w.asked }) };
     const watch = w.watchUntil !== undefined ? { what: w.watchWhat ?? "what it started", until: w.watchUntil } : undefined;
     try {
       writeFileSync(this.file(w.run, "json"), JSON.stringify({ ...meta, current: w.current, ...(watch && { watch }) }), { mode: 0o600 });

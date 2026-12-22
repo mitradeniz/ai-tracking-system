@@ -142,6 +142,11 @@ export interface ModelChoice {
   /** Effort levels this model supports, when the CLI says so. */
   efforts?: string[];
   defaultEffort?: string;
+  /** An alias that follows the newest version, and the version it opened last on this computer ("Opus 5.6"). */
+  latest?: boolean;
+  now?: string;
+  /** One version, to stay on whatever comes out later. */
+  pinned?: boolean;
 }
 
 export interface ProviderInfo {
@@ -675,7 +680,8 @@ function parseClaude(o: Record<string, unknown>): StreamEvent[] {
       }
     }
     const u = message.usage;
-    if (u) {
+    // A helper agent's answers have their own model and context: the chat's are its own.
+    if (u && !o.parent_tool_use_id) {
       const n = (v: unknown) => (typeof v === "number" ? v : 0);
       const context = n(u.input_tokens) + n(u.cache_creation_input_tokens) + n(u.cache_read_input_tokens) + n(u.output_tokens);
       if (context > 0) out.push({ kind: "usage", usage: { context, model: typeof message.model === "string" ? message.model : undefined } });

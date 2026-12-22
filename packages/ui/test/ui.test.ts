@@ -4,7 +4,7 @@ import { tasksWithPerson } from "../src/components/PersonControl.tsx";
 import type { TaskSnapshot } from "@aitrack/core";
 import type { RunSummary } from "../src/api.ts";
 import { translator } from "../src/i18n.ts";
-import { askedIn, askedOfManager, atWork, cardNote, localReason, explainStep, foreignSession, localMessage, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
+import { askedIn, askedOfManager, atWork, cardNote, localReason, explainStep, foreignSession, localMessage, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy } from "../src/problemActions.ts";
 import { asksWhileWatching, needsYou, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
@@ -139,7 +139,7 @@ describe("refused steps and decisions", () => {
         windows: [
           { agent: "a", task: "T1", busy: false, watching: "the PR #4 gate (until 14:05)" },
           { agent: "b", task: "T2", busy: false },
-          { agent: "e", task: "T5", busy: true },
+          { agent: "e", task: "T5", busy: true, model: "claude-opus-5-5" },
         ],
       },
     } as unknown as Model;
@@ -153,6 +153,7 @@ describe("refused steps and decisions", () => {
     ]);
     expect(work.find((w) => w.agent === "a")).toMatchObject({ activity: "the PR #4 gate (until 14:05)", inWindow: true, provider: "claude" });
     expect(work.find((w) => w.agent === "b")?.activity).toBe(tr("run_state_waiting"));
+    expect(work.find((w) => w.agent === "e")?.model).toBe("claude-opus-5-5");
     expect(work.find((w) => w.agent === "c")?.inWindow).toBeUndefined();
   });
 
@@ -391,5 +392,18 @@ describe("refused steps and decisions", () => {
     const snap = { id: "T1", status: "blocked", issues: [{ title: "Finder açılamadı", kind: "needs-you", permission: { kind: "command", value: "open" } }] } as unknown as TaskSnapshot;
     const model = { task: new Map([["T1", { id: "T1", title: "One" }]]), runners: null } as unknown as Model;
     expect(problemsOf(model, snap, t)[0]!.permission).toEqual({ kind: "command", value: "open" });
+  });
+});
+
+describe("models to pick from", () => {
+  it("says which one follows the newest version, which that is now, and which stays", () => {
+    const tr = translator("tr");
+    expect(modelOption({ id: "opus", label: "Opus", latest: true, now: "Opus 5.6" }, tr)).toBe("Opus: en güncel (şu an 5.6)");
+    expect(modelOption({ id: "opus", label: "Opus", latest: true }, tr)).toBe("Opus: en güncel");
+    expect(modelOption({ id: "claude-opus-5-5", label: "Opus 5.5", pinned: true }, tr)).toBe("Opus 5.5: hep bu sürüm");
+    // Another CLI's list stays as the CLI names it.
+    expect(modelOption({ id: "gpt-6-sol", label: "GPT-6 Sol" }, tr)).toBe("GPT-6 Sol");
+    expect(modelName("claude-sonnet-5-6")).toBe("Sonnet 5.6");
+    expect(modelName("gpt-6-sol")).toBe("gpt-6-sol");
   });
 });

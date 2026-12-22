@@ -161,6 +161,8 @@ export interface ManagerRun {
   id: string;
   trigger: "auto" | "manual";
   provider: ManagerProvider;
+  /** The model that answered. */
+  model?: string;
   /** "stopped": the person stopped it while it thought. */
   state: "running" | "done" | "failed" | "stopped";
   startedAt: string;
@@ -265,7 +267,18 @@ export interface RunnerState {
   errors: Record<string, string>;
   hooks: { claude: string; codex: string; generic: string };
   /** Chats whose Terminal window is open: the task in it, whether it works, and the question it asks. */
-  windows?: Array<{ agent: string; task: string; busy: boolean; relay?: boolean; question?: string; watching?: string; since?: string }>;
+  windows?: Array<{
+    agent: string;
+    task: string;
+    busy: boolean;
+    relay?: boolean;
+    question?: string;
+    watching?: string;
+    since?: string;
+    /** The model that answers in it, and the one the chat would open with now when that is another. */
+    model?: string;
+    next?: string;
+  }>;
 }
 
 export interface ModelChoice {
@@ -273,6 +286,11 @@ export interface ModelChoice {
   label: string;
   efforts?: string[];
   defaultEffort?: string;
+  /** An alias that follows the newest version, and the version it opened last on this computer. */
+  latest?: boolean;
+  now?: string;
+  /** One version, to stay on whatever comes out later. */
+  pinned?: boolean;
 }
 
 export interface DetectedProvider {
