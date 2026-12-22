@@ -189,4 +189,10 @@ class Sealer(private val crypto: DeviceCrypto, val kid: String) {
 }
 
 @Serializable
-data class CommandResult(val ok: Boolean, val detail: String = "")
+data class CommandResult(
+    val ok: Boolean,
+    /** English: the computer's own words. */
+    val detail: String = "",
+    /** Why it was not done (packages/core/src/phone.ts); whatever stands here, the rest of the result counts. */
+    val code: JsonElement? = null,
+)

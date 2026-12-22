@@ -98,6 +98,17 @@ class BoardTest {
     }
 
     @Test
+    fun saysWhyACommandWasNotDone() {
+        val lenient = Json { ignoreUnknownKeys = true }
+        val said = v.getValue("results").jsonArray.map { it.jsonObject }.associate { e ->
+            e.getValue("name").jsonPrimitive.content to lenient.decodeFromJsonElement(CommandResult.serializer(), e.getValue("body"))
+        }
+        assertTrue(said.getValue("done").ok)
+        assertEquals(Notice(Say.Gone), refusal(said.getValue("the question is not there any more")))
+        assertEquals(Notice(Say.Failed, "the moon is full"), refusal(said.getValue("a reason from a later version")))
+    }
+
+    @Test
     fun writesTheCommandsOfTheContract() {
         val made = mapOf(
             "answers with an option" to TaskArgs.answer(waits("T-06"), choice = 0),

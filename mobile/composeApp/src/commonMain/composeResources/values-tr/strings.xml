@@ -190,6 +190,12 @@
     <string name="say_no_answer">Bilgisayar cevap vermedi; yapılıp yapılmadığı belli değil. Panoya bak.</string>
     <string name="say_done">Bilgisayar yaptı.</string>
     <string name="say_sent">Sohbete ulaştı.</string>
+    <string name="say_gone">Bu iş zaten sonuçlanmış.</string>
+    <string name="say_busy">Sohbet meşgul. Biraz sonra yeniden dene.</string>
+    <string name="say_elsewhere">Sohbet başka bir bilgisayarda.</string>
+    <string name="say_refused">Bilgisayarın ayarları bunu telefondan yapmaya izin vermiyor.</string>
+    <string name="say_strong">Bu bir hak verir; bilgisayarından yap.</string>
+    <string name="say_invalid">Bilgisayar bu komutu tanımıyor. Oradaki uygulama telefondakinden eski olabilir.</string>
     <string name="say_failed">Bilgisayar yapmadı.</string>
     <string name="say_close">Kapat</string>
 </resources>

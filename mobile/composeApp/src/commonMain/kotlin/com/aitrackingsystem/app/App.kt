@@ -233,5 +233,11 @@ private fun noticeText(say: Say) = when (say) {
     Say.Sent -> Res.string.say_sent
     Say.NoAnswer -> Res.string.say_no_answer
     Say.Done -> Res.string.say_done
+    Say.Gone -> Res.string.say_gone
+    Say.Busy -> Res.string.say_busy
+    Say.Elsewhere -> Res.string.say_elsewhere
+    Say.Refused -> Res.string.say_refused
+    Say.Strong -> Res.string.say_strong
+    Say.Invalid -> Res.string.say_invalid
     Say.Failed -> Res.string.say_failed
 }

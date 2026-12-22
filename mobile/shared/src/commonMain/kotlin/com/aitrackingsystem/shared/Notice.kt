@@ -1,5 +1,7 @@
 package com.aitrackingsystem.shared
 
+import kotlinx.serialization.json.JsonPrimitive
+
 /** Something to tell the person. The screens say it in the phone's language; "detail" is somebody else's words. */
 data class Notice(val say: Say, val detail: String? = null)
 
@@ -40,6 +42,9 @@ enum class Say {
     /** The computer has not answered: whether it did it is not known. */
     NoAnswer,
 
+    /** Why the computer did not do it, as its result says. */
+    Gone, Busy, Elsewhere, Refused, Strong, Invalid,
+
     /** The chat got what was written. */
     Sent,
 
@@ -48,6 +53,17 @@ enum class Say {
 
     /** The computer did not; "detail": why, in its words. */
     Failed,
+}
+
+/** Why a command was not done: in the phone's language when the computer named a reason this version knows, else in its words. */
+fun refusal(r: CommandResult): Notice = when ((r.code as? JsonPrimitive)?.takeIf { it.isString }?.content) {
+    "gone" -> Notice(Say.Gone)
+    "busy" -> Notice(Say.Busy)
+    "elsewhere" -> Notice(Say.Elsewhere)
+    "refused" -> Notice(Say.Refused)
+    "strong" -> Notice(Say.Strong)
+    "invalid" -> Notice(Say.Invalid)
+    else -> Notice(Say.Failed, r.detail.ifBlank { null })
 }
 
 /** Stops what was asked, with what to tell the person. */
