@@ -1,10 +1,11 @@
 # Mobile app (Kotlin Multiplatform: iOS and Android)
 
-> **Status: its logic runs, its screens are not built yet.** The shared code (protocol, trust, the hub
-> client, the app's state) was compiled for the JVM and run against the real hub and the real desktop
-> app: pairing, the board, commands and their answers. The screens (Compose), Ktor's client, the
-> Android Keystore part and the Swift files were written where neither the Android SDK, Xcode nor those
-> packages could be reached. Build them on a Mac with Android Studio and Xcode; expect small fixes.
+> **Status: the Android app builds and opens.** `:shared:jvmTest` passes, and the app was started on an
+> Android 15 emulator: it makes its keys in the Android Keystore, shows its own code (the same one after a
+> restart), and says so when it cannot reach a hub. The shared code (protocol, trust, the hub client, the
+> app's state) ran against the real hub and the real desktop app on the JVM; **pairing from the Android app
+> itself has not been tried yet**. The screens are a plain skeleton until the new design. The iOS part (the
+> iOS targets, the Swift files) has never been compiled and is off by default (see *Building*).
 
 What it does now:
 
@@ -29,16 +30,40 @@ UnifiedPush first, APNs once there is an Apple Developer account), a nicer desig
 |--------|------|
 | `shared/` | protocol (base64url, SHA-256, DER → r‖s, envelopes, device id), the hub client (Ktor, server-sent events), the app's state. Platform parts: Android Keystore signer, iOS preferences, HTTP engines |
 | `shared/src/commonTest` | protocol tests against the values in `protocol/vectors/envelope.json`: `./gradlew :shared:jvmTest` |
-| `composeApp/` | the screens (Compose Multiplatform), Android `MainActivity`, iOS `MainViewController` |
+| `composeApp/` | the screens (Compose Multiplatform), iOS `MainViewController` |
+| `androidApp/` | the installable Android app: `MainActivity` and the manifest. A module of its own because the Android Gradle plugin 9 no longer builds an app out of a multiplatform module |
 | `iosApp/iosApp/` | the Swift entry and the Secure Enclave signer (CryptoKit) |
 
 ## Building
 
-1. Open `mobile/` in Android Studio (with the Kotlin Multiplatform plugin). It downloads Gradle's
-   wrapper and the packages; let it update versions in `gradle/libs.versions.toml` if it offers.
-2. Android: run the `composeApp` configuration on a phone or emulator.
-3. iOS: create the Xcode project with Android Studio's KMP wizard (or from JetBrains' template),
-   point its framework build phase at `:composeApp`, and add the three Swift files from `iosApp/iosApp/`.
-   The Secure Enclave needs a real iPhone. Installing on your own iPhone works with a free Apple ID
-   (the app expires after 7 days); TestFlight, the App Store and push notifications need the
-   Apple Developer Program.
+What is needed: JDK 17 or newer (Android Studio's own does: `JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`)
+and the Android SDK with platform 37.1, found through `ANDROID_HOME` or `sdk.dir` in `mobile/local.properties`
+(not committed). Android Studio installs both. Gradle comes with the wrapper.
+
+```sh
+cd mobile
+./gradlew :shared:jvmTest :composeApp:assembleDebug
+```
+
+The app is then in `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
+(`:composeApp:assembleDebug` builds `:androidApp:assembleDebug`). On a phone with USB debugging on, or a
+running emulator (Android 12 or newer):
+
+```sh
+adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
+adb shell am start -n com.aitrackingsystem.app/.MainActivity
+```
+
+In Android Studio: open `mobile/` and run the `androidApp` configuration.
+
+**Versions** (`gradle/libs.versions.toml`, `gradle/wrapper/gradle-wrapper.properties`) go together: the
+Kotlin plugin names the newest Gradle and Android plugin it works with
+([table](https://kotlinlang.org/docs/gradle-configure-project.html)), so do not take a newer one that
+Android Studio offers without looking there.
+
+**iOS** is behind a Gradle property, as it needs Xcode and a large compiler download:
+`./gradlew -Paitrack.ios=true …` adds the iOS targets. Create the Xcode project with Android Studio's KMP
+wizard (or from JetBrains' template), point its framework build phase at `:composeApp` with that property,
+and add the three Swift files from `iosApp/iosApp/`. The Secure Enclave needs a real iPhone. Installing on
+your own iPhone works with a free Apple ID (the app expires after 7 days); TestFlight, the App Store and
+push notifications need the Apple Developer Program.

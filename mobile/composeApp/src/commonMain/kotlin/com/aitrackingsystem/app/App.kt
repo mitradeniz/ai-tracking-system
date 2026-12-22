@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -39,7 +40,7 @@ fun App(model: AppModel) {
     val state by model.state.collectAsState()
     MaterialTheme(colorScheme = darkColorScheme()) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().padding(16.dp)) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
                 state.message?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.clickable { model.dismissMessage() })
                     Spacer(Modifier.height(8.dp))
