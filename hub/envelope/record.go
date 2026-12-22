@@ -105,6 +105,15 @@ func SealedBy(raw []byte, kid string) bool {
 	return strict(raw, &s) && s.V == 1 && s.Kid == kid && isB64(s.Key) && len(s.N) == 16 && isB64(s.N) && isB64(s.C) && len(s.Sig) == 86 && isB64(s.Sig)
 }
 
+// ClosedFile tells whether this has the shape of a closed file and nothing besides.
+func ClosedFile(raw []byte) bool {
+	var f struct {
+		N string `json:"n"`
+		C string `json:"c"`
+	}
+	return strict(raw, &f) && len(f.N) == 16 && isB64(f.N) && isB64(f.C)
+}
+
 type box struct {
 	Epk JWK    `json:"epk"`
 	N   string `json:"n"`

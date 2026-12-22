@@ -38,11 +38,20 @@ data class Sealed(val v: Int, val kid: String, val key: String, val n: String, v
 /** What sealed content holds: when it was written, its place in the writer's order, and who wrote it. */
 data class Content(val at: Long, val seq: Long, val body: JsonElement, val by: String)
 
+/** Where a file is on the hub and what opens it: this travels only in a box (a command, a result). */
+@Serializable
+data class FileRef(val file: String, val key: String)
+
+/** A file as the hub keeps it for a day. */
+@Serializable
+data class ClosedFile(val n: String, val c: String)
+
 data class ContentKey(val from: String, val project: String, val id: String, val key: ByteArray)
 
 private val json = Json { ignoreUnknownKeys = true }
 private val B64 = Regex("^[A-Za-z0-9_-]*$")
 private val KID = Regex("^d_[A-Za-z0-9_-]{22}$")
+private val FILE = Regex("^[0-9a-f]{32}$")
 private val PROJECT = Regex("^[a-z0-9][a-z0-9-]{0,63}$")
 
 private fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -139,12 +148,33 @@ class Sealer(private val crypto: DeviceCrypto, val kid: String) {
         }
     }
 
+    private fun fileHeader(project: String, file: String, n: String) = listOf("aitrack-file-v1", project, file, n).joinToString("\n").encodeToByteArray()
+
+    /** Closes a file with a key of its own, used once; the key goes in the command that says what it is for. */
+    fun closeFile(project: String, bytes: ByteArray): Pair<FileRef, ClosedFile> {
+        require(bytes.size <= Protocol.MAX_FILE_BYTES) { "The image is too large to send." }
+        val file = crypto.random(16).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+        val key = crypto.random(32)
+        val nonce = crypto.random(12)
+        val n = Base64Url.encode(nonce)
+        return FileRef(file, Base64Url.encode(key)) to ClosedFile(n, Base64Url.encode(crypto.aesGcmSeal(key, nonce, fileHeader(project, file, n), bytes)))
+    }
+
+    /** The file, or null when what is there is not what was put there. */
+    fun openFile(project: String, ref: FileRef, closed: ClosedFile): ByteArray? = try {
+        val key = Base64Url.decode(ref.key)
+        if (!FILE.matches(ref.file) || key.size != 32 || closed.n.length != 16) null
+        else crypto.aesGcmOpen(key, Base64Url.decode(closed.n), fileHeader(project, ref.file, closed.n), Base64Url.decode(closed.c))
+    } catch (e: Exception) {
+        null
+    }
+
     /** The body of a command envelope: closed for the computer it is for. */
-    fun commandBody(to: String, toEnc: Jwk, project: String, action: String, args: Map<String, String>): JsonObject {
+    fun commandBody(to: String, toEnc: Jwk, project: String, action: String, args: JsonObject): JsonObject {
         val command = buildJsonObject {
             put("project", project)
             put("action", action)
-            if (args.isNotEmpty()) put("args", JsonObject(args.mapValues { JsonPrimitive(it.value) }))
+            if (args.isNotEmpty()) put("args", args)
         }
         return buildJsonObject { put("box", Json.encodeToJsonElement(Box.serializer(), box("command", to, toEnc, command))) }
     }

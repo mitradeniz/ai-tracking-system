@@ -102,6 +102,19 @@ class SealTest {
     }
 
     @Test
+    fun opensAFileAndClosesOne() {
+        val file = v.getValue("file").jsonObject
+        val ref: FileRef = read(file.getValue("ref"))
+        val closed: ClosedFile = read(file.getValue("closed"))
+        assertEquals(text(file, "text"), phone.sealer.openFile(project, ref, closed)?.decodeToString())
+        assertNull(phone.sealer.openFile("other", ref, closed))
+        assertNull(phone.sealer.openFile(project, ref.copy(file = "0".repeat(32)), closed))
+        assertNull(phone.sealer.openFile(project, ref.copy(key = "AAAA"), closed))
+        val (mine, sealed) = phone.sealer.closeFile(project, byteArrayOf(1, 2, 3))
+        assertEquals(listOf<Byte>(1, 2, 3), mac.sealer.openFile(project, mine, sealed)?.toList())
+    }
+
+    @Test
     fun writesEveryFieldTheOthersCheck() {
         val e = Json.encodeToJsonElement(Envelope.serializer(), phone.signer.sign("auth", "hub", JsonObject(emptyMap()), now)).jsonObject
         assertEquals(setOf("v", "alg", "kid", "payload", "sig"), e.keys)
@@ -110,7 +123,7 @@ class SealTest {
 
     @Test
     fun closesACommandForOneComputer() {
-        val body = phone.sealer.commandBody(mac.kid, mac.enc, project, "manager.message", mapOf("text" to "T-02 ne durumda?"))
+        val body = phone.sealer.commandBody(mac.kid, mac.enc, project, "manager.message", JsonObject(mapOf("text" to kotlinx.serialization.json.JsonPrimitive("T-02 ne durumda?"))))
         assertEquals(setOf("box"), body.keys)
         assertEquals(v.getValue("commandBody"), mac.sealer.unbox("command", phone.kid, read(body.getValue("box"))))
         assertNull(phone.sealer.unbox("command", phone.kid, read(body.getValue("box"))))

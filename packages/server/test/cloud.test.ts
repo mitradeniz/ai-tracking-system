@@ -101,6 +101,7 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
     const eventsFile = path.join(eventsDir, "p-local.jsonl");
     await writeFile(eventsFile, [{ id: "ev-1", type: "started", task: "T-01" }, { id: "ev-2", type: "done", task: "T-01", summary: "Gizli ödeme akışı" }].map((e) => JSON.stringify(e)).join("\n") + "\n");
     const calls: string[] = [];
+    const kept: string[] = [];
     let board: Record<string, unknown> = { v: 1, counts: { total: 2, done: 1 }, tasks: [{ id: "T-01", title: "Gizli sayfa", status: "done" }] };
     const actions: NodeActions = {
       projects: () => [{ key: "p-local", hubId: PROJECT, name: "Gizli proje adı" }],
@@ -109,7 +110,14 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
       handBack: async (_k, task) => (calls.push(`handBack ${task}`), "ok"),
       stopRuns: async () => (calls.push("stop"), "stopped 0"),
       stopLook: async (_k, then) => (calls.push(`look ${then}`), "stopped"),
-      message: async (_k, text) => (calls.push(`message ${text}`), "the manager reads it now"),
+      message: async (_k, text, images) => (calls.push(`message ${text}${images.map((i) => ` [${i}]`).join("")}`), "the manager reads it now"),
+      editMessage: async (_k, id, text, images) => (calls.push(`edit ${id} ${text}${images.map((i) => ` [${i}]`).join("")}`), "changed"),
+      unsend: async (_k, id) => (calls.push(`unsend ${id}`), "taken back"),
+      addImage: async (_k, bytes) => (kept.push(Buffer.from(bytes).toString("utf8")), `img-${kept.length}`),
+      readImage: async (_k, id) => {
+        if (id !== "img-1") throw new Error("That image is not there any more.");
+        return Buffer.from(kept[0]!);
+      },
       board: () => board,
       manager: () => ({ v: 1, enabled: true, running: false, log: [{ message: "Gizli konuşma" }] }),
     };
@@ -150,6 +158,27 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
       expect(await ask(phone.client, "manager.message", { text: "Gizli soru: T-02 ne durumda?" })).toEqual({ ok: true, detail: "the manager reads it now" });
       expect(calls).toContain("message Gizli soru: T-02 ne durumda?");
       expect(await ask(phone.client, "task.run", { task: "T-02" })).toEqual({ ok: true, detail: "started T-02" });
+
+      // An image goes over the hub closed, with its key in the command; taken, it is gone from there.
+      const ref = await phone.client.putFile(PROJECT, Buffer.from("Gizli resim"));
+      expect(await hubDisk()).toContain('{"n":');
+      expect(await ask(phone.client, "manager.message", { text: "Bu ne?", images: [ref] })).toMatchObject({ ok: true });
+      expect(calls).toContain("message Bu ne? [img-1]");
+      expect(kept).toEqual(["Gizli resim"]);
+      await expect(phone.client.takeFile(PROJECT, ref)).rejects.toThrow("no such file");
+      expect(await ask(phone.client, "manager.message", { text: "Yine", images: [ref] })).toMatchObject({ ok: false });
+      expect((await ask(phone.client, "manager.message", { text: "Yine", images: [{ ...(await phone.client.putFile(PROJECT, Buffer.from("x"))), key: ref.key }] })).detail).toMatch(/could not be opened/);
+      expect(calls.filter((c) => c.startsWith("message Yine"))).toEqual([]);
+      // A message is changed (the images it had by their id, new ones as files) and taken back.
+      expect(await ask(phone.client, "manager.edit", { id: "msg-1", text: "Bu ne renk?", images: [{ id: "img-1" }, await phone.client.putFile(PROJECT, Buffer.from("İkinci"))] })).toEqual({ ok: true, detail: "changed" });
+      expect(calls).toContain("edit msg-1 Bu ne renk? [img-1] [img-2]");
+      expect(await ask(phone.client, "manager.unsend", { id: "msg-1" })).toEqual({ ok: true, detail: "taken back" });
+      // The phone asks for an image of the conversation: its key comes in the answer, and is in no log.
+      const image = await ask(phone.client, "manager.image", { id: "img-1" });
+      const imageRef = JSON.parse(image.detail) as { file: string; key: string };
+      expect(Buffer.from(await phone.client.takeFile(PROJECT, imageRef)).toString("utf8")).toBe("Gizli resim");
+      expect(await readFile(nodeFiles.log, "utf8")).not.toContain(imageRef.key);
+      expect(await ask(phone.client, "manager.image", { id: "../../key" })).toMatchObject({ ok: false });
 
       // A device the phone approves is trusted here too, and reads what this computer publishes.
       const tablet = await phoneLike("Tablet");
@@ -246,7 +275,7 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
       const none = async () => "ok";
       const node = new CloudNode(files, path.join(dir, name, "events"), {
         projects: () => [{ key: "p-shared", hubId: "shared", name: "Shared" }],
-        run: none, reply: none, handBack: none, stopRuns: none, stopLook: none, message: none,
+        run: none, reply: none, handBack: none, stopRuns: none, stopLook: none, message: none, editMessage: none, unsend: none, addImage: none, readImage: async () => new Uint8Array(),
         board: () => ({ v: 1, from: name }),
         manager: () => null,
       });

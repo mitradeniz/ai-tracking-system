@@ -18,6 +18,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   boxJson,
+  closeFile,
   COMMAND_ACTIONS,
   deviceId,
   encKeyOf,
@@ -33,8 +34,10 @@ import {
   MAX_PAYLOAD_CHARS,
   newPayload,
   NonceCache,
+  openFile,
   parseCommand,
   parseEnvelope,
+  parseFileRef,
   peekPayload,
   publicJwk,
   sealContent,
@@ -49,6 +52,7 @@ import {
   type CryptoKeyLike,
   type DeviceKind,
   type Envelope,
+  type FileRef,
   type PublicJwk,
   type Board,
   type ProjectFile,
@@ -81,7 +85,7 @@ export interface Policy {
 }
 
 export const DEFAULT_POLICY: Policy = {
-  allow: ["ping", "task.run", "task.reply", "task.handBack", "run.stop", "manager.stop", "manager.message", "stop.all"],
+  allow: ["ping", "task.run", "task.reply", "task.handBack", "run.stop", "manager.stop", "manager.message", "manager.edit", "manager.unsend", "manager.image", "stop.all"],
 };
 
 /**
@@ -115,7 +119,13 @@ export interface NodeActions {
   stopRuns(key: string): Promise<string>;
   stopLook(key: string, then: "leave" | "again" | "answer"): Promise<string>;
   /** Writes to the project's manager (as the person). */
-  message(key: string, text: string): Promise<string>;
+  message(key: string, text: string, images: string[]): Promise<string>;
+  /** Changes a message the manager has not answered, or takes back one it has not read. */
+  editMessage(key: string, id: string, text: string, images: string[]): Promise<string>;
+  unsend(key: string, id: string): Promise<string>;
+  /** Images of the messages: one that came is kept here (its id), one that is here is read. */
+  addImage(key: string, bytes: Uint8Array): Promise<string>;
+  readImage(key: string, id: string): Promise<Uint8Array>;
   /** What the phone shows: the board, and the manager's state (published as the hub documents "board" and "manager"). */
   board(key: string): unknown;
   manager(key: string): unknown;
@@ -140,11 +150,30 @@ export function boardDoc(project: ProjectFile, board: Board): Record<string, unk
   };
 }
 
+interface MessageLike {
+  id: string;
+  text: string;
+  at: string;
+  images?: string[];
+  edited?: boolean;
+  brief?: boolean;
+}
+
+const messageDoc = (m: MessageLike) => ({
+  id: m.id,
+  text: clip(m.text, 4000),
+  at: m.at,
+  ...(m.images?.length && { images: m.images }),
+  ...(m.edited && { edited: true }),
+  ...(m.brief && { brief: true }),
+});
+
 interface ManagerStateLike {
   settings: { enabled: boolean; provider: string };
   running: boolean;
   live?: unknown;
-  log: Array<{ id: string; state: string; trigger: string; startedAt: string; endedAt?: string; message?: string; reply?: string; summary?: string; error?: string }>;
+  log: Array<{ id: string; state: string; trigger: string; startedAt: string; endedAt?: string; message?: string; messages?: MessageLike[]; replaced?: boolean; reply?: string; summary?: string; error?: string }>;
+  queued?: MessageLike[];
   left?: Array<{ task: string; message: string }>;
 }
 
@@ -156,13 +185,17 @@ export function managerDoc(state: ManagerStateLike): Record<string, unknown> {
     provider: state.settings.provider,
     running: state.running,
     ...(state.live !== undefined && { live: state.live }),
-    log: state.log.slice(0, 15).map((r) => ({
+    // Messages it has not read yet: they can be changed or taken back.
+    ...(state.queued?.length && { queued: state.queued.map(messageDoc) }),
+    // A look whose message the person changed is not part of the conversation.
+    log: state.log.filter((r) => !r.replaced).slice(0, 15).map((r) => ({
       id: r.id,
       state: r.state,
       trigger: r.trigger,
       startedAt: r.startedAt,
       ...(r.endedAt && { endedAt: r.endedAt }),
       ...(r.message && { message: clip(r.message, 2000) }),
+      ...(r.messages?.length && { messages: r.messages.map(messageDoc) }),
       ...(r.reply && { reply: clip(r.reply, 4000) }),
       ...(r.summary && { summary: clip(r.summary, 2000) }),
       ...(r.error && { error: clip(r.error, 1000) }),
@@ -288,7 +321,7 @@ export class HubClient {
         ...(body !== undefined && { body: JSON.stringify(body) }),
         // A redirect would take the session's token somewhere else.
         redirect: "error",
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.timeout(p.includes("/files/") ? 120_000 : 20_000),
       });
       const json = (await res.json().catch(() => ({}))) as T & { error?: string };
       if (res.status === 401 && auth && attempt === 0) {
@@ -349,6 +382,21 @@ export class HubClient {
     return this.call<{ jti: string; delivered: boolean }>("POST", "v1/commands", { envelope });
   }
 
+  /** Puts a file on the hub for a day, closed; what is returned goes in a command or a result. */
+  async putFile(project: string, bytes: Uint8Array): Promise<FileRef> {
+    const { ref, closed } = await closeFile(project, bytes);
+    await this.call("PUT", `v1/projects/${project}/files/${ref.file}`, closed);
+    return ref;
+  }
+
+  /** Takes a file: opened, and gone from the hub. */
+  async takeFile(project: string, ref: FileRef): Promise<Uint8Array> {
+    const bytes = await openFile(project, ref, await this.call("GET", `v1/projects/${project}/files/${ref.file}`));
+    if (!bytes) throw new Error("An image that came with it could not be opened.");
+    await this.call("DELETE", `v1/projects/${project}/files/${ref.file}`).catch(() => undefined);
+    return bytes;
+  }
+
   /** How a command went, as the computer it was for signed it; null while it has not answered. */
   async result(jti: string, from: { kid: string; jwk: PublicJwk }): Promise<CommandOutcome | null> {
     const c = await this.call<{ state: string; result?: { record?: Envelope } }>("GET", `v1/commands/${jti}`);
@@ -394,7 +442,23 @@ export class CommandRunner {
     private readonly policy: () => Policy | Promise<Policy>,
     private readonly actions: NodeActions,
     private readonly leads: (hubId: string) => boolean = () => true,
+    private readonly files?: Pick<HubClient, "putFile" | "takeFile">,
   ) {}
+
+  /** The images of a message: the ones it already had, by their id, and new ones, taken from the hub. */
+  private async images(local: string, project: string, value: unknown): Promise<string[]> {
+    if (value === undefined) return [];
+    if (!Array.isArray(value) || value.length > 6) throw new Error("At most 6 images in a message.");
+    const out: string[] = [];
+    for (const v of value as unknown[]) {
+      const ref = parseFileRef(v);
+      const id = (v as { id?: unknown } | null)?.id;
+      if (ref && this.files) out.push(await this.actions.addImage(local, await this.files.takeFile(project, ref)));
+      else if (!ref && typeof id === "string") out.push(id);
+      else throw new Error("An image that came with it could not be opened.");
+    }
+    return out;
+  }
 
   /** Keeps the accepted ids in a file too: a hub that sends an envelope again after a restart gets nowhere. */
   async remember(file: string): Promise<this> {
@@ -415,7 +479,7 @@ export class CommandRunner {
     return this;
   }
 
-  async run(value: unknown): Promise<CommandOutcome & { jti?: string; from?: string; action?: string; project?: string }> {
+  async run(value: unknown): Promise<CommandOutcome & { jti?: string; from?: string; action?: string; project?: string; secret?: boolean }> {
     const env = parseEnvelope(value) as Envelope | null;
     const jti = env ? peekPayload(env)?.jti : undefined;
     await this.trust.load();
@@ -437,7 +501,7 @@ export class CommandRunner {
     const local = this.actions.projects().find((p) => p.hubId === cmd.project);
     if (!local) return { ...base, ok: false, detail: "this computer does not have that project" };
     // The manager of a project is on one computer at a time: this one may not be it any more.
-    if ((cmd.action === "manager.message" || cmd.action === "manager.stop") && !this.leads(cmd.project)) return { ...base, ok: false, detail: "another computer manages this project now: send it again" };
+    if (cmd.action.startsWith("manager.") && !this.leads(cmd.project)) return { ...base, ok: false, detail: "another computer manages this project now: send it again" };
     const arg = (name: string) => (typeof cmd.args?.[name] === "string" ? (cmd.args[name] as string) : "");
     try {
       switch (cmd.action) {
@@ -451,9 +515,22 @@ export class CommandRunner {
         case "stop.all":
           return { ...base, ok: true, detail: await this.actions.stopRuns(local.key) };
         case "manager.message": {
-          const text = arg("text").trim();
-          if (!text) return { ...base, ok: false, detail: "nothing to send" };
-          return { ...base, ok: true, detail: await this.actions.message(local.key, text.slice(0, 4000)) };
+          const text = arg("text").trim().slice(0, 4000);
+          const images = await this.images(local.key, cmd.project, cmd.args?.images);
+          if (!text && !images.length) return { ...base, ok: false, detail: "nothing to send" };
+          return { ...base, ok: true, detail: await this.actions.message(local.key, text, images) };
+        }
+        case "manager.edit": {
+          const images = await this.images(local.key, cmd.project, cmd.args?.images);
+          return { ...base, ok: true, detail: await this.actions.editMessage(local.key, arg("id"), arg("text").trim().slice(0, 4000), images) };
+        }
+        case "manager.unsend":
+          return { ...base, ok: true, detail: await this.actions.unsend(local.key, arg("id")) };
+        case "manager.image": {
+          // Put on the hub closed with a key of its own; the key goes in the answer, which only the asker opens.
+          if (!this.files) return { ...base, ok: false, detail: "no hub to put it on" };
+          const ref = await this.files.putFile(cmd.project, await this.actions.readImage(local.key, arg("id")));
+          return { ...base, ok: true, detail: JSON.stringify(ref), secret: true };
         }
         case "manager.stop": {
           const then = arg("then");
@@ -606,7 +683,7 @@ export class CloudNode {
     this.client = new HubClient(config, key, this.fetchImpl);
     this.keys = new ContentKeys(this.files.keys);
     this.lead = await new Lead(this.client, key.kid, this.files.lead, () => config.lead ?? "first", (p) => this.leadChanged(p)).load();
-    this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.lead.leads(p)).remember(this.files.seen);
+    this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.lead.leads(p), this.client).remember(this.files.seen);
     this.pusher = new EventPusher(this.client, this.files, this.eventsDir, (p, slot, seq, body) => this.seal(p, slot, seq, body));
     this.leadTimer = setInterval(() => void this.leadTick(), RENEW_MS);
     this.leadTimer.unref?.();
@@ -853,7 +930,12 @@ export class CloudNode {
     }
     if (name !== "command") return;
     const outcome = await this.runner.run(value.envelope);
-    await appendFile(this.files.log, JSON.stringify({ at: new Date().toISOString(), ...outcome }) + "\n", { mode: 0o600 }).catch(() => undefined);
+    const { secret, ...said } = outcome;
+    // A key does not belong in a log.
+    if (secret) said.detail = "sent";
+    await appendFile(this.files.log, JSON.stringify({ at: new Date().toISOString(), ...said }) + "\n", { mode: 0o600 }).catch(() => undefined);
+    // The one who asked sees what became of it at once, not with the next change.
+    if (outcome.ok && outcome.action?.startsWith("manager.") && !secret) void this.publishAll();
     if (outcome.jti && outcome.from) await this.answer(outcome.jti, outcome.from, outcome).catch((e: Error) => this.log(`cloud: could not answer a command: ${e.message}`));
   }
 

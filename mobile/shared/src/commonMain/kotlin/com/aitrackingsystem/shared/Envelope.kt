@@ -13,6 +13,8 @@ object Protocol {
     const val CONTEXT = "aitrack-v1."
     const val RECORD_CONTEXT = "aitrack-rec-v1."
     const val CLOCK_SKEW_MS = 60_000L
+    /** What an image may weigh (closed, the hub takes 8 MB). */
+    const val MAX_FILE_BYTES = 5 * 1024 * 1024
     const val MAX_PAYLOAD_CHARS = 64 * 1024
     const val MAX_VALIDITY_MS = 5 * 60_000L
 }

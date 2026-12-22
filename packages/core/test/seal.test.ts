@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   boxJson,
+  closeFile,
   deviceId,
   encKeyOf,
   encKeyRecord,
@@ -12,10 +13,13 @@ import {
   generateEncKey,
   grantKey,
   importEncPrivateJwk,
+  MAX_FILE_BYTES,
   newContentKey,
   newPayload,
   openContent,
+  openFile,
   openGrant,
+  parseFileRef,
   sealContent,
   signEnvelope,
   signRecord,
@@ -120,6 +124,19 @@ describe("content and boxes", () => {
     }
   });
 
+  it("closes a file with a key of its own, for one project and one place", async () => {
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    const { ref, closed } = await closeFile("landing-page", bytes);
+    expect(parseFileRef({ ...ref, more: 1 })).toEqual(ref);
+    expect(await openFile("landing-page", ref, closed)).toEqual(bytes);
+    expect(await openFile("other", ref, closed)).toBeNull();
+    expect(await openFile("landing-page", { ...ref, file: "0".repeat(32) }, closed)).toBeNull();
+    expect(await openFile("landing-page", { ...ref, key: (await closeFile("landing-page", bytes)).ref.key }, closed)).toBeNull();
+    for (const bad of [null, {}, { ...closed, c: `A${closed.c.slice(1)}` }, { ...closed, n: "AA" }]) expect(await openFile("landing-page", ref, bad)).toBeNull();
+    for (const bad of [null, "x", { file: "../devices", key: ref.key }, { file: ref.file, key: "short" }]) expect(parseFileRef(bad)).toBeNull();
+    await expect(closeFile("landing-page", new Uint8Array(MAX_FILE_BYTES + 1))).rejects.toThrow("too large");
+  });
+
   it("matches the shared test vectors (Kotlin checks the same file)", async () => {
     const { mac, phone, record, grant, doc, command, result } = vectors;
     expect(await deviceId(mac.jwk)).toBe(mac.kid);
@@ -132,5 +149,6 @@ describe("content and boxes", () => {
     const macPriv = await importEncPrivateJwk({ ...mac.enc, d: mac.encD });
     expect(await unboxJson("command", phone.kid, mac.kid, macPriv, command)).toEqual(vectors.commandBody);
     expect(await unboxJson(`result:${vectors.commandId}`, mac.kid, phone.kid, priv, result)).toEqual(vectors.resultBody);
+    expect(new TextDecoder().decode((await openFile(vectors.project, vectors.file.ref, vectors.file.closed))!)).toBe(vectors.file.text);
   });
 });

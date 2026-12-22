@@ -12,6 +12,7 @@ import { applyPlan, checkPlan, integrationPrompt, openNotes, taskFromProposal } 
 import { planFolder, type RunManager } from "./runners/runs.ts";
 import type { Supervisor } from "./runners/supervisor.ts";
 import type { CloudAdmin } from "./cloud/admin.ts";
+import { MAX_IMAGE_BYTES } from "./runners/images.ts";
 
 export const VERSION = "0.2.0";
 const MAX_BODY = 1024 * 1024;
@@ -109,6 +110,19 @@ function send(res: ServerResponse, status: number, body: unknown, headers: Recor
   });
   res.end(text);
 }
+
+async function readBytes(req: IncomingMessage, max: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > max) throw new HttpError(413, "The image is larger than 10 MB.");
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+const ids = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined);
 
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
   const type = req.headers["content-type"] ?? "";
@@ -586,7 +600,31 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   route("POST", "/api/projects/:key/manager/message", async (ctx, [key]) => {
     control(ctx);
     const body = await readJson(ctx.req);
-    send(ctx.res, 202, await supervisor().message(key!, typeof body.text === "string" ? body.text : ""));
+    send(ctx.res, 202, await supervisor().message(key!, typeof body.text === "string" ? body.text : "", { images: ids(body.images) }));
+  });
+  // Change a message that waits, or that it is reading (the look starts over with the new text).
+  route("POST", "/api/projects/:key/manager/message/edit", async (ctx, [key]) => {
+    control(ctx);
+    const body = await readJson(ctx.req);
+    send(ctx.res, 202, await supervisor().editMessage(key!, String(body.id ?? ""), typeof body.text === "string" ? body.text : "", ids(body.images)));
+  });
+  // Take back a message it has not read yet.
+  route("POST", "/api/projects/:key/manager/message/unsend", async (ctx, [key]) => {
+    control(ctx);
+    const body = await readJson(ctx.req);
+    send(ctx.res, 200, supervisor().unsend(key!, String(body.id ?? "")));
+  });
+  // An image for a message: its bytes as the body. Read back only with the control token too.
+  route("POST", "/api/projects/:key/manager/images", async (ctx, [key]) => {
+    control(ctx);
+    if (!/^(image\/|application\/octet-stream)/i.test(String(ctx.req.headers["content-type"] ?? ""))) throw new HttpError(415, "Send the image itself as the body.");
+    send(ctx.res, 201, await supervisor().addImage(key!, await readBytes(ctx.req, MAX_IMAGE_BYTES)));
+  });
+  route("GET", "/api/projects/:key/manager/images/:id", (ctx, [key, id]) => {
+    control(ctx);
+    const image = supervisor().image(key!, decodeURIComponent(id!));
+    ctx.res.writeHead(200, { "content-type": image.type, "cache-control": "private, max-age=86400", ...SECURITY_HEADERS });
+    createReadStream(image.path).on("error", () => ctx.res.destroy()).pipe(ctx.res);
   });
   // "Have the manager check" a task that may be finished or stuck while its status says otherwise.
   route("POST", "/api/projects/:key/manager/check", async (ctx, [key]) => {

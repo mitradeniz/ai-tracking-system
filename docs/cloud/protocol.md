@@ -102,7 +102,21 @@ place is refused by a reader that saw the newer one, and `at` is shown to the pe
 Each device has its own content key per project. It gives it to every device it trusts (`key.grant`
 records, kept by the hub) and makes a new one when one of them is no longer trusted.
 
-Test vectors for records, boxes and content: `protocol/vectors/seal.json`.
+Test vectors for records, boxes, content and files: `protocol/vectors/seal.json`.
+
+## Files: an image that goes with a command
+
+An image is too large for a command. The sender closes it with a new 32-byte key, used once, and puts
+`{n, c}` on the hub under a random id (32 hex characters): AES-256-GCM, with the additional data
+
+```
+aitrack-file-v1\n<project>\n<file id>\n<n>
+```
+
+`{"file": <id>, "key": <key>}` travels in the command's box (or in a result's, for an image the phone asks
+for). There is no signature on it: the key comes in a box from the device that closed it, and nothing else
+opens with that key, for that project and id. Whoever takes the file deletes it; the hub drops it after a
+day. What a file is, the computer reads from its bytes (PNG, JPEG, GIF, WebP: anything else is refused).
 
 ## Commands
 
@@ -117,8 +131,14 @@ The envelope's `body` is `{"box": …}`; in the box:
 | `task.handBack` | `task` | low |
 | `run.stop`, `stop.all` | | low |
 | `manager.stop` | `then`: `leave`, `again`, `answer` | low |
-| `manager.message` | `text`: written to the project's manager as the person | low |
+| `manager.message` | `text`, `images?`: written to the project's manager as the person | low |
+| `manager.edit` | `id`, `text`, `images?`: changes a message the manager has not answered (one it is reading: its look starts over) | low |
+| `manager.unsend` | `id`: takes back a message it has not read | low |
+| `manager.image` | `id`: puts an image of the conversation on the hub for the asker; the result's `detail` is `{"file", "key"}` | low |
 | `access.set` | `access` | **high**: only from a *strong* key (one that asks for Face ID or a fingerprint each time it signs) |
+
+`images` is a list of at most 6: `{"file", "key"}` for a new image (see *Files*), `{"id"}` for one the
+message already had.
 
 A computer runs a command only if it is signed by a key **it** trusts (`~/.aitrack/cloud/trust.json`),
 is for it, is valid, was not seen before, and its own policy allows it (`~/.aitrack/cloud/policy.json`,
@@ -154,7 +174,7 @@ Closed as above. A computer publishes, when they change:
 
 - `board`: `{v, project: {id, name}, counts, tasks: [{id, title, status, agent?, reason?, last?}]}`,
   computed by the app's own rules (`packages/core`), so the phone shows the board without them.
-- `manager`: `{v, enabled, provider, running, live?, log: [{id, state, trigger, startedAt, endedAt?, message?, reply?, summary?, error?}], left}`.
+- `manager`: `{v, enabled, provider, running, live?, log: [{id, state, trigger, startedAt, endedAt?, message?, reply?, summary?, error?}], left, queued?}`; a run has `messages: [{id, text, at, images?, edited?, brief?}]`, and `queued` lists the messages it has not read.
 - `plan`: the plan itself (next step). Its full history is kept; other documents keep their last 10 revisions.
 
 ## HTTP API (prefix `/v1`)
@@ -177,6 +197,7 @@ Sign-in gives a session token (12 hours); send it as `Authorization: Bearer <tok
 | `GET /projects/{id}/docs/{name}` (`?rev=`) | session | `{rev, at, by, body}` |
 | `PUT /projects/{id}/docs/{name}` | session | `{base, body}`: a new revision on top of `base`, closed by the sender; `409 {rev}` if another came first |
 | `GET /projects/{id}/docs/{name}/history` | session | revisions, newest first, without bodies |
+| `PUT/GET/DELETE /projects/{id}/files/{file}` | session | a closed file `{n, c}` (≤ 8 MB, kept for a day, an id used once; `507` when 200 files or 256 MB wait) |
 | `POST /projects/{id}/keys` | session | `{grants}`: `key.grant` records signed by the session's device, each for an active device |
 | `GET /projects/{id}/keys` (`?given=1`) | session | the grants for this device; or which key it gave to whom |
 | `GET/POST/DELETE /projects/{id}/leases/{name}` | session | the lead lease: `POST {ttlMs ≤ 60000}` takes or renews; `409` with the holder; `epoch` goes up when the holder changes; `seekers`: other devices that asked in the last minute (`GET ?seek=1` counts as asking) |

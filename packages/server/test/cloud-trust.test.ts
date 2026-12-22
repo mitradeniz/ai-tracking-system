@@ -317,7 +317,7 @@ describe("commands", () => {
     await trust.addLocal(phone.jwk, "Phone");
     const ran: string[] = [];
     const none = async () => "ok";
-    const actions: NodeActions = { projects: () => [{ key: "p", hubId: "demo", name: "Demo" }], run: async (_k, t) => (ran.push(t), "started"), reply: none, handBack: none, stopRuns: none, stopLook: none, message: none, board: () => null, manager: () => null };
+    const actions: NodeActions = { projects: () => [{ key: "p", hubId: "demo", name: "Demo" }], run: async (_k, t) => (ran.push(t), "started"), reply: none, handBack: none, stopRuns: none, stopLook: none, message: none, editMessage: none, unsend: none, addImage: none, readImage: async () => new Uint8Array(), board: () => null, manager: () => null };
     const start = () => new CommandRunner(mac, trust, () => DEFAULT_POLICY, actions).remember(path.join(dir, "seen.jsonl"));
     const send = async (task: string, from = phone, body?: object) =>
       signEnvelope(from.sign, from.kid, newPayload("command", mac.kid, body ?? { box: await boxJson("command", from.kid, mac.kid, mac.enc, { project: "demo", action: "task.run", args: { task } }) }));

@@ -75,11 +75,25 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
         call("GET", "v1/projects/$project/keys").jsonObject.getValue("grants").jsonArray.mapNotNull { runCatching { json.decodeFromJsonElement<Envelope>(it) }.getOrNull() }
 
     /** Sends a command signed by this phone and closed for the computer it is for; returns its id. */
-    suspend fun command(to: TrustedComputer, project: String, action: String, args: Map<String, String> = emptyMap()): String {
+    suspend fun command(to: TrustedComputer, project: String, action: String, args: JsonObject = JsonObject(emptyMap())): String {
         val enc = to.enc ?: throw HubException(409, "The computer's encryption key is not known yet: try again in a moment.")
         val env = signer.sign("command", to.kid, sealer.commandBody(to.kid, enc, project, action, args), nowMillis())
         if (env.payload.length > Protocol.MAX_PAYLOAD_CHARS) throw HubException(413, "The message is too long to send.")
         return text(call("POST", "v1/commands", wrapped("envelope", env)), "jti") ?: throw HubException(502, "no answer")
+    }
+
+    /** Puts an image on the hub, closed; what is returned goes in a command. */
+    suspend fun putFile(project: String, bytes: ByteArray): FileRef {
+        val (ref, closed) = sealer.closeFile(project, bytes)
+        call("PUT", "v1/projects/$project/files/${ref.file}", json.encodeToJsonElement(ClosedFile.serializer(), closed))
+        return ref
+    }
+
+    /** Takes a file a computer put there for this phone: opened, and gone from the hub. */
+    suspend fun takeFile(project: String, ref: FileRef): ByteArray? {
+        val bytes = sealer.openFile(project, ref, json.decodeFromJsonElement(call("GET", "v1/projects/$project/files/${ref.file}")))
+        runCatching { call("DELETE", "v1/projects/$project/files/${ref.file}") }
+        return bytes
     }
 
     /** The stream of the hub's events; returns when the connection ends. */

@@ -78,6 +78,9 @@ export const COMMAND_ACTIONS = {
   "run.stop": "low",
   "manager.stop": "low",
   "manager.message": "low",
+  "manager.edit": "low",
+  "manager.unsend": "low",
+  "manager.image": "low",
   "stop.all": "low",
   "access.set": "high",
 } as const;

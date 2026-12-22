@@ -4,7 +4,7 @@ import { tasksWithPerson } from "../src/components/PersonControl.tsx";
 import type { TaskSnapshot } from "@aitrack/core";
 import type { RunSummary } from "../src/api.ts";
 import { translator } from "../src/i18n.ts";
-import { askedIn, askedOfManager, atWork, cardNote, localReason, explainStep, foreignSession, localMessage, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
+import { askedIn, askedOfManager, atWork, cardNote, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy } from "../src/problemActions.ts";
 import { asksWhileWatching, needsYou, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
@@ -405,5 +405,33 @@ describe("models to pick from", () => {
     expect(modelOption({ id: "gpt-6-sol", label: "GPT-6 Sol" }, tr)).toBe("GPT-6 Sol");
     expect(modelName("claude-sonnet-5-6")).toBe("Sonnet 5.6");
     expect(modelName("gpt-6-sol")).toBe("gpt-6-sol");
+  });
+});
+
+describe("the chat with the manager", () => {
+  const run = (id: string, state: string, messages: [string, string][], more: object = {}) => ({
+    id, state, trigger: "manual", provider: "claude", startedAt: "2026-12-22T10:00:00Z", actions: [], forYou: [],
+    message: messages.map(([, text]) => text).join("\n\n"),
+    messages: messages.map(([mid, text]) => ({ id: mid, text, at: "2026-12-22T10:00:00Z" })),
+    ...more,
+  });
+  const talks = (log: object[], queued?: object[]) => managerTalks({ log, queued } as never);
+
+  it("shows each message once, with the look that read it last, and what waits at the end", () => {
+    // Newest first, as the log is: m1 was read, failed, and read again.
+    const log = [
+      run("r3", "done", [["m1", "A?"], ["m2", "B?"]], { reply: "Yes." }),
+      run("r2", "failed", [["m1", "A?"]]),
+      { ...run("r1", "done", []), message: "from before", messages: undefined, reply: "Ok." },
+      { ...run("r0", "done", []), message: undefined, messages: undefined },
+    ];
+    const got = talks(log, [{ id: "m3", text: "C?", at: "2026-12-22T10:05:00Z" }]);
+    expect(got.map((x) => [x.messages.map((m) => m.text).join("+"), x.run?.id, Boolean(x.queued)])).toEqual([["from before", "r1", false], ["A?+B?", "r3", false], ["C?", undefined, true]]);
+  });
+
+  it("leaves out a look whose message was changed, and says when a waiting one failed before", () => {
+    const got = talks([run("r2", "stopped", [["m1", "old words"]], { replaced: true }), run("r1", "failed", [["m2", "again"]], { error: "limit" })], [{ id: "m2", text: "again", at: "2026-12-22T10:00:00Z" }]);
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ key: "m2", queued: true, last: { id: "r1" } });
   });
 });

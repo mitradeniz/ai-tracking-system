@@ -14,8 +14,9 @@ What it does now:
   knows your computer, and shows only what it, or a computer it approved, wrote.
 - **Projects** with their board (what each task is doing, what is blocked or in review), published by
   the computer that runs them (the hub document `board`).
-- **The manager**: its conversation, writing to it (`manager.message`), stopping its look
-  (`manager.stop`), handing a task to it (`task.handBack`), stopping all runs (`stop.all`). Each is a
+- **The manager**: its conversation, writing to it (`manager.message`), changing or taking back a
+  message (`manager.edit`, `manager.unsend`), images both ways (`AppModel.write` and `AppModel.image`;
+  the screens do not use them yet), stopping its look (`manager.stop`), handing a task to it (`task.handBack`), stopping all runs (`stop.all`). Each is a
   command signed by the phone, closed for that computer and checked by it (docs/cloud/protocol.md).
 - Live updates over the hub's stream while the app is open.
 

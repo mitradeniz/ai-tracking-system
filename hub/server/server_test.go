@@ -7,6 +7,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -662,5 +663,64 @@ func TestRegisteringNeedsTheDevicesOwnEncryptionKey(t *testing.T) {
 	}
 	if status := reg(a.encRecord()); status != 202 {
 		t.Fatalf("register: %d", status)
+	}
+}
+
+func TestFilesAreClosedKeptForADayAndTakenOnce(t *testing.T) {
+	dir := t.TempDir()
+	h := newHub(t, dir, nil)
+	owner, node := pair(t, h)
+	h.call("PUT", "/v1/projects/demo", owner.token, map[string]any{"name": "demo"})
+	id := strings.Repeat("ab", 16)
+	at := "/v1/projects/demo/files/" + id
+	closed := map[string]any{"n": "AAAAAAAAAAAAAAAA", "c": "Y2xvc2Vk"}
+	for name, bad := range map[string]any{
+		"in the clear": "aGVsbG8", "more than that": map[string]any{"n": "AAAAAAAAAAAAAAAA", "c": "Y2xvc2Vk", "name": "secret.png"}, "no nonce": map[string]any{"c": "Y2xvc2Vk"},
+	} {
+		if status, _ := h.call("PUT", at, owner.token, bad); status != 400 {
+			t.Fatalf("%s: %d", name, status)
+		}
+	}
+	if status, _ := h.call("PUT", at, "", closed); status != 401 {
+		t.Fatalf("without a session: %d", status)
+	}
+	if status, _ := h.call("PUT", "/v1/projects/demo/files/..%2f..%2fdevices", owner.token, closed); status != 400 && status != 404 {
+		t.Fatalf("a path as an id: %d", status)
+	}
+	if status, _ := h.call("PUT", "/v1/projects/nope/files/"+id, owner.token, closed); status != 404 {
+		t.Fatalf("unknown project: %d", status)
+	}
+	if status, _ := h.call("PUT", at, owner.token, closed); status != 200 {
+		t.Fatalf("put: %d", status)
+	}
+	if status, _ := h.call("PUT", at, node.token, closed); status != 409 {
+		t.Fatalf("over another: %d", status)
+	}
+	if status, out := h.call("GET", at, node.token, nil); status != 200 || out["c"] != "Y2xvc2Vk" {
+		t.Fatalf("get: %d %v", status, out)
+	}
+	h.call("DELETE", at, node.token, nil)
+	if status, _ := h.call("GET", at, node.token, nil); status != 404 {
+		t.Fatalf("taken: %d", status)
+	}
+	// Nobody took it: gone after a day, from the disk too.
+	h.call("PUT", at, owner.token, closed)
+	h.clock.add(25 * time.Hour)
+	owner.login()
+	if status, _ := h.call("GET", at, owner.token, nil); status != 404 {
+		t.Fatalf("after a day: %d", status)
+	}
+	h.srv.Store().SweepFiles(h.clock.now())
+	if left, _ := os.ReadDir(filepath.Join(dir, "files", "demo")); len(left) != 0 {
+		t.Fatalf("left on disk: %v", left)
+	}
+	// Not without end.
+	for i := 0; i < maxFiles; i++ {
+		if status, _ := h.call("PUT", fmt.Sprintf("/v1/projects/demo/files/%032x", i), owner.token, closed); status != 200 {
+			t.Fatalf("put %d: %d", i, status)
+		}
+	}
+	if status, _ := h.call("PUT", at, owner.token, closed); status != 507 {
+		t.Fatalf("over the limit: %d", status)
 	}
 }

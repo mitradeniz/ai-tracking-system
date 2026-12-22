@@ -2,6 +2,7 @@
 
 Newest first. Plan and decisions: docs/cloud/README.md; the person's plan notes are outside the repo.
 
+- **The chat with the manager, from the phone too.** Editing and taking back a message (`manager.edit`, `manager.unsend`), and images both ways: an image goes over the hub closed with a key of its own that travels in the command, and is deleted when it is taken (`files` in the protocol, `hub/server/files.go`). The phone asks for an image of the conversation with `manager.image`. The shared Kotlin code has all of it, with the conversation as the desktop shows it (`Talks.kt`); run against the real hub and app. The screens and the photo picker come with the new design.
 - **End to end encrypted.** Events, the board, the manager's state, commands and their results are encrypted for the devices the person approved and signed by the one that wrote them (`packages/core/src/seal.ts`, vectors in `protocol/vectors/seal.json`); the hub refuses content in the clear. Tested against the real hub: none of the words is on its disk.
 - **Trust**: a computer that was off takes the approvals and revocations it missed, in the order they were signed; an old approval never brings a device back. A command does not run twice, also after a restart.
 - **One computer manages a project** (`lead.ts`): the manager and automatic dispatch run where the lease is; another takes over after 30 seconds. A computer alone with a project does not need the hub for it.

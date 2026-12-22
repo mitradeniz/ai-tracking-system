@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import { ensureControlToken } from "./control.ts";
 import { createHttpServer } from "./http.ts";
@@ -138,10 +139,20 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       supervisor.stopLook(key, then);
       return "the manager's look was stopped";
     },
-    message: async (key, text) => {
-      await supervisor.message(key, text);
-      return "the manager reads it now";
+    message: async (key, text, images) => {
+      const state = await supervisor.message(key, text, { images });
+      return state.queued?.length ? "it waits for the look going on" : "the manager reads it now";
     },
+    editMessage: async (key, id, text, images) => {
+      await supervisor.editMessage(key, id, text, images);
+      return "the message was changed";
+    },
+    unsend: async (key, id) => {
+      supervisor.unsend(key, id);
+      return "the message was taken back";
+    },
+    addImage: async (key, bytes) => (await supervisor.addImage(key, Buffer.from(bytes))).id,
+    readImage: async (key, id) => readFile(supervisor.image(key, id).path),
     board: (key) => {
       try {
         const { project, board } = manager.context(key);

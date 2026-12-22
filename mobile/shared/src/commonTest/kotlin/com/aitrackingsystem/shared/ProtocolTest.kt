@@ -36,4 +36,26 @@ class ProtocolTest {
         assertContentEquals(r, raw.copyOfRange(0, 32))
         assertContentEquals(byteArrayOf(0) + s, raw.copyOfRange(32, 64))
     }
+
+    @Test
+    fun showsEachMessageOnceAndWhatWaitsLast() {
+        fun m(id: String) = PersonMessage(id, "text of $id")
+        val doc = ManagerDoc(
+            queued = listOf(m("m3"), m("m4")),
+            log = listOf(
+                ManagerRunDoc("r4", "failed", "", "text of m4", listOf(m("m4"))),
+                ManagerRunDoc("r3", "done", "", "both", listOf(m("m1"), m("m2")), reply = "Yes."),
+                ManagerRunDoc("r2", "failed", "", "text of m1", listOf(m("m1"))),
+                ManagerRunDoc("r1", "done", "", "from before"),
+                ManagerRunDoc("r0", "done", ""),
+            ),
+        )
+        val talks = talksOf(doc)
+        assertEquals(listOf("r1", "r3", "m3", "m4"), talks.map { it.key })
+        assertEquals("from before", talks[0].messages.single().text)
+        assertEquals(listOf(null, "r4"), talks.drop(2).map { it.last?.id })
+        assertEquals(listOf(false, false, true, true), talks.map { it.canEdit(null) })
+        val reading = Talk("r", listOf(m("m")), ManagerRunDoc("r", "running", ""))
+        assertEquals(listOf(true, false), listOf(reading.canEdit(ManagerLiveDoc()), reading.canEdit(ManagerLiveDoc(acting = true))))
+    }
 }

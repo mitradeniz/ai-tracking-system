@@ -27,7 +27,8 @@ class KtorTransport : Transport {
     override suspend fun request(method: String, url: String, token: String?, body: String?): HttpAnswer {
         val res = client.request(url) {
             this.method = HttpMethod.parse(method)
-            timeout { requestTimeoutMillis = 20_000 }
+            // An image takes longer than words.
+            timeout { requestTimeoutMillis = if ("/files/" in url) 120_000 else 20_000 }
             if (token != null) header("Authorization", "Bearer $token")
             if (body != null) {
                 contentType(ContentType.Application.Json)

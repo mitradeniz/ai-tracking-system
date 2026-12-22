@@ -14,6 +14,7 @@ export const RECORD_CONTEXT = "aitrack-rec-v1.";
 const SEAL_CONTEXT = "aitrack-seal-v1";
 const GRANT_CONTEXT = "aitrack-grant-v1";
 const BOX_CONTEXT = "aitrack-box-v1";
+const FILE_CONTEXT = "aitrack-file-v1";
 
 /**
  * A record is a signed statement that stays true: it has no expiry, so it must never make anybody do
@@ -188,6 +189,56 @@ export async function openGrant(value: unknown, fromJwk: PublicJwk | undefined, 
   const from = (value as Envelope).kid;
   const raw = await openBox(GRANT_CONTEXT, `${p.body.project}\n${p.body.key}`, from, me, encPrivate, p.body.box);
   return raw?.length === 32 ? { from, project: p.body.project, key: { id: p.body.key, key: toBase64url(raw) } } : null;
+}
+
+// --- files: an image that goes with a command --------------------------------------------------
+
+/** Where a file is on the hub and what opens it. This travels only in a box (a command, a result). */
+export interface FileRef {
+  file: string;
+  key: string;
+}
+
+/** A file as the hub keeps it for a while. */
+export interface ClosedFile {
+  n: string;
+  c: string;
+}
+
+export const FILE_ID = /^[0-9a-f]{32}$/;
+/** What a file may hold (closed, the hub takes 8 MB). */
+export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const FILE_KEY = /^[A-Za-z0-9_-]{43}$/;
+const fileHeader = (project: string, file: string, n: string) => [FILE_CONTEXT, project, file, n].join("\n");
+
+/** What a command or a result says about a file, checked. */
+export function parseFileRef(value: unknown): FileRef | null {
+  const r = value as Partial<FileRef> | null;
+  return r && typeof r === "object" && typeof r.file === "string" && FILE_ID.test(r.file) && typeof r.key === "string" && FILE_KEY.test(r.key) ? { file: r.file, key: r.key } : null;
+}
+
+/**
+ * Closes a file with a key of its own, used once. It needs no signature: the key comes in a box from
+ * the device that closed it, and nothing else opens with it.
+ */
+export async function closeFile(project: string, bytes: Uint8Array): Promise<{ ref: FileRef; closed: ClosedFile }> {
+  if (bytes.length > MAX_FILE_BYTES) throw new Error("The file is too large to send.");
+  const file = Array.from(randomBytes(16), (b) => b.toString(16).padStart(2, "0")).join("");
+  const key = randomBytes(32);
+  const nonce = randomBytes(12);
+  const n = toBase64url(nonce);
+  return { ref: { file, key: toBase64url(key) }, closed: { n, c: await encrypt(await aesKey(key), nonce, fileHeader(project, file, n), bytes) } };
+}
+
+/** The file, or null when what is there is not what was put there. */
+export async function openFile(project: string, ref: FileRef, value: unknown): Promise<Uint8Array | null> {
+  const f = value as Partial<ClosedFile> | null;
+  if (!f || typeof f !== "object" || typeof f.n !== "string" || f.n.length !== 16 || typeof f.c !== "string" || !B64URL.test(f.n)) return null;
+  try {
+    return await decrypt(await aesKey(fromBase64url(ref.key)), f.n, fileHeader(project, ref.file, f.n), f.c);
+  } catch {
+    return null;
+  }
 }
 
 /** Content as the hub stores it. */

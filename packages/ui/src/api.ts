@@ -173,6 +173,10 @@ export interface ManagerRun {
   forYou: string[];
   /** What the person wrote to it for this look, and its answer. */
   message?: string;
+  /** The same, message by message, with the images in them. */
+  messages?: PersonMessage[];
+  /** The person changed a message while it was read: another look reads the new text. */
+  replaced?: boolean;
   reply?: string;
   error?: string;
   /** Commands and files it went through. */
@@ -181,6 +185,17 @@ export interface ManagerRun {
   trail?: string[];
   /** It wrote nothing for too long and was stopped. */
   stalled?: boolean;
+}
+
+/** Something the person wrote to the manager. */
+export interface PersonMessage {
+  id: string;
+  text: string;
+  at: string;
+  images?: string[];
+  edited?: boolean;
+  /** The app wrote it for the person (a button). */
+  brief?: boolean;
 }
 
 /** What the manager's look does right now. */
@@ -213,6 +228,8 @@ export interface ManagerState {
   left?: Array<{ task: string; message: string }>;
   /** The look going on now. */
   live?: ManagerLive;
+  /** Messages it has not read yet, oldest first. */
+  queued?: PersonMessage[];
 }
 
 /** What writing a plan changed. */
@@ -688,7 +705,24 @@ export const api = {
   optimizeManager: (key: string) => request<ManagerState & { savingTurnedOn: boolean }>("POST", `/api/projects/${enc(key)}/manager/optimize`, {}),
   setFirstUp: (key: string, tasks: string[]) => request<{ firstUp: string[] }>("POST", `/api/projects/${enc(key)}/first-up`, { tasks }),
   /** Writes to the manager: it looks at once with the message and answers. */
-  messageManager: (key: string, text: string) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/message`, { text }),
+  messageManager: (key: string, text: string, images: string[] = []) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/message`, { text, ...(images.length && { images }) }),
+  /** Changes a message that waits, or that it is reading (the look starts over with the new text). */
+  editManagerMessage: (key: string, id: string, text: string, images: string[] = []) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/message/edit`, { id, text, images }),
+  /** Takes back a message it has not read yet. */
+  unsendManagerMessage: (key: string, id: string) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/message/unsend`, { id }),
+  uploadManagerImage: async (key: string, image: Blob): Promise<{ id: string }> => {
+    const token = await controlToken();
+    const res = await fetch(`/api/projects/${enc(key)}/manager/images`, { method: "POST", headers: { "content-type": image.type, ...(token && { "x-aitrack-token": token }) }, body: image });
+    const data = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
+    if (!res.ok || !data.id) throw new ApiError(data.error ?? res.statusText, res.status);
+    return { id: data.id };
+  },
+  managerImage: async (key: string, id: string): Promise<Blob> => {
+    const token = await controlToken();
+    const res = await fetch(`/api/projects/${enc(key)}/manager/images/${enc(id)}`, { headers: { ...(token && { "x-aitrack-token": token }) } });
+    if (!res.ok) throw new ApiError(res.statusText, res.status);
+    return res.blob();
+  },
   checkWithManager: (key: string, task: string) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/check`, { task }),
   stopManagerLook: (key: string, then: AfterStop = "leave") => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/stop`, { then }),
   addManagerNote: (key: string, text: string) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/notes`, { text }),

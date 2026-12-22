@@ -1,0 +1,178 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/mitradeniz/ai-tracking-system/hub/envelope"
+)
+
+// Files: an image that goes with a command. Closed by the sender with a key that travels in the
+// command's box, so the hub keeps bytes it cannot read, for a day at most: whoever takes the file
+// deletes it.
+
+const (
+	fileKeep     = 24 * time.Hour
+	maxFileBody  = 8 << 20
+	maxFiles     = 200
+	maxFilesSize = 256 << 20
+)
+
+var filePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// ErrFull: too many files wait to be taken.
+var ErrFull = errors.New("too many files")
+
+func (s *Store) filePath(project, id string) string {
+	return filepath.Join(s.dir, "files", project, id+".json")
+}
+
+// sweepFiles removes the ones past their day and tells how many are left, and how large they are.
+// The caller holds the lock.
+func (s *Store) sweepFiles(now time.Time) (count int, size int64) {
+	projects, _ := os.ReadDir(filepath.Join(s.dir, "files"))
+	for _, p := range projects {
+		dir := filepath.Join(s.dir, "files", p.Name())
+		files, _ := os.ReadDir(dir)
+		for _, f := range files {
+			info, err := f.Info()
+			if err != nil {
+				continue
+			}
+			if now.Sub(info.ModTime()) > fileKeep {
+				_ = os.Remove(filepath.Join(dir, f.Name()))
+				continue
+			}
+			count++
+			size += info.Size()
+		}
+	}
+	return count, size
+}
+
+// SweepFiles removes the files past their day.
+func (s *Store) SweepFiles(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sweepFiles(now)
+}
+
+// PutFile keeps a closed file; an id is used once.
+func (s *Store) PutFile(project, id string, body []byte, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.projects[project]; !ok {
+		return errNotFound
+	}
+	if count, size := s.sweepFiles(now); count >= maxFiles || size+int64(len(body)) > maxFilesSize {
+		return ErrFull
+	}
+	file := s.filePath(project, id)
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(body)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(file)
+		return err
+	}
+	return os.Chtimes(file, now, now)
+}
+
+// File reads a closed file that is not past its day.
+func (s *Store) File(project, id string, now time.Time) ([]byte, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	file := s.filePath(project, id)
+	info, err := os.Stat(file)
+	if err != nil || now.Sub(info.ModTime()) > fileKeep {
+		return nil, errNotFound
+	}
+	return os.ReadFile(file)
+}
+
+// DropFile deletes a file; one that is not there is fine.
+func (s *Store) DropFile(project, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = os.Remove(s.filePath(project, id))
+}
+
+func (s *Server) fileOf(w http.ResponseWriter, r *http.Request) (string, string, bool) {
+	project, ok := s.projectOf(w, r)
+	if !ok {
+		return "", "", false
+	}
+	id := r.PathValue("file")
+	if !filePattern.MatchString(id) {
+		fail(w, http.StatusBadRequest, "bad file id")
+		return "", "", false
+	}
+	return project, id, true
+}
+
+func (s *Server) putFile(w http.ResponseWriter, r *http.Request, _ string) {
+	project, id, ok := s.fileOf(w, r)
+	if !ok {
+		return
+	}
+	var body json.RawMessage
+	if !readBody(w, r, maxFileBody, &body) {
+		return
+	}
+	raw := []byte(strings.TrimSpace(string(body)))
+	if !envelope.ClosedFile(raw) {
+		fail(w, http.StatusBadRequest, "the file must be closed by the sender")
+		return
+	}
+	switch err := s.store.PutFile(project, id, raw, s.now()); {
+	case errors.Is(err, errNotFound):
+		fail(w, http.StatusNotFound, "unknown project")
+	case errors.Is(err, ErrConflict):
+		fail(w, http.StatusConflict, "there is a file with that id")
+	case errors.Is(err, ErrFull):
+		fail(w, http.StatusInsufficientStorage, "too many files wait to be taken: try again later")
+	case err != nil:
+		fail(w, http.StatusInternalServerError, "could not save")
+	default:
+		send(w, http.StatusOK, map[string]any{"file": id})
+	}
+}
+
+func (s *Server) getFile(w http.ResponseWriter, r *http.Request, _ string) {
+	project, id, ok := s.fileOf(w, r)
+	if !ok {
+		return
+	}
+	raw, err := s.store.File(project, id, s.now())
+	if err != nil {
+		fail(w, http.StatusNotFound, "no such file")
+		return
+	}
+	send(w, http.StatusOK, json.RawMessage(raw))
+}
+
+func (s *Server) dropFile(w http.ResponseWriter, r *http.Request, _ string) {
+	project, id, ok := s.fileOf(w, r)
+	if !ok {
+		return
+	}
+	s.store.DropFile(project, id)
+	send(w, http.StatusOK, map[string]any{"file": id})
+}

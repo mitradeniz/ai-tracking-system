@@ -1,5 +1,6 @@
 package com.aitrackingsystem.shared
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -12,11 +13,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.put
 
 @Serializable
 data class BoardTask(val id: String, val title: String = "", val status: String, val agent: String? = null, val reason: String? = null, val last: String? = null)
@@ -28,10 +33,35 @@ data class BoardProject(val id: String = "", val name: String = "")
 data class BoardDoc(val v: Int = 1, val project: BoardProject? = null, val counts: Map<String, Int> = emptyMap(), val tasks: List<BoardTask> = emptyList())
 
 @Serializable
-data class ManagerRunDoc(val id: String, val state: String, val startedAt: String, val message: String? = null, val reply: String? = null, val summary: String? = null, val error: String? = null)
+data class ManagerRunDoc(
+    val id: String,
+    val state: String,
+    val startedAt: String,
+    val message: String? = null,
+    val messages: List<PersonMessage> = emptyList(),
+    val reply: String? = null,
+    val summary: String? = null,
+    val error: String? = null,
+)
 
 @Serializable
-data class ManagerDoc(val v: Int = 1, val enabled: Boolean = false, val running: Boolean = false, val log: List<ManagerRunDoc> = emptyList())
+data class ManagerLiveDoc(val startedAt: String = "", val about: List<String> = emptyList(), val last: String? = null, val steps: Int = 0, val acting: Boolean = false)
+
+@Serializable
+data class LeftDoc(val task: String, val message: String = "")
+
+@Serializable
+data class ManagerDoc(
+    val v: Int = 1,
+    val enabled: Boolean = false,
+    val running: Boolean = false,
+    val live: ManagerLiveDoc? = null,
+    /** Messages it has not read yet: they can still be changed or taken back. */
+    val queued: List<PersonMessage> = emptyList(),
+    val log: List<ManagerRunDoc> = emptyList(),
+    /** What it left for the person. */
+    val left: List<LeftDoc> = emptyList(),
+)
 
 data class ProjectView(
     val id: String,
@@ -77,6 +107,10 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     private var work: Job? = null
     /** Commands this phone sent and has no answer to yet, and the computer each went to. */
     private val sent = mutableMapOf<String, String>()
+    /** The ones whose answer something here waits for, instead of it being shown. */
+    private val asked = mutableMapOf<String, CompletableDeferred<CommandResult>>()
+    /** Images of the conversation this phone has: the ones it sent, and the ones it asked for. */
+    private val images = LinkedHashMap<String, ByteArray>()
     private val _state = MutableStateFlow(UiState(hubUrl = prefs.get("hub") ?: "", name = prefs.get("name") ?: "", code = envelopes.code))
     val state: StateFlow<UiState> = _state
 
@@ -213,6 +247,10 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 val record = runCatching { json.decodeFromJsonElement<Envelope>(data.getValue("record")) }.getOrNull()
                 val r = sealer.openResult(record, from.jwk, jti, nowMillis()) ?: return
                 sent.remove(jti)
+                asked.remove(jti)?.let {
+                    it.complete(r)
+                    return
+                }
                 say(r.detail.ifBlank { if (r.ok) "done" else "it did not work" })
             }
         }
@@ -220,17 +258,84 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     fun select(project: String?) = _state.update { it.copy(selected = project) }
 
-    /** Sends a command to the computer that manages the project. */
+    private fun managerOf(project: String): TrustedComputer? = _state.value.projects.find { it.id == project }?.computer?.let { trust.get(it) }
+
+    /** Sends a command to the computer that manages the project; what it answers is shown. */
     fun send(project: String, action: String, args: Map<String, String> = emptyMap()) {
         val h = hub ?: return
-        val to = _state.value.projects.find { it.id == project }?.computer?.let { trust.get(it) } ?: return say("No computer publishes this project yet.")
+        val to = managerOf(project) ?: return say("No computer publishes this project yet.")
         scope.launch {
             try {
                 // Held until its id is known: the answer may come before this returns.
-                lock.withLock { sent[h.command(to, project, action, args)] = to.kid }
+                lock.withLock { sent[h.command(to, project, action, JsonObject(args.mapValues { JsonPrimitive(it.value) }))] = to.kid }
             } catch (e: Exception) {
                 say(e.message ?: "could not send")
             }
+        }
+    }
+
+    /** Sends a command and waits for the answer; null when the computer does not answer in time. */
+    private suspend fun ask(project: String, action: String, args: JsonObject, wait: Long = 90_000): CommandResult? {
+        val h = hub ?: return null
+        val to = managerOf(project) ?: throw HubException(409, "No computer publishes this project yet.")
+        val answer = CompletableDeferred<CommandResult>()
+        val jti = lock.withLock {
+            h.command(to, project, action, args).also {
+                sent[it] = to.kid
+                asked[it] = answer
+            }
+        }
+        return withTimeoutOrNull(wait) { answer.await() } ?: null.also { lock.withLock { asked.remove(jti) } }
+    }
+
+    /**
+     * Writes to the manager, or changes a message it has not answered ("editing": its id). Images are
+     * the ones it had, by their id, and new ones. True when the computer took it.
+     */
+    suspend fun write(project: String, text: String, attached: List<Attached> = emptyList(), editing: String? = null): Boolean {
+        val h = hub ?: return false
+        return try {
+            val refs = attached.map { a ->
+                when (a) {
+                    is Attached.Kept -> buildJsonObject { put("id", a.id) }
+                    is Attached.New -> h.putFile(project, a.bytes).let { r -> buildJsonObject { put("file", r.file); put("key", r.key) } }
+                }
+            }
+            val r = ask(project, if (editing == null) "manager.message" else "manager.edit", buildJsonObject {
+                if (editing != null) put("id", editing)
+                put("text", text)
+                put("images", JsonArray(refs))
+            })
+            if (r == null) say("The computer has not answered yet. It may be off.") else if (!r.ok) say(r.detail)
+            r?.ok == true
+        } catch (e: Exception) {
+            say(e.message ?: "could not send")
+            false
+        }
+    }
+
+    /** Takes back a message the manager has not read yet. */
+    fun unsend(project: String, id: String) = send(project, "manager.unsend", mapOf("id" to id))
+
+    /** Stops what the manager is looking at now ("answer": and it answers the waiting message first). */
+    fun stopLook(project: String, then: String = "leave") = send(project, "manager.stop", mapOf("then" to then))
+
+    /** An image of the conversation: asked of the computer the first time, null when it is not there any more. */
+    suspend fun image(project: String, id: String): ByteArray? {
+        val place = "$project/$id"
+        lock.withLock { images[place] }?.let { return it }
+        val h = hub ?: return null
+        return try {
+            val r = ask(project, "manager.image", buildJsonObject { put("id", id) }) ?: return null
+            if (!r.ok) return null
+            h.takeFile(project, json.decodeFromString<FileRef>(r.detail))?.also { bytes ->
+                lock.withLock {
+                    images[place] = bytes
+                    if (images.size > 30) images.remove(images.keys.first())
+                }
+            }
+        } catch (e: Exception) {
+            null
         }
     }
 

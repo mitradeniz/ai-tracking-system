@@ -150,6 +150,7 @@ func New(cfg Config) (*Server, error) {
 		commands: map[string]*command{}, leases: map[string]*Lease{}, streams: map[string]map[*subscriber]struct{}{},
 		limits: newLimiter(),
 	}
+	store.SweepFiles(s.now())
 	if store.CountActive() == 0 {
 		s.setupCode = cfg.SetupCode
 		if s.setupCode == "" {
@@ -187,6 +188,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/projects/{project}/docs/{name}", s.authed(s.getDoc))
 	mux.HandleFunc("PUT /v1/projects/{project}/docs/{name}", s.authed(s.putDoc))
 	mux.HandleFunc("GET /v1/projects/{project}/docs/{name}/history", s.authed(s.docHistory))
+	mux.HandleFunc("PUT /v1/projects/{project}/files/{file}", s.authed(s.putFile))
+	mux.HandleFunc("GET /v1/projects/{project}/files/{file}", s.authed(s.getFile))
+	mux.HandleFunc("DELETE /v1/projects/{project}/files/{file}", s.authed(s.dropFile))
 	mux.HandleFunc("GET /v1/projects/{project}/keys", s.authed(s.getKeys))
 	mux.HandleFunc("POST /v1/projects/{project}/keys", s.authed(s.postKeys))
 	mux.HandleFunc("GET /v1/projects/{project}/leases/{name}", s.authed(s.getLease))
@@ -494,6 +498,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnauthorized, "unknown or expired challenge")
 		return
 	}
+	s.store.SweepFiles(s.now())
 	token := newToken()
 	sum := sha256.Sum256([]byte(token))
 	exp := s.now().Add(sessionTTL)

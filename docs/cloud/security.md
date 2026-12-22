@@ -26,13 +26,14 @@ The design keeps the hub, the one part on the internet, from being able to do th
   devices and projects are written whole and renamed into place. An audit log records sign-ins,
   approvals, revocations and commands (who, what, from where), never a token or the setup code.
 - Limits: request size (1 MB, events 4 MB, documents 8 MB), 500 events per request, 64 KB per event,
+  images 8 MB, a day at most and 200 at a time,
   rate limits per address (open endpoints) and per device, 200 waiting commands per device,
   security headers (CSP `default-src 'none'`, `nosniff`, `DENY` framing, `no-store`, HSTS behind TLS).
 
 ## Not done yet
 
 - **What the hub still sees**: device names, project ids (from the plan's `project.id`), document names,
-  sizes and times.
+  sizes and times, and that an image went with a command (its size, not what it shows).
 - **Gaps in the events** a device sends are not noticed yet (`seq` is there for it).
 - **The computer's keys in the Keychain** instead of a file only its user can read.
 - **An outside review** of the protocol before anybody else's data goes through a hub.

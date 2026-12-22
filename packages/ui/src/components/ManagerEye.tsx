@@ -2,13 +2,14 @@ import type { TrackEvent } from "@aitrack/core";
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { api, desktop } from "../api.ts";
 import { useI18n, type Key } from "../i18n.ts";
-import { agentName, askedOfManager, atWork, formatDuration, formatTime, localMessage, localReason, modelName, problemsOf, PROVIDER_LABEL, untilText, withPerson, type AtWork, type Model } from "../model.ts";
+import { agentName, atWork, formatDuration, formatTime, localMessage, localReason, modelName, problemsOf, PROVIDER_LABEL, untilText, withPerson, type AtWork, type Model } from "../model.ts";
 import type { EyeProject } from "../eyeOverview.ts";
 import { readJson, usePref, usePrefsTick } from "../prefs.ts";
 import { waitingForYou } from "../waiting.ts";
 import { useNow } from "./Info.tsx";
-import { NotDone, Skipped } from "./ManagerNotDone.tsx";
-import { LONG_LOOK_MS, lookMinutes, ManagerLook, runErrorText, sendAndAnswer } from "./ManagerLook.tsx";
+import { Skipped } from "./ManagerNotDone.tsx";
+import { ManagerChat } from "./ManagerChat.tsx";
+import { ManagerLook } from "./ManagerLook.tsx";
 import { HandBack, HandBackAll, tasksWithPerson } from "./PersonControl.tsx";
 import { ShowWindow } from "./ShowWindow.tsx";
 import { CLI_NAME } from "./NewProject.tsx";
@@ -215,23 +216,9 @@ export function ManagerEye({
   // The badge was clicked: once what waits shows, the projection scrolls to it.
   const jump = useRef(false);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const [talkError, setTalkError] = useState<string | null>(null);
-  const send = async (answerFirst = false) => {
-    const text = draft.trim();
-    if (!text || sending) return;
-    setSending(true);
-    setTalkError(null);
-    try {
-      // While a long look goes on, the person may have it stopped so their message is answered first.
-      await (answerFirst ? sendAndAnswer(key, text) : api.messageManager(key, text));
-      setDraft("");
-    } catch (e) {
-      setTalkError((e as Error).message);
-    } finally {
-      setSending(false);
-    }
+  const say = (m: string) => {
+    setFlash(m);
+    window.setTimeout(() => setFlash((cur) => (cur === m ? null : cur)), 6000);
   };
   const toggle = (id: string) => setExpanded((cur) => (cur === id ? null : id));
   const dock = useRef<HTMLDivElement>(null);
@@ -355,8 +342,6 @@ export function ManagerEye({
   const approvals = [...(state.approvals ?? [])].sort((a, b) => Number(Boolean(a.seen)) - Number(Boolean(b.seen))).slice(0, 5);
   const unseen = state.unseen ?? 0;
   const markSeen = (tasks?: string[]) => void api.approvalsSeen(key, tasks).catch(() => undefined);
-  // The last few things the person wrote to the manager, oldest first, with its answers.
-  const talks = state.log.filter((r) => r.message).slice(0, 3).reverse();
   const limits = [...new Map((model.runners?.limits ?? []).map((l) => [l.cli, l])).values()];
   const forYou = lastRun?.forYou.length ?? 0;
   // The other projects a manager runs: a problem in any of them turns the eye red too.
@@ -522,11 +507,8 @@ export function ManagerEye({
                   projectKey={key}
                   live={state.live}
                   className="holo-look"
-                  onInfo={(m) => {
-                    setFlash(m);
-                    window.setTimeout(() => setFlash((cur) => (cur === m ? null : cur)), 6000);
-                  }}
-                  onError={(m) => setTalkError(m)}
+                  onInfo={say}
+                  onError={say}
                 />
               </div>
             )}
@@ -879,63 +861,7 @@ export function ManagerEye({
                 action={<ShowInApp label={t("eye_openManager")} onClick={onOpenManager} />}
               />
             )}
-            <h4 style={line()}>{t("eye_talk")}</h4>
-            {talks.map((run) => (
-              <div key={run.id} className="holo-talk" style={line()}>
-                <p className="holo-you">
-                  <b>{t("eye_you")}:</b> {askedOfManager(run.message!, t)}
-                </p>
-                <p className="holo-answer">
-                  <b>{t("eye_managerSays")}:</b>{" "}
-                  {run.state === "running" ? (
-                    <span className="holo-thinking">{t("eye_thinking")}</span>
-                  ) : run.state === "failed" ? (
-                    <span className="holo-err">{runErrorText(run, t)}</span>
-                  ) : run.state === "stopped" ? (
-                    <span className="holo-thinking">{runErrorText(run, t)}</span>
-                  ) : (
-                    run.reply ?? run.summary ?? "—"
-                  )}
-                </p>
-                <NotDone run={run} className="holo-err" />
-              </div>
-            ))}
-            <div className="holo-input" style={line()}>
-              {state.live && !state.live.acting && now - Date.parse(state.live.startedAt) >= LONG_LOOK_MS && (
-                <div className="holo-look-note">
-                  <span>
-                    {t("look_busyNote", {
-                      n: lookMinutes(state.live, now),
-                      tasks: state.live.about.length ? state.live.about.join(", ") : t("look_projectShort"),
-                    })}
-                  </span>
-                  <button className="holo-go" disabled={sending || !draft.trim()} title={t("look_answerFirstHint")} onClick={() => void send(true)}>
-                    {t("look_answerFirst")}
-                  </button>
-                </div>
-              )}
-              <textarea
-                value={draft}
-                rows={2}
-                maxLength={4000}
-                placeholder={t("eye_talkPlaceholder")}
-                title={t("eye_sendHint")}
-                aria-label={t("eye_talk")}
-                disabled={sending}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    void send();
-                  }
-                  if (e.key === "Escape") e.stopPropagation();
-                }}
-              />
-              <button className="holo-go" disabled={sending || !draft.trim()} onClick={() => void send()}>
-                {sending ? "…" : t("eye_send")}
-              </button>
-            </div>
-            {talkError && <p className="holo-err">{talkError}</p>}
+            <ManagerChat key={key} projectKey={key} state={state} now={now} line={line} />
           </section>
         </>
       )}
