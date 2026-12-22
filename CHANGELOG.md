@@ -23,6 +23,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Cloud (in progress): **setting up the hub from a Lightsail launch script**. Lightsail runs what you paste with `sh`, where `deploy/server-setup.sh` stopped at its first line (`Illegal option -o pipefail`). `docs/cloud/deploy.md` now gives a few lines to paste that fetch the script and run it with bash; started with `sh`, the script says so.
 - The phone app (in progress) took a minute to notice that the phone had no network, and said "live" until then. It now follows the phone between Wi-Fi, mobile data and none within seconds, and still hears what the computer answered meanwhile.
 - The phone app (in progress) forgot the open screen and a half-written answer when Android ended it in the background.
 - Cloud (in progress): a reply from the phone went to the chat a task was planned for, also when another chat had taken it. And what was written to a chat was published as what the chat wrote last.

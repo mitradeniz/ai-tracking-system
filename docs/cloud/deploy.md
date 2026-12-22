@@ -10,9 +10,20 @@ Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the wo
 
 1. **Server.** Lightsail → *Create instance*: region Frankfurt, *Linux/Unix*, *OS Only*, **Ubuntu 24.04 LTS**,
    the plan with 1 GB (7 dollars a month; building the hub needs about 150 MB of memory). Under *Add launch
-   script* paste the whole of [`deploy/server-setup.sh`](../../deploy/server-setup.sh) (change `HUB_HOST` at
-   its top if your host is another one). Tick automatic snapshots. The script installs Docker from Ubuntu's packages, turns on
-   daily security updates, builds the hub from this repository and starts it behind Caddy: 5 to 10 minutes.
+   script* paste these lines, with your own host name if it is another one:
+
+   ```sh
+   #!/bin/sh
+   export HUB_HOST=hub.aitrackingsystem.com
+   curl -fsSL --retry 10 --retry-all-errors -o /root/aitrack-setup.sh \
+     https://raw.githubusercontent.com/mitradeniz/ai-tracking-system/cloud/deploy/server-setup.sh &&
+     bash /root/aitrack-setup.sh
+   ```
+
+   They fetch [`deploy/server-setup.sh`](../../deploy/server-setup.sh) and run it with bash. Do not paste that
+   file itself: Lightsail puts what you paste into a script of its own that runs with `sh`, and the file needs
+   bash. Tick automatic snapshots. The script installs Docker from Ubuntu's packages, turns on daily security
+   updates, builds the hub from this repository and starts it behind Caddy: 5 to 10 minutes.
 2. **Address.** *Networking* → *Create static IP* and attach it to the instance (free while attached).
 3. **Firewall.** In the instance's *Networking* tab: keep HTTP 80, add **HTTPS 443**, and restrict SSH 22 to
    your own address with *Allow Lightsail browser SSH* ticked. Turn IPv6 off: the hub's per-address limits
@@ -21,7 +32,8 @@ Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the wo
    Cloudflare choose *DNS only* (grey cloud), not *Proxied*: the hub is behind Caddy already.
 5. **Check.** `https://<host>/v1/health` answers `{"ok":true,…}`. Caddy asks for the certificate as soon as it
    starts, so if the DNS record came later, start it once more from the browser SSH:
-   `sudo docker restart aitrack-caddy-1`. What the script did is in `/var/log/aitrack-setup.log`.
+   `sudo docker restart aitrack-caddy-1`. What the script did is in `/var/log/aitrack-setup.log`;
+   if that file is not there, the script was not fetched: see `/var/log/cloud-init-output.log`.
 6. **First device.** In the browser SSH: `sudo aitrack-hub-code` prints a code that works once. On your main
    computer: Settings → Cloud, with the hub's address and this code (or
    `aitrack cloud init --hub https://<host> --name "Mac mini" --setup-code <code>`). Do this right after the
