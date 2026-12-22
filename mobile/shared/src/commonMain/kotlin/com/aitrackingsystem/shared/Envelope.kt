@@ -1,23 +1,37 @@
 package com.aitrackingsystem.shared
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlin.random.Random
 
 /** The protocol's constants (docs/cloud/protocol.md); they match packages/core and hub/envelope. */
 object Protocol {
     const val CONTEXT = "aitrack-v1."
+    const val RECORD_CONTEXT = "aitrack-rec-v1."
+    const val CLOCK_SKEW_MS = 60_000L
+    const val MAX_PAYLOAD_CHARS = 64 * 1024
     const val MAX_VALIDITY_MS = 5 * 60_000L
 }
 
+// Fields with a default are written too (kotlinx.serialization leaves them out unless told): the
+// others check every one of them.
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
-data class Jwk(val kty: String = "EC", val crv: String = "P-256", val x: String, val y: String)
+data class Jwk(@EncodeDefault val kty: String = "EC", @EncodeDefault val crv: String = "P-256", val x: String, val y: String)
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
-data class Envelope(val v: Int = 1, val alg: String = "ES256", val kid: String, val payload: String, val sig: String)
+data class Envelope(@EncodeDefault val v: Int = 1, @EncodeDefault val alg: String = "ES256", val kid: String, val payload: String, val sig: String)
+
+/** A code as a person typed it, in the form deviceCode gives; null when it is not one. */
+fun parseDeviceCode(text: String): String? {
+    val t = text.uppercase().filter { !it.isWhitespace() && it != '-' }.replace('O', '0').replace('I', '1').replace('L', '1')
+    return if (t.length == 16 && t.all { it in "0123456789ABCDEFGHJKMNPQRSTVWXYZ" }) t.chunked(4).joinToString("-") else null
+}
 
 /**
  * The phone's signing key. The private key stays in the Secure Enclave (iOS, written in Swift with
@@ -69,8 +83,42 @@ fun deviceCode(jwk: Jwk): String {
     return out.chunked(4).joinToString("-")
 }
 
+/**
+ * What the phone's platform does for encryption. The encryption key is another key than the one it
+ * signs with; it stays in the Secure Enclave (iOS) or the Android Keystore too. AES-GCM gives and
+ * takes the ciphertext with its 16-byte tag at the end. Points are uncompressed: 0x04 ‖ x ‖ y.
+ */
+interface DeviceCrypto {
+    fun encPublicKeyX963(): ByteArray
+
+    /** ECDH with the phone's encryption key: the 32-byte x of the shared point. */
+    fun agree(peerX963: ByteArray): ByteArray
+
+    /** A new key for one message, and its ECDH with the peer. */
+    fun ephemeral(peerX963: ByteArray): EphemeralAgreement
+
+    fun aesGcmSeal(key: ByteArray, nonce: ByteArray, aad: ByteArray, plain: ByteArray): ByteArray
+
+    /** Null when it does not open (changed, or closed for something else). */
+    fun aesGcmOpen(key: ByteArray, nonce: ByteArray, aad: ByteArray, cipher: ByteArray): ByteArray?
+
+    /** ECDSA P-256 / SHA-256: a raw r‖s signature by the key at this point. */
+    fun verify(publicX963: ByteArray, data: ByteArray, signature: ByteArray): Boolean
+
+    /** From the platform's secure random generator. */
+    fun random(size: Int): ByteArray
+}
+
+class EphemeralAgreement(val publicX963: ByteArray, val shared: ByteArray)
+
+fun x963Of(jwk: Jwk): ByteArray {
+    val point = byteArrayOf(4) + Base64Url.decode(jwk.x) + Base64Url.decode(jwk.y)
+    require(jwk.kty == "EC" && jwk.crv == "P-256" && point.size == 65) { "not a P-256 key" }
+    return point
+}
+
 /** Signs envelopes with the phone's key. */
-class EnvelopeSigner(private val signer: DeviceSigner) {
+class EnvelopeSigner(private val signer: DeviceSigner, private val crypto: DeviceCrypto) {
     val jwk: Jwk = jwkOf(signer.publicKeyX963())
     val kid: String = deviceId(jwk)
 
@@ -80,14 +128,28 @@ class EnvelopeSigner(private val signer: DeviceSigner) {
     fun sign(typ: String, aud: String, body: JsonObject, now: Long, ttlMs: Long = 60_000): Envelope {
         val payload = buildJsonObject {
             put("typ", typ)
-            put("jti", Base64Url.encode(Random.nextBytes(16)))
+            put("jti", Base64Url.encode(crypto.random(16)))
             put("iat", now)
             put("exp", now + ttlMs.coerceIn(1_000, Protocol.MAX_VALIDITY_MS))
             put("aud", aud)
             put("body", body)
         }
+        return signed(Protocol.CONTEXT, payload)
+    }
+
+    /** A record: a signed statement without an expiry (Seal.kt). */
+    fun record(typ: String, body: JsonObject, now: Long): Envelope = signed(
+        Protocol.RECORD_CONTEXT,
+        buildJsonObject {
+            put("typ", typ)
+            put("iat", now)
+            put("body", body)
+        },
+    )
+
+    private fun signed(context: String, payload: JsonObject): Envelope {
         val encoded = Base64Url.encode(Json.encodeToString(JsonObject.serializer(), payload).encodeToByteArray())
-        val raw = signer.sign((Protocol.CONTEXT + encoded).encodeToByteArray())
+        val raw = signer.sign((context + encoded).encodeToByteArray())
         val sig = if (raw.size == 64) raw else EcdsaSignature.derToRaw(raw)
         return Envelope(kid = kid, payload = encoded, sig = Base64Url.encode(sig))
     }

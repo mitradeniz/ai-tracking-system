@@ -5,10 +5,12 @@ WORKDIR /src
 COPY go.mod ./
 COPY . .
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/aitrack-hub .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/aitrack-hub . && mkdir /out/data
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/aitrack-hub /aitrack-hub
+# The data folder belongs to the user the hub runs as: a new volume takes its owner from here.
+COPY --from=build --chown=65532:65532 /out/data /data
 USER nonroot:nonroot
 VOLUME ["/data"]
 EXPOSE 8080

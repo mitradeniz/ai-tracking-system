@@ -60,6 +60,24 @@ class KeystoreSigner(private val alias: String = "aitrack-device") : DeviceSigne
     }
 }
 
+/** The phone's encryption key, another key than the one it signs with, in the Android Keystore too (Android 12 and newer). */
+class KeystoreCrypto(private val alias: String = "aitrack-device-enc") : JcaCrypto() {
+    private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+    init {
+        if (!store.containsAlias(alias)) {
+            KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
+                initialize(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_AGREE_KEY).setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1")).build())
+                generateKeyPair()
+            }
+        }
+    }
+
+    override fun encPublicKeyX963(): ByteArray = x963(store.getCertificate(alias).publicKey as ECPublicKey)
+
+    override fun agree(peerX963: ByteArray): ByteArray = agreeWith(store.getKey(alias, null) as PrivateKey, peerX963, "AndroidKeyStore")
+}
+
 /** SharedPreferences for the hub address and the phone's name (no secrets). */
 class AndroidPrefs(context: Context) : Prefs {
     private val p = context.getSharedPreferences("aitrack", Context.MODE_PRIVATE)

@@ -7,14 +7,14 @@ The design keeps the hub, the one part on the internet, from being able to do th
 
 | threat | what stops it |
 |--------|---------------|
-| The hub is taken over | It cannot make a computer run anything: commands are signed by the sending device and checked by the computer against keys **it** trusts. It cannot add a key to that list either: a new key is trusted only when the person types, on that computer, the code the new device shows (made from the device's own key, 80 bits, so the hub cannot offer another key for it), or by an approval signed by a key the computer already trusts. What it can do: delay or drop messages (a revocation too), read what it stores, and **show the phone a false board or conversation**, because documents and events are not signed or encrypted yet. |
-| A session token is stolen | It allows reading the projects' events and documents (until it expires, 12 hours, or the device is revoked). It does not allow sending a command: the hub checks that a command is signed by the session's own device, and the computer checks it again. |
-| A phone or laptop is lost | Revoke it from another device: the hub ends its sessions and streams and takes nothing from it any more, and the computers that are connected drop its key and every key it approved. A computer that was off then keeps the key in its own list (the hub refuses it all the same): run `aitrack cloud untrust <id>` there. Keys on phones live in the Secure Enclave / Android Keystore and are not exportable. |
-| A captured envelope is sent again | Each has a unique id and expires within 5 minutes; verifiers remember ids until they expire. |
+| The hub is taken over | It cannot make a computer run anything: commands are signed by the sending device and checked by the computer against keys **it** trusts. It cannot add a key to that list either: a new key is trusted only when the person types, on that computer, the code the new device shows (made from the device's own key, 80 bits, so the hub cannot offer another key for it), or by an approval signed by a key the computer already trusts. It cannot read tasks, conversations or commands, nor show the phone a false board: content is encrypted for the devices the person approved and signed by the computer that wrote it. What it can do: delay or drop messages (a revocation too), hold back news (the phone shows when the board was written), see who, when and how much, and tell two computers that each of them manages a project. |
+| A session token is stolen | It gives the hub's own view: closed content, sizes and times (until it expires, 12 hours, or the device is revoked). It does not allow reading content or sending a command: the hub checks that a command is signed by the session's own device, and the computer checks it again. |
+| A phone or laptop is lost | Revoke it from another device: the hub ends its sessions and streams and takes nothing from it any more, and computers drop its key and every key it approved, at once or when they are next on. What is published from then on is encrypted with a new key that it does not get; what it could read before, it may have kept. Keys on phones live in the Secure Enclave / Android Keystore and are not exportable. |
+| A captured envelope is sent again | Each has a unique id and expires within 5 minutes; verifiers remember ids until they expire. A computer writes a command's id down before it runs it, so a restart does not make it run again. An old approval sent again does not bring back a device that was taken out since. |
 | A high-risk command (raising a chat's access) | Only from a *strong* key: one that asks for Face ID or a fingerprint every time it signs. A key that is not strong cannot approve one that is. |
 | Someone registers devices | Registration is rate limited per address; a new device waits (10 minutes) until an active device approves it with the code on the new device's screen. The first device needs the one-time setup code the hub writes to its data folder. |
 | Its settings on a computer are changed | `trust.json` and `policy.json` are read again before each command, so taking a key out or allowing less counts at once, without a restart. A policy file that cannot be read allows nothing but a ping. |
-| A chat is tricked (prompt injection) or makes a mistake | Not the hub's job: see the plan (a separate macOS user for chats, a narrow GitHub token, protected `main`, no production secrets on the computer). |
+| A chat is tricked (prompt injection) or makes a mistake | Not the hub's job: see the plan (a separate macOS user for chats, a narrow GitHub token, protected `main`, no production secrets on the computer). Until then a chat with full access can read this computer's keys (`~/.aitrack/cloud`) like any program of the same user, and act as this computer towards devices that trust it. |
 
 ## The hub
 
@@ -31,10 +31,11 @@ The design keeps the hub, the one part on the internet, from being able to do th
 
 ## Not done yet
 
-- **End-to-end encryption and signatures** of events and documents: today the hub (and so its
-  operator) can read them and change what the phone shows. Planned: content encrypted and signed on
-  the devices, the hub sees only numbers and times.
-- **Catching up on approvals and revocations** made while a computer was off.
+- **What the hub still sees**: device names, project ids (from the plan's `project.id`), document names,
+  sizes and times.
+- **Gaps in the events** a device sends are not noticed yet (`seq` is there for it).
+- **The computer's keys in the Keychain** instead of a file only its user can read.
+- **An outside review** of the protocol before anybody else's data goes through a hub.
 - **Passkeys** for signing in from a browser on the final domain (`aitrackingsystem.com`).
 - **Strong keys on the phone** (the Kotlin app makes a Secure Enclave / Keystore key that asks for
   biometrics): designed, see `mobile/`.

@@ -28,21 +28,25 @@ final class SecureEnclaveSigner: NSObject, DeviceSigner {
     }
 
     func publicKeyX963() -> KotlinByteArray {
-        return kotlin(key.publicKey.x963Representation)
+        return kotlinBytes(key.publicKey.x963Representation)
     }
 
     func sign(data: KotlinByteArray) -> KotlinByteArray {
-        let bytes = Data((0..<Int(data.size)).map { UInt8(bitPattern: data.get(index: Int32($0))) })
+        let bytes = swiftData(data)
         // rawRepresentation is r‖s, 64 bytes, as the protocol sends it.
         let signature = try! key.signature(for: bytes)
-        return kotlin(signature.rawRepresentation)
+        return kotlinBytes(signature.rawRepresentation)
     }
+}
 
-    private func kotlin(_ data: Data) -> KotlinByteArray {
-        let out = KotlinByteArray(size: Int32(data.count))
-        for (i, b) in data.enumerated() { out.set(index: Int32(i), value: Int8(bitPattern: b)) }
-        return out
-    }
+func swiftData(_ bytes: KotlinByteArray) -> Data {
+    return Data((0..<Int(bytes.size)).map { UInt8(bitPattern: bytes.get(index: Int32($0))) })
+}
+
+func kotlinBytes(_ data: Data) -> KotlinByteArray {
+    let out = KotlinByteArray(size: Int32(data.count))
+    for (i, b) in data.enumerated() { out.set(index: Int32(i), value: Int8(bitPattern: b)) }
+    return out
 }
 
 enum Keychain {

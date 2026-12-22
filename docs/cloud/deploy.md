@@ -23,11 +23,12 @@ network. Nothing runs AI on the server: chats and the manager run on your comput
    docker run --rm -v aitrack_hub-data:/data busybox cat /data/setup-code
    ```
 
-   On your main computer: `aitrack cloud init --hub https://<host> --name "Mac mini" --setup-code <code>`.
-   The code works once and is deleted.
+   On your main computer: Settings → Cloud, with the hub's address and this code (or
+   `aitrack cloud init --hub https://<host> --name "Mac mini" --setup-code <code>`). The code works once
+   and is deleted.
 5. **Other devices** register without the code and wait. Each shows a code of its own (16 characters);
-   type it on an active computer: `aitrack cloud approve <code>`. Take it from the device's own screen,
-   not from anywhere else.
+   type it on an active computer: Settings → Cloud → Approve a device (or `aitrack cloud approve
+   <code>`). Take it from the device's own screen, not from anywhere else.
 
 `aitrack` is not put on the PATH by the desktop app yet: from a built clone, use
 `node packages/server/dist/cli.js cloud …`.

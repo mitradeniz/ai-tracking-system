@@ -1,0 +1,45 @@
+package com.aitrackingsystem.shared
+
+import io.ktor.client.HttpClient
+import io.ktor.client.HttpClientConfig
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.sse.SSE
+import io.ktor.client.plugins.sse.sse
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.header
+import io.ktor.client.request.request
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpMethod
+import io.ktor.http.contentType
+
+/** The engine of each platform (OkHttp, Darwin, Java). */
+expect fun httpClient(config: HttpClientConfig<*>.() -> Unit): HttpClient
+
+class KtorTransport : Transport {
+    private val client = httpClient {
+        followRedirects = false
+        install(SSE)
+        install(HttpTimeout)
+    }
+
+    override suspend fun request(method: String, url: String, token: String?, body: String?): HttpAnswer {
+        val res = client.request(url) {
+            this.method = HttpMethod.parse(method)
+            timeout { requestTimeoutMillis = 20_000 }
+            if (token != null) header("Authorization", "Bearer $token")
+            if (body != null) {
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }
+        }
+        return HttpAnswer(res.status.value, res.bodyAsText())
+    }
+
+    override suspend fun events(url: String, token: String, onEvent: suspend (HubEvent) -> Unit) {
+        client.sse(url, request = { header("Authorization", "Bearer $token") }) {
+            incoming.collect { e -> onEvent(HubEvent(e.event ?: "message", e.data ?: "")) }
+        }
+    }
+}

@@ -2,8 +2,9 @@ package com.aitrackingsystem.app
 
 import androidx.compose.ui.window.ComposeUIViewController
 import com.aitrackingsystem.shared.AppModel
+import com.aitrackingsystem.shared.DeviceCrypto
 import com.aitrackingsystem.shared.DeviceSigner
 import com.aitrackingsystem.shared.IosPrefs
 
-/** Called from Swift with the Secure Enclave signer (iosApp/SecureEnclaveSigner.swift). */
-fun MainViewController(signer: DeviceSigner) = ComposeUIViewController { App(AppModel(signer, IosPrefs())) }
+/** Called from Swift with the Secure Enclave's keys (iosApp/SecureEnclaveSigner.swift, SecureEnclaveCrypto.swift). */
+fun MainViewController(signer: DeviceSigner, crypto: DeviceCrypto) = AppModel(signer, crypto, IosPrefs()).let { model -> ComposeUIViewController { App(model) } }

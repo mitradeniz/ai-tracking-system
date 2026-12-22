@@ -269,7 +269,7 @@ export function LeadNote({ model }: { model: Model }) {
   const lead = model.runners?.lead;
   if (!lead || lead.here) return null;
   return (
-    <span className="badge lead-note" title={t("cloud_leadNoteHint")}>
+    <span className="count lead-note" title={t("cloud_leadNoteHint")}>
       ☁ {lead.name ? t("cloud_leadNote", { name: lead.name }) : t("cloud_leadUnknown")}
     </span>
   );

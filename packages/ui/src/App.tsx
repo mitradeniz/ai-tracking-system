@@ -409,11 +409,11 @@ export function App() {
                           {counts.done}/{counts.total}
                         </b>
                       </span>
+                      {model && <LeadNote model={model} />}
                     </div>
                   )}
                   <span className="spacer" />
                   <div className="header-actions">
-                    {model && <LeadNote model={model} />}
                     {model && (
                       <AutoDispatch
                         model={model}

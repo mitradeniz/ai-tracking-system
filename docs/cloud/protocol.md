@@ -1,8 +1,8 @@
 # Cloud protocol (v1)
 
 How the hub, the computers (nodes) and the apps talk. The hub is a thin relay written in Go with the
-standard library only (`hub/`); the rest is TypeScript (`packages/core/src/cloud.ts`,
-`packages/server/src/cloud/`) and Kotlin (`mobile/`).
+standard library only (`hub/`); the rest is TypeScript (`packages/core/src/cloud.ts`, `seal.ts`,
+`packages/server/src/cloud/`) and Kotlin (`mobile/`). What the hub stores and carries is closed to it.
 
 ## Keys and device ids
 
@@ -12,6 +12,10 @@ non-extractable keys in a browser, Secure Enclave on iOS, Android Keystore, a 06
 
 A device's **id** (`kid`) is `d_` followed by the first 22 base64url characters of SHA-256 over the
 uncompressed public point (`0x04 ‖ x ‖ y`). Public keys travel as JWK: `{"kty":"EC","crv":"P-256","x":…,"y":…}`.
+
+Every device has a second P-256 key pair, for encryption (ECDH). Its public key is stated in a record
+(below) signed with the first: `device.enc`, body `{enc: <JWK>}`. A device sends it when it registers;
+whoever encrypts to a device takes the key only from a record that the device's own signing key signed.
 
 A device's **code** is what a person types to approve it: the first 80 bits of the same hash in
 Crockford's base32, in fours (`ZB67-5247-BFSA-60HD`). Each device works it out from its own key and
@@ -48,9 +52,62 @@ A verifier checks, in order: shape, that the signer is a key it trusts, that the
 the signature, the type, the audience, the times, and that the `jti` was not seen before. Test
 vectors shared by every implementation: `protocol/vectors/envelope.json`.
 
+A `device.trust` or `device.revoke` envelope kept by the hub is also taken after it expired (a computer
+that was off): see Trust.
+
+## Records
+
+A record is a signed statement without an expiry; it never makes anybody do something. It has an
+envelope's shape, its signature covers `aitrack-rec-v1.` + `payload`, and its payload is
+`{typ, iat, body}`. A record never passes for an envelope, nor an envelope for a record.
+
+| `typ` | body |
+|-------|------|
+| `device.enc` | `{enc}`: the signer's encryption key |
+| `key.grant` | `{project, key, to, box}`: the signer's content key of a project, for device `to` |
+| `result` | `{cmd, box}`: how the command with id `cmd` went |
+
+## Boxes: for one device
+
+`{epk, n, c}`: an ephemeral P-256 public key, a 12-byte nonce and AES-256-GCM ciphertext with its tag
+(base64url). The key is HKDF-SHA256 (32 zero bytes as salt) of the ECDH secret of `epk` and the
+receiver's encryption key, with this `info`, which is also the additional data:
+
+```
+<context>\n<purpose>\n<from kid>\n<to kid>\n<epk.x>\n<epk.y>
+```
+
+| what | context | purpose |
+|------|---------|---------|
+| a command's content | `aitrack-box-v1` | `command` |
+| a result `{ok, detail}` | `aitrack-box-v1` | `result:<command jti>` |
+| a content key (32 bytes) | `aitrack-grant-v1` | `<project>\n<key id>` |
+
+A box taken out of one message opens in no other: who sent it, to whom and what for are part of its key.
+
+## Content: for the devices a computer trusts
+
+Events and documents are stored as `{v: 1, kid, key, n, c, sig}`. The writer encrypts
+`{at, seq, body}` (JSON) with AES-256-GCM under its content key `key`; the additional data is
+
+```
+aitrack-seal-v1\n<project>\n<slot>\n<kid>\n<key>\n<n>
+```
+
+with slot `doc:<name>` or `event:<oid>`, and `sig` is its signature over that text, a newline and `c`.
+So content opens only where it was written, and a reader (who has the key too) cannot write in the
+writer's name. `seq` grows with each content a device writes to a place: an older one put back in its
+place is refused by a reader that saw the newer one, and `at` is shown to the person.
+
+Each device has its own content key per project. It gives it to every device it trusts (`key.grant`
+records, kept by the hub) and makes a new one when one of them is no longer trusted.
+
+Test vectors for records, boxes and content: `protocol/vectors/seal.json`.
+
 ## Commands
 
-`body`: `{"project": "<hub project id>", "action": "<action>", "args": { … }}`.
+The envelope's `body` is `{"box": …}`; in the box:
+`{"project": "<hub project id>", "action": "<action>", "args": { … }}`.
 
 | action | args | risk |
 |--------|------|------|
@@ -76,12 +133,24 @@ default: every low action). The outcome goes back to the sender and into the com
   `aitrack cloud trust <code>`, with the code on the other device's screen), or when an
   approval (`device.trust`) is signed by a key it already trusts. A key that is not strong cannot
   bring in a strong one. A revocation signed by a trusted key drops the key and every key it brought in.
+- The hub keeps approvals and revocations. A computer that was off takes them later, in the order they
+  were signed (`iat`), each checked the same way. It remembers when a key was taken out, by a
+  revocation or by the person: an approval signed before that never brings the key back.
+- A phone trusts the computer whose code the person typed on it, and the devices that one approved.
 - An id, a name or a state in the hub's device list is the hub's word: whoever reads the list works the
   id out from the key.
 
+## Which computer manages a project
+
+The manager and automatic dispatch of a project run on the device that holds its `lead` lease: taken for
+30 seconds, renewed every 10. A device stops 5 seconds before its lease runs out, by the wall clock and
+by a clock that never goes back. Without the hub, a computer goes on only when no other device asked for
+the lease in the last day (the hub names them as `seekers`). Only the lead publishes the project's
+documents; events come from the computer they happened on.
+
 ## Documents a computer publishes
 
-The hub stores documents per project without reading them. A computer publishes, when they change:
+Closed as above. A computer publishes, when they change:
 
 - `board`: `{v, project: {id, name}, counts, tasks: [{id, title, status, agent?, reason?, last?}]}`,
   computed by the app's own rules (`packages/core`), so the phone shows the board without them.
@@ -95,7 +164,7 @@ Sign-in gives a session token (12 hours); send it as `Authorization: Bearer <tok
 | method and path | who | what |
 |-----------------|-----|------|
 | `GET /health` | anyone | `{ok, hub, version}` |
-| `POST /devices` | anyone (rate limited) | register `{name, kind: node\|app\|browser, jwk, strong?, setupCode?}`. With the setup code (first device only): active owner. Otherwise pending until `pairUntil` (10 minutes) |
+| `POST /devices` | anyone (rate limited) | register `{name, kind: node\|app\|browser, jwk, enc, strong?, setupCode?}` (`enc`: its `device.enc` record). With the setup code (first device only): active owner. Otherwise pending until `pairUntil` (10 minutes) |
 | `POST /auth/challenge` | active device | `{kid}` → `{challenge}` (1 minute) |
 | `POST /auth/session` | active device | `{envelope}` of type `auth` for the hub's id with `{challenge}` → `{token, exp}` |
 | `DELETE /auth/session` | session | sign out |
@@ -103,15 +172,17 @@ Sign-in gives a session token (12 hours); send it as `Authorization: Bearer <tok
 | `POST /devices/approve` | session | `{envelope}` of type `device.trust` signed by the session's device; must match the key, kind and strength that registered |
 | `POST /devices/revoke` | session | `{envelope}` of type `device.revoke`; the last active device cannot be revoked |
 | `GET /projects`, `PUT /projects/{id}` | session | list; create or rename `{name}` (`id`: `[a-z0-9][a-z0-9-]{0,63}`, the plan's `project.id`) |
-| `POST /projects/{id}/events` | session | `{events: [{oid, event}]}` (≤ 500, each ≤ 64 KB); numbered in arrival order; the same `oid` from the same device is kept once |
+| `POST /projects/{id}/events` | session | `{events: [{oid, event}]}` (≤ 500, each ≤ 128 KB, closed by the sender: anything else is refused); numbered in arrival order; the same `oid` from the same device is kept once |
 | `GET /projects/{id}/events?after=&limit=` | session | `{events: [{seq, at, origin, oid, event}], last}` |
 | `GET /projects/{id}/docs/{name}` (`?rev=`) | session | `{rev, at, by, body}` |
-| `PUT /projects/{id}/docs/{name}` | session | `{base, body}`: a new revision on top of `base`; `409 {rev}` if another came first |
+| `PUT /projects/{id}/docs/{name}` | session | `{base, body}`: a new revision on top of `base`, closed by the sender; `409 {rev}` if another came first |
 | `GET /projects/{id}/docs/{name}/history` | session | revisions, newest first, without bodies |
-| `GET/POST/DELETE /projects/{id}/leases/{name}` | session | the lead lease: `POST {ttlMs ≤ 60000}` takes or renews; `409` with the holder; `epoch` goes up when the holder changes |
+| `POST /projects/{id}/keys` | session | `{grants}`: `key.grant` records signed by the session's device, each for an active device |
+| `GET /projects/{id}/keys` (`?given=1`) | session | the grants for this device; or which key it gave to whom |
+| `GET/POST/DELETE /projects/{id}/leases/{name}` | session | the lead lease: `POST {ttlMs ≤ 60000}` takes or renews; `409` with the holder; `epoch` goes up when the holder changes; `seekers`: other devices that asked in the last minute (`GET ?seek=1` counts as asking) |
 | `POST /commands` | session | `{envelope}` signed by the session's device for an active device; queued until it expires |
 | `GET /commands/{jti}` | sender or target | `waiting`, `delivered`, `done` with its result |
-| `POST /commands/{jti}/result` | target | `{ok, detail}`, once |
+| `POST /commands/{jti}/result` | target | `{record}`: a `result` record, once |
 | `GET /stream?projects=a,b&after=a:12,b:40` | session | server-sent events (below) |
 
 ## Stream
@@ -125,7 +196,8 @@ what happens; commands waiting for the device come right after `hello`.
 | `event` | `{project, seq, at, origin, oid, event}` |
 | `doc` | `{project, name, rev, at, by}` |
 | `command` | `{envelope}` (only to its target) |
-| `result` | `{jti, from, ok, detail, at}` (only to the sender) |
+| `result` | `{jti, from, record, at}` (only to the sender) |
+| `key` | `{project, from, key}`: a content key was given to this device |
 | `device` | `{kid, state, envelope}` approvals and revocations, for computers to check against their own trust |
 | `lease` | `{project, name, holder, until, epoch}` |
 

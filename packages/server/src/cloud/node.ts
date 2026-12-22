@@ -13,7 +13,7 @@
  * - manages a project only while it holds the project's lead lease (lead.ts).
  */
 
-import { appendFile, open, readFile, stat } from "node:fs/promises";
+import { appendFile, open, readFile, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import {
@@ -196,6 +196,10 @@ export class NodeFiles {
   }
   get keys() {
     return path.join(this.dir, "keys.json");
+  }
+  /** Commands accepted in the last minutes: none of them runs again after a restart. */
+  get seen() {
+    return path.join(this.dir, "seen.jsonl");
   }
   get lead() {
     return path.join(this.dir, "lead.json");
@@ -382,6 +386,8 @@ export interface CommandOutcome {
  */
 export class CommandRunner {
   private seen = new NonceCache();
+  /** Writes an accepted command's id down before it runs. */
+  private accepted: (jti: string, exp: number) => Promise<void> = async () => undefined;
   constructor(
     private readonly me: { kid: string; encPrivate: CryptoKeyLike },
     private readonly trust: TrustStore,
@@ -390,12 +396,36 @@ export class CommandRunner {
     private readonly leads: (hubId: string) => boolean = () => true,
   ) {}
 
+  /** Keeps the accepted ids in a file too: a hub that sends an envelope again after a restart gets nowhere. */
+  async remember(file: string): Promise<this> {
+    const now = Date.now();
+    const live: string[] = [];
+    for (const line of (await readFile(file, "utf8").catch(() => "")).split("\n")) {
+      try {
+        const o = JSON.parse(line) as { jti?: unknown; exp?: unknown };
+        if (typeof o.jti !== "string" || typeof o.exp !== "number" || o.exp < now) continue;
+        this.seen.add(o.jti, o.exp, now);
+        live.push(line);
+      } catch {
+        // The last line, cut short.
+      }
+    }
+    await writeFile(file, live.map((l) => `${l}\n`).join(""), { mode: 0o600 });
+    this.accepted = (jti, exp) => appendFile(file, `${JSON.stringify({ jti, exp })}\n`, { mode: 0o600 });
+    return this;
+  }
+
   async run(value: unknown): Promise<CommandOutcome & { jti?: string; from?: string; action?: string; project?: string }> {
     const env = parseEnvelope(value) as Envelope | null;
     const jti = env ? peekPayload(env)?.jti : undefined;
     await this.trust.load();
     const v = await verifyEnvelope(value, (kid) => this.trust.get(kid)?.jwk, { aud: this.me.kid, types: ["command"], seen: this.seen });
     if (!v.ok) return { ok: false, detail: `refused: ${v.error}`, jti, from: env?.kid };
+    try {
+      await this.accepted(v.payload.jti, v.payload.exp);
+    } catch (e) {
+      return { ok: false, detail: `refused: its id could not be written down (${(e as Error).message})`, jti, from: v.kid };
+    }
     const cmd = parseCommand(await unboxJson("command", v.kid, this.me.kid, this.me.encPrivate, (v.payload.body as { box?: unknown }).box));
     if (!cmd) return { ok: false, detail: "refused: not a command this app knows", jti, from: v.kid };
     const base = { jti, from: v.kid, action: cmd.action, project: cmd.project };
@@ -576,7 +606,7 @@ export class CloudNode {
     this.client = new HubClient(config, key, this.fetchImpl);
     this.keys = new ContentKeys(this.files.keys);
     this.lead = await new Lead(this.client, key.kid, this.files.lead, () => config.lead ?? "first", (p) => this.leadChanged(p)).load();
-    this.runner = new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.lead.leads(p));
+    this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.lead.leads(p)).remember(this.files.seen);
     this.pusher = new EventPusher(this.client, this.files, this.eventsDir, (p, slot, seq, body) => this.seal(p, slot, seq, body));
     this.leadTimer = setInterval(() => void this.leadTick(), RENEW_MS);
     this.leadTimer.unref?.();

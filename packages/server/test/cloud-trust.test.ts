@@ -4,11 +4,11 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { deviceCode, deviceId, encKeyRecord, exportPublicJwk, generateDeviceKey, generateEncKey, newPayload, peekPayload, signEnvelope, type Envelope, type PublicJwk } from "@aitrack/core";
+import { boxJson, deviceCode, deviceId, encKeyRecord, exportPublicJwk, generateDeviceKey, generateEncKey, newPayload, peekPayload, signEnvelope, type Envelope, type PublicJwk } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { startServer } from "../src/index.ts";
 import { Lead } from "../src/cloud/lead.ts";
-import { DEFAULT_POLICY, HubError, readPolicy, TrustStore, type HubDevice } from "../src/cloud/node.ts";
+import { CommandRunner, DEFAULT_POLICY, deviceKey, HubError, NodeFiles, readPolicy, TrustStore, type HubDevice, type NodeActions } from "../src/cloud/node.ts";
 
 // What a hub that was taken over could do while the person approves a device: it answers as it likes.
 let dir: string;
@@ -306,6 +306,32 @@ describe("which computer manages a project", () => {
     expect(first.leads("p")).toBe(false);
     await pass(other, 40_000, second);
     expect(second.leads("p")).toBe(true);
+  });
+});
+
+describe("commands", () => {
+  it("runs one only once, also when the hub sends it again after a restart", async () => {
+    const mac = await deviceKey(new NodeFiles(path.join(dir, "mac")));
+    const phone = await deviceKey(new NodeFiles(path.join(dir, "phone")));
+    const trust = new TrustStore(path.join(dir, "t2", "trust.json"));
+    await trust.addLocal(phone.jwk, "Phone");
+    const ran: string[] = [];
+    const none = async () => "ok";
+    const actions: NodeActions = { projects: () => [{ key: "p", hubId: "demo", name: "Demo" }], run: async (_k, t) => (ran.push(t), "started"), reply: none, handBack: none, stopRuns: none, stopLook: none, message: none, board: () => null, manager: () => null };
+    const start = () => new CommandRunner(mac, trust, () => DEFAULT_POLICY, actions).remember(path.join(dir, "seen.jsonl"));
+    const send = async (task: string, from = phone, body?: object) =>
+      signEnvelope(from.sign, from.kid, newPayload("command", mac.kid, body ?? { box: await boxJson("command", from.kid, mac.kid, mac.enc, { project: "demo", action: "task.run", args: { task } }) }));
+    const first = await send("T-01");
+    let runner = await start();
+    expect(await runner.run(first)).toMatchObject({ ok: true });
+    expect(await runner.run(first)).toMatchObject({ ok: false, detail: "refused: replayed" });
+    runner = await start();
+    expect(await runner.run(first)).toMatchObject({ ok: false, detail: "refused: replayed" });
+    expect(ran).toEqual(["T-01"]);
+    // In the clear, or closed for somebody else: not a command.
+    expect(await runner.run(await send("T-02", phone, { project: "demo", action: "task.run", args: { task: "T-02" } }))).toMatchObject({ ok: false });
+    expect(await runner.run(await send("T-02", phone, { box: await boxJson("command", mac.kid, mac.kid, mac.enc, { project: "demo", action: "task.run", args: { task: "T-02" } }) }))).toMatchObject({ ok: false });
+    expect(ran).toEqual(["T-01"]);
   });
 });
 

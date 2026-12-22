@@ -16,12 +16,18 @@ kotlin {
     }
 
     sourceSets {
+        // Java's cryptography, the same on Android and on the JVM: a source of both.
+        androidMain { kotlin.srcDir("src/jcaMain/kotlin") }
+        jvmMain { kotlin.srcDir("src/jcaMain/kotlin") }
         commonMain.dependencies {
             implementation(libs.ktor.client.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.kotlinx.coroutines.core)
         }
         commonTest.dependencies {
+            implementation(libs.kotlin.test)
+        }
+        jvmTest.dependencies {
             implementation(libs.kotlin.test)
         }
         androidMain.dependencies {

@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.aitrackingsystem.shared.AppModel
 import com.aitrackingsystem.shared.ProjectView
 import com.aitrackingsystem.shared.UiState
+import com.aitrackingsystem.shared.nowMillis
 
 /** The app: set up (pair with a computer), then projects, each with its board and its manager. */
 @Composable
@@ -47,7 +48,7 @@ fun App(model: AppModel) {
                     UiState.Stage.Setup -> Setup(state, model)
                     UiState.Stage.Waiting -> Waiting(state)
                     UiState.Stage.Ready -> {
-                        val selected = state.projects.find { it.project.id == state.selected }
+                        val selected = state.projects.find { it.id == state.selected }
                         if (selected == null) Projects(state, model) else Project(selected, model)
                     }
                 }
@@ -60,12 +61,15 @@ fun App(model: AppModel) {
 private fun Setup(state: UiState, model: AppModel) {
     var url by remember { mutableStateOf(state.hubUrl.ifBlank { "https://hub.aitrackingsystem.com" }) }
     var name by remember { mutableStateOf(state.name.ifBlank { "Phone" }) }
+    var code by remember { mutableStateOf("") }
     Text("Connect to your hub", style = MaterialTheme.typography.headlineSmall)
     Spacer(Modifier.height(12.dp))
     OutlinedTextField(url, { url = it }, label = { Text("Hub address") }, modifier = Modifier.fillMaxWidth())
     OutlinedTextField(name, { name = it }, label = { Text("This phone's name") }, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(code, { code = it.uppercase() }, label = { Text("Your computer's code") }, placeholder = { Text("XXXX-XXXX-XXXX-XXXX") }, modifier = Modifier.fillMaxWidth())
+    Text("On your computer: Settings, Cloud. Type it from that screen; it lets this phone know your computer, whatever the hub says.", style = MaterialTheme.typography.bodySmall)
     Spacer(Modifier.height(12.dp))
-    Button(onClick = { model.register(url.trim(), name.trim()) }) { Text("Register") }
+    Button(enabled = name.isNotBlank() && code.isNotBlank(), onClick = { model.register(url.trim(), name.trim(), code) }) { Text("Connect") }
     Spacer(Modifier.height(12.dp))
     Text("This phone's code: ${state.code}", style = MaterialTheme.typography.bodySmall)
 }
@@ -74,11 +78,11 @@ private fun Setup(state: UiState, model: AppModel) {
 private fun Waiting(state: UiState) {
     Text("Waiting for approval", style = MaterialTheme.typography.headlineSmall)
     Spacer(Modifier.height(12.dp))
-    Text("On your computer run:")
-    Text("aitrack cloud approve", style = MaterialTheme.typography.bodyLarge)
+    Text("On your computer, under Settings, Cloud, Approve a device, type:")
+    Spacer(Modifier.height(8.dp))
     Text(state.code, style = MaterialTheme.typography.headlineMedium)
     Spacer(Modifier.height(12.dp))
-    Text("Type the code from this screen. It belongs to this phone's key alone.", style = MaterialTheme.typography.bodySmall)
+    Text("The code is made from this phone's own key: no other device has it.", style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -86,10 +90,10 @@ private fun Projects(state: UiState, model: AppModel) {
     Text("Projects", style = MaterialTheme.typography.headlineSmall)
     Spacer(Modifier.height(8.dp))
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(state.projects, key = { it.project.id }) { p ->
-            Card(Modifier.fillMaxWidth().clickable { model.select(p.project.id) }) {
+        items(state.projects, key = { it.id }) { p ->
+            Card(Modifier.fillMaxWidth().clickable { model.select(p.id) }) {
                 Column(Modifier.padding(12.dp)) {
-                    Text(p.project.name, style = MaterialTheme.typography.titleMedium)
+                    Text(p.name, style = MaterialTheme.typography.titleMedium)
                     val c = p.board?.counts.orEmpty()
                     Text("${c["done"] ?: 0}/${c["total"] ?: 0} done · ${c["blocked"] ?: 0} blocked · ${c["review"] ?: 0} in review", style = MaterialTheme.typography.bodySmall)
                     if (p.manager?.running == true) Text("The manager is looking…", style = MaterialTheme.typography.bodySmall)
@@ -102,11 +106,13 @@ private fun Projects(state: UiState, model: AppModel) {
 @Composable
 private fun Project(view: ProjectView, model: AppModel) {
     var tab by remember { mutableStateOf(0) }
-    val id = view.project.id
+    val id = view.id
     Row {
         TextButton(onClick = { model.select(null) }) { Text("‹ Projects") }
     }
-    Text(view.project.name, style = MaterialTheme.typography.headlineSmall)
+    Text(view.name, style = MaterialTheme.typography.headlineSmall)
+    // Who wrote what is shown, and when: a hub that holds back news shows as an old time.
+    Text("${view.computerName ?: "No computer publishes it yet"}${view.at?.let { " · ${ago(nowMillis() - it)}" } ?: ""}", style = MaterialTheme.typography.bodySmall)
     Row {
         TextButton(onClick = { tab = 0 }) { Text(if (tab == 0) "• Board" else "Board") }
         TextButton(onClick = { tab = 1 }) { Text(if (tab == 1) "• Manager" else "Manager") }
@@ -128,13 +134,20 @@ private fun Board(view: ProjectView, model: AppModel) {
                     (t.reason ?: t.last)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     if (t.status == "blocked" || t.status == "review") {
                         Row {
-                            TextButton(onClick = { model.send(view.project.id, "task.handBack", mapOf("task" to t.id)) }) { Text("Hand to the manager") }
+                            TextButton(onClick = { model.send(view.id, "task.handBack", mapOf("task" to t.id)) }) { Text("Hand to the manager") }
                         }
                     }
                 }
             }
         }
     }
+}
+
+private fun ago(ms: Long) = when (val minutes = (ms / 60_000).coerceAtLeast(0)) {
+    0L -> "now"
+    in 1..59 -> "$minutes min ago"
+    in 60..1439 -> "${minutes / 60} h ago"
+    else -> "${minutes / 1440} days ago"
 }
 
 private fun order(status: String) = when (status) {
@@ -153,7 +166,7 @@ private fun Manager(view: ProjectView, model: AppModel) {
     if (m?.running == true) {
         Row {
             Text("Looking…", modifier = Modifier.padding(end = 8.dp))
-            OutlinedButton(onClick = { model.send(view.project.id, "manager.stop", mapOf("then" to "leave")) }) { Text("Stop") }
+            OutlinedButton(onClick = { model.send(view.id, "manager.stop", mapOf("then" to "leave")) }) { Text("Stop") }
         }
     }
     LazyColumn(Modifier.fillMaxWidth().height(380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -166,7 +179,7 @@ private fun Manager(view: ProjectView, model: AppModel) {
     }
     OutlinedTextField(text, { text = it }, label = { Text("Write to the manager") }, modifier = Modifier.fillMaxWidth())
     Button(enabled = text.isNotBlank(), onClick = {
-        model.send(view.project.id, "manager.message", mapOf("text" to text.trim()))
+        model.send(view.id, "manager.message", mapOf("text" to text.trim()))
         text = ""
     }) { Text("Send") }
 }
