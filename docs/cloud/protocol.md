@@ -228,8 +228,10 @@ Closed as above. A computer publishes, when they change:
 ### `board`
 
 `{v, project: {id, name}, counts, chats?: [{id, name}], tasks: […], waiting?: […]}`. Example with every field:
-`protocol/vectors/phone.json`. Today a computer writes only `v`, `project`, `counts` and, in a task, `id`,
-`title`, `status`, `agent`, `reason` and `last`; the rest is agreed on here and is built next.
+`protocol/vectors/phone.json`. Written by `packages/server/src/cloud/board.ts`, by the rule in
+`packages/core/src/needs.ts`. Not there yet: a task's `computer` (computers do not share one board), and the
+four new commands in `can` (`task.answer`, `task.show`, `task.later`, `task.stop`), which computers still
+refuse. So today a phone shows what waits with its options, and answers in words with `task.reply`.
 
 A task:
 
@@ -240,11 +242,11 @@ A task:
 | `agent?` | the chat that has it, else the one it is planned for; its name is in `chats` |
 | `waitsFor?` | the tasks it waits for (at most 20) |
 | `reason?` | why it is blocked or failed (300 characters) |
-| `last?` | what its chat wrote last (1000 characters; 300 when it is done or was not started) |
+| `last?` | what its chat wrote last (1000 characters; 300 when it is done or was not started); not what was written to it |
 | `at?` | when something last happened to it |
 | `later?` | `{at, by: person\|manager, note?}`: held back until then |
 | `computer?` | the device id of the computer its chat is on, when it is not the writer |
-| `can?` | the commands that do something for this task now. The phone shows buttons for these and no others; the computer checks again when one comes |
+| `can?` | the commands that do something for this task now, of the ones this computer's policy lets through. The phone shows buttons for these and no others; the computer checks again when one comes |
 
 `waiting` is what only the person can move on, oldest first, at most 50. It is the desktop app's *Needs you*:
 one rule, worked out by the computer and never by the phone. A task may be in it more than once (a question
@@ -266,13 +268,24 @@ each), so "2 tasks wait for you" counts tasks, not entries.
 It can be answered when the task's `can` has `task.answer`. Otherwise the phone shows the question and no
 buttons for it.
 
+An entry goes when the question is answered, when the task is handed back to the manager, or when the task's
+status changes: the computer publishes the board again within about 3 seconds. An answer in words
+(`task.reply`, or the same in the app) closes the chat's questions from before it; what still needs one is asked
+again, with a new `id`. A permission stays until it is given or the chat goes on without it. (The desktop app
+still shows a question answered in words until the chat's next report.)
+
 **No blind yes.** What is `strong` has `choices` only when `question` or `detail` says exactly what they allow.
 When that is cut, or cannot be said without something that never goes in, there are none, and it is answered at
-the computer.
+the computer. Today only two sorts have them: the command that a chat's Terminal window asks for, when the app
+reads that question in the window itself, and a permission that the chat named with its value. Refused steps, a
+sandbox the app only guessed, full access and trust in a folder have none. Options that would read the same
+once a path is cut are left out too, also when nothing is `strong`.
 
 **What never goes in**: prompts, the plan's texts (a task's description, instructions, acceptance), the `fix` of
 a problem, what an option tells the chat (`reply`), environment variables and keys. A path on the computer in
-somebody's words is cut to its last part.
+somebody's words is cut to its last part, and `•••` stands where a value or a key was. They are found by how they
+look (`packages/server/src/cloud/words.ts`), before the text is cut to its length: a second line behind the
+encryption, not a promise that every secret is known as one.
 
 What waits is part of `board` and not a document of its own: a question and its task are always of the same
 moment and under one signature, and the hub, which sees documents' names and when they change, does not learn

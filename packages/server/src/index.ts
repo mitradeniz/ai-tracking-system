@@ -127,7 +127,9 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       return `started ${task} (${r.id})`;
     },
     reply: async (key, task, text) => {
-      const agent = manager.context(key).board.byId.get(task)?.task.agent;
+      // The chat that has the task, which may not be the one it was planned for.
+      const view = manager.context(key).board.byId.get(task);
+      const agent = view?.runtime.agent ?? view?.task.agent;
       if (!agent) throw new Error(`Unknown task "${task}".`);
       if (!text.trim()) throw new Error("Nothing to send.");
       await runs.reply(key, agent, text, task, { person: true });
@@ -153,10 +155,10 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     },
     addImage: async (key, bytes) => (await supervisor.addImage(key, Buffer.from(bytes))).id,
     readImage: async (key, id) => readFile(supervisor.image(key, id).path),
-    board: (key) => {
+    board: (key, allow) => {
       try {
         const { project, board } = manager.context(key);
-        return boardDoc(project, board);
+        return boardDoc({ project, board, runners: runs.state(key), manager: supervisor.state(key), windowAsks: (agent) => runs.terminals.of(key, agent)?.question, allow });
       } catch {
         return null;
       }
@@ -196,16 +198,21 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     }, 500);
     timer.unref?.();
   });
-  // The manager's state changes on its own (a look starts, a step): published at most every 3 seconds.
-  let managerTimer: NodeJS.Timeout | null = null;
-  supervisor.on("manager", () => {
-    if (managerTimer || !cloud) return;
-    managerTimer = setTimeout(() => {
-      managerTimer = null;
+  // The manager's state changes on its own (a look starts, a step), and so does how the chats run (one
+  // is busy, a task is the person's or was handed back, held back until a time): published at most every
+  // 3 seconds, and only what changed.
+  let stateTimer: NodeJS.Timeout | null = null;
+  const stateChanged = () => {
+    if (stateTimer || !cloud) return;
+    stateTimer = setTimeout(() => {
+      stateTimer = null;
       void cloud?.publishAll();
     }, 3000);
-    managerTimer.unref?.();
-  });
+    stateTimer.unref?.();
+  };
+  supervisor.on("manager", stateChanged);
+  runs.on("runners", stateChanged);
+  runs.on("run", stateChanged);
   // Before anything starts by itself: whether another computer manages a project has to be known first.
   await restartCloud();
   await runs.init();

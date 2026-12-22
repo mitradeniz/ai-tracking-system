@@ -54,8 +54,6 @@ import {
   type Envelope,
   type FileRef,
   type PublicJwk,
-  type Board,
-  type ProjectFile,
 } from "@aitrack/core";
 import { createHash } from "node:crypto";
 import { ContentKeys, HubReader } from "./content.ts";
@@ -64,6 +62,7 @@ import { readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.t
 
 export { ContentKeys, HubReader } from "./content.ts";
 export { TrustStore, type HubDevice, type TrustedKey } from "./trust.ts";
+export { boardDoc, waitingNow, type BoardState, type WaitingItem } from "./board.ts";
 
 export interface CloudConfig {
   /** The hub's address, e.g. https://hub.aitrackingsystem.com */
@@ -126,29 +125,15 @@ export interface NodeActions {
   /** Images of the messages: one that came is kept here (its id), one that is here is read. */
   addImage(key: string, bytes: Uint8Array): Promise<string>;
   readImage(key: string, id: string): Promise<Uint8Array>;
-  /** What the phone shows: the board, and the manager's state (published as the hub documents "board" and "manager"). */
-  board(key: string): unknown;
+  /**
+   * What the phone shows: the board, and the manager's state (published as the hub documents "board" and
+   * "manager"). "allow": the commands this computer takes for the project now, for the buttons it offers.
+   */
+  board(key: string, allow: readonly CommandAction[]): unknown;
   manager(key: string): unknown;
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-
-/** The board as the hub document "board": what each task is doing, for the phone (no plan text, no prompts). */
-export function boardDoc(project: ProjectFile, board: Board): Record<string, unknown> {
-  return {
-    v: 1,
-    project: { id: hubProjectId(project.project.id), name: project.project.name },
-    counts: board.counts,
-    tasks: board.tasks.map((v) => ({
-      id: v.task.id,
-      title: clip(v.task.title, 200),
-      status: v.status,
-      ...(v.task.agent && { agent: v.task.agent }),
-      ...(v.runtime.reason && { reason: clip(v.runtime.reason, 300) }),
-      ...(v.runtime.lastMessage && { last: clip(v.runtime.lastMessage, 300) }),
-    })),
-  };
-}
 
 interface MessageLike {
   id: string;
@@ -831,7 +816,7 @@ export class CloudNode {
         for (const p of this.actions.projects()) {
           if (!this.lead.leads(p.hubId)) continue;
           await this.tell(p.hubId);
-          await this.publish(p.hubId, "board", this.actions.board(p.key));
+          await this.publish(p.hubId, "board", this.actions.board(p.key, await this.allowed(p.hubId)));
           await this.publish(p.hubId, "manager", this.actions.manager(p.key));
         }
       } while (this.publishAgain && !this.stopped);
@@ -840,6 +825,12 @@ export class CloudNode {
     } finally {
       this.publishing = false;
     }
+  }
+
+  /** The commands this computer's policy lets through for a project. */
+  private async allowed(project: string): Promise<readonly CommandAction[]> {
+    const policy = await readPolicy(this.files.policy);
+    return policy.projects?.length && !policy.projects.includes(project) ? [] : policy.allow;
   }
 
   private async publish(project: string, name: string, body: unknown): Promise<void> {
