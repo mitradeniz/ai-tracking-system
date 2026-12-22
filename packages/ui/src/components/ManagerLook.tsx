@@ -96,8 +96,8 @@ export function ManagerLook({
 }
 
 /** The person writes to the manager while a long look goes on: send it, stop the look, and have it answer first. */
-export async function sendAndAnswer(projectKey: string, text: string): Promise<ManagerState> {
-  const sent = await api.messageManager(projectKey, text);
+export async function sendAndAnswer(projectKey: string, text: string, images: string[] = []): Promise<ManagerState> {
+  const sent = await api.messageManager(projectKey, text, images);
   try {
     return await api.stopManagerLook(projectKey, "answer");
   } catch (e) {
@@ -112,6 +112,7 @@ export function runErrorText(run: ManagerRun, t: ReturnType<typeof useI18n>["t"]
   if (run.state === "stopped") {
     if (run.error === "Stopped by the person, to look again.") return t("look_stoppedRunAgain");
     if (run.error === "Stopped by the person, to answer them first.") return t("look_stoppedRunAnswer");
+    if (run.replaced) return t("chat_stoppedEdit");
     return t("look_stoppedRun");
   }
   if (run.stalled) return t("look_stalledRun");

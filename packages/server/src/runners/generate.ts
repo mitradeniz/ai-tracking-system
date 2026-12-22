@@ -70,6 +70,8 @@ export interface PromptRequest {
   readTools?: string[];
   /** More folders it may read. */
   addDirs?: string[];
+  /** Images that belong to the prompt (their paths are in it): for a CLI that takes them with the prompt (Codex). */
+  images?: string[];
   /**
    * Stop it when it writes nothing for this long (a command that waits, a network that hangs). A
    * command given a time of its own is waited for until that time is up, and graceMs more.
@@ -139,6 +141,7 @@ export class ProjectGenerator {
       cwd,
       newSessionId: randomUUID(),
       ...(req.addDirs?.length && { addDirs: req.addDirs.filter((d) => existsSync(d)) }),
+      ...(req.images?.length && { images: req.images }),
     });
     // Claude Code's plan mode answers with a plan instead of the file. In its default mode it may read
     // files, and anything that would change them is refused, because nobody is there to approve it.

@@ -361,6 +361,8 @@ export interface BuildInput {
   interactive?: boolean;
   /** Claude Code, interactive: extra settings as a JSON string (the tracker's hooks), passed with --settings. */
   settings?: string;
+  /** Images to give with the prompt (Codex); the others open them by the path in the prompt. */
+  images?: string[];
 }
 
 /**
@@ -409,6 +411,8 @@ export function buildInvocation(input: BuildInput): Invocation {
         // Other folders it may write to, besides its working folder (the plan's repository, the ones allowed for it).
         for (const dir of addDirs) if (dir.startsWith("/")) args.push("--add-dir", dir);
       } else args.push("--dangerously-bypass-approvals-and-sandbox");
+      // One value each ("=": the option takes several, and would swallow what comes after it).
+      for (const image of input.images ?? []) args.push(`--image=${image}`);
       if (model) args.push("-m", model);
       if (effort) args.push("-c", `model_reasoning_effort="${effort}"`);
       args.push(...extra);

@@ -9,6 +9,7 @@ import { useEyeHidden } from "./ManagerEye.tsx";
 import { CLI_NAME, GENERATORS, useProviders } from "./NewProject.tsx";
 import { waitingForYou } from "../waiting.ts";
 import { ACTIONS, NotDone, Skipped } from "./ManagerNotDone.tsx";
+import { MessageImage } from "./ManagerChat.tsx";
 import { ManagerLook, RunTrail, runErrorText } from "./ManagerLook.tsx";
 
 
@@ -240,7 +241,7 @@ function ApprovalEntry({
   );
 }
 
-function RunEntry({ run, lang, onOpenTask }: { run: ManagerRun; lang: string; onOpenTask?: (id: string) => void }) {
+function RunEntry({ run, projectKey, lang, onOpenTask }: { run: ManagerRun; projectKey: string; lang: string; onOpenTask?: (id: string) => void }) {
   const { t } = useI18n();
   return (
     <div className={`mgr-run mgr-${run.state}`}>
@@ -260,6 +261,13 @@ function RunEntry({ run, lang, onOpenTask }: { run: ManagerRun; lang: string; on
             .split("\n\n")
             .map((m) => askedOfManager(m, t))
             .join("\n\n")}
+          {run.messages?.some((m) => m.images?.length) && (
+            <div className="chat-images">
+              {run.messages.flatMap((m) => m.images ?? []).map((id) => (
+                <MessageImage key={id} projectKey={projectKey} id={id} />
+              ))}
+            </div>
+          )}
         </div>
       )}
       {run.reply && (
@@ -556,7 +564,7 @@ export function ManagerDialog({
         ) : (
           <div className="mgr-log">
             {state.log.slice(0, 15).map((run) => (
-              <RunEntry key={run.id} run={run} lang={lang} onOpenTask={onOpenTask} />
+              <RunEntry key={run.id} run={run} projectKey={key} lang={lang} onOpenTask={onOpenTask} />
             ))}
           </div>
         )}

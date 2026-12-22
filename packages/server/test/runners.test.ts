@@ -3673,6 +3673,97 @@ describe("Terminal runs (computer use)", () => {
     }
   });
 
+  it("lets the person change or take back what they wrote to the manager, and attach images to it", { timeout: 40000 }, async () => {
+    process.env.FAKE_FORMAT = "claude";
+    process.env.FAKE_PARTIAL = "1";
+    clearAutoModeCache();
+    const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    const poll = async (check: (state: any) => boolean, ms = 10000) => {
+      const end = Date.now() + ms;
+      let state = await managerState();
+      while (!check(state) && Date.now() < end) {
+        await new Promise((r) => setTimeout(r, 80));
+        state = await managerState();
+      }
+      return state;
+    };
+    const url = `/api/projects/${key}/manager`;
+    const looks = async () => (await invocations()).filter((i) => i.stdin.includes("You are the manager"));
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("not much of a picture")]);
+    const upload = (body: Buffer | string, auth = true, type = "image/png") =>
+      fetch(`${running.url}${url}/images`, { method: "POST", headers: { "content-type": type, ...(auth && { "x-aitrack-token": TOKEN }) }, body: body as never });
+    try {
+      process.env.FAKE_MANAGER_SCENARIO = "slow";
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [], summary: "looked", reply: "Bakıyorum." });
+      await call("POST", url, { enabled: false, provider: "claude", binary: FAKE });
+
+      // An image: only with the token, only a picture by its bytes, and read back the same way.
+      expect((await upload(png, false)).status).toBe(401);
+      expect((await upload("<svg onload=alert(1)>", true, "image/svg+xml")).status).toBe(415);
+      expect((await upload("<html>not an image at all</html>")).status).toBe(415);
+      const { id: image } = (await (await upload(png)).json()) as { id: string };
+      expect(image).toMatch(/^img-.*\.png$/);
+      expect((await fetch(`${running.url}${url}/images/${image}`)).status).toBe(401);
+      const back = await fetch(`${running.url}${url}/images/${image}`, { headers: { "x-aitrack-token": TOKEN } });
+      expect(back.headers.get("content-type")).toBe("image/png");
+      expect(Buffer.from(await back.arrayBuffer()).equals(png)).toBe(true);
+      for (const bad of ["..%2F..%2Frunners.json", "%2Fetc%2Fpasswd", "img-x-00000000.png"]) expect((await fetch(`${running.url}${url}/images/${bad}`, { headers: { "x-aitrack-token": TOKEN } })).status, bad).toBe(404);
+      expect((await call("POST", `${url}/message`, { text: "bak", images: ["../../runners.json"] })).status).toBe(400);
+
+      // The first message is read; two more wait.
+      await call("POST", `${url}/message`, { text: "T3 ne durumda?", images: [image] });
+      let state = await poll((m) => Boolean(m.live?.last));
+      const reading = state.log[0].messages[0];
+      expect(reading).toMatchObject({ text: "T3 ne durumda?", images: [image] });
+      const first = (await looks()).at(-1)!;
+      expect(first.stdin).toMatch(new RegExp(`> \\[attached image 1: /.*/manager/images/${key}/${image}\\]`));
+      expect(first.stdin).toContain("open each with your file-reading tool");
+      expect(first.args.join(" ")).toContain(path.join("manager", "images", key));
+      await call("POST", `${url}/message`, { text: "bunu da sor" });
+      state = (await call("POST", `${url}/message`, { text: "yanlış yazdım" })).json;
+      expect(state.queued.map((m: { text: string }) => m.text)).toEqual(["bunu da sor", "yanlış yazdım"]);
+      const [keep, drop] = state.queued as { id: string }[];
+      // One that waits: changed where it is, or taken back.
+      state = (await call("POST", `${url}/message/edit`, { id: keep!.id, text: "bunu da sorar mısın?" })).json;
+      expect(state.queued[0]).toMatchObject({ id: keep!.id, text: "bunu da sorar mısın?", edited: true });
+      expect((await call("POST", `${url}/message/unsend`, { id: drop!.id }, false)).status).toBe(401);
+      state = (await call("POST", `${url}/message/unsend`, { id: drop!.id })).json;
+      expect(state.queued.map((m: { id: string }) => m.id)).toEqual([keep!.id]);
+      expect((await call("POST", `${url}/message/unsend`, { id: reading.id })).json.error).toMatch(/stop it instead/);
+      expect((await call("POST", `${url}/message/edit`, { id: keep!.id, text: "  " })).status).toBe(400);
+
+      // The one it reads: the look stops and starts over with the new text; what waited comes with it.
+      const before = (await looks()).length;
+      delete process.env.FAKE_MANAGER_SCENARIO;
+      expect((await call("POST", `${url}/message/edit`, { id: reading.id, text: "T4 ne durumda?", images: [image] })).status).toBe(202);
+      state = await poll((m) => m.log[0]?.state === "done");
+      expect(state.log[1]).toMatchObject({ state: "stopped", replaced: true, error: "Stopped by the person, who changed their message." });
+      expect(state.log[0].messages.map((m: { text: string; edited?: boolean }) => [m.text, m.edited])).toEqual([["T4 ne durumda?", true], ["bunu da sorar mısın?", true]]);
+      expect(state.log[0].reply).toBe("Bakıyorum.");
+      expect(state.queued).toBeUndefined();
+      const second = (await looks()).at(-1)!;
+      expect((await looks()).length).toBe(before + 1);
+      // It is not told about the message as it was, nor that its look was stopped.
+      expect(second.stdin).not.toContain("T3 ne durumda?");
+      expect(second.stdin).not.toContain("yanlış yazdım");
+      expect(second.stdin).not.toContain("YOUR LAST LOOK DID NOT END");
+      // Answered: it stays as it is. An image alone is a message too, and a later look still finds the earlier one.
+      expect((await call("POST", `${url}/message/edit`, { id: reading.id, text: "T5?" })).json.error).toMatch(/answered that message already/);
+      const other = ((await (await upload(png)).json()) as { id: string }).id;
+      await call("POST", `${url}/message`, { text: "", images: [other] });
+      state = await poll((m) => m.log[0]?.state === "done" && m.log[0]?.messages?.[0]?.images?.[0] === other);
+      expect(state.log[0].messages[0]).toMatchObject({ text: "", images: [other] });
+      const third = (await looks()).at(-1)!;
+      expect(third.stdin).toContain(`/${other}]`);
+      expect(third.stdin).toContain(`/${image}]`);
+    } finally {
+      delete process.env.FAKE_MANAGER_SCENARIO;
+      delete process.env.FAKE_MANAGER_ANSWER;
+      delete process.env.FAKE_PARTIAL;
+      clearAutoModeCache();
+    }
+  });
+
   it("stops a look that writes nothing for too long, looks again once told where it stalled, and fails the second time", { timeout: 40000 }, async () => {
     await running.close();
     running = await startServer({ port: 0, dataDir: path.join(dir, "data"), projects: [file], watch: false, controlToken: TOKEN, managerDelayMs: 80, managerProviders: PROVIDERS_HERE, managerQuietMs: 700, managerGraceMs: 300 });
@@ -3988,6 +4079,11 @@ describe("Terminal runs (computer use)", () => {
     expect(existsSync(promptFile)).toBe(false);
     expect(existsSync(script)).toBe(false);
     await rm(work, { recursive: true, force: true });
+  });
+
+  it("gives Codex the images of a prompt one by one, so none swallows what comes after it", () => {
+    const codex = buildInvocation({ runner: { ...DEFAULT_RUNNER, provider: "codex", access: "readonly" }, prompt: "look", cwd: "/w", newSessionId: "s", images: ["/i/a.png", "/i/b.jpg"] });
+    expect(codex.args.slice(-3)).toEqual(["--image=/i/a.png", "--image=/i/b.jpg", "-"]);
   });
 
   it("keeps the Terminal settings of a Claude chat and refuses an app name that is not one", () => {

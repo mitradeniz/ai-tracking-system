@@ -1,7 +1,7 @@
 import { neededPermission, type NeededPermission } from "@aitrack/core";
 import type { Agent, BoardStatus, Reason, Task, TaskIssue, TaskSnapshot, TrackEvent } from "@aitrack/core";
 import { explainStep, modelLabel, parseLimitReason, REFUSED, watchKind, type RefusedStep, type WatchKind } from "@aitrack/core";
-import type { ChatRunner, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
+import type { ChatRunner, ManagerRun, ManagerState, PersonMessage, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
 export interface Model {
@@ -142,6 +142,12 @@ export function localError(message: string, t: T): string {
   if (message === "The manager is off.") return t("err_managerOff");
   if (message === "The manager is not looking at this project now.") return t("err_notLooking");
   if (message === "The manager is carrying out what it decided; it ends in a moment.") return t("err_lookActing");
+  if (message.startsWith("The manager answered that message already")) return t("err_chatAnswered");
+  if (message.startsWith("The manager is reading that message")) return t("err_chatReading");
+  if (message.startsWith("Too many messages wait")) return t("err_chatFull");
+  if (message.startsWith("Attach a PNG, JPEG")) return t("err_chatImageType");
+  if (message.startsWith("The image is larger than")) return t("err_chatImageBig");
+  if (message.startsWith("An image of the message is not there")) return t("err_chatImageGone");
   const nothing = /^(\S+) is (\w+): there is nothing to check\.$/.exec(message);
   if (nothing) return t("err_nothingToCheck", { task: nothing[1]!, status: t(`status_${nothing[2]}` as Key) });
   let m = /^The project's code folder does not exist yet: (.+) \(settings\.repoPath in the project file\)\./.exec(message);
@@ -657,6 +663,43 @@ export function askedOfManager(message: string, t: T): string {
   const m = /^🧭 Check (\S+)$/.exec(message);
   if (m) return t("mgr_checkAsked", { task: m[1]! });
   return message;
+}
+
+/** What the person wrote to the manager and what became of it, as the chat in the eye shows it. */
+export interface Talk {
+  key: string;
+  messages: PersonMessage[];
+  /** The look that read it, unless it waits. */
+  run?: ManagerRun;
+  /** It has not been read yet. */
+  queued?: boolean;
+  /** It waits because the look that read it did not end well. */
+  last?: ManagerRun;
+}
+
+/**
+ * The conversation with the manager, oldest first: each message once, with the look that read it last
+ * (one read again after a failure is not shown twice), then the messages that wait.
+ */
+export function managerTalks(state: Pick<ManagerState, "log" | "queued">): Talk[] {
+  const queued = state.queued ?? [];
+  const later = new Set(queued.map((m) => m.id));
+  const talks: Talk[] = [];
+  // Newest first, as the log is.
+  for (const run of state.log) {
+    if (!run.message || run.replaced) continue;
+    // From before messages had an id: one text, as it was written.
+    const messages = run.messages ?? [{ id: run.id, text: run.message, at: run.startedAt }];
+    const rest = messages.filter((m) => !later.has(m.id));
+    for (const m of messages) later.add(m.id);
+    if (rest.length) talks.push({ key: run.id, messages: rest, run });
+  }
+  talks.reverse();
+  for (const m of queued) {
+    const last = state.log.find((r) => !r.replaced && r.state !== "running" && r.messages?.some((x) => x.id === m.id));
+    talks.push({ key: m.id, messages: [m], queued: true, ...(last && { last }) });
+  }
+  return talks;
 }
 
 /** The open Terminal window a task runs in, if any. */
