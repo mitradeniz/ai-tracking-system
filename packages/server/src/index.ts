@@ -11,7 +11,8 @@ import { Supervisor } from "./runners/supervisor.ts";
 import path from "node:path";
 import { defaultDataDir, Store, sweepTempFiles } from "./store.ts";
 import { CloudAdmin } from "./cloud/admin.ts";
-import { boardDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type NodeActions } from "./cloud/node.ts";
+import { boardDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type BoardState, type NodeActions } from "./cloud/node.ts";
+import { taskActions } from "./cloud/tasks.ts";
 
 export { createHttpServer, VERSION } from "./http.ts";
 export { HttpError, ProjectManager } from "./manager.ts";
@@ -120,21 +121,18 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const url = `http://127.0.0.1:${port}`;
   manager.serverUrl = url;
 
+  /** What the phone's board is made from, and what an answer from the phone is compared with. */
+  const boardState = (key: string): BoardState => {
+    const { project, board } = manager.context(key);
+    return { project, board, runners: runs.state(key), manager: supervisor.state(key), windowAsks: (agent) => runs.terminals.of(key, agent)?.question };
+  };
   const actions: NodeActions = {
     projects: () => hubProjects(manager.list().map((p) => ({ key: p.key, id: p.id ?? undefined, name: p.name }))),
     run: async (key, task) => {
       const r = await runs.start(key, task);
       return `started ${task} (${r.id})`;
     },
-    reply: async (key, task, text) => {
-      // The chat that has the task, which may not be the one it was planned for.
-      const view = manager.context(key).board.byId.get(task);
-      const agent = view?.runtime.agent ?? view?.task.agent;
-      if (!agent) throw new Error(`Unknown task "${task}".`);
-      if (!text.trim()) throw new Error("Nothing to send.");
-      await runs.reply(key, agent, text, task, { person: true });
-      return `sent to ${agent}`;
-    },
+    tasks: taskActions({ manager, runs, state: boardState }),
     handBack: async (key, task) => ((await runs.handBack(key, task, "app")) ? `${task} is the manager's again` : `${task} was not with you`),
     stopRuns: async (key) => `stopped ${(await runs.stopAll(key)).stopped}`,
     stopLook: async (key, then) => {
@@ -157,8 +155,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     readImage: async (key, id) => readFile(supervisor.image(key, id).path),
     board: (key, allow) => {
       try {
-        const { project, board } = manager.context(key);
-        return boardDoc({ project, board, runners: runs.state(key), manager: supervisor.state(key), windowAsks: (agent) => runs.terminals.of(key, agent)?.question, allow });
+        return boardDoc({ ...boardState(key), allow });
       } catch {
         return null;
       }

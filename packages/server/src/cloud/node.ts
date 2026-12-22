@@ -20,6 +20,7 @@ import {
   boxJson,
   closeFile,
   COMMAND_ACTIONS,
+  CommandResultSchema,
   deviceId,
   encKeyOf,
   encKeyRecord,
@@ -38,6 +39,7 @@ import {
   parseCommand,
   parseEnvelope,
   parseFileRef,
+  parseTaskCommand,
   peekPayload,
   publicJwk,
   sealContent,
@@ -54,10 +56,14 @@ import {
   type Envelope,
   type FileRef,
   type PublicJwk,
+  type ResultCode,
+  type TaskCommand,
+  type TaskCommandArgs,
 } from "@aitrack/core";
 import { createHash } from "node:crypto";
 import { ContentKeys, HubReader } from "./content.ts";
 import { Lead, RENEW_MS, type LeadRole, type LeadState } from "./lead.ts";
+import { Refusal, type TaskActions } from "./tasks.ts";
 import { readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 
 export { ContentKeys, HubReader } from "./content.ts";
@@ -83,8 +89,16 @@ export interface Policy {
   projects?: string[];
 }
 
+/**
+ * What a policy file that names no commands ("allow" left out) stands for: the commands there were when
+ * such files could first be written. Someone who wrote one narrowed what this computer takes, so a command
+ * that came later is taken only when their file names it. This list does not grow.
+ */
+const FIRST_ACTIONS: CommandAction[] = ["ping", "task.run", "task.reply", "task.handBack", "run.stop", "manager.stop", "manager.message", "manager.edit", "manager.unsend", "manager.image", "stop.all"];
+
+/** Without a policy file: every low action. */
 export const DEFAULT_POLICY: Policy = {
-  allow: ["ping", "task.run", "task.reply", "task.handBack", "run.stop", "manager.stop", "manager.message", "manager.edit", "manager.unsend", "manager.image", "stop.all"],
+  allow: [...FIRST_ACTIONS, "task.answer", "task.show", "task.later", "task.stop"],
 };
 
 /**
@@ -101,7 +115,7 @@ export async function readPolicy(file: string): Promise<Policy> {
   try {
     const p = JSON.parse(text) as Partial<Policy> | null;
     const list = (v: unknown) => v === undefined || (Array.isArray(v) && v.every((x) => typeof x === "string"));
-    if (p && typeof p === "object" && !Array.isArray(p) && list(p.allow) && list(p.projects)) return { ...DEFAULT_POLICY, ...p };
+    if (p && typeof p === "object" && !Array.isArray(p) && list(p.allow) && list(p.projects)) return { allow: FIRST_ACTIONS, ...p };
   } catch {
     // Not JSON.
   }
@@ -113,7 +127,8 @@ export interface NodeActions {
   /** Local projects: their key and their hub id. */
   projects(): Array<{ key: string; hubId: string; name: string }>;
   run(key: string, task: string): Promise<string>;
-  reply(key: string, task: string, text: string): Promise<string>;
+  /** Writing to a task's chat, and what the phone's task screen does (tasks.ts). */
+  tasks: TaskActions;
   handBack(key: string, task: string): Promise<string>;
   stopRuns(key: string): Promise<string>;
   stopLook(key: string, then: "leave" | "again" | "answer"): Promise<string>;
@@ -391,8 +406,10 @@ export class HubClient {
   async openResult(jti: string, from: { kid: string; jwk: PublicJwk }, record: unknown): Promise<CommandOutcome | null> {
     const p = await verifyRecord<{ cmd?: unknown; box?: unknown }>(record, from.jwk, "result");
     if (!p || p.body.cmd !== jti) return null;
-    const o = (await unboxJson(`result:${jti}`, from.kid, this.key.kid, this.key.encPrivate, p.body.box)) as Partial<CommandOutcome> | undefined;
-    return o && typeof o.ok === "boolean" ? { ok: o.ok, detail: String(o.detail ?? "") } : null;
+    const o = CommandResultSchema.safeParse(await unboxJson(`result:${jti}`, from.kid, this.key.kid, this.key.encPrivate, p.body.box));
+    if (!o.success) return null;
+    const { ok, detail, code } = o.data;
+    return { ok, detail, ...(code && { code }) };
   }
 
   /** The stream of events, commands and results; ends when the connection does. */
@@ -411,7 +428,12 @@ export class HubClient {
 export interface CommandOutcome {
   ok: boolean;
   detail: string;
+  /** Why it was not done, for the phone to say in its own language. */
+  code?: ResultCode;
 }
+
+/** Commands about which tasks go out: for the computer that manages the project. */
+const FOR_LEAD: ReadonlySet<CommandAction> = new Set(["task.run", "task.handBack", "task.later"]);
 
 /**
  * Runs a command that came over the hub, after every check. Never throws: whatever happens is the
@@ -469,31 +491,48 @@ export class CommandRunner {
     const jti = env ? peekPayload(env)?.jti : undefined;
     await this.trust.load();
     const v = await verifyEnvelope(value, (kid) => this.trust.get(kid)?.jwk, { aud: this.me.kid, types: ["command"], seen: this.seen });
-    if (!v.ok) return { ok: false, detail: `refused: ${v.error}`, jti, from: env?.kid };
+    if (!v.ok) return { ok: false, code: "refused", detail: `refused: ${v.error}`, jti, from: env?.kid };
     try {
       await this.accepted(v.payload.jti, v.payload.exp);
     } catch (e) {
-      return { ok: false, detail: `refused: its id could not be written down (${(e as Error).message})`, jti, from: v.kid };
+      return { ok: false, code: "refused", detail: `refused: its id could not be written down (${(e as Error).message})`, jti, from: v.kid };
     }
     const cmd = parseCommand(await unboxJson("command", v.kid, this.me.kid, this.me.encPrivate, (v.payload.body as { box?: unknown }).box));
-    if (!cmd) return { ok: false, detail: "refused: not a command this app knows", jti, from: v.kid };
+    if (!cmd) return { ok: false, code: "invalid", detail: "refused: not a command this app knows", jti, from: v.kid };
     const base = { jti, from: v.kid, action: cmd.action, project: cmd.project };
-    if (COMMAND_ACTIONS[cmd.action] === "high" && !this.trust.get(v.kid)?.strong) return { ...base, ok: false, detail: "refused: this needs a key that asks for the person (Face ID, fingerprint)" };
+    if (COMMAND_ACTIONS[cmd.action] === "high" && !this.trust.get(v.kid)?.strong) return { ...base, ok: false, code: "strong", detail: "refused: this needs a key that asks for the person (Face ID, fingerprint)" };
     const policy = await this.policy();
-    if (!policy.allow.includes(cmd.action)) return { ...base, ok: false, detail: `refused: ${cmd.action} is not allowed on this computer` };
-    if (policy.projects?.length && !policy.projects.includes(cmd.project)) return { ...base, ok: false, detail: "refused: this computer does not take commands for that project" };
+    if (!policy.allow.includes(cmd.action)) return { ...base, ok: false, code: "refused", detail: `refused: ${cmd.action} is not allowed on this computer` };
+    if (policy.projects?.length && !policy.projects.includes(cmd.project)) return { ...base, ok: false, code: "refused", detail: "refused: this computer does not take commands for that project" };
     if (cmd.action === "ping") return { ...base, ok: true, detail: "pong" };
     const local = this.actions.projects().find((p) => p.hubId === cmd.project);
-    if (!local) return { ...base, ok: false, detail: "this computer does not have that project" };
-    // The manager of a project is on one computer at a time: this one may not be it any more.
-    if (cmd.action.startsWith("manager.") && !this.leads(cmd.project)) return { ...base, ok: false, detail: "another computer manages this project now: send it again" };
+    if (!local) return { ...base, ok: false, code: "elsewhere", detail: "this computer does not have that project" };
+    // The manager of a project is on one computer at a time, and it hands the tasks out: this one may not be
+    // it any more. (Stopping is done by whoever is asked.)
+    const leads = this.leads(cmd.project);
+    if (!leads && (cmd.action.startsWith("manager.") || FOR_LEAD.has(cmd.action))) return { ...base, ok: false, code: "elsewhere", detail: "another computer manages this project now: send it again" };
+    /** What one of the task screen's commands was given, checked. */
+    const given = <A extends TaskCommand>(action: A): TaskCommandArgs<A> => {
+      const args = parseTaskCommand(action, cmd.args);
+      if (!args) throw new Refusal("invalid", `${action} was not given what it takes`);
+      return args;
+    };
     const arg = (name: string) => (typeof cmd.args?.[name] === "string" ? (cmd.args[name] as string) : "");
     try {
       switch (cmd.action) {
         case "task.run":
           return { ...base, ok: true, detail: await this.actions.run(local.key, arg("task")) };
         case "task.reply":
-          return { ...base, ok: true, detail: await this.actions.reply(local.key, arg("task"), arg("text").slice(0, 20_000)) };
+          return { ...base, ok: true, detail: await this.actions.tasks.reply(local.key, arg("task"), arg("text").slice(0, 20_000)) };
+        case "task.answer":
+          // Whether the key is strong is what this computer noted when it was approved, not what the command says.
+          return { ...base, ok: true, detail: await this.actions.tasks.answer(local.key, given("task.answer"), Boolean(this.trust.get(v.kid)?.strong)) };
+        case "task.show":
+          return { ...base, ok: true, detail: await this.actions.tasks.show(local.key, given("task.show").task) };
+        case "task.later":
+          return { ...base, ok: true, detail: await this.actions.tasks.later(local.key, given("task.later")) };
+        case "task.stop":
+          return { ...base, ok: true, detail: await this.actions.tasks.stop(local.key, given("task.stop").task) };
         case "task.handBack":
           return { ...base, ok: true, detail: await this.actions.handBack(local.key, arg("task")) };
         case "run.stop":
@@ -522,10 +561,12 @@ export class CommandRunner {
           return { ...base, ok: true, detail: await this.actions.stopLook(local.key, then === "again" || then === "answer" ? then : "leave") };
         }
         default:
-          return { ...base, ok: false, detail: `${cmd.action} is not done by this version yet` };
+          return { ...base, ok: false, code: "invalid", detail: `${cmd.action} is not done by this version yet` };
       }
     } catch (e) {
-      return { ...base, ok: false, detail: (e as Error).message.slice(0, 1000) };
+      // A computer that does not manage the project may just not have that chat: another one does.
+      const code = e instanceof Refusal ? (e.code === "gone" && !leads ? "elsewhere" : e.code) : undefined;
+      return { ...base, ok: false, ...(code && { code }), detail: (e as Error).message.slice(0, 1000) };
     }
   }
 }
@@ -926,7 +967,7 @@ export class CloudNode {
     if (secret) said.detail = "sent";
     await appendFile(this.files.log, JSON.stringify({ at: new Date().toISOString(), ...said }) + "\n", { mode: 0o600 }).catch(() => undefined);
     // The one who asked sees what became of it at once, not with the next change.
-    if (outcome.ok && outcome.action?.startsWith("manager.") && !secret) void this.publishAll();
+    if (outcome.ok && /^(?:manager|task)\./.test(outcome.action ?? "") && !secret) void this.publishAll();
     if (outcome.jti && outcome.from) await this.answer(outcome.jti, outcome.from, outcome).catch((e: Error) => this.log(`cloud: could not answer a command: ${e.message}`));
   }
 
@@ -947,7 +988,7 @@ export class CloudNode {
       enc = (d && (await encKeyOf(d.enc, d.jwk))) ?? undefined;
     }
     if (!enc) return;
-    const box = await boxJson(`result:${jti}`, me.kid, to, enc, { ok: outcome.ok, detail: clip(outcome.detail, 4000) });
+    const box = await boxJson(`result:${jti}`, me.kid, to, enc, { ok: outcome.ok, detail: clip(outcome.detail, 4000), ...(outcome.code && { code: outcome.code }) });
     await this.client.call("POST", `v1/commands/${jti}/result`, { record: await signRecord(me.sign, me.kid, "result", { cmd: jti, box }) });
   }
 }

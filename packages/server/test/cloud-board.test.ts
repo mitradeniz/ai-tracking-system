@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeBoard, PHONE_LIMITS, ProjectFileSchema, readPhoneBoard, WINDOW_ANSWER, WINDOW_ASKS, type PhoneBoard, type TaskIssue, type TrackEvent } from "@aitrack/core";
+import { choiceMessage, computeBoard, PHONE_LIMITS, ProjectFileSchema, readPhoneBoard, WINDOW_ANSWER, WINDOW_ASKS, wordsMessage, type PhoneBoard, type TaskIssue, type TrackEvent } from "@aitrack/core";
 import { boardDoc, waitingNow, type BoardState } from "../src/cloud/board.ts";
 import { HIDDEN, words } from "../src/cloud/words.ts";
 import type { WindowQuestion } from "../src/runners/terminal.ts";
@@ -66,8 +66,8 @@ describe("the board for the phone", () => {
       },
     ]);
     expect(d.chats).toEqual([{ id: "a", name: "Codex A" }, { id: "b", name: "Claude B" }]);
-    expect(d.tasks[0]).toEqual({ id: "T1", title: "One", status: "blocked", shown: "needs_you", agent: "a", reason: "Red or orange?", last: "The form works.", at: at(1), can: ["task.reply"] });
-    expect(d.tasks[1]).toEqual({ id: "T2", title: "Two", status: "waiting", shown: "waiting", agent: "b", waitsFor: ["T1"] });
+    expect(d.tasks[0]).toEqual({ id: "T1", title: "One", status: "blocked", shown: "needs_you", agent: "a", reason: "Red or orange?", last: "The form works.", at: at(1), can: ["task.answer", "task.reply", "task.later"] });
+    expect(d.tasks[1]).toEqual({ id: "T2", title: "Two", status: "waiting", shown: "waiting", agent: "b", waitsFor: ["T1"], can: ["task.later"] });
     // What the phone reads is all of it, and none of it is what stays here.
     expect(readPhoneBoard(JSON.parse(JSON.stringify(d)))).toEqual(d);
     expect(JSON.stringify(d)).not.toMatch(/PROMPT|PLAN-TEXT|REPLY-TEXT|null/);
@@ -92,7 +92,7 @@ describe("the board for the phone", () => {
     expect(only(state(asked, { manager, left: [{ task: "T1", message: "Your choice: it is the brand." }] }))).toMatchObject({ kind: "decision", note: "Your choice: it is the brand." });
     const mine = state(asked, { manager, settings: { withPerson: { T1: { agent: "a", since: at(0) } } } });
     expect(only(mine).kind).toBe("decision");
-    expect(task(mine).can).toEqual(["task.reply", "task.handBack"]);
+    expect(task(mine).can).toEqual(["task.answer", "task.reply", "task.handBack", "task.later"]);
   });
 
   it("does not hand on what was sent to the chat as what the chat wrote", () => {
@@ -133,7 +133,7 @@ describe("the board for the phone", () => {
     expect(only(state([{ type: "done", message: "Ready.", source: "http" }, { type: "done", message: "Ready, and I also deleted the tests.", source: "http" }])).id).not.toBe(only(review).id);
     const fail = (reason: string) => state([{ type: "failed", reason }], { runs: [{ task: "T1", agent: "a", state: "failed", provider: "codex", error: reason, sessionId: "s1" }] });
     expect(only(fail("Tests are red"))).toMatchObject({ kind: "failed", question: "Tests are red", text: true });
-    expect(task(fail("Tests are red")).can).toEqual(["task.run", "task.reply"]);
+    expect(task(fail("Tests are red")).can).toEqual(["task.answer", "task.run", "task.reply", "task.later"]);
     const signIn = only(fail("Not logged in. Please run codex login."));
     expect(signIn).toMatchObject({ kind: "signIn", question: "Not logged in. Please run codex login." });
     expect(signIn.choices ?? signIn.text).toBeUndefined();
@@ -210,18 +210,49 @@ describe("the board for the phone", () => {
   });
 
   it("names only commands that work now and that this computer takes", () => {
+    const can = (s: BoardState, id = "T1") => task(s, id).can;
     const fresh = state([]);
-    expect(task(fresh).can).toEqual(["task.run"]);
-    expect(task(fresh, "T2").can).toBeUndefined();
-    expect(task(state([], { allow: ["ping"] })).can).toBeUndefined();
-    expect(task(state([], { runs: [{ task: "T3", agent: "a", state: "running", provider: "codex" }], chats: { a: { provider: "codex" } } })).can).toBeUndefined();
-    // Run by hand, or no conversation to go on with.
-    expect(task(state([blocked([colour])], { chats: { a: { provider: "manual" } } })).can).toBeUndefined();
-    expect(task(state([blocked([colour])], { chats: { a: { provider: "codex" } } })).can).toBeUndefined();
+    expect(can(fresh)).toEqual(["task.run", "task.later"]);
+    expect(can(fresh, "T2")).toEqual(["task.later"]);
+    expect(can(state([], { allow: ["ping"] }))).toBeUndefined();
+    const at3 = { runs: [{ task: "T3", agent: "a", state: "running", provider: "codex" }], chats: { a: { provider: "codex" } } };
+    expect(can(state([], at3))).toEqual(["task.later"]);
+    expect(can(state([], at3), "T3")).toContain("task.stop");
+    // Run by hand, or no conversation to go on with: nothing can be told to it from here.
+    expect(can(state([blocked([colour])], { chats: { a: { provider: "manual" } } }))).toEqual(["task.later"]);
+    expect(can(state([blocked([colour])], { chats: { a: { provider: "codex" } } }))).toEqual(["task.later"]);
+    // Finished work of such a chat can still be approved. A sign-in cannot be answered.
+    expect(can(state([{ type: "done", message: "Ready.", source: "http" }], { chats: { a: { provider: "manual" } } }))).toEqual(["task.answer"]);
+    const out = "Not logged in. Please run codex login.";
+    expect(can(state([{ type: "failed", reason: out }], { runs: [{ task: "T1", agent: "a", state: "failed", provider: "codex", error: out }], chats: { a: { provider: "codex" } } }))).toEqual(["task.run", "task.later"]);
     // Another chat took it: it is about that one.
     const moved = state([blocked([colour], { agent: "b" })], { chats: { a: { provider: "manual" }, b: { provider: "claude", sessionId: "s" } } });
-    expect(task(moved)).toMatchObject({ agent: "b", can: ["task.reply"] });
+    expect(task(moved)).toMatchObject({ agent: "b", can: ["task.answer", "task.reply", "task.later"] });
     expect(only(moved).agent).toBe("b");
+    // Its window: shown while it is open on this task, stopped while it works, asks or watches there.
+    const windowed = (w: object, events: Ev[] = [{ type: "started" }]) => can(state(events, { windows: [{ agent: "a", task: "T1", busy: false, ...w }] }));
+    expect(windowed({ busy: true })).toEqual(["task.show", "task.stop"]);
+    expect(windowed({ watching: "the build (until 10:00)" })).toEqual(["task.reply", "task.show", "task.stop"]);
+    expect(windowed({})).toEqual(["task.reply", "task.show"]);
+    expect(windowed({ task: "T3", busy: true })).toBeUndefined();
+    // Held back: it can be let go, also when it is finished meanwhile.
+    expect(can(state([{ type: "done", message: "Ready.", source: "http" }], { settings: { later: { T1: { at: "2026-01-16T09:00:00Z", by: "person" } } } }))).toContain("task.later");
+  });
+
+  it("closes only the question that an answer names, and keeps the others with their ids", () => {
+    const shape: TaskIssue = { title: "Round or square?", kind: "needs-you", choices: [{ label: "Round" }, { label: "Square" }] };
+    const asked = [blocked([colour, shape])];
+    const [first, second] = doc(state(asked)).waiting!;
+    const closed = { type: "note" as const, message: "Problem resolved", issues: [{ ...colour, state: "resolved" as const }, shape] };
+    for (const language of ["en", "tr"] as const) {
+      for (const said of [choiceMessage(colour.title, colour.choices![0]!, language), wordsMessage(colour.title, "Red, please", language)]) {
+        const left = doc(state([...asked, { type: "started", message: `Reply sent: ${said}` }, closed])).waiting!;
+        expect(left, said).toEqual([second]);
+      }
+    }
+    // In words that name none, it answered all of them.
+    expect(first!.question).toBe(colour.title);
+    expect(doc(state([...asked, { type: "started", message: "Reply sent: Red and round" }])).waiting).toEqual([]);
   });
 
   it("stays inside the limits, oldest first, and is the same document for the same state", () => {
