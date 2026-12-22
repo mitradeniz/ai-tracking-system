@@ -20,7 +20,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,7 +37,7 @@ import com.aitrackingsystem.shared.nowMillis
 @Composable
 fun App(model: AppModel) {
     val state by model.state.collectAsState()
-    MaterialTheme(colorScheme = darkColorScheme()) {
+    LookTheme(Look.Holo) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
                 state.message?.let {
