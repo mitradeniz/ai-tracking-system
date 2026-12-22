@@ -83,7 +83,8 @@ describe("the board for the phone", () => {
       [{ type: "reopened", source: "ui" }],
       [{ type: "dispatched" }],
     ] as Ev[][]) expect(doc(state([...asked, ...after])).waiting, JSON.stringify(after)).toEqual([]);
-    // The chat going on by itself does not answer it.
+    // Asking how it goes does not answer it, nor does the chat going on by itself.
+    expect(doc(state([...asked, { type: "started", message: "Reply sent: ne durumda?" }])).waiting).toHaveLength(1);
     expect(doc(state([...asked, { type: "started", source: "hook", message: "Claude Code goes on." }])).waiting).toHaveLength(1);
     // With a manager it is the manager's, until it leaves it to the person or they talk with the chat themselves.
     const manager = { enabled: true, fullAuto: true };
@@ -150,7 +151,9 @@ describe("the board for the phone", () => {
     const full = only(state([blocked([need("npm ci", "It needs npm ci.")])]));
     expect(full).toMatchObject({ kind: "approval", strong: true, need: "command", choices: [{ label: "Yes" }, { label: "No" }] });
     expect(full.text).toBeUndefined();
-    // Not said by the chat: the phone gets it.
+    // The chat writes "npm ci" and asks for more than that: the phone shows what is asked for.
+    expect(full.detail).toBe("It needs npm ci.\nnpm ci");
+    expect(only(state([blocked([need("npm", "It needs npm ci.")])])).detail).toBe("It needs npm ci.\nnpm");
     expect(only(state([blocked([need("npm ci", "It needs that.")])])).detail).toBe("It needs that.\nnpm ci");
     for (const issue of [need(undefined, "Something."), need("npm ci", `npm ci ${"x".repeat(3000)}`), need("rm -rf /Users/mitra/work", undefined), need("X_TOKEN=abc npm publish", undefined), need("npm\u202e ci", undefined)]) {
       const e = only(state([blocked([issue])]));
@@ -181,6 +184,10 @@ describe("the board for the phone", () => {
     none(card(q));
     none(card(q), { ...q, text: "Do you want to proceed? — rm -rf build", command: "rm -rf build" });
     none(card({ ...q, command: "cat /Users/mitra/x", text: "Do you want to proceed? — cat /Users/mitra/x" }), { ...q, command: "cat /Users/mitra/x", text: "Do you want to proceed? — cat /Users/mitra/x" });
+    for (const command of ["cat <<EOF\n… +12 lines", "npm run build && …", "echo a\n+ 3 more lines"]) {
+      const part = { ...q, command, text: `Do you want to proceed? — ${command.replace(/\s+/g, " ")}` };
+      none(card(part), part);
+    }
     const six = { ...q, options: ["1", "2", "3", "4", "5", "No"] };
     none(card(six), six);
     const bypass: WindowQuestion = { kind: "bypass", text: "Claude Code runs with full access (Bypass Permissions mode): go on?", options: ["No, exit", "Yes, I accept"], selected: 0, signature: "y" };

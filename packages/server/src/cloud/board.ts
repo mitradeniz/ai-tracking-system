@@ -9,6 +9,7 @@
 
 import { createHash } from "node:crypto";
 import {
+  asksStatus,
   goesOnByItself,
   hubProjectId,
   lastQuestion,
@@ -70,8 +71,11 @@ const cardClip = (s: string, n: number) => {
 /** What a problem asks, without what the person did with it. */
 const askKey = (i: TaskIssue) => JSON.stringify([i.title, i.detail ?? "", i.kind ?? "", i.permission ?? null, (i.choices ?? []).map((c) => [c.label, c.reply ?? "", c.recommended ?? false])]);
 
-/** The person's (or the manager's) words went to the chat: what it asked before that is answered. */
-const isReply = (e: TrackEvent) => e.type === "started" && e.source === "runner" && /^Reply sent: /.test(e.message ?? "");
+/** The person's (or the manager's) words went to the chat: what it asked before that is answered. "How is it going?" answers nothing. */
+const isReply = (e: TrackEvent) => {
+  const said = e.type === "started" && e.source === "runner" ? /^Reply sent: ([\s\S]*)$/.exec(e.message ?? "")?.[1] : undefined;
+  return said !== undefined && !asksStatus(said);
+};
 
 /**
  * When each open problem was asked, and since when the task waits as it does. A question that is
@@ -145,6 +149,9 @@ function ownCard(issue: TaskIssue, q: WindowQuestion | undefined): WindowQuestio
   return same ? q : undefined;
 }
 
+/** Claude Code shows only a part of a long command. */
+const SHORTENED = /…|\.\.\.\s*$|\+\s?\d+\s(?:more\s)?lines?\b/im;
+
 /**
  * A question of a Terminal window. An option there may let the chat do anything, so it is always
  * strong, and it has its options only when the app sees the question and the whole command. A chat that
@@ -163,7 +170,7 @@ function windowDraft(issue: TaskIssue, q: WindowQuestion | undefined): Draft {
     ...(about && { detail: about }),
     ...(need && { need }),
     choices: (issue.choices ?? []).map((c) => ({ label: c.label })),
-    strong: { exact: Boolean(command && command.length < 4000 && q!.options.length <= PHONE_LIMITS.choices) },
+    strong: { exact: Boolean(command && command.length < 4000 && !SHORTENED.test(command) && q!.options.length <= PHONE_LIMITS.choices) },
   };
 }
 
@@ -183,8 +190,8 @@ function draftOf(ask: PersonAsk, q: WindowQuestion | undefined): Draft {
   if (issue.title.startsWith(WINDOW_ASKS) || issue.choices?.some((c) => windowAnswer(c.reply ?? c.label) !== undefined)) return windowDraft(issue, ownCard(issue, q));
   if (permission) {
     const what = permission.value?.trim();
-    const says = Boolean(what && [issue.title, issue.detail].some((t) => t?.includes(what)));
-    const detail = [issue.detail, !says && what].filter(Boolean).join("\n");
+    // What is asked for stands on a line of its own: a chat may write "npm ci" and ask for all of "npm".
+    const detail = [issue.detail?.trim(), issue.detail?.trim() !== what && what].filter(Boolean).join("\n");
     return { kind: "approval", question: issue.title, ...(detail && { detail }), need: permission.kind, choices, strong: { exact: Boolean(what && !permission.inferred) } };
   }
   return { kind: "decision", question: issue.title, ...(issue.detail && { detail: issue.detail }), choices, text: true };
