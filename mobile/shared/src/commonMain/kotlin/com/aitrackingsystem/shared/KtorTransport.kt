@@ -13,15 +13,25 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.contentType
+import kotlin.concurrent.Volatile
 
 /** The engine of each platform (OkHttp, Darwin, Java). */
 expect fun httpClient(config: HttpClientConfig<*>.() -> Unit): HttpClient
 
 class KtorTransport : Transport {
-    private val client = httpClient {
+    @Volatile private var client = made()
+
+    private fun made() = httpClient {
         followRedirects = false
         install(SSE)
         install(HttpTimeout)
+    }
+
+    // The old one ends when what is on its way over it has ended.
+    override fun renew() {
+        val old = client
+        client = made()
+        old.close()
     }
 
     override suspend fun request(method: String, url: String, token: String?, body: String?): HttpAnswer {

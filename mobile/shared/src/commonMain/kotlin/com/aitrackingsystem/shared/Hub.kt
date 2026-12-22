@@ -90,6 +90,9 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
         return text(call("POST", "v1/commands", wrapped("envelope", env)), "jti") ?: throw HubException(502, "no answer")
     }
 
+    /** How a command went, as the stream would have said it; null: not known (yet). */
+    suspend fun result(jti: String): JsonObject? = (call("GET", "v1/commands/$jti") as? JsonObject)?.get("result") as? JsonObject
+
     /** Puts an image on the hub, closed; what is returned goes in a command. */
     suspend fun putFile(project: String, bytes: ByteArray): FileRef {
         val (ref, closed) = sealer.closeFile(project, bytes)

@@ -26,7 +26,8 @@ What it does now:
 - **No connection.** The eye closes when the hub cannot be reached, when the computer is off (no computer
   holds the lease `lead`), or when the hub does not take the phone any more. The app then shows when the
   computer was last seen and the last board, also after a restart; it says that what you write now is not
-  sent, and sends nothing. It tries again by itself (after 1 second, then up to 30) and when it is opened.
+  sent, and sends nothing. It tries again by itself (after 1 second, then up to 30), when it is opened, and as soon as
+  the phone has another network (Wi-Fi, mobile data); what a computer answered meanwhile is asked for then.
   The last board is kept as it came from the hub, closed for this phone's key, and is not in backups.
 - **Removing the phone** (Settings): the phone signs its own `device.revoke`, so the hub and the computers stop
   taking its key; then it deletes its two keys, the devices it believes, the hub's address and the last board,
@@ -113,6 +114,32 @@ adb shell am start -S -n com.aitrackingsystem.app/.ExampleActivity --es language
 The chat with the manager in it:
 
 ![The chat with the manager in the green look, adding an image in Ra, and the chat in liquid glass](docs/app-chat.png)
+
+## On your own phone
+
+There is no store: the app is put on the phone by cable. Android 12 or newer, a USB cable that carries data (some only
+charge), and a hub with https (docs/cloud/deploy.md).
+
+1. **On the phone, once:** Settings → About phone → tap *Build number* seven times (on Xiaomi: *OS version*). Then in
+   *Developer options* turn on **USB debugging** (on Xiaomi also **Install via USB**).
+2. **Plug it into the computer.** On the phone choose *File transfer* if it asks, and allow this computer when it
+   asks about USB debugging. `adb devices` then names the phone followed by `device`; `unauthorized` means that the
+   question on the phone is not answered yet, and an empty list that the cable or the first step is missing.
+3. **Build and install** (from `mobile/`; `adb` is in the Android SDK's `platform-tools`):
+
+   ```sh
+   ./gradlew :composeApp:assembleDebug
+   adb -s <the phone's name> install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
+   ```
+
+4. **Pair.** Open *AI Tracking System* on the phone and set the hub's address under *Hub address and this phone's
+   name*. Type the computer's code (on the computer: Settings → Cloud), then type the phone's code on the computer,
+   under *Approve a device*. Type each code from the screen of the device it belongs to. The eye opens.
+5. The cable can go. Turn USB debugging off again if you do not need it.
+
+An update is step 3 again: the phone stays paired. Install it from the same computer: a debug build is signed with a key
+of that computer, and Android takes no update signed with another. Removing the app deletes its keys; take the phone out
+first (its Settings), or revoke it on the computer afterwards.
 
 ## Building
 
