@@ -849,7 +849,7 @@ export class Supervisor extends EventEmitter {
         live.acting = true;
         this.changed(key);
       }
-      await this.carryOut(key, answer, attention, run, effective, shownNotes, providers);
+      await this.runs.whileDeciding(key, () => this.carryOut(key, answer, attention, run, effective, shownNotes, providers));
       run.state = "done";
       this.handled.set(key, fingerprint);
       this.failures.delete(key);

@@ -48,6 +48,9 @@ async function device(): Promise<Dev> {
   return { kid: await deviceId(jwk), jwk, sign: s.privateKey, enc: await exportPublicJwk(e.publicKey), encPrivate: e.privateKey };
 }
 
+/** The same text with another first character (one that is "A" already must not stay as it is). */
+const damaged = (text: string) => `${text[0] === "A" ? "B" : "A"}${text.slice(1)}`;
+
 describe("records", () => {
   it("states a device's encryption key, and only that device can", async () => {
     const [a, b] = [await device(), await device()];
@@ -102,7 +105,7 @@ describe("content and boxes", () => {
     // Put somewhere else by the hub, changed, or without a key: nothing.
     expect(await open(sealed, "other-project")).toBeNull();
     expect(await open(sealed, "landing-page", "doc:manager")).toBeNull();
-    for (const [k, v] of Object.entries({ c: `A${sealed.c.slice(1)}`, n: "AAAAAAAAAAAAAAAA", key: "x".repeat(22), kid: other.kid, sig: "A".repeat(86) })) expect(await open({ ...sealed, [k]: v }), k).toBeNull();
+    for (const [k, v] of Object.entries({ c: damaged(sealed.c), n: "AAAAAAAAAAAAAAAA", key: "x".repeat(22), kid: other.kid, sig: "A".repeat(86) })) expect(await open({ ...sealed, [k]: v }), k).toBeNull();
     expect(await openContent(sealed, "landing-page", "doc:board", jwkOf, () => undefined)).toBeNull();
     // A reader has the key too, but cannot write in the writer's name.
     const forged: Sealed = { ...(await sealContent(reader.sign, reader.kid, key, "landing-page", "doc:board", { at: 2000, seq: 4, body: {} })), kid: writer.kid };
@@ -132,7 +135,7 @@ describe("content and boxes", () => {
     expect(await openFile("other", ref, closed)).toBeNull();
     expect(await openFile("landing-page", { ...ref, file: "0".repeat(32) }, closed)).toBeNull();
     expect(await openFile("landing-page", { ...ref, key: (await closeFile("landing-page", bytes)).ref.key }, closed)).toBeNull();
-    for (const bad of [null, {}, { ...closed, c: `A${closed.c.slice(1)}` }, { ...closed, n: "AA" }]) expect(await openFile("landing-page", ref, bad)).toBeNull();
+    for (const bad of [null, {}, { ...closed, c: damaged(closed.c) }, { ...closed, n: "AA" }]) expect(await openFile("landing-page", ref, bad)).toBeNull();
     for (const bad of [null, "x", { file: "../devices", key: ref.key }, { file: ref.file, key: "short" }]) expect(parseFileRef(bad)).toBeNull();
     await expect(closeFile("landing-page", new Uint8Array(MAX_FILE_BYTES + 1))).rejects.toThrow("too large");
   });

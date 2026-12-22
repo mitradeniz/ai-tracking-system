@@ -480,6 +480,8 @@ export class RunManager extends EventEmitter {
   private pendingLines = new Map<string, { key: string; from: number; lines: string[] }>();
   private flushTimer: NodeJS.Timeout | null = null;
   private closed = false;
+  /** Projects whose manager carries out what it decided now. */
+  private deciding = new Set<string>();
   /**
    * Claude Code binaries that could not run in auto mode here (the CLI fell back to another mode or
    * refused it), with the mode they ran in. They get the usual permissions until the app restarts.
@@ -1314,6 +1316,8 @@ export class RunManager extends EventEmitter {
         invocation = buildInvocation({ runner, prompt, cwd: workdir, resume, newSessionId, addDirs, autoMode: true, ...interactive });
       }
     }
+    // Closed while it looked for the program: the chat would work on with nobody to read or stop it.
+    if (this.closed) throw new HttpError(409, "The app is closing.");
 
     const id = `r-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`;
     const run: Run = {
@@ -1395,6 +1399,12 @@ export class RunManager extends EventEmitter {
       AITRACK_RUN: id,
     };
     delete env.ELECTRON_RUN_AS_NODE;
+
+    // The app closed since the task was marked as sent: it waits, as a run stopped by that does.
+    if (run.stopRequested) {
+      await this.finish(run, { ok: false, final: "" });
+      return this.summary(run);
+    }
 
     if (invocation.interactive) {
       if (liveWindow) await this.writeToWindow(run, liveWindow, prompt);
@@ -2627,10 +2637,24 @@ export class RunManager extends EventEmitter {
     this.autoTimers.set(key, timer);
   }
 
+  /**
+   * The manager carries out what it decided. Automatic dispatch waits until it is through: it would
+   * send a task the manager just added before the manager does, to another chat or without its note.
+   */
+  async whileDeciding(key: string, act: () => Promise<void>): Promise<void> {
+    this.deciding.add(key);
+    try {
+      await act();
+    } finally {
+      this.deciding.delete(key);
+      this.scheduleAuto(key);
+    }
+  }
+
   /** Gives each free chat with a runner its most urgent ready task, within the project's limit. */
   async autoDispatch(key: string): Promise<string[]> {
     const settings = this.store.project(key);
-    if (this.closed || !settings.autoDispatch || this.autoBusy.has(key) || !this.lead(key).here) return [];
+    if (this.closed || !settings.autoDispatch || this.autoBusy.has(key) || this.deciding.has(key) || !this.lead(key).here) return [];
     this.autoBusy.add(key);
     const started: string[] = [];
     try {

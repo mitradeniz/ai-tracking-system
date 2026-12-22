@@ -573,9 +573,12 @@ export class TerminalWindows {
         // Gone already.
       }
     }
+    // The watch over the windows may see it end first and forget it, with its files: without its process
+    // id it would then look like a window that is still opening.
+    const open = () => this.live.get(w.run) === w && this.alive(w);
     const until = Date.now() + waitMs;
-    while (Date.now() < until && this.alive(w)) await sleep(200);
-    const gone = !this.alive(w);
+    while (Date.now() < until && open()) await sleep(200);
+    const gone = !open();
     if (gone) this.drop(w);
     else w.closing = undefined;
     return gone;

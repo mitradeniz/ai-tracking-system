@@ -24,6 +24,9 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - Cloud (in progress): **setting up the hub from a Lightsail launch script**. Lightsail runs what you paste with `sh`, where `deploy/server-setup.sh` stopped at its first line (`Illegal option -o pipefail`). `docs/cloud/deploy.md` now gives a few lines to paste that fetch the script and run it with bash; started with `sh`, the script says so.
+- A chat's Terminal window closed within a minute of opening could be reported as still open: the tracker waited 8 seconds, said the session did not end, and left its task *in progress* with nobody on it.
+- A chat's run or a manager's look that was about to start when the app closed started anyway, and went on without the app.
+- A task the manager added and sent in one answer could be sent by automatic dispatch in between, without the manager's note; the manager's own step was then refused.
 - The phone app (in progress) took a minute to notice that the phone had no network, and said "live" until then. It now follows the phone between Wi-Fi, mobile data and none within seconds, and still hears what the computer answered meanwhile.
 - The phone app (in progress) forgot the open screen and a half-written answer when Android ended it in the background.
 - Cloud (in progress): a reply from the phone went to the chat a task was planned for, also when another chat had taken it. And what was written to a chat was published as what the chat wrote last.

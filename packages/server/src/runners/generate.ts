@@ -92,6 +92,7 @@ const clip = (s: string, n = 300) => {
 
 export class ProjectGenerator {
   private jobs = new Map<string, Job>();
+  private closed = false;
 
   async start(req: GenerateRequest): Promise<GenerateJob> {
     if (!GENERATOR_PROVIDERS.includes(req.provider)) throw new HttpError(400, `Unknown CLI "${String(req.provider)}".`);
@@ -159,6 +160,8 @@ export class ProjectGenerator {
     if (req.partial && invocation.format === "claude" && (await claudeHasOption(binary, envPath, "--include-partial-messages"))) {
       invocation.args.push("--include-partial-messages");
     }
+    // Closed while it looked for the program: nobody would read what it writes, or stop it.
+    if (this.closed) throw new HttpError(409, "The app is closing.");
 
     let end = () => undefined as void;
     const ended = new Promise<void>((resolve) => (end = resolve));
@@ -324,8 +327,9 @@ export class ProjectGenerator {
     return this.view(job);
   }
 
-  /** Stops every running job (the app is closing). */
+  /** Stops every running job, and starts no more (the app is closing). */
   close(): void {
+    this.closed = true;
     for (const job of this.jobs.values()) if (job.state === "running") this.stop(job.id);
   }
 
