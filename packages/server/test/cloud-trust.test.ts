@@ -9,6 +9,8 @@ import { cloudCommand } from "../src/cloud/cli.ts";
 import { startServer } from "../src/index.ts";
 import { Lead } from "../src/cloud/lead.ts";
 import { CommandRunner, DEFAULT_POLICY, deviceKey, HubError, NodeFiles, readPolicy, TrustStore, type HubDevice, type NodeActions } from "../src/cloud/node.ts";
+import { Refusal } from "../src/cloud/tasks.ts";
+import { noTasks } from "./hub.ts";
 
 // What a hub that was taken over could do while the person approves a device: it answers as it likes.
 let dir: string;
@@ -119,6 +121,21 @@ describe("approving a device over a hub that was taken over", () => {
 });
 
 describe("this computer's policy", () => {
+  it("takes the phone's newer commands by itself only from someone who wrote no policy", async () => {
+    const file = path.join(dir, "policy.json");
+    const newer = ["task.answer", "task.show", "task.later", "task.stop"] as const;
+    expect((await readPolicy(file)).allow).toEqual(expect.arrayContaining([...newer]));
+    // Narrowed: to some commands, to some projects, or not at all yet. What came later is not among them.
+    for (const text of ['{"allow": ["ping", "task.reply"]}', '{"projects": ["landing-page"]}', "{}"]) {
+      await writeFile(file, text);
+      const { allow } = await readPolicy(file);
+      expect(allow, text).toContain("task.reply");
+      for (const action of newer) expect(allow, text).not.toContain(action);
+    }
+    await writeFile(file, '{"allow": ["task.answer"]}');
+    expect((await readPolicy(file)).allow).toEqual(["task.answer"]);
+  });
+
   it("allows nothing but a ping when its file cannot be read as a policy", async () => {
     const file = path.join(dir, "policy.json");
     expect(await readPolicy(file)).toEqual(DEFAULT_POLICY);
@@ -317,7 +334,7 @@ describe("commands", () => {
     await trust.addLocal(phone.jwk, "Phone");
     const ran: string[] = [];
     const none = async () => "ok";
-    const actions: NodeActions = { projects: () => [{ key: "p", hubId: "demo", name: "Demo" }], run: async (_k, t) => (ran.push(t), "started"), reply: none, handBack: none, stopRuns: none, stopLook: none, message: none, editMessage: none, unsend: none, addImage: none, readImage: async () => new Uint8Array(), board: () => null, manager: () => null };
+    const actions: NodeActions = { projects: () => [{ key: "p", hubId: "demo", name: "Demo" }], run: async (_k, t) => (ran.push(t), "started"), tasks: noTasks, handBack: none, stopRuns: none, stopLook: none, message: none, editMessage: none, unsend: none, addImage: none, readImage: async () => new Uint8Array(), board: () => null, manager: () => null };
     const start = () => new CommandRunner(mac, trust, () => DEFAULT_POLICY, actions).remember(path.join(dir, "seen.jsonl"));
     const send = async (task: string, from = phone, body?: object) =>
       signEnvelope(from.sign, from.kid, newPayload("command", mac.kid, body ?? { box: await boxJson("command", from.kid, mac.kid, mac.enc, { project: "demo", action: "task.run", args: { task } }) }));
@@ -332,6 +349,47 @@ describe("commands", () => {
     expect(await runner.run(await send("T-02", phone, { project: "demo", action: "task.run", args: { task: "T-02" } }))).toMatchObject({ ok: false });
     expect(await runner.run(await send("T-02", phone, { box: await boxJson("command", mac.kid, mac.kid, mac.enc, { project: "demo", action: "task.run", args: { task: "T-02" } }) }))).toMatchObject({ ok: false });
     expect(ran).toEqual(["T-01"]);
+  });
+
+  it("says that another computer has it when this one does not manage the project", async () => {
+    const mac = await deviceKey(new NodeFiles(path.join(dir, "mac")));
+    const phone = await deviceKey(new NodeFiles(path.join(dir, "phone")));
+    const trust = new TrustStore(path.join(dir, "t2", "trust.json"));
+    await trust.addLocal(phone.jwk, "Phone");
+    const did: string[] = [];
+    const none = async () => (did.push("other"), "ok");
+    const tasks = {
+      ...noTasks,
+      later: none,
+      // Its own chats it knows, also when it does not manage the project.
+      show: async (_k: string, task: string) => (did.push(`show ${task}`), "in front"),
+      stop: async () => {
+        throw new Refusal("gone", "no chat is at work on T-01");
+      },
+      answer: async (_k: string, _a: object, strong: boolean) => {
+        throw new Refusal("busy", `strong: ${strong}`);
+      },
+    };
+    const actions: NodeActions = { projects: () => [{ key: "p", hubId: "demo", name: "Demo" }], run: none, tasks, handBack: none, stopRuns: none, stopLook: none, message: none, editMessage: none, unsend: none, addImage: none, readImage: async () => new Uint8Array(), board: () => null, manager: () => null };
+    const runner = (leads: boolean) => new CommandRunner(mac, trust, () => DEFAULT_POLICY, actions, () => leads);
+    const send = async (r: CommandRunner, action: string, args: object, project = "demo") =>
+      r.run(await signEnvelope(phone.sign, phone.kid, newPayload("command", mac.kid, { box: await boxJson("command", phone.kid, mac.kid, mac.enc, { project, action, args }) })));
+    const backup = runner(false);
+    for (const [action, args] of [["task.run", { task: "T-01" }], ["task.handBack", { task: "T-01" }], ["task.later", { task: "T-01", at: null }], ["manager.message", { text: "x" }], ["task.stop", { task: "T-01" }]] as const) {
+      expect(await send(backup, action, args), action).toMatchObject({ ok: false, code: "elsewhere" });
+    }
+    expect(did).toEqual([]);
+    expect(await send(backup, "task.show", { task: "T-01" })).toMatchObject({ ok: true });
+    const lead = runner(true);
+    expect(await send(lead, "task.stop", { task: "T-01" })).toMatchObject({ ok: false, code: "gone" });
+    expect(await send(lead, "task.stop", { task: "T-01" }, "other")).toMatchObject({ ok: false, code: "elsewhere" });
+    expect(await send(lead, "access.set", {})).toMatchObject({ ok: false, code: "strong" });
+    expect(await send(lead, "task.jump", {})).toMatchObject({ ok: false, code: "invalid" });
+    // Whether the key is strong is what this computer noted, not what the command says.
+    const answer = { task: "T-01", id: "w_0123456789012345678901", choice: 0, strong: true };
+    expect(await send(lead, "task.answer", answer)).toMatchObject({ code: "busy", detail: "strong: false" });
+    await trust.addLocal(phone.jwk, "Phone", { strong: true });
+    expect(await send(lead, "task.answer", answer)).toMatchObject({ code: "busy", detail: "strong: true" });
   });
 });
 

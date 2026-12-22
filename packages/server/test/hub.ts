@@ -1,0 +1,88 @@
+/** The real Go hub and a phone, for the tests that need them: built here when Go is installed. */
+
+import { execFileSync, spawn } from "node:child_process";
+import { readdir, readFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { deviceCode } from "@aitrack/core";
+import { ContentKeys, deviceKey, HubClient, HubReader, NodeFiles, TrustStore } from "../src/cloud/node.ts";
+import type { TaskActions } from "../src/cloud/tasks.ts";
+
+export const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+
+/** Whether Go is installed; the tests against the hub are skipped otherwise. */
+export const go = (() => {
+  try {
+    execFileSync("go", ["version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve) => {
+    const s = createServer();
+    s.listen(0, "127.0.0.1", () => {
+      const port = (s.address() as { port: number }).port;
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+export const until = async (check: () => boolean | Promise<boolean>, ms = 8000, every = 50) => {
+  const end = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, every));
+  }
+};
+
+/** What is written in a text, and in the base64url parts of it (an envelope's payload is one), two deep. */
+export function readable(text: string, deep = 2): string {
+  const parts = deep ? (text.match(/[A-Za-z0-9_-]{16,}/g) ?? []) : [];
+  return [text, ...(parts.length ? [readable(parts.map((p) => Buffer.from(p, "base64url").toString("utf8")).join("\n"), deep - 1)] : [])].join("\n");
+}
+/**
+ * The words that are in a text. A short one counts only when it stands on its own: four letters in a row
+ * come up by chance in a signature or in closed content ("renk" in "…-frenkGS0…").
+ */
+export const wordsIn = (text: string, words: string[]) =>
+  words.filter((w) => (w.length >= 8 ? text.includes(w) : new RegExp(`(?<![\\w-])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(text)));
+
+/** For a computer that is sent none of the task screen's commands. */
+export const noTasks: TaskActions = { reply: async () => "ok", answer: async () => "ok", show: async () => "ok", later: async () => "ok", stop: async () => "ok" };
+
+/** Builds the hub into a folder and starts it there. */
+export async function startHub(dir: string) {
+  const bin = path.join(dir, "aitrack-hub");
+  const data = path.join(dir, "hub");
+  execFileSync("go", ["build", "-o", bin, "."], { cwd: path.join(repo, "hub"), stdio: "inherit" });
+  const port = await freePort();
+  const url = `http://127.0.0.1:${port}`;
+  const hub = spawn(bin, ["-addr", `127.0.0.1:${port}`, "-data", data, "-id", "hub.test", "-open-limit", "1000"], { stdio: "ignore" });
+  await until(async () => (await fetch(`${url}/v1/health`).catch(() => null))?.ok === true, 15000);
+  const disk = async (at = data): Promise<string> => {
+    let out = "";
+    for (const e of await readdir(at, { withFileTypes: true })) out += e.isDirectory() ? await disk(path.join(at, e.name)) : await readFile(path.join(at, e.name), "utf8");
+    return out;
+  };
+  return {
+    url,
+    setupCode: (await readFile(path.join(data, "setup-code"), "utf8")).trim(),
+    stop: () => hub.kill(),
+    /** Everything the hub wrote to its disk, as one text. */
+    disk: () => disk(),
+    /** A phone as the tests see it: its own files, its keys, and what it can read. */
+    async phone(name: string) {
+      const files = new NodeFiles(path.join(dir, name.toLowerCase()));
+      const key = await deviceKey(files);
+      const client = new HubClient({ hub: url, hubId: "hub.test", name }, key);
+      const trust = await new TrustStore(files.trust).load();
+      const reader = new HubReader(client, key, trust, new ContentKeys(files.keys));
+      return { files, key, client, trust, reader, code: await deviceCode(key.jwk) };
+    },
+  };
+}
+export type TestHub = Awaited<ReturnType<typeof startHub>>;
