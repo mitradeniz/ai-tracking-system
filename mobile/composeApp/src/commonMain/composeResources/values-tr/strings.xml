@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="eye_looking">Yönetici bakıyor</string>
+    <string name="eye_half">Göz kısık</string>
+    <string name="eye_closed">Göz kapalı</string>
+    <string name="eye_nothing">Seni bekleyen yok</string>
+    <plurals name="eye_you">
+        <item quantity="one">%1$d iş seni bekliyor</item>
+        <item quantity="other">%1$d iş seni bekliyor</item>
+    </plurals>
+    <plurals name="eye_bad">
+        <item quantity="one">%1$d iş engelli</item>
+        <item quantity="other">%1$d iş engelli</item>
+    </plurals>
+</resources>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What the eye says to a screen reader; joined with commas. -->
+    <string name="eye_looking">The manager is looking</string>
+    <string name="eye_half">The eye is half closed</string>
+    <string name="eye_closed">The eye is closed</string>
+    <string name="eye_nothing">Nothing waits for you</string>
+    <plurals name="eye_you">
+        <item quantity="one">%1$d task waits for you</item>
+        <item quantity="other">%1$d tasks wait for you</item>
+    </plurals>
+    <plurals name="eye_bad">
+        <item quantity="one">%1$d task is blocked</item>
+        <item quantity="other">%1$d tasks are blocked</item>
+    </plurals>
+</resources>
