@@ -542,7 +542,11 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     control(ctx);
     send(ctx.res, 200, { ok: true });
   });
-  route("GET", "/api/providers", async (ctx) => send(ctx.res, 200, { providers: await detectProviders(ctx.url.searchParams.get("refresh") === "1") }));
+  route("GET", "/api/providers", async (ctx) => {
+    const found = await detectProviders(ctx.url.searchParams.get("refresh") === "1");
+    // Claude's aliases say what they open now, and the versions seen on this computer can be picked.
+    send(ctx.res, 200, { providers: found.map((p) => (p.id === "claude" && options.runs ? { ...p, models: options.runs.claudeModels(p.models) } : p)) });
+  });
   route("GET", "/api/projects/:key/runners", (ctx, [key]) =>
     send(ctx.res, 200, { ...runs().state(key!), ...(options.supervisor && { manager: options.supervisor.state(key!) }) }),
   );

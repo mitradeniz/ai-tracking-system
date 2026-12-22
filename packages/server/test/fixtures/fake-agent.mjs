@@ -204,7 +204,7 @@ if (format === "dsh") {
       out({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: file } }] } });
     }
   } else out({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "npm test" } }] } });
-  out({ type: "assistant", message: { model: "claude-fake", content: [{ type: "text", text: final }], usage: { input_tokens: 10, cache_creation_input_tokens: 2000, cache_read_input_tokens: 30000, output_tokens: 90 } } });
+  out({ type: "assistant", message: { model: process.env.FAKE_MODEL ?? "claude-fake", content: [{ type: "text", text: final }], usage: { input_tokens: 10, cache_creation_input_tokens: 2000, cache_read_input_tokens: 30000, output_tokens: 90 } } });
   out({
     type: "result",
     subtype: "success",

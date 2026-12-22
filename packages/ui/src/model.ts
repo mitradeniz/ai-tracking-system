@@ -1,6 +1,6 @@
 import { neededPermission, type NeededPermission } from "@aitrack/core";
 import type { Agent, BoardStatus, Reason, Task, TaskIssue, TaskSnapshot, TrackEvent } from "@aitrack/core";
-import { explainStep, parseLimitReason, REFUSED, watchKind, type RefusedStep, type WatchKind } from "@aitrack/core";
+import { explainStep, modelLabel, parseLimitReason, REFUSED, watchKind, type RefusedStep, type WatchKind } from "@aitrack/core";
 import type { ChatRunner, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
@@ -66,6 +66,16 @@ export function activeRun(model: Model, agentId: string | null | undefined): Run
 /** The latest run of a task. */
 export function lastRunOf(model: Model, taskId: string): RunSummary | undefined {
   return model.runners?.runs.find((r) => r.task === taskId);
+}
+
+/** A model as people call it ("Opus 5.6"), or its id when it is written another way. */
+export const modelName = (id: string): string => modelLabel(id) ?? id;
+
+/** A model in a list to pick from: an alias says it follows the newest version (and which that is now), a version that it stays. */
+export function modelOption(m: { id: string; label: string; latest?: boolean; now?: string; pinned?: boolean }, t: T): string {
+  if (m.latest) return m.now ? t("run_modelLatestNow", { name: m.label, now: m.now.startsWith(`${m.label} `) ? m.now.slice(m.label.length + 1) : m.now }) : t("run_modelLatest", { name: m.label });
+  if (m.pinned) return t("run_modelPinned", { name: m.label });
+  return m.label;
 }
 
 export const PROVIDER_LABEL: Record<string, string> = {
@@ -272,7 +282,7 @@ export function atWork(model: Model, t: T): AtWork[] {
       const said = snap?.lastMessage ? localMessage(snap.lastMessage, t) : undefined;
       const activity = state === "asks" ? w.question : state === "watching" && w.watching ? w.watching : state === "waits" && snap?.reason ? localReason(snap.reason, t) : said;
       const watch = state === "watching" ? watchKind(snap && watching(snap) ? snap.lastMessage : `Watching: ${w.watching ?? ""}`) : undefined;
-      out.push({ agent, task: w.task, state, provider: r?.provider ?? "claude", model: r?.usage?.model, since: r?.startedAt ?? w.since, activity, run: r, inWindow: true, ...(watch && { watch }) });
+      out.push({ agent, task: w.task, state, provider: r?.provider ?? "claude", model: w.model ?? r?.usage?.model, since: r?.startedAt ?? w.since, activity, run: r, inWindow: true, ...(watch && { watch }) });
       continue;
     }
     // Followed by hooks only (a chat the person runs by hand): its task in progress or sent.

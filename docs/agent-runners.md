@@ -73,6 +73,10 @@ Settings can be locked against the manager one by one: the padlock next to **Mod
 
 The run settings offer the models each CLI knows: Codex's own catalog (`codex debug models`) with the reasoning levels of each model, Copilot's model list (`copilot help config`), and for Claude Code and Gemini the aliases that always follow the latest version (`opus`, `sonnet`, `haiku`, `fable`; `pro`, `flash`, `flash-lite`, `auto`). **Other** takes any model id. Reasoning effort is passed as `-c model_reasoning_effort=…` (Codex), `--effort` (Claude Code) and `--reasoning-effort` (Copilot); Gemini has none. **Default** leaves both to the CLI's own settings.
 
+**Which version runs.** For Claude Code the list says what each choice means: *Opus: latest (now 5.6)* is the alias `opus` and moves to a new version when it comes out; *Opus 5.5: always this version* is the full id `claude-opus-5-5` and stays. The versions are the ones used on this computer in the last 60 days (three of each family at most), and *now* is what the last session started with the alias ran, so both follow Claude Code without an update of this app. To keep the manager from changing a version you chose, lock **Model** too.
+
+An open Terminal window stays on the version it started with. The chat's badge and its run settings show the model that answers now (*Opus 5.5*), and when the chat would open with another (a newer version came out, or you changed the setting), an ↑ on the badge and *opens with Opus 5.6 once this window closes* next to the window. The model is read from the conversation's own record under `~/.claude/projects` (`CLAUDE_CONFIG_DIR` when set), twice a minute at most; only the model's name and the time of the answer are taken from it, and kept in `~/.aitrack/models.json`. When it cannot be read there, or nothing was answered yet, no model is shown.
+
 ### Sessions
 
 - **Continue the same session** (default): the first task starts a new session with the chat's session prompts, later tasks and replies continue it — like a chat you keep open. When a session prompt changes (a new rule in the shared protocol, say), the next task a conversation gets starts with the current version and a note that it changed; the tracker remembers which version each conversation read (and gives it once to conversations it has no record of). Its id is shown in the run settings; paste the id of an existing session to continue *that* conversation, or **Start fresh**.
@@ -289,7 +293,7 @@ For a Terminal window the tracker opened, the hook finds the task by the window'
 
 | Endpoint | |
 | --- | --- |
-| `GET /api/providers` | installed CLIs, paths, versions, models and effort levels |
+| `GET /api/providers` | installed CLIs, paths, versions, models and effort levels (Claude Code: aliases with `latest` and what they open `now`, versions with `pinned`) |
 | `GET /api/projects/:key/runners` | run settings, recent runs, hook snippets |
 | `POST /api/projects/:key/runners` 🔑 | `{autoDispatch, maxConcurrent, saving, extraDirs}` |
 | `POST /api/projects/:key/facts/remove` 🔑 | `{texts: [...]}` or `{all: true}` — what chats checked (`facts`, with `GET …/runners`) |

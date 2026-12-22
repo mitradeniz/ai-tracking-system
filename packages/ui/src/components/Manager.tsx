@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, managerReviews, type ManagerApproval, type ManagerProvider, type ManagerRun, type ManagerSettings, type ManagerState } from "../api.ts";
 import { useI18n, type Key } from "../i18n.ts";
-import { askedOfManager, formatTime, localError, type Model } from "../model.ts";
+import { askedOfManager, formatTime, localError, modelName, modelOption, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
 import { NewChatSettings } from "./NewChatSettings.tsx";
@@ -250,6 +250,7 @@ function RunEntry({ run, lang, onOpenTask }: { run: ManagerRun; lang: string; on
         </span>
         <span className="muted">
           {formatTime(run.startedAt, lang)} · {t(run.trigger === "auto" ? "mgr_trigger_auto" : "mgr_trigger_manual")} · {CLI_NAME[run.provider] ?? run.provider}
+          {run.model ? ` · ${modelName(run.model)}` : ""}
         </span>
       </div>
       {run.message && (
@@ -408,7 +409,7 @@ export function ManagerDialog({
             <option value="">{t("run_modelDefault")}</option>
             {models.map((m) => (
               <option key={m.id} value={m.id}>
-                {m.label}
+                {modelOption(m, t)}
               </option>
             ))}
           </select>

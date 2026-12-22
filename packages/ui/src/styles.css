@@ -6980,3 +6980,12 @@ details.advanced[open] {
   opacity: 0.6;
   cursor: default;
 }
+
+/* The model that answers in a chat now, on its badge. */
+.runner-badge .run-model {
+  color: var(--muted);
+}
+.runner-badge .run-model::before {
+  content: "·";
+  margin-right: 5px;
+}

@@ -2,7 +2,7 @@ import type { TrackEvent } from "@aitrack/core";
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { api, desktop } from "../api.ts";
 import { useI18n, type Key } from "../i18n.ts";
-import { agentName, askedOfManager, atWork, formatDuration, formatTime, localMessage, localReason, problemsOf, PROVIDER_LABEL, untilText, withPerson, type AtWork, type Model } from "../model.ts";
+import { agentName, askedOfManager, atWork, formatDuration, formatTime, localMessage, localReason, modelName, problemsOf, PROVIDER_LABEL, untilText, withPerson, type AtWork, type Model } from "../model.ts";
 import type { EyeProject } from "../eyeOverview.ts";
 import { readJson, usePref, usePrefsTick } from "../prefs.ts";
 import { waitingForYou } from "../waiting.ts";
@@ -668,7 +668,7 @@ export function ManagerEye({
                         {agentName(model, w.agent)}
                         <small>
                           {w.state === "running" ? PROVIDER_LABEL[w.provider!] ?? w.provider : `${w.inWindow ? "⧉ " : ""}${workLabel(w)}`}
-                          {w.model ? ` · ${w.model}` : ""}
+                          {w.model ? ` · ${modelName(w.model)}` : ""}
                         </small>
                       </span>
                       <span className="holo-what">

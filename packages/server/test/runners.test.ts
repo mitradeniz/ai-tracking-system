@@ -2462,6 +2462,60 @@ describe("Terminal runs (computer use)", () => {
     throw new Error("Timed out.");
   };
 
+  it("tells which model answers in a window, and what the chat opens next", { timeout: 40000 }, async () => {
+    const opened = catchTerminal();
+    const config = path.join(dir, "claude-config");
+    process.env.CLAUDE_CONFIG_DIR = config;
+    process.env.FAKE_FORMAT = "claude";
+    const record = path.join(claudeMemoryDir(dir, config), "..");
+    await mkdir(record, { recursive: true });
+    const answer = (model: string, at: number, more: object = {}) =>
+      JSON.stringify({ type: "assistant", timestamp: new Date(at).toISOString(), ...more, message: { role: "assistant", model, content: [{ type: "text", text: "the chat's own words" }] } });
+    const window = async () => (await call("GET", `/api/projects/${key}/runners`)).json.windows[0];
+    try {
+      // An earlier conversation in this folder ran the version before.
+      await writeFile(path.join(record, "earlier-one.jsonl"), answer("claude-opus-5-5", Date.now() - 3 * 24 * 3600_000) + "\n");
+      const before = (await call("GET", "/api/providers")).json.providers.find((p: DetectedProvider) => p.id === "claude").models;
+      expect(before.find((m: { id: string }) => m.id === "opus")).toEqual({ id: "opus", label: "Opus", latest: true });
+      expect(before.find((m: { id: string }) => m.id === "claude-opus-5-5")).toEqual({ id: "claude-opus-5-5", label: "Opus 5.5", pinned: true });
+
+      await setRunner("b", { provider: "claude", terminal: true, model: "opus" });
+      const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      await fakeRelay(opened[0]!.file);
+      const file = path.join(record, `${res.json.sessionId}.jsonl`);
+      // Only an answer from before this window: its model is not known yet.
+      await writeFile(file, answer("claude-opus-5-4", Date.now() - 3600_000) + "\n");
+      await new Promise((r) => setTimeout(r, 2500));
+      expect((await window()).model).toBeUndefined();
+      // It answered with the version of the day; a helper agent's answer says nothing about it.
+      await writeFile(file, [answer("claude-opus-5-4", Date.now() - 3600_000), answer("claude-opus-5-5", Date.now()), answer("claude-haiku-5-5", Date.now(), { isSidechain: true }), JSON.stringify({ type: "user" })].join("\n") + "\n");
+      await until(async () => (await window()).model === "claude-opus-5-5", 12_000);
+      expect((await window()).next).toBeUndefined();
+
+      // A new version came out: a session started later with the same alias runs it, the open window does not.
+      process.env.FAKE_MODEL = "claude-opus-5-6";
+      await setRunner("a", { provider: "claude", model: "opus" });
+      await call("POST", `/api/projects/${key}/tasks/T1/run`, {});
+      await waitFor("T1", "done");
+      expect(await window()).toMatchObject({ model: "claude-opus-5-5", next: "claude-opus-5-6" });
+      const after = (await call("GET", "/api/providers")).json.providers.find((p: DetectedProvider) => p.id === "claude").models;
+      expect(after.find((m: { id: string }) => m.id === "opus")).toMatchObject({ latest: true, now: "Opus 5.6" });
+      expect(after.filter((m: { pinned?: boolean }) => m.pinned).map((m: { id: string }) => m.id)).toEqual(["claude-opus-5-6", "claude-opus-5-5"]);
+
+      // Set to stay on the version it runs: nothing changes when the window closes.
+      await setRunner("b", { provider: "claude", terminal: true, model: "claude-opus-5-5" });
+      expect((await window()).next).toBeUndefined();
+      // What is kept is the models' names and times, nothing of the conversation.
+      const kept = await readFile(path.join(running.runs.dataDir, "models.json"), "utf8");
+      expect(kept).toContain("claude-opus-5-6");
+      expect(kept).not.toContain("own words");
+    } finally {
+      delete process.env.CLAUDE_CONFIG_DIR;
+      delete process.env.FAKE_MODEL;
+      delete process.env.FAKE_FORMAT;
+    }
+  });
+
   it("answers a permission prompt in its window under the manager's full authority, leaving risky steps to the person", { timeout: 20000 }, async () => {
     const opened = catchTerminal();
     await setRunner("b", { provider: "claude", access: "edit", terminal: true });
@@ -3279,10 +3333,10 @@ describe("Terminal runs (computer use)", () => {
       expect(actions[0]).toMatchObject({ type: "approve", ok: false });
       expect(await statusOf("T3")).toBe("review");
       // "yöneticiye raporla" in the window hands it back: the manager reviews it again.
+      // (A look of its own may approve it first, also right after the hook: what every look since did counts.)
+      const before = (await managerState()).log.length;
       await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "Tamam, kendini done yap ve yöneticiye raporla." });
       expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.withPerson).toBeUndefined();
-      // (A look of its own may approve it first: what every look since did counts.)
-      const before = (await managerState()).log.length;
       await look([{ type: "approve", task: "T3", note: "The report covers the task." }]);
       const since = (await managerState()).log;
       expect(since.slice(0, since.length - before).flatMap((r: { actions: { type: string; ok: boolean }[] }) => r.actions).some((a: { type: string; ok: boolean }) => a.type === "approve" && a.ok)).toBe(true);

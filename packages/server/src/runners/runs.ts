@@ -12,8 +12,9 @@ import { agentPath, claudeHasAutoMode, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
 import { openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, terminalAppName, terminalScript, ttyOfProcess, type ShownWindow } from "./terminal.ts";
 import { TerminalWindows, type LiveWindow } from "./windows.ts";
+import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
-import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ProviderId, type RunUsage } from "./providers.ts";
+import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ModelChoice, type ProviderId, type RunUsage } from "./providers.ts";
 import { fromTemplate, normalizeRunner, splitDirs, type Fact, type Later, type ProjectPatch, type ProjectRunners, type RunnerStore, type SessionUsage, type WithPerson } from "./store.ts";
 
 /** "terminal": handed to a Terminal window (an interactive Claude Code session the board follows through hooks). */
@@ -316,10 +317,24 @@ export interface RunnerState {
   runs: RunSummary[];
   errors: Record<string, string>;
   /** Chats whose Terminal window is open: what it works on, and whether the tracker can type in it. */
-  windows: Array<{ agent: string; task: string; busy: boolean; relay?: boolean; question?: string; watching?: string; since?: string }>;
+  windows: Array<{
+    agent: string;
+    task: string;
+    busy: boolean;
+    relay?: boolean;
+    question?: string;
+    watching?: string;
+    since?: string;
+    /** The model that answers in it, and the one the chat would open with now when that is another. */
+    model?: string;
+    next?: string;
+  }>;
   hooks: ReturnType<typeof hookSnippets>;
 }
 
+/** How often the model of an open window is looked up, and before it is known. */
+const MODEL_EVERY_MS = 30_000;
+const MODEL_FIRST_MS = 5_000;
 const MAX_LOG = 1500;
 const PROGRESS_EVERY_MS = 90_000;
 const HOLDING = new Set(["dispatched", "in_progress", "blocked"]);
@@ -491,6 +506,9 @@ export class RunManager extends EventEmitter {
   private watches = new Map<string, { key: string; agent: string; task: string; what: string; until: number }>();
   /** The Terminal windows chats run in (kept on disk, known again after a restart). */
   readonly terminals: TerminalWindows;
+  /** The models this computer's chats ran, and what each alias opened last. */
+  readonly models: ModelsSeen;
+  private modelsScanned = false;
   private windowTimer: NodeJS.Timeout | null = null;
   private windowTicking = false;
   /**
@@ -508,6 +526,7 @@ export class RunManager extends EventEmitter {
   ) {
     super();
     this.terminals = new TerminalWindows(path.join(dataDir, "runs", "terminal"));
+    this.models = new ModelsSeen(path.join(dataDir, "models.json"));
   }
 
   private get runsDir(): string {
@@ -525,6 +544,7 @@ export class RunManager extends EventEmitter {
   async init(): Promise<void> {
     await this.store.load();
     await mkdir(this.runsDir, { recursive: true });
+    this.models.load();
     // Terminal windows that stayed open while the app was closed: the tracker knows them again, so a
     // message goes to them instead of opening a second window on the same conversation.
     if (this.terminals.restore().length) this.watchWindows();
@@ -606,6 +626,7 @@ export class RunManager extends EventEmitter {
           task: w.task,
           busy: w.busy,
           since: w.openedAt,
+          ...this.modelOf(w),
           ...(w.relay !== undefined && { relay: w.relay }),
           ...(w.question && { question: w.question.text }),
           // What it watches, and until when (HH:MM).
@@ -1367,7 +1388,7 @@ export class RunManager extends EventEmitter {
 
     if (invocation.interactive) {
       if (liveWindow) await this.writeToWindow(run, liveWindow, prompt);
-      else await this.handToTerminal(run, invocation, { binary, prompt, path: env.PATH ?? envPath, app: terminalAppName(runner.terminalApp), project: ctxProject, dirs: addDirs });
+      else await this.handToTerminal(run, invocation, { binary, prompt, path: env.PATH ?? envPath, app: terminalAppName(runner.terminalApp), project: ctxProject, dirs: addDirs, model: runner.model });
       return this.summary(run);
     }
 
@@ -1436,7 +1457,9 @@ export class RunManager extends EventEmitter {
             this.append(run, `! ${ev.text}`);
           } else if (ev.kind === "usage" || ev.kind === "tool") {
             run.tools = parser.tools;
+            const had = run.usage?.model;
             run.usage = runUsage(run.provider, parser.usage, run.usageBase);
+            if (run.provider === "claude" && run.usage?.model && run.usage.model !== had) this.ranModel(runner.model, run.usage.model, Date.parse(run.startedAt));
             if (Date.now() - run.lastUsageEmit > 3000) {
               run.lastUsageEmit = Date.now();
               this.emit("run", { key, run: this.summary(run) });
@@ -1499,7 +1522,7 @@ export class RunManager extends EventEmitter {
   private async handToTerminal(
     run: Run,
     invocation: Invocation,
-    input: { binary: string; prompt: string; path: string; app: string; project: string; dirs: string[] },
+    input: { binary: string; prompt: string; path: string; app: string; project: string; dirs: string[]; model?: string },
   ): Promise<void> {
     const dir = this.terminals.dir;
     const promptFile = path.join(dir, `${run.id}.prompt`);
@@ -1527,7 +1550,7 @@ export class RunManager extends EventEmitter {
         { mode: 0o700 },
       );
       // Known before it opens: a message that comes while Terminal starts it goes to this window.
-      opened = this.terminals.add({ run: run.id, key: run.key, agent: run.agent, task: run.task, sessionId: run.sessionId, workdir: run.workdir, dirs: input.dirs, openedAt: now(), app: input.app });
+      opened = this.terminals.add({ run: run.id, key: run.key, agent: run.agent, task: run.task, sessionId: run.sessionId, workdir: run.workdir, dirs: input.dirs, openedAt: now(), app: input.app, ...(input.model && { asked: input.model }) });
       opened.typed = { text: input.prompt, at: Date.now() };
       // Not while Terminal still closes the window that ended a moment ago.
       const wait = this.windowGap();
@@ -1647,6 +1670,61 @@ export class RunManager extends EventEmitter {
     this.windowTimer.unref?.();
   }
 
+  /** A Claude session started at this time, with this model asked for, ran this one. */
+  ranModel(asked: string | undefined, model: string, startedAt: number): void {
+    this.models.saw(model, Date.now());
+    this.models.aliasOpened(asked, model, startedAt);
+  }
+
+  /** Claude's models to pick from: the aliases with what they open now, and the versions seen here. */
+  claudeModels(aliases: ModelChoice[]): ModelChoice[] {
+    if (!this.modelsScanned) {
+      this.modelsScanned = true;
+      const dirs: string[] = [];
+      for (const { key } of this.manager.list()) {
+        try {
+          const ctx = this.manager.context(key);
+          dirs.push(defaultWorkdir(ctx.filePath, ctx.project.settings.repoPath));
+          for (const c of Object.values(this.store.project(key).chats)) if (c.workdir) dirs.push(c.workdir);
+        } catch {
+          // A project that could not be read.
+        }
+      }
+      this.models.scan(dirs);
+    }
+    return this.models.choices(aliases);
+  }
+
+  /**
+   * Which model answers in a window: the setting may be an alias ("opus"), and a window stays on the
+   * version it opened with when a newer one comes out. Read from the conversation's own record.
+   */
+  private lookAtModel(w: LiveWindow): void {
+    if (!w.sessionId || Date.now() - (w.modelAt ?? 0) < (w.model ? MODEL_EVERY_MS : MODEL_FIRST_MS)) return;
+    w.modelAt = Date.now();
+    const file = conversationFile(w.sessionId, w.workdir);
+    const length = file ? size(file) : null;
+    if (!file || length === null || length === w.modelSize) return;
+    w.modelSize = length;
+    const last = lastModel(file);
+    const at = last ? Date.parse(last.at) : NaN;
+    // An answer from before this window opened came from the window or the run before it.
+    if (!last || !(at >= Date.parse(w.openedAt))) return;
+    this.models.saw(last.model, at);
+    if (w.model === last.model) return;
+    const first = w.model === undefined;
+    w.model = last.model;
+    if (first) this.models.aliasOpened(w.asked ?? this.store.chat(w.key, w.agent).model, last.model, Date.parse(w.openedAt));
+    this.emit("runners", { key: w.key });
+  }
+
+  /** The model of a window, and what the chat's setting opens now when that is another. */
+  private modelOf(w: LiveWindow): { model?: string; next?: string } {
+    if (!w.model) return {};
+    const next = this.models.next(this.store.chat(w.key, w.agent).model, w.model);
+    return { model: w.model, ...(next && { next }) };
+  }
+
   /**
    * One look at every open window: a closed one is forgotten; a question Claude Code asks about a
    * folder the tracker gave the chat is answered yes; another question is put on the task for the
@@ -1687,6 +1765,7 @@ export class RunManager extends EventEmitter {
         this.scheduleAuto(w.key);
         continue;
       }
+      this.lookAtModel(w);
       const knew = w.relay;
       this.terminals.checkRelay(w);
       if (w.relay === false) {

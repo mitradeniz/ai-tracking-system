@@ -2,7 +2,7 @@ import type { IntegrationPlan, Proposal } from "@aitrack/core";
 import { useEffect, useRef, useState } from "react";
 import { api, type GenerateJob, type ManagerProvider } from "../api.ts";
 import { useI18n } from "../i18n.ts";
-import { agentName, formatDuration, localError, notesOf, openProposals, type Model } from "../model.ts";
+import { agentName, formatDuration, localError, modelOption, notesOf, openProposals, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip, useNow } from "./Info.tsx";
 import { CLI_NAME, GENERATORS, useProviders } from "./NewProject.tsx";
@@ -328,7 +328,7 @@ export function ProposalsDialog({
                 <option value="">{t("run_modelDefault")}</option>
                 {models.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.label}
+                    {modelOption(m, t)}
                   </option>
                 ))}
               </select>

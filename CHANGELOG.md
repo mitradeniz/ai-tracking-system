@@ -7,10 +7,13 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - **See and stop the manager's look.** While the manager looks, its dialog and the eye show what it does: the tasks it looks at, for how long, its steps and its last one, how long it has been quiet, and a command it gave more than the usual time, with why. **■ Stop** ends the look while it thinks; it is not a failure (no wait before the next look), what it looked at is left until something there changes, and the next look is told where it was stopped. **↻ Stop and look again** starts a new one at once, and writing to the manager during a look of two minutes or more offers **Stop and answer me**. `POST /api/projects/:key/manager/stop` with `{"then": "leave" | "again" | "answer"}`. A look that did not end well keeps its last steps in the log.
+- **Which model version runs.** A Claude Code chat's badge, its window in the run settings and the eye show the version that answers now (*Opus 5.6*), read from the conversation's own record rather than from the setting; the manager's log says it for each look. An open window keeps the version it started with: when the chat would open with another, it says so (*opens with Opus 5.6 once this window closes*). The model list tells the choices apart: *Opus: latest (now 5.6)* follows new versions, *Opus 5.5: always this version* stays; the versions come from what was used on this computer. Settings stay as they are.
 
 ### Fixed
 
 - A manager look could hang for 20 minutes and hold up the whole project: a command that waits (`gh pr checks --watch`, `tail -f`) or a network that hangs kept it busy, every other decision waited, and nothing showed what it did. A look that writes nothing for 5 minutes is now stopped and looked at again once, told where it stalled (a second stall in a row is a failure that waits like any other). With Claude Code the manager's thinking is written as it comes (`--include-partial-messages`, when the CLI has it), so a long thought is not taken for a stall. Each command has 2 minutes (`BASH_DEFAULT_TIMEOUT_MS`), 10 at most when the manager says why (`BASH_MAX_TIMEOUT_MS`), and the watch waits for a command given more. `gh pr checks` is no longer among its commands: it reads checks once with `gh pr view --json statusCheckRollup`, and is told never to wait for CI.
+- The run settings could show **Other (type the id)** for a model that is in the list, when they opened before the list was loaded.
+- A helper agent's answer no longer changes a background run's model and context figures.
 
 ## [0.2.0] - 2026-12-19
 

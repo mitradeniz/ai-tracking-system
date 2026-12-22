@@ -13,7 +13,7 @@ import {
   type PlanSuggestion,
 } from "../api.ts";
 import { useI18n, type Lang } from "../i18n.ts";
-import { agentIdFromName, formatDuration, type Model } from "../model.ts";
+import { agentIdFromName, formatDuration, modelOption, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip, useNow } from "./Info.tsx";
 import { ArchitectureDiagram } from "./ArchitectureDiagram.tsx";
@@ -702,7 +702,7 @@ export function PlanSource({
                 <option value="">{t("run_modelDefault")}</option>
                 {models.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.label}
+                    {modelOption(m, t)}
                   </option>
                 ))}
               </select>

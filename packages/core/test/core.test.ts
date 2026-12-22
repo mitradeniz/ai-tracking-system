@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   buildGraph,
   computeBoard,
+  modelLabel,
+  modelVersion,
   neededPermission,
   permissionGrant,
   parsePlan,
@@ -10,6 +12,7 @@ import {
   ProjectFileSchema,
   renderBootstrapPrompt,
   renderTaskPrompt,
+  sameModel,
   reportToEvent,
   serializeProject,
   type ProjectFile,
@@ -577,5 +580,19 @@ describe("what a watching chat waits for", () => {
       ["", "other"],
     ];
     for (const [text, kind] of cases) expect(watchKind(text), text).toBe(kind);
+  });
+});
+
+describe("Claude model versions", () => {
+  it("names a version from its id, and leaves aliases and other ids alone", () => {
+    expect(modelLabel("claude-opus-5-6")).toBe("Opus 5.6");
+    expect(modelLabel("claude-opus-5-6[1m]")).toBe("Opus 5.6");
+    expect(modelLabel("claude-haiku-5-5-20261001")).toBe("Haiku 5.5");
+    expect(modelLabel("claude-sonnet-5")).toBe("Sonnet 5");
+    expect(modelLabel("claude-sonnet-5-20260514")).toBe("Sonnet 5");
+    for (const id of ["opus", "gpt-6-sol", "<synthetic>", "claude-3-7-sonnet-20250219", ""]) expect(modelLabel(id), id).toBeUndefined();
+    expect(modelVersion("claude-opus-5-10")).toEqual({ family: "opus", major: 5, minor: 10 });
+    expect(sameModel("claude-haiku-5-5", "claude-haiku-5-5-20261001")).toBe(true);
+    expect(sameModel("claude-opus-5-5", "claude-opus-5-6")).toBe(false);
   });
 });
