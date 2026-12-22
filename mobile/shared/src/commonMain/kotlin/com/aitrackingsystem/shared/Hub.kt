@@ -74,11 +74,14 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
     suspend fun grants(project: String): List<Envelope> =
         call("GET", "v1/projects/$project/keys").jsonObject.getValue("grants").jsonArray.mapNotNull { runCatching { json.decodeFromJsonElement<Envelope>(it) }.getOrNull() }
 
+    /** The computer that manages the project now, as the hub says; null when none does: it is off, or not connected. */
+    suspend fun lead(project: String): String? = text(call("GET", "v1/projects/$project/leases/lead"), "holder")?.ifEmpty { null }
+
     /** Sends a command signed by this phone and closed for the computer it is for; returns its id. */
     suspend fun command(to: TrustedComputer, project: String, action: String, args: JsonObject = JsonObject(emptyMap())): String {
-        val enc = to.enc ?: throw HubException(409, "The computer's encryption key is not known yet: try again in a moment.")
+        val enc = to.enc ?: throw NoticeException(Say.NotReady)
         val env = signer.sign("command", to.kid, sealer.commandBody(to.kid, enc, project, action, args), nowMillis())
-        if (env.payload.length > Protocol.MAX_PAYLOAD_CHARS) throw HubException(413, "The message is too long to send.")
+        if (env.payload.length > Protocol.MAX_PAYLOAD_CHARS) throw NoticeException(Say.TooLong)
         return text(call("POST", "v1/commands", wrapped("envelope", env)), "jti") ?: throw HubException(502, "no answer")
     }
 
