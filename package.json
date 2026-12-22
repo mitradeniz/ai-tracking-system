@@ -20,6 +20,7 @@
     "dev:web": "node scripts/dev-web.mjs",
     "serve": "npm run build -w @aitrack/ui && npm run build -w @aitrack/server && node packages/server/dist/cli.js serve",
     "desktop": "npm run build && npm run start -w @aitrack/desktop",
+    "desktop:test": "npm run build && npm run start -w @aitrack/desktop -- --aitrack-test",
     "dist": "npm run build && npm run dist -w @aitrack/desktop",
     "install:mac": "bash install-macos.command",
     "update:mac": "bash update-macos.command",

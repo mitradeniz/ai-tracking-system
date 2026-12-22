@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { api } from "../api.ts";
+import { api, desktop } from "../api.ts";
 import { ACCENT_SWATCH, ACCENTS, type Appearance } from "../appearance.ts";
 import { useI18n, type Key, type Lang } from "../i18n.ts";
 import type { Updates } from "../updates.ts";
@@ -160,7 +160,7 @@ export function SettingsDialog({
           <h3 className="settings-h">
             {t("updates")} <InfoTip text={t("upd_howItWorks")} />
           </h3>
-          {updates ? <UpdatesSection updates={updates} /> : <div className="small muted">{t("upd_browserOnly")}</div>}
+          {updates ? <UpdatesSection updates={updates} /> : <div className="small muted">{t(desktop?.test ? "upd_testVersion" : "upd_browserOnly")}</div>}
         </section>
         <div className="row">
           <button

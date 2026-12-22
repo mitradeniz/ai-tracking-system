@@ -16,4 +16,5 @@ work and talk to the manager from the phone.
 | One computer manages a project (lease) | `packages/server/src/cloud/lead.ts` | done; the computers do not share one board yet |
 | Passkeys, separate macOS user | — | planned |
 
+- Trying it out: [the test version](../test-version.md) (`npm run desktop:test`), separate from the installed app
 - [Protocol](protocol.md) · [Security](security.md) · [Running the hub](deploy.md) · [Progress](PROGRESS.md)

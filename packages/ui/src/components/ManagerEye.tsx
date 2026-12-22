@@ -14,6 +14,7 @@ import { HandBack, HandBackAll, tasksWithPerson } from "./PersonControl.tsx";
 import { ShowWindow } from "./ShowWindow.tsx";
 import { CLI_NAME } from "./NewProject.tsx";
 import { QuickTask } from "./QuickTask.tsx";
+import { TestTag } from "./TestTag.tsx";
 
 /** How the eye looks: the green hologram, the Eye of Ra in black glass, or white liquid glass. */
 export const EYE_THEMES = ["holo", "ra", "liquid"] as const;
@@ -399,6 +400,7 @@ export function ManagerEye({
         >
           <EyeArt mood={mood} theme={theme} />
         </button>
+        {windowed && <TestTag />}
         {waitingAll > 0 && (
           <button
             className={`eye-count ${waiting.length ? "" : "elsewhere"}`}

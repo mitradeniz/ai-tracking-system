@@ -132,15 +132,20 @@ export function normalizeHook(
   return null;
 }
 
-/** Snippets the settings dialog shows, ready to paste. */
+/**
+ * Snippets the settings dialog shows, ready to paste. They stay in the person's own settings and run
+ * in every session, also in one that another tracker on this computer opened (the test version): a
+ * session a tracker opened names its address in AITRACK_SERVER, and that one is told.
+ */
 export function hookSnippets(serverUrl: string): { claude: string; codex: string; generic: string } {
+  const to = `"\${AITRACK_SERVER:-${serverUrl}}/api/hook`;
   const headers = `-H 'Content-Type: application/json' -H "X-Aitrack-Chat: \${AITRACK_CHAT:-}" -H "X-Aitrack-Run: \${AITRACK_RUN:-}"`;
-  const claudeCmd = `curl -s -m 3 -X POST '${serverUrl}/api/hook?tool=claude' ${headers} --data-binary @- >/dev/null 2>&1 || true`;
+  const claudeCmd = `curl -s -m 3 -X POST ${to}?tool=claude" ${headers} --data-binary @- >/dev/null 2>&1 || true`;
   const entry = [{ hooks: [{ type: "command", command: claudeCmd }] }];
   const claude = JSON.stringify({ hooks: { UserPromptSubmit: entry, Stop: entry, Notification: entry, PostToolUse: entry } }, null, 2);
-  const codexScript = `curl -s -m 3 -X POST '${serverUrl}/api/hook?tool=codex' ${headers} -d "$1" >/dev/null 2>&1 || true`;
+  const codexScript = `curl -s -m 3 -X POST ${to}?tool=codex" ${headers} -d "$1" >/dev/null 2>&1 || true`;
   const codex = `notify = ["sh", "-c", ${JSON.stringify(codexScript)}, "aitrack"]`;
-  const generic = `curl -s -X POST '${serverUrl}/api/hook?tool=mytool' -H 'Content-Type: application/json' -d '{"event":"stop","sessionId":"...","cwd":"'"$PWD"'","message":"..."}'`;
+  const generic = `curl -s -X POST ${to}?tool=mytool" -H 'Content-Type: application/json' -d '{"event":"stop","sessionId":"...","cwd":"'"$PWD"'","message":"..."}'`;
   return { claude, codex, generic };
 }
 

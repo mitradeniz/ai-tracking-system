@@ -485,6 +485,8 @@ export interface DesktopBridge {
   platform?: string;
   /** The window is translucent (macOS vibrancy). */
   vibrancy?: boolean;
+  /** The test version, opened beside the installed app (`npm run desktop:test`). It has no updates. */
+  test?: boolean;
   /** Makes native materials follow the app theme. */
   setTheme?(theme: "dark" | "light" | "system"): Promise<void>;
   /** Opens (or focuses) the floating window. */

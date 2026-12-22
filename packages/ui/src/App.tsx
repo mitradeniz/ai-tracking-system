@@ -15,6 +15,7 @@ import { CloudDialog, LeadNote } from "./components/Cloud.tsx";
 import { SettingsDialog } from "./components/Settings.tsx";
 import { TaskDrawer } from "./components/TaskDrawer.tsx";
 import { PromptsDialog, TaskEditorDialog } from "./components/TaskEditor.tsx";
+import { TestTag } from "./components/TestTag.tsx";
 import { Tour } from "./components/Tour.tsx";
 import { PlanEditContext, type PlanEditing } from "./editing.ts";
 import { Workspace } from "./components/Workspace.tsx";
@@ -109,7 +110,7 @@ export function App() {
       const text = `${a.projectName ? `${a.projectName}: ` : ""}${what}`;
       toast(text, a.event.type);
       if (a.event.source !== "ui" && "Notification" in window && Notification.permission === "granted" && document.hidden) {
-        new Notification("AI Tracking System", { body: text });
+        new Notification(desktop?.test ? "TEST · AI Tracking System" : "AI Tracking System", { body: text });
       }
     },
     [t, toast],
@@ -265,6 +266,7 @@ export function App() {
           <div className="brand">
             <img src="/favicon.svg" alt="" />
             {!collapsed && <span className="brand-name">{t("appName")}</span>}
+            <TestTag />
             <button
               className="icon-btn side-toggle"
               onClick={() => setCollapsed(!collapsed)}
