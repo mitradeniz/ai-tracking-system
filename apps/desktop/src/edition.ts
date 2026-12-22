@@ -29,6 +29,8 @@ export interface Edition {
   port: number;
   /** Electron's own data; undefined leaves it where Electron keeps it. */
   userData?: string;
+  /** Whether the computer's cloud keys go to the Mac's Keychain (true: the person's own one; else the one in this file). */
+  keychain: boolean | string;
 }
 
 /** Why the test version does not open: shown in the terminal it was started from. */
@@ -36,16 +38,18 @@ export class EditionError extends Error {}
 
 type Env = Record<string, string | undefined>;
 
-export function editionOf(argv: string[], env: Env, home = homedir()): Edition {
+export function editionOf(argv: string[], env: Env, home = homedir(), platform: string = process.platform): Edition {
   const appData = path.join(home, ".aitrack");
   if (!argv.includes(TEST_FLAG)) {
-    return { test: false, name: APP_NAME, dataDir: env.AITRACK_DATA_DIR ?? appData, port: Number(env.AITRACK_PORT ?? APP_PORT) };
+    return { test: false, name: APP_NAME, dataDir: env.AITRACK_DATA_DIR ?? appData, port: Number(env.AITRACK_PORT ?? APP_PORT), keychain: platform === "darwin" };
   }
   const dataDir = path.resolve(env.AITRACK_DATA_DIR || path.join(home, ".aitrack-test"));
   if (isInside(dataDir, appData)) {
     throw new EditionError(`The test version does not open the installed app's data (${dataDir}). Leave AITRACK_DATA_DIR out, or give another folder.`);
   }
-  return { test: true, name: `${APP_NAME} TEST`, dataDir, port: testPort(env.AITRACK_PORT), userData: path.join(dataDir, "electron") };
+  // Nothing of a try-out in the person's own Keychain: a file, or the Keychain that is named for it.
+  const keychain = (platform === "darwin" && env.AITRACK_KEYCHAIN) || false;
+  return { test: true, name: `${APP_NAME} TEST`, dataDir, port: testPort(env.AITRACK_PORT), userData: path.join(dataDir, "electron"), keychain };
 }
 
 /**

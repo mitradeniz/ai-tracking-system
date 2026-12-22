@@ -18,7 +18,60 @@ The design keeps the hub, the one part on the internet, from being able to do th
 | A chat writes a password, a key or a folder into its words | They go to the phone closed, so the hub cannot read them; before that, what looks like one is taken out of the board (`words.ts`). It is found by how it looks, so not every one is. The conversation with the manager is not cleaned: it is the person's own. |
 | Someone registers devices | Registration is rate limited per address; a new device waits (10 minutes) until an active device approves it with the code on the new device's screen. The first device needs the one-time setup code the hub writes to its data folder. |
 | Its settings on a computer are changed | `trust.json` and `policy.json` are read again before each command, so taking a key out or allowing less counts at once, without a restart. A policy file that cannot be read allows nothing but a ping, and a command that came with a later version is taken only when the file names it. |
-| A chat is tricked (prompt injection) or makes a mistake | Not the hub's job: see the plan (a separate macOS user for chats, a narrow GitHub token, protected `main`, no production secrets on the computer). Until then a chat with full access can read this computer's keys (`~/.aitrack/cloud`) like any program of the same user, and act as this computer towards devices that trust it. |
+| A chat is tricked (prompt injection) or makes a mistake | Not the hub's job: see the plan (a separate macOS user for chats, a narrow GitHub token, protected `main`, no production secrets on the computer). Until then a chat with full access can get this computer's keys like any program of the same user, also out of the Keychain ([below](#where-a-computer-keeps-its-keys)), and act as this computer towards devices that trust it. |
+
+## Where a computer keeps its keys
+
+A computer has a key it signs with, one that content is encrypted to, and the content keys of its
+projects. Whoever has them is that computer to the hub and to the devices that trust it.
+
+| | device keys | content keys (`keys.json`) |
+|---|---|---|
+| the desktop app on a Mac | the login Keychain, item *AI Tracking System* | the file, closed with a key from that item |
+| Linux, and `aitrack` before the app ran | `device.json`, readable by its user only (0600) | the file, 0600 |
+
+The app moves old files by itself when it starts (`device-key.ts`). The keys go into the Keychain and are
+read back and compared; only then `device.json` is replaced, in one step, by a note that names the item.
+Cut short anywhere, the keys are where the file says, and the next start finishes the move. When the
+Keychain refuses, the file stays and works as before. `aitrack cloud status` says where the keys are.
+
+**What the Keychain protects from**
+
+- Copies of the folder: a backup, a synced or shared folder, an archive sent to somebody, a disk that is
+  read without the login password. The note alone is worth nothing, also on another Mac.
+- A chat or a tool that reads the files of `~/.aitrack`, by mistake or because a text told it to, and with
+  that puts the keys into a conversation, a log or a commit.
+
+**What it does not protect from**
+
+- **A program that runs as the same user and wants the keys.** It can ask the system for them exactly as
+  the app does, `security find-generic-password -w`, and macOS shows no question while the Keychain is
+  unlocked, which it is while the person is logged in. A chat with full access is such a program. Against
+  it this is a step more, not a wall. The wall is a separate macOS user for the chats (not done yet).
+- Somebody at the unlocked Mac, an administrator, malware.
+- What was copied before the move. The old file is removed, not overwritten, and older backups (Time
+  Machine) still hold it. If that matters: revoke this computer from another device, delete
+  `~/.aitrack/cloud/device.json`, and connect it again; it is a new device then.
+
+**Why `security` and not Electron's `safeStorage`.** `safeStorage` ties the secret to the program that wrote
+it. That sounds stronger, but the app is built and signed on the person's own Mac without a certificate,
+so for macOS each update is another program: tried with two builds of the same small program, the second
+was refused what the first had put there. Each update would ask for the login password, and a *Deny* would
+leave the computer without its key. `aitrack cloud …` could not read it at all. And it would not be the wall
+either: the packaged app can be started to run any script as itself (`ELECTRON_RUN_AS_NODE`), and the app's
+own control token is a file of the same user. With a Developer ID certificate this is worth another look.
+
+**Good to know**
+
+- A locked Keychain: macOS asks for its password when the app starts. Without it the hub stays off, the
+  screen says why, and no new key is made. Unlock it and restart the app. Until then this computer does
+  not manage a project that another computer wants, as when the hub cannot be reached.
+- Over SSH the login Keychain is usually locked: `security unlock-keychain` first.
+- An older version of the app does not know the note: it reports that the key file cannot be read, and
+  makes no new device. To go back for good, connect the computer again.
+- The item stays when the app or its folder is deleted: remove *AI Tracking System* in Keychain Access.
+- The test version (`npm run desktop:test`) keeps its keys in a file, so a try-out leaves nothing in the
+  person's Keychain. `AITRACK_KEYCHAIN=<file>` names a Keychain made for a try-out.
 
 ## The hub
 
@@ -39,7 +92,6 @@ The design keeps the hub, the one part on the internet, from being able to do th
 - **What the hub still sees**: device names, project ids (from the plan's `project.id`), document names,
   sizes and times, and that an image went with a command (its size, not what it shows).
 - **Gaps in the events** a device sends are not noticed yet (`seq` is there for it).
-- **The computer's keys in the Keychain** instead of a file only its user can read.
 - **An outside review** of the protocol before anybody else's data goes through a hub.
 - **Passkeys** for signing in from a browser on the final domain (`aitrackingsystem.com`).
 - **Strong keys on the phone** (the Kotlin app makes a Secure Enclave / Keystore key that asks for

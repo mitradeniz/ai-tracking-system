@@ -7,8 +7,9 @@ standard library only (`hub/`); the rest is TypeScript (`packages/core/src/cloud
 ## Keys and device ids
 
 Every device has an ECDSA P-256 key pair. The private key never leaves the device: WebCrypto
-non-extractable keys in a browser, Secure Enclave on iOS, Android Keystore, a 0600 file
-(`~/.aitrack/cloud/device.json`) on a computer.
+non-extractable keys in a browser, Secure Enclave on iOS, Android Keystore; on a computer the Mac's
+Keychain (the desktop app) or a 0600 file, `~/.aitrack/cloud/device.json` (Linux, `aitrack` without the
+app). See [where a computer keeps its keys](security.md#where-a-computer-keeps-its-keys).
 
 A device's **id** (`kid`) is `d_` followed by the first 22 base64url characters of SHA-256 over the
 uncompressed public point (`0x04 ‖ x ‖ y`). Public keys travel as JWK: `{"kty":"EC","crv":"P-256","x":…,"y":…}`.

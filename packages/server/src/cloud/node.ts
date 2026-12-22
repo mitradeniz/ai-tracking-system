@@ -3,7 +3,7 @@
  * unless ~/.aitrack/cloud/config.json exists (made by `aitrack cloud init`).
  *
  * What a node does:
- * - signs in to the hub with its own key (a P-256 key in ~/.aitrack/cloud/device.json, 0600);
+ * - signs in to the hub with its own key (P-256; in the Mac's Keychain or a file: device-key.ts);
  * - sends its projects' events to the hub (each once: the hub drops one it already has), and the
  *   board and the manager's state for the phone: all of it closed for the devices it trusts, so the
  *   hub stores what it cannot read (content.ts);
@@ -24,14 +24,9 @@ import {
   deviceId,
   encKeyOf,
   encKeyRecord,
-  exportPrivateJwk,
   exportPublicJwk,
-  generateDeviceKey,
-  generateEncKey,
   grantKey,
   hubProjectId,
-  importEncPrivateJwk,
-  importPrivateJwk,
   MAX_PAYLOAD_CHARS,
   newPayload,
   NonceCache,
@@ -41,7 +36,6 @@ import {
   parseFileRef,
   parseTaskCommand,
   peekPayload,
-  publicJwk,
   sealContent,
   signEnvelope,
   signRecord,
@@ -62,11 +56,14 @@ import {
 } from "@aitrack/core";
 import { createHash } from "node:crypto";
 import { ContentKeys, HubReader } from "./content.ts";
+import { deviceKey, moveKeys, type DeviceKey } from "./device-key.ts";
+import { openKeychain, type SecretStore } from "./keychain.ts";
 import { Lead, RENEW_MS, type LeadRole, type LeadState } from "./lead.ts";
 import { Refusal, type TaskActions } from "./tasks.ts";
 import { readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 
 export { ContentKeys, HubReader } from "./content.ts";
+export { deviceKey, type DeviceKey } from "./device-key.ts";
 export { TrustStore, type HubDevice, type TrustedKey } from "./trust.ts";
 export { boardDoc, waitingNow, type BoardState, type WaitingItem } from "./board.ts";
 
@@ -208,7 +205,15 @@ type Fetch = typeof fetch;
 
 /** Files of the node under dataDir/cloud. */
 export class NodeFiles {
-  constructor(readonly dir: string) {}
+  constructor(
+    readonly dir: string,
+    /**
+     * This computer's keys go to the Mac's Keychain (true: the person's default one; else the one in this
+     * file), or stay in a file here. Keys that are in a Keychain are read from it either way.
+     */
+    readonly keychain: boolean | string = false,
+    readonly open: (file?: string) => SecretStore = openKeychain,
+  ) {}
   get config() {
     return path.join(this.dir, "config.json");
   }
@@ -237,36 +242,6 @@ export class NodeFiles {
   get lead() {
     return path.join(this.dir, "lead.json");
   }
-}
-
-export interface DeviceKey {
-  kid: string;
-  jwk: PublicJwk;
-  sign: CryptoKeyLike;
-  /** Its encryption key: a pair of its own, stated to others in a record signed with the first. */
-  enc: PublicJwk;
-  encPrivate: CryptoKeyLike;
-}
-
-type PrivateJwk = PublicJwk & { d: string };
-const isPrivate = (k: unknown): k is PrivateJwk => validJwk(k) && typeof (k as { d?: unknown }).d === "string";
-
-/** This computer's keys: read, or made once (the private parts never leave this file). */
-export async function deviceKey(files: NodeFiles): Promise<DeviceKey> {
-  const saved = await readJson<(PrivateJwk & { enc?: PrivateJwk }) | null>(files.key, null);
-  let sign: PrivateJwk;
-  if (isPrivate(saved)) sign = { ...publicJwk(saved), d: saved.d };
-  else {
-    // A key file that is there but cannot be read is not written over: that would be another device.
-    if (existsSync(files.key)) throw new Error(`This computer's key file cannot be read: ${files.key}`);
-    sign = await exportPrivateJwk((await generateDeviceKey(true)).privateKey);
-  }
-  let enc = saved?.enc;
-  if (!isPrivate(enc)) {
-    enc = await exportPrivateJwk((await generateEncKey(true)).privateKey);
-    await writeSecretJson(files.key, { ...sign, enc });
-  }
-  return { kid: await deviceId(sign), jwk: publicJwk(sign), sign: await importPrivateJwk(sign), enc: publicJwk(enc), encPrivate: await importEncPrivateJwk(enc) };
 }
 
 /** Reads the hub's server-sent events from a fetch response. */
@@ -702,19 +677,29 @@ export class CloudNode {
   /** Starts when this computer was set up for the hub; false when it was not (nothing runs). */
   async start(): Promise<boolean> {
     const config = await readJson<CloudConfig | null>(this.files.config, null);
+    if (await moveKeys(this.files, this.log)) await new ContentKeys(this.files.keys, await deviceKey(this.files)).load();
     if (!config || config.enabled === false || !config.hub || !config.hubId) return false;
-    const key = await deviceKey(this.files);
     await this.trust.load();
     this.config = config;
+    const key = await deviceKey(this.files).catch(async (e: Error) => {
+      // Without its key it cannot ask the hub who manages a project: the same as with a hub that is down.
+      this.lead = await new Lead({ call: () => Promise.reject(e) }, "", this.files.lead, () => config.lead ?? "first", (p) => this.leadChanged(p)).load();
+      this.watchLead();
+      throw e;
+    });
     this.client = new HubClient(config, key, this.fetchImpl);
-    this.keys = new ContentKeys(this.files.keys);
+    this.keys = await new ContentKeys(this.files.keys, key).load();
     this.lead = await new Lead(this.client, key.kid, this.files.lead, () => config.lead ?? "first", (p) => this.leadChanged(p)).load();
+    this.watchLead();
     this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.lead.leads(p), this.client).remember(this.files.seen);
     this.pusher = new EventPusher(this.client, this.files, this.eventsDir, (p, slot, seq, body) => this.seal(p, slot, seq, body));
-    this.leadTimer = setInterval(() => void this.leadTick(), RENEW_MS);
-    this.leadTimer.unref?.();
     void this.loop();
     return true;
+  }
+
+  private watchLead(): void {
+    this.leadTimer = setInterval(() => void this.leadTick(), RENEW_MS);
+    this.leadTimer.unref?.();
   }
 
   stop(): void {

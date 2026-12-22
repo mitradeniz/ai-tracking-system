@@ -4,7 +4,7 @@
  * approval signed by a key already trusted here; nothing the hub says by itself changes it.
  */
 
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { deviceId, encKeyOf, parseEnvelope, peekPayload, publicJwk, validJwk, verifyEnvelope, type DeviceKind, type DeviceRevokeBody, type DeviceTrustBody, type Envelope, type PublicJwk } from "@aitrack/core";
 
@@ -44,12 +44,16 @@ export async function readJson<T>(file: string, fallback: T): Promise<T> {
   }
 }
 
-/** Writes a file only its owner can read, whole, renamed into place. */
+/** Writes a file only its owner can read, whole, renamed into place. "safe": on the disk before it replaces the old one, also when the power goes. */
 let written = 0;
-export async function writeSecretJson(file: string, value: unknown): Promise<void> {
+export async function writeSecretJson(file: string, value: unknown, safe = false): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.${(written += 1)}.tmp`;
   await writeFile(tmp, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
+  if (safe) {
+    const fh = await open(tmp, "r+");
+    await fh.sync().finally(() => fh.close());
+  }
   await rename(tmp, file);
 }
 

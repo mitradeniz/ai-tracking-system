@@ -8,6 +8,7 @@ import path from "node:path";
 import { deviceCode, encKeyOf, parseDeviceCode, type DeviceKind } from "@aitrack/core";
 import { HttpError } from "../manager.ts";
 import type { LeadRole } from "./lead.ts";
+import { keysIn } from "./device-key.ts";
 import { deviceKey, HubClient, HubError, NodeFiles, readPolicy, type CloudConfig, type CloudNode, type CloudStatus, type Policy } from "./node.ts";
 import { plainName, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 
@@ -34,23 +35,24 @@ export interface CloudView {
   kid?: string;
   /** What the person types on another device to approve or trust this computer. */
   code?: string;
+  /** Where this computer's keys are: the Mac's Keychain, or a file only its user can read. */
+  keys?: "keychain" | "file";
   lead?: LeadRole;
   policy?: Policy;
   status?: CloudStatus;
   devices?: DeviceView[];
-  /** The hub's list could not be read: only what is trusted here is shown. */
+  /** This computer's key or the hub's list could not be read: only what is trusted here is shown. */
   error?: string;
 }
 
 export class CloudAdmin {
-  readonly files: NodeFiles;
   constructor(
     dataDir: string,
     /** The running node, when the app runs it; and what starts or stops it after a change. */
     private readonly app?: { node(): CloudNode | null; restart(): Promise<void> },
-  ) {
-    this.files = new NodeFiles(path.join(dataDir, "cloud"));
-  }
+    /** The running node's own, so the Keychain is asked once for both. */
+    readonly files = new NodeFiles(path.join(dataDir, "cloud")),
+  ) {}
 
   config(): Promise<CloudConfig | null> {
     return readJson<CloudConfig | null>(this.files.config, null);
@@ -107,7 +109,8 @@ export class CloudAdmin {
   async view(): Promise<CloudView> {
     const config = await this.config();
     if (!config) return { configured: false };
-    const key = await deviceKey(this.files);
+    // Locked, or not there: the screen says so, and what is trusted here can still be taken out.
+    const key = await deviceKey(this.files).catch((e: Error) => e);
     const trust = await this.trust();
     const node = this.app?.node();
     const view: CloudView = {
@@ -115,8 +118,8 @@ export class CloudAdmin {
       enabled: config.enabled !== false,
       hub: config.hub,
       name: config.name,
-      kid: key.kid,
-      code: await deviceCode(key.jwk),
+      ...(key instanceof Error ? { error: key.message } : { kid: key.kid, code: await deviceCode(key.jwk) }),
+      keys: await keysIn(this.files),
       lead: config.lead ?? "first",
       policy: await readPolicy(this.files.policy),
       ...(node && { status: node.status() }),
@@ -127,14 +130,14 @@ export class CloudAdmin {
       return t && { trusted: { name: t.name, ...(t.strong && { strong: true }), by: t.via === "local" ? "you" : nameOf(t.via) } };
     };
     let listed: HubDevice[] = [];
-    if (view.enabled) {
+    if (view.enabled && !(key instanceof Error)) {
       try {
         listed = await this.hub(() => new HubClient(config, key).devices());
       } catch (e) {
         view.error = (e as Error).message;
       }
     }
-    view.devices = listed.map((d) => ({ kid: d.kid, name: plainName(d.name), kind: plainName(d.kind) as DeviceKind, state: plainName(d.state), ...(d.strong && { strong: true }), ...(d.kid === key.kid && { me: true }), ...trustedAs(d.kid) }));
+    view.devices = listed.map((d) => ({ kid: d.kid, name: plainName(d.name), kind: plainName(d.kind) as DeviceKind, state: plainName(d.state), ...(d.strong && { strong: true }), ...(d.kid === view.kid && { me: true }), ...trustedAs(d.kid) }));
     // Trusted here, and the hub does not list it: shown, so the person can take it out.
     for (const t of trust.list()) if (!listed.some((d) => d.kid === t.kid)) view.devices.push({ kid: t.kid, name: t.name, kind: t.kind ?? "app", state: "unlisted", ...trustedAs(t.kid) });
     return view;

@@ -44,6 +44,11 @@ export interface StartOptions {
   managerProviders?: () => Promise<DetectedProvider[]>;
   /** Connect to the cloud hub when this computer was set up for it (`aitrack cloud init`). Default: true. */
   cloud?: boolean;
+  /**
+   * Keep this computer's cloud keys in the Mac's Keychain (true: the person's default one; else the one in
+   * this file) and move them there from the data folder. The desktop app does. Default: a file.
+   */
+  keychain?: boolean | string;
   /** A manager look that writes nothing for this long is stopped (tests: short). */
   managerQuietMs?: number;
   managerGraceMs?: number;
@@ -84,7 +89,7 @@ function listen(server: Server, port: number): Promise<number> {
 
 export async function startServer(options: StartOptions = {}): Promise<RunningServer> {
   const dataDir = options.dataDir ?? defaultDataDir();
-  await sweepTempFiles([dataDir, path.join(dataDir, "manager"), path.join(dataDir, "runs"), path.join(dataDir, "events")]);
+  await sweepTempFiles([dataDir, path.join(dataDir, "manager"), path.join(dataDir, "runs"), path.join(dataDir, "events"), path.join(dataDir, "cloud")]);
   const manager = new ProjectManager(new Store(dataDir));
   await manager.init();
   for (const p of options.projects ?? []) await manager.addProject(p);
@@ -102,7 +107,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   supervisor.on("warning", (e: unknown) => manager.emit("warning", e));
   // Filled in below, once the node can be started.
   const admin = { node: (): CloudNode | null => null, restart: async (): Promise<void> => undefined };
-  const cloudAdmin = options.cloud === false ? undefined : new CloudAdmin(dataDir, { node: () => admin.node(), restart: () => admin.restart() });
+  const cloudFiles = new NodeFiles(path.join(dataDir, "cloud"), options.keychain);
+  const cloudAdmin = options.cloud === false ? undefined : new CloudAdmin(dataDir, { node: () => admin.node(), restart: () => admin.restart() }, cloudFiles);
   const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, supervisor, cloud: cloudAdmin });
   const preferred = options.port ?? 4317;
   let port = -1;
@@ -170,20 +176,28 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   };
   // The cloud hub: only on a computer set up for it. Its events go up as they are written.
   let cloud: CloudNode | null = null;
+  /** Set up, but it could not start (its key cannot be read): it still knows whether another computer wants a project. */
+  let failed: CloudNode | null = null;
   let closing = false;
   const restartCloud = async (): Promise<void> => {
     cloud?.stop();
-    cloud = null;
+    failed?.stop();
+    cloud = failed = null;
     if (options.cloud === false || closing) return;
-    const node = new CloudNode(new NodeFiles(path.join(dataDir, "cloud")), path.join(dataDir, "events"), actions, (m) => manager.emit("warning", new Error(m)));
+    const node = new CloudNode(cloudFiles, path.join(dataDir, "events"), actions, (m) => manager.emit("warning", new Error(m)));
     node.onLead = (key) => {
       runs.leadChanged(key);
       if (runs.lead(key).here) supervisor.schedule(key);
     };
-    if (await node.start().catch((e: Error) => (manager.emit("warning", new Error(`cloud: ${e.message}`)), false))) cloud = node;
+    const started = await node.start().catch((e: Error) => {
+      manager.emit("warning", new Error(`cloud: ${e.message}`));
+      failed = node;
+      return false;
+    });
+    if (started) cloud = node;
     for (const p of manager.list()) runs.leadChanged(p.key);
   };
-  runs.lead = (key) => cloud?.leadOf(key) ?? { here: true };
+  runs.lead = (key) => (cloud ?? failed)?.leadOf(key) ?? { here: true };
   admin.node = () => cloud;
   admin.restart = restartCloud;
   let timer: NodeJS.Timeout | null = null;
@@ -233,6 +247,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       new Promise<void>((resolve) => {
         closing = true;
         cloud?.stop();
+        failed?.stop();
         supervisor.close();
         void runs.close();
         generator.close();

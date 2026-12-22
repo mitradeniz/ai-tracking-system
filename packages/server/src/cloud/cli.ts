@@ -64,7 +64,8 @@ export async function cloudCommand(args: string[]): Promise<void> {
         return;
       }
       out(`Hub: ${v.hub}${v.enabled ? "" : " — off"}${v.error ? ` — ${v.error}` : ""}`);
-      out(`This computer: ${v.kid} (${v.name}), code ${v.code}`);
+      if (v.kid) out(`This computer: ${v.kid} (${v.name}), code ${v.code}`);
+      out(`Its keys: ${v.keys === "keychain" ? "in this Mac's Keychain" : "in a file only this user can read"}`);
       const trusted = (v.devices ?? []).filter((d) => d.trusted);
       out(`Trusted devices (${trusted.length}):`);
       for (const d of trusted) out(`  ${d.kid}  ${d.trusted!.name}${d.trusted!.strong ? "  [strong]" : ""}  by ${d.trusted!.by}`);
