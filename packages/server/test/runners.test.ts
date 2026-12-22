@@ -4,7 +4,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectFileSchema, serializeProject } from "@aitrack/core";
 import { startServer, type RunningServer } from "../src/index.ts";
 import type { DetectedProvider } from "../src/runners/env.ts";
@@ -3817,8 +3817,21 @@ describe("Terminal runs (computer use)", () => {
       await setRunner("b", { provider: "claude" });
       await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
       await waitFor("T3", "blocked");
+      // The silence is measured with a clock only the test moves, once a look has written its step: how
+      // long the computer takes to start the stand-in does not count as silence.
+      vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+      let seen: string | undefined;
+      const goQuiet = async () => {
+        const { jobs, generator } = running.supervisor as unknown as { jobs: Map<string, string>; generator: ProjectGenerator };
+        const wrote = (id: string | undefined) => id !== undefined && id !== seen && generator.get(id).activity.length > 0;
+        while (!wrote(jobs.get(key))) await new Promise((r) => setTimeout(r, 20));
+        seen = jobs.get(key)!;
+        vi.advanceTimersByTime(1000);
+        expect(generator.get(seen).stalled).toBe(true);
+      };
       process.env.FAKE_MANAGER_SCENARIO = "stallonce";
       await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "claude", binary: FAKE });
+      await goQuiet();
       let state = await poll((m) => m.log[0]?.state === "done" && m.log[1]?.stalled === true);
       expect(state.log[1]).toMatchObject({ state: "failed", stalled: true });
       expect(state.log[1].error).toMatch(/^Stalled: it wrote nothing for 1 minute\(s\); its last step: ⚙ Bash gh pr checks 12 --watch\.$/);
@@ -3830,11 +3843,14 @@ describe("Terminal runs (computer use)", () => {
       // Stalls again and again: once more right away, then a failure that waits like any other.
       process.env.FAKE_MANAGER_SCENARIO = "stall";
       await call("POST", `/api/projects/${key}/manager/message`, { text: "T3'e bak" });
+      await goQuiet();
+      await goQuiet();
       state = await poll((m) => m.log[0]?.stalled === true && m.log[1]?.stalled === true && m.log[1]?.message === "T3'e bak" && !m.running);
       expect(state.log[0]).toMatchObject({ state: "failed", stalled: true, message: "T3'e bak" });
       await new Promise((r) => setTimeout(r, 1500));
       expect(await managerLooks()).toHaveLength(4);
     } finally {
+      vi.useRealTimers();
       delete process.env.FAKE_MANAGER_SCENARIO;
       await call("POST", `/api/projects/${key}/manager`, { enabled: false });
     }
@@ -3842,38 +3858,53 @@ describe("Terminal runs (computer use)", () => {
 
   it("waits for a command given a time of its own, and stops one that is quiet past it", { timeout: 20000 }, async () => {
     const generator = new ProjectGenerator();
-    // A shell script in place of the usual stand-in: that one is a Node program, and starting it can take
-    // longer than the silence allowed here, which counts from the start.
-    const cli = path.join(dir, "claude-long");
-    const say = (o: unknown) => `printf '%s\\n' '${JSON.stringify(o)}'`;
-    const command = (ms: number) => ({ type: "tool_use", name: "Bash", input: { command: "du -sh big", timeout: ms, description: "Size of the big folder" } });
-    const start = async (ms: number) => {
-      const lines = [
-        "#!/bin/sh",
-        "cat > /dev/null",
-        say({ type: "system", subtype: "init", session_id: "s-long", permissionMode: "default" }),
-        say({ type: "assistant", message: { content: [command(ms)] } }),
-        // The end of that message comes after it, as with partial messages: the command still runs.
-        say({ type: "stream_event", event: { type: "message_stop" } }),
-        "sleep 1",
-        say({ type: "user", message: { content: [{ type: "tool_result", content: "4.2G big" }] } }),
-        say({ type: "result", subtype: "success", is_error: false, result: "It is 4.2G.", session_id: "s-long" }),
-      ];
-      await writeFile(cli, `${lines.join("\n")}\n`, { mode: 0o755 });
-      return generator.startPrompt({ provider: "claude", binary: cli, cwd: dir, prompt: "How big is it?", quietMs: 300, graceMs: 300 });
-    };
-    // The command has 1.5 s of its own; it writes nothing for 1 s: waited for.
-    let job = await start(1500);
-    await until(() => generator.get(job.id).long !== undefined);
-    expect(generator.get(job.id).long).toMatchObject({ command: "du -sh big", ms: 1500, why: "Size of the big folder" });
-    job = await generator.wait(job.id);
-    expect(job).toMatchObject({ state: "done" });
-    expect(job.stalled).toBeUndefined();
-    expect(job.long).toBeUndefined();
-    // It gave itself 0.1 s and is quiet for 1 s: stopped.
-    job = await generator.wait((await start(100)).id);
-    expect(job).toMatchObject({ state: "failed", stalled: true });
-    expect(job.error).toContain("its last step: ⚙ Bash du -sh big");
+    // The clock the silence is measured with stands still unless the test moves it: how long the computer
+    // takes to start the stand-in, or to read what it wrote, does not count.
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      const cli = path.join(dir, "claude-long");
+      const over = path.join(dir, "command-over");
+      const say = (...lines: unknown[]) => `printf '%s\\n' ${lines.map((o) => shq(JSON.stringify(o))).join(" ")}`;
+      const command = (ms: number) => ({ type: "tool_use", name: "Bash", input: { command: "du -sh big", timeout: ms, description: "Size of the big folder" } });
+      const start = async (ms: number) => {
+        const lines = [
+          "#!/bin/sh",
+          "cat > /dev/null",
+          say({ type: "system", subtype: "init", session_id: "s-long", permissionMode: "default" }),
+          // The end of that message comes after it, as with partial messages: the command still runs.
+          say({ type: "assistant", message: { content: [command(ms)] } }, { type: "stream_event", event: { type: "message_stop" } }),
+          // It runs until the test says it is over (and never longer than the test).
+          `i=0; while [ ! -f ${shq(over)} ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done`,
+          say({ type: "user", message: { content: [{ type: "tool_result", content: "4.2G big" }] } }),
+          say({ type: "result", subtype: "success", is_error: false, result: "It is 4.2G.", session_id: "s-long" }),
+        ];
+        await writeFile(cli, `${lines.join("\n")}\n`, { mode: 0o755 });
+        const { id } = await generator.startPrompt({ provider: "claude", binary: cli, cwd: dir, prompt: "How big is it?", quietMs: 300, graceMs: 300 });
+        while (generator.get(id).state === "running" && !generator.get(id).activity.length) await new Promise((r) => setTimeout(r, 20));
+        return id;
+      };
+      // The command has 1.5 s of its own; it writes nothing for 1 s: waited for.
+      const waited = await start(1500);
+      expect(generator.get(waited).long).toMatchObject({ command: "du -sh big", ms: 1500, why: "Size of the big folder" });
+      vi.advanceTimersByTime(1000);
+      expect(generator.get(waited).stalled).toBeUndefined();
+      await writeFile(over, "");
+      const job = await generator.wait(waited);
+      expect(job).toMatchObject({ state: "done" });
+      expect(job.stalled).toBeUndefined();
+      expect(job.long).toBeUndefined();
+      // It gave itself 0.1 s and is quiet for 1 s: stopped.
+      await rm(over);
+      const quiet = await start(100);
+      expect(generator.get(quiet).long).toMatchObject({ ms: 100 });
+      vi.advanceTimersByTime(1000);
+      expect(generator.get(quiet).stalled).toBe(true);
+      const stopped = await generator.wait(quiet);
+      expect(stopped).toMatchObject({ state: "failed", stalled: true });
+      expect(stopped.error).toContain("its last step: ⚙ Bash du -sh big");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps marking what the manager left for the person, however many looks ago, until the task changes", { timeout: 20000 }, async () => {
