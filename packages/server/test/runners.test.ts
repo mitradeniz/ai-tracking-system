@@ -4,7 +4,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectFileSchema, serializeProject } from "@aitrack/core";
 import { startServer, type RunningServer } from "../src/index.ts";
 import type { DetectedProvider } from "../src/runners/env.ts";
@@ -156,6 +156,24 @@ describe("agent runners", () => {
     expect((await call("POST", `/api/projects/${key}/tasks/T1/run`, {}, false)).status).toBe(401);
     expect((await call("GET", "/api/control", undefined, false)).status).toBe(401);
     expect((await call("GET", "/api/control")).status).toBe(200);
+  });
+
+  it("starts no program once the app closes, also one it was about to start", async () => {
+    await setRunner("a", { provider: "codex" });
+    // The manager's look, while its program is looked for.
+    const generator = new ProjectGenerator();
+    const look = generator.startPrompt({ provider: "codex", binary: FAKE, cwd: dir, prompt: "You are the manager of the project Demo." });
+    generator.close();
+    await expect(look).rejects.toThrow(/closing/);
+    // A chat's run, when its task is marked as sent already: the task waits instead.
+    running.manager.once("changed", () => void running.runs.close());
+    expect(await running.runs.start(key, "T1", "a")).toMatchObject({ state: "stopped" });
+    expect(await statusOf("T1")).toBe("blocked");
+    // And one while its program is looked for: nothing happened to its task yet.
+    await setRunner("b", { provider: "codex" });
+    await expect(running.runs.start(key, "T3", "b")).rejects.toThrow(/closing/);
+    expect(await statusOf("T3")).toBe("ready");
+    expect(await invocations()).toEqual([]);
   });
 
   it("refuses to run a chat that is set to manual", async () => {
@@ -913,6 +931,11 @@ describe("agent runners", () => {
         plan: { tasks: [{ id: "T9", title: "Demo request", agent: "b", instructions: "Answer the demo request." }], links: [], ignore: [] },
         reply: "Added T9 and sent it.",
       });
+      // Automatic dispatch comes by as soon as the task is there: the manager's own step goes first.
+      const between: Promise<string[]>[] = [];
+      running.manager.on("changed", () => {
+        if (!between.length && running.manager.context(key).board.byId.has("T9")) between.push(running.runs.autoDispatch(key));
+      });
       const before = (await managerState()).log.length;
       await call("POST", `/api/projects/${key}/manager/message`, { text: "yeni demo talebi geldi" });
       let state = await managerState();
@@ -922,6 +945,8 @@ describe("agent runners", () => {
       }
       const actions = state.log[0].actions as { type: string; ok: boolean; detail: string; task?: string }[];
       expect(actions.map((a) => `${a.type}:${a.task ?? ""}:${a.ok}`)).toEqual(["plan::true", "send:T9:true", "send:T8:false"]);
+      expect(await Promise.all(between)).toEqual([[]]);
+      expect(actions[1]!.detail).toContain("a new demo request");
       expect(actions[0]!.detail).toContain("added T9");
       expect(actions[2]!.detail).toMatch(/not in the plan/);
       await waitFor("T9", "done");
@@ -1886,7 +1911,9 @@ describe("provider adapters", () => {
     expect(state.runs[0]).toMatchObject({ provider: "cursor", state: "finished", sessionId: "cursor-chat-1", tools: 1 });
     expect(state.settings.chats.b.sessionId).toBe("cursor-chat-1");
     const first = (await invocations()).at(-1)!;
-    expect(first.args.slice(0, 6)).toEqual(["-p", "--output-format", "stream-json", "--trust", "--workspace", first.cwd]);
+    expect(first.args.slice(0, 6)).toEqual(["-p", "--output-format", "stream-json", "--trust", "--workspace", dir]);
+    // It runs in that folder: a program sees its real path (on a Mac the temporary folder is behind a link).
+    expect(first.cwd).toBe(await realpath(dir));
     expect(first.args.at(-1)).toContain("TASK T3");
     // The next message goes to the same chat.
     await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "One more thing.", task: "T3" });
@@ -2195,7 +2222,7 @@ describe("provider adapters", () => {
     expect(job.state).toBe("done");
     expect(job.activity.some((a: string) => a.includes("Read README.md"))).toBe(true);
     const logged = (await readFile(fakeLog, "utf8")).trim().split("\n").map((l) => JSON.parse(l)).pop();
-    expect(logged.cwd).toBe(dir);
+    expect(logged.cwd).toBe(await realpath(dir));
     expect(logged.args[logged.args.indexOf("--permission-mode") + 1]).toBe("default");
     expect(logged.args).toContain("--disallowedTools");
     expect(logged.stdin).toContain("Do not change, create or delete any file");
@@ -2665,6 +2692,26 @@ describe("Terminal runs (computer use)", () => {
     expect(() => process.kill(second.pid, 0)).toThrow();
   });
 
+  it("knows that a window just opened has closed, also when the watch over the windows sees it first", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: res.json.sessionId, cwd: dir, prompt: "go" });
+    await waitFor("T3", "in_progress");
+    const windows = running.runs.terminals;
+    const w = windows.of(key, "b")!;
+    const closing = call("POST", `/api/projects/${key}/agents/b/window/close`, {});
+    // Its session ends, and the look at all windows comes before the one that waits for it to close.
+    await until(() => w.closing === true);
+    while (windows.alive(w)) await new Promise((r) => setTimeout(r, 5));
+    await (running.runs as unknown as { tickWindows(): Promise<void> }).tickWindows();
+    expect(existsSync(`${relay.ctl}.pid`)).toBe(false);
+    expect((await closing).json.closed).toBe(true);
+    // Nobody works on its task any more: it does not stay "in progress".
+    expect(await statusOf("T3")).toBe("blocked");
+  });
+
   it("lets the manager pick an option of a window's question, but not accept the full access warning", { timeout: 20000 }, async () => {
     const opened = catchTerminal();
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
@@ -2678,7 +2725,10 @@ describe("Terminal runs (computer use)", () => {
       await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "codex", binary: FAKE, fullAuthority: true });
       await until(async () => (await relay.typed()).includes("\r"), 10000);
       expect(await relay.typed()).toBe("\x1b[B\r");
-      const state = (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+      // Its keys are in the window before the look has written down what it did.
+      const manager = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+      await until(async () => (await manager()).running === false);
+      const state = await manager();
       expect(state.log[0].actions[0]).toMatchObject({ type: "choose", task: "T3", ok: true });
       const prompt = (await invocations()).find((i) => i.stdin.includes("You are the manager"))!.stdin;
       expect(prompt).toContain("Terminal window");
@@ -3516,6 +3566,11 @@ describe("Terminal runs (computer use)", () => {
       w.typed!.at -= 60_000;
       await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: await readFile(opened[0]!.file.replace(/\.command$/, ".prompt"), "utf8") });
       await waitFor("T3", "in_progress");
+      // From here on only the looks a message asks for: one by itself, soon after the report, would answer the
+      // question first. The one planned when the manager was switched on finds nothing to decide yet.
+      const own = running.supervisor as unknown as { delayMs: number; timers: Map<string, { at: number }> };
+      own.delayMs = 60_000;
+      await until(() => !((own.timers.get(key)?.at ?? Infinity) < Date.now() + 30_000));
       // It watches #93's CI in the background, and #90 is green: it asks for the merge now.
       await hook({ hook_event_name: "PostToolUse", session_id: session, cwd: dir, tool_name: "Bash", tool_input: { command: "gh run watch 93", run_in_background: true, description: "Watch CI for PR 93" } });
       const report =
@@ -3787,8 +3842,21 @@ describe("Terminal runs (computer use)", () => {
       await setRunner("b", { provider: "claude" });
       await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
       await waitFor("T3", "blocked");
+      // The silence is measured with a clock only the test moves, once a look has written its step: how
+      // long the computer takes to start the stand-in does not count as silence.
+      vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+      let seen: string | undefined;
+      const goQuiet = async () => {
+        const { jobs, generator } = running.supervisor as unknown as { jobs: Map<string, string>; generator: ProjectGenerator };
+        const wrote = (id: string | undefined) => id !== undefined && id !== seen && generator.get(id).activity.length > 0;
+        while (!wrote(jobs.get(key))) await new Promise((r) => setTimeout(r, 20));
+        seen = jobs.get(key)!;
+        vi.advanceTimersByTime(1000);
+        expect(generator.get(seen).stalled).toBe(true);
+      };
       process.env.FAKE_MANAGER_SCENARIO = "stallonce";
       await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "claude", binary: FAKE });
+      await goQuiet();
       let state = await poll((m) => m.log[0]?.state === "done" && m.log[1]?.stalled === true);
       expect(state.log[1]).toMatchObject({ state: "failed", stalled: true });
       expect(state.log[1].error).toMatch(/^Stalled: it wrote nothing for 1 minute\(s\); its last step: ⚙ Bash gh pr checks 12 --watch\.$/);
@@ -3800,11 +3868,14 @@ describe("Terminal runs (computer use)", () => {
       // Stalls again and again: once more right away, then a failure that waits like any other.
       process.env.FAKE_MANAGER_SCENARIO = "stall";
       await call("POST", `/api/projects/${key}/manager/message`, { text: "T3'e bak" });
+      await goQuiet();
+      await goQuiet();
       state = await poll((m) => m.log[0]?.stalled === true && m.log[1]?.stalled === true && m.log[1]?.message === "T3'e bak" && !m.running);
       expect(state.log[0]).toMatchObject({ state: "failed", stalled: true, message: "T3'e bak" });
       await new Promise((r) => setTimeout(r, 1500));
       expect(await managerLooks()).toHaveLength(4);
     } finally {
+      vi.useRealTimers();
       delete process.env.FAKE_MANAGER_SCENARIO;
       await call("POST", `/api/projects/${key}/manager`, { enabled: false });
     }
@@ -3812,28 +3883,52 @@ describe("Terminal runs (computer use)", () => {
 
   it("waits for a command given a time of its own, and stops one that is quiet past it", { timeout: 20000 }, async () => {
     const generator = new ProjectGenerator();
-    process.env.FAKE_FORMAT = "claude";
-    process.env.FAKE_MANAGER_SCENARIO = "longcmd";
+    // The clock the silence is measured with stands still unless the test moves it: how long the computer
+    // takes to start the stand-in, or to read what it wrote, does not count.
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
     try {
+      const cli = path.join(dir, "claude-long");
+      const over = path.join(dir, "command-over");
+      const say = (...lines: unknown[]) => `printf '%s\\n' ${lines.map((o) => shq(JSON.stringify(o))).join(" ")}`;
+      const command = (ms: number) => ({ type: "tool_use", name: "Bash", input: { command: "du -sh big", timeout: ms, description: "Size of the big folder" } });
+      const start = async (ms: number) => {
+        const lines = [
+          "#!/bin/sh",
+          "cat > /dev/null",
+          say({ type: "system", subtype: "init", session_id: "s-long", permissionMode: "default" }),
+          // The end of that message comes after it, as with partial messages: the command still runs.
+          say({ type: "assistant", message: { content: [command(ms)] } }, { type: "stream_event", event: { type: "message_stop" } }),
+          // It runs until the test says it is over (and never longer than the test).
+          `i=0; while [ ! -f ${shq(over)} ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done`,
+          say({ type: "user", message: { content: [{ type: "tool_result", content: "4.2G big" }] } }),
+          say({ type: "result", subtype: "success", is_error: false, result: "It is 4.2G.", session_id: "s-long" }),
+        ];
+        await writeFile(cli, `${lines.join("\n")}\n`, { mode: 0o755 });
+        const { id } = await generator.startPrompt({ provider: "claude", binary: cli, cwd: dir, prompt: "How big is it?", quietMs: 300, graceMs: 300 });
+        while (generator.get(id).state === "running" && !generator.get(id).activity.length) await new Promise((r) => setTimeout(r, 20));
+        return id;
+      };
       // The command has 1.5 s of its own; it writes nothing for 1 s: waited for.
-      process.env.FAKE_LONG_MS = "1500";
-      process.env.FAKE_LONG_WAIT = "1000";
-      let job = await generator.startPrompt({ provider: "claude", binary: FAKE, cwd: dir, prompt: "You are the manager of the project Demo.", quietMs: 300, graceMs: 300 });
-      await new Promise((r) => setTimeout(r, 500));
-      expect(generator.get(job.id).long).toMatchObject({ command: "du -sh big", ms: 1500, why: "Size of the big folder" });
-      job = await generator.wait(job.id);
+      const waited = await start(1500);
+      expect(generator.get(waited).long).toMatchObject({ command: "du -sh big", ms: 1500, why: "Size of the big folder" });
+      vi.advanceTimersByTime(1000);
+      expect(generator.get(waited).stalled).toBeUndefined();
+      await writeFile(over, "");
+      const job = await generator.wait(waited);
       expect(job).toMatchObject({ state: "done" });
       expect(job.stalled).toBeUndefined();
       expect(job.long).toBeUndefined();
       // It gave itself 0.1 s and is quiet for 1 s: stopped.
-      process.env.FAKE_LONG_MS = "100";
-      job = await generator.wait((await generator.startPrompt({ provider: "claude", binary: FAKE, cwd: dir, prompt: "You are the manager of the project Demo.", quietMs: 300, graceMs: 300 })).id);
-      expect(job).toMatchObject({ state: "failed", stalled: true });
-      expect(job.error).toContain("its last step: ⚙ Bash du -sh big");
+      await rm(over);
+      const quiet = await start(100);
+      expect(generator.get(quiet).long).toMatchObject({ ms: 100 });
+      vi.advanceTimersByTime(1000);
+      expect(generator.get(quiet).stalled).toBe(true);
+      const stopped = await generator.wait(quiet);
+      expect(stopped).toMatchObject({ state: "failed", stalled: true });
+      expect(stopped.error).toContain("its last step: ⚙ Bash du -sh big");
     } finally {
-      delete process.env.FAKE_MANAGER_SCENARIO;
-      delete process.env.FAKE_LONG_MS;
-      delete process.env.FAKE_LONG_WAIT;
+      vi.useRealTimers();
     }
   });
 

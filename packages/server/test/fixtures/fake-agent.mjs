@@ -95,7 +95,7 @@ if (scenario === "hang" && !role) {
 }
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 // The manager's look (Claude Code), FAKE_MANAGER_SCENARIO: stall (a command that waits, nothing written), stallonce
-// (stalls unless told its last look did not end), slow (works a while), longcmd (a command given a time of its own, then answers).
+// (stalls unless told its last look did not end), slow (works a while).
 const managerScenario = role === "manager" && format === "claude" ? process.env.FAKE_MANAGER_SCENARIO : undefined;
 if (managerScenario) {
   const told = stdin.includes("YOUR LAST LOOK DID NOT END");
@@ -111,14 +111,6 @@ if (managerScenario) {
     }
     await pause(60_000);
     process.exit(0);
-  }
-  if (managerScenario === "longcmd") {
-    out(init);
-    out({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "du -sh big", timeout: Number(process.env.FAKE_LONG_MS ?? 1500), description: "Size of the big folder" } }] } });
-    // The end of that message comes after it, as with partial messages: the command still runs.
-    out({ type: "stream_event", event: { type: "message_stop" } });
-    await pause(Number(process.env.FAKE_LONG_WAIT ?? 1000));
-    out({ type: "user", message: { content: [{ type: "tool_result", content: "4.2G\tbig" }] } });
   }
 }
 if ((scenario === "slow" || scenario === "steps") && format === "codex") {
