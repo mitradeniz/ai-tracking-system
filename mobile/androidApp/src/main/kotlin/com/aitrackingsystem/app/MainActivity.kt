@@ -4,18 +4,29 @@ import android.app.Application
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
 import com.aitrackingsystem.shared.AndroidPrefs
 import com.aitrackingsystem.shared.AppModel
 import com.aitrackingsystem.shared.FolderPrefs
 import com.aitrackingsystem.shared.KeystoreCrypto
 import com.aitrackingsystem.shared.KeystoreSigner
+import com.aitrackingsystem.shared.forgetKeystoreKeys
 import java.io.File
 
 /** One model for as long as the app runs: turning the phone makes a new activity, not a second connection. */
 class TrackerApp : Application() {
     private val prefs by lazy { AndroidPrefs(this) }
     val settings by lazy { Settings(prefs) }
-    val model by lazy { AppModel(KeystoreSigner(), KeystoreCrypto(), prefs, cache = FolderPrefs(File(noBackupFilesDir, "last"))) }
+    private val now by lazy { mutableStateOf(newModel()) }
+    val model get() = now.value
+
+    private fun newModel() = AppModel(KeystoreSigner(), KeystoreCrypto(), prefs, cache = FolderPrefs(File(noBackupFilesDir, "last")))
+
+    /** The phone was taken out: new keys, and so a new code. */
+    fun startAnew() {
+        forgetKeystoreKeys()
+        now.value = newModel()
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -23,7 +34,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { App(app.model, app.settings) }
+        setContent { App(app.model, app.settings, app::startAnew) }
     }
 
     override fun onStart() {

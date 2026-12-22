@@ -35,6 +35,7 @@
     <string name="pair_waiting">Waiting for your computer's approval</string>
     <string name="pair_waiting_hint">On your computer: Settings → Cloud → Approve a device. Type this phone's code there.</string>
     <string name="pair_opened">The eye is open</string>
+    <string name="pair_new_code">Make a new code</string>
     <string name="cancel">Cancel</string>
     <!-- The eye's screen -->
     <string name="status_live">%1$s, live</string>
@@ -109,9 +110,14 @@
     <string name="set_hub">Hub</string>
     <string name="set_state">State</string>
     <string name="set_live">Connected</string>
-    <string name="set_computers">Computers this phone believes</string>
-    <string name="set_code_check">The same code is on that computer's screen, under Settings → Cloud.</string>
+    <string name="set_computers">Devices this phone believes</string>
+    <string name="set_code_check">Your computer, and the devices it approved. Each shows the same code on its own screen.</string>
     <string name="set_this_phone">This phone</string>
+    <string name="set_remove">Remove this phone</string>
+    <string name="set_remove_text">The hub and your computer stop taking this phone, and its keys and the last board are deleted here. To use it again, pair it again with a new code.</string>
+    <string name="set_remove_yes">Yes, remove it</string>
+    <string name="set_remove_untold">The hub could not be told, so nothing was removed. You can delete it on this phone only; then remove it on your computer too: Settings → Cloud.</string>
+    <string name="set_remove_here">Delete on this phone only</string>
     <!-- What the app tells the person -->
     <string name="say_https">The hub's address must start with https://</string>
     <string name="say_not_a_code">That is not a code. Type the 16 characters your computer shows under Settings → Cloud.</string>

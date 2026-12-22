@@ -69,6 +69,7 @@ class AppModelTest {
         @Volatile var up = true
         @Volatile var holder = text(mac, "kid")
         @Volatile var state = "active"
+        @Volatile var revocation: Envelope? = null
         val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
         @Volatile var stream = Channel<HubEvent>(Channel.UNLIMITED)
 
@@ -83,12 +84,16 @@ class AppModelTest {
             if (!up) throw IOException("no hub")
             val path = "$method " + url.substringAfter("/v1/")
             calls += path
+            if (path == "POST devices/revoke") revocation = Json.decodeFromJsonElement(Envelope.serializer(), Json.parseToJsonElement(body!!).jsonObject.getValue("envelope"))
             return when {
-                state == "revoked" && path in setOf("POST devices", "POST auth/challenge") -> HttpAnswer(403, """{"error":"this key was revoked: make a new one"}""")
+                state == "revoked" && path in setOf("POST devices", "POST auth/challenge", "POST devices/revoke") -> HttpAnswer(403, """{"error":"this key was revoked: make a new one"}""")
                 path == "POST devices" -> ok(buildJsonObject { put("kid", text(phone, "kid")); put("state", state) })
+                // Its sessions ended with it.
+                state == "revoked" -> HttpAnswer(401, """{"error":"sign in"}""")
                 state == "pending" && path == "POST auth/challenge" -> HttpAnswer(403, """{"error":"not an active device"}""")
                 path == "POST auth/challenge" -> ok(buildJsonObject { put("challenge", "c") })
                 path == "POST auth/session" -> ok(buildJsonObject { put("token", "t") })
+                path == "POST devices/revoke" -> ok(buildJsonObject { put("state", "revoked") }).also { state = "revoked" }
                 path == "GET devices" -> ok(buildJsonObject {
                     put("devices", buildJsonArray {
                         add(buildJsonObject { put("name", "Mac mini"); put("kind", "node"); put("state", "active"); put("jwk", mac.getValue("jwk")); put("enc", v.getValue("record")) })
@@ -204,6 +209,45 @@ class AppModelTest {
         val fresh = app()
         fresh.register("https://hub.test", "Phone", macCode)
         assertEquals(UiState.Stage.Setup, fresh.wait("cannot pair") { it.notice?.say == Say.Revoked }.stage)
+    }
+
+    @Test
+    fun takesItselfOut() = runBlocking {
+        val app = paired()
+        // Without the hub nothing is lost: the person decides.
+        val kept = prefs.map.toMap() to cache.map.toMap()
+        hub.down()
+        app.wait("lost") { it.away == Away.Hub }
+        assertEquals(false, app.leave())
+        assertEquals(kept.second, cache.map.toMap())
+        assertEquals(kept.first["trust"], prefs.map["trust"])
+        hub.up = true
+        app.wait("still works") { it.link == Link.Live }
+        prefs.set("look", "Ra")
+        assertTrue(app.leave())
+        // What the hub got: this phone's own word, about itself, for everyone.
+        val e = assertNotNull(hub.revocation)
+        val p = Json.parseToJsonElement(Base64Url.decode(e.payload).decodeToString()).jsonObject
+        assertEquals(listOf("device.revoke", "*", text(phone, "kid"), text(phone, "kid")), listOf(text(p, "typ"), text(p, "aud"), e.kid, text(p.getValue("body").jsonObject, "kid")))
+        assertEquals(mapOf("look" to "Ra"), prefs.map.toMap(), "only the looks of the app stay")
+        assertTrue(cache.map.isEmpty())
+    }
+
+    @Test
+    fun leavesWhenItIsOutAlreadyOrOnlyHere() = runBlocking {
+        val app = paired()
+        hub.state = "revoked"
+        hub.down()
+        app.wait("lost") { it.away == Away.Hub }
+        hub.up = true
+        app.wait("refused") { it.away == Away.Refused }
+        assertTrue(app.leave())
+        assertTrue(prefs.map.isEmpty() && cache.map.isEmpty())
+        hub.state = "active"
+        val again = paired()
+        hub.down()
+        assertTrue(again.leave(hereOnly = true))
+        assertTrue(prefs.map.isEmpty() && cache.map.isEmpty())
     }
 
     @Test

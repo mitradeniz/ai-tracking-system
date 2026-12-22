@@ -19,6 +19,10 @@ What it does now:
   computer was last seen and the last board, also after a restart; it says that what you write now is not
   sent, and sends nothing. It tries again by itself (after 1 second, then up to 30) and when it is opened.
   The last board is kept as it came from the hub, closed for this phone's key, and is not in backups.
+- **Removing the phone** (Settings): the phone signs its own `device.revoke`, so the hub and the computers stop
+  taking its key; then it deletes its two keys, the devices it believes, the hub's address and the last board,
+  and starts again with a new code. When the hub cannot be told nothing is removed, unless you choose to delete
+  on the phone only; the computer then still lists it. A phone that was removed on the computer does the same.
 - **Projects** with their board (what each task is doing, what is blocked or in review), published by
   the computer that runs them (the hub document `board`).
 - **The manager**: its conversation, writing to it (`manager.message`), changing or taking back a
@@ -28,8 +32,7 @@ What it does now:
 - Live updates over the hub's stream while the app is open.
 
 Not yet: strong keys (Face ID / fingerprint on every signature) on Android, notifications (ntfy /
-UnifiedPush first, APNs once there is an Apple Developer account), removing the phone from its own settings
-(remove it on the computer: Settings → Cloud), what waits for you (the computers do not publish it yet: the
+UnifiedPush first, APNs once there is an Apple Developer account), what waits for you (the computers do not publish it yet: the
 eye says so).
 
 ## Layout
