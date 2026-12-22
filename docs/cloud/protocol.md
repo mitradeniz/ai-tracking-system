@@ -144,12 +144,14 @@ The envelope's `body` is `{"box": …}`; in the box:
 `images` is a list of at most 6: `{"file", "key"}` for a new image (see *Files*), `{"id"}` for one the
 message already had.
 
-`task.answer`, `task.show`, `task.later` and `task.stop` are agreed on here, and computers refuse them until
-they are built (see *The task screen*).
+`task.answer`, `task.show`, `task.later` and `task.stop` belong to *The task screen*, below
+(`packages/server/src/cloud/tasks.ts`).
 
 A computer runs a command only if it is signed by a key **it** trusts (`~/.aitrack/cloud/trust.json`),
 is for it, is valid, was not seen before, and its own policy allows it (`~/.aitrack/cloud/policy.json`,
-default: every low action). The outcome goes back to the sender and into the computer's own log
+default, without that file: every low action). A file that leaves `allow` out, because it only names
+`projects`, stands for the commands there were before the task screen: whoever wrote one narrowed what this
+computer takes, so newer commands are taken only when the file names them. The outcome goes back to the sender and into the computer's own log
 (`~/.aitrack/cloud/commands.jsonl`).
 
 ### The task screen
@@ -159,7 +161,8 @@ Types, limits and checks: `packages/core/src/phone.ts`. Examples, right and wron
 
 **Which computer.** `task.answer`, `task.reply`, `task.show` and `task.stop` go to the computer the task's
 chat is on: the task's `computer` in the board, and without one the computer that wrote the board. All other
-commands go to the computer that wrote the board (the lead). The phone sends only to a computer it trusts
+commands go to the computer that wrote the board (the lead); only `run.stop` and `stop.all` are done by whoever
+gets them. The phone sends only to a computer it trusts
 itself: a board that names another one gets no command there. A computer that is not the right one (any more)
 answers `elsewhere` and does nothing.
 
@@ -171,18 +174,28 @@ answers `elsewhere` and does nothing.
   changed, taken back), it does nothing and says `gone`. So an answer never reaches another question than
   the one the person read, however late the hub delivers it, and one question is answered once.
 - It does what the same answer does in the desktop app: the chat goes on with it, the question is closed, and
-  the task becomes the person's or stays the manager's by the same rules.
+  the task becomes the person's or stays the manager's by the same rules. An option is told to the chat with its
+  question and with what the option says to it, in the project's language. Words go as they are; when the chat
+  asks more than one thing, with the question they answer. The other questions stay open, with their ids. A
+  failed task without a conversation to go on with starts again with the words. `act: "approve"` approves.
+- Words that only ask how it goes ("ne durumda?") are sent, and the question stays open. Words that hand the
+  task to the manager ("yöneticiyle devam et") do that.
+- `busy` while the chat is at work or its window asks something: the question is still there afterwards.
+  Finished work is approved, and an option of a window picked, also then.
 - What waits with `strong` gives a chat a right it does not have. Picking an option there needs a *strong* key,
   like `access.set`; the computer decides that from the question, never from the command.
 - Only a question that the app itself read in a Terminal window picks an option in that window. Text never
   does, whoever wrote it: a text with the app's own mark for such a pick (`⧉ answer <n>`) is refused, also in
   `task.reply`.
 
+**`task.show`** is for the window that is open on this task; `gone` when there is none (any more).
+
 **`task.later`**: `at` is a time with its offset (ISO 8601), in the future and at most 366 days ahead. Not for a
-task a chat is at work on (`busy`), nor for one that is finished.
+task a chat is at work on (`busy`), nor for one that is finished (`gone`). A time that has passed is `invalid`.
 
 **`task.stop`** is an action of its own, not an argument of `run.stop`: an app from before it would not know
-the argument and stop every chat.
+the argument and stop every chat. It stops the run, or ends the session of the window, that is at work on this
+task now; `gone` when none is, also when the chat went on to another task.
 
 **Results.** `code` says why a command was not done, for the phone to say in its own language (`detail` is
 English): `gone`, `busy`, `elsewhere`, `refused` (this computer does not take it), `strong` (it needs a key
@@ -229,9 +242,7 @@ Closed as above. A computer publishes, when they change:
 
 `{v, project: {id, name}, counts, chats?: [{id, name}], tasks: […], waiting?: […]}`. Example with every field:
 `protocol/vectors/phone.json`. Written by `packages/server/src/cloud/board.ts`, by the rule in
-`packages/core/src/needs.ts`. Not there yet: a task's `computer` (computers do not share one board), and the
-four new commands in `can` (`task.answer`, `task.show`, `task.later`, `task.stop`), which computers still
-refuse. So today a phone shows what waits with its options, and answers in words with `task.reply`.
+`packages/core/src/needs.ts`. Not there yet: a task's `computer` (computers do not share one board).
 
 A task:
 
@@ -271,7 +282,7 @@ buttons for it.
 An entry goes when the question is answered, when the task is handed back to the manager, or when the task's
 status changes: the computer publishes the board again within about 3 seconds. An answer in words
 (`task.reply`, or the same in the app) closes the chat's questions from before it; what still needs one is asked
-again, with a new `id`. A permission stays until it is given or the chat goes on without it. (The desktop app
+again, with a new `id`. An answer that names its question (an option, or `task.answer`) closes that one only. A permission stays until it is given or the chat goes on without it. (The desktop app
 still shows a question answered in words until the chat's next report.)
 
 **No blind yes.** What is `strong` has `choices` only when `question` or `detail` says exactly what they allow.

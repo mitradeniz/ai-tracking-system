@@ -8,7 +8,7 @@ work and talk to the manager from the phone.
 |------|-------|-------|
 | Signed envelopes (ES256) | `packages/core/src/cloud.ts`, `hub/envelope`, `protocol/vectors` | done, tested in TypeScript, Go and Kotlin against shared vectors |
 | End-to-end encryption | `packages/core/src/seal.ts`, `mobile/shared` | done: events, documents, commands and results; tested in TypeScript and Kotlin |
-| What the phone shows and its task commands | `packages/core/src/phone.ts`, `protocol/vectors/phone.json` | the contract: written and tested; the computer's side and the screens are built on it next |
+| What the phone shows and its task commands | `packages/core/src/phone.ts`, `protocol/vectors/phone.json` | the contract, and the computer's side of it (`packages/server/src/cloud/board.ts`, `tasks.ts`): done, tested against the real hub; the phone's screens are built on it next |
 | Hub (Go, standard library only) | `hub/` | devices and pairing, sign-in, events, documents with revisions, signed commands and results, leases, stream; tested |
 | Node (this app on a computer) | `packages/server/src/cloud/` | key, trust list, policy, event push, commands, board and manager documents for the phone; Settings → Cloud in the app and `aitrack cloud …`; tested against the real hub |
 | Deployment | `hub/Dockerfile`, `deploy/` | written, not yet run on a server |

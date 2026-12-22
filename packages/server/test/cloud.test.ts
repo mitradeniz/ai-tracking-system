@@ -1,90 +1,30 @@
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { deviceCode, newPayload, readPhoneBoard, signEnvelope, type PhoneBoard, type PublicJwk } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
-import { CloudNode, ContentKeys, deviceKey, HubClient, HubReader, NodeFiles, TrustStore, type NodeActions } from "../src/cloud/node.ts";
+import { CloudNode, ContentKeys, deviceKey, HubClient, NodeFiles, TrustStore, type NodeActions } from "../src/cloud/node.ts";
 import { startServer } from "../src/index.ts";
+import { go, readable, repo, startHub, until, wordsIn, noTasks, type TestHub } from "./hub.ts";
 
 // The TypeScript node against the real Go hub: built here when Go is installed, skipped otherwise.
-const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-let go = true;
-try {
-  execFileSync("go", ["version"], { stdio: "ignore" });
-} catch {
-  go = false;
-}
-
-async function freePort(): Promise<number> {
-  return new Promise((resolve) => {
-    const s = createServer();
-    s.listen(0, "127.0.0.1", () => {
-      const port = (s.address() as { port: number }).port;
-      s.close(() => resolve(port));
-    });
-  });
-}
-
-const until = async (check: () => boolean | Promise<boolean>, ms = 8000, every = 50) => {
-  const end = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > end) throw new Error("timed out");
-    await new Promise((r) => setTimeout(r, every));
-  }
-};
-
-/** What is written in a text, and in the base64url parts of it (an envelope's payload is one), two deep. */
-function readable(text: string, deep = 2): string {
-  const parts = deep ? (text.match(/[A-Za-z0-9_-]{16,}/g) ?? []) : [];
-  return [text, ...(parts.length ? [readable(parts.map((p) => Buffer.from(p, "base64url").toString("utf8")).join("\n"), deep - 1)] : [])].join("\n");
-}
-/**
- * The words that are in a text. A short one counts only when it stands on its own: four letters in a row
- * come up by chance in a signature or in closed content ("renk" in "…-frenkGS0…").
- */
-const wordsIn = (text: string, words: string[]) =>
-  words.filter((w) => (w.length >= 8 ? text.includes(w) : new RegExp(`(?<![\\w-])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(text)));
-
 describe.skipIf(!go)("cloud node and the Go hub", () => {
   let dir: string;
-  let hub: ChildProcess;
+  let hub: TestHub;
   let url: string;
   let setupCode: string;
 
   beforeAll(async () => {
     dir = await mkdtemp(path.join(tmpdir(), "aitrack-cloud-"));
-    const bin = path.join(dir, "aitrack-hub");
-    execFileSync("go", ["build", "-o", bin, "."], { cwd: path.join(repo, "hub"), stdio: "inherit" });
-    const port = await freePort();
-    url = `http://127.0.0.1:${port}`;
-    hub = spawn(bin, ["-addr", `127.0.0.1:${port}`, "-data", path.join(dir, "hub"), "-id", "hub.test", "-open-limit", "1000"], { stdio: "ignore" });
-    await until(async () => (await fetch(`${url}/v1/health`).catch(() => null))?.ok === true, 15000);
-    setupCode = (await readFile(path.join(dir, "hub", "setup-code"), "utf8")).trim();
+    hub = await startHub(dir);
+    ({ url, setupCode } = hub);
   }, 120_000);
 
-  afterAll(() => {
-    hub?.kill();
-  });
+  afterAll(() => hub?.stop());
 
-  /** A phone as the tests see it: its own files, its keys, and what it can read. */
-  async function phoneLike(name: string) {
-    const files = new NodeFiles(path.join(dir, name.toLowerCase()));
-    const key = await deviceKey(files);
-    const client = new HubClient({ hub: url, hubId: "hub.test", name }, key);
-    const trust = await new TrustStore(files.trust).load();
-    const reader = new HubReader(client, key, trust, new ContentKeys(files.keys));
-    return { files, key, client, trust, reader, code: await deviceCode(key.jwk) };
-  }
-  /** Everything the hub wrote to its disk, as one text. */
-  async function hubDisk(at = path.join(dir, "hub")): Promise<string> {
-    let out = "";
-    for (const e of await readdir(at, { withFileTypes: true })) out += e.isDirectory() ? await hubDisk(path.join(at, e.name)) : await readFile(path.join(at, e.name), "utf8");
-    return out;
-  }
+  const phoneLike = (name: string) => hub.phone(name);
+  const hubDisk = () => hub.disk();
   const PROJECT = "landing-page";
 
   it("pairs by the devices' own codes; the hub carries and stores only what it cannot read", { timeout: 60_000 }, async () => {
@@ -119,7 +59,7 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
     const actions: NodeActions = {
       projects: () => [{ key: "p-local", hubId: PROJECT, name: "Gizli proje adı" }],
       run: async (key, task) => (calls.push(`run ${key} ${task}`), `started ${task}`),
-      reply: async (_k, task, text) => (calls.push(`reply ${task} ${text}`), "sent"),
+      tasks: noTasks,
       handBack: async (_k, task) => (calls.push(`handBack ${task}`), "ok"),
       stopRuns: async () => (calls.push("stop"), "stopped 0"),
       stopLook: async (_k, then) => (calls.push(`look ${then}`), "stopped"),
@@ -225,7 +165,7 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
       await stranger.client.register(undefined, "app");
       await node.approve({ kid: stranger.key.kid, name: "Laptop", kind: "app", jwk: stranger.key.jwk });
       await stranger.trust.addLocal(mac.jwk, "Mac mini");
-      expect(await ask(stranger.client, "task.run", { task: "T-03" })).toEqual({ ok: false, detail: "refused: unknown or untrusted key" });
+      expect(await ask(stranger.client, "task.run", { task: "T-03" })).toEqual({ ok: false, code: "refused", detail: "refused: unknown or untrusted key" });
       expect(calls).not.toContain("run p-local T-03");
       expect(await stranger.reader.doc(PROJECT, "board")).toBeNull();
       expect((await stranger.reader.events(PROJECT)).events).toEqual([]);
@@ -292,7 +232,7 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
       const none = async () => "ok";
       const node = new CloudNode(files, path.join(dir, name, "events"), {
         projects: () => [{ key: "p-shared", hubId: "shared", name: "Shared" }],
-        run: none, reply: none, handBack: none, stopRuns: none, stopLook: none, message: none, editMessage: none, unsend: none, addImage: none, readImage: async () => new Uint8Array(),
+        run: none, tasks: noTasks, handBack: none, stopRuns: none, stopLook: none, message: none, editMessage: none, unsend: none, addImage: none, readImage: async () => new Uint8Array(),
         board: () => ({ v: 1, from: name }),
         manager: () => null,
       });
@@ -388,7 +328,7 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
           choices: [{ label: "Kestane rengi", recommended: true }, { label: "Menekşe rengi" }], text: true,
         },
       ]);
-      expect(first.tasks.find((x) => x.id === "T-01")).toMatchObject({ shown: "needs_you", last: "Zürafa sayfası hazır: plan.md", can: ["task.reply"] });
+      expect(first.tasks.find((x) => x.id === "T-01")).toMatchObject({ shown: "needs_you", last: "Zürafa sayfası hazır: plan.md", can: ["task.answer", "task.reply", "task.later"] });
       for (const never of ["Bukalemun", "Karabatak", "Pelikan", "kuzgun", "zebra"]) expect(JSON.stringify(first), never).not.toContain(never);
 
       // Answered from the phone, in words: the chat that has it works on it, and it waits no more.
