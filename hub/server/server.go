@@ -327,15 +327,6 @@ func newSetupCode() string {
 	return string(b)
 }
 
-func newPairCode() string {
-	b := make([]byte, 4)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
-	n := (uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])) % 1_000_000
-	return fmt.Sprintf("%06d", n)
-}
-
 func (s *Server) audit(r *http.Request, kid, action string, extra map[string]any) {
 	entry := map[string]any{"at": s.now().UnixMilli(), "action": action, "ip": s.clientIP(r)}
 	if kid != "" {
@@ -366,7 +357,7 @@ type registerRequest struct {
 var kinds = map[string]bool{"node": true, "app": true, "browser": true}
 
 // register: a new device gives its public key. With the setup code (no device yet) it is the
-// owner and active at once; otherwise it waits, showing a code, until an active device approves it.
+// owner and active at once; otherwise it waits until an active device approves it.
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	var req registerRequest
 	if !readBody(w, r, maxBody, &req) {
@@ -391,7 +382,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		case Revoked:
 			fail(w, http.StatusForbidden, "this key was revoked: make a new one")
 		default:
-			send(w, http.StatusOK, map[string]any{"kid": kid, "state": Pending, "pairCode": d.PairCode, "pairUntil": d.PairUntil})
+			send(w, http.StatusOK, map[string]any{"kid": kid, "state": Pending, "pairUntil": d.PairUntil})
 		}
 		return
 	}
@@ -427,13 +418,13 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusTooManyRequests, "too many devices wait for approval")
 		return
 	}
-	d := Device{Kid: kid, Name: req.Name, Kind: req.Kind, JWK: req.JWK, Strong: req.Strong, State: Pending, CreatedAt: now.UnixMilli(), PairCode: newPairCode(), PairUntil: now.Add(pairTTL).UnixMilli()}
+	d := Device{Kid: kid, Name: req.Name, Kind: req.Kind, JWK: req.JWK, Strong: req.Strong, State: Pending, CreatedAt: now.UnixMilli(), PairUntil: now.Add(pairTTL).UnixMilli()}
 	if err := s.store.PutDevice(d); err != nil {
 		fail(w, http.StatusInternalServerError, "could not save")
 		return
 	}
 	s.audit(r, kid, "registered, waits for approval", map[string]any{"name": req.Name, "kind": req.Kind})
-	send(w, http.StatusAccepted, map[string]any{"kid": kid, "state": Pending, "pairCode": d.PairCode, "pairUntil": d.PairUntil})
+	send(w, http.StatusAccepted, map[string]any{"kid": kid, "state": Pending, "pairUntil": d.PairUntil})
 }
 
 func (s *Server) challenge(w http.ResponseWriter, r *http.Request) {
@@ -588,7 +579,6 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, kid string) {
 		d.ApprovedBy = kid
 		env := req.Envelope
 		d.Approval = &env
-		d.PairCode = ""
 		d.PairUntil = 0
 		return nil
 	})
@@ -641,7 +631,6 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 		d.RevokedAt = now
 		env := req.Envelope
 		d.Revocation = &env
-		d.PairCode = ""
 		return nil
 	})
 	if err != nil {

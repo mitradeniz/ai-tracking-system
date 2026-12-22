@@ -43,9 +43,9 @@ type Device struct {
 	State     string `json:"state"`
 	Owner     bool   `json:"owner,omitempty"`
 	CreatedAt int64  `json:"createdAt"`
-	// While pending: the code it shows, to compare when approving it; until when it may be approved.
-	PairCode  string `json:"pairCode,omitempty"`
-	PairUntil int64  `json:"pairUntil,omitempty"`
+	// While pending: until when it may be approved. The code it shows is made from its own key, by
+	// the device itself: the hub neither makes it nor sends it.
+	PairUntil int64 `json:"pairUntil,omitempty"`
 	// Who approved it and the envelope they signed: anyone can check it again.
 	ApprovedAt int64              `json:"approvedAt,omitempty"`
 	ApprovedBy string             `json:"approvedBy,omitempty"`

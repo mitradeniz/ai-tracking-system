@@ -2,6 +2,9 @@
 
 Newest first. Plan and decisions: docs/cloud/README.md; the person's plan notes are outside the repo.
 
+- **Fixed: a hub that was taken over could get its own key trusted.** `aitrack cloud approve` and `trust` took the key the hub listed under an id without checking that the key had that id, and the pairing code came from the hub too. Now a device's code is made from its own key (`deviceCode`, vectors in `protocol/vectors/envelope.json`), the person types it from that device's screen, and only the key that gives it is approved. The hub makes no codes. Tested against a hub that lies (`packages/server/test/cloud-trust.test.ts`).
+- Fixed with it: the running app kept its trust list and policy from when it started, so `untrust` counted only after a restart and could be undone by the app writing its list; both files are read again before each command. A policy file with a mistake in it allowed the default commands; it allows only a ping now.
+
 - Mobile app (`mobile/`, Kotlin Multiplatform with Compose Multiplatform): pairing with the phone's own key (Secure Enclave via CryptoKit in Swift, Android Keystore), projects with the board, the manager's conversation, writing to it, stopping its look, handing a task back, stopping all runs. Protocol code (base64url, SHA-256, DER → r‖s, envelopes, device id) with tests against the shared vectors. **Not compiled yet**: Kotlin packages, the Android SDK and Xcode were not reachable where it was written.
 - The computer publishes the hub documents `board` (computed by `packages/core`) and `manager` (the manager's conversation and look) when they change; new command `manager.message`. Documents other than `plan` keep their last 10 revisions on the hub.
 
@@ -13,6 +16,9 @@ Newest first. Plan and decisions: docs/cloud/README.md; the person's plan notes 
 
 ## Next
 
+- A computer catches up on approvals and revocations made while it was off (needs a memory of revoked keys, so an old approval cannot bring one back).
+- Two computers with the same project: only the lead publishes its board and manager (today each would overwrite the other's).
+- Setting up and approving from the desktop app instead of a terminal; `aitrack` on the PATH.
 - Build the mobile app on a Mac (Android Studio, Xcode) and fix what the compiler finds; strong keys on Android; notifications.
 - Wire the lead lease into the app: the manager and automatic dispatch run on the computer that holds it.
 - Pull other computers' events into this computer's board; plans as hub documents.

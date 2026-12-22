@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { deviceId, exportPublicJwk, generateDeviceKey, newPayload, signEnvelope } from "@aitrack/core";
+import { deviceCode, deviceId, exportPublicJwk, generateDeviceKey, newPayload, signEnvelope } from "@aitrack/core";
+import { cloudCommand } from "../src/cloud/cli.ts";
 import { CloudNode, deviceKey, HubClient, NodeFiles, TrustStore, type NodeActions } from "../src/cloud/node.ts";
 
 // The TypeScript node against the real Go hub: built here when Go is installed, skipped otherwise.
@@ -69,9 +70,11 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
     const phone = new HubClient({ hub: url, hubId: "hub.test", name: "Phone" }, await deviceKey(phoneFiles));
     const waiting = await phone.register(undefined, "app");
     expect(waiting.state).toBe("pending");
-    expect(waiting.pairCode).toMatch(/^\d{6}$/);
-    await node.approve({ kid: phone.key.kid, name: "Phone", kind: "app", jwk: phone.key.jwk });
-    await (await new TrustStore(nodeFiles.trust).load()).addLocal(phone.key.jwk, "Phone");
+    // The hub makes no code: the phone shows the one of its own key, and the person types it here.
+    expect(waiting).not.toHaveProperty("pairCode");
+    const aitrack = (...args: string[]) => cloudCommand([...args, "--data-dir", path.join(dir, "node")]);
+    await aitrack("approve", await deviceCode(phone.key.jwk));
+    expect((await new TrustStore(nodeFiles.trust).load()).get(phone.key.kid)).toMatchObject({ name: "Phone", via: "local" });
 
     // The node runs with fake actions and one project with two events.
     const eventsDir = path.join(dir, "node", "events");
@@ -167,6 +170,22 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
         at: expect.any(Number),
       });
       expect(calls).not.toContain("run p-local T-03");
+      // Trusted here with the code on its screen while the app runs: taken from now on. Taken out again: refused at once.
+      const outcome = async () => {
+        const c = await stranger.command(node.key.kid, "landing-page", "task.run", { task: "T-04" });
+        await until(async () => (await stranger.call<{ state: string }>("GET", `v1/commands/${c.jti}`)).state === "done");
+        return (await stranger.call<{ result: { detail: string } }>("GET", `v1/commands/${c.jti}`)).result.detail;
+      };
+      await aitrack("trust", await deviceCode(stranger.key.jwk));
+      expect(await outcome()).toBe("started T-04");
+      await aitrack("untrust", stranger.key.kid);
+      expect(await outcome()).toBe("refused: unknown or untrusted key");
+      // The app does not bring it back when it writes the list itself.
+      const pad = new HubClient({ hub: url, hubId: "hub.test", name: "Pad" }, await deviceKey(new NodeFiles(path.join(dir, "pad"))));
+      await pad.register(undefined, "app");
+      await phone.approve({ kid: pad.key.kid, name: "Pad", kind: "app", jwk: pad.key.jwk });
+      await until(async () => Boolean((await new TrustStore(nodeFiles.trust).load()).get(pad.key.kid)));
+      expect((await new TrustStore(nodeFiles.trust).load()).get(stranger.key.kid)).toBeUndefined();
 
       // This computer's policy: only what it allows.
       await writeFile(nodeFiles.policy, JSON.stringify({ allow: ["ping"] }));

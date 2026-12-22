@@ -73,6 +73,27 @@ export const DEFAULT_POLICY: Policy = {
   allow: ["ping", "task.run", "task.reply", "task.handBack", "run.stop", "manager.stop", "manager.message", "stop.all"],
 };
 
+/**
+ * This computer's policy as its file says now. No file: the default. A file that cannot be read as
+ * a policy (a comma too many) allows nothing but a ping: a mistake in it never allows more.
+ */
+export async function readPolicy(file: string): Promise<Policy> {
+  let text: string;
+  try {
+    text = await readFile(file, "utf8");
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? DEFAULT_POLICY : { allow: ["ping"] };
+  }
+  try {
+    const p = JSON.parse(text) as Partial<Policy> | null;
+    const list = (v: unknown) => v === undefined || (Array.isArray(v) && v.every((x) => typeof x === "string"));
+    if (p && typeof p === "object" && !Array.isArray(p) && list(p.allow) && list(p.projects)) return { ...DEFAULT_POLICY, ...p };
+  } catch {
+    // Not JSON.
+  }
+  return { allow: ["ping"] };
+}
+
 /** What a command can do here: the app's own functions, given by the server. */
 export interface NodeActions {
   /** Local projects: their key and their hub id. */
@@ -199,7 +220,11 @@ export async function deviceKey(files: NodeFiles): Promise<DeviceKey> {
   return { kid: await deviceId(jwk), jwk, sign: await importPrivateJwk(priv) };
 }
 
-/** The keys this computer takes commands from. */
+/**
+ * The keys this computer takes commands from. The file is the truth: `aitrack cloud …` changes it
+ * while the app runs, so it is read again before each decision (a key taken out stops counting at
+ * once, and the app never writes back one that was taken out).
+ */
 export class TrustStore {
   private keys = new Map<string, TrustedKey>();
   constructor(private readonly file: string) {}
@@ -222,8 +247,9 @@ export class TrustStore {
     return this.keys.get(kid);
   }
 
-  /** The person trusts a key on this computer (after comparing its id with the other device). */
+  /** The person trusts a key on this computer (after typing the code the other device shows). */
   async addLocal(jwk: PublicJwk, name: string, strong = false): Promise<TrustedKey> {
+    await this.load();
     const kid = await deviceId(jwk);
     const key: TrustedKey = { kid, jwk: { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y }, name, ...(strong && { strong }), via: "local", addedAt: new Date().toISOString() };
     this.keys.set(kid, key);
@@ -232,6 +258,7 @@ export class TrustStore {
   }
 
   async remove(kid: string): Promise<boolean> {
+    await this.load();
     const had = this.keys.delete(kid);
     if (had) await this.save();
     return had;
@@ -245,6 +272,7 @@ export class TrustStore {
     const env = parseEnvelope(value);
     const peek = env && peekPayload(env);
     if (!env || !peek) return "malformed";
+    await this.load();
     const ok = await verifyEnvelope(env, (kid) => this.keys.get(kid)?.jwk, { aud: "*", types: ["device.trust", "device.revoke"], allowBroadcast: true, seen });
     if (!ok.ok) return ok.error;
     if (ok.payload.typ === "device.trust") {
@@ -341,7 +369,7 @@ export class HubClient {
    * approval. "strong": its key asks for the person each time it signs (a phone's biometric key).
    */
   register(setupCode?: string, kind: DeviceKind = "node", strong = false) {
-    return this.call<{ kid: string; state: string; pairCode?: string; pairUntil?: number }>(
+    return this.call<{ kid: string; state: string; pairUntil?: number }>(
       "POST",
       "v1/devices",
       { name: this.config.name, kind, jwk: this.key.jwk, ...(strong && { strong }), ...(setupCode && { setupCode }) },
@@ -356,7 +384,7 @@ export class HubClient {
     this.token = s.token;
   }
 
-  /** Approves a device that waits (after the person compared its code). */
+  /** Approves a device that waits. The key must be the one the person checked (its deviceCode), never just what the hub lists. */
   async approve(device: { kid: string; name: string; kind: DeviceKind; jwk: PublicJwk; strong?: boolean }) {
     const envelope = await signEnvelope(this.key.sign, this.key.kid, newPayload("device.trust", "*", { device }, 60_000));
     return this.call("POST", "v1/devices/approve", { envelope });
@@ -400,20 +428,21 @@ export class CommandRunner {
   constructor(
     private readonly me: string,
     private readonly trust: TrustStore,
-    private readonly policy: () => Policy,
+    private readonly policy: () => Policy | Promise<Policy>,
     private readonly actions: NodeActions,
   ) {}
 
   async run(value: unknown): Promise<CommandOutcome & { jti?: string; from?: string; action?: string; project?: string }> {
     const env = parseEnvelope(value) as Envelope | null;
     const jti = env ? peekPayload(env)?.jti : undefined;
+    await this.trust.load();
     const v = await verifyEnvelope(value, (kid) => this.trust.get(kid)?.jwk, { aud: this.me, types: ["command"], seen: this.seen });
     if (!v.ok) return { ok: false, detail: `refused: ${v.error}`, jti, from: env?.kid };
     const cmd = parseCommand(v.payload.body);
     if (!cmd) return { ok: false, detail: "refused: not a command this app knows", jti, from: v.kid };
     const base = { jti, from: v.kid, action: cmd.action, project: cmd.project };
     if (COMMAND_ACTIONS[cmd.action] === "high" && !this.trust.get(v.kid)?.strong) return { ...base, ok: false, detail: "refused: this needs a key that asks for the person (Face ID, fingerprint)" };
-    const policy = this.policy();
+    const policy = await this.policy();
     if (!policy.allow.includes(cmd.action)) return { ...base, ok: false, detail: `refused: ${cmd.action} is not allowed on this computer` };
     if (policy.projects?.length && !policy.projects.includes(cmd.project)) return { ...base, ok: false, detail: "refused: this computer does not take commands for that project" };
     if (cmd.action === "ping") return { ...base, ok: true, detail: "pong" };
@@ -521,7 +550,6 @@ export class EventPusher {
 export class CloudNode {
   private stopped = false;
   private abort: AbortController | null = null;
-  private policyNow: Policy = DEFAULT_POLICY;
   private pushing = false;
   private pushAgain = false;
   readonly trust: TrustStore;
@@ -550,9 +578,8 @@ export class CloudNode {
     if (!config || config.enabled === false || !config.hub || !config.hubId) return false;
     const key = await deviceKey(this.files);
     await this.trust.load();
-    this.policyNow = { ...DEFAULT_POLICY, ...(await readJson<Partial<Policy>>(this.files.policy, {})) };
     this.client = new HubClient(config, key, this.fetchImpl);
-    this.runner = new CommandRunner(key.kid, this.trust, () => this.policyNow, this.actions);
+    this.runner = new CommandRunner(key.kid, this.trust, () => readPolicy(this.files.policy), this.actions);
     this.pusher = new EventPusher(this.client, this.files, this.eventsDir);
     void this.loop();
     return true;

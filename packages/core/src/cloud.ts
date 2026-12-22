@@ -168,15 +168,54 @@ export function publicJwk(jwk: PublicJwk): PublicJwk {
   return { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y };
 }
 
-/** A device's id: "d_" and 22 base64url characters of SHA-256 over the uncompressed point (0x04‖x‖y). */
-export async function deviceId(jwk: PublicJwk): Promise<string> {
+/** SHA-256 over the uncompressed point (0x04‖x‖y). */
+async function keyHash(jwk: PublicJwk): Promise<Uint8Array> {
   if (!validJwk(jwk)) throw new Error("Not a P-256 public key.");
   const point = new Uint8Array(65);
   point[0] = 4;
   point.set(fromBase64url(jwk.x), 1);
   point.set(fromBase64url(jwk.y), 33);
-  const hash = new Uint8Array(await subtle().digest("SHA-256", buf(point)));
-  return `d_${toBase64url(hash).slice(0, 22)}`;
+  return new Uint8Array(await subtle().digest("SHA-256", buf(point)));
+}
+
+/** A device's id: "d_" and 22 base64url characters of its key's hash. */
+export async function deviceId(jwk: PublicJwk): Promise<string> {
+  return `d_${toBase64url(await keyHash(jwk)).slice(0, 22)}`;
+}
+
+/** Crockford's base32: no I, L, O or U to mix up when a person types it. */
+const CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/**
+ * The code a device shows to be approved: 16 characters made from its own key ("7Z9C-R8J2-…"), the
+ * first 80 bits of the key's hash. The device works it out itself and the person types it where they
+ * approve it, so the key they approve is the key of the device in their hand, whatever the hub
+ * says. 80 bits, so nobody can search for another key with the same code.
+ */
+export async function deviceCode(jwk: PublicJwk): Promise<string> {
+  const hash = await keyHash(jwk);
+  let out = "";
+  let bits = 0;
+  let count = 0;
+  for (const byte of hash.subarray(0, 10)) {
+    bits = ((bits << 8) | byte) & 0xffff;
+    count += 8;
+    while (count >= 5) {
+      count -= 5;
+      out += CODE_ALPHABET[(bits >> count) & 31];
+    }
+  }
+  return out.match(/.{4}/g)!.join("-");
+}
+
+/** A code as a person typed it, in the form deviceCode gives; null when it is not one. */
+export function parseDeviceCode(text: string): string | null {
+  const t = text
+    .toUpperCase()
+    .replace(/[\s-]/g, "")
+    .replace(/O/g, "0")
+    .replace(/[IL]/g, "1");
+  return t.length === 16 && [...t].every((c) => CODE_ALPHABET.includes(c)) ? t.match(/.{4}/g)!.join("-") : null;
 }
 
 /** A new signing key. Not extractable by default: the private key never leaves where it was made. */

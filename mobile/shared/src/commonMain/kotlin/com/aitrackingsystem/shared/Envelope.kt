@@ -39,17 +39,43 @@ fun jwkOf(x963: ByteArray): Jwk {
     return Jwk(x = Base64Url.encode(x963.copyOfRange(1, 33)), y = Base64Url.encode(x963.copyOfRange(33, 65)))
 }
 
-/** "d_" and 22 base64url characters of SHA-256 over the uncompressed point. */
-fun deviceId(jwk: Jwk): String {
+/** SHA-256 over the uncompressed point. */
+private fun keyHash(jwk: Jwk): ByteArray {
     val point = byteArrayOf(4) + Base64Url.decode(jwk.x) + Base64Url.decode(jwk.y)
     require(point.size == 65) { "not a P-256 key" }
-    return "d_" + Base64Url.encode(Sha256.digest(point)).substring(0, 22)
+    return Sha256.digest(point)
+}
+
+/** "d_" and 22 base64url characters of the key's hash. */
+fun deviceId(jwk: Jwk): String = "d_" + Base64Url.encode(keyHash(jwk)).substring(0, 22)
+
+/**
+ * The code this device shows to be approved: the first 80 bits of its key's hash in Crockford's
+ * base32, in fours. Worked out here from the phone's own key, never taken from the hub.
+ */
+fun deviceCode(jwk: Jwk): String {
+    val alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+    val out = StringBuilder()
+    var bits = 0
+    var count = 0
+    for (byte in keyHash(jwk).copyOf(10)) {
+        bits = ((bits shl 8) or (byte.toInt() and 0xff)) and 0xffff
+        count += 8
+        while (count >= 5) {
+            count -= 5
+            out.append(alphabet[(bits shr count) and 31])
+        }
+    }
+    return out.chunked(4).joinToString("-")
 }
 
 /** Signs envelopes with the phone's key. */
 class EnvelopeSigner(private val signer: DeviceSigner) {
     val jwk: Jwk = jwkOf(signer.publicKeyX963())
     val kid: String = deviceId(jwk)
+
+    /** What the person types on their computer to approve this phone. */
+    val code: String = deviceCode(jwk)
 
     fun sign(typ: String, aud: String, body: JsonObject, now: Long, ttlMs: Long = 60_000): Envelope {
         val payload = buildJsonObject {

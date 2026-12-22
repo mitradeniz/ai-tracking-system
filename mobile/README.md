@@ -6,8 +6,8 @@
 What it does now:
 
 - **Pairing.** Makes the phone's key (Secure Enclave on iOS, Android Keystore on Android; never
-  exportable), registers on the hub and shows a 6-digit code. On your computer:
-  `aitrack cloud approve <the phone's id> --code <code>` approves it and trusts it there.
+  exportable), registers on the hub and shows a code made from that key. On your computer:
+  `aitrack cloud approve <code>` approves it and trusts it there.
 - **Projects** with their board (what each task is doing, what is blocked or in review), published by
   the computer that runs them (the hub document `board`).
 - **The manager**: its conversation, writing to it (`manager.message`), stopping its look

@@ -44,7 +44,8 @@ data class UiState(
     val hubUrl: String = "",
     val name: String = "",
     val kid: String = "",
-    val pairCode: String? = null,
+    /** Made from the phone's own key; the person types it on their computer to approve the phone. */
+    val code: String = "",
     val projects: List<ProjectView> = emptyList(),
     val selected: String? = null,
     val message: String? = null,
@@ -58,7 +59,7 @@ class AppModel(private val signer: DeviceSigner, private val prefs: Prefs) {
     private val json = Json { ignoreUnknownKeys = true }
     private val envelopes = EnvelopeSigner(signer)
     private var hub: Hub? = null
-    private val _state = MutableStateFlow(UiState(hubUrl = prefs.get("hub") ?: "", name = prefs.get("name") ?: "", kid = envelopes.kid))
+    private val _state = MutableStateFlow(UiState(hubUrl = prefs.get("hub") ?: "", name = prefs.get("name") ?: "", kid = envelopes.kid, code = envelopes.code))
     val state: StateFlow<UiState> = _state
 
     init {
@@ -80,7 +81,7 @@ class AppModel(private val signer: DeviceSigner, private val prefs: Prefs) {
                 hub = h
                 val r = h.register(name)
                 if (r.state == "active") activated() else {
-                    _state.update { it.copy(stage = UiState.Stage.Waiting, pairCode = r.pairCode) }
+                    _state.update { it.copy(stage = UiState.Stage.Waiting) }
                     // Until a computer approves it: then signing in works.
                     while (true) {
                         delay(3000)

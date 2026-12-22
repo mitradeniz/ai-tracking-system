@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  deviceCode,
   deviceId,
   exportPublicJwk,
   fromBase64url,
@@ -12,6 +13,7 @@ import {
   newPayload,
   NonceCache,
   parseCommand,
+  parseDeviceCode,
   parseEnvelope,
   peekPayload,
   signEnvelope,
@@ -34,6 +36,7 @@ describe("signed envelopes", () => {
   it("matches the shared test vectors (Go and Kotlin check the same file)", async () => {
     const keys: Record<string, PublicJwk> = { [vectors.key.kid]: vectors.key.public, [vectors.other.kid]: vectors.other.public };
     expect(await deviceId(vectors.key.public)).toBe(vectors.key.kid);
+    for (const k of [vectors.key, vectors.other]) expect(await deviceCode(k.public)).toBe(k.code);
     for (const v of vectors.valid) {
       const r = await verifyEnvelope(v.envelope, (kid) => keys[kid], { aud: v.aud, types: v.types, now: vectors.now });
       expect(r).toMatchObject({ ok: true, kid: vectors.key.kid });
@@ -90,5 +93,12 @@ describe("signed envelopes", () => {
     expect(parseCommand({ project: "Bad Id", action: "ping" })).toBeNull();
     expect(hubProjectId("Shop & Blog demo")).toBe("shop-blog-demo");
     expect(hubProjectId("!!!")).toBe("project");
+  });
+
+  it("reads a device's code the way people type it", () => {
+    expect(parseDeviceCode("zb67 5247 bfsa 60hd")).toBe("ZB67-5247-BFSA-60HD");
+    expect(parseDeviceCode("ZB675247BFSA6OHD")).toBe("ZB67-5247-BFSA-60HD");
+    expect(parseDeviceCode("lIoO-0000-0000-0000")).toBe("1100-0000-0000-0000");
+    for (const bad of ["", "123456", "ZB67-5247-BFSA-60H", "ZB67-5247-BFSA-60HU", "d_-sxyiIdb8qMCLU2KbNMK4A"]) expect(parseDeviceCode(bad), bad).toBeNull();
   });
 });

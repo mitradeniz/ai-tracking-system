@@ -23,6 +23,7 @@ class ProtocolTest {
     fun deviceIdMatchesTheVectors() {
         val jwk = Jwk(x = "SFlrQwfqODTV5hFcMzIjE_juyTU6-pXOPw69R0MvjaA", y = "LUnh-Hp_aBWS4FbVDKwO5Y8DeaJSxkqV-6nlF-bMfpI")
         assertEquals("d_-sxyiIdb8qMCLU2KbNMK4A", deviceId(jwk))
+        assertEquals("ZB67-5247-BFSA-60HD", deviceCode(jwk))
     }
 
     @Test

@@ -143,7 +143,7 @@ func pair(t *testing.T, h *hub) (*device, *device) {
 	owner.login()
 	node := h.newDevice()
 	status, out := node.register("node", "")
-	if status != 202 || out["state"] != Pending || len(out["pairCode"].(string)) != 6 {
+	if status != 202 || out["state"] != Pending || out["pairUntil"] == nil {
 		t.Fatalf("node: %d %v", status, out)
 	}
 	if status, out := owner.approve(node, "node"); status != 200 {

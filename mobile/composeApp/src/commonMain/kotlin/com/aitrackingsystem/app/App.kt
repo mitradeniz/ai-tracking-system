@@ -67,7 +67,7 @@ private fun Setup(state: UiState, model: AppModel) {
     Spacer(Modifier.height(12.dp))
     Button(onClick = { model.register(url.trim(), name.trim()) }) { Text("Register") }
     Spacer(Modifier.height(12.dp))
-    Text("This phone's id: ${state.kid}", style = MaterialTheme.typography.bodySmall)
+    Text("This phone's code: ${state.code}", style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -75,9 +75,10 @@ private fun Waiting(state: UiState) {
     Text("Waiting for approval", style = MaterialTheme.typography.headlineSmall)
     Spacer(Modifier.height(12.dp))
     Text("On your computer run:")
-    Text("aitrack cloud approve ${state.kid} --code ${state.pairCode ?: "…"}", style = MaterialTheme.typography.bodySmall)
+    Text("aitrack cloud approve", style = MaterialTheme.typography.bodyLarge)
+    Text(state.code, style = MaterialTheme.typography.headlineMedium)
     Spacer(Modifier.height(12.dp))
-    Text("Code: ${state.pairCode ?: "…"}", style = MaterialTheme.typography.displaySmall)
+    Text("Type the code from this screen. It belongs to this phone's key alone.", style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable

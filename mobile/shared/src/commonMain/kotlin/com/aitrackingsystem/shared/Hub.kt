@@ -29,7 +29,7 @@ expect fun nowMillis(): Long
 class HubException(val status: Int, message: String) : Exception(message)
 
 @Serializable
-data class Registered(val kid: String, val state: String, val pairCode: String? = null, val pairUntil: Long? = null)
+data class Registered(val kid: String, val state: String, val pairUntil: Long? = null)
 
 @Serializable
 data class HubProject(val id: String, val name: String)

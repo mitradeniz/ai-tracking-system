@@ -13,6 +13,11 @@ non-extractable keys in a browser, Secure Enclave on iOS, Android Keystore, a 06
 A device's **id** (`kid`) is `d_` followed by the first 22 base64url characters of SHA-256 over the
 uncompressed public point (`0x04 ‖ x ‖ y`). Public keys travel as JWK: `{"kty":"EC","crv":"P-256","x":…,"y":…}`.
 
+A device's **code** is what a person types to approve it: the first 80 bits of the same hash in
+Crockford's base32, in fours (`ZB67-5247-BFSA-60HD`). Each device works it out from its own key and
+shows it; the approving side works it out from the key it is about to approve and compares it with
+what the person typed. The hub never makes or sends a code: one that comes from the hub proves nothing.
+
 ## Envelope
 
 Everything that makes a device do something is an envelope signed by the sender:
@@ -67,10 +72,12 @@ default: every low action). The outcome goes back to the sender and into the com
 
 - The hub keeps a device registry (who may sign in). Computers keep their **own** list of keys they
   take commands from; the hub cannot change it.
-- A computer trusts a key when the person adds it on that computer (`aitrack cloud approve` /
-  `aitrack cloud trust`, after comparing the id or code shown on the other device), or when an
+- A computer trusts a key when the person adds it on that computer (`aitrack cloud approve <code>` /
+  `aitrack cloud trust <code>`, with the code on the other device's screen), or when an
   approval (`device.trust`) is signed by a key it already trusts. A key that is not strong cannot
   bring in a strong one. A revocation signed by a trusted key drops the key and every key it brought in.
+- An id, a name or a state in the hub's device list is the hub's word: whoever reads the list works the
+  id out from the key.
 
 ## Documents a computer publishes
 
@@ -88,7 +95,7 @@ Sign-in gives a session token (12 hours); send it as `Authorization: Bearer <tok
 | method and path | who | what |
 |-----------------|-----|------|
 | `GET /health` | anyone | `{ok, hub, version}` |
-| `POST /devices` | anyone (rate limited) | register `{name, kind: node\|app\|browser, jwk, strong?, setupCode?}`. With the setup code (first device only): active owner. Otherwise pending, with a 6-digit `pairCode` valid 10 minutes |
+| `POST /devices` | anyone (rate limited) | register `{name, kind: node\|app\|browser, jwk, strong?, setupCode?}`. With the setup code (first device only): active owner. Otherwise pending until `pairUntil` (10 minutes) |
 | `POST /auth/challenge` | active device | `{kid}` → `{challenge}` (1 minute) |
 | `POST /auth/session` | active device | `{envelope}` of type `auth` for the hub's id with `{challenge}` → `{token, exp}` |
 | `DELETE /auth/session` | session | sign out |

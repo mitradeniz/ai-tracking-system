@@ -15,7 +15,8 @@
       "x": "SFlrQwfqODTV5hFcMzIjE_juyTU6-pXOPw69R0MvjaA",
       "y": "LUnh-Hp_aBWS4FbVDKwO5Y8DeaJSxkqV-6nlF-bMfpI"
     },
-    "kid": "d_-sxyiIdb8qMCLU2KbNMK4A"
+    "kid": "d_-sxyiIdb8qMCLU2KbNMK4A",
+    "code": "ZB67-5247-BFSA-60HD"
   },
   "other": {
     "public": {
@@ -24,7 +25,8 @@
       "x": "6T-W56OG5h5Dh-dqiwRizUqNpb55wHpK6gzT7blWVsY",
       "y": "K2UegAcH0VGCGQTCHLPtfG8p5C_wKqwH-VC7rMHyX_U"
     },
-    "kid": "d_KcUSVc3ZQKi0jR7EXJknil"
+    "kid": "d_KcUSVc3ZQKi0jR7EXJknil",
+    "code": "572H-4NED-V50A-HD4D"
   },
   "now": 1800000001000,
   "valid": [
