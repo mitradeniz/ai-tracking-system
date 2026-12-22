@@ -1314,6 +1314,8 @@ export class RunManager extends EventEmitter {
         invocation = buildInvocation({ runner, prompt, cwd: workdir, resume, newSessionId, addDirs, autoMode: true, ...interactive });
       }
     }
+    // Closed while it looked for the program: the chat would work on with nobody to read or stop it.
+    if (this.closed) throw new HttpError(409, "The app is closing.");
 
     const id = `r-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`;
     const run: Run = {
@@ -1395,6 +1397,12 @@ export class RunManager extends EventEmitter {
       AITRACK_RUN: id,
     };
     delete env.ELECTRON_RUN_AS_NODE;
+
+    // The app closed since the task was marked as sent: it waits, as a run stopped by that does.
+    if (run.stopRequested) {
+      await this.finish(run, { ok: false, final: "" });
+      return this.summary(run);
+    }
 
     if (invocation.interactive) {
       if (liveWindow) await this.writeToWindow(run, liveWindow, prompt);

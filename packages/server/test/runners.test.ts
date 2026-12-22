@@ -158,6 +158,24 @@ describe("agent runners", () => {
     expect((await call("GET", "/api/control")).status).toBe(200);
   });
 
+  it("starts no program once the app closes, also one it was about to start", async () => {
+    await setRunner("a", { provider: "codex" });
+    // The manager's look, while its program is looked for.
+    const generator = new ProjectGenerator();
+    const look = generator.startPrompt({ provider: "codex", binary: FAKE, cwd: dir, prompt: "You are the manager of the project Demo." });
+    generator.close();
+    await expect(look).rejects.toThrow(/closing/);
+    // A chat's run, when its task is marked as sent already: the task waits instead.
+    running.manager.once("changed", () => void running.runs.close());
+    expect(await running.runs.start(key, "T1", "a")).toMatchObject({ state: "stopped" });
+    expect(await statusOf("T1")).toBe("blocked");
+    // And one while its program is looked for: nothing happened to its task yet.
+    await setRunner("b", { provider: "codex" });
+    await expect(running.runs.start(key, "T3", "b")).rejects.toThrow(/closing/);
+    expect(await statusOf("T3")).toBe("ready");
+    expect(await invocations()).toEqual([]);
+  });
+
   it("refuses to run a chat that is set to manual", async () => {
     const res = await call("POST", `/api/projects/${key}/tasks/T1/run`, {});
     expect(res.status).toBe(400);
