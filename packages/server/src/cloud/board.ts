@@ -9,6 +9,7 @@
 
 import { createHash } from "node:crypto";
 import {
+  answersOne,
   asksStatus,
   goesOnByItself,
   hubProjectId,
@@ -71,10 +72,13 @@ const cardClip = (s: string, n: number) => {
 /** What a problem asks, without what the person did with it. */
 const askKey = (i: TaskIssue) => JSON.stringify([i.title, i.detail ?? "", i.kind ?? "", i.permission ?? null, (i.choices ?? []).map((c) => [c.label, c.reply ?? "", c.recommended ?? false])]);
 
-/** The person's (or the manager's) words went to the chat: what it asked before that is answered. "How is it going?" answers nothing. */
+/**
+ * The person's (or the manager's) words went to the chat: what it asked before that is answered. "How is
+ * it going?" answers nothing, and an answer that names its question closes that one only (it is marked).
+ */
 const isReply = (e: TrackEvent) => {
   const said = e.type === "started" && e.source === "runner" ? /^Reply sent: ([\s\S]*)$/.exec(e.message ?? "")?.[1] : undefined;
-  return said !== undefined && !asksStatus(said);
+  return said !== undefined && !asksStatus(said) && !answersOne(said);
 };
 
 /**
@@ -187,7 +191,9 @@ function draftOf(ask: PersonAsk, q: WindowQuestion | undefined): Draft {
   }
   const { issue, permission } = ask;
   const choices = (issue.choices ?? []).map((c) => ({ label: c.label, ...(c.recommended && { recommended: true }) }));
-  if (issue.title.startsWith(WINDOW_ASKS) || issue.choices?.some((c) => windowAnswer(c.reply ?? c.label) !== undefined)) return windowDraft(issue, ownCard(issue, q));
+  // The app's mark for picking an option in a window, anywhere in what the chat would be told.
+  const picks = [issue.title, ...(issue.choices ?? []).flatMap((c) => [c.label, c.reply])].some((t) => t && windowAnswer(t) !== undefined);
+  if (issue.title.startsWith(WINDOW_ASKS) || picks) return windowDraft(issue, ownCard(issue, q));
   if (permission) {
     const what = permission.value?.trim();
     // What is asked for stands on a line of its own: a chat may write "npm ci" and ask for all of "npm".
@@ -266,22 +272,59 @@ function waitingItems(state: BoardState, needs: ReadonlyMap<string, PersonNeed>,
   return [...items.values()].sort((a, b) => (a.entry.since < b.entry.since ? -1 : a.entry.since > b.entry.since ? 1 : 0)).slice(0, PHONE_LIMITS.waiting);
 }
 
-/** The commands that do something for a task now, of the ones this version does. */
-function commandsFor(state: BoardState, view: TaskView): CommandAction[] {
-  const { settings, runs, windows } = state.runners;
+type Runners = BoardState["runners"];
+
+/** Whether a chat cannot take a message now: it is at work, or its Terminal window asks something. */
+export const chatBusy = (r: Runners, agent: string): boolean => r.runs.some((x) => x.agent === agent && x.state === "running") || r.windows.some((w) => w.agent === agent && (w.busy || Boolean(w.question)));
+
+/** What is at work on a task: a run in the background, or a Terminal window that works, asks or watches what it started. */
+export function atWorkOn(r: Runners, task: string): { run: string } | { window: string } | undefined {
+  const run = r.runs.find((x) => x.task === task && x.state === "running");
+  if (run) return { run: run.id };
+  const w = r.windows.find((x) => x.task === task && (x.busy || x.question || x.watching));
+  return w && { window: w.agent };
+}
+
+const runsHere = (r: Runners, agent: string) => (r.settings.chats[agent]?.provider ?? "manual") !== "manual";
+const HAS_CHAT: ReadonlySet<string> = new Set(["in_progress", "blocked", "review", "failed"]);
+
+/** Whether a message about this task can go to its chat now: it has a conversation to go on with, and is free. */
+export function takesReply(r: Runners, view: TaskView): boolean {
+  const task = view.task.id;
   const agent = view.runtime.agent ?? view.task.agent;
-  const runsHere = (a: string) => (settings.chats[a]?.provider ?? "manual") !== "manual";
-  const busy = (a: string) => runs.some((r) => r.agent === a && r.state === "running") || windows.some((w) => w.agent === a && (w.busy || w.question));
+  const session = r.settings.chats[agent]?.sessionId || r.runs.some((x) => x.agent === agent && x.task === task && x.sessionId);
+  return HAS_CHAT.has(view.status) && runsHere(r, agent) && Boolean(session) && !chatBusy(r, agent);
+}
+
+/** Whether the task can be sent now, to the chat runs.start picks: one that can take it, else the first that can run it. */
+export function canStart(r: Runners, view: TaskView): boolean {
+  if (view.status !== "ready" && view.status !== "failed") return false;
+  const chat = view.candidates.find((a) => runsHere(r, a)) ?? [view.task.agent, ...view.task.alsoAgents].find((a) => runsHere(r, a));
+  return Boolean(chat && !chatBusy(r, chat));
+}
+
+/** An option that is picked in the chat's Terminal window itself, not told to the chat. */
+export const inWindow = (from: WaitingItem["from"]): boolean => from.from === "issue" && from.issue.title.startsWith(WINDOW_ASKS);
+
+/** The commands that do something for a task now. */
+function commandsFor(state: BoardState, view: TaskView, waiting: readonly WaitingItem[]): CommandAction[] {
+  const { settings, windows } = state.runners;
+  const task = view.task.id;
+  const agent = view.runtime.agent ?? view.task.agent;
+  const busy = chatBusy(state.runners, agent);
+  const starts = canStart(state.runners, view);
+  const replies = takesReply(state.runners, view);
   const out: CommandAction[] = [];
-  // As runs.start picks the chat: one that can take it now, else the first that can run it.
-  if (view.status === "ready" || view.status === "failed") {
-    const chat = view.candidates.find(runsHere) ?? [view.task.agent, ...view.task.alsoAgents].find(runsHere);
-    if (chat && !busy(chat)) out.push("task.run");
-  }
-  const session = settings.chats[agent]?.sessionId || runs.some((r) => r.agent === agent && r.task === view.task.id && r.sessionId);
-  const has = view.status === "in_progress" || view.status === "blocked" || view.status === "review" || view.status === "failed";
-  if (has && runsHere(agent) && session && !busy(agent)) out.push("task.reply");
-  if (view.status !== "done" && settings.withPerson?.[view.task.id]?.agent === agent && state.manager.settings.enabled) out.push("task.handBack");
+  // Finished work is approved, and a window's option picked, without a message to the chat.
+  const answerable = ({ entry, from }: WaitingItem) => (entry.choices && (from.from === "review" || inWindow(from))) || ((entry.choices || entry.text) && (replies || (starts && view.status === "failed")));
+  if (waiting.some((w) => w.entry.task === task && answerable(w))) out.push("task.answer");
+  if (starts) out.push("task.run");
+  if (replies) out.push("task.reply");
+  if (view.status !== "done" && settings.withPerson?.[task]?.agent === agent && state.manager.settings.enabled) out.push("task.handBack");
+  if (windows.some((w) => w.agent === agent && w.task === task)) out.push("task.show");
+  const holds = view.status === "waiting" || view.status === "ready" || view.status === "failed" || (view.status === "blocked" && !busy);
+  if (holds || settings.later?.[task]) out.push("task.later");
+  if (atWorkOn(state.runners, task)) out.push("task.stop");
   return state.allow ? out.filter((a) => state.allow!.includes(a)) : out;
 }
 
@@ -330,7 +373,7 @@ export function boardDoc(state: BoardState, now = Date.now()): PhoneBoard {
       const held = runners.settings.later?.[view.task.id];
       const until = iso(held?.at);
       const note = one(held?.note, PHONE_LIMITS.reason);
-      const can = commandsFor(state, view);
+      const can = commandsFor(state, view, waiting);
       return {
         id: view.task.id,
         title: one(view.task.title, PHONE_LIMITS.title),

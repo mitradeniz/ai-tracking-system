@@ -3,9 +3,9 @@
 > **Status: the Android app pairs with a computer and shows its projects.** Tried on an Android 15 emulator
 > against the real hub and the test version of the desktop app: pairing, a wrong code refused, the hub and
 > the computer going away and coming back, both languages, the three looks, type twice as large, what waits for
-> the person coming and going, stopping everything. Answering from the phone is tried with example data and in
-> the tests only: no computer takes `task.answer`, `task.show`, `task.later` and `task.stop` yet, so the app shows
-> no buttons for them there. Not tried on a real phone. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
+> the person coming and going, approving finished work, holding a task back, stopping everything. An answer to a
+> running chat, opening its window and stopping it are tried with example data and in the tests only. Not tried on
+> a real phone. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
 > off by default (see *Building*).
 
 What it does now:
@@ -46,7 +46,7 @@ What it does now:
 - Live updates over the hub's stream while the app is open.
 
 Not yet: strong keys (Face ID / fingerprint on every signature) on Android, notifications (ntfy /
-UnifiedPush first, APNs once there is an Apple Developer account), the screens on a computer that takes the four new commands.
+UnifiedPush first, APNs once there is an Apple Developer account).
 
 ## Layout
 

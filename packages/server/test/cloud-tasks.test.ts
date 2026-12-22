@@ -1,0 +1,462 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  boxJson,
+  computeBoard,
+  newPayload,
+  ProjectFileSchema,
+  readPhoneBoard,
+  signEnvelope,
+  type CommandAction,
+  type CommandResult,
+  type Envelope,
+  type PhoneBoard,
+  type TaskIssue,
+  type TrackEvent,
+  type Waiting,
+} from "@aitrack/core";
+import type { BoardState } from "../src/cloud/board.ts";
+import { waitingNow } from "../src/cloud/board.ts";
+import { cloudCommand } from "../src/cloud/cli.ts";
+import { deviceKey, HubClient, NodeFiles } from "../src/cloud/node.ts";
+import { Refusal, taskActions } from "../src/cloud/tasks.ts";
+import { startServer, type RunningServer } from "../src/index.ts";
+import { HttpError } from "../src/manager.ts";
+import { go, repo, startHub, until, type TestHub } from "./hub.ts";
+
+const FAKE = path.join(repo, "packages/server/test/fixtures/fake-agent.mjs");
+const PROJECT = "studio-page";
+
+// The app itself with a copy of the example project, the real Go hub between it and two phones, and
+// stand-ins for the chats: every command does what it says once, for one that may send it, or nothing.
+describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
+  type Phone = Awaited<ReturnType<TestHub["phone"]>>;
+  let dir: string;
+  let hub: TestHub;
+  let app: RunningServer;
+  let key: string;
+  let files: NodeFiles;
+  let mac: { kid: string; jwk: HubClient["key"]["jwk"]; enc: HubClient["key"]["enc"] };
+  let phone: Phone;
+  /** A phone whose key asks for the person each time it signs, as the computer was told when it was approved. */
+  let strong: Phone;
+  /** On the hub, but not trusted by this computer. */
+  let stranger: Phone;
+  const token = "0123456789abcdef0123456789abcdef";
+  const before = { ...process.env };
+  const opened: string[] = [];
+  const shown: string[] = [];
+  const sleepers: ChildProcess[] = [];
+
+  beforeAll(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "aitrack-tasks-"));
+    hub = await startHub(dir);
+    const data = path.join(dir, "studio");
+    const plan = path.join(dir, "studio-plan", "page.aitrack");
+    await mkdir(path.dirname(plan), { recursive: true });
+    const example = JSON.parse(await readFile(path.join(repo, "examples", "landing-page.aitrack"), "utf8")) as { project: object; settings: object };
+    await writeFile(plan, JSON.stringify({ ...example, project: { ...example.project, id: PROJECT }, settings: { ...example.settings, requireApproval: true, language: "tr", repoPath: path.dirname(plan) } }));
+    files = new NodeFiles(path.join(data, "cloud"));
+    await mkdir(files.dir, { recursive: true });
+    await writeFile(files.config, JSON.stringify({ hub: hub.url, hubId: "hub.test", name: "Studio" }));
+    const studio = new HubClient({ hub: hub.url, hubId: "hub.test", name: "Studio" }, await deviceKey(files));
+    await studio.register(hub.setupCode, "node");
+    mac = { kid: studio.key.kid, jwk: studio.key.jwk, enc: studio.key.enc };
+    [phone, strong, stranger] = [await hub.phone("Pocket"), await hub.phone("Finger"), await hub.phone("Laptop")];
+    await phone.client.register(undefined, "app");
+    await cloudCommand(["approve", phone.code, "--data-dir", data]);
+    await strong.client.register(undefined, "app", true);
+    await cloudCommand(["approve", strong.code, "--strong", "--data-dir", data]);
+    await stranger.client.register(undefined, "app");
+    await studio.approve({ kid: stranger.key.kid, name: "Laptop", kind: "app", jwk: stranger.key.jwk });
+    await phone.trust.addLocal(mac.jwk, "Studio");
+    await phone.trust.sync(await phone.client.devices());
+
+    Object.assign(process.env, { AITRACK_NO_LOGIN_SHELL: "1", FAKE_FORMAT: "codex", FAKE_SCENARIO: "sleep" });
+    app = await startServer({ port: 0, dataDir: data, projects: [plan], watch: false, controlToken: token, managerDelayMs: 60_000 });
+    key = app.manager.list()[0]!.key;
+    app.runs.terminalPlatform = "darwin";
+    app.runs.pythonHere = () => true;
+    app.runs.windowGapMs = 0;
+    app.runs.openTerminal = async (_app, file) => void opened.push(file);
+    app.runs.ttyOf = async () => "/dev/ttys009";
+    app.runs.showWindowIn = async (_app, tty) => (shown.push(tty), "shown");
+    await post(`/api/projects/${key}/runners/codex-a`, { runner: { provider: "codex", binary: FAKE, sessionId: "fake-session" } });
+    await post(`/api/projects/${key}/runners/claude-a`, { runner: { provider: "claude", binary: FAKE, access: "edit", terminal: true } });
+  }, 120_000);
+
+  afterAll(async () => {
+    for (const p of sleepers) p.kill("SIGKILL");
+    await app?.close();
+    hub?.stop();
+    for (const k of ["AITRACK_NO_LOGIN_SHELL", "FAKE_FORMAT", "FAKE_SCENARIO"]) if (before[k] === undefined) delete process.env[k];
+      else process.env[k] = before[k];
+  });
+
+  const post = async (at: string, body: unknown) => {
+    const res = await fetch(`${app.url}${at}`, { method: "POST", headers: { "content-type": "application/json", "x-aitrack-token": token }, body: JSON.stringify(body) });
+    expect(res.status, `${at}: ${await res.clone().text()}`).toBeLessThan(300);
+  };
+  const report = (task: string, agent: string, body: object) => post("/api/report", { project: PROJECT, task, agent, ...body });
+  const ask = (task: string, agent: string, ...issues: TaskIssue[]) => report(task, agent, { status: "blocked", reason: "Karar bekliyor", summary: "Sayfa hazır.", issues });
+  const view = (task: string) => app.manager.context(key).board.byId.get(task)!;
+  /** What was told to a chat, since a moment ago. */
+  const told = (task: string) => view(task).runtime.history.filter((e) => /^Reply sent: /.test(e.message ?? "")).map((e) => e.message!.slice("Reply sent: ".length));
+
+  /** The board the phone has, once it is as asked: at most a few seconds after what was done. */
+  const seen = async (check: (b: PhoneBoard) => boolean): Promise<PhoneBoard> => {
+    let b: PhoneBoard | null = null;
+    await until(async () => Boolean((b = readPhoneBoard((await phone.reader.doc(PROJECT, "board").catch(() => null))?.body)) && check(b)), 8000, 250).catch(() => {
+      throw new Error(`the phone still has ${JSON.stringify(b)}`);
+    });
+    return b!;
+  };
+  const about = (b: PhoneBoard, task: string): Waiting[] => (b.waiting ?? []).filter((w) => w.task === task);
+  const can = (b: PhoneBoard, task: string) => b.tasks.find((t) => t.id === task)?.can ?? [];
+  /** The questions of a task as the phone has them, once there are this many. */
+  const questions = async (task: string, n = 1) => about(await seen((b) => about(b, task).length === n), task);
+
+  const write = async (from: Phone, action: CommandAction, args: object): Promise<Envelope> =>
+    signEnvelope(from.key.sign, from.key.kid, newPayload("command", mac.kid, { box: await boxJson("command", from.key.kid, mac.kid, mac.enc, { project: PROJECT, action, args }) }, 60_000));
+  const outcome = async (from: Phone, jti: string): Promise<CommandResult> => {
+    let r: CommandResult | null = null;
+    await until(async () => Boolean((r = await from.client.result(jti, mac))), 10_000, 200);
+    return r!;
+  };
+  const send = async (action: CommandAction, args: object, from = phone): Promise<CommandResult> => {
+    const { jti } = await from.client.command(mac, PROJECT, action, args as Record<string, unknown>);
+    return outcome(from, jti);
+  };
+  /** Sends a command, and then the very same one again: by its sender, and by a hub that was taken over. */
+  const sendTwice = async (action: CommandAction, args: object, from = phone): Promise<CommandResult> => {
+    const envelope = await write(from, action, args);
+    const { jti } = await from.client.call<{ jti: string }>("POST", "v1/commands", { envelope });
+    const r = await outcome(from, jti);
+    await expect(from.client.call("POST", "v1/commands", { envelope })).rejects.toThrow(/replay/);
+    await app.cloud!.handle("command", JSON.stringify({ envelope }));
+    const log = (await readFile(files.log, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as object);
+    expect(log.at(-1)).toMatchObject({ jti, ok: false, code: "refused", detail: "refused: replayed" });
+    return r;
+  };
+
+  /** A chat's Terminal window: a process for it, what it shows, and what is typed into it. */
+  const window = async (file: string) => {
+    const ctl = file.replace(/\.command$/, "");
+    const sleeper = spawn("sleep", ["120"], { stdio: "ignore" });
+    sleepers.push(sleeper);
+    for (const [end, text] of [["pid", String(sleeper.pid)], ["in", ""], ["screen", ""], ["relay", String(sleeper.pid)]] as const) await writeFile(`${ctl}.${end}`, text);
+    return {
+      typed: () => readFile(`${ctl}.in`, "utf8"),
+      show: async (screen: string) => writeFile(`${ctl}.screen`, (await readFile(`${ctl}.screen`, "utf8")) + screen),
+      gone: () => sleeper.exitCode !== null || sleeper.signalCode !== null,
+    };
+  };
+  const permission = (command: string) => ["Bash command", "", "╌".repeat(60), `│ ${command}`, "╌".repeat(60), "", "Do you want to proceed?", "❯ 1. Yes", "2. No", "", "Esc to cancel", ""].join("\r\n");
+
+  const colour: TaskIssue = { title: "Hangi renk olsun?", kind: "needs-you", choices: [{ label: "Kestane", reply: "Koyu olanı kullan", recommended: true }, { label: "Menekşe" }] };
+  const shape: TaskIssue = { title: "Köşeler yuvarlak mı?", kind: "needs-you", choices: [{ label: "Evet" }, { label: "Hayır" }] };
+
+  it("task.answer: an option goes to the chat as from the app, once, and never to another question", { timeout: 60_000 }, async () => {
+    await ask("T-01", "codex-a", colour, shape);
+    const first = await seen((b) => about(b, "T-01").length === 2);
+    expect(can(first, "T-01")).toEqual(["task.answer", "task.reply", "task.later"]);
+    const [q1, q2] = about(first, "T-01");
+    expect([q1!.question, q2!.question]).toEqual([colour.title, shape.title]);
+
+    // Not what it takes, or not about this question: nothing is sent.
+    expect(await send("task.answer", { task: "T-01", id: q1!.id, choice: 0, text: "Kestane" })).toMatchObject({ ok: false, code: "invalid" });
+    expect(await send("task.answer", { task: "T-01", id: q1!.id, choice: 3 })).toMatchObject({ ok: false, code: "invalid" });
+    expect(await send("task.answer", { task: "T-03", id: q1!.id, choice: 0 })).toMatchObject({ ok: false, code: "gone" });
+    expect(told("T-01")).toEqual([]);
+
+    expect(await sendTwice("task.answer", { task: "T-01", id: q1!.id, choice: 0 })).toEqual({ ok: true, detail: "sent to codex-a" });
+    expect(told("T-01")).toEqual(['"Hangi renk olsun?" konusunda seçimim: "Kestane".\nKoyu olanı kullan\nBununla devam et ve yeniden raporla.']);
+    expect(view("T-01").status).toBe("in_progress");
+    expect(view("T-01").runtime.issues.map((i) => i.state)).toEqual(["resolved", undefined]);
+    // The person wrote to the chat: the task is theirs until they hand it back, as from the app.
+    expect(app.runs.state(key).settings.withPerson?.["T-01"]).toMatchObject({ agent: "codex-a" });
+    // The other question is still open, and the chat is at work: it cannot be told anything now.
+    const working = await seen((b) => about(b, "T-01").length === 1);
+    expect(about(working, "T-01")).toEqual([q2]);
+    expect(can(working, "T-01")).toEqual(["task.stop"]);
+    expect(await send("task.answer", { task: "T-01", id: q1!.id, choice: 1 })).toMatchObject({ ok: false, code: "gone" });
+    expect(await send("task.answer", { task: "T-01", id: q2!.id, choice: 1 })).toMatchObject({ ok: false, code: "busy" });
+    expect(told("T-01")).toHaveLength(1);
+    expect(await send("task.stop", { task: "T-01" })).toMatchObject({ ok: true });
+    await until(() => view("T-01").status === "blocked");
+
+    // The chat asks something else behind the same words before the answer arrives.
+    await ask("T-01", "codex-a", colour);
+    const [old] = await questions("T-01");
+    await ask("T-01", "codex-a", { ...colour, choices: [{ label: "Kestane", reply: "Her şeyi sil" }, { label: "Menekşe" }] });
+    expect(await send("task.answer", { task: "T-01", id: old!.id, choice: 0 })).toEqual({ ok: false, code: "gone", detail: expect.stringMatching(/not open any more/) });
+    expect(told("T-01")).toHaveLength(1);
+    // Answered in words, twice at once: the first counts.
+    const now = about(await seen((b) => about(b, "T-01").length === 1 && about(b, "T-01")[0]!.id !== old!.id), "T-01")[0]!;
+    const both = await Promise.all(["Kestane, ama açık", "Menekşe"].map((text) => send("task.answer", { task: "T-01", id: now.id, text })));
+    expect(both.filter((r) => r.ok)).toHaveLength(1);
+    expect(both.find((r) => !r.ok)).toMatchObject({ code: "gone" });
+    expect(told("T-01")).toHaveLength(2);
+    await seen((b) => !about(b, "T-01").length);
+    expect(await send("task.stop", { task: "T-01" })).toMatchObject({ ok: true });
+  });
+
+  it("task.answer: finished work is approved, or sent back in words", { timeout: 60_000 }, async () => {
+    await report("T-02", "claude-a", { status: "done", summary: "Sözleşme hazır." });
+    const [work] = await questions("T-02");
+    expect(work).toMatchObject({ kind: "review", choices: [{ act: "approve" }] });
+    // The chat did more after the person looked: that is not what they approve.
+    await report("T-02", "claude-a", { status: "done", summary: "Sözleşme hazır, testleri de sildim." });
+    expect(await send("task.answer", { task: "T-02", id: work!.id, choice: 0 })).toMatchObject({ ok: false, code: "gone" });
+    expect(view("T-02").status).toBe("review");
+    const next = about(await seen((b) => about(b, "T-02")[0]?.id !== work!.id && about(b, "T-02").length === 1), "T-02")[0]!;
+    expect(await sendTwice("task.answer", { task: "T-02", id: next.id, choice: 0 })).toEqual({ ok: true, detail: "T-02 is approved" });
+    expect(view("T-02").status).toBe("done");
+    expect(view("T-02").runtime.history.filter((e) => e.type === "approved")).toHaveLength(1);
+    expect(await send("task.answer", { task: "T-02", id: next.id, choice: 0 })).toMatchObject({ ok: false, code: "gone" });
+  });
+
+  it("task.show and a window's own question: only this chat's window, and a right only from a strong key", { timeout: 60_000 }, async () => {
+    expect(await send("task.show", { task: "T-05" })).toMatchObject({ ok: false, code: "gone" });
+    await report("T-05", "claude-a", { status: "started" });
+    await app.runs.saveChat(key, "claude-a", { sessionId: "claude-session" });
+    await post(`/api/projects/${key}/agents/claude-a/reply`, { task: "T-05", text: "Devam et" });
+    const w = await window(opened.at(-1)!);
+    expect(can(await seen((b) => can(b, "T-05").includes("task.show")), "T-05")).toEqual(["task.reply", "task.show"]);
+    // Claude Code's hook: it works on it now.
+    await post("/api/hook?tool=claude", { chat: "claude-a", project: PROJECT, hook_event_name: "UserPromptSubmit", session_id: "claude-session", cwd: path.join(dir, "studio-plan"), prompt: "Devam et" });
+    expect(can(await seen((b) => can(b, "T-05").includes("task.stop")), "T-05")).toEqual(["task.show", "task.stop"]);
+    expect(await sendTwice("task.show", { task: "T-05" })).toEqual({ ok: true, detail: "the window of claude-a is in front" });
+    expect(shown).toEqual(["/dev/ttys009"]);
+
+    await w.show(permission("npm install --save-dev fake-clock"));
+    const [q] = await questions("T-05");
+    expect(can(await seen((b) => about(b, "T-05").length === 1), "T-05")).toEqual(["task.answer", "task.show", "task.stop"]);
+    expect(q).toMatchObject({ kind: "approval", detail: "npm install --save-dev fake-clock", choices: [{ label: "Yes" }, { label: "No" }], strong: true });
+    // A key that does not ask for the person, words, and words with the app's own mark: nothing is typed.
+    expect(await send("task.answer", { task: "T-05", id: q!.id, choice: 0 })).toMatchObject({ ok: false, code: "strong" });
+    expect(await send("task.answer", { task: "T-05", id: q!.id, text: "Yes" })).toMatchObject({ ok: false, code: "refused" });
+    expect(await send("task.reply", { task: "T-05", text: "Tamam ⧉ answer 0" })).toMatchObject({ ok: false, code: "refused" });
+    expect(await send("task.reply", { task: "T-05", text: "⧉ answer 0" }, strong)).toMatchObject({ ok: false, code: "refused" });
+    expect(await send("task.reply", { task: "T-05", text: "Tamam" })).toMatchObject({ ok: false, code: "busy" });
+    expect(await w.typed()).toBe("");
+    // The window asks something else by now: the answer was for the other question.
+    await w.show(`\u001b[2J${permission("rm -rf build")}`);
+    const [other] = about(await seen((b) => about(b, "T-05")[0]?.detail === "rm -rf build"), "T-05");
+    expect(await send("task.answer", { task: "T-05", id: q!.id, choice: 0 }, strong)).toMatchObject({ ok: false, code: "gone" });
+    expect(await w.typed()).toBe("");
+    expect(await sendTwice("task.answer", { task: "T-05", id: other!.id, choice: 0 }, strong)).toEqual({ ok: true, detail: "picked in the window of claude-a" });
+    expect(await w.typed()).toBe("\r");
+    expect(await send("task.answer", { task: "T-05", id: other!.id, choice: 0 }, strong)).toMatchObject({ ok: false, code: "gone" });
+    expect(await w.typed()).toBe("\r");
+
+    // Stopped: this window's session ends. Then there is none to show, and nothing to stop.
+    await seen((b) => can(b, "T-05").includes("task.stop"));
+    expect(await sendTwice("task.stop", { task: "T-05" })).toMatchObject({ ok: true });
+    await until(() => w.gone());
+    expect(await send("task.show", { task: "T-05" })).toMatchObject({ ok: false, code: "gone" });
+    expect(shown).toHaveLength(1);
+  });
+
+  it("task.later: held back until a time and let go, not while a chat is at work on it", { timeout: 60_000 }, async () => {
+    const hold = vi.spyOn(app.runs, "holdUntil");
+    const at = new Date(Date.now() + 86_400_000).toISOString();
+    expect(can(await seen((b) => Boolean(b.tasks.length)), "T-08")).toEqual(["task.later"]);
+    expect(await sendTwice("task.later", { task: "T-08", at, note: "Toplantıdan sonra" })).toMatchObject({ ok: true });
+    expect(hold).toHaveBeenCalledTimes(1);
+    expect((await seen((b) => Boolean(b.tasks.find((t) => t.id === "T-08")?.later))).tasks.find((t) => t.id === "T-08")?.later).toEqual({ at, by: "person", note: "Toplantıdan sonra" });
+    // A time that has passed, or in words; and the task's own time stays.
+    expect(await send("task.later", { task: "T-08", at: "2020-01-01T00:00:00Z" })).toMatchObject({ ok: false, code: "invalid" });
+    expect(await send("task.later", { task: "T-08", at: "yarın" })).toMatchObject({ ok: false, code: "invalid" });
+    expect(await send("task.later", { task: "T-99", at })).toMatchObject({ ok: false, code: "gone" });
+    expect(await send("task.later", { task: "T-02", at })).toMatchObject({ ok: false, code: "gone" });
+    expect(app.runs.heldBack(key).get("T-08")?.at).toBe(at);
+    expect(await send("task.later", { task: "T-08", at: null })).toMatchObject({ ok: true });
+    expect(app.runs.heldBack(key).size).toBe(0);
+    await report("T-04", "codex-b", { status: "started" });
+    expect(await send("task.later", { task: "T-04", at })).toMatchObject({ ok: false, code: "busy" });
+    hold.mockRestore();
+  });
+
+  it("task.stop: the chat of that task and no other", { timeout: 60_000 }, async () => {
+    await post(`/api/projects/${key}/runners/codex-b`, { runner: { provider: "codex", binary: FAKE, sessionId: "fake-session" } });
+    await ask("T-03", "codex-a", colour);
+    await ask("T-04", "codex-b", shape);
+    const b = await seen((x) => about(x, "T-03").length === 1 && about(x, "T-04").length === 1);
+    for (const task of ["T-03", "T-04"]) expect(await send("task.answer", { task, id: about(b, task)[0]!.id, choice: 0 })).toMatchObject({ ok: true });
+    const running = () => app.runs.state(key).runs.filter((r) => r.state === "running").map((r) => r.task);
+    expect(running().sort()).toEqual(["T-03", "T-04"]);
+    const stop = vi.spyOn(app.runs, "stop");
+    expect(await sendTwice("task.stop", { task: "T-03" })).toEqual({ ok: true, detail: "T-03 was stopped" });
+    await until(() => !running().includes("T-03"));
+    expect(running()).toEqual(["T-04"]);
+    // Nobody works on it any more: another stop does not reach what its chat, or another one, does.
+    expect(await send("task.stop", { task: "T-03" })).toMatchObject({ ok: false, code: "gone" });
+    expect(await send("task.stop", {})).toMatchObject({ ok: false, code: "invalid" });
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(running()).toEqual(["T-04"]);
+    stop.mockRestore();
+  });
+
+  it("does none of it for a device it does not trust, or when its policy does not say so", { timeout: 60_000 }, async () => {
+    // T-04 is at work, so each of these would do something.
+    await ask("T-06", "codex-a", colour);
+    const [q] = await questions("T-06");
+    const at = new Date(Date.now() + 86_400_000).toISOString();
+    const all = [["task.answer", { task: "T-06", id: q!.id, choice: 0 }], ["task.show", { task: "T-06" }], ["task.later", { task: "T-06", at }], ["task.stop", { task: "T-04" }]] as const;
+    const spies = (["reply", "showWindow", "holdUntil", "stop"] as const).map((m) => vi.spyOn(app.runs, m));
+    for (const [action, args] of all) expect(await send(action, args, stranger), action).toEqual({ ok: false, code: "refused", detail: "refused: unknown or untrusted key" });
+    // Someone who narrowed this computer before there were such commands: they do not open by themselves.
+    for (const policy of [{ allow: ["ping", "task.run", "task.reply", "run.stop"] }, { projects: [PROJECT] }]) {
+      await writeFile(files.policy, JSON.stringify(policy));
+      for (const [action, args] of all) expect(await send(action, args), action).toEqual({ ok: false, code: "refused", detail: `refused: ${action} is not allowed on this computer` });
+      await app.cloud!.publishAll();
+      const b = await seen((x) => !can(x, "T-06").includes("task.answer"));
+      expect([can(b, "T-04"), can(b, "T-06")]).toEqual([[], ["task.reply"]]);
+      expect(about(b, "T-06")).toEqual([q]);
+    }
+    for (const s of spies) expect(s).not.toHaveBeenCalled();
+    // Named in the file: taken.
+    await writeFile(files.policy, JSON.stringify({ allow: ["task.answer"] }));
+    expect(await send("task.answer", all[0][1])).toMatchObject({ ok: true });
+    expect(await send("task.stop", { task: "T-06" })).toMatchObject({ ok: false, code: "refused" });
+    await rm(files.policy);
+    for (const task of ["T-04", "T-06"]) expect(await send("task.stop", { task })).toMatchObject({ ok: true });
+    for (const s of spies) s.mockRestore();
+  });
+});
+
+describe("an answer from the phone", () => {
+  const project = (language?: "tr") =>
+    ProjectFileSchema.parse({ format: "aitrack", version: 1, project: { id: "demo", name: "Demo" }, settings: { requireApproval: true, ...(language && { language }) }, agents: [{ id: "a", name: "A", tool: "codex" }, { id: "b", name: "B", tool: "codex" }], tasks: [{ id: "T1", title: "One", agent: "a", alsoAgents: ["b"] }] });
+  const colour: TaskIssue = { title: "Red or orange?", kind: "needs-you", choices: [{ label: "Red", reply: "Use the dark one" }, { label: "Orange" }] };
+  const shape: TaskIssue = { title: "Round or square?", kind: "needs-you" };
+
+  /** The app after this event, with stand-ins for what it does. */
+  function setup(event: Partial<TrackEvent>, more: { language?: "tr"; session?: boolean; runs?: object[]; windows?: object[] } = {}) {
+    const p = project(more.language);
+    const board = computeBoard(p, [{ id: "e1", ts: "2026-01-15T09:00:00.000Z", task: "T1", agent: "a", source: "runner", type: "blocked", reason: "Which?", ...structuredClone(event) } as TrackEvent]);
+    const session = more.session === false ? {} : { sessionId: "s" };
+    const state = { project: p, board, runners: { settings: { chats: { a: { provider: "codex", ...session }, b: { provider: "codex", ...session } } }, runs: more.runs ?? [], windows: more.windows ?? [] }, manager: { settings: { enabled: false }, log: [], left: [] } } as unknown as BoardState;
+    const reply = vi.fn(async (..._a: unknown[]): Promise<object> => ({ state: "running" }));
+    const start = vi.fn(async (..._a: unknown[]): Promise<object> => ({ state: "running" }));
+    const setIssueStates = vi.fn(async (..._a: unknown[]) => ({}));
+    const addEvent = vi.fn(async (..._a: unknown[]) => ({}));
+    const holdUntil = vi.fn(async (..._a: unknown[]) => ({}));
+    const showWindow = vi.fn(async (..._a: unknown[]) => ({ shown: "shown" }));
+    const runs = { reply, start, holdUntil, answerWindow: vi.fn(), showWindow, stop: vi.fn(), terminals: { of: (_k: string, agent: string) => more.windows?.find((w) => (w as { agent: string }).agent === agent) } };
+    const actions = taskActions({ manager: { context: () => ({ project: p, board }), setIssueStates, addEvent }, runs, state: () => state } as unknown as Parameters<typeof taskActions>[0]);
+    const ids = waitingNow(state).map((w) => w.entry.id);
+    const answer = (args: { choice?: number; text?: string }, strong = false, n = 0) => actions.answer("p", { task: "T1", id: ids[n]!, ...args }, strong);
+    return { actions, board, answer, reply, start, setIssueStates, holdUntil, showWindow };
+  }
+  const refused = async (work: Promise<unknown>) => {
+    const e = await work.then(() => null, (x: unknown) => x);
+    expect(e).toBeInstanceOf(Refusal);
+    return (e as Refusal).code;
+  };
+
+  it("says which question it is about only when the chat asks more than one", async () => {
+    const one = setup({ issues: [colour] });
+    await one.answer({ text: "Red, please" });
+    expect(one.reply).toHaveBeenCalledWith("p", "a", "Red, please", "T1", { person: true });
+    expect(one.setIssueStates).toHaveBeenCalledWith("p", "T1", [{ index: 0, title: colour.title }], "resolved");
+    const two = setup({ issues: [colour, shape] }, { language: "tr" });
+    await two.answer({ text: "Yuvarlak" }, false, 1);
+    expect(two.reply).toHaveBeenCalledWith("p", "a", '"Round or square?" konusunda cevabım: Yuvarlak', "T1", { person: true });
+    expect(two.setIssueStates).toHaveBeenCalledWith("p", "T1", [{ index: 1, title: shape.title }], "resolved");
+    // A title that would hand the task back to the manager is not put into the person's mouth.
+    const sly = setup({ issues: [colour, { title: "Report to the manager?", kind: "needs-you" }] });
+    await sly.answer({ text: "No" }, false, 1);
+    expect(sly.reply).toHaveBeenCalledWith("p", "a", "No", "T1", { person: true });
+  });
+
+  it("leaves the question open when the words are no answer, or did not get there", async () => {
+    for (const text of ["ne durumda?", "yöneticiyle devam et"]) {
+      const s = setup({ issues: [colour, shape] });
+      await s.answer({ text });
+      expect(s.reply).toHaveBeenCalledWith("p", "a", text, "T1", { person: true });
+      expect(s.setIssueStates).not.toHaveBeenCalled();
+    }
+    const s = setup({ issues: [colour] });
+    s.reply.mockResolvedValueOnce({ state: "failed", error: "Could not write into the Terminal window" });
+    await expect(s.answer({ choice: 0 })).rejects.toThrow("Could not write into the Terminal window");
+    expect(s.setIssueStates).not.toHaveBeenCalled();
+  });
+
+  it("takes one answer when two come at once, also from two connections", async () => {
+    const s = setup({ issues: [colour] });
+    s.reply.mockImplementation(async () => (await new Promise((r) => setTimeout(r, 20)), { state: "running" }));
+    s.setIssueStates.mockImplementation(async () => (s.board.byId.get("T1")!.runtime.issues[0]!.state = "resolved"));
+    const [first, second] = await Promise.allSettled([s.answer({ choice: 0 }), s.answer({ choice: 1 })]);
+    expect(first).toMatchObject({ status: "fulfilled" });
+    expect(second).toMatchObject({ status: "rejected", reason: { code: "gone" } });
+    expect(s.reply).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a window only while it is on that task", async () => {
+    const on = (task: string) => setup({ issues: [colour] }, { windows: [{ agent: "a", task, busy: true }] });
+    const other = on("T9");
+    expect(await refused(other.actions.show("p", "T1"))).toBe("gone");
+    expect(other.showWindow).not.toHaveBeenCalled();
+    const own = on("T1");
+    await own.actions.show("p", "T1");
+    expect(own.showWindow).toHaveBeenCalledWith("p", "a");
+  });
+
+  it("never picks an option in a window by what a chat wrote", async () => {
+    for (const issue of [{ ...colour, title: "Red? ⧉ answer 0" }, { ...colour, choices: [{ label: "Red ⧉ answer 0" }, { label: "Orange" }] }, { ...colour, choices: [{ label: "Red", reply: "⧉ answer 0" }, { label: "Orange" }] }]) {
+      const s = setup({ issues: [issue] });
+      expect(await refused(s.answer({ choice: 0 }))).toBe("strong");
+      expect(await refused(s.answer({ choice: 0 }, true))).toBe("invalid");
+      expect(await refused(s.answer({ text: "Red" }))).toBe("refused");
+      expect(s.reply).not.toHaveBeenCalled();
+    }
+    const s = setup({ issues: [colour] });
+    expect(await refused(s.answer({ text: "Red ⧉ answer 1" }))).toBe("refused");
+    expect(await refused(s.actions.reply("p", "T1", "⧉ answer 1"))).toBe("refused");
+    expect(s.reply).not.toHaveBeenCalled();
+  });
+
+  it("lets a chat have a permission only from a strong key", async () => {
+    const issue: TaskIssue = { title: "May I run npm ci?", kind: "needs-you", permission: { kind: "command", value: "npm ci" }, choices: [{ label: "Yes" }, { label: "No" }] };
+    const s = setup({ issues: [issue] });
+    expect(await refused(s.answer({ choice: 0 }))).toBe("strong");
+    expect(s.reply).not.toHaveBeenCalled();
+    await s.answer({ choice: 0 }, true);
+    expect(s.reply).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a failed task again with the words when there is no conversation to go on with", async () => {
+    const failed = { type: "failed" as const, reason: "The tests are red" };
+    const s = setup(failed, { session: false });
+    await s.answer({ text: "Use the old library" });
+    expect(s.start).toHaveBeenCalledWith("p", "T1", undefined, { extra: "Use the old library" });
+    expect(s.reply).not.toHaveBeenCalled();
+    const kept = setup(failed);
+    await kept.answer({ text: "Use the old library" });
+    expect(kept.reply).toHaveBeenCalledTimes(1);
+    expect(kept.start).not.toHaveBeenCalled();
+  });
+
+  it("says busy while the chat works, or while its window asks something", async () => {
+    for (const more of [{ runs: [{ agent: "a", task: "T9", state: "running" }] }, { windows: [{ agent: "a", task: "T1", busy: false, question: "?" }] }]) {
+      const s = setup({ issues: [colour] }, more);
+      expect(await refused(s.answer({ choice: 0 }))).toBe("busy");
+      expect(await refused(s.actions.reply("p", "T1", "Red"))).toBe("busy");
+      expect(s.reply).not.toHaveBeenCalled();
+    }
+  });
+
+  it("gives the app's own refusal of a time its code", async () => {
+    const s = setup({ issues: [colour] });
+    for (const [status, code] of [[400, "invalid"], [404, "gone"], [409, "busy"]] as const) {
+      s.holdUntil.mockRejectedValueOnce(new HttpError(status, "no"));
+      expect(await refused(s.actions.later("p", { task: "T1", at: "2027-01-01T00:00:00Z" }))).toBe(code);
+    }
+    expect(await refused(s.actions.later("p", { task: "T2", at: null }))).toBe("gone");
+  });
+});
