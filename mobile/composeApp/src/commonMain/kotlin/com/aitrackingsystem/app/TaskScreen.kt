@@ -98,7 +98,7 @@ fun WriteTo(key: String, label: String, reaches: Boolean, busy: Boolean, desk: D
     if (!reaches) Small(stringResource(Res.string.chat_not_now), color = Look.current.colors.warn) else if (busy) Small(stringResource(Res.string.chat_sending))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
         Field(text, { desk.drafts[key] = it }, label, Modifier.weight(1f), placeholder = label, enabled = !busy, lines = 5, labelShown = false)
-        if (text.isNotBlank()) SendButton(reaches && !busy, send)
+        if (text.isNotBlank()) SendButton(reaches && !busy, onClick = send)
     }
 }
 

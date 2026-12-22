@@ -36,14 +36,26 @@ enum class Say {
     TooLong,
     ImageTooLarge,
 
+    /** More than MAX_IMAGES in a message. */
+    TooManyImages,
+
+    /** Not an image this phone can read, and so none it can clean. */
+    NotAnImage,
+
     /** The chat is on a computer that this phone does not believe. */
     OtherComputer,
 
     /** The computer has not answered: whether it did it is not known. */
     NoAnswer,
 
+    /** The same for a message to the manager, which is still in its field. */
+    MessageUnknown,
+
     /** Why the computer did not do it, as its result says. */
     Gone, Busy, Elsewhere, Refused, Strong, Invalid,
+
+    /** It came to the computer too late (it was asleep), and was not done. */
+    Expired,
 
     /** The chat got what was written. */
     Sent,
@@ -60,7 +72,8 @@ fun refusal(r: CommandResult): Notice = when ((r.code as? JsonPrimitive)?.takeIf
     "gone" -> Notice(Say.Gone)
     "busy" -> Notice(Say.Busy)
     "elsewhere" -> Notice(Say.Elsewhere)
-    "refused" -> Notice(Say.Refused)
+    // The computer has no code of its own for it (packages/server/src/cloud/node.ts).
+    "refused" -> Notice(if (r.detail == "refused: expired") Say.Expired else Say.Refused)
     "strong" -> Notice(Say.Strong)
     "invalid" -> Notice(Say.Invalid)
     else -> Notice(Say.Failed, r.detail.ifBlank { null })

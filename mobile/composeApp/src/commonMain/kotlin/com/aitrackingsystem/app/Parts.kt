@@ -148,12 +148,12 @@ fun Field(
 }
 
 @Composable
-fun SendButton(enabled: Boolean, onClick: () -> Unit) {
+fun SendButton(enabled: Boolean, says: String = stringResource(Res.string.chat_send), onClick: () -> Unit) {
     val c = Look.current.colors
     Box(
         Modifier.size(48.dp).alpha(if (enabled) 1f else 0.5f).clip(RoundedCornerShape(Look.current.buttonRadius)).background(c.main).clickable(enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(Icons.Send, stringResource(Res.string.chat_send), Modifier.size(20.dp), tint = c.ink) }
+    ) { Icon(Icons.Send, says, Modifier.size(20.dp), tint = c.ink) }
 }
 
 /** Large type: what stands side by side goes one below the other. */
@@ -219,5 +219,9 @@ object Icons {
     val Projects by lazy { icon("projects", 1.8f, "M6 4h12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M6 14h12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2z") }
     val Chat by lazy { icon("chat", 1.8f, "M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 17h-7l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 5z") }
     val Send by lazy { icon("send", 2.4f, "M12 20V5M5.5 11.5 12 5l6.5 6.5") }
+    val Copy by lazy { icon("copy", 2f, "M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z M4.5 16A1.5 1.5 0 0 1 3 14.5V5a2 2 0 0 1 2-2h9.500a1.500 1.500 0 0 1 1.500 1.500") }
+    val Check by lazy { icon("check", 2.4f, "M5 12.500l4.500 4.500L19 7.500") }
+    val Close by lazy { icon("close", 2.4f, "M6 6l12 12 M18 6L6 18") }
+    val Image by lazy { icon("image", 1.8f, "M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z M7.2 10a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0-3.6 0 M4 18l5.5-5 3.5 3 3-2.5 4.5 4") }
     val Settings by lazy { icon("settings", 1.8f, "M4 7h8 M18 7h2 M4 17h2 M12 17h8 M12 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M6 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0") }
 }
