@@ -614,6 +614,6 @@ Gerçek, durum değil; oraya nasıl gelindiğinin hikâyesidir. Pano yalnızca g
 
 <sub>Ⓐ ░▒▓ insanlar ve ajanları tarafından, ajanlar ve insanları için yapıldı ▓▒░ Ⓐ</sub>
 
-Sürüm 0.2 · dosya biçimi sürümlüdür ve bir ana sürüm içinde geriye dönük uyumlu kalır · [Katkıda bulunma](CONTRIBUTING.md) · [Değişiklik günlüğü](CHANGELOG.md)
+Sürüm 0.2 · dosya biçimi sürümlüdür ve bir ana sürüm içinde geriye dönük uyumlu kalır · [Lisans](LICENSE.md): [FSL-1.1-ALv2](https://fsl.software); kullanmak ve değiştirmek serbest, rakip bir ürün olarak satmak değil; her sürüm iki yıl sonra Apache-2.0 olur · [Katkıda bulunma](CONTRIBUTING.md) · [Değişiklik günlüğü](CHANGELOG.md)
 
 </div>

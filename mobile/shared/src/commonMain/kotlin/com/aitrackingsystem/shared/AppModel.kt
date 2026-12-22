@@ -143,7 +143,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                     _state.update { it.copy(stage = UiState.Stage.Waiting) }
                     // Until a computer approves it: then signing in works. A registration waits ten minutes.
                     while (runCatching { h.signIn() }.isFailure) {
-                        delay(3000)
+                        // Slower than the hub's limit for one address, which the computer at home shares.
+                        delay(5000)
                         runCatching { h.register(name) }
                     }
                 }

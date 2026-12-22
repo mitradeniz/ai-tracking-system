@@ -31,6 +31,10 @@ Node.js 22.12 or newer (see `.nvmrc`).
 - Security-sensitive code (HTTP checks, IPC, file writes) needs a test. Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
 - Do not commit secrets, personal data or private project files. Examples must be generic.
 
+## License
+
+The project is under the [Functional Source License 1.1, ALv2 Future License](LICENSE.md). By sending a contribution you license it under the same terms, and you let the licensor also offer it under other terms (for example a commercial license or a hosted service).
+
 ## Commit messages
 
 Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(ui): …`, `fix(server): …`, `docs: …`.

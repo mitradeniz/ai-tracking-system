@@ -1,17 +1,20 @@
-# The hub as a container: a static binary on a minimal, non-root base image with no shell.
+# The hub as a container: one static binary on an empty image, run as a user without rights. There is
+# no shell, no package and no library in it: nothing to patch but the hub itself (rebuild with a new
+# Go for its own security fixes).
 #   docker build -t aitrack-hub --build-arg VERSION=$(git rev-parse --short HEAD) hub/
-FROM golang:1.24-alpine AS build
+FROM golang:1.27-alpine AS build
 WORKDIR /src
-COPY go.mod ./
 COPY . .
 ARG VERSION=dev
+# Standard library only: the build downloads nothing.
+ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOPROXY=off
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/aitrack-hub . && mkdir /out/data
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM scratch
 COPY --from=build /out/aitrack-hub /aitrack-hub
 # The data folder belongs to the user the hub runs as: a new volume takes its owner from here.
 COPY --from=build --chown=65532:65532 /out/data /data
-USER nonroot:nonroot
+USER 65532:65532
 VOLUME ["/data"]
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD ["/aitrack-hub", "-healthcheck", "http://127.0.0.1:8080/v1/health"]

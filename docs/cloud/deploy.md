@@ -4,31 +4,38 @@ The hub needs very little: one small Linux server (for example AWS Lightsail, 1�
 Two ways to reach it: on your own domain with HTTPS (Caddy), or only inside a private Tailscale
 network. Nothing runs AI on the server: chats and the manager run on your computers.
 
-## On your own domain (Caddy)
+## On your own domain: AWS Lightsail, step by step
 
-1. Create the server (Ubuntu 24.04 LTS). In its firewall open only 80 and 443. Install Docker.
-2. Point a DNS `A` record for the hub's host (e.g. `hub.aitrackingsystem.com`) at the server.
-3. Copy this repository's `hub/` and `deploy/` folders to the server, then:
+Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the work.
 
-   ```sh
-   cp deploy/hub.env.example deploy/hub.env   # set HUB_HOST
-   docker compose -f deploy/compose.yaml --env-file deploy/hub.env up -d --build
-   ```
-
-   Caddy gets the certificate by itself. Check: `curl https://<host>/v1/health`.
-4. **First device**: read the one-time setup code from the hub's data volume:
-
-   ```sh
-   docker compose -f deploy/compose.yaml exec hub cat /data/setup-code   # distroless has no cat: use the line below
-   docker run --rm -v aitrack_hub-data:/data busybox cat /data/setup-code
-   ```
-
-   On your main computer: Settings → Cloud, with the hub's address and this code (or
-   `aitrack cloud init --hub https://<host> --name "Mac mini" --setup-code <code>`). The code works once
-   and is deleted.
-5. **Other devices** register without the code and wait. Each shows a code of its own (16 characters);
+1. **Server.** Lightsail → *Create instance*: region Frankfurt, *Linux/Unix*, *OS Only*, **Ubuntu 24.04 LTS**,
+   the plan with 2 GB. Under *Add launch script* paste the whole of
+   [`deploy/server-setup.sh`](../../deploy/server-setup.sh) (change `HUB_HOST` at its top if your host is
+   another one). Tick automatic snapshots. The script installs Docker from Ubuntu's packages, turns on
+   daily security updates, builds the hub from this repository and starts it behind Caddy: 5 to 10 minutes.
+2. **Address.** *Networking* → *Create static IP* and attach it to the instance (free while attached).
+3. **Firewall.** In the instance's *Networking* tab: keep HTTP 80, add **HTTPS 443**, and restrict SSH 22 to
+   your own address with *Allow Lightsail browser SSH* ticked. Turn IPv6 off: the hub's per-address limits
+   count on IPv4 here.
+4. **Domain.** At the domain's DNS add one `A` record, `hub` → the static IP, and no `AAAA` record. At
+   Cloudflare choose *DNS only* (grey cloud), not *Proxied*: the hub is behind Caddy already.
+5. **Check.** `https://<host>/v1/health` answers `{"ok":true,…}`. Caddy asks for the certificate as soon as it
+   starts, so if the DNS record came later, start it once more from the browser SSH:
+   `sudo docker restart aitrack-caddy-1`. What the script did is in `/var/log/aitrack-setup.log`.
+6. **First device.** In the browser SSH: `sudo aitrack-hub-code` prints a code that works once. On your main
+   computer: Settings → Cloud, with the hub's address and this code (or
+   `aitrack cloud init --hub https://<host> --name "Mac mini" --setup-code <code>`). Do this right after the
+   server is up: until then, whoever has the code would be the first device.
+7. **Other devices** register without the code and wait. Each shows a code of its own (16 characters);
    type it on an active computer: Settings → Cloud → Approve a device (or `aitrack cloud approve
    <code>`). Take it from the device's own screen, not from anywhere else.
+
+By hand, on any server with Docker: copy `hub/` and `deploy/`, then
+
+```sh
+cp deploy/hub.env.example deploy/hub.env   # set HUB_HOST
+docker compose -f deploy/compose.yaml --env-file deploy/hub.env up -d --build
+```
 
 `aitrack` is not put on the PATH by the desktop app yet: from a built clone, use
 `node packages/server/dist/cli.js cloud …`.
@@ -48,14 +55,16 @@ through Tailscale too.
 
 ## Backups
 
-The hub's data is one folder (the `hub-data` volume). Take daily server snapshots (Lightsail can do
-this automatically), and/or copy the folder to object storage with a nightly job. Restoring is
-putting the folder back and starting the hub.
+The hub's data is one folder (the `aitrack_hub-data` volume), closed to whoever reads it without a device's
+key. Lightsail's automatic snapshots keep the last seven days of the whole server. To move or restore only
+the hub, copy the folder with the hub stopped and put it back before it starts: devices go on as before.
 
 ## Updates
 
-Pull the new code and `docker compose … up -d --build`. The hub keeps its data across restarts;
-devices reconnect by themselves and catch up from where they were.
+`sudo aitrack-hub-update` fetches the branch, builds and starts it again; the data stays, and devices
+reconnect by themselves. Do it also when Go has a security release: the hub is one static binary on an empty
+image, so a rebuild is the only update it needs. The server's own packages update themselves and it restarts
+at 02:30 UTC when they need it.
 
 ## Trying it on one computer
 

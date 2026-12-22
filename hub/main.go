@@ -11,10 +11,12 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -40,7 +42,17 @@ func main() {
 	openLimit := flag.Int("open-limit", 0, "requests per address in a burst on the open endpoints (register, sign in); 0: 10")
 	deviceLimit := flag.Int("device-limit", 0, "requests a signed-in device may make in a burst (ten times that a minute); 0: 60")
 	check := flag.String("healthcheck", "", "only check that a hub answers at this URL (for container health checks), then exit")
+	setupCode := flag.Bool("setup-code", false, "only print the code that registers the first device, then exit (the container has no shell to read it with)")
 	flag.Parse()
+	if *setupCode {
+		raw, err := os.ReadFile(filepath.Join(*data, "setup-code"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "There is no setup code: a device is registered already. Approve others from it.")
+			os.Exit(1)
+		}
+		fmt.Print(string(raw))
+		return
+	}
 	if *check != "" {
 		client := &http.Client{Timeout: 5 * time.Second}
 		res, err := client.Get(*check)
