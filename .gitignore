@@ -12,3 +12,6 @@ coverage/
 .aitrack/inbox/
 # files an AI assistant's desktop app saves into a connected folder; never part of the repo
 Claude outputs/
+# this project's own plan and its chats' worktrees: the repository is public (the example stays in it)
+/*.aitrack
+/.worktrees/
