@@ -1,0 +1,141 @@
+package com.aitrackingsystem.app
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.aitrackingsystem.app.res.*
+import com.aitrackingsystem.shared.BoardTask
+import com.aitrackingsystem.shared.ProjectView
+import com.aitrackingsystem.shared.RingPart
+import com.aitrackingsystem.shared.UiState
+import com.aitrackingsystem.shared.busyKey
+import com.aitrackingsystem.shared.epochMs
+import com.aitrackingsystem.shared.nowMillis
+import com.aitrackingsystem.shared.partOf
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
+
+private val known = setOf("waiting", "ready", "dispatched", "in_progress", "blocked", "review", "done", "failed", "watching", "needs_you")
+
+/** One task: how it stands, what it asks, and what can be done about it from here (only what the computer names). */
+@Composable
+fun TaskScreen(view: ProjectView, task: BoardTask, state: UiState, desk: Desk) = Scrolling {
+    val c = Look.current.colors
+    val board = view.board
+    val part = partOf(task, board?.needsPerson.orEmpty())
+    BackTo(view.name) { desk.go(Place.Project) }
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.Top) {
+        Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
+            Small(listOfNotNull(task.id, board?.chat(task.agent)).joinToString(" · "))
+            Title(task.title, 24.sp)
+            // A status from a later version is said as it is.
+            Text(if ((task.shown ?: task.status) in known) stringResource(partName(part)) else task.shown ?: task.status, color = if (part == RingPart.You) c.warn else if (part == RingPart.Bad) c.bad else c.text, fontWeight = FontWeight.Medium)
+        }
+        val mood = if (state.away != null || view.on == false) EyeMood.Closed else if (part == RingPart.Run) EyeMood.Busy else EyeMood.Watching
+        Eye(listOf(part), mood, 76.dp, gaze = EyeGaze.Left, spoken = false)
+    }
+    val asks = board?.waiting.orEmpty().filter { it.task == task.id }
+    for (w in asks) WaitingPanel(view, w, task, state, desk)
+    task.later?.let { l -> epochMs(l.at)?.let { Fact(stringResource(Res.string.task_held), listOfNotNull(clockText(it), l.note).joinToString("\n")) } }
+    // A question says it already.
+    if (task.reason != null && asks.none { it.question == task.reason }) Fact(stringResource(Res.string.task_reason), task.reason!!)
+    if (task.waitsFor.isNotEmpty()) Fact(stringResource(Res.string.task_waits_for), task.waitsFor.joinToString("\n") { id -> listOfNotNull(id, board?.tasks?.find { it.id == id }?.title).joinToString(" · ") })
+    task.last?.let { Fact(stringResource(Res.string.task_last), it) }
+    task.at?.let { epochMs(it) }?.let { Small(stringResource(Res.string.task_changed, ago(it))) }
+    val reaches = state.reaches(view.id)
+    if (task.can("task.reply")) {
+        val key = busyKey(view.id, task.id, "task.reply")
+        WriteTo(key, stringResource(Res.string.task_write), reaches, key in state.busy, desk) { desk.reply(view.id, task.id) }
+    }
+    var later by rememberSaveable { mutableStateOf(false) }
+    if (later) LaterSheet(task, { later = false }) { desk.later(view.id, task.id, it) }
+    val buttons = listOf(
+        Triple("task.run", if (task.status == "failed") Res.string.task_run_again else Res.string.task_run, c.strong),
+        Triple("task.handBack", Res.string.task_hand_back, c.strong),
+        Triple("task.later", Res.string.task_later, c.strong),
+        Triple("task.show", Res.string.task_show, c.strong),
+        Triple("task.stop", Res.string.task_stop, c.bad),
+    ).filter { task.can(it.first) }
+    Pairs(buttons.size) { i, m ->
+        val (action, name, ink) = buttons[i]
+        LineButton(stringResource(name), m, reaches && busyKey(view.id, task.id, action) !in state.busy, ink) {
+            if (action == "task.later") later = true else desk.act(view.id, task.id, action)
+        }
+    }
+}
+
+fun partName(part: RingPart) = when (part) {
+    RingPart.You -> Res.string.group_you
+    RingPart.Bad -> Res.string.group_bad
+    RingPart.Run -> Res.string.group_run
+    RingPart.Wait -> Res.string.group_wait
+    RingPart.Done -> Res.string.group_done
+}
+
+@Composable
+private fun Fact(name: String, text: String) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+    Small(name)
+    Text(text)
+}
+
+/** A field with its button. What is written stays until the computer took it. */
+@Composable
+fun WriteTo(key: String, label: String, reaches: Boolean, busy: Boolean, desk: Desk, send: () -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+    val text = desk.drafts[key].orEmpty()
+    if (!reaches) Small(stringResource(Res.string.chat_not_now), color = Look.current.colors.warn) else if (busy) Small(stringResource(Res.string.chat_sending))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+        Field(text, { desk.drafts[key] = it }, label, Modifier.weight(1f), placeholder = label, enabled = !busy, lines = 5, labelShown = false)
+        if (text.isNotBlank()) SendButton(reaches && !busy, send)
+    }
+}
+
+@Composable
+private fun LaterSheet(task: BoardTask, close: () -> Unit, hold: (Long?) -> Unit) = Sheet(close) {
+    Title(stringResource(Res.string.later_title), 22.sp, align = TextAlign.Center)
+    Text(stringResource(Res.string.later_text), textAlign = TextAlign.Center)
+    val hour = 3_600_000L
+    val times = listOf(Res.string.later_hour to { nowMillis() + hour }, Res.string.later_hours to { nowMillis() + 3 * hour }, Res.string.later_tomorrow to { morningIn(1) }, Res.string.later_week to { morningIn(7) })
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        for ((name, at) in times) LineButton(stringResource(name), Modifier.fillMaxWidth()) {
+            hold(at())
+            close()
+        }
+        if (task.later != null) LineButton(stringResource(Res.string.later_go), Modifier.fillMaxWidth()) {
+            hold(null)
+            close()
+        }
+        PlainButton(stringResource(Res.string.cancel), Modifier.fillMaxWidth(), onClick = close)
+    }
+}
+
+/** Before everything stops: what that does, and that it is turned on again at the computer. */
+@Composable
+fun StopSheet(state: UiState, projects: List<String>, close: () -> Unit, stop: (List<String>) -> Unit) = Sheet(close) {
+    val (reached, others) = state.projects.filter { it.id in projects }.partition { state.reaches(it.id) }
+    val running = reached.sumOf { p -> p.board?.tasks.orEmpty().count { it.status == "in_progress" || it.status == "dispatched" } }
+    Eye(reached.flatMap { it.ring() }.ifEmpty { listOf(RingPart.Wait) }, EyeMood.Half, 120.dp, gaze = EyeGaze.Down, spoken = false)
+    Title(stringResource(Res.string.stop_title), 22.sp, align = TextAlign.Center)
+    val now = if (running > 0) pluralStringResource(Res.plurals.stop_running, running, running) else stringResource(Res.string.stop_none)
+    Text(now + " " + stringResource(Res.string.stop_text), textAlign = TextAlign.Center)
+    if (others.isNotEmpty()) Text(stringResource(Res.string.stop_not, others.joinToString(", ") { it.name }), color = Look.current.colors.warn, textAlign = TextAlign.Center)
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        BadButton(stringResource(Res.string.stop_yes), Modifier.fillMaxWidth(), reached.isNotEmpty()) {
+            stop(reached.map { it.id })
+            close()
+        }
+        PlainButton(stringResource(Res.string.cancel), Modifier.fillMaxWidth(), onClick = close)
+    }
+}

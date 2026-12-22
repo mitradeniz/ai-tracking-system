@@ -1,0 +1,135 @@
+package com.aitrackingsystem.shared
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The board and the task commands on the examples that the computers' tests read too: protocol/vectors/phone.json. */
+class BoardTest {
+    private val v = Json.parseToJsonElement(File(generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "protocol/vectors/phone.json").exists() }, "protocol/vectors/phone.json").readText()).jsonObject
+    private val board = assertNotNull(readBoard(v.getValue("board")))
+    private fun waits(task: String) = board.waiting!!.single { it.task == task }
+    private fun task(id: String) = board.tasks.single { it.id == id }
+
+    @Test
+    fun readsEveryField() {
+        assertEquals(v.getValue("board").jsonObject.getValue("tasks").jsonArray.size, board.tasks.size)
+        assertEquals(6, board.waiting?.size)
+        assertEquals("Codex A", board.chat("codex-a"))
+        assertEquals("somebody", board.chat("somebody"), "a chat without a name goes by its id")
+        assertFalse(board.newer)
+        val t = task("T-06")
+        assertEquals(setOf("task.answer", "task.reply", "task.handBack", "task.show", "task.later", "task.stop"), t.can)
+        assertEquals("needs_you", t.shown)
+        assertEquals(listOf("T-05", "T-06"), task("T-07").waitsFor)
+        assertEquals(Later("2026-01-16T06:00:00.000Z", "person", "With the client on the call"), task("T-09").later)
+        assertEquals("d_-sxyiIdb8qMCLU2KbNMK4A", task("T-12").computer)
+        val w = waits("T-06")
+        assertEquals(WaitingKind.Decision, w.kind)
+        assertEquals(listOf(Choice("Kırmızı", recommended = true), Choice("Turuncu")), w.choices)
+        assertTrue(w.text && !w.strong)
+        assertEquals(1768468080000, w.since)
+        assertEquals(listOf(Choice("Approve", approve = true)), waits("T-10").choices)
+        assertEquals(Need.Command, waits("T-05").need)
+        assertTrue(waits("T-05").strong)
+        assertEquals(listOf(WaitingKind.SignIn, WaitingKind.Failed, WaitingKind.Review, WaitingKind.Approval, WaitingKind.Decision, WaitingKind.Decision), board.waiting!!.map { it.kind })
+    }
+
+    @Test
+    fun theRingFollowsWhatTheComputerShows() {
+        val ring = board.tasks.zip(ringOf(board.tasks, board.needsPerson.orEmpty())).associate { (t, p) -> t.id to p }
+        assertEquals(setOf("T-04", "T-05", "T-06", "T-10", "T-11", "T-12"), ring.filterValues { it == RingPart.You }.keys)
+        assertEquals(RingPart.Wait, ring["T-13"], "blocked, but only until another task is done")
+        assertEquals(RingPart.Run, partOf(task("T-12")), "watched, when nothing of it waits")
+    }
+
+    @Test
+    fun anOlderComputerCannotTell() {
+        val old = assertNotNull(readBoard(v.getValue("older")))
+        assertNull(old.waiting)
+        assertNull(old.needsPerson)
+        assertNull(old.tasks[0].can)
+        assertTrue(old.tasks[0].can("task.handBack"), "it took that before it could say so")
+        assertFalse(old.tasks[0].can("task.answer") || old.tasks[1].can("task.handBack"))
+    }
+
+    @Test
+    fun aTaskWithNothingToDoForItHasNoButtons() {
+        // The computer leaves "can" out then: that is not a computer that cannot say so.
+        val b = readBoard(Json.parseToJsonElement("""{"v":1,"tasks":[{"id":"A","title":"a","status":"blocked"}],"waiting":[]}"""))!!
+        assertEquals(emptySet(), b.tasks.single().can)
+        assertFalse(b.tasks.single().can("task.handBack"))
+    }
+
+    @Test
+    fun whatItDoesNotKnowIsLeftOut() {
+        val b = assertNotNull(readBoard(v.getValue("newer")))
+        assertEquals(readBoard(v.getValue("newerRead")), b)
+        assertEquals(listOf("T-06", "T-07"), b.tasks.map { it.id })
+        assertEquals(setOf("task.answer"), b.tasks[0].can)
+        assertEquals("paused", b.tasks[1].status)
+        assertEquals(2, b.waiting?.size)
+        assertEquals(WaitingKind.Decision, b.waiting!![0].kind)
+        assertEquals(emptyList(), b.waiting!![1].choices, "one option that cannot be read: none is offered")
+        assertNull(b.waiting!![1].need)
+    }
+
+    @Test
+    fun aBrokenEntryDoesNotTakeTheOthersWithIt() {
+        fun with(waiting: String) = readBoard(Json.parseToJsonElement("""{"v":1,"tasks":[{"id":"A","title":"a","status":"ready"},{"id":"../b","title":"b","status":"ready"},7,null],"waiting":$waiting}"""))
+        val ok = """{"id":"w_hq411Ypqo7V0LflO-dcWIh","task":"A","since":"2026-01-15T09:08:00Z"}"""
+        assertEquals(listOf("A"), with("[]")!!.tasks.map { it.id })
+        assertEquals(1, with("""[$ok, "x", {"id":"short","task":"A","since":"2026-01-15T09:08:00Z"}]""")!!.waiting?.size)
+        assertEquals(0, with("""[${ok.replace("2026-01-15T09:08:00Z", "yesterday")}, ${ok.replace("}", ""","strong":"no"}""")}]""")!!.waiting?.size)
+        assertNull(with("\"many\"")!!.waiting)
+        for (no in listOf("7", "[]", "{}", """{"v":1}""", """{"tasks":[]}""")) assertNull(readBoard(Json.parseToJsonElement(no)), no)
+        assertTrue(readBoard(Json.parseToJsonElement("""{"v":2,"tasks":[]}"""))!!.newer)
+    }
+
+    @Test
+    fun saysWhyACommandWasNotDone() {
+        val lenient = Json { ignoreUnknownKeys = true }
+        val said = v.getValue("results").jsonArray.map { it.jsonObject }.associate { e ->
+            e.getValue("name").jsonPrimitive.content to lenient.decodeFromJsonElement(CommandResult.serializer(), e.getValue("body"))
+        }
+        assertTrue(said.getValue("done").ok)
+        assertEquals(Notice(Say.Gone), refusal(said.getValue("the question is not there any more")))
+        assertEquals(Notice(Say.Failed, "the moon is full"), refusal(said.getValue("a reason from a later version")))
+    }
+
+    @Test
+    fun writesTheCommandsOfTheContract() {
+        val made = mapOf(
+            "answers with an option" to TaskArgs.answer(waits("T-06"), choice = 0),
+            "answers in words" to TaskArgs.answer(waits("T-06"), text = "Kırmızı, ama koyu temada daha açık bir ton."),
+            "answers a chat on another computer" to TaskArgs.answer(waits("T-12"), choice = 0),
+            "brings the window to the front" to TaskArgs.of("T-06"),
+            "looks at it later" to TaskArgs.later("T-06", epochMs("2026-01-16T09:00:00+03:00")),
+            "lets it go again" to TaskArgs.later("T-09", null),
+            "stops one chat" to TaskArgs.of("T-06"),
+        )
+        // The note is not asked for; a time is the same time in another offset.
+        fun plain(args: JsonObject) = JsonObject(args.filterKeys { it != "note" }.mapValues { (k, e) -> (e as? JsonPrimitive)?.takeIf { k == "at" && it.isString }?.let { JsonPrimitive(epochMs(it.content)) } ?: e })
+        val examples = v.getValue("commands") as JsonArray
+        assertEquals(made.keys, examples.map { it.jsonObject.getValue("name").jsonPrimitive.content }.toSet())
+        for (e in examples.map { it.jsonObject }) {
+            val name = e.getValue("name").jsonPrimitive.content
+            val body = e.getValue("body").jsonObject
+            assertEquals(plain(body.getValue("args").jsonObject), plain(made.getValue(name)), name)
+            val action = body.getValue("action").jsonPrimitive.content
+            assertTrue(action in TASK_ACTIONS)
+            assertEquals(e.getValue("to").jsonPrimitive.content == "chat", action in CHAT_ACTIONS, name)
+        }
+    }
+}

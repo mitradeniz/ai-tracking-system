@@ -1,5 +1,7 @@
 package com.aitrackingsystem.app
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,8 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.border
-import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -32,16 +32,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
-import com.aitrackingsystem.shared.AppModel
 import com.aitrackingsystem.shared.Away
 import com.aitrackingsystem.shared.Link
+import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.UiState
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-fun SettingsScreen(state: UiState, model: AppModel, settings: Settings, onLeft: (() -> Unit)?, back: () -> Unit) = Scrolling(gap = 20) {
+fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (() -> Unit)?, back: () -> Unit) = Scrolling(gap = 20) {
     BackTo(stringResource(Res.string.back), back)
     Title(stringResource(Res.string.settings), 28.sp)
     Section(stringResource(Res.string.set_look)) {
@@ -92,7 +92,7 @@ fun SettingsScreen(state: UiState, model: AppModel, settings: Settings, onLeft: 
 
 /** Takes the phone out, asked twice; on this phone alone only when the hub could not be told. */
 @Composable
-private fun Remove(model: AppModel, onLeft: () -> Unit) {
+private fun Remove(model: Phone, onLeft: () -> Unit) {
     var asking by rememberSaveable { mutableStateOf(false) }
     var untold by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }

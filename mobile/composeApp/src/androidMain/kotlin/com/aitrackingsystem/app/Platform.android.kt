@@ -28,6 +28,12 @@ actual fun clockText(epochMs: Long): String {
     return (if (today) DateFormat.getTimeInstance(DateFormat.SHORT) else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)).format(at)
 }
 
+actual fun morningIn(days: Int): Long = Calendar.getInstance().apply {
+    add(Calendar.DAY_OF_YEAR, days)
+    set(Calendar.HOUR_OF_DAY, 9)
+    for (f in listOf(Calendar.MINUTE, Calendar.SECOND, Calendar.MILLISECOND)) set(f, 0)
+}.timeInMillis
+
 @Composable
 actual fun SystemBack(enabled: Boolean, onBack: () -> Unit) = BackHandler(enabled, onBack)
 

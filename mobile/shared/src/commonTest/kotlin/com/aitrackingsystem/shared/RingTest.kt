@@ -70,7 +70,7 @@ class RingTest {
     @Test
     fun tasksToParts() {
         val tasks = listOf("done", "in_progress", "dispatched", "review", "ready", "waiting", "blocked", "failed", "something new", "blocked")
-            .mapIndexed { i, s -> BoardTask(id = "T-$i", status = s) }
+            .mapIndexed { i, s -> BoardTask(id = "T-$i", title = "", status = s) }
         assertEquals(listOf(Done, Run, Run, Run, Wait, Wait, Bad, Bad, Wait, You), ringOf(tasks, setOf("T-9")))
     }
 }

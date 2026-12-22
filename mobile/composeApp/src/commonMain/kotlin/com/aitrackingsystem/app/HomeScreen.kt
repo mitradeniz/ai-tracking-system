@@ -1,13 +1,21 @@
 package com.aitrackingsystem.app
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -18,7 +26,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
-import com.aitrackingsystem.shared.AppModel
 import com.aitrackingsystem.shared.Away
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.RingPart
@@ -37,42 +44,69 @@ fun UiState.mood(): EyeMood = when {
     else -> EyeMood.Watching
 }
 
-/** The eye: whether something waits for the person, or why nothing can be known now. */
+/** The eye: whether something waits for the person, and what, or why nothing can be known now. */
 @Composable
-fun HomeScreen(state: UiState, model: AppModel, go: (Place) -> Unit) = Scrolling(center = true) {
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Dot(if (state.away != null) Look.current.colors.bad else if (state.link == Link.Live) Look.current.colors.ringDone else Look.current.colors.soft)
-        Small(statusText(state), Modifier.weight(1f))
-        IconButton(Icons.Settings, stringResource(Res.string.settings)) { go(Place.Settings) }
+fun HomeScreen(state: UiState, desk: Desk) {
+    val asks = state.projects.flatMap { p -> p.board?.waiting.orEmpty().map { p to it } }.sortedBy { it.second.since }
+    Scrolling(gap = 14, center = asks.isEmpty()) {
+        val stop = @Composable { m: Modifier -> StopPill(m) { desk.stop(state.projects.map { it.id }) } }
+        val stops = state.projects.any { state.reaches(it.id) }
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Dot(if (state.away != null) Look.current.colors.bad else if (state.link == Link.Live) Look.current.colors.ringDone else Look.current.colors.soft)
+            Small(statusText(state), Modifier.weight(1f))
+            if (stops && wide) stop(Modifier)
+            IconButton(Icons.Settings, stringResource(Res.string.settings)) { desk.go(Place.Settings) }
+        }
+        val ring = state.ring()
+        val you = ring.count { it == RingPart.You }
+        val (title, line) = headline(state, ring, you)
+        // It says the headline and not the ring's own words: those would say that nothing waits when that is not known.
+        Box(Modifier.fillMaxWidth(), Alignment.Center) {
+            Eye(
+                ring.ifEmpty { listOf(RingPart.Wait) }, state.mood(), 214.dp,
+                Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = stringResource(Res.string.project_talk)) { desk.go(Place.Chat) }.semantics { contentDescription = title },
+                gaze = if (you > 0) EyeGaze.Down else EyeGaze.Ahead, spoken = false,
+            )
+        }
+        Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
+            Title(title, 24.sp, align = TextAlign.Center)
+            Text(line, color = Look.current.colors.soft, fontSize = 14.sp, textAlign = TextAlign.Center)
+        }
+        // Before the cards: it is not looked for when it is needed.
+        if (stops && !wide) stop(Modifier.fillMaxWidth())
+        state.away?.let { AwayPanel(it, state, desk) }
+        for (p in state.projects) if (p.stale(state) || p.board?.newer == true) BoardAge(p, state)
+        for ((p, w) in asks) key(p.id, w.id) { WaitingCard(p, w, state, desk) }
     }
-    val ring = state.ring()
-    val you = ring.count { it == RingPart.You }
-    val (title, line) = headline(state, ring, you)
-    // It says the headline and not the ring's own words: those would say that nothing waits when that is not known.
-    Eye(
-        ring.ifEmpty { listOf(RingPart.Wait) }, state.mood(), 214.dp,
-        Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = stringResource(Res.string.project_talk)) { go(Place.Chat) }.semantics { contentDescription = title },
-        gaze = if (you > 0) EyeGaze.Down else EyeGaze.Ahead, spoken = false,
-    )
-    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
-        Title(title, 24.sp, align = TextAlign.Center)
-        Text(line, color = Look.current.colors.soft, fontSize = 14.sp, textAlign = TextAlign.Center)
+}
+
+/** It asks before it does it. */
+@Composable
+private fun StopPill(modifier: Modifier, onClick: () -> Unit) {
+    val c = Look.current.colors
+    val shape = RoundedCornerShape(22.dp)
+    Row(
+        modifier.clip(shape).border(1.dp, c.line, shape).clickable(role = Role.Button, onClick = onClick).heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+        Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(9.dp).background(c.bad, RoundedCornerShape(2.dp)))
+        Small(stringResource(Res.string.stop_yes), color = c.strong)
     }
-    state.away?.let { AwayPanel(it, state, model, go) }
 }
 
 @Composable
 private fun headline(state: UiState, ring: List<RingPart>, you: Int): Pair<String, String> {
     val running = ring.count { it == RingPart.Run }
     val known = state.projects.any { it.board?.needsPerson != null }
-    val manager = stringResource(if (state.projects.any { it.manager?.enabled == true }) Res.string.home_manager_on else Res.string.home_manager_off)
+    val watched = state.projects.any { it.manager?.enabled == true }
+    val manager = stringResource(if (watched) Res.string.home_manager_on else Res.string.home_manager_off)
     return when {
         state.away == Away.Hub -> stringResource(Res.string.away_title) to stringResource(Res.string.away_hub)
         state.away == Away.Computer -> stringResource(Res.string.away_title) to stringResource(Res.string.away_computer)
         state.away == Away.Refused -> stringResource(Res.string.away_title) to stringResource(Res.string.away_refused)
         state.link == Link.Connecting -> stringResource(Res.string.home_connecting) to stringResource(Res.string.home_connecting_hint)
         state.projects.isEmpty() -> stringResource(Res.string.home_no_projects) to stringResource(Res.string.home_no_projects_hint)
-        you > 0 -> pluralStringResource(Res.plurals.eye_you, you, you) to stringResource(Res.string.home_rest)
+        you > 0 -> pluralStringResource(Res.plurals.eye_you, you, you) to if (watched) stringResource(Res.string.home_rest) else manager
         known -> stringResource(Res.string.eye_nothing) to manager
         else -> (if (running > 0) pluralStringResource(Res.plurals.home_running, running, running) else stringResource(Res.string.home_none_running)) to stringResource(Res.string.home_unknown)
     }
@@ -93,7 +127,7 @@ fun statusText(state: UiState): String {
 }
 
 @Composable
-private fun AwayPanel(away: Away, state: UiState, model: AppModel, go: (Place) -> Unit) = Panel {
+private fun AwayPanel(away: Away, state: UiState, desk: Desk) = Panel {
     val board = state.projects.any { it.board != null }
     val why = when (away) {
         Away.Hub -> Res.string.away_hub_text
@@ -102,7 +136,7 @@ private fun AwayPanel(away: Away, state: UiState, model: AppModel, go: (Place) -
     }
     Text(listOfNotNull(stringResource(why), if (board) stringResource(Res.string.away_board) else null).joinToString(" "), color = Look.current.colors.strong)
     Text(stringResource(Res.string.away_not_sent), color = Look.current.colors.warn)
-    if (board) LineButton(stringResource(Res.string.away_open_board), Modifier.fillMaxWidth()) { go(if (state.projects.size == 1) Place.Project else Place.Projects) }
-    if (away == Away.Refused) LineButton(stringResource(Res.string.set_remove), Modifier.fillMaxWidth()) { go(Place.Settings) }
-    if (away != Away.Computer) LineButton(stringResource(Res.string.away_retry), Modifier.fillMaxWidth()) { model.retry() }
+    if (board) LineButton(stringResource(Res.string.away_open_board), Modifier.fillMaxWidth()) { desk.go(if (state.projects.size == 1) Place.Project else Place.Projects) }
+    if (away == Away.Refused) LineButton(stringResource(Res.string.set_remove), Modifier.fillMaxWidth()) { desk.go(Place.Settings) }
+    if (away != Away.Computer) LineButton(stringResource(Res.string.away_retry), Modifier.fillMaxWidth()) { desk.phone.retry() }
 }
