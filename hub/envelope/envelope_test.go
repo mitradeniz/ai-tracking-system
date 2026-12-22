@@ -132,3 +132,49 @@ func TestNonceCacheFull(t *testing.T) {
 		t.Fatal("expired ids make room")
 	}
 }
+
+// The hub checks records made by TypeScript, and knows closed content and boxes by their shape.
+func TestSealVectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "protocol", "vectors", "seal.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Mac struct {
+			Kid string `json:"kid"`
+			JWK JWK    `json:"jwk"`
+		} `json:"mac"`
+		Phone struct {
+			JWK JWK `json:"jwk"`
+		} `json:"phone"`
+		Record  Envelope        `json:"record"`
+		Grant   Envelope        `json:"grant"`
+		Doc     json.RawMessage `json:"doc"`
+		Command json.RawMessage `json:"command"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if _, err := VerifyRecord(v.Record, v.Mac.JWK, RecordEnc, now); err != nil {
+		t.Fatalf("encryption key: %v", err)
+	}
+	if _, err := VerifyRecord(v.Grant, v.Mac.JWK, RecordGrant, now); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+	if _, err := VerifyRecord(v.Grant, v.Mac.JWK, RecordEnc, now); err == nil {
+		t.Fatal("a grant is not an encryption key")
+	}
+	if _, err := VerifyRecord(v.Record, v.Phone.JWK, RecordEnc, now); err == nil {
+		t.Fatal("signed by another device")
+	}
+	if _, err := VerifyRecord(v.Record, v.Mac.JWK, RecordEnc, time.UnixMilli(1)); err == nil {
+		t.Fatal("from the future")
+	}
+	if !SealedBy(v.Doc, v.Mac.Kid) || SealedBy(v.Doc, "d_AAAAAAAAAAAAAAAAAAAAAA") || SealedBy([]byte(`{"title":"plan"}`), v.Mac.Kid) {
+		t.Fatal("closed content is known by its shape and its writer")
+	}
+	if !Boxed([]byte(`{"box":`+string(v.Command)+`}`)) || Boxed([]byte(`{"box":`+string(v.Command)+`,"action":"ping"}`)) || Boxed([]byte(`{"action":"ping"}`)) {
+		t.Fatal("a command is a box and nothing besides")
+	}
+}

@@ -9,6 +9,7 @@ import { RunnerStore } from "./runners/store.ts";
 import { Supervisor } from "./runners/supervisor.ts";
 import path from "node:path";
 import { defaultDataDir, Store, sweepTempFiles } from "./store.ts";
+import { CloudAdmin } from "./cloud/admin.ts";
 import { boardDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type NodeActions } from "./cloud/node.ts";
 
 export { createHttpServer, VERSION } from "./http.ts";
@@ -97,7 +98,10 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     graceMs: options.managerGraceMs,
   });
   supervisor.on("warning", (e: unknown) => manager.emit("warning", e));
-  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, supervisor });
+  // Filled in below, once the node can be started.
+  const admin = { node: (): CloudNode | null => null, restart: async (): Promise<void> => undefined };
+  const cloudAdmin = options.cloud === false ? undefined : new CloudAdmin(dataDir, { node: () => admin.node(), restart: () => admin.restart() });
+  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, supervisor, cloud: cloudAdmin });
   const preferred = options.port ?? 4317;
   let port = -1;
   let lastError: unknown;
@@ -114,11 +118,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
 
   const url = `http://127.0.0.1:${port}`;
   manager.serverUrl = url;
-  await runs.init();
-  supervisor.start();
-  if (options.watch !== false) manager.startWatching();
 
-  // The cloud hub: only on a computer set up for it. Its events go up as they are written.
   const actions: NodeActions = {
     projects: () => hubProjects(manager.list().map((p) => ({ key: p.key, id: p.id ?? undefined, name: p.name }))),
     run: async (key, task) => {
@@ -158,36 +158,54 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       }
     },
   };
+  // The cloud hub: only on a computer set up for it. Its events go up as they are written.
   let cloud: CloudNode | null = null;
-  if (options.cloud !== false) {
+  let closing = false;
+  const restartCloud = async (): Promise<void> => {
+    cloud?.stop();
+    cloud = null;
+    if (options.cloud === false || closing) return;
     const node = new CloudNode(new NodeFiles(path.join(dataDir, "cloud")), path.join(dataDir, "events"), actions, (m) => manager.emit("warning", new Error(m)));
-    if (await node.start().catch(() => false)) {
-      cloud = node;
-      let timer: NodeJS.Timeout | null = null;
-      manager.on("changed", () => {
-        if (timer) return;
-        timer = setTimeout(() => {
-          timer = null;
-          void node.pushAll().then(() => node.publishAll());
-        }, 500);
-        timer.unref?.();
-      });
-      // The manager's state changes on its own (a look starts, a step): published at most every 3 seconds.
-      let managerTimer: NodeJS.Timeout | null = null;
-      supervisor.on("manager", () => {
-        if (managerTimer) return;
-        managerTimer = setTimeout(() => {
-          managerTimer = null;
-          void node.publishAll();
-        }, 3000);
-        managerTimer.unref?.();
-      });
-    }
-  }
+    node.onLead = (key) => {
+      runs.leadChanged(key);
+      if (runs.lead(key).here) supervisor.schedule(key);
+    };
+    if (await node.start().catch((e: Error) => (manager.emit("warning", new Error(`cloud: ${e.message}`)), false))) cloud = node;
+    for (const p of manager.list()) runs.leadChanged(p.key);
+  };
+  runs.lead = (key) => cloud?.leadOf(key) ?? { here: true };
+  admin.node = () => cloud;
+  admin.restart = restartCloud;
+  let timer: NodeJS.Timeout | null = null;
+  manager.on("changed", () => {
+    if (timer || !cloud) return;
+    timer = setTimeout(() => {
+      timer = null;
+      void cloud?.pushAll().then(() => cloud?.publishAll());
+    }, 500);
+    timer.unref?.();
+  });
+  // The manager's state changes on its own (a look starts, a step): published at most every 3 seconds.
+  let managerTimer: NodeJS.Timeout | null = null;
+  supervisor.on("manager", () => {
+    if (managerTimer || !cloud) return;
+    managerTimer = setTimeout(() => {
+      managerTimer = null;
+      void cloud?.publishAll();
+    }, 3000);
+    managerTimer.unref?.();
+  });
+  // Before anything starts by itself: whether another computer manages a project has to be known first.
+  await restartCloud();
+  await runs.init();
+  supervisor.start();
+  if (options.watch !== false) manager.startWatching();
 
   return {
     url,
-    cloud,
+    get cloud() {
+      return cloud;
+    },
     port,
     manager,
     runs,
@@ -198,6 +216,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     controlUrl: `${url}/#token=${controlToken}`,
     close: () =>
       new Promise<void>((resolve) => {
+        closing = true;
         cloud?.stop();
         supervisor.close();
         void runs.close();

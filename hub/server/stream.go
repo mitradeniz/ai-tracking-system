@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -216,6 +217,10 @@ func (s *Server) postCommand(w http.ResponseWriter, r *http.Request, kid string)
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !envelope.Boxed(p.Body) {
+		fail(w, http.StatusBadRequest, "a command's content must be closed for the device it is for")
+		return
+	}
 	now := s.now()
 	s.mu.Lock()
 	s.dropOldCommands(now)
@@ -238,11 +243,7 @@ func (s *Server) postCommand(w http.ResponseWriter, r *http.Request, kid string)
 		c.sent = true
 		s.mu.Unlock()
 	}
-	var body struct {
-		Action string `json:"action"`
-	}
-	_ = json.Unmarshal(p.Body, &body)
-	s.audit(r, kid, "sent a command", map[string]any{"to": p.Aud, "jti": p.Jti, "command": body.Action})
+	s.audit(r, kid, "sent a command", map[string]any{"to": p.Aud, "jti": p.Jti})
 	send(w, http.StatusAccepted, map[string]any{"jti": p.Jti, "delivered": s.Online(p.Aud)})
 }
 
@@ -298,14 +299,18 @@ func (s *Server) getCommand(w http.ResponseWriter, r *http.Request, kid string) 
 func (s *Server) postResult(w http.ResponseWriter, r *http.Request, kid string) {
 	jti := r.PathValue("jti")
 	var req struct {
-		OK     bool   `json:"ok"`
-		Detail string `json:"detail"`
+		Record envelope.Envelope `json:"record"`
 	}
 	if !readBody(w, r, maxBody, &req) {
 		return
 	}
-	if len(req.Detail) > 4000 {
-		req.Detail = req.Detail[:4000]
+	var body struct {
+		Cmd string `json:"cmd"`
+	}
+	jwk, _ := s.store.ActiveKey(kid)
+	if raw, err := envelope.VerifyRecord(req.Record, jwk, envelope.RecordResult, s.now()); err != nil || json.Unmarshal(raw, &body) != nil || body.Cmd != jti {
+		fail(w, http.StatusBadRequest, "not a result of that command signed by this device")
+		return
 	}
 	s.mu.Lock()
 	c, ok := s.commands[jti]
@@ -319,7 +324,7 @@ func (s *Server) postResult(w http.ResponseWriter, r *http.Request, kid string) 
 		fail(w, http.StatusConflict, "already answered")
 		return
 	}
-	res := &commandResult{Jti: jti, From: kid, OK: req.OK, Detail: req.Detail, At: s.now().UnixMilli()}
+	res := &commandResult{Jti: jti, From: kid, Record: req.Record, At: s.now().UnixMilli()}
 	c.result = res
 	c.resultAt = s.now()
 	from := c.from
@@ -347,8 +352,28 @@ func (s *Server) leaseOf(w http.ResponseWriter, r *http.Request) (string, string
 	return id, name, true
 }
 
+// How long a device counts as wanting a lease after it asked.
+const seekKeep = time.Minute
+
+func (l *Lease) seek(kid string, now time.Time) {
+	if l.sought == nil {
+		l.sought = map[string]time.Time{}
+	}
+	l.sought[kid] = now
+}
+
 func (s *Server) leaseView(l *Lease, now time.Time) Lease {
 	v := *l
+	v.sought = nil
+	v.Seekers = nil
+	for kid, at := range l.sought {
+		if now.Sub(at) > seekKeep {
+			delete(l.sought, kid)
+		} else if kid != l.Holder {
+			v.Seekers = append(v.Seekers, kid)
+		}
+	}
+	sort.Strings(v.Seekers)
 	if v.Until < now.UnixMilli() {
 		v.Holder = ""
 		v.Until = 0
@@ -356,7 +381,7 @@ func (s *Server) leaseView(l *Lease, now time.Time) Lease {
 	return v
 }
 
-func (s *Server) getLease(w http.ResponseWriter, r *http.Request, _ string) {
+func (s *Server) getLease(w http.ResponseWriter, r *http.Request, kid string) {
 	id, name, ok := s.leaseOf(w, r)
 	if !ok {
 		return
@@ -365,6 +390,10 @@ func (s *Server) getLease(w http.ResponseWriter, r *http.Request, _ string) {
 	l := s.leases[id+"/"+name]
 	if l == nil {
 		l = &Lease{Project: id, Name: name}
+		s.leases[id+"/"+name] = l
+	}
+	if r.URL.Query().Get("seek") == "1" {
+		l.seek(kid, s.now())
 	}
 	v := s.leaseView(l, s.now())
 	s.mu.Unlock()
@@ -397,7 +426,8 @@ func (s *Server) takeLease(w http.ResponseWriter, r *http.Request, kid string) {
 		s.leases[key] = l
 	}
 	if l.Holder != "" && l.Holder != kid && l.Until >= now.UnixMilli() {
-		v := *l
+		l.seek(kid, now)
+		v := s.leaseView(l, now)
 		s.mu.Unlock()
 		send(w, http.StatusConflict, v)
 		return
@@ -408,7 +438,7 @@ func (s *Server) takeLease(w http.ResponseWriter, r *http.Request, kid string) {
 	}
 	l.Holder = kid
 	l.Until = now.Add(ttl).UnixMilli()
-	v := *l
+	v := s.leaseView(l, now)
 	s.mu.Unlock()
 	if changed {
 		s.audit(r, kid, "took a lease", map[string]any{"project": id, "lease": name, "epoch": v.Epoch})
@@ -432,7 +462,7 @@ func (s *Server) dropLease(w http.ResponseWriter, r *http.Request, kid string) {
 	}
 	l.Holder = ""
 	l.Until = 0
-	v := *l
+	v := s.leaseView(l, s.now())
 	s.mu.Unlock()
 	s.broadcast(id, event{name: "lease", data: v})
 	send(w, http.StatusOK, v)

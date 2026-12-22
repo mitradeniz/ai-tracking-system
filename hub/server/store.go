@@ -38,6 +38,8 @@ type Device struct {
 	Name string       `json:"name"`
 	Kind string       `json:"kind"`
 	JWK  envelope.JWK `json:"jwk"`
+	// Enc is its encryption key, signed with its own key: others encrypt to it after checking that.
+	Enc *envelope.Envelope `json:"enc,omitempty"`
 	// Strong: its key asks for the person (Face ID, fingerprint) every time it signs.
 	Strong    bool   `json:"strong,omitempty"`
 	State     string `json:"state"`
@@ -115,6 +117,7 @@ type Store struct {
 	projects map[string]*Project
 	events   map[string]*eventLog
 	docs     map[string]map[string]*docLog
+	grants   map[string][]Grant // by project
 	audit    *os.File
 }
 
@@ -129,11 +132,14 @@ func OpenStore(dir string) (*Store, error) {
 		}
 		_ = os.Chmod(d, 0o700)
 	}
-	s := &Store{dir: dir, devices: map[string]*Device{}, projects: map[string]*Project{}, events: map[string]*eventLog{}, docs: map[string]map[string]*docLog{}}
+	s := &Store{dir: dir, devices: map[string]*Device{}, projects: map[string]*Project{}, events: map[string]*eventLog{}, docs: map[string]map[string]*docLog{}, grants: map[string][]Grant{}}
 	if err := readJSON(filepath.Join(dir, "devices.json"), &s.devices); err != nil {
 		return nil, err
 	}
 	if err := readJSON(filepath.Join(dir, "projects.json"), &s.projects); err != nil {
+		return nil, err
+	}
+	if err := readJSON(filepath.Join(dir, "keys.json"), &s.grants); err != nil {
 		return nil, err
 	}
 	for id := range s.projects {
@@ -638,6 +644,102 @@ func (s *Store) History(id, name string, limit int) ([]DocRev, error) {
 		out = append(out, DocRev{Rev: r.Rev, At: r.At, By: r.By})
 	}
 	return out, nil
+}
+
+// --- content keys ---------------------------------------------------------------------------
+
+// Grant is the key of one device's content in a project, closed for another device.
+type Grant struct {
+	From   string            `json:"from"`
+	To     string            `json:"to"`
+	Key    string            `json:"key"`
+	At     int64             `json:"at"`
+	Record envelope.Envelope `json:"record"`
+}
+
+// Keys kept for each pair of devices: enough to read what was written before the last changes of key.
+const keepGrants = 50
+
+// PutGrants saves grants; one for the same devices and key replaces the older one.
+func (s *Store) PutGrants(id string, grants []Grant) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.projects[id]; !ok {
+		return errNotFound
+	}
+	list := append([]Grant{}, s.grants[id]...)
+	for _, g := range grants {
+		kept := list[:0:0]
+		pair := 0
+		for i := len(list) - 1; i >= 0; i-- {
+			o := list[i]
+			if o.From == g.From && o.To == g.To {
+				if o.Key == g.Key {
+					continue
+				}
+				if pair++; pair >= keepGrants {
+					continue
+				}
+			}
+			kept = append(kept, o)
+		}
+		// Built from the newest back: turned round again.
+		for i, j := 0, len(kept)-1; i < j; i, j = i+1, j-1 {
+			kept[i], kept[j] = kept[j], kept[i]
+		}
+		list = append(kept, g)
+	}
+	return s.saveGrants(id, list)
+}
+
+func (s *Store) saveGrants(id string, list []Grant) error {
+	before, had := s.grants[id]
+	s.grants[id] = list
+	if err := writeJSON(filepath.Join(s.dir, "keys.json"), s.grants); err != nil {
+		if had {
+			s.grants[id] = before
+		} else {
+			delete(s.grants, id)
+		}
+		return err
+	}
+	return nil
+}
+
+// Grants of a project that pass, oldest first.
+func (s *Store) Grants(id string, want func(Grant) bool) ([]Grant, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if _, ok := s.projects[id]; !ok {
+		return nil, errNotFound
+	}
+	out := []Grant{}
+	for _, g := range s.grants[id] {
+		if want(g) {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+// DropGrantsTo forgets the keys given to a device.
+func (s *Store) DropGrantsTo(kid string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, list := range s.grants {
+		kept := []Grant{}
+		for _, g := range list {
+			if g.To != kid {
+				kept = append(kept, g)
+			}
+		}
+		if len(kept) != len(list) {
+			if err := s.saveGrants(id, kept); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // --- audit ---------------------------------------------------------------------------------

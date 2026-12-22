@@ -57,7 +57,8 @@ const (
 	maxBody         = 1 << 20
 	maxEventsBody   = 4 << 20
 	maxDocBody      = 8 << 20
-	maxEventBytes   = 64 << 10
+	maxEventBytes   = 128 << 10
+	maxGrants       = 200
 	maxEventsBatch  = 500
 	maxLeaseTTL     = 60 * time.Second
 	resultKeep      = 10 * time.Minute
@@ -88,11 +89,11 @@ type command struct {
 }
 
 type commandResult struct {
-	Jti    string `json:"jti"`
-	From   string `json:"from"`
-	OK     bool   `json:"ok"`
-	Detail string `json:"detail,omitempty"`
-	At     int64  `json:"at"`
+	Jti  string `json:"jti"`
+	From string `json:"from"`
+	// Signed by the computer that did it, closed for the device that asked.
+	Record envelope.Envelope `json:"record"`
+	At     int64             `json:"at"`
 }
 
 // Lease is held by one device at a time (the lead: the manager and dispatch).
@@ -103,6 +104,9 @@ type Lease struct {
 	Until   int64  `json:"until,omitempty"`
 	// Epoch goes up each time the holder changes.
 	Epoch int64 `json:"epoch"`
+	// Seekers: other devices that wanted it in the last minute, told to its holder.
+	Seekers []string `json:"seekers,omitempty"`
+	sought  map[string]time.Time
 }
 
 // Server is the hub.
@@ -183,6 +187,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/projects/{project}/docs/{name}", s.authed(s.getDoc))
 	mux.HandleFunc("PUT /v1/projects/{project}/docs/{name}", s.authed(s.putDoc))
 	mux.HandleFunc("GET /v1/projects/{project}/docs/{name}/history", s.authed(s.docHistory))
+	mux.HandleFunc("GET /v1/projects/{project}/keys", s.authed(s.getKeys))
+	mux.HandleFunc("POST /v1/projects/{project}/keys", s.authed(s.postKeys))
 	mux.HandleFunc("GET /v1/projects/{project}/leases/{name}", s.authed(s.getLease))
 	mux.HandleFunc("POST /v1/projects/{project}/leases/{name}", s.authed(s.takeLease))
 	mux.HandleFunc("DELETE /v1/projects/{project}/leases/{name}", s.authed(s.dropLease))
@@ -352,6 +358,8 @@ type registerRequest struct {
 	JWK       envelope.JWK `json:"jwk"`
 	Strong    bool         `json:"strong"`
 	SetupCode string       `json:"setupCode"`
+	// Enc: "this is my encryption key", signed with the key it registers.
+	Enc envelope.Envelope `json:"enc"`
 }
 
 var kinds = map[string]bool{"node": true, "app": true, "browser": true}
@@ -374,6 +382,13 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.now()
+	var enc struct {
+		Enc envelope.JWK `json:"enc"`
+	}
+	if body, err := envelope.VerifyRecord(req.Enc, req.JWK, envelope.RecordEnc, now); err != nil || json.Unmarshal(body, &enc) != nil || !enc.Enc.Valid() {
+		fail(w, http.StatusBadRequest, "enc is not this device's signed encryption key")
+		return
+	}
 	s.store.DropExpiredPending(now.UnixMilli())
 	if d, ok := s.store.Device(kid); ok {
 		switch d.State {
@@ -395,7 +410,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusForbidden, "wrong or used setup code")
 			return
 		}
-		d := Device{Kid: kid, Name: req.Name, Kind: req.Kind, JWK: req.JWK, Strong: req.Strong, State: Active, Owner: true, CreatedAt: now.UnixMilli(), ApprovedAt: now.UnixMilli(), ApprovedBy: "setup-code"}
+		d := Device{Kid: kid, Name: req.Name, Kind: req.Kind, JWK: req.JWK, Enc: &req.Enc, Strong: req.Strong, State: Active, Owner: true, CreatedAt: now.UnixMilli(), ApprovedAt: now.UnixMilli(), ApprovedBy: "setup-code"}
 		if err := s.store.PutDevice(d); err != nil {
 			fail(w, http.StatusInternalServerError, "could not save")
 			return
@@ -418,7 +433,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusTooManyRequests, "too many devices wait for approval")
 		return
 	}
-	d := Device{Kid: kid, Name: req.Name, Kind: req.Kind, JWK: req.JWK, Strong: req.Strong, State: Pending, CreatedAt: now.UnixMilli(), PairUntil: now.Add(pairTTL).UnixMilli()}
+	d := Device{Kid: kid, Name: req.Name, Kind: req.Kind, JWK: req.JWK, Enc: &req.Enc, Strong: req.Strong, State: Pending, CreatedAt: now.UnixMilli(), PairUntil: now.Add(pairTTL).UnixMilli()}
 	if err := s.store.PutDevice(d); err != nil {
 		fail(w, http.StatusInternalServerError, "could not save")
 		return
@@ -649,6 +664,10 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 	}
 	delete(s.streams, body.Kid)
 	s.mu.Unlock()
+	// Keys given to it are of no more use to anybody; the others make new ones when they see this.
+	if err := s.store.DropGrantsTo(body.Kid); err != nil {
+		s.log.Printf("could not drop the keys given to a revoked device: %v", err)
+	}
 	s.audit(r, kid, "revoked a device", map[string]any{"device": body.Kid})
 	s.broadcast("", event{name: "device", data: map[string]any{"kid": body.Kid, "state": Revoked, "envelope": req.Envelope}})
 	send(w, http.StatusOK, map[string]any{"kid": body.Kid, "state": Revoked})
@@ -715,8 +734,8 @@ func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) 
 	}
 	for _, e := range req.Events {
 		raw := []byte(strings.TrimSpace(string(e.Event)))
-		if e.Oid == "" || len(e.Oid) > 128 || len(raw) < 2 || raw[0] != '{' || len(raw) > maxEventBytes {
-			fail(w, http.StatusBadRequest, "each event needs an oid (up to 128 characters) and a JSON object (up to 64 KB)")
+		if e.Oid == "" || len(e.Oid) > 128 || len(raw) > maxEventBytes || !envelope.SealedBy(raw, kid) {
+			fail(w, http.StatusBadRequest, "each event needs an oid (up to 128 characters) and content closed by this device (up to 128 KB)")
 			return
 		}
 	}
@@ -807,8 +826,8 @@ func (s *Server) putDoc(w http.ResponseWriter, r *http.Request, kid string) {
 		return
 	}
 	body := []byte(strings.TrimSpace(string(req.Body)))
-	if len(body) < 2 || (body[0] != '{' && body[0] != '[') {
-		fail(w, http.StatusBadRequest, `"body" must be a JSON object or array`)
+	if !envelope.SealedBy(body, kid) {
+		fail(w, http.StatusBadRequest, `"body" must be content closed by this device`)
 		return
 	}
 	rev, err := s.store.PutDoc(id, name, req.Base, body, kid, s.now().UnixMilli())
@@ -825,6 +844,88 @@ func (s *Server) putDoc(w http.ResponseWriter, r *http.Request, kid string) {
 	}
 	s.broadcast(id, event{name: "doc", data: map[string]any{"project": id, "name": name, "rev": rev.Rev, "at": rev.At, "by": rev.By}})
 	send(w, http.StatusOK, map[string]any{"rev": rev.Rev, "at": rev.At})
+}
+
+// postKeys: a device gives the key of its content in a project to other devices, each closed for one.
+func (s *Server) postKeys(w http.ResponseWriter, r *http.Request, kid string) {
+	id, ok := s.projectOf(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Grants []envelope.Envelope `json:"grants"`
+	}
+	if !readBody(w, r, maxBody, &req) {
+		return
+	}
+	if len(req.Grants) == 0 || len(req.Grants) > maxGrants {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("send 1 to %d grants", maxGrants))
+		return
+	}
+	jwk, ok := s.store.ActiveKey(kid)
+	if !ok {
+		fail(w, http.StatusUnauthorized, "not an active device")
+		return
+	}
+	now := s.now()
+	grants := make([]Grant, 0, len(req.Grants))
+	for _, e := range req.Grants {
+		var body struct {
+			Project string          `json:"project"`
+			Key     string          `json:"key"`
+			To      string          `json:"to"`
+			Box     json.RawMessage `json:"box"`
+		}
+		raw, err := envelope.VerifyRecord(e, jwk, envelope.RecordGrant, now)
+		if err != nil || json.Unmarshal(raw, &body) != nil || body.Project != id || body.Key == "" || len(body.Key) > 64 {
+			fail(w, http.StatusBadRequest, "a grant is not one for this project signed by this device")
+			return
+		}
+		if _, ok := s.store.ActiveKey(body.To); !ok {
+			fail(w, http.StatusNotFound, "a grant is for a device that is not active")
+			return
+		}
+		grants = append(grants, Grant{From: kid, To: body.To, Key: body.Key, At: now.UnixMilli(), Record: e})
+	}
+	if err := s.store.PutGrants(id, grants); err != nil {
+		if errors.Is(err, errNotFound) {
+			fail(w, http.StatusNotFound, "unknown project")
+			return
+		}
+		fail(w, http.StatusInternalServerError, "could not save")
+		return
+	}
+	for _, g := range grants {
+		s.to(g.To, event{name: "key", data: map[string]any{"project": id, "from": g.From, "key": g.Key}})
+	}
+	send(w, http.StatusOK, map[string]any{"saved": len(grants)})
+}
+
+// getKeys: the grants for this device; with ?given=1, whom this device gave which key (without the grants).
+func (s *Server) getKeys(w http.ResponseWriter, r *http.Request, kid string) {
+	id, ok := s.projectOf(w, r)
+	if !ok {
+		return
+	}
+	given := r.URL.Query().Get("given") == "1"
+	grants, err := s.store.Grants(id, func(g Grant) bool { return (given && g.From == kid) || (!given && g.To == kid) })
+	if err != nil {
+		fail(w, http.StatusNotFound, "unknown project")
+		return
+	}
+	if given {
+		list := make([]map[string]any, 0, len(grants))
+		for _, g := range grants {
+			list = append(list, map[string]any{"to": g.To, "key": g.Key})
+		}
+		send(w, http.StatusOK, map[string]any{"given": list})
+		return
+	}
+	records := make([]envelope.Envelope, 0, len(grants))
+	for _, g := range grants {
+		records = append(records, g.Record)
+	}
+	send(w, http.StatusOK, map[string]any{"grants": records})
 }
 
 func (s *Server) docHistory(w http.ResponseWriter, r *http.Request, _ string) {

@@ -1,13 +1,13 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { deviceCode, deviceId, exportPublicJwk, generateDeviceKey, newPayload, signEnvelope } from "@aitrack/core";
+import { deviceCode, newPayload, signEnvelope, type PublicJwk } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
-import { CloudNode, deviceKey, HubClient, NodeFiles, TrustStore, type NodeActions } from "../src/cloud/node.ts";
+import { CloudNode, ContentKeys, deviceKey, HubClient, HubReader, NodeFiles, TrustStore, type NodeActions } from "../src/cloud/node.ts";
 
 // The TypeScript node against the real Go hub: built here when Go is installed, skipped otherwise.
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -57,168 +57,224 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
     hub?.kill();
   });
 
-  it("pairs, sends events once, and runs only commands signed by keys this computer trusts", { timeout: 60_000 }, async () => {
-    // This computer (the node): registered with the setup code, so it is the first device.
+  /** A phone as the tests see it: its own files, its keys, and what it can read. */
+  async function phoneLike(name: string) {
+    const files = new NodeFiles(path.join(dir, name.toLowerCase()));
+    const key = await deviceKey(files);
+    const client = new HubClient({ hub: url, hubId: "hub.test", name }, key);
+    const trust = await new TrustStore(files.trust).load();
+    const reader = new HubReader(client, key, trust, new ContentKeys(files.keys));
+    return { files, key, client, trust, reader, code: await deviceCode(key.jwk) };
+  }
+  /** Everything the hub wrote to its disk, as one text. */
+  async function hubDisk(at = path.join(dir, "hub")): Promise<string> {
+    let out = "";
+    for (const e of await readdir(at, { withFileTypes: true })) out += e.isDirectory() ? await hubDisk(path.join(at, e.name)) : await readFile(path.join(at, e.name), "utf8");
+    return out;
+  }
+  const PROJECT = "landing-page";
+
+  it("pairs by the devices' own codes; the hub carries and stores only what it cannot read", { timeout: 60_000 }, async () => {
     const nodeFiles = new NodeFiles(path.join(dir, "node", "cloud"));
     await mkdir(nodeFiles.dir, { recursive: true });
-    await writeFile(nodeFiles.config, JSON.stringify({ hub: url, hubId: "hub.test", name: "Mac mini" }));
-    const node = new HubClient({ hub: url, hubId: "hub.test", name: "Mac mini" }, await deviceKey(nodeFiles));
-    expect(await node.register(setupCode)).toMatchObject({ state: "active" });
-
-    // The phone: waits, shows a code; this computer approves it after comparing, and trusts it.
-    const phoneFiles = new NodeFiles(path.join(dir, "phone"));
-    const phone = new HubClient({ hub: url, hubId: "hub.test", name: "Phone" }, await deviceKey(phoneFiles));
-    const waiting = await phone.register(undefined, "app");
-    expect(waiting.state).toBe("pending");
-    // The hub makes no code: the phone shows the one of its own key, and the person types it here.
-    expect(waiting).not.toHaveProperty("pairCode");
     const aitrack = (...args: string[]) => cloudCommand([...args, "--data-dir", path.join(dir, "node")]);
-    await aitrack("approve", await deviceCode(phone.key.jwk));
-    expect((await new TrustStore(nodeFiles.trust).load()).get(phone.key.kid)).toMatchObject({ name: "Phone", via: "local" });
+    await aitrack("init", "--hub", url, "--hub-id", "hub.test", "--name", "Mac mini", "--setup-code", setupCode);
+    const node = new HubClient({ hub: url, hubId: "hub.test", name: "Mac mini" }, await deviceKey(nodeFiles));
+    const mac = { kid: node.key.kid, jwk: node.key.jwk, enc: node.key.enc };
 
-    // The node runs with fake actions and one project with two events.
+    // The phone: waits, shows the code of its own key; the person types it on the computer.
+    const phone = await phoneLike("Phone");
+    const waiting = await phone.client.register(undefined, "app");
+    expect(waiting.state).toBe("pending");
+    expect(waiting).not.toHaveProperty("pairCode");
+    await aitrack("approve", phone.code);
+    expect((await new TrustStore(nodeFiles.trust).load()).get(phone.key.kid)).toMatchObject({ name: "Phone", via: "local", enc: phone.key.enc });
+    // And the phone knows the computer by the computer's code.
+    const onHub = (await phone.client.devices()).find((d) => d.kid === mac.kid)!;
+    expect(await deviceCode(onHub.jwk)).toBe(await deviceCode(mac.jwk));
+    await phone.trust.addLocal(onHub.jwk, "Mac mini");
+    await phone.trust.sync(await phone.client.devices());
+    expect(phone.trust.get(mac.kid)?.enc).toEqual(mac.enc);
+
     const eventsDir = path.join(dir, "node", "events");
     await mkdir(eventsDir, { recursive: true });
-    await writeFile(path.join(eventsDir, "p-local.jsonl"), [{ id: "ev-1", type: "started", task: "T-01" }, { id: "ev-2", type: "done", task: "T-01" }].map((e) => JSON.stringify(e)).join("\n") + "\n");
+    const eventsFile = path.join(eventsDir, "p-local.jsonl");
+    await writeFile(eventsFile, [{ id: "ev-1", type: "started", task: "T-01" }, { id: "ev-2", type: "done", task: "T-01", summary: "Gizli ödeme akışı" }].map((e) => JSON.stringify(e)).join("\n") + "\n");
     const calls: string[] = [];
+    let board: Record<string, unknown> = { v: 1, counts: { total: 2, done: 1 }, tasks: [{ id: "T-01", title: "Gizli sayfa", status: "done" }] };
     const actions: NodeActions = {
-      projects: () => [{ key: "p-local", hubId: "landing-page", name: "Landing page" }],
+      projects: () => [{ key: "p-local", hubId: PROJECT, name: "Gizli proje adı" }],
       run: async (key, task) => (calls.push(`run ${key} ${task}`), `started ${task}`),
-      reply: async (key, task, text) => (calls.push(`reply ${task} ${text}`), "sent"),
+      reply: async (_k, task, text) => (calls.push(`reply ${task} ${text}`), "sent"),
       handBack: async (_k, task) => (calls.push(`handBack ${task}`), "ok"),
       stopRuns: async () => (calls.push("stop"), "stopped 0"),
       stopLook: async (_k, then) => (calls.push(`look ${then}`), "stopped"),
       message: async (_k, text) => (calls.push(`message ${text}`), "the manager reads it now"),
       board: () => board,
-      manager: () => ({ v: 1, enabled: true, running: false, log: [] }),
+      manager: () => ({ v: 1, enabled: true, running: false, log: [{ message: "Gizli konuşma" }] }),
     };
-    let board: unknown = { v: 1, counts: { total: 2, done: 1 }, tasks: [{ id: "T-01", status: "done" }, { id: "T-02", status: "blocked", reason: "Waiting for CI" }] };
     const logs: string[] = [];
     const cloud = new CloudNode(nodeFiles, eventsDir, actions, (m) => logs.push(m));
     expect(await cloud.start()).toBe(true);
+    /** Sends a command and waits for its answer, opened. */
+    const ask = async (from: HubClient, action: Parameters<HubClient["command"]>[2], args?: Record<string, unknown>) => {
+      const { jti } = await from.command(mac, PROJECT, action, args);
+      let r: Awaited<ReturnType<HubClient["result"]>> = null;
+      await until(async () => Boolean((r = await from.result(jti, mac))));
+      return r! as { ok: boolean; detail: string };
+    };
     try {
-      await phone.signIn();
-      await until(async () => (await phone.call<{ last: number }>("GET", "v1/projects/landing-page/events").catch(() => ({ last: 0 }))).last === 2);
-      // Sent again (a restart that forgot how far it got): nothing twice.
+      await until(async () => (await phone.client.call<{ last: number }>("GET", `v1/projects/${PROJECT}/events`).catch(() => ({ last: 0 }))).last === 2);
+      const read = await phone.reader.events<{ id: string; summary?: string }>(PROJECT);
+      expect(read.events.map((e) => [e.seq, e.body.id, e.by])).toEqual([[1, "ev-1", mac.kid], [2, "ev-2", mac.kid]]);
+      expect(read.events[1]!.body.summary).toBe("Gizli ödeme akışı");
+      // Sent again (a restart that forgot how far it got): nothing twice. New lines go up when they come.
       await writeFile(nodeFiles.state, "{}");
+      await writeFile(eventsFile, JSON.stringify({ id: "ev-3", type: "note", task: "T-02" }) + "\n", { flag: "a" });
       await cloud.pushAll();
-      expect((await phone.call<{ last: number }>("GET", "v1/projects/landing-page/events")).last).toBe(2);
-      // New lines go up when they come.
-      await writeFile(path.join(eventsDir, "p-local.jsonl"), JSON.stringify({ id: "ev-3", type: "note", task: "T-02" }) + "\n", { flag: "a" });
-      await cloud.pushAll();
-      expect((await phone.call<{ last: number }>("GET", "v1/projects/landing-page/events")).last).toBe(3);
+      const more = await phone.reader.events<{ id: string }>(PROJECT, 2);
+      expect(more.events.map((e) => [e.seq, e.body.id])).toEqual([[3, "ev-3"]]);
 
-      // The board and the manager's state are published for the phone; the same content is not written twice.
-      await until(async () => (await phone.call<{ rev: number }>("GET", "v1/projects/landing-page/docs/board")).rev === 1);
-      expect((await phone.call<{ body: unknown }>("GET", "v1/projects/landing-page/docs/board")).body).toEqual(board);
+      // The board and the manager's state, for the phone; the same content is not written twice.
+      await until(async () => Boolean(await phone.reader.doc(PROJECT, "manager")));
+      expect(await phone.reader.doc(PROJECT, "board")).toMatchObject({ by: mac.kid, body: board });
+      const rev = async () => (await phone.client.call<{ rev: number }>("GET", `v1/projects/${PROJECT}/docs/board`)).rev;
+      const first = await rev();
       await cloud.publishAll();
-      expect((await phone.call<{ rev: number }>("GET", "v1/projects/landing-page/docs/board")).rev).toBe(1);
-      board = { ...(board as object), counts: { total: 2, done: 2 } };
+      expect(await rev()).toBe(first);
+      board = { ...board, counts: { total: 2, done: 2 } };
       await cloud.publishAll();
-      expect((await phone.call<{ rev: number }>("GET", "v1/projects/landing-page/docs/board")).rev).toBe(2);
-      expect((await phone.call<{ body: { enabled: boolean } }>("GET", "v1/projects/landing-page/docs/manager")).body.enabled).toBe(true);
-      // The phone writes to the manager.
-      const said = await phone.command(node.key.kid, "landing-page", "manager.message", { text: "T-02 ne durumda?" });
-      await until(async () => (await phone.call<{ state: string }>("GET", `v1/commands/${said.jti}`)).state === "done");
-      expect(calls).toContain("message T-02 ne durumda?");
-      calls.length = 0;
+      expect((await phone.reader.doc<typeof board>(PROJECT, "board"))?.body.counts).toEqual({ total: 2, done: 2 });
 
-      // The phone sends a command: this computer runs it, and the phone gets the result.
-      const sent = await phone.command(node.key.kid, "landing-page", "task.run", { task: "T-02" });
-      await until(async () => (await phone.call<{ state: string }>("GET", `v1/commands/${sent.jti}`)).state === "done");
-      const done = await phone.call<{ result: { ok: boolean; detail: string } }>("GET", `v1/commands/${sent.jti}`);
-      expect(done.result).toMatchObject({ ok: true, detail: "started T-02" });
-      expect(calls).toEqual(["run p-local T-02"]);
+      // Commands and their results: closed for the one they are for, signed by the one that wrote them.
+      expect(await ask(phone.client, "manager.message", { text: "Gizli soru: T-02 ne durumda?" })).toEqual({ ok: true, detail: "the manager reads it now" });
+      expect(calls).toContain("message Gizli soru: T-02 ne durumda?");
+      expect(await ask(phone.client, "task.run", { task: "T-02" })).toEqual({ ok: true, detail: "started T-02" });
 
-      // A device the phone approves is trusted here too (signed by a key trusted here).
-      const tabletFiles = new NodeFiles(path.join(dir, "tablet"));
-      const tablet = new HubClient({ hub: url, hubId: "hub.test", name: "Tablet" }, await deviceKey(tabletFiles));
-      await tablet.register(undefined, "app", true);
-      // The approval must sign what registered: a different strength is refused.
-      await expect(phone.approve({ kid: tablet.key.kid, name: "Tablet", kind: "app", jwk: tablet.key.jwk })).rejects.toThrow(/strength/);
-      await phone.approve({ kid: tablet.key.kid, name: "Tablet", kind: "app", jwk: tablet.key.jwk, strong: true });
-      await until(() => Boolean(cloud.trust.get(tablet.key.kid)));
+      // A device the phone approves is trusted here too, and reads what this computer publishes.
+      const tablet = await phoneLike("Tablet");
+      await tablet.client.register(undefined, "app", true);
+      const approve = { kid: tablet.key.kid, name: "Tablet", kind: "app" as const, jwk: tablet.key.jwk };
+      await expect(phone.client.approve(approve)).rejects.toThrow(/strength/);
+      await phone.client.approve({ ...approve, strong: true });
+      await until(() => Boolean(cloud.trust.get(tablet.key.kid)?.enc));
       // A key that is not strong cannot bring in a strong one.
       expect(cloud.trust.get(tablet.key.kid)).toMatchObject({ via: phone.key.kid });
       expect(cloud.trust.get(tablet.key.kid)?.strong).toBeUndefined();
-      const fromTablet = await tablet.command(node.key.kid, "landing-page", "manager.stop", { then: "again" });
-      await until(async () => (await tablet.call<{ state: string }>("GET", `v1/commands/${fromTablet.jti}`)).state === "done");
-      expect(calls).toContain("look again");
-      // Commands marked "high" need a strong key.
-      const high = await tablet.command(node.key.kid, "landing-page", "access.set", { access: "full" });
-      await until(async () => (await tablet.call<{ state: string }>("GET", `v1/commands/${high.jti}`)).state === "done");
-      expect((await tablet.call<{ result: { ok: boolean; detail: string } }>("GET", `v1/commands/${high.jti}`)).result).toMatchObject({ ok: false, detail: expect.stringMatching(/Face ID/) });
+      await tablet.trust.addLocal(mac.jwk, "Mac mini");
+      await until(async () => Boolean(await tablet.reader.doc(PROJECT, "board")));
+      expect(await ask(tablet.client, "manager.stop", { then: "again" })).toMatchObject({ ok: true });
+      expect((await ask(tablet.client, "access.set", { access: "full" })).detail).toMatch(/Face ID/);
 
-      // Revoked by the phone: gone here, with what it brought in.
-      await phone.revoke(tablet.key.kid);
-      await until(() => !cloud.trust.get(tablet.key.kid)).catch((e) => {
-        throw new Error(`${(e as Error).message}: ${logs.join(" | ")}`);
-      });
+      // Revoked by the phone: gone here, and what is published from now on is closed for it.
+      const tabletRaw = async () => (await phone.client.call<{ body: { key: string } }>("GET", `v1/projects/${PROJECT}/docs/board`)).body;
+      const before = await tabletRaw();
+      const had = (await new ContentKeys(tablet.files.keys).theirs(PROJECT, mac.kid)).map((k) => k.id);
+      expect(had).toContain(before.key);
+      await phone.client.revoke(tablet.key.kid);
+      await until(() => !cloud.trust.get(tablet.key.kid)).catch((e: Error) => Promise.reject(new Error(`${e.message}: ${logs.join(" | ")}`)));
+      await until(async () => !had.includes((await tabletRaw()).key));
+      expect((await phone.reader.doc<typeof board>(PROJECT, "board"))?.body.counts).toEqual({ total: 2, done: 2 });
 
-      // An active device that this computer does not trust: the hub carries its command, this computer refuses it.
-      const strangerFiles = new NodeFiles(path.join(dir, "stranger"));
-      const stranger = new HubClient({ hub: url, hubId: "hub.test", name: "Laptop" }, await deviceKey(strangerFiles));
-      await stranger.register(undefined, "app");
+      // An active device this computer does not trust: its command is refused, and it reads nothing.
+      const stranger = await phoneLike("Laptop");
+      await stranger.client.register(undefined, "app");
       await node.approve({ kid: stranger.key.kid, name: "Laptop", kind: "app", jwk: stranger.key.jwk });
-      const refused = await stranger.command(node.key.kid, "landing-page", "task.run", { task: "T-03" });
-      await until(async () => (await stranger.call<{ state: string }>("GET", `v1/commands/${refused.jti}`)).state === "done");
-      expect((await stranger.call<{ result: { ok: boolean; detail: string } }>("GET", `v1/commands/${refused.jti}`)).result).toEqual({
-        jti: refused.jti,
-        from: node.key.kid,
-        ok: false,
-        detail: "refused: unknown or untrusted key",
-        at: expect.any(Number),
-      });
+      await stranger.trust.addLocal(mac.jwk, "Mac mini");
+      expect(await ask(stranger.client, "task.run", { task: "T-03" })).toEqual({ ok: false, detail: "refused: unknown or untrusted key" });
       expect(calls).not.toContain("run p-local T-03");
-      // Trusted here with the code on its screen while the app runs: taken from now on. Taken out again: refused at once.
-      const outcome = async () => {
-        const c = await stranger.command(node.key.kid, "landing-page", "task.run", { task: "T-04" });
-        await until(async () => (await stranger.call<{ state: string }>("GET", `v1/commands/${c.jti}`)).state === "done");
-        return (await stranger.call<{ result: { detail: string } }>("GET", `v1/commands/${c.jti}`)).result.detail;
-      };
-      await aitrack("trust", await deviceCode(stranger.key.jwk));
-      expect(await outcome()).toBe("started T-04");
+      expect(await stranger.reader.doc(PROJECT, "board")).toBeNull();
+      expect((await stranger.reader.events(PROJECT)).events).toEqual([]);
+      // Trusted with the code on its screen while the app runs: taken from now on. Taken out again: refused at once.
+      await aitrack("trust", stranger.code);
+      expect(await ask(stranger.client, "task.run", { task: "T-04" })).toMatchObject({ ok: true });
       await aitrack("untrust", stranger.key.kid);
-      expect(await outcome()).toBe("refused: unknown or untrusted key");
-      // The app does not bring it back when it writes the list itself.
-      const pad = new HubClient({ hub: url, hubId: "hub.test", name: "Pad" }, await deviceKey(new NodeFiles(path.join(dir, "pad"))));
-      await pad.register(undefined, "app");
-      await phone.approve({ kid: pad.key.kid, name: "Pad", kind: "app", jwk: pad.key.jwk });
-      await until(async () => Boolean((await new TrustStore(nodeFiles.trust).load()).get(pad.key.kid)));
+      expect((await ask(stranger.client, "task.run", { task: "T-05" })).detail).toBe("refused: unknown or untrusted key");
+      // Its approval on the hub does not bring it back when the lists are compared again.
+      await cloud.trustChanged();
       expect((await new TrustStore(nodeFiles.trust).load()).get(stranger.key.kid)).toBeUndefined();
 
-      // This computer's policy: only what it allows.
+      // A hub that puts an older board back: the phone does not take it.
+      const old = await phone.client.call<{ rev: number; body: unknown }>("GET", `v1/projects/${PROJECT}/docs/board`);
+      board = { ...board, counts: { total: 3, done: 2 } };
+      await cloud.publishAll();
+      expect((await phone.reader.doc<typeof board>(PROJECT, "board"))?.body.counts).toEqual({ total: 3, done: 2 });
+      const lying = { call: async (m: string, p: string, b?: unknown) => (p.endsWith("/docs/board") ? old : phone.client.call(m, p, b)) } as unknown as HubClient;
+      (phone.reader as unknown as { client: HubClient }).client = lying;
+      expect(await phone.reader.doc(PROJECT, "board")).toBeNull();
+
+      // This computer's policy: only what it allows, from the moment it says so.
       await writeFile(nodeFiles.policy, JSON.stringify({ allow: ["ping"] }));
-      cloud.stop();
-      const again = new CloudNode(nodeFiles, eventsDir, actions);
-      await again.start();
-      try {
-        const blocked = await phone.command(node.key.kid, "landing-page", "task.reply", { task: "T-02", text: "go on" });
-        await until(async () => (await phone.call<{ state: string }>("GET", `v1/commands/${blocked.jti}`)).state === "done");
-        expect((await phone.call<{ result: { detail: string } }>("GET", `v1/commands/${blocked.jti}`)).result.detail).toBe("refused: task.reply is not allowed on this computer");
-        const ping = await phone.command(node.key.kid, "landing-page", "ping");
-        await until(async () => (await phone.call<{ state: string }>("GET", `v1/commands/${ping.jti}`)).state === "done");
-        expect((await phone.call<{ result: { detail: string } }>("GET", `v1/commands/${ping.jti}`)).result.detail).toBe("pong");
-      } finally {
-        again.stop();
-      }
-      // Every command is in this computer's own log.
+      expect((await ask(phone.client, "task.reply", { task: "T-02", text: "go on" })).detail).toBe("refused: task.reply is not allowed on this computer");
+      expect((await ask(phone.client, "ping")).detail).toBe("pong");
+
+      // Every command is in this computer's own log; none of the words is on the hub's disk.
       const log = (await readFile(nodeFiles.log, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { detail: string });
       expect(log.map((l) => l.detail)).toEqual(expect.arrayContaining(["started T-02", "refused: unknown or untrusted key", "pong"]));
+      const disk = await hubDisk();
+      expect(disk).toContain(PROJECT);
+      for (const word of ["Gizli", "T-01", "T-02", "started", "manager.message", "task.run", "ne durumda"]) expect(disk, word).not.toContain(word);
     } finally {
       cloud.stop();
     }
+
+    // Off while the phone approved a device: it catches up when it is back.
+    const watch = await phoneLike("Watch");
+    await watch.client.register(undefined, "app");
+    await phone.client.approve({ kid: watch.key.kid, name: "Watch", kind: "app", jwk: watch.key.jwk });
+    await new Promise((r) => setTimeout(r, 20));
+    const again = new CloudNode(nodeFiles, eventsDir, actions, (m) => logs.push(m));
+    await again.start();
+    try {
+      await until(() => Boolean(again.trust.get(watch.key.kid)?.enc));
+      expect(again.trust.get(watch.key.kid)?.via).toBe(phone.key.kid);
+    } finally {
+      again.stop();
+    }
   });
 
-  it("refuses an envelope the hub could have made up: a key it says is someone's but this computer never trusted", async () => {
-    const files = new NodeFiles(path.join(dir, "lone", "cloud"));
-    const trust = await new TrustStore(files.trust).load();
-    const pair = await generateDeviceKey();
-    const jwk = await exportPublicJwk(pair.publicKey);
-    const kid = await deviceId(jwk);
-    const env = await signEnvelope(pair.privateKey, kid, newPayload("device.trust", "*", { device: { kid, name: "x", kind: "app", jwk } }));
-    const { NonceCache } = await import("@aitrack/core");
-    expect(await trust.apply(env, new NonceCache())).toBe("unknown or untrusted key");
-    expect(trust.list()).toEqual([]);
+  it("gives a project to one computer at a time, and to the next when it stops", { timeout: 60_000 }, async () => {
+    // Two more computers with the same project, approved from the first.
+    const boss = new HubClient({ hub: url, hubId: "hub.test", name: "Mac mini" }, await deviceKey(new NodeFiles(path.join(dir, "node", "cloud"))));
+    const start = async (name: string, lead: "first" | "backup") => {
+      const files = new NodeFiles(path.join(dir, name, "cloud"));
+      await mkdir(files.dir, { recursive: true });
+      await writeFile(files.config, JSON.stringify({ hub: url, hubId: "hub.test", name, lead }));
+      const c = new HubClient({ hub: url, hubId: "hub.test", name }, await deviceKey(files));
+      await c.register(undefined, "node");
+      await boss.approve({ kid: c.key.kid, name, kind: "node", jwk: c.key.jwk });
+      const none = async () => "ok";
+      const node = new CloudNode(files, path.join(dir, name, "events"), {
+        projects: () => [{ key: "p-shared", hubId: "shared", name: "Shared" }],
+        run: none, reply: none, handBack: none, stopRuns: none, stopLook: none, message: none,
+        board: () => ({ v: 1, from: name }),
+        manager: () => null,
+      });
+      const changes: boolean[] = [];
+      node.onLead = () => changes.push(node.leadOf("p-shared").here);
+      await node.start();
+      return { node, kid: c.key.kid, changes, client: c };
+    };
+    const one = await start("one", "first");
+    await until(() => one.changes.at(-1) === true);
+    const two = await start("two", "first");
+    try {
+      await until(() => Boolean(two.node.leadOf("p-shared").holder));
+      expect(two.node.leadOf("p-shared")).toMatchObject({ here: false, holder: one.kid });
+      expect(two.changes).not.toContain(true);
+      // Only the one that manages it publishes it.
+      const by = async () => (await boss.call<{ body?: { kid: string } }>("GET", "v1/projects/shared/docs/board")).body?.kid;
+      await until(async () => (await by()) === one.kid);
+      await two.node.publishAll();
+      expect(await by()).toBe(one.kid);
+      // It stops: the other takes over at once, and publishes over it.
+      one.node.stop();
+      await until(() => two.changes.at(-1) === true, 15_000);
+      expect(two.node.leadOf("p-shared")).toEqual({ here: true });
+      await until(async () => (await by()) === two.kid);
+    } finally {
+      one.node.stop();
+      two.node.stop();
+    }
   });
 });

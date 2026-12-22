@@ -11,6 +11,7 @@ import { GENERATOR_PROVIDERS, type GeneratorProvider, type ProjectGenerator } fr
 import { applyPlan, checkPlan, integrationPrompt, openNotes, taskFromProposal } from "./proposals.ts";
 import { planFolder, type RunManager } from "./runners/runs.ts";
 import type { Supervisor } from "./runners/supervisor.ts";
+import type { CloudAdmin } from "./cloud/admin.ts";
 
 export const VERSION = "0.2.0";
 const MAX_BODY = 1024 * 1024;
@@ -50,6 +51,8 @@ export interface HttpOptions {
   controlToken?: string;
   /** The manager that stands in for the person while they are away. */
   supervisor?: Supervisor;
+  /** This computer and the cloud hub: setting it up, and which devices it trusts. */
+  cloud?: CloudAdmin;
 }
 
 interface Ctx {
@@ -813,6 +816,47 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     control(ctx);
     send(ctx.res, 200, runs().stop(decodeURIComponent(id!)) ?? { stopped: true });
   });
+  // --- the cloud hub: every one of these needs the control token, also to look -----------------------
+  const cloud = (ctx: Ctx): CloudAdmin => {
+    control(ctx);
+    if (!options.cloud) throw new HttpError(404, "Not available.");
+    return options.cloud;
+  };
+  const words = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+  route("GET", "/api/cloud", async (ctx) => send(ctx.res, 200, await cloud(ctx).view()));
+  route("POST", "/api/cloud/connect", async (ctx) => {
+    const admin = cloud(ctx);
+    const b = await readJson(ctx.req);
+    if (!words(b.hub, 500) || !words(b.name, 80)) throw new HttpError(400, "Give the hub's address and a name for this computer.");
+    send(ctx.res, 200, await admin.connect({ hub: words(b.hub, 500), name: words(b.name, 80), hubId: words(b.hubId, 253), setupCode: words(b.setupCode, 100) }));
+  });
+  route("POST", "/api/cloud/approve", async (ctx) => {
+    const admin = cloud(ctx);
+    const b = await readJson(ctx.req);
+    send(ctx.res, 200, await admin.approve(words(b.code, 60), b.strong === true));
+  });
+  route("POST", "/api/cloud/trust", async (ctx) => {
+    const admin = cloud(ctx);
+    const b = await readJson(ctx.req);
+    send(ctx.res, 200, await admin.trustActive(words(b.code, 60), b.strong === true));
+  });
+  route("POST", "/api/cloud/untrust", async (ctx) => {
+    const admin = cloud(ctx);
+    const b = await readJson(ctx.req);
+    send(ctx.res, 200, { trusted: false, had: await admin.untrust(words(b.kid, 60)) });
+  });
+  route("POST", "/api/cloud/revoke", async (ctx) => {
+    const admin = cloud(ctx);
+    const b = await readJson(ctx.req);
+    send(ctx.res, 200, await admin.revoke(words(b.kid, 60)));
+  });
+  route("POST", "/api/cloud/settings", async (ctx) => {
+    const admin = cloud(ctx);
+    const b = await readJson(ctx.req);
+    await admin.change({ ...(typeof b.enabled === "boolean" && { enabled: b.enabled }), ...(b.lead !== undefined && { lead: b.lead as "first" | "backup" | "never" }) });
+    send(ctx.res, 200, await admin.view());
+  });
+
   route("GET", "/api/runs/active", (ctx) => send(ctx.res, 200, { count: options.runs?.activeTotal() ?? 0 }));
   route("GET", "/api/runs/:id/log", (ctx, [id]) =>
     send(ctx.res, 200, runs().log(decodeURIComponent(id!), Number(ctx.url.searchParams.get("after") ?? 0) || 0)),

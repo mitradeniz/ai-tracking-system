@@ -112,7 +112,35 @@ func (d *device) sign(typ, aud string, body any, ttl time.Duration) envelope.Env
 }
 
 func (d *device) register(kind, setup string) (int, map[string]any) {
-	return d.h.call("POST", "/v1/devices", "", map[string]any{"name": "dev " + d.kid[:6], "kind": kind, "jwk": d.jwk, "setupCode": setup})
+	return d.h.call("POST", "/v1/devices", "", map[string]any{"name": "dev " + d.kid[:6], "kind": kind, "jwk": d.jwk, "enc": d.encRecord(), "setupCode": setup})
+}
+
+// encRecord: "this is my encryption key" (a key of its own; here any will do), signed by the device.
+func (d *device) encRecord() envelope.Envelope {
+	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	return d.record(envelope.RecordEnc, map[string]any{"enc": envelope.FromPublicKey(&priv.PublicKey)})
+}
+
+func (d *device) record(typ string, body any) envelope.Envelope {
+	e, err := envelope.SignRecord(d.priv, d.kid, typ, body, d.h.clock.now())
+	if err != nil {
+		d.h.t.Fatal(err)
+	}
+	return e
+}
+
+// sealed: closed content by this device, as the hub sees it (it cannot open it, nor can this test).
+func (d *device) sealed(cipher string) map[string]any {
+	return map[string]any{"v": 1, "kid": d.kid, "key": "a2V5LWlk", "n": "AAAAAAAAAAAAAAAA", "c": cipher, "sig": strings.Repeat("A", 86)}
+}
+
+// box: what a command holds, closed for its target.
+func (d *device) box() map[string]any {
+	return map[string]any{"box": map[string]any{"epk": d.jwk, "n": "AAAAAAAAAAAAAAAA", "c": "Y2xvc2Vk"}}
+}
+
+func (d *device) result(jti string) map[string]any {
+	return map[string]any{"record": d.record(envelope.RecordResult, map[string]any{"cmd": jti, "box": d.box()["box"]})}
 }
 
 func (d *device) login() {
@@ -304,7 +332,7 @@ func TestEventsDocsAndRestart(t *testing.T) {
 		t.Fatalf("bad id: %d", status)
 	}
 	stream := owner.stream("?projects=landing-page")
-	batch := []map[string]any{{"oid": "e1", "event": map[string]any{"type": "started", "task": "T-01"}}, {"oid": "e2", "event": map[string]any{"type": "done", "task": "T-01"}}}
+	batch := []map[string]any{{"oid": "e1", "event": node.sealed("b25l")}, {"oid": "e2", "event": node.sealed("dHdv")}}
 	status, out := h.call("POST", "/v1/projects/landing-page/events", node.token, map[string]any{"events": batch})
 	if status != 200 || out["accepted"].(float64) != 2 || out["last"].(float64) != 2 {
 		t.Fatalf("events: %d %v", status, out)
@@ -320,6 +348,15 @@ func TestEventsDocsAndRestart(t *testing.T) {
 	if status, _ := h.call("POST", "/v1/projects/landing-page/events", node.token, map[string]any{"events": []map[string]any{{"oid": "x", "event": []int{1}}}}); status != 400 {
 		t.Fatalf("not an object: %d", status)
 	}
+	// In the clear, or under another device's name: refused.
+	for name, e := range map[string]any{"clear": map[string]any{"type": "done", "task": "T-01"}, "another's": owner.sealed("b25l"), "with more": map[string]any{"v": 1, "kid": node.kid, "key": "a2V5LWlk", "n": "AAAAAAAAAAAAAAAA", "c": "b25l", "sig": strings.Repeat("A", 86), "title": "x"}} {
+		if status, _ := h.call("POST", "/v1/projects/landing-page/events", node.token, map[string]any{"events": []map[string]any{{"oid": "x", "event": e}}}); status != 400 {
+			t.Fatalf("%s event: %d", name, status)
+		}
+		if status, _ := h.call("PUT", "/v1/projects/landing-page/docs/plan", node.token, map[string]any{"base": 0, "body": e}); status != 400 {
+			t.Fatalf("%s document: %d", name, status)
+		}
+	}
 	if status, _ := h.call("POST", "/v1/projects/nope/events", node.token, map[string]any{"events": batch}); status != 404 {
 		t.Fatalf("unknown project: %d", status)
 	}
@@ -328,13 +365,13 @@ func TestEventsDocsAndRestart(t *testing.T) {
 		t.Fatalf("after: %v", got)
 	}
 	// Documents: a write on an old revision is refused.
-	if status, out := h.call("PUT", "/v1/projects/landing-page/docs/plan", owner.token, map[string]any{"base": 0, "body": map[string]any{"tasks": []any{}}}); status != 200 || out["rev"].(float64) != 1 {
+	if status, out := h.call("PUT", "/v1/projects/landing-page/docs/plan", owner.token, map[string]any{"base": 0, "body": owner.sealed("cGxhbg")}); status != 200 || out["rev"].(float64) != 1 {
 		t.Fatalf("doc: %d %v", status, out)
 	}
-	if status, out := h.call("PUT", "/v1/projects/landing-page/docs/plan", node.token, map[string]any{"base": 0, "body": map[string]any{"tasks": []any{"x"}}}); status != 409 || out["rev"].(float64) != 1 {
+	if status, out := h.call("PUT", "/v1/projects/landing-page/docs/plan", node.token, map[string]any{"base": 0, "body": node.sealed("cGxhbg")}); status != 409 || out["rev"].(float64) != 1 {
 		t.Fatalf("conflict: %d %v", status, out)
 	}
-	h.call("PUT", "/v1/projects/landing-page/docs/plan", node.token, map[string]any{"base": 1, "body": map[string]any{"tasks": []any{"y"}}})
+	h.call("PUT", "/v1/projects/landing-page/docs/plan", node.token, map[string]any{"base": 1, "body": node.sealed("cGxhbjI")})
 	if got := stream.next(t, "doc"); got["name"] != "plan" {
 		t.Fatalf("doc event: %v", got)
 	}
@@ -360,7 +397,7 @@ func TestEventsDocsAndRestart(t *testing.T) {
 	if got["last"].(float64) != 2 {
 		t.Fatalf("after restart: %v", got)
 	}
-	_, out = h2.call("POST", "/v1/projects/landing-page/events", owner.token, map[string]any{"events": []map[string]any{{"oid": "e3", "event": map[string]any{"type": "note"}}}})
+	_, out = h2.call("POST", "/v1/projects/landing-page/events", owner.token, map[string]any{"events": []map[string]any{{"oid": "e3", "event": owner.sealed("bm90ZQ")}}})
 	if out["last"].(float64) != 3 {
 		t.Fatalf("append after restart: %v", out)
 	}
@@ -380,7 +417,7 @@ func TestCommandsGoOnlyThroughSignatures(t *testing.T) {
 	owner, node := pair(t, h)
 	nodeStream := node.stream("")
 	ownerStream := owner.stream("")
-	cmd := owner.sign(envelope.TypeCmd, node.kid, map[string]any{"project": "landing-page", "action": "ping"}, time.Minute)
+	cmd := owner.sign(envelope.TypeCmd, node.kid, owner.box(), time.Minute)
 	status, out := h.call("POST", "/v1/commands", owner.token, map[string]any{"envelope": cmd})
 	if status != 202 || out["delivered"] != true {
 		t.Fatalf("command: %d %v", status, out)
@@ -394,27 +431,34 @@ func TestCommandsGoOnlyThroughSignatures(t *testing.T) {
 	}
 	jti, _ := env.Peek()
 	// Only the target answers it, once; its sender hears.
-	if status, _ := h.call("POST", "/v1/commands/"+jti.Jti+"/result", owner.token, map[string]any{"ok": true}); status != 404 {
+	if status, _ := h.call("POST", "/v1/commands/"+jti.Jti+"/result", owner.token, owner.result(jti.Jti)); status != 404 {
 		t.Fatalf("result from the sender: %d", status)
 	}
-	if status, _ := h.call("POST", "/v1/commands/"+jti.Jti+"/result", node.token, map[string]any{"ok": true, "detail": "pong"}); status != 200 {
+	// Not signed by it, or about another command: refused.
+	for name, body := range map[string]any{"unsigned": map[string]any{"ok": true}, "another's": owner.result(jti.Jti), "another command's": node.result("some-other-command")} {
+		if status, _ := h.call("POST", "/v1/commands/"+jti.Jti+"/result", node.token, body); status != 400 {
+			t.Fatalf("%s result: %d", name, status)
+		}
+	}
+	answer := node.result(jti.Jti)
+	if status, _ := h.call("POST", "/v1/commands/"+jti.Jti+"/result", node.token, answer); status != 200 {
 		t.Fatalf("result: %d", status)
 	}
-	if res := ownerStream.next(t, "result"); res["detail"] != "pong" || res["from"] != node.kid {
+	if res := ownerStream.next(t, "result"); res["record"].(map[string]any)["payload"] != answer["record"].(envelope.Envelope).Payload || res["from"] != node.kid {
 		t.Fatalf("result event: %v", res)
 	}
-	if status, _ := h.call("POST", "/v1/commands/"+jti.Jti+"/result", node.token, map[string]any{"ok": true}); status != 409 {
+	if status, _ := h.call("POST", "/v1/commands/"+jti.Jti+"/result", node.token, node.result(jti.Jti)); status != 409 {
 		t.Fatalf("second result: %d", status)
 	}
 	// The same envelope again, someone else's envelope, a bad signature, an expired one: refused.
 	if status, out := h.call("POST", "/v1/commands", owner.token, map[string]any{"envelope": cmd}); status != 400 || out["error"] != "replayed" {
 		t.Fatalf("replay: %d %v", status, out)
 	}
-	other := owner.sign(envelope.TypeCmd, node.kid, map[string]any{"project": "p", "action": "ping"}, time.Minute)
+	other := owner.sign(envelope.TypeCmd, node.kid, owner.box(), time.Minute)
 	if status, _ := h.call("POST", "/v1/commands", node.token, map[string]any{"envelope": other}); status != 403 {
 		t.Fatalf("someone else's: %d", status)
 	}
-	bad := owner.sign(envelope.TypeCmd, node.kid, map[string]any{"project": "p", "action": "ping"}, time.Minute)
+	bad := owner.sign(envelope.TypeCmd, node.kid, owner.box(), time.Minute)
 	bad.Sig = "A" + bad.Sig[1:]
 	if bad.Sig == cmd.Sig {
 		bad.Sig = "B" + bad.Sig[1:]
@@ -422,16 +466,21 @@ func TestCommandsGoOnlyThroughSignatures(t *testing.T) {
 	if status, out := h.call("POST", "/v1/commands", owner.token, map[string]any{"envelope": bad}); status != 400 || out["error"] != "bad signature" {
 		t.Fatalf("bad signature: %d %v", status, out)
 	}
-	toStranger := owner.sign(envelope.TypeCmd, "d_AAAAAAAAAAAAAAAAAAAAAA", map[string]any{"project": "p", "action": "ping"}, time.Minute)
+	// A command the hub could read is not carried.
+	open := owner.sign(envelope.TypeCmd, node.kid, map[string]any{"project": "p", "action": "manager.message", "args": map[string]any{"text": "secret"}}, time.Minute)
+	if status, _ := h.call("POST", "/v1/commands", owner.token, map[string]any{"envelope": open}); status != 400 {
+		t.Fatalf("a command in the clear: %d", status)
+	}
+	toStranger := owner.sign(envelope.TypeCmd, "d_AAAAAAAAAAAAAAAAAAAAAA", owner.box(), time.Minute)
 	if status, _ := h.call("POST", "/v1/commands", owner.token, map[string]any{"envelope": toStranger}); status != 404 {
 		t.Fatalf("unknown target: %d", status)
 	}
 	// Sent while the node is away: delivered when it comes back, unless it expired.
 	nodeStream.res.Body.Close()
 	time.Sleep(50 * time.Millisecond)
-	later := owner.sign(envelope.TypeCmd, node.kid, map[string]any{"project": "p", "action": "ping"}, time.Minute)
+	later := owner.sign(envelope.TypeCmd, node.kid, owner.box(), time.Minute)
 	h.call("POST", "/v1/commands", owner.token, map[string]any{"envelope": later})
-	soon := owner.sign(envelope.TypeCmd, node.kid, map[string]any{"project": "p", "action": "ping"}, 2*time.Second)
+	soon := owner.sign(envelope.TypeCmd, node.kid, owner.box(), 2*time.Second)
 	h.call("POST", "/v1/commands", owner.token, map[string]any{"envelope": soon})
 	h.clock.add(5 * time.Second)
 	back := node.stream("")
@@ -484,8 +533,8 @@ func TestLimits(t *testing.T) {
 	h := newHubWith(t, t.TempDir(), nil, 0)
 	owner, _ := pair(t, h)
 	h.call("PUT", "/v1/projects/demo", owner.token, map[string]any{"name": "Demo"})
-	big := strings.Repeat("x", 70<<10)
-	if status, _ := h.call("POST", "/v1/projects/demo/events", owner.token, map[string]any{"events": []map[string]any{{"oid": "1", "event": map[string]any{"text": big}}}}); status != 400 {
+	big := strings.Repeat("eHh4", 40<<10)
+	if status, _ := h.call("POST", "/v1/projects/demo/events", owner.token, map[string]any{"events": []map[string]any{{"oid": "1", "event": owner.sealed(big)}}}); status != 400 {
 		t.Fatalf("event too big: %d", status)
 	}
 	huge := strings.Repeat("x", 2<<20)
@@ -515,7 +564,7 @@ func TestStateDocumentsKeepTheirLastRevisions(t *testing.T) {
 	owner, _ := pair(t, h)
 	h.call("PUT", "/v1/projects/demo", owner.token, map[string]any{"name": "Demo"})
 	for i := 0; i < 105; i++ {
-		if status, out := h.call("PUT", "/v1/projects/demo/docs/board", owner.token, map[string]any{"base": i, "body": map[string]any{"n": i}}); status != 200 {
+		if status, out := h.call("PUT", "/v1/projects/demo/docs/board", owner.token, map[string]any{"base": i, "body": owner.sealed("Ym9hcmQ")}); status != 200 {
 			t.Fatalf("put %d: %d %v", i, status, out)
 		}
 	}
@@ -537,7 +586,81 @@ func TestStateDocumentsKeepTheirLastRevisions(t *testing.T) {
 	if doc["rev"].(float64) != 105 {
 		t.Fatalf("latest: %v", doc)
 	}
-	if status, _ := h2.call("PUT", "/v1/projects/demo/docs/board", owner.token, map[string]any{"base": 105, "body": map[string]any{"n": 105}}); status != 200 {
+	if status, _ := h2.call("PUT", "/v1/projects/demo/docs/board", owner.token, map[string]any{"base": 105, "body": owner.sealed("Ym9hcmQ")}); status != 200 {
 		t.Fatalf("put after restart: %d", status)
+	}
+}
+
+func TestKeysAreGivenToActiveDevicesAndGoneWithThem(t *testing.T) {
+	dir := t.TempDir()
+	h := newHub(t, dir, nil)
+	owner, node := pair(t, h)
+	h.call("PUT", "/v1/projects/demo", owner.token, map[string]any{"name": "demo"})
+	third := h.newDevice()
+	third.register("app", "")
+	grant := func(from *device, project, key, to string) envelope.Envelope {
+		return from.record(envelope.RecordGrant, map[string]any{"project": project, "key": key, "to": to, "box": from.box()["box"]})
+	}
+	post := func(d *device, grants ...envelope.Envelope) int {
+		status, _ := h.call("POST", "/v1/projects/demo/keys", d.token, map[string]any{"grants": grants})
+		return status
+	}
+	stream := owner.stream("")
+	if status := post(node, grant(node, "demo", "key-one", owner.kid)); status != 200 {
+		t.Fatalf("grant: %d", status)
+	}
+	if got := stream.next(t, "key"); got["from"] != node.kid || got["key"] != "key-one" {
+		t.Fatalf("key event: %v", got)
+	}
+	// Signed by another device, for another project, for a device that waits, or for nobody.
+	if post(owner, grant(node, "demo", "key-one", owner.kid)) != 400 || post(node, grant(node, "other", "key-one", owner.kid)) != 400 {
+		t.Fatal("a grant is the sender's own, for this project")
+	}
+	if post(node, grant(node, "demo", "key-one", third.kid)) != 404 || post(node) != 400 {
+		t.Fatal("only active devices get keys")
+	}
+	count := func(d *device) int {
+		_, out := h.call("GET", "/v1/projects/demo/keys", d.token, nil)
+		return len(out["grants"].([]any))
+	}
+	post(node, grant(node, "demo", "key-one", owner.kid)) // again: replaced
+	post(node, grant(node, "demo", "key-two", owner.kid))
+	if count(owner) != 2 || count(node) != 0 {
+		t.Fatalf("grants: %d for the owner, %d for the node", count(owner), count(node))
+	}
+	_, given := h.call("GET", "/v1/projects/demo/keys?given=1", node.token, nil)
+	if list := given["given"].([]any); len(list) != 2 || list[1].(map[string]any)["key"] != "key-two" || list[1].(map[string]any)["record"] != nil {
+		t.Fatalf("given: %v", given)
+	}
+	// Kept over a restart; gone when the device is revoked.
+	h.http.CloseClientConnections()
+	h.http.Close()
+	h.srv.Close()
+	h2 := newHub(t, dir, nil)
+	owner.h, node.h, h = h2, h2, h2
+	owner.login()
+	node.login()
+	if count(owner) != 2 {
+		t.Fatal("grants are kept")
+	}
+	h.call("POST", "/v1/devices/revoke", node.token, map[string]any{"envelope": node.sign(envelope.TypeRevoke, "*", map[string]any{"kid": owner.kid}, time.Minute)})
+	_, given = h.call("GET", "/v1/projects/demo/keys?given=1", node.token, nil)
+	if list := given["given"].([]any); len(list) != 0 {
+		t.Fatalf("a revoked device's keys: %v", given)
+	}
+}
+
+func TestRegisteringNeedsTheDevicesOwnEncryptionKey(t *testing.T) {
+	h := newHub(t, t.TempDir(), nil)
+	a, b := h.newDevice(), h.newDevice()
+	reg := func(enc any) int {
+		status, _ := h.call("POST", "/v1/devices", "", map[string]any{"name": "a", "kind": "app", "jwk": a.jwk, "enc": enc})
+		return status
+	}
+	if reg(nil) != 400 || reg(b.encRecord()) != 400 || reg(a.record(envelope.RecordEnc, map[string]any{"enc": map[string]any{"kty": "EC"}})) != 400 || reg(a.record(envelope.RecordResult, map[string]any{"enc": a.jwk})) != 400 {
+		t.Fatal("registered without its own signed encryption key")
+	}
+	if status := reg(a.encRecord()); status != 202 {
+		t.Fatalf("register: %d", status)
 	}
 }

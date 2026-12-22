@@ -330,6 +330,15 @@ export interface RunnerState {
     next?: string;
   }>;
   hooks: ReturnType<typeof hookSnippets>;
+  /** Another computer manages the project now, or it is not known yet which one does (cloud version). */
+  lead?: LeadInfo;
+}
+
+/** Who manages a project: this computer, or another one (its name). */
+export interface LeadInfo {
+  here: boolean;
+  name?: string;
+  waiting?: boolean;
 }
 
 /** How often the model of an open window is looked up, and before it is known. */
@@ -633,6 +642,7 @@ export class RunManager extends EventEmitter {
           ...(w.watchUntil && w.watchUntil > Date.now() && { watching: `${w.watchWhat ?? "what it started"} (until ${new Date(w.watchUntil).toTimeString().slice(0, 5)})` }),
         })),
       hooks: hookSnippets(this.manager.serverUrl),
+      ...(!this.lead(key).here && { lead: this.lead(key) }),
     };
   }
 
@@ -2593,8 +2603,21 @@ export class RunManager extends EventEmitter {
 
   // ---- automatic dispatch -----------------------------------------------------------------------
 
+  /**
+   * Whether this computer manages the project now (the cloud version: one computer at a time does).
+   * Automatic dispatch and the manager start nothing by themselves where it does not; what the person
+   * asks for here is done all the same.
+   */
+  lead: (key: string) => LeadInfo = () => ({ here: true });
+
+  /** This computer started or stopped managing a project. */
+  leadChanged(key: string): void {
+    this.emit("runners", { key });
+    this.scheduleAuto(key);
+  }
+
   private scheduleAuto(key: string): void {
-    if (this.closed || !this.store.project(key).autoDispatch) return;
+    if (this.closed || !this.store.project(key).autoDispatch || !this.lead(key).here) return;
     clearTimeout(this.autoTimers.get(key));
     const timer = setTimeout(() => {
       this.autoTimers.delete(key);
@@ -2607,7 +2630,7 @@ export class RunManager extends EventEmitter {
   /** Gives each free chat with a runner its most urgent ready task, within the project's limit. */
   async autoDispatch(key: string): Promise<string[]> {
     const settings = this.store.project(key);
-    if (this.closed || !settings.autoDispatch || this.autoBusy.has(key)) return [];
+    if (this.closed || !settings.autoDispatch || this.autoBusy.has(key) || !this.lead(key).here) return [];
     this.autoBusy.add(key);
     const started: string[] = [];
     try {
@@ -2623,6 +2646,8 @@ export class RunManager extends EventEmitter {
       const withPerson = new Set([...this.withPerson(key).values()].map((w) => w.agent));
       for (const view of board.agents) {
         if (withPerson.has(view.agent.id)) continue;
+        // Another computer took the project over meanwhile.
+        if (!this.lead(key).here) break;
         if (this.activeCount(key) >= settings.maxConcurrent) break;
         const agent = view.agent.id;
         const runner = settings.chats[agent];

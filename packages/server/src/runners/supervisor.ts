@@ -542,7 +542,8 @@ export class Supervisor extends EventEmitter {
     } catch {
       return;
     }
-    if (!enabled) return;
+    // Another computer manages the project now: it looks, this one does not.
+    if (!enabled || !this.runs.lead(key).here) return;
     if (this.busy.has(key)) {
       this.dirty.add(key);
       return;
@@ -617,7 +618,7 @@ export class Supervisor extends EventEmitter {
     const pending = this.pending.get(key) ?? [];
     const messages = pending.map((m) => m.text);
     const asked = messages.length > 0;
-    if (trigger === "auto" && !settings.enabled && !asked) return null;
+    if (trigger === "auto" && !asked && (!settings.enabled || !this.runs.lead(key).here)) return null;
     if (this.busy.has(key)) {
       if (trigger === "manual" && !asked) throw new HttpError(409, "The manager is already looking at this project.");
       this.dirty.add(key);
@@ -740,6 +741,8 @@ export class Supervisor extends EventEmitter {
       if (ended.stalled) throw new LookEnded("stalled", ended);
       if (ended.state !== "done" || !ended.answer) throw new LookEnded("failed", ended, ended.error || "The manager gave no answer.");
       const answer = parseAnswer(ended.answer);
+      // Another computer took the project over while it thought: its decisions would be made twice.
+      if (!asked && trigger === "auto" && !this.runs.lead(key).here) throw new LookEnded("failed", ended, "Another computer manages this project now.");
       run.summary = answer.summary;
       if (answer.reply) run.reply = answer.reply;
       // What it decided is carried out now: a moment, and never cut in half.

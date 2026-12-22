@@ -4,9 +4,11 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { deviceCode, deviceId, exportPublicJwk, generateDeviceKey, peekPayload, type Envelope, type PublicJwk } from "@aitrack/core";
+import { deviceCode, deviceId, encKeyRecord, exportPublicJwk, generateDeviceKey, generateEncKey, newPayload, peekPayload, signEnvelope, type Envelope, type PublicJwk } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
-import { DEFAULT_POLICY, readPolicy } from "../src/cloud/node.ts";
+import { startServer } from "../src/index.ts";
+import { Lead } from "../src/cloud/lead.ts";
+import { DEFAULT_POLICY, HubError, readPolicy, TrustStore, type HubDevice } from "../src/cloud/node.ts";
 
 // What a hub that was taken over could do while the person approves a device: it answers as it likes.
 let dir: string;
@@ -41,13 +43,16 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-const device = async (): Promise<{ kid: string; jwk: PublicJwk }> => {
-  const jwk = await exportPublicJwk((await generateDeviceKey()).publicKey);
-  return { kid: await deviceId(jwk), jwk };
+const device = async () => {
+  const pair = await generateDeviceKey();
+  const jwk = await exportPublicJwk(pair.publicKey);
+  const kid = await deviceId(jwk);
+  return { kid, jwk, sign: pair.privateKey, enc: await encKeyRecord(pair.privateKey, kid, await exportPublicJwk((await generateEncKey()).publicKey)) };
 };
+type Device = Awaited<ReturnType<typeof device>>;
 const trusted = async () => JSON.parse(await readFile(path.join(dir, "cloud", "trust.json"), "utf8").catch(() => '{"keys":[]}')).keys as { kid: string }[];
 
-const row = (d: { kid: string; jwk: PublicJwk }, more: object = {}) => ({ kid: d.kid, name: "Phone", kind: "app", jwk: d.jwk, state: "pending", ...more });
+const row = (d: Pick<Device, "kid" | "jwk" | "enc">, more: object = {}) => ({ kid: d.kid, name: "Phone", kind: "app", jwk: d.jwk, enc: d.enc, state: "pending", ...more });
 
 describe("approving a device over a hub that was taken over", () => {
   it("does not take the hub's own key under the phone's id", async () => {
@@ -55,7 +60,7 @@ describe("approving a device over a hub that was taken over", () => {
     const attacker = await device();
     const code = await deviceCode(phone.jwk);
     for (const [command, state] of [["approve", "pending"], ["trust", "active"]] as const) {
-      devices = [row({ kid: phone.kid, jwk: attacker.jwk }, { state, pairCode: code })];
+      devices = [row({ ...attacker, kid: phone.kid }, { state, pairCode: code })];
       await expect(cloudCommand([command, code, "--data-dir", dir])).rejects.toThrow(/do not approve anything/);
     }
     expect(await trusted()).toEqual([]);
@@ -66,7 +71,7 @@ describe("approving a device over a hub that was taken over", () => {
     const phone = await device();
     const attacker = await device();
     // The real phone is listed under a wrong id, next to a key of the hub under the phone's id.
-    devices = [row({ kid: phone.kid, jwk: attacker.jwk }), row({ kid: attacker.kid, jwk: phone.jwk }), { kid: "x", jwk: null }];
+    devices = [row({ ...attacker, kid: phone.kid }), row({ ...phone, kid: attacker.kid }), { kid: "x", jwk: null }];
     await cloudCommand(["approve", ...(await deviceCode(phone.jwk)).toLowerCase().split("-"), "--data-dir", dir]);
     expect((await trusted()).map((k) => k.kid)).toEqual([phone.kid]);
     // What it signed for the other computers is the phone's key too.
@@ -79,10 +84,21 @@ describe("approving a device over a hub that was taken over", () => {
     devices = [row(phone, { strong: true })];
     await expect(cloudCommand(["approve", phone.kid, "--data-dir", dir])).rejects.toThrow(/16 characters/);
     await expect(cloudCommand(["approve", "123456", "--data-dir", dir])).rejects.toThrow(/16 characters/);
-    await expect(cloudCommand(["approve", await deviceCode(phone.jwk), "--data-dir", dir])).rejects.toThrow(/--strong/);
+    await expect(cloudCommand(["approve", await deviceCode(phone.jwk), "--data-dir", dir])).rejects.toThrow(/Face ID/);
     expect(await trusted()).toEqual([]);
     await cloudCommand(["approve", await deviceCode(phone.jwk), "--strong", "--data-dir", dir]);
     expect(await trusted()).toMatchObject([{ kid: phone.kid, strong: true }]);
+  });
+
+  it("does not approve a device whose encryption key the hub changed", async () => {
+    const phone = await device();
+    const attacker = await device();
+    // Under the phone's own code, with an encryption key the phone did not sign: what this computer publishes would be the attacker's to read.
+    for (const enc of [attacker.enc, { ...attacker.enc, kid: phone.kid }, undefined]) {
+      devices = [row({ ...phone, enc: enc as Device["enc"] })];
+      await expect(cloudCommand(["approve", await deviceCode(phone.jwk), "--data-dir", dir])).rejects.toThrow(/encryption key/);
+    }
+    expect(await trusted()).toEqual([]);
   });
 
   it("never prints a waiting device's code, and shows names without control characters", async () => {
@@ -111,6 +127,226 @@ describe("this computer's policy", () => {
     for (const bad of ['{"allow": ["ping"],}', "", "null", "[]", '{"allow": "ping"}', '{"projects": "landing-page"}']) {
       await writeFile(file, bad);
       expect(await readPolicy(file), bad).toEqual({ allow: ["ping"] });
+    }
+  });
+});
+
+describe("the trust list, from what the hub kept", () => {
+  const minutes = (n: number) => Date.now() + n * 60_000;
+  const trust = (by: Device, d: Device, at: number, more: object = {}) => signEnvelope(by.sign, by.kid, newPayload("device.trust", "*", { device: { kid: d.kid, name: "Pad", kind: "app", jwk: d.jwk, ...more } }, 60_000, at));
+  const revoke = (by: Device, kid: string, at: number) => signEnvelope(by.sign, by.kid, newPayload("device.revoke", "*", { kid }, 60_000, at));
+  const listed = (d: Device, more: Partial<HubDevice> = {}): HubDevice => ({ kid: d.kid, name: "Pad", kind: "app", jwk: d.jwk, enc: d.enc, state: "active", ...more });
+  const store = async (phone: Device) => {
+    const t = new TrustStore(path.join(dir, "t", "trust.json"));
+    await t.addLocal(phone.jwk, "Phone");
+    return t;
+  };
+
+  it("takes approvals and revocations from while it was off, in the order they were signed", async () => {
+    const [phone, pad, old, stranger] = [await device(), await device(), await device(), await device()];
+    const t = await store(phone);
+    // Listed the wrong way round; one approved and revoked again; one approved by nobody trusted here.
+    const list = [
+      listed(old, { state: "revoked", revocation: await revoke(phone, old.kid, minutes(-10)), approval: await trust(phone, old, minutes(-30)) }),
+      listed(pad, { approval: await trust(phone, pad, minutes(-20)) }),
+      listed(stranger, { approval: await trust(stranger, stranger, minutes(-5)) }),
+    ];
+    expect(await t.sync(list)).toBe(true);
+    expect(t.list().map((k) => k.kid).sort()).toEqual([phone.kid, pad.kid].sort());
+    expect(t.get(pad.kid)).toMatchObject({ via: phone.kid, enc: { kty: "EC" } });
+    expect(await t.sync(list)).toBe(false);
+  });
+
+  it("never lets the hub bring a device back that was revoked or taken out here", async () => {
+    const [phone, pad] = [await device(), await device()];
+    const t = await store(phone);
+    const approval = await trust(phone, pad, minutes(-30));
+    expect(await t.apply(approval)).toBe("trusted");
+    expect(await t.apply(await revoke(phone, pad.kid, minutes(-10)))).toBe("revoked 1");
+    // The old approval again, also after a restart; and with the revocation held back.
+    expect(await t.apply(approval)).toBe("taken out since");
+    const restarted = await new TrustStore(path.join(dir, "t", "trust.json")).load();
+    await restarted.sync([listed(pad, { approval })]);
+    expect(restarted.get(pad.kid)).toBeUndefined();
+    // Taken out by the person here: an approval from before does not count either.
+    await t.addLocal(pad.jwk, "Pad");
+    await t.remove(pad.kid);
+    expect(await t.apply(approval)).toBe("taken out since");
+    // Trusted again by the person: an old revocation does not take it away.
+    await t.addLocal(pad.jwk, "Pad");
+    expect(await t.apply(await revoke(phone, pad.kid, minutes(-10)))).toBe("trusted again since");
+    expect(t.get(pad.kid)).toBeDefined();
+  });
+
+  it("drops with a device what it brought in, and keeps what the person added", async () => {
+    const [phone, pad, watch] = [await device(), await device(), await device()];
+    const t = await store(phone);
+    await t.apply(await trust(phone, pad, minutes(-30), { strong: true }));
+    await t.apply(await trust(pad, watch, minutes(-20)));
+    // Strong only when a strong key says so; an approval of a device trusted already changes nothing.
+    expect(t.get(pad.kid)?.strong).toBeUndefined();
+    expect(await t.apply(await trust(pad, phone, minutes(-10)))).toBe("trusted already");
+    expect(t.get(phone.kid)?.via).toBe("local");
+    await t.remove(pad.kid);
+    expect(t.list().map((k) => k.kid)).toEqual([phone.kid]);
+    expect(await t.apply(await trust(pad, watch, minutes(0)))).toBe("unknown or untrusted key");
+  });
+
+  it("does not take an encryption key the device did not sign", async () => {
+    const [phone, attacker] = [await device(), await device()];
+    const t = await store(phone);
+    await t.sync([listed(phone, { enc: attacker.enc })]);
+    expect(t.get(phone.kid)?.enc).toBeUndefined();
+    await t.sync([listed(phone)]);
+    expect(t.get(phone.kid)?.enc).toBeDefined();
+  });
+});
+
+describe("which computer manages a project", () => {
+  /** One lease on a hub that can be cut off, with a clock the test moves. */
+  class FakeHub {
+    now = 1_000_000;
+    down = new Set<string>();
+    lease = { holder: "", until: 0, epoch: 0 };
+    seekers = new Set<string>();
+    client(me: string) {
+      return {
+        call: async <T,>(method: string, p: string): Promise<T> => {
+          if (this.down.has(me)) throw new Error("no network");
+          const l = this.lease;
+          if (l.until < this.now) l.holder = "";
+          if (method === "DELETE") {
+            if (l.holder === me) l.holder = "";
+            return {} as T;
+          }
+          if (method === "POST") {
+            if (l.holder && l.holder !== me) {
+              this.seekers.add(me);
+              throw new HubError(409, "held");
+            }
+            this.lease = { holder: me, until: this.now + 30_000, epoch: l.epoch + 1 };
+          } else if (p.endsWith("seek=1")) this.seekers.add(me);
+          return { ...this.lease, holder: this.lease.holder || undefined, seekers: [...this.seekers].filter((k) => k !== this.lease.holder) } as T;
+        },
+      };
+    }
+  }
+  const lead = (hub: FakeHub, me: string, role: "first" | "backup" | "never" = "first", clock = { wall: () => hub.now, steady: () => hub.now }) =>
+    new Lead(hub.client(me), me, path.join(dir, `lead-${me}.json`), () => role, () => undefined, clock);
+  const pass = async (hub: FakeHub, ms: number, ...all: Lead[]) => {
+    for (let t = 0; t < ms; t += 10_000) {
+      hub.now += 10_000;
+      for (const l of all) await l.tick(["p"]);
+    }
+  };
+
+  it("waits for the hub's first answer, and is alone when nobody else wants the project", async () => {
+    const hub = new FakeHub();
+    hub.down.add("a");
+    const a = lead(hub, "a");
+    await a.tick(["p"]);
+    expect(a.state("p")).toEqual({ here: false, waiting: true });
+    // The hub does not answer: a computer nobody shares the project with goes on without it.
+    await pass(hub, 20_000, a);
+    expect(a.leads("p")).toBe(true);
+  });
+
+  it("stops before another can take over when it loses the hub, and does not come back beside it", async () => {
+    const hub = new FakeHub();
+    const [a, b] = [lead(hub, "a"), lead(hub, "b")];
+    await a.tick(["p"]);
+    await b.tick(["p"]);
+    await pass(hub, 20_000, a, b);
+    expect([a.leads("p"), b.state("p")]).toEqual([true, { here: false, holder: "a" }]);
+    hub.down.add("a");
+    for (let i = 0; i < 12; i += 1) {
+      await pass(hub, 10_000, a, b);
+      expect(a.leads("p") && b.leads("p"), `both at ${i}`).toBe(false);
+    }
+    expect([a.leads("p"), b.leads("p")]).toEqual([false, true]);
+    // Also after a restart without the hub: it remembers that another one wants the project.
+    const restarted = await lead(hub, "a").load();
+    await pass(hub, 20_000, restarted, b);
+    expect(restarted.state("p")).toEqual({ here: false, waiting: true });
+    hub.down.clear();
+    await pass(hub, 10_000, restarted, b);
+    expect([restarted.leads("p"), b.leads("p")]).toEqual([false, true]);
+  });
+
+  it("does not think it still leads after the computer slept", async () => {
+    const hub = new FakeHub();
+    let steady = 0;
+    const a = lead(hub, "a", "first", { wall: () => hub.now, steady: () => steady });
+    const b = lead(hub, "b");
+    await a.tick(["p"]);
+    await b.tick(["p"]);
+    await a.tick(["p"]);
+    // The steady clock stood still while it slept.
+    hub.now += 3_600_000;
+    steady += 5;
+    expect(a.leads("p")).toBe(false);
+  });
+
+  it("lets a backup in only when nobody else takes it, and one that never manages not at all", async () => {
+    const hub = new FakeHub();
+    const [backup, never] = [lead(hub, "backup", "backup"), lead(hub, "never", "never")];
+    await backup.tick(["p"]);
+    await never.tick(["p"]);
+    expect([backup.leads("p"), never.leads("p")]).toEqual([true, false]);
+    const other = new FakeHub();
+    const [first, second] = [lead(other, "first"), lead(other, "second", "backup")];
+    await second.tick(["p"]);
+    await first.tick(["p"]);
+    await second.tick(["p"]);
+    expect([first.leads("p"), second.leads("p")]).toEqual([true, false]);
+    // The holder knows that a backup waits, so without the hub it does not go on alone.
+    await pass(other, 10_000, first, second);
+    other.down.add("first");
+    await pass(other, 40_000, first);
+    expect(first.leads("p")).toBe(false);
+    await pass(other, 40_000, second);
+    expect(second.leads("p")).toBe(true);
+  });
+});
+
+describe("the app's own cloud screen", () => {
+  it("shows nothing and changes nothing without the control token; with it, sets up, approves and takes out", { timeout: 30_000 }, async () => {
+    const token = "0123456789abcdef0123456789abcdef";
+    const data = path.join(dir, "app");
+    const running = await startServer({ port: 0, dataDir: data, controlToken: token, watch: false });
+    const call = async (method: string, p: string, body?: unknown, auth = true) => {
+      const res = await fetch(`${running.url}${p}`, { method, headers: { "content-type": "application/json", ...(auth && { "x-aitrack-token": token }) }, ...(body !== undefined && { body: JSON.stringify(body) }) });
+      return { status: res.status, json: (await res.json()) as Record<string, never> & { error?: string } };
+    };
+    try {
+      for (const [m, p] of [["GET", ""], ["POST", "/connect"], ["POST", "/approve"], ["POST", "/trust"], ["POST", "/untrust"], ["POST", "/revoke"], ["POST", "/settings"]] as const) {
+        expect((await call(m, `/api/cloud${p}`, m === "POST" ? { code: "x", kid: "x", hub, name: "x" } : undefined, false)).status, p).toBe(401);
+      }
+      expect((await call("GET", "/api/cloud")).json).toEqual({ configured: false });
+      for (const bad of ["http://hub.example.com", "ftp://hub", "not a url", "https://me:secret@hub.example.com"]) expect((await call("POST", "/api/cloud/connect", { hub: bad, name: "Mac" })).status, bad).toBe(400);
+      expect((await call("GET", "/api/cloud")).json).toEqual({ configured: false });
+      expect((await call("POST", "/api/cloud/connect", { hub, name: "Mac", setupCode: "x" })).json).toMatchObject({ state: "active" });
+
+      const phone = await device();
+      devices = [row(phone)];
+      const view = (await call("GET", "/api/cloud")).json as unknown as { code: string; devices: { kid: string; state: string }[] };
+      expect(view).toMatchObject({ configured: true, enabled: true, name: "Mac", lead: "first" });
+      expect(view.devices).toEqual([{ kid: phone.kid, name: "Phone", kind: "app", state: "pending" }]);
+      // The waiting device's code is not in what the screen gets: it cannot be copied from there.
+      expect(JSON.stringify(view)).not.toContain(await deviceCode(phone.jwk));
+      // Nothing private of this computer is either.
+      const secret = JSON.parse(await readFile(path.join(data, "cloud", "device.json"), "utf8")) as { d: string; enc: { d: string } };
+      for (const s of [secret.d, secret.enc.d]) expect(JSON.stringify(view)).not.toContain(s);
+      expect((await call("POST", "/api/cloud/approve", { code: view.code })).status).toBe(404);
+      expect((await call("POST", "/api/cloud/approve", { code: await deviceCode(phone.jwk) })).json).toMatchObject({ kid: phone.kid, trusted: { by: "you" } });
+      devices = [row(phone, { state: "active" })];
+      expect((await call("GET", "/api/cloud")).json).toMatchObject({ devices: [{ kid: phone.kid, trusted: { name: "Phone" } }] });
+      expect((await call("POST", "/api/cloud/untrust", { kid: phone.kid })).json).toMatchObject({ had: true });
+      expect((await call("POST", "/api/cloud/settings", { lead: "always" })).status).toBe(400);
+      expect((await call("POST", "/api/cloud/settings", { lead: "backup", enabled: false })).json).toMatchObject({ lead: "backup", enabled: false });
+      expect(running.cloud).toBeNull();
+    } finally {
+      await running.close();
     }
   });
 });

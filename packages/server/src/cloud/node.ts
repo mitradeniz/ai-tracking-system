@@ -4,42 +4,62 @@
  *
  * What a node does:
  * - signs in to the hub with its own key (a P-256 key in ~/.aitrack/cloud/device.json, 0600);
- * - sends its projects' events to the hub (each once: the hub drops one it already has);
+ * - sends its projects' events to the hub (each once: the hub drops one it already has), and the
+ *   board and the manager's state for the phone: all of it closed for the devices it trusts, so the
+ *   hub stores what it cannot read (content.ts);
  * - listens for commands and runs the ones that are signed by a key this computer trusts, are for
  *   it, are still valid, were not seen before and that its policy allows. The hub cannot change any
- *   of that: trust is kept here, in ~/.aitrack/cloud/trust.json, and grows only by the person's
- *   choice on this computer or by an approval signed by a key already trusted here.
+ *   of that: trust is kept here (trust.ts);
+ * - manages a project only while it holds the project's lead lease (lead.ts).
  */
 
-import { appendFile, mkdir, open, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { appendFile, open, readFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import {
+  boxJson,
   COMMAND_ACTIONS,
   deviceId,
+  encKeyOf,
+  encKeyRecord,
   exportPrivateJwk,
   exportPublicJwk,
   generateDeviceKey,
+  generateEncKey,
+  grantKey,
   hubProjectId,
+  importEncPrivateJwk,
   importPrivateJwk,
+  MAX_PAYLOAD_CHARS,
   newPayload,
   NonceCache,
   parseCommand,
   parseEnvelope,
   peekPayload,
+  publicJwk,
+  sealContent,
   signEnvelope,
+  signRecord,
+  unboxJson,
   validJwk,
   verifyEnvelope,
+  verifyRecord,
   type CommandAction,
+  type ContentKey,
   type CryptoKeyLike,
   type DeviceKind,
-  type DeviceTrustBody,
   type Envelope,
   type PublicJwk,
   type Board,
   type ProjectFile,
 } from "@aitrack/core";
 import { createHash } from "node:crypto";
+import { ContentKeys, HubReader } from "./content.ts";
+import { Lead, RENEW_MS, type LeadRole, type LeadState } from "./lead.ts";
+import { readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
+
+export { ContentKeys, HubReader } from "./content.ts";
+export { TrustStore, type HubDevice, type TrustedKey } from "./trust.ts";
 
 export interface CloudConfig {
   /** The hub's address, e.g. https://hub.aitrackingsystem.com */
@@ -49,17 +69,8 @@ export interface CloudConfig {
   /** This computer's name on the hub. */
   name: string;
   enabled?: boolean;
-}
-
-export interface TrustedKey {
-  kid: string;
-  jwk: PublicJwk;
-  name: string;
-  /** Its key asks for the person each time it signs: it may send the commands marked "high". */
-  strong?: boolean;
-  /** "local": the person added it on this computer; else the id of the trusted key that approved it. */
-  via: string;
-  addedAt: string;
+  /** Whether this computer manages projects others have too: before them, after them, or never. Default: first. */
+  lead?: LeadRole;
 }
 
 export interface Policy {
@@ -183,123 +194,42 @@ export class NodeFiles {
   get log() {
     return path.join(this.dir, "commands.jsonl");
   }
-}
-
-async function readJson<T>(file: string, fallback: T): Promise<T> {
-  try {
-    return JSON.parse(await readFile(file, "utf8")) as T;
-  } catch {
-    return fallback;
+  get keys() {
+    return path.join(this.dir, "keys.json");
   }
-}
-
-/** Writes a file only its owner can read, whole, renamed into place. */
-async function writeSecretJson(file: string, value: unknown): Promise<void> {
-  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
-  await rename(tmp, file);
+  get lead() {
+    return path.join(this.dir, "lead.json");
+  }
 }
 
 export interface DeviceKey {
   kid: string;
   jwk: PublicJwk;
   sign: CryptoKeyLike;
+  /** Its encryption key: a pair of its own, stated to others in a record signed with the first. */
+  enc: PublicJwk;
+  encPrivate: CryptoKeyLike;
 }
 
-/** This computer's key: read, or made once (the private part never leaves this file). */
+type PrivateJwk = PublicJwk & { d: string };
+const isPrivate = (k: unknown): k is PrivateJwk => validJwk(k) && typeof (k as { d?: unknown }).d === "string";
+
+/** This computer's keys: read, or made once (the private parts never leave this file). */
 export async function deviceKey(files: NodeFiles): Promise<DeviceKey> {
-  const saved = await readJson<(PublicJwk & { d: string }) | null>(files.key, null);
-  if (saved && validJwk(saved) && typeof saved.d === "string") {
-    return { kid: await deviceId(saved), jwk: { kty: "EC", crv: "P-256", x: saved.x, y: saved.y }, sign: await importPrivateJwk(saved) };
+  const saved = await readJson<(PrivateJwk & { enc?: PrivateJwk }) | null>(files.key, null);
+  let sign: PrivateJwk;
+  if (isPrivate(saved)) sign = { ...publicJwk(saved), d: saved.d };
+  else {
+    // A key file that is there but cannot be read is not written over: that would be another device.
+    if (existsSync(files.key)) throw new Error(`This computer's key file cannot be read: ${files.key}`);
+    sign = await exportPrivateJwk((await generateDeviceKey(true)).privateKey);
   }
-  const pair = await generateDeviceKey(true);
-  const priv = await exportPrivateJwk(pair.privateKey);
-  const jwk = await exportPublicJwk(pair.publicKey);
-  await writeSecretJson(files.key, priv);
-  return { kid: await deviceId(jwk), jwk, sign: await importPrivateJwk(priv) };
-}
-
-/**
- * The keys this computer takes commands from. The file is the truth: `aitrack cloud …` changes it
- * while the app runs, so it is read again before each decision (a key taken out stops counting at
- * once, and the app never writes back one that was taken out).
- */
-export class TrustStore {
-  private keys = new Map<string, TrustedKey>();
-  constructor(private readonly file: string) {}
-
-  async load(): Promise<this> {
-    const saved = await readJson<{ keys?: TrustedKey[] }>(this.file, {});
-    this.keys = new Map((saved.keys ?? []).filter((k) => validJwk(k.jwk)).map((k) => [k.kid, k]));
-    return this;
+  let enc = saved?.enc;
+  if (!isPrivate(enc)) {
+    enc = await exportPrivateJwk((await generateEncKey(true)).privateKey);
+    await writeSecretJson(files.key, { ...sign, enc });
   }
-
-  private async save(): Promise<void> {
-    await writeSecretJson(this.file, { keys: [...this.keys.values()] });
-  }
-
-  list(): TrustedKey[] {
-    return [...this.keys.values()];
-  }
-
-  get(kid: string): TrustedKey | undefined {
-    return this.keys.get(kid);
-  }
-
-  /** The person trusts a key on this computer (after typing the code the other device shows). */
-  async addLocal(jwk: PublicJwk, name: string, strong = false): Promise<TrustedKey> {
-    await this.load();
-    const kid = await deviceId(jwk);
-    const key: TrustedKey = { kid, jwk: { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y }, name, ...(strong && { strong }), via: "local", addedAt: new Date().toISOString() };
-    this.keys.set(kid, key);
-    await this.save();
-    return key;
-  }
-
-  async remove(kid: string): Promise<boolean> {
-    await this.load();
-    const had = this.keys.delete(kid);
-    if (had) await this.save();
-    return had;
-  }
-
-  /**
-   * An approval or a revocation the hub passed on: taken only when signed by a key trusted here.
-   * A revoked key is dropped, and with it every key it brought in.
-   */
-  async apply(value: unknown, seen: NonceCache): Promise<string> {
-    const env = parseEnvelope(value);
-    const peek = env && peekPayload(env);
-    if (!env || !peek) return "malformed";
-    await this.load();
-    const ok = await verifyEnvelope(env, (kid) => this.keys.get(kid)?.jwk, { aud: "*", types: ["device.trust", "device.revoke"], allowBroadcast: true, seen });
-    if (!ok.ok) return ok.error;
-    if (ok.payload.typ === "device.trust") {
-      const d = (ok.payload.body as DeviceTrustBody).device;
-      if (!d || !validJwk(d.jwk) || (await deviceId(d.jwk)) !== d.kid) return "malformed device";
-      // A key that is not "strong" cannot bring in one that is.
-      const strong = Boolean(d.strong) && Boolean(this.keys.get(ok.kid)?.strong);
-      this.keys.set(d.kid, { kid: d.kid, jwk: { kty: "EC", crv: "P-256", x: d.jwk.x, y: d.jwk.y }, name: String(d.name ?? "device").slice(0, 80), ...(strong && { strong }), via: ok.kid, addedAt: new Date().toISOString() });
-      await this.save();
-      return "trusted";
-    }
-    const gone = String((ok.payload.body as { kid?: unknown }).kid ?? "");
-    const drop = new Set([gone]);
-    // Keys it approved go too (and theirs).
-    for (let grew = true; grew; ) {
-      grew = false;
-      for (const k of this.keys.values()) {
-        if (!drop.has(k.kid) && drop.has(k.via)) {
-          drop.add(k.kid);
-          grew = true;
-        }
-      }
-    }
-    for (const kid of drop) this.keys.delete(kid);
-    await this.save();
-    return `revoked ${drop.size}`;
-  }
+  return { kid: await deviceId(sign), jwk: publicJwk(sign), sign: await importPrivateJwk(sign), enc: publicJwk(enc), encPrivate: await importEncPrivateJwk(enc) };
 }
 
 /** Reads the hub's server-sent events from a fetch response. */
@@ -352,6 +282,9 @@ export class HubClient {
         method,
         headers: { "content-type": "application/json", ...(auth && this.token && { authorization: `Bearer ${this.token}` }) },
         ...(body !== undefined && { body: JSON.stringify(body) }),
+        // A redirect would take the session's token somewhere else.
+        redirect: "error",
+        signal: AbortSignal.timeout(20_000),
       });
       const json = (await res.json().catch(() => ({}))) as T & { error?: string };
       if (res.status === 401 && auth && attempt === 0) {
@@ -368,11 +301,12 @@ export class HubClient {
    * Registers this device: with the setup code it is the hub's first device, else it waits for
    * approval. "strong": its key asks for the person each time it signs (a phone's biometric key).
    */
-  register(setupCode?: string, kind: DeviceKind = "node", strong = false) {
+  async register(setupCode?: string, kind: DeviceKind = "node", strong = false) {
+    const enc = await encKeyRecord(this.key.sign, this.key.kid, this.key.enc);
     return this.call<{ kid: string; state: string; pairUntil?: number }>(
       "POST",
       "v1/devices",
-      { name: this.config.name, kind, jwk: this.key.jwk, ...(strong && { strong }), ...(setupCode && { setupCode }) },
+      { name: this.config.name, kind, jwk: this.key.jwk, enc, ...(strong && { strong }), ...(setupCode && { setupCode }) },
       false,
     );
   }
@@ -395,19 +329,42 @@ export class HubClient {
     return this.call("POST", "v1/devices/revoke", { envelope });
   }
 
-  /** Sends a command signed by this computer (to another computer). */
-  async command(to: string, project: string, action: CommandAction, args?: Record<string, unknown>) {
-    const envelope = await signEnvelope(this.key.sign, this.key.kid, newPayload("command", to, { project, action, ...(args && { args }) }, 60_000));
+  /** The devices on the hub, each under the id its own key gives. */
+  async devices(): Promise<HubDevice[]> {
+    const { devices } = await this.call<{ devices?: HubDevice[] }>("GET", "v1/devices");
+    const out: HubDevice[] = [];
+    for (const d of devices ?? []) if (validJwk(d?.jwk)) out.push({ ...d, kid: await deviceId(d.jwk) });
+    return out;
+  }
+
+  /** Sends a command signed by this device and closed for the computer it is for. */
+  async command(to: { kid: string; enc: PublicJwk }, project: string, action: CommandAction, args?: Record<string, unknown>) {
+    const box = await boxJson("command", this.key.kid, to.kid, to.enc, { project, action, ...(args && { args }) });
+    const envelope = await signEnvelope(this.key.sign, this.key.kid, newPayload("command", to.kid, { box }, 60_000));
+    if (envelope.payload.length > MAX_PAYLOAD_CHARS) throw new Error("The message is too long to send.");
     return this.call<{ jti: string; delivered: boolean }>("POST", "v1/commands", { envelope });
+  }
+
+  /** How a command went, as the computer it was for signed it; null while it has not answered. */
+  async result(jti: string, from: { kid: string; jwk: PublicJwk }): Promise<CommandOutcome | null> {
+    const c = await this.call<{ state: string; result?: { record?: Envelope } }>("GET", `v1/commands/${jti}`);
+    return c.state === "done" ? this.openResult(jti, from, c.result?.record) : null;
+  }
+
+  async openResult(jti: string, from: { kid: string; jwk: PublicJwk }, record: unknown): Promise<CommandOutcome | null> {
+    const p = await verifyRecord<{ cmd?: unknown; box?: unknown }>(record, from.jwk, "result");
+    if (!p || p.body.cmd !== jti) return null;
+    const o = (await unboxJson(`result:${jti}`, from.kid, this.key.kid, this.key.encPrivate, p.body.box)) as Partial<CommandOutcome> | undefined;
+    return o && typeof o.ok === "boolean" ? { ok: o.ok, detail: String(o.detail ?? "") } : null;
   }
 
   /** The stream of events, commands and results; ends when the connection does. */
   async stream(query: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>> {
     if (!this.token) await this.signIn();
-    let res = await this.fetchImpl(this.url(`v1/stream${query}`), { headers: { authorization: `Bearer ${this.token}`, accept: "text/event-stream" }, signal });
+    let res = await this.fetchImpl(this.url(`v1/stream${query}`), { headers: { authorization: `Bearer ${this.token}`, accept: "text/event-stream" }, redirect: "error", signal });
     if (res.status === 401) {
       await this.signIn();
-      res = await this.fetchImpl(this.url(`v1/stream${query}`), { headers: { authorization: `Bearer ${this.token}`, accept: "text/event-stream" }, signal });
+      res = await this.fetchImpl(this.url(`v1/stream${query}`), { headers: { authorization: `Bearer ${this.token}`, accept: "text/event-stream" }, redirect: "error", signal });
     }
     if (!res.ok || !res.body) throw new HubError(res.status, `stream: HTTP ${res.status}`);
     return res.body;
@@ -426,19 +383,20 @@ export interface CommandOutcome {
 export class CommandRunner {
   private seen = new NonceCache();
   constructor(
-    private readonly me: string,
+    private readonly me: { kid: string; encPrivate: CryptoKeyLike },
     private readonly trust: TrustStore,
     private readonly policy: () => Policy | Promise<Policy>,
     private readonly actions: NodeActions,
+    private readonly leads: (hubId: string) => boolean = () => true,
   ) {}
 
   async run(value: unknown): Promise<CommandOutcome & { jti?: string; from?: string; action?: string; project?: string }> {
     const env = parseEnvelope(value) as Envelope | null;
     const jti = env ? peekPayload(env)?.jti : undefined;
     await this.trust.load();
-    const v = await verifyEnvelope(value, (kid) => this.trust.get(kid)?.jwk, { aud: this.me, types: ["command"], seen: this.seen });
+    const v = await verifyEnvelope(value, (kid) => this.trust.get(kid)?.jwk, { aud: this.me.kid, types: ["command"], seen: this.seen });
     if (!v.ok) return { ok: false, detail: `refused: ${v.error}`, jti, from: env?.kid };
-    const cmd = parseCommand(v.payload.body);
+    const cmd = parseCommand(await unboxJson("command", v.kid, this.me.kid, this.me.encPrivate, (v.payload.body as { box?: unknown }).box));
     if (!cmd) return { ok: false, detail: "refused: not a command this app knows", jti, from: v.kid };
     const base = { jti, from: v.kid, action: cmd.action, project: cmd.project };
     if (COMMAND_ACTIONS[cmd.action] === "high" && !this.trust.get(v.kid)?.strong) return { ...base, ok: false, detail: "refused: this needs a key that asks for the person (Face ID, fingerprint)" };
@@ -448,6 +406,8 @@ export class CommandRunner {
     if (cmd.action === "ping") return { ...base, ok: true, detail: "pong" };
     const local = this.actions.projects().find((p) => p.hubId === cmd.project);
     if (!local) return { ...base, ok: false, detail: "this computer does not have that project" };
+    // The manager of a project is on one computer at a time: this one may not be it any more.
+    if ((cmd.action === "manager.message" || cmd.action === "manager.stop") && !this.leads(cmd.project)) return { ...base, ok: false, detail: "another computer manages this project now: send it again" };
     const arg = (name: string) => (typeof cmd.args?.[name] === "string" ? (cmd.args[name] as string) : "");
     try {
       switch (cmd.action) {
@@ -484,26 +444,23 @@ export class EventPusher {
     private readonly client: HubClient,
     private readonly files: NodeFiles,
     private readonly eventsDir: string,
+    /** Closes one event for the devices this computer trusts. */
+    private readonly seal: (hubId: string, slot: string, seq: number, body: unknown) => Promise<unknown>,
   ) {}
 
   /** Sends what is new in one project's events file; returns how many the hub took. */
-  async push(key: string, hubId: string, name: string): Promise<number> {
+  async push(key: string, hubId: string): Promise<number> {
     const file = path.join(this.eventsDir, `${key}.jsonl`);
     if (!existsSync(file)) return 0;
-    const state = await readJson<{ offsets?: Record<string, number>; projects?: Record<string, boolean> }>(this.files.state, {});
+    const state = await readJson<{ offsets?: Record<string, number>; lines?: Record<string, number> }>(this.files.state, {});
     const offsets = state.offsets ?? {};
-    if (!state.projects?.[hubId]) {
-      await this.client.call("PUT", `v1/projects/${hubId}`, { name });
-      state.projects = { ...state.projects, [hubId]: true };
-    }
+    const lineOf = (state.lines ??= {});
     let offset = offsets[key] ?? 0;
     const size = (await stat(file)).size;
     // A file that got shorter was rewritten: from the start again (the hub drops what it has).
-    if (size < offset) offset = 0;
-    if (size === offset) {
-      await writeSecretJson(this.files.state, { ...state, offsets });
-      return 0;
-    }
+    if (size < offset || lineOf[key] === undefined) offset = 0;
+    if (offset === 0) lineOf[key] = 0;
+    if (size === offset) return 0;
     const fh = await open(file, "r");
     let taken = 0;
     try {
@@ -514,36 +471,57 @@ export class EventPusher {
       if (end < 0) return 0;
       const lines = text.slice(0, end).split("\n");
       const batch: Array<{ oid: string; event: unknown }> = [];
+      let batchBytes = 0;
       let consumed = 0;
+      let line = lineOf[key]!;
       const flush = async () => {
         if (!batch.length) return;
         const r = await this.client.call<{ accepted: number }>("POST", `v1/projects/${hubId}/events`, { events: batch });
         taken += r.accepted ?? 0;
         batch.length = 0;
+        batchBytes = 0;
         offsets[key] = offset + consumed;
+        lineOf[key] = line;
         await writeSecretJson(this.files.state, { ...state, offsets });
       };
-      for (const line of lines) {
-        consumed += Buffer.byteLength(line, "utf8") + 1;
-        if (!line.trim()) continue;
+      for (const text of lines) {
+        const bytes = Buffer.byteLength(text, "utf8");
+        // The hub takes 4 MB at a time; closed content is a third longer.
+        if (batchBytes + bytes > 2_500_000) await flush();
+        consumed += bytes + 1;
+        line += 1;
+        if (!text.trim()) continue;
         let event: { id?: unknown } | null = null;
         try {
-          event = JSON.parse(line) as { id?: unknown };
+          event = JSON.parse(text) as { id?: unknown };
         } catch {
           continue;
         }
-        if (!event || typeof event !== "object" || typeof event.id !== "string" || Buffer.byteLength(line) > 60_000) continue;
-        batch.push({ oid: event.id, event });
+        if (!event || typeof event !== "object" || typeof event.id !== "string" || !event.id || bytes > 60_000) continue;
+        const oid = /^[\w.:-]{1,128}$/.test(event.id) ? event.id : `h.${createHash("sha256").update(event.id).digest("base64url")}`;
+        batch.push({ oid, event: await this.seal(hubId, `event:${oid}`, line, event) });
+        batchBytes += bytes;
         if (batch.length >= 200) await flush();
       }
       await flush();
       offsets[key] = offset + consumed;
+      lineOf[key] = line;
       await writeSecretJson(this.files.state, { ...state, offsets });
     } finally {
       await fh.close();
     }
     return taken;
   }
+}
+
+/** How the cloud side is doing, for the app's own screen. */
+export interface CloudStatus {
+  hub: string;
+  name: string;
+  kid: string;
+  connected: boolean;
+  /** Why it is not connected, when it is not. */
+  error?: string;
 }
 
 /** The node: signs in, sends events, runs commands; reconnects until stopped. */
@@ -556,11 +534,27 @@ export class CloudNode {
   private runner!: CommandRunner;
   private pusher!: EventPusher;
   private client!: HubClient;
-  private applySeen = new NonceCache();
+  private config!: CloudConfig;
+  private keys!: ContentKeys;
+  private lead!: Lead;
+  private leading = false;
+  /** The content key used last per project, for a moment: many events are closed in a row. */
+  private warm = new Map<string, { key: ContentKey; until: number }>();
+  private leadTimer: NodeJS.Timeout | null = null;
+  /** The hub's devices as of the last look: who is active, and their encryption keys. */
+  private devices: HubDevice[] = [];
+  private connected = false;
+  private lastError: string | undefined;
+  /** Projects the hub knows (it is told once per start). */
+  private told = new Set<string>();
   /** What was published last per project and document: its revision and a hash of its body. */
   private published = new Map<string, { rev: number; hash: string }>();
+  private lastSeq = 0;
   private publishing = false;
   private publishAgain = false;
+  private keyWork = new Map<string, Promise<ContentKey>>();
+  /** Called with a local project's key when this computer starts or stops managing it. */
+  onLead: (key: string) => void = () => undefined;
 
   constructor(
     private readonly files: NodeFiles,
@@ -578,17 +572,120 @@ export class CloudNode {
     if (!config || config.enabled === false || !config.hub || !config.hubId) return false;
     const key = await deviceKey(this.files);
     await this.trust.load();
+    this.config = config;
     this.client = new HubClient(config, key, this.fetchImpl);
-    this.runner = new CommandRunner(key.kid, this.trust, () => readPolicy(this.files.policy), this.actions);
-    this.pusher = new EventPusher(this.client, this.files, this.eventsDir);
+    this.keys = new ContentKeys(this.files.keys);
+    this.lead = await new Lead(this.client, key.kid, this.files.lead, () => config.lead ?? "first", (p) => this.leadChanged(p)).load();
+    this.runner = new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.lead.leads(p));
+    this.pusher = new EventPusher(this.client, this.files, this.eventsDir, (p, slot, seq, body) => this.seal(p, slot, seq, body));
+    this.leadTimer = setInterval(() => void this.leadTick(), RENEW_MS);
+    this.leadTimer.unref?.();
     void this.loop();
     return true;
   }
 
   stop(): void {
+    if (this.stopped) return;
     this.stopped = true;
+    if (this.leadTimer) clearInterval(this.leadTimer);
+    if (this.connected) void this.lead?.leave();
     this.abort?.abort();
   }
+
+  status(): CloudStatus {
+    return { hub: this.config.hub, name: this.config.name, kid: this.client.key.kid, connected: this.connected, ...(!this.connected && this.lastError && { error: this.lastError }) };
+  }
+
+  /** The device that manages a project by its local key; a project the hub does not know is this computer's. */
+  leadOf(key: string): LeadState & { name?: string } {
+    const p = this.actions.projects().find((x) => x.key === key);
+    if (!p) return { here: true };
+    const s = this.lead.state(p.hubId);
+    return s.holder ? { ...s, name: this.trust.get(s.holder)?.name ?? s.holder } : s;
+  }
+
+  private leadChanged(hubId: string): void {
+    // Whoever manages it publishes it: everything again, over what the other computer wrote last.
+    for (const k of [...this.published.keys()]) if (k.startsWith(`${hubId}/`)) this.published.delete(k);
+    for (const p of this.actions.projects()) if (p.hubId === hubId) this.onLead(p.key);
+    void this.publishAll();
+  }
+
+  private async leadTick(): Promise<void> {
+    if (this.stopped || this.leading) return;
+    this.leading = true;
+    try {
+      const projects = this.actions.projects().map((p) => p.hubId);
+      if (this.connected) for (const p of projects) await this.tell(p).catch(() => undefined);
+      await this.lead.tick(projects);
+    } finally {
+      this.leading = false;
+    }
+  }
+
+  /** The hub learns a project's id; its name stays with the devices (it is in the board). */
+  private async tell(hubId: string): Promise<void> {
+    if (this.told.has(hubId)) return;
+    await this.client.call("PUT", `v1/projects/${hubId}`, { name: hubId });
+    this.told.add(hubId);
+  }
+
+  // --- closing content ---------------------------------------------------------------------------
+
+  /** The hub's device list, checked against this computer's own trust. */
+  private async lookAtDevices(): Promise<void> {
+    // Not itself: what others say about this computer is for them.
+    this.devices = (await this.client.devices()).filter((d) => d.kid !== this.client.key.kid);
+    this.warm.clear();
+    if (await this.trust.sync(this.devices)) this.log("cloud: the devices this computer trusts changed");
+  }
+
+  /** This computer's key for a project, given to every device it trusts. One at a time per project. */
+  private contentKey(hubId: string): Promise<ContentKey> {
+    const before = this.keyWork.get(hubId) ?? Promise.resolve(null);
+    const next = before.catch(() => null).then(async () => {
+      await this.trust.load();
+      const trusted = this.trust.list();
+      const { key, missing } = await this.keys.mine(hubId, new Set(trusted.map((t) => t.kid)));
+      const active = new Set(this.devices.filter((d) => d.state === "active").map((d) => d.kid));
+      const ready = trusted.filter((t) => t.enc && active.has(t.kid) && missing.includes(t.kid));
+      if (ready.length) {
+        const me = this.client.key;
+        const grants = await Promise.all(ready.map((t) => grantKey(me.sign, me.kid, hubId, key, { kid: t.kid, enc: t.enc! })));
+        try {
+          await this.client.call("POST", `v1/projects/${hubId}/keys`, { grants });
+          await this.keys.given(hubId, key.id, [...(await this.keys.givenTo(hubId)), ...ready.map((t) => t.kid)]);
+        } catch (e) {
+          // One of them was revoked meanwhile, or the hub is gone: the content is closed for them all the
+          // same, and the key is given on the next look.
+          if (!(e instanceof HubError)) throw e;
+          this.log(`cloud: could not give a key: ${e.message}`);
+        }
+      }
+      return key;
+    });
+    this.keyWork.set(hubId, next);
+    return next;
+  }
+
+  private async seal(hubId: string, slot: string, seq: number, body: unknown): Promise<unknown> {
+    const me = this.client.key;
+    let w = this.warm.get(hubId);
+    if (!w || w.until < Date.now()) {
+      w = { key: await this.contentKey(hubId), until: Date.now() + 1000 };
+      this.warm.set(hubId, w);
+    }
+    return sealContent(me.sign, me.kid, w.key, hubId, slot, { at: Date.now(), seq, body });
+  }
+
+  /** The hub may have lost grants (restored from a backup): what it does not have is given again. */
+  private async checkGiven(hubId: string): Promise<void> {
+    const { key } = await this.keys.mine(hubId, new Set(this.trust.list().map((t) => t.kid)));
+    const { given } = await this.client.call<{ given?: Array<{ to: string; key: string }> }>("GET", `v1/projects/${hubId}/keys?given=1`);
+    await this.keys.given(hubId, key.id, (given ?? []).filter((g) => g.key === key.id).map((g) => g.to));
+  }
+
+  // --- sending -----------------------------------------------------------------------------------
 
   /** A project's events changed: send what is new (one push at a time; a change meanwhile pushes again). */
   async pushAll(): Promise<void> {
@@ -601,7 +698,10 @@ export class CloudNode {
     try {
       do {
         this.pushAgain = false;
-        for (const p of this.actions.projects()) await this.pusher.push(p.key, p.hubId, p.name);
+        for (const p of this.actions.projects()) {
+          await this.tell(p.hubId);
+          await this.pusher.push(p.key, p.hubId);
+        }
       } while (this.pushAgain && !this.stopped);
     } catch (e) {
       this.log(`cloud: could not send events: ${(e as Error).message}`);
@@ -610,9 +710,9 @@ export class CloudNode {
     }
   }
 
-  /** Publishes each project's board and manager state when they changed (one at a time). */
+  /** Publishes the board and the manager's state of the projects this computer manages, when they changed. */
   async publishAll(): Promise<void> {
-    if (!this.client) return;
+    if (!this.client || this.stopped) return;
     if (this.publishing) {
       this.publishAgain = true;
       return;
@@ -622,6 +722,8 @@ export class CloudNode {
       do {
         this.publishAgain = false;
         for (const p of this.actions.projects()) {
+          if (!this.lead.leads(p.hubId)) continue;
+          await this.tell(p.hubId);
           await this.publish(p.hubId, "board", this.actions.board(p.key));
           await this.publish(p.hubId, "manager", this.actions.manager(p.key));
         }
@@ -635,18 +737,24 @@ export class CloudNode {
 
   private async publish(project: string, name: string, body: unknown): Promise<void> {
     if (body === undefined || body === null) return;
-    const hash = createHash("sha256").update(JSON.stringify(body)).digest("hex");
-    const key = `${project}/${name}`;
-    let last = this.published.get(key);
+    // A new key counts as a change: what is there was closed for a device that is not trusted any more.
+    const { id } = await this.contentKey(project);
+    if (this.warm.get(project)?.key.id !== id) this.warm.delete(project);
+    const hash = createHash("sha256").update(id).update(JSON.stringify(body)).digest("hex");
+    const place = `${project}/${name}`;
+    let last = this.published.get(place);
     if (last?.hash === hash) return;
     if (!last) {
-      const cur = await this.client.call<{ rev?: number }>("GET", `v1/projects/${project}/docs/${name}`).catch(() => ({ rev: 0 }));
+      const cur = await this.client.call<{ rev?: number }>("GET", `v1/projects/${project}/docs/${name}`);
       last = { rev: cur.rev ?? 0, hash: "" };
     }
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      // Grows over restarts too, so a reader can tell an older one put back in its place.
+      this.lastSeq = Math.max(this.lastSeq + 1, Date.now());
+      const sealed = await this.seal(project, `doc:${name}`, this.lastSeq, body);
       try {
-        const r = await this.client.call<{ rev: number }>("PUT", `v1/projects/${project}/docs/${name}`, { base: last.rev, body });
-        this.published.set(key, { rev: r.rev, hash });
+        const r = await this.client.call<{ rev: number }>("PUT", `v1/projects/${project}/docs/${name}`, { base: last.rev, body: sealed });
+        this.published.set(place, { rev: r.rev, hash });
         return;
       } catch (e) {
         if (!(e instanceof HubError) || e.status !== 409 || attempt > 0) throw e;
@@ -657,10 +765,20 @@ export class CloudNode {
     }
   }
 
+  // --- the connection ----------------------------------------------------------------------------
+
   private async loop(): Promise<void> {
     let wait = 1000;
     while (!this.stopped) {
       try {
+        await this.lookAtDevices();
+        this.connected = true;
+        this.lastError = undefined;
+        for (const p of this.actions.projects()) {
+          await this.tell(p.hubId);
+          await this.checkGiven(p.hubId);
+        }
+        await this.leadTick();
         await this.pushAll();
         await this.publishAll();
         this.abort = new AbortController();
@@ -670,9 +788,14 @@ export class CloudNode {
           if (this.stopped) break;
           await this.handle(e.name, e.data);
         }
+        this.lastError = "the connection ended";
       } catch (e) {
+        this.lastError = (e as Error).message;
         if (!this.stopped) this.log(`cloud: ${(e as Error).message}; trying again in ${Math.round(wait / 1000)} s`);
       }
+      this.connected = false;
+      // The hub may have been set up anew: it is told the projects again.
+      this.told.clear();
       if (this.stopped) break;
       await new Promise((r) => setTimeout(r, wait));
       wait = Math.min(wait * 2, 60_000);
@@ -687,15 +810,42 @@ export class CloudNode {
     } catch {
       return;
     }
-    if (name === "device" && value.envelope) {
-      const what = await this.trust.apply(value.envelope, this.applySeen);
-      if (what !== "unknown or untrusted key") this.log(`cloud: device ${String(value.kid)}: ${what}`);
+    if (name === "device") {
+      // Approved or revoked: checked with the whole list, which has the new device's encryption key too.
+      await this.trustChanged().catch((e: Error) => this.log(`cloud: ${e.message}`));
+      return;
+    }
+    if (name === "lease" && value.name === "lead") {
+      const holder = typeof value.holder === "string" && value.holder ? value.holder : undefined;
+      this.lead.noted(String(value.project), holder);
+      if (!holder) void this.leadTick();
       return;
     }
     if (name !== "command") return;
     const outcome = await this.runner.run(value.envelope);
     await appendFile(this.files.log, JSON.stringify({ at: new Date().toISOString(), ...outcome }) + "\n", { mode: 0o600 }).catch(() => undefined);
-    if (outcome.jti) await this.client.call("POST", `v1/commands/${outcome.jti}/result`, { ok: outcome.ok, detail: outcome.detail }).catch(() => undefined);
+    if (outcome.jti && outcome.from) await this.answer(outcome.jti, outcome.from, outcome).catch((e: Error) => this.log(`cloud: could not answer a command: ${e.message}`));
+  }
+
+  /** The person changed the trust list, or an approval or revocation came: the keys follow at once. */
+  async trustChanged(): Promise<void> {
+    if (!this.client) return;
+    await this.lookAtDevices();
+    await this.publishAll();
+  }
+
+  /** The outcome goes back signed by this computer and closed for the device that asked. */
+  private async answer(jti: string, to: string, outcome: CommandOutcome): Promise<void> {
+    const me = this.client.key;
+    let enc = this.trust.get(to)?.enc;
+    if (!enc) {
+      // Not trusted here (its command was refused): told so all the same, with the key it registered.
+      const d = this.devices.find((x) => x.kid === to) ?? (await this.client.devices()).find((x) => x.kid === to);
+      enc = (d && (await encKeyOf(d.enc, d.jwk))) ?? undefined;
+    }
+    if (!enc) return;
+    const box = await boxJson(`result:${jti}`, me.kid, to, enc, { ok: outcome.ok, detail: clip(outcome.detail, 4000) });
+    await this.client.call("POST", `v1/commands/${jti}/result`, { record: await signRecord(me.sign, me.kid, "result", { cmd: jti, box }) });
   }
 }
 
