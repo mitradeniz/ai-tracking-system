@@ -4,24 +4,30 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 // gets: file and folder dialogs, "show in folder", moving a project file to the Trash, the
 // floating window, updates and the control token that lets it start agents. Everything else goes
 // through the HTTP API.
+const test = process.argv.includes("--aitrack-test");
+
 contextBridge.exposeInMainWorld("aitrackDesktop", {
   isDesktop: true,
   platform: process.platform,
   /** True when the window is translucent and the page should let the material show through. */
   vibrancy: process.argv.includes("--aitrack-vibrancy"),
+  /** The test version (npm run desktop:test): marked as such, and without updates. */
+  test,
   setTheme: (theme: "dark" | "light" | "system"): Promise<void> => ipcRenderer.invoke("aitrack:set-theme", String(theme)),
   controlToken: (): Promise<string | null> => ipcRenderer.invoke("aitrack:control-token"),
-  updates: {
-    check: (): Promise<unknown> => ipcRenderer.invoke("aitrack:update-check"),
-    run: (): Promise<unknown> => ipcRenderer.invoke("aitrack:update-run"),
-    progress: (): Promise<unknown> => ipcRenderer.invoke("aitrack:update-progress"),
-    /** The menu's "Check for Updates…" asks the window to show the updates section. */
-    onOpen: (callback: () => void): (() => void) => {
-      const listener = () => callback();
-      ipcRenderer.on("aitrack:open-updates", listener);
-      return () => ipcRenderer.removeListener("aitrack:open-updates", listener);
-    },
-  },
+  updates: test
+    ? undefined
+    : {
+        check: (): Promise<unknown> => ipcRenderer.invoke("aitrack:update-check"),
+        run: (): Promise<unknown> => ipcRenderer.invoke("aitrack:update-run"),
+        progress: (): Promise<unknown> => ipcRenderer.invoke("aitrack:update-progress"),
+        /** The menu's "Check for Updates…" asks the window to show the updates section. */
+        onOpen: (callback: () => void): (() => void) => {
+          const listener = () => callback();
+          ipcRenderer.on("aitrack:open-updates", listener);
+          return () => ipcRenderer.removeListener("aitrack:open-updates", listener);
+        },
+      },
   openProjectDialog: (): Promise<string | null> => ipcRenderer.invoke("aitrack:open-dialog"),
   saveProjectDialog: (defaultName: string): Promise<string | null> =>
     ipcRenderer.invoke("aitrack:save-dialog", String(defaultName)),

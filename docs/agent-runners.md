@@ -257,10 +257,10 @@ Sessions you open by hand can report turn starts and ends. Add the snippet the r
 ```json
 {
   "hooks": {
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "curl -s -m 3 -X POST 'http://127.0.0.1:4317/api/hook?tool=claude' -H 'Content-Type: application/json' -H \"X-Aitrack-Chat: ${AITRACK_CHAT:-}\" -H \"X-Aitrack-Run: ${AITRACK_RUN:-}\" --data-binary @- >/dev/null 2>&1 || true" }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "curl -s -m 3 -X POST 'http://127.0.0.1:4317/api/hook?tool=claude' -H 'Content-Type: application/json' -H \"X-Aitrack-Chat: ${AITRACK_CHAT:-}\" -H \"X-Aitrack-Run: ${AITRACK_RUN:-}\" --data-binary @- >/dev/null 2>&1 || true" }] }],
-    "Notification": [{ "hooks": [{ "type": "command", "command": "curl -s -m 3 -X POST 'http://127.0.0.1:4317/api/hook?tool=claude' -H 'Content-Type: application/json' -H \"X-Aitrack-Chat: ${AITRACK_CHAT:-}\" -H \"X-Aitrack-Run: ${AITRACK_RUN:-}\" --data-binary @- >/dev/null 2>&1 || true" }] }],
-    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "curl -s -m 3 -X POST 'http://127.0.0.1:4317/api/hook?tool=claude' -H 'Content-Type: application/json' -H \"X-Aitrack-Chat: ${AITRACK_CHAT:-}\" -H \"X-Aitrack-Run: ${AITRACK_RUN:-}\" --data-binary @- >/dev/null 2>&1 || true" }] }]
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "curl -s -m 3 -X POST \"${AITRACK_SERVER:-http://127.0.0.1:4317}/api/hook?tool=claude\" -H 'Content-Type: application/json' -H \"X-Aitrack-Chat: ${AITRACK_CHAT:-}\" -H \"X-Aitrack-Run: ${AITRACK_RUN:-}\" --data-binary @- >/dev/null 2>&1 || true" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "curl -s -m 3 -X POST \"${AITRACK_SERVER:-http://127.0.0.1:4317}/api/hook?tool=claude\" -H 'Content-Type: application/json' -H \"X-Aitrack-Chat: ${AITRACK_CHAT:-}\" -H \"X-Aitrack-Run: ${AITRACK_RUN:-}\" --data-binary @- >/dev/null 2>&1 || true" }] }],
+    "Notification": [{ "hooks": [{ "type": "command", "command": "curl -s -m 3 -X POST \"${AITRACK_SERVER:-http://127.0.0.1:4317}/api/hook?tool=claude\" -H 'Content-Type: application/json' -H \"X-Aitrack-Chat: ${AITRACK_CHAT:-}\" -H \"X-Aitrack-Run: ${AITRACK_RUN:-}\" --data-binary @- >/dev/null 2>&1 || true" }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "curl -s -m 3 -X POST \"${AITRACK_SERVER:-http://127.0.0.1:4317}/api/hook?tool=claude\" -H 'Content-Type: application/json' -H \"X-Aitrack-Chat: ${AITRACK_CHAT:-}\" -H \"X-Aitrack-Run: ${AITRACK_RUN:-}\" --data-binary @- >/dev/null 2>&1 || true" }] }]
   }
 }
 ```
@@ -268,8 +268,10 @@ Sessions you open by hand can report turn starts and ends. Add the snippet the r
 **Codex** — `~/.codex/config.toml`:
 
 ```toml
-notify = ["sh", "-c", "curl -s -m 3 -X POST 'http://127.0.0.1:4317/api/hook?tool=codex' -H 'Content-Type: application/json' -H \"X-Aitrack-Chat: ${AITRACK_CHAT:-}\" -H \"X-Aitrack-Run: ${AITRACK_RUN:-}\" -d \"$1\" >/dev/null 2>&1 || true", "aitrack"]
+notify = ["sh", "-c", "curl -s -m 3 -X POST \"${AITRACK_SERVER:-http://127.0.0.1:4317}/api/hook?tool=codex\" -H 'Content-Type: application/json' -H \"X-Aitrack-Chat: ${AITRACK_CHAT:-}\" -H \"X-Aitrack-Run: ${AITRACK_RUN:-}\" -d \"$1\" >/dev/null 2>&1 || true", "aitrack"]
 ```
+
+A session that a tracker opened names its address in `AITRACK_SERVER`; the hook tells that one, so chats of the [test version](test-version.md) do not reach the installed app.
 
 `aitrack-report hook --tool claude` (stdin) and `aitrack-report hook --tool codex '<json>'` do the same without curl.
 

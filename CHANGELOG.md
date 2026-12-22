@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- **A test version beside the installed app**: `npm run desktop:test` builds the code of this folder and opens it with its own data (`~/.aitrack-test`), port (4417) and settings, on a copy of the example project. It is marked **TEST** in its windows and the menu bar and has no updates. `docs/test-version.md`
 - Cloud (in progress): **what the phone's task screen will show and do** is written down before it is built: what waits for the person with its question and options, a task's details, and four commands (answer, bring the window to the front, look at it later, stop one chat). `docs/cloud/protocol.md`, types in `packages/core/src/phone.ts`, examples for TypeScript and Kotlin in `protocol/vectors/phone.json`. Nothing changes in the app yet.
 - **The eye on the phone** (`mobile/`, in progress): the eye and its ring of tasks, in the desktop app's three looks: green, Ra and liquid glass.
 - **The Android app builds** (`mobile/`, in progress): with its own Gradle wrapper and current versions, it opens on an emulator and shows the code it is paired with. How to build it: `mobile/README.md`.
@@ -16,6 +17,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The hook to paste into your own Claude Code or Codex settings always told the app on port 4317. It now tells the tracker that opened the session, when there is one (`AITRACK_SERVER`); paste it again if you use the test version.
 - What was being written to the manager in the eye stayed when the eye switched to another project, so it could be sent to the wrong one. It is now kept per project.
 - A look stopped in the moment its answer arrived could still carry its decisions out.
 - The amber of what waits for you was missing in the green eye.

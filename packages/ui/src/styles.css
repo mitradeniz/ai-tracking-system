@@ -3184,6 +3184,28 @@ pre.runlog {
   -webkit-app-region: no-drag;
 }
 
+/* The test version (npm run desktop:test): the same loud mark in every window and theme. */
+.test-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #ff9f1c;
+  color: #1a1000;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.4;
+  letter-spacing: 0.06em;
+}
+
+.eye-wrap .test-tag {
+  position: absolute;
+  top: calc(100% - 5px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 9px;
+  pointer-events: none;
+}
+
 .app.collapsed {
   grid-template-columns: 64px 1fr;
 }

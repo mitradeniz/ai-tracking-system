@@ -26,6 +26,7 @@ import {
 import { Bang, useNow } from "./components/Info.tsx";
 import { QuickTask } from "./components/QuickTask.tsx";
 import { StopButton, stopRun } from "./components/Runners.tsx";
+import { TestTag } from "./components/TestTag.tsx";
 import { readJson, usePref } from "./prefs.ts";
 import { needsYou as forYouOf } from "./waiting.ts";
 
@@ -368,6 +369,7 @@ export function MiniApp() {
       <div className="mini" style={desktop ? undefined : { opacity: settings.opacity }}>
         <header className="mini-head">
           <img src="/favicon.svg" alt="" />
+          <TestTag />
           <select
             className="input tiny no-drag"
             value={project ?? ""}
