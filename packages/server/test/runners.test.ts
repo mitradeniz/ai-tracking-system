@@ -931,6 +931,11 @@ describe("agent runners", () => {
         plan: { tasks: [{ id: "T9", title: "Demo request", agent: "b", instructions: "Answer the demo request." }], links: [], ignore: [] },
         reply: "Added T9 and sent it.",
       });
+      // Automatic dispatch comes by as soon as the task is there: the manager's own step goes first.
+      const between: Promise<string[]>[] = [];
+      running.manager.on("changed", () => {
+        if (!between.length && running.manager.context(key).board.byId.has("T9")) between.push(running.runs.autoDispatch(key));
+      });
       const before = (await managerState()).log.length;
       await call("POST", `/api/projects/${key}/manager/message`, { text: "yeni demo talebi geldi" });
       let state = await managerState();
@@ -940,6 +945,8 @@ describe("agent runners", () => {
       }
       const actions = state.log[0].actions as { type: string; ok: boolean; detail: string; task?: string }[];
       expect(actions.map((a) => `${a.type}:${a.task ?? ""}:${a.ok}`)).toEqual(["plan::true", "send:T9:true", "send:T8:false"]);
+      expect(await Promise.all(between)).toEqual([[]]);
+      expect(actions[1]!.detail).toContain("a new demo request");
       expect(actions[0]!.detail).toContain("added T9");
       expect(actions[2]!.detail).toMatch(/not in the plan/);
       await waitFor("T9", "done");
