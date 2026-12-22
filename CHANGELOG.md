@@ -22,6 +22,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A chat's Terminal window closed within a minute of opening could be reported as still open: the tracker waited 8 seconds, said the session did not end, and left its task *in progress* with nobody on it.
 - Cloud (in progress): a reply from the phone went to the chat a task was planned for, also when another chat had taken it. And what was written to a chat was published as what the chat wrote last.
 - The hook to paste into your own Claude Code or Codex settings always told the app on port 4317. It now tells the tracker that opened the session, when there is one (`AITRACK_SERVER`); paste it again if you use the test version.
 - What was being written to the manager in the eye stayed when the eye switched to another project, so it could be sent to the wrong one. It is now kept per project.

@@ -1886,7 +1886,9 @@ describe("provider adapters", () => {
     expect(state.runs[0]).toMatchObject({ provider: "cursor", state: "finished", sessionId: "cursor-chat-1", tools: 1 });
     expect(state.settings.chats.b.sessionId).toBe("cursor-chat-1");
     const first = (await invocations()).at(-1)!;
-    expect(first.args.slice(0, 6)).toEqual(["-p", "--output-format", "stream-json", "--trust", "--workspace", first.cwd]);
+    expect(first.args.slice(0, 6)).toEqual(["-p", "--output-format", "stream-json", "--trust", "--workspace", dir]);
+    // It runs in that folder: a program sees its real path (on a Mac the temporary folder is behind a link).
+    expect(first.cwd).toBe(await realpath(dir));
     expect(first.args.at(-1)).toContain("TASK T3");
     // The next message goes to the same chat.
     await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "One more thing.", task: "T3" });
@@ -2195,7 +2197,7 @@ describe("provider adapters", () => {
     expect(job.state).toBe("done");
     expect(job.activity.some((a: string) => a.includes("Read README.md"))).toBe(true);
     const logged = (await readFile(fakeLog, "utf8")).trim().split("\n").map((l) => JSON.parse(l)).pop();
-    expect(logged.cwd).toBe(dir);
+    expect(logged.cwd).toBe(await realpath(dir));
     expect(logged.args[logged.args.indexOf("--permission-mode") + 1]).toBe("default");
     expect(logged.args).toContain("--disallowedTools");
     expect(logged.stdin).toContain("Do not change, create or delete any file");
@@ -2665,6 +2667,26 @@ describe("Terminal runs (computer use)", () => {
     expect(() => process.kill(second.pid, 0)).toThrow();
   });
 
+  it("knows that a window just opened has closed, also when the watch over the windows sees it first", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: res.json.sessionId, cwd: dir, prompt: "go" });
+    await waitFor("T3", "in_progress");
+    const windows = running.runs.terminals;
+    const w = windows.of(key, "b")!;
+    const closing = call("POST", `/api/projects/${key}/agents/b/window/close`, {});
+    // Its session ends, and the look at all windows comes before the one that waits for it to close.
+    await until(() => w.closing === true);
+    while (windows.alive(w)) await new Promise((r) => setTimeout(r, 5));
+    await (running.runs as unknown as { tickWindows(): Promise<void> }).tickWindows();
+    expect(existsSync(`${relay.ctl}.pid`)).toBe(false);
+    expect((await closing).json.closed).toBe(true);
+    // Nobody works on its task any more: it does not stay "in progress".
+    expect(await statusOf("T3")).toBe("blocked");
+  });
+
   it("lets the manager pick an option of a window's question, but not accept the full access warning", { timeout: 20000 }, async () => {
     const opened = catchTerminal();
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
@@ -2678,7 +2700,10 @@ describe("Terminal runs (computer use)", () => {
       await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "codex", binary: FAKE, fullAuthority: true });
       await until(async () => (await relay.typed()).includes("\r"), 10000);
       expect(await relay.typed()).toBe("\x1b[B\r");
-      const state = (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+      // Its keys are in the window before the look has written down what it did.
+      const manager = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+      await until(async () => (await manager()).running === false);
+      const state = await manager();
       expect(state.log[0].actions[0]).toMatchObject({ type: "choose", task: "T3", ok: true });
       const prompt = (await invocations()).find((i) => i.stdin.includes("You are the manager"))!.stdin;
       expect(prompt).toContain("Terminal window");
@@ -3492,6 +3517,8 @@ describe("Terminal runs (computer use)", () => {
 
   it("answers what a watching chat asks now, and a watching task the person's message names, while the watch goes on", { timeout: 30000 }, async () => {
     const opened = catchTerminal();
+    // Only the looks a message asks for: one by itself, soon after the report, would answer the question first.
+    (running.supervisor as unknown as { delayMs: number }).delayMs = 60_000;
     process.env.FAKE_FORMAT = "claude";
     const managerState = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
     const look = async (actions: unknown[], text: string) => {
@@ -3812,29 +3839,38 @@ describe("Terminal runs (computer use)", () => {
 
   it("waits for a command given a time of its own, and stops one that is quiet past it", { timeout: 20000 }, async () => {
     const generator = new ProjectGenerator();
-    process.env.FAKE_FORMAT = "claude";
-    process.env.FAKE_MANAGER_SCENARIO = "longcmd";
-    try {
-      // The command has 1.5 s of its own; it writes nothing for 1 s: waited for.
-      process.env.FAKE_LONG_MS = "1500";
-      process.env.FAKE_LONG_WAIT = "1000";
-      let job = await generator.startPrompt({ provider: "claude", binary: FAKE, cwd: dir, prompt: "You are the manager of the project Demo.", quietMs: 300, graceMs: 300 });
-      await new Promise((r) => setTimeout(r, 500));
-      expect(generator.get(job.id).long).toMatchObject({ command: "du -sh big", ms: 1500, why: "Size of the big folder" });
-      job = await generator.wait(job.id);
-      expect(job).toMatchObject({ state: "done" });
-      expect(job.stalled).toBeUndefined();
-      expect(job.long).toBeUndefined();
-      // It gave itself 0.1 s and is quiet for 1 s: stopped.
-      process.env.FAKE_LONG_MS = "100";
-      job = await generator.wait((await generator.startPrompt({ provider: "claude", binary: FAKE, cwd: dir, prompt: "You are the manager of the project Demo.", quietMs: 300, graceMs: 300 })).id);
-      expect(job).toMatchObject({ state: "failed", stalled: true });
-      expect(job.error).toContain("its last step: ⚙ Bash du -sh big");
-    } finally {
-      delete process.env.FAKE_MANAGER_SCENARIO;
-      delete process.env.FAKE_LONG_MS;
-      delete process.env.FAKE_LONG_WAIT;
-    }
+    // A shell script in place of the usual stand-in: that one is a Node program, and starting it can take
+    // longer than the silence allowed here, which counts from the start.
+    const cli = path.join(dir, "claude-long");
+    const say = (o: unknown) => `printf '%s\\n' '${JSON.stringify(o)}'`;
+    const command = (ms: number) => ({ type: "tool_use", name: "Bash", input: { command: "du -sh big", timeout: ms, description: "Size of the big folder" } });
+    const start = async (ms: number) => {
+      const lines = [
+        "#!/bin/sh",
+        "cat > /dev/null",
+        say({ type: "system", subtype: "init", session_id: "s-long", permissionMode: "default" }),
+        say({ type: "assistant", message: { content: [command(ms)] } }),
+        // The end of that message comes after it, as with partial messages: the command still runs.
+        say({ type: "stream_event", event: { type: "message_stop" } }),
+        "sleep 1",
+        say({ type: "user", message: { content: [{ type: "tool_result", content: "4.2G big" }] } }),
+        say({ type: "result", subtype: "success", is_error: false, result: "It is 4.2G.", session_id: "s-long" }),
+      ];
+      await writeFile(cli, `${lines.join("\n")}\n`, { mode: 0o755 });
+      return generator.startPrompt({ provider: "claude", binary: cli, cwd: dir, prompt: "How big is it?", quietMs: 300, graceMs: 300 });
+    };
+    // The command has 1.5 s of its own; it writes nothing for 1 s: waited for.
+    let job = await start(1500);
+    await until(() => generator.get(job.id).long !== undefined);
+    expect(generator.get(job.id).long).toMatchObject({ command: "du -sh big", ms: 1500, why: "Size of the big folder" });
+    job = await generator.wait(job.id);
+    expect(job).toMatchObject({ state: "done" });
+    expect(job.stalled).toBeUndefined();
+    expect(job.long).toBeUndefined();
+    // It gave itself 0.1 s and is quiet for 1 s: stopped.
+    job = await generator.wait((await start(100)).id);
+    expect(job).toMatchObject({ state: "failed", stalled: true });
+    expect(job.error).toContain("its last step: ⚙ Bash du -sh big");
   });
 
   it("keeps marking what the manager left for the person, however many looks ago, until the task changes", { timeout: 20000 }, async () => {
