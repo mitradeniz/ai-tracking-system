@@ -85,6 +85,17 @@ class AppModelTest {
             return HubEvent("result", buildJsonObject { put("jti", jti); put("record", Json.encodeToJsonElement(Envelope.serializer(), record)) }.toString())
         }
 
+        /** An image a command brought, taken from the hub and opened. */
+        fun file(ref: JsonObject, closed: JsonElement) =
+            sealer.openFile("landing-page", FileRef(text(ref, "file"), text(ref, "key")), Json.decodeFromJsonElement(ClosedFile.serializer(), closed))
+
+        /** An image it puts on the hub, and where. */
+        fun put(bytes: ByteArray): JsonObject {
+            val (ref, closed) = sealer.closeFile("landing-page", bytes)
+            hub.files[ref.file] = Json.encodeToJsonElement(ClosedFile.serializer(), closed)
+            return buildJsonObject { put("ok", true); put("detail", Json.encodeToString(FileRef.serializer(), ref)) }
+        }
+
         fun board(body: JsonElement): JsonObject {
             val key = v.getValue("contentKey").jsonObject
             val n = Base64Url.encode(crypto.random(12))
@@ -110,8 +121,13 @@ class AppModelTest {
         @Volatile var board: JsonElement = v.getValue("doc")
         /** What the computer says to a command; null: nothing. */
         @Volatile var answers: (JsonObject) -> JsonObject? = { null }
+        val files = java.util.concurrent.ConcurrentHashMap<String, JsonElement>()
         val commands = java.util.concurrent.CopyOnWriteArrayList<JsonObject>()
 
+        private var lastJti = ""
+        fun answerLate(body: JsonObject) {
+            stream.trySend(computer.result(lastJti, body))
+        }
         fun publish(body: JsonElement) {
             board = computer.board(body)
             stream.trySend(HubEvent("doc", """{"project":"landing-page","name":"board"}"""))
@@ -149,9 +165,12 @@ class AppModelTest {
                 path == "GET projects/landing-page/docs/board" -> ok(buildJsonObject { put("rev", 1); put("body", board) })
                 path == "GET projects/landing-page/keys" -> ok(buildJsonObject { putJsonArray("grants") { add(v.getValue("grant")) } })
                 path == "GET projects/landing-page/leases/lead" -> ok(buildJsonObject { if (holder.isNotEmpty()) put("holder", holder) })
+                path.startsWith("PUT projects/landing-page/files/") -> ok(buildJsonObject { put("ok", true) }).also { files[path.substringAfterLast('/')] = Json.parseToJsonElement(body!!) }
+                path.startsWith("GET projects/landing-page/files/") -> files[path.substringAfterLast('/')]?.let(::ok) ?: HttpAnswer(404, """{"error":"not found"}""")
                 path == "POST commands" -> {
                     val (jti, command) = computer.open(Json.decodeFromJsonElement(Envelope.serializer(), Json.parseToJsonElement(body!!).jsonObject.getValue("envelope")))
                     commands += command
+                    lastJti = jti
                     answers(command)?.let { stream.trySend(computer.result(jti, it)) }
                     ok(buildJsonObject { put("jti", jti) })
                 }
@@ -169,7 +188,8 @@ class AppModelTest {
     private val prefs = MapPrefs()
     private val cache = MapPrefs()
     private val models = mutableListOf<AppModel>()
-    private fun app() = AppModel(Signer(), Crypto(), prefs, hub, cache).also { models += it }
+    private var patience = 90_000L
+    private fun app() = AppModel(Signer(), Crypto(), prefs, hub, cache, patience).also { models += it }
 
     @AfterTest
     fun end() = models.forEach { it.close() }
@@ -386,5 +406,78 @@ class AppModelTest {
         assertEquals(Say.Sent, app.state.value.notice?.say)
         assertEquals(setOf(w.id), app.state.value.busy)
         first.cancel()
+    }
+
+    @Test
+    fun imagesGoWithoutWhatWasWrittenAboutThem() = runBlocking {
+        val app = paired()
+        hub.answers = { said("""{"ok":true,"detail":"the manager reads it now"}""") }
+        val photo = Photos.withPlace()
+        assertTrue(app.write("landing-page", "look", listOf(Attached.Kept("img-1"), Attached.New(photo)), editing = "msg-1"))
+        val c = hub.commands.single()
+        assertEquals("manager.edit", text(c, "action"))
+        val images = c.getValue("args").jsonObject.getValue("images").jsonArray.map { it.jsonObject }
+        assertEquals("img-1", text(images[0], "id"))
+        val came = computer.file(images[1], hub.files.getValue(text(images[1], "file")))!!
+        assertTrue(Photos.tellsPlace(photo))
+        assertEquals(false, Photos.tellsPlace(came))
+        assertTrue(Photos.samePixels(photo, came))
+        assertTrue(app.state.value.writing.isEmpty())
+        assertEquals(null, app.state.value.notice)
+    }
+
+    @Test
+    fun aMessageThatCannotGoIsNotSentInPart() = runBlocking {
+        val app = paired()
+        val photo = Attached.New(Photos.withPlace())
+        assertEquals(false, app.write("landing-page", "x", listOf(photo, Attached.New("GIF89a, or anything else".encodeToByteArray()))))
+        assertEquals(Say.NotAnImage, app.state.value.notice?.say)
+        assertEquals(false, app.write("landing-page", "x", List(MAX_IMAGES + 1) { photo }))
+        assertEquals(Say.TooManyImages, app.state.value.notice?.say)
+        assertEquals(false, app.write("landing-page", "x".repeat(4001)))
+        assertEquals(Say.TooLong, app.state.value.notice?.say)
+        assertTrue(hub.files.isEmpty() && hub.commands.isEmpty() && app.state.value.writing.isEmpty())
+    }
+
+    @Test
+    fun saysThatNothingIsKnownWhenTheComputerIsSilent() = runBlocking {
+        patience = 300
+        val app = paired()
+        val sending = async(Dispatchers.Default) { app.write("landing-page", "hello") }
+        app.wait("asked") { it.writing["landing-page"] == Writing(0, 0, asked = true) }
+        assertEquals(false, app.write("landing-page", "hello"), "not twice at once")
+        assertEquals(false, sending.await())
+        assertEquals(Say.MessageUnknown, app.state.value.notice?.say)
+        assertTrue(app.state.value.writing.isEmpty())
+        // It was asleep, and says when it wakes up that it did nothing.
+        hub.answerLate(said("""{"ok":false,"code":"refused","detail":"refused: expired"}"""))
+        app.wait("too late") { it.notice?.say == Say.Expired }
+        Unit
+    }
+
+    @Test
+    fun takesBackStopsAndHasItAnswerFirst() = runBlocking {
+        val app = paired()
+        hub.answers = { c -> if (text(c, "action") == "manager.unsend") said("""{"ok":false,"detail":"The manager is reading that message: stop it instead."}""") else said("""{"ok":true}""") }
+        assertEquals(false, app.unsend("landing-page", "msg-1"))
+        assertEquals(Notice(Say.Failed, "The manager is reading that message: stop it instead."), app.state.value.notice)
+        assertTrue(app.stopLook("landing-page"))
+        assertTrue(app.write("landing-page", "first", answerFirst = true))
+        assertEquals(listOf("manager.unsend", "manager.stop", "manager.message", "manager.stop"), hub.commands.map { text(it, "action") })
+        assertEquals(listOf("leave", "answer"), hub.commands.filter { text(it, "action") == "manager.stop" }.map { text(it.getValue("args").jsonObject, "then") })
+    }
+
+    @Test
+    fun asksForAnImageOnce() = runBlocking {
+        val app = paired()
+        val photo = Photos.withPlace()
+        hub.answers = { computer.put(photo) }
+        val two = List(2) { async(Dispatchers.Default) { app.image("landing-page", "img-1") } }.map { it.await() }
+        assertTrue(two.all { it.contentEquals(photo) } && app.image("landing-page", "img-1").contentEquals(photo))
+        assertEquals(1, hub.commands.size)
+        hub.answers = { said("""{"ok":false,"detail":"That image is not there any more."}""") }
+        assertEquals(null, app.image("landing-page", "img-2"))
+        hub.answers = { computer.put(photo) }
+        assertTrue(app.image("landing-page", "img-2").contentEquals(photo), "asked again after it did not come")
     }
 }

@@ -3,8 +3,10 @@ package com.aitrackingsystem.shared
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -20,6 +22,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -86,6 +89,9 @@ enum class Away { Hub, Computer, Refused }
 /** A computer this phone believes, and the code that its screen shows. */
 data class ComputerView(val name: String, val code: String)
 
+/** A message on its way: its new images go to the hub first ("sent" of "images"), then the computer is asked to take it. */
+data class Writing(val sent: Int, val images: Int, val asked: Boolean = false)
+
 data class UiState(
     val stage: Stage = Stage.Setup,
     val hubUrl: String = "",
@@ -103,6 +109,8 @@ data class UiState(
     val busy: Set<String> = emptySet(),
     /** What the person answered and the computer took, by its id, until a board comes without it. */
     val answered: Set<String> = emptySet(),
+    /** Messages to the manager on their way, by project. */
+    val writing: Map<String, Writing> = emptyMap(),
 ) {
     enum class Stage { Setup, Waiting, Ready }
 
@@ -120,9 +128,10 @@ data class UiState(
 
 /**
  * What the screens show and do. All network work runs off the main thread. "cache" keeps the last board for
- * when there is no connection, closed as it came from the hub: only this phone's own key opens it.
+ * when there is no connection, closed as it came from the hub: only this phone's own key opens it. "patience": how
+ * long a computer has to answer (ms).
  */
-class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null) : Phone {
+class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null, private val patience: Long = 90_000) : Phone {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json { ignoreUnknownKeys = true }
     private val envelopes = EnvelopeSigner(signer, crypto)
@@ -146,6 +155,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     private val asked = mutableMapOf<String, CompletableDeferred<CommandResult>>()
     /** Images of the conversation this phone has: the ones it sent, and the ones it asked for. */
     private val images = LinkedHashMap<String, ByteArray>()
+    private val loading = mutableMapOf<String, Deferred<ByteArray?>>()
     private val _state = MutableStateFlow(UiState(hubUrl = prefs.get("hub") ?: "", name = prefs.get("name") ?: "", code = envelopes.code, seen = prefs.get("seen")?.toLongOrNull(), computers = computers()))
     override val state: StateFlow<UiState> = _state
 
@@ -453,7 +463,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     }
 
     /** Sends a command and waits for the answer; null when the computer does not answer in time. */
-    private suspend fun ask(project: String, action: String, args: JsonObject, wait: Long = 90_000, other: TrustedComputer? = null): CommandResult? {
+    private suspend fun ask(project: String, action: String, args: JsonObject, wait: Long = patience, other: TrustedComputer? = null, quiet: Boolean = false): CommandResult? {
         val h = hub ?: return null
         val to = other ?: managerOf(project) ?: throw NoticeException(Say.NoComputer)
         val answer = CompletableDeferred<CommandResult>()
@@ -463,38 +473,57 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 asked[it] = answer
             }
         }
-        return withTimeoutOrNull(wait) { answer.await() } ?: null.also { lock.withLock { asked.remove(jti) } }
-    }
-
-    /**
-     * Writes to the manager, or changes a message it has not answered ("editing": its id). Images are
-     * the ones it had, by their id, and new ones. True when the computer took it.
-     */
-    override suspend fun write(project: String, text: String, attached: List<Attached>, editing: String?): Boolean {
-        val h = hub ?: return false
-        return try {
-            if (!_state.value.reaches(project)) throw NoticeException(Say.NotSent)
-            if (attached.any { it is Attached.New && it.bytes.size > Protocol.MAX_FILE_BYTES }) throw NoticeException(Say.ImageTooLarge)
-            val refs = attached.map { a ->
-                when (a) {
-                    is Attached.Kept -> buildJsonObject { put("id", a.id) }
-                    is Attached.New -> h.putFile(project, a.bytes).let { r -> buildJsonObject { put("file", r.file); put("key", r.key) } }
-                }
+        return withTimeoutOrNull(wait) { answer.await() } ?: null.also {
+            lock.withLock {
+                asked.remove(jti)
+                // Nobody waits for it any more, and the person did not ask for it: a late answer is not told.
+                if (quiet) sent.remove(jti)
             }
-            val r = ask(project, if (editing == null) "manager.message" else "manager.edit", buildJsonObject {
-                if (editing != null) put("id", editing)
-                put("text", text)
-                put("images", JsonArray(refs))
-            })
-            if (r == null) say(Say.NoAnswer) else if (!r.ok) say(refusal(r))
-            r?.ok == true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            say(e)
-            false
         }
     }
+
+    override suspend fun write(project: String, text: String, attached: List<Attached>, editing: String?, answerFirst: Boolean): Boolean {
+        // The computer would cut it.
+        if (text.length > MAX_ANSWER_CHARS) return false.also { say(Say.TooLong) }
+        if (attached.size > MAX_IMAGES) return false.also { say(Say.TooManyImages) }
+        val new = attached.count { it is Attached.New }
+        if (project in _state.getAndUpdate { if (project in it.writing) it else it.copy(writing = it.writing + (project to Writing(0, new))) }.writing) return false
+        // It goes on when the screen is left or turned.
+        return scope.async {
+            try {
+                val h = hub?.takeIf { _state.value.reaches(project) } ?: throw NoticeException(Say.NotSent)
+                // All of them before the first is sent. Whatever made them, nothing goes with them that was written about them.
+                val clean = attached.map { a -> if (a is Attached.New) onlyThePicture(a.bytes) ?: throw NoticeException(Say.NotAnImage) else null }
+                if (clean.any { it != null && it.size > Protocol.MAX_FILE_BYTES }) throw NoticeException(Say.ImageTooLarge)
+                val refs = attached.zip(clean).map { (a, bytes) ->
+                    if (a is Attached.Kept) return@map buildJsonObject { put("id", a.id) }
+                    val r = h.putFile(project, bytes!!)
+                    wrote(project) { it.copy(sent = it.sent + 1) }
+                    buildJsonObject { put("file", r.file); put("key", r.key) }
+                }
+                wrote(project) { it.copy(asked = true) }
+                val r = ask(project, if (editing == null) "manager.message" else "manager.edit", buildJsonObject {
+                    if (editing != null) put("id", editing)
+                    put("text", text)
+                    put("images", JsonArray(refs))
+                })
+                if (r == null) say(Say.MessageUnknown) else if (!r.ok) say(refusal(r))
+                // It may have ended meanwhile: then the message is read next anyway.
+                if (r?.ok == true && answerFirst) runCatching { ask(project, "manager.stop", buildJsonObject { put("then", "answer") }, wait = 20_000, quiet = true) }
+                r?.ok == true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say(e)
+                false
+            } finally {
+                _state.update { it.copy(writing = it.writing - project) }
+            }
+        }.await()
+    }
+
+    private fun wrote(project: String, change: (Writing) -> Writing) =
+        _state.update { s -> s.writing[project]?.let { s.copy(writing = s.writing + (project to change(it))) } ?: s }
 
     override suspend fun answer(project: String, waiting: Waiting, choice: Int?, text: String?): Boolean {
         if (text != null && text.length > MAX_ANSWER_CHARS) return false.also { say(Say.TooLong) }
@@ -535,17 +564,19 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         failed.isEmpty()
     }.await()
 
+    private suspend fun command(project: String, task: String, action: String, args: JsonObject, key: String, done: () -> Unit) = once(project, key, done) {
+        // Only to a computer this phone believes itself, whatever the board names.
+        val on = if (action in CHAT_ACTIONS) _state.value.projects.find { it.id == project }?.board?.tasks?.find { it.id == task }?.computer else null
+        ask(project, action, args, other = on?.let { trust.get(it) ?: throw NoticeException(Say.OtherComputer) })
+    }
+
     /** Runs to its end also when the screen that asked for it is left: what comes back is told all the same. */
-    private suspend fun command(project: String, task: String, action: String, args: JsonObject, key: String, done: () -> Unit): Boolean {
-        val before = _state.getAndUpdate { it.copy(busy = it.busy + key) }
-        if (key in before.busy) return false
+    private suspend fun once(project: String, key: String, done: () -> Unit, work: suspend () -> CommandResult?): Boolean {
+        if (key in _state.getAndUpdate { it.copy(busy = it.busy + key) }.busy) return false
         return scope.async {
             try {
                 if (!_state.value.reaches(project)) throw NoticeException(Say.NotSent)
-                // Only to a computer this phone believes itself, whatever the board names.
-                val on = if (action in CHAT_ACTIONS) before.projects.find { it.id == project }?.board?.tasks?.find { it.id == task }?.computer else null
-                val other = on?.let { trust.get(it) ?: throw NoticeException(Say.OtherComputer) }
-                val r = ask(project, action, args, other = other)
+                val r = work()
                 if (r == null) say(Say.NoAnswer) else if (r.ok) done() else say(refusal(r))
                 r?.ok == true
             } catch (e: CancellationException) {
@@ -559,29 +590,41 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         }.await()
     }
 
-    /** Takes back a message the manager has not read yet. */
-    fun unsend(project: String, id: String) = send(project, "manager.unsend", mapOf("id" to id))
+    // The conversation shows what these did.
+    override suspend fun unsend(project: String, id: String) = once(project, unsendKey(project, id), {}) { ask(project, "manager.unsend", buildJsonObject { put("id", id) }) }
 
-    /** Stops what the manager is looking at now ("answer": and it answers the waiting message first). */
-    override fun stopLook(project: String, then: String) = send(project, "manager.stop", mapOf("then" to then))
+    override suspend fun stopLook(project: String) = once(project, stopKey(project), {}) { ask(project, "manager.stop", buildJsonObject { put("then", "leave") }) }
 
-    /** An image of the conversation: asked of the computer the first time, null when it is not there any more. */
-    suspend fun image(project: String, id: String): ByteArray? {
+    override suspend fun image(project: String, id: String): ByteArray? {
         val place = "$project/$id"
-        lock.withLock { images[place] }?.let { return it }
-        val h = hub ?: return null
-        return try {
-            val r = ask(project, "manager.image", buildJsonObject { put("id", id) }) ?: return null
-            if (!r.ok) return null
-            h.takeFile(project, json.decodeFromString<FileRef>(r.detail))?.also { bytes ->
-                lock.withLock {
-                    images[place] = bytes
-                    if (images.size > 30) images.remove(images.keys.first())
+        return lock.withLock {
+            images[place]?.let { return it }
+            // Asked for once, however many places show it and however often it is scrolled past.
+            loading.getOrPut(place) {
+                scope.async {
+                    try {
+                        fetchImage(project, id)?.also { bytes -> lock.withLock { keep(place, bytes) } }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null
+                    } finally {
+                        withContext(NonCancellable) { lock.withLock { loading.remove(place) } }
+                    }
                 }
             }
-        } catch (e: Exception) {
-            null
-        }
+        }.await()
+    }
+
+    private suspend fun fetchImage(project: String, id: String): ByteArray? {
+        val h = hub?.takeIf { _state.value.reaches(project) } ?: return null
+        val r = ask(project, "manager.image", buildJsonObject { put("id", id) }, quiet = true)?.takeIf { it.ok } ?: return null
+        return h.takeFile(project, json.decodeFromString<FileRef>(r.detail))
+    }
+
+    private fun keep(place: String, bytes: ByteArray) {
+        images[place] = bytes
+        while (images.size > 1 && images.values.sumOf { it.size } > IMAGES_KEPT) images.remove(images.keys.first())
     }
 
     override fun dismissNotice() = _state.update { it.copy(notice = null) }
@@ -617,5 +660,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         const val FIRST_WAIT = 1_000L
         const val LONGEST_WAIT = 30_000L
         const val COMPUTER_CHECK = 15_000L
+        /** Bytes of the conversation's images kept at once. */
+        const val IMAGES_KEPT = 32 * 1024 * 1024
     }
 }

@@ -17,15 +17,16 @@ import java.io.File
 class TrackerApp : Application() {
     private val prefs by lazy { AndroidPrefs(this) }
     val settings by lazy { Settings(prefs) }
-    private val now by lazy { mutableStateOf(newModel()) }
-    val model get() = now.value
+    private val now by lazy { mutableStateOf(newModel() to Drafts()) }
+    val model get() = now.value.first
+    val drafts get() = now.value.second
 
     private fun newModel() = AppModel(KeystoreSigner(), KeystoreCrypto(), prefs, cache = FolderPrefs(File(noBackupFilesDir, "last")))
 
     /** The phone was taken out: new keys, and so a new code. */
     fun startAnew() {
         forgetKeystoreKeys()
-        now.value = newModel()
+        now.value = newModel() to Drafts(drafts.number + 1)
     }
 }
 
@@ -34,7 +35,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { App(app.model, app.settings, app::startAnew) }
+        setContent { App(app.model, app.settings, app.drafts, app::startAnew) }
     }
 
     override fun onStart() {
