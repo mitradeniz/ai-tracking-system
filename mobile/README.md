@@ -2,8 +2,10 @@
 
 > **Status: the Android app pairs with a computer and shows its projects.** Tried on an Android 15 emulator
 > against the real hub and the test version of the desktop app: pairing, a wrong code refused, the hub and
-> the computer going away and coming back, both languages, the three looks, type twice as large. Not tried
-> on a real phone. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
+> the computer going away and coming back, both languages, the three looks, type twice as large, what waits for
+> the person coming and going, approving finished work, holding a task back, stopping everything. An answer to a
+> running chat, opening its window and stopping it are tried with example data and in the tests only. Not tried on
+> a real phone. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
 > off by default (see *Building*).
 
 What it does now:
@@ -12,8 +14,13 @@ What it does now:
   exportable), registers on the hub and shows a code made from that key; you type it on your computer
   (Settings → Cloud → Approve a device). You type the computer's code on the phone too: so the phone
   knows your computer, and shows only what it, or a computer it approved, wrote.
-- **The eye** in the middle: whether something waits for you, and the ring of all tasks. Projects are on its
-  left, the manager on its right, the settings (look, language, hub, computers and their codes) at the top.
+- **The eye** in the middle: whether something waits for you, and the ring of all tasks. What waits is below it as
+  cards, the oldest first: the question, its options as buttons (the recommended one filled), *Leave to the
+  manager*, *Go to the task*. A question that gives a chat a right (`strong`) is shown without buttons: it is
+  answered on the computer until the phone has strong keys. Projects are on the eye's left, the manager on its
+  right, the settings (look, language, hub, computers and their codes) at the top.
+- **Stop everything** asks first and says what it does: the chats stop, and automatic starting is off until you turn
+  it on at the computer. It goes to every project whose computer can be reached; one that did not stop is named.
 - **No connection.** The eye closes when the hub cannot be reached, when the computer is off (no computer
   holds the lease `lead`), or when the hub does not take the phone any more. The app then shows when the
   computer was last seen and the last board, also after a restart; it says that what you write now is not
@@ -23,8 +30,15 @@ What it does now:
   taking its key; then it deletes its two keys, the devices it believes, the hub's address and the last board,
   and starts again with a new code. When the hub cannot be told nothing is removed, unless you choose to delete
   on the phone only; the computer then still lists it. A phone that was removed on the computer does the same.
-- **Projects** with their board (what each task is doing, what is blocked or in review), published by
-  the computer that runs them (the hub document `board`).
+- **Projects**, each with its own eye and the computer that manages it, and its **board**, grouped by what the
+  tasks do (the hub document `board`). It says when the computer wrote it, in amber when that computer cannot be
+  reached or the board is older than a day. A computer writes only when something changed.
+- **A task**: how it stands, its questions, what its chat wrote last, writing to the chat, and the buttons
+  that the computer names for it (`can`): leave to the manager, look at it later, open its window, stop the chat,
+  start it. What is half written stays until the computer took it. When no answer comes the app says that it is
+  not known whether it was done.
+- **Old and new versions**: the app reads the board entry by entry (`shared/…/Board.kt`), leaves out what it
+  does not know and shows the rest; a board from a later version asks you to update the app.
 - **The manager**: its conversation, writing to it (`manager.message`), changing or taking back a
   message (`manager.edit`, `manager.unsend`), images both ways (`AppModel.write` and `AppModel.image`;
   the screens have no images, editing or taking back yet), stopping its look (`manager.stop`), handing a task to it (`task.handBack`), stopping all runs (`stop.all`). Each is a
@@ -32,22 +46,22 @@ What it does now:
 - Live updates over the hub's stream while the app is open.
 
 Not yet: strong keys (Face ID / fingerprint on every signature) on Android, notifications (ntfy /
-UnifiedPush first, APNs once there is an Apple Developer account), what waits for you (the computers do not publish it yet: the
-eye says so).
+UnifiedPush first, APNs once there is an Apple Developer account), saying in the phone's language why a computer
+refused (it shows the computer's own English words).
 
 ## Layout
 
 | folder | what |
 |--------|------|
 | `shared/` | protocol (base64url, SHA-256, DER → r‖s, envelopes, device id), the hub client (Ktor, server-sent events), the app's state. Platform parts: Android Keystore signer, iOS preferences, HTTP engines |
-| `shared/src/commonTest` | protocol tests against the values in `protocol/vectors/envelope.json`: `./gradlew :shared:jvmTest` |
+| `shared/src/commonTest`, `jvmTest` | tests against the values in `protocol/vectors/` (envelopes, sealed content, the board and its commands): `./gradlew :shared:jvmTest` |
 | `composeApp/` | the screens (Compose Multiplatform), iOS `MainViewController` |
 | `androidApp/` | the installable Android app: `MainActivity` and the manifest. A module of its own because the Android Gradle plugin 9 no longer builds an app out of a multiplatform module |
 | `iosApp/iosApp/` | the Swift entry and the Secure Enclave signer (CryptoKit) |
 
 ![Pairing: the two codes, waiting for the approval, a wrong code, the eye opens](docs/app-pairing.png)
 
-![The eye, the projects, a board, the settings](docs/app-screens.png)
+![The eye with what waits, a task, projects, a board, stopping everything](docs/app-screens.png)
 
 ![No connection: the hub, the computer, the manager's screen, large type](docs/app-no-connection.png)
 
@@ -75,6 +89,16 @@ To see it with example data (debug builds only): `--es look holo|ra|liquid`, `--
 
 ```sh
 adb shell am start -S -n com.aitrackingsystem.app/.EyeGalleryActivity --es look ra --es page moods
+```
+
+## The screens with example data
+
+A debug build has the whole app on the contract's example board (`protocol/vectors/phone.json`), without a hub.
+Nothing is sent: a command only looks as if a computer did it. `--es board board|older|newer` (a computer of today,
+from before, from after), `--es away hub|computer`, `--es look …`, `--es language tr|en`.
+
+```sh
+adb shell am start -S -n com.aitrackingsystem.app/.ExampleActivity --es language tr --es board board
 ```
 
 ## Building

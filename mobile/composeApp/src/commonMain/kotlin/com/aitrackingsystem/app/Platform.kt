@@ -8,6 +8,9 @@ expect val phoneModel: String
 /** The time of day, with the date when it was not today, as the language in use writes it. */
 expect fun clockText(epochMs: Long): String
 
+/** Nine in the morning, that many days from today, where the phone is. */
+expect fun morningIn(days: Int): Long
+
 /** The system's back gesture or button. */
 @Composable
 expect fun SystemBack(enabled: Boolean, onBack: () -> Unit)

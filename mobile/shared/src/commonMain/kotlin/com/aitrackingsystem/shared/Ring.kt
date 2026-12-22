@@ -43,12 +43,14 @@ fun ringArcs(ring: List<RingPart>): List<RingArc> {
 }
 
 /** The ring of a board; "needsPerson": the tasks that wait for the person, as the computer says. */
-fun ringOf(tasks: List<BoardTask>, needsPerson: Set<String> = emptySet()): List<RingPart> = tasks.map {
-    if (it.id in needsPerson) RingPart.You else when (it.status) {
+fun ringOf(tasks: List<BoardTask>, needsPerson: Set<String> = emptySet()): List<RingPart> = tasks.map { partOf(it, needsPerson) }
+
+fun partOf(task: BoardTask, needsPerson: Set<String> = emptySet()): RingPart =
+    if (task.id in needsPerson) RingPart.You else when (task.shown ?: task.status) {
+        "needs_you" -> RingPart.You
         "done" -> RingPart.Done
-        // Finished work the manager looks at goes on without the person.
-        "in_progress", "dispatched", "review" -> RingPart.Run
+        // Finished work the manager looks at goes on without the person, and so does what a chat watches.
+        "in_progress", "dispatched", "review", "watching" -> RingPart.Run
         "blocked", "failed" -> RingPart.Bad
         else -> RingPart.Wait
     }
-}

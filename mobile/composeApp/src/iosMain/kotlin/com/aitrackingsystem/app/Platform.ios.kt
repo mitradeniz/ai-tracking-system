@@ -10,6 +10,8 @@ import platform.Foundation.NSDateFormatterNoStyle
 import platform.Foundation.NSDateFormatterShortStyle
 import platform.Foundation.NSUserDefaults
 import platform.Foundation.dateWithTimeIntervalSince1970
+import platform.Foundation.dateWithTimeIntervalSinceNow
+import platform.Foundation.timeIntervalSince1970
 import platform.UIKit.UIDevice
 
 // Not compiled yet, as the rest of the iOS part (mobile/README.md).
@@ -22,6 +24,12 @@ actual fun clockText(epochMs: Long): String {
         dateStyle = if (NSCalendar.currentCalendar.isDateInToday(at)) NSDateFormatterNoStyle else NSDateFormatterShortStyle
         timeStyle = NSDateFormatterShortStyle
     }.stringFromDate(at)
+}
+
+actual fun morningIn(days: Int): Long {
+    val calendar = NSCalendar.currentCalendar
+    val morning = calendar.dateBySettingHour(9, minute = 0, second = 0, ofDate = NSDate.dateWithTimeIntervalSinceNow(days * 86_400.0), options = 0u) ?: NSDate()
+    return (morning.timeIntervalSince1970 * 1000).toLong()
 }
 
 @Composable

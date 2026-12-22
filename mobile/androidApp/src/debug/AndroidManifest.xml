@@ -5,5 +5,8 @@
         <activity
             android:name=".EyeGalleryActivity"
             android:exported="true" />
+        <activity
+            android:name=".ExampleActivity"
+            android:exported="true" />
     </application>
 </manifest>

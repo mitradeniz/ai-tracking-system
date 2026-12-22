@@ -34,8 +34,14 @@ enum class Say {
     TooLong,
     ImageTooLarge,
 
-    /** The computer has not answered. */
+    /** The chat is on a computer that this phone does not believe. */
+    OtherComputer,
+
+    /** The computer has not answered: whether it did it is not known. */
     NoAnswer,
+
+    /** The chat got what was written. */
+    Sent,
 
     /** The computer did it. */
     Done,

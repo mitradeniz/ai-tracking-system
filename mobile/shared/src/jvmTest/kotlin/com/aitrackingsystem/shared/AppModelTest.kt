@@ -1,15 +1,20 @@
 package com.aitrackingsystem.shared
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -46,17 +51,49 @@ class AppModelTest {
     private fun private(d: String): PrivateKey = KeyFactory.getInstance("EC").generatePrivate(
         ECPrivateKeySpec(BigInteger(1, Base64Url.decode(d)), AlgorithmParameters.getInstance("EC").run { init(ECGenParameterSpec("secp256r1")); getParameterSpec(ECParameterSpec::class.java) }),
     )
-    private fun point(name: String) = x963Of(Json.decodeFromJsonElement(Jwk.serializer(), phone.getValue(name)))
+    private fun point(of: JsonObject, name: String) = x963Of(Json.decodeFromJsonElement(Jwk.serializer(), of.getValue(name)))
 
-    private inner class Signer : DeviceSigner {
+    private inner class Signer(private val of: JsonObject = phone) : DeviceSigner {
         override val requiresPerson = false
-        override fun publicKeyX963() = point("jwk")
-        override fun sign(data: ByteArray): ByteArray = Signature.getInstance("SHA256withECDSA").run { initSign(private(text(phone, "d"))); update(data); sign() }
+        override fun publicKeyX963() = point(of, "jwk")
+        override fun sign(data: ByteArray): ByteArray = Signature.getInstance("SHA256withECDSA").run { initSign(private(text(of, "d"))); update(data); sign() }
     }
 
-    private inner class Crypto : JcaCrypto() {
-        override fun encPublicKeyX963() = point("enc")
-        override fun agree(peerX963: ByteArray) = agreeWith(private(text(phone, "encD")), peerX963, null)
+    private inner class Crypto(private val of: JsonObject = phone) : JcaCrypto() {
+        override fun encPublicKeyX963() = point(of, "enc")
+        override fun agree(peerX963: ByteArray) = agreeWith(private(text(of, "encD")), peerX963, null)
+    }
+
+    /** The computer's side: opens commands, answers them, and writes boards. */
+    private inner class Computer {
+        private val crypto = Crypto(mac)
+        private val signer = EnvelopeSigner(Signer(mac), crypto)
+        private val sealer = Sealer(crypto, signer.kid)
+        private var seq = 100L
+
+        /** A command's id and what is in it. */
+        fun open(e: Envelope): Pair<String, JsonObject> {
+            val p = Json.parseToJsonElement(Base64Url.decode(e.payload).decodeToString()).jsonObject
+            assertEquals(signer.kid, text(p, "aud"))
+            val box = Json.decodeFromJsonElement(Box.serializer(), p.getValue("body").jsonObject.getValue("box"))
+            return text(p, "jti") to sealer.unbox("command", e.kid, box)!!.jsonObject
+        }
+
+        fun result(jti: String, body: JsonObject): HubEvent {
+            val box = sealer.box("result:$jti", text(phone, "kid"), Json.decodeFromJsonElement(Jwk.serializer(), phone.getValue("enc")), body)
+            val record = signer.record("result", buildJsonObject { put("cmd", jti); put("box", Json.encodeToJsonElement(Box.serializer(), box)) }, nowMillis())
+            return HubEvent("result", buildJsonObject { put("jti", jti); put("record", Json.encodeToJsonElement(Envelope.serializer(), record)) }.toString())
+        }
+
+        fun board(body: JsonElement): JsonObject {
+            val key = v.getValue("contentKey").jsonObject
+            val n = Base64Url.encode(crypto.random(12))
+            val header = listOf("aitrack-seal-v1", "landing-page", "doc:board", signer.kid, text(key, "id"), n).joinToString("\n")
+            val plain = buildJsonObject { put("at", nowMillis()); put("seq", seq++); put("body", body) }.toString().encodeToByteArray()
+            val c = Base64Url.encode(crypto.aesGcmSeal(Base64Url.decode(text(key, "key")), Base64Url.decode(n), header.encodeToByteArray(), plain))
+            val sig = EcdsaSignature.derToRaw(Signer(mac).sign("$header\n$c".encodeToByteArray()))
+            return buildJsonObject { put("v", 1); put("kid", signer.kid); put("key", text(key, "id")); put("n", n); put("c", c); put("sig", Base64Url.encode(sig)) }
+        }
     }
 
     private class MapPrefs : Prefs {
@@ -70,6 +107,15 @@ class AppModelTest {
         @Volatile var holder = text(mac, "kid")
         @Volatile var state = "active"
         @Volatile var revocation: Envelope? = null
+        @Volatile var board: JsonElement = v.getValue("doc")
+        /** What the computer says to a command; null: nothing. */
+        @Volatile var answers: (JsonObject) -> JsonObject? = { null }
+        val commands = java.util.concurrent.CopyOnWriteArrayList<JsonObject>()
+
+        fun publish(body: JsonElement) {
+            board = computer.board(body)
+            stream.trySend(HubEvent("doc", """{"project":"landing-page","name":"board"}"""))
+        }
         val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
         @Volatile var stream = Channel<HubEvent>(Channel.UNLIMITED)
 
@@ -100,9 +146,15 @@ class AppModelTest {
                     })
                 })
                 path == "GET projects" -> ok(Json.parseToJsonElement("""{"projects":[{"id":"landing-page","name":"x"}]}"""))
-                path == "GET projects/landing-page/docs/board" -> ok(buildJsonObject { put("rev", 1); put("body", v.getValue("doc")) })
+                path == "GET projects/landing-page/docs/board" -> ok(buildJsonObject { put("rev", 1); put("body", board) })
                 path == "GET projects/landing-page/keys" -> ok(buildJsonObject { putJsonArray("grants") { add(v.getValue("grant")) } })
                 path == "GET projects/landing-page/leases/lead" -> ok(buildJsonObject { if (holder.isNotEmpty()) put("holder", holder) })
+                path == "POST commands" -> {
+                    val (jti, command) = computer.open(Json.decodeFromJsonElement(Envelope.serializer(), Json.parseToJsonElement(body!!).jsonObject.getValue("envelope")))
+                    commands += command
+                    answers(command)?.let { stream.trySend(computer.result(jti, it)) }
+                    ok(buildJsonObject { put("jti", jti) })
+                }
                 else -> HttpAnswer(404, """{"error":"not found"}""")
             }
         }
@@ -112,6 +164,7 @@ class AppModelTest {
         }
     }
 
+    private val computer = Computer()
     private val hub = FakeHub()
     private val prefs = MapPrefs()
     private val cache = MapPrefs()
@@ -265,13 +318,70 @@ class AppModelTest {
         app.wait("approved") { it.stage == UiState.Stage.Ready }
     }
 
+    private val example = Json.parseToJsonElement(File(generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "protocol/vectors/phone.json").exists() }, "protocol/vectors/phone.json").readText()).jsonObject
+    private fun said(json: String) = Json.parseToJsonElement(json).jsonObject
+
+    /** Paired, with the contract's example on the board. */
+    private fun withExample() = paired().also { app ->
+        hub.publish(example.getValue("board"))
+        app.wait("the example's board") { it.projects.single().board?.waiting?.size == 6 }
+    }
+    private fun AppModel.asks(task: String) = state.value.projects.single().board!!.waiting!!.single { it.task == task }
+
     @Test
-    fun whoWaitsForThePerson() {
-        fun doc(waiting: JsonElement?) = BoardDoc(waiting = waiting)
-        assertNull(doc(null).needsPerson, "an old computer does not say")
-        assertEquals(emptySet(), doc(buildJsonArray {}).needsPerson)
-        val two = Json.parseToJsonElement("""[{"id":"a","task":"T-4"},{"id":"b","task":"T-4"},{"id":"c"},7,{"task":3},{"task":"T-6"}]""")
-        assertEquals(setOf("T-4", "T-6"), doc(two).needsPerson)
-        assertNull(doc(JsonPrimitive("x")).needsPerson)
+    fun answersAQuestionOnce() = runBlocking {
+        val app = withExample()
+        val w = app.asks("T-06")
+        hub.answers = { said("""{"ok":true,"detail":"sent to codex-a"}""") }
+        assertTrue(app.answer("landing-page", w, choice = 0))
+        assertEquals(example.getValue("commands").jsonArray[0].jsonObject.getValue("body"), hub.commands.single())
+        assertEquals(setOf(w.id), app.state.value.answered)
+        assertTrue(app.state.value.busy.isEmpty())
+        // A board from before the answer does not ask again; the one after it ends it.
+        hub.publish(example.getValue("board"))
+        val before = app.state.value.projects.single().at
+        app.wait("the same board again") { it.projects.single().at != before }
+        assertEquals(setOf(w.id), app.state.value.answered)
+        hub.publish(example.getValue("newerRead"))
+        app.wait("another board") { it.projects.single().board?.waiting?.size == 2 }
+        assertEquals(setOf(w.id), app.state.value.answered, "that one still has the question")
+        hub.publish(said("""{"v":1,"tasks":[],"waiting":[]}"""))
+        app.wait("it is gone") { it.answered.isEmpty() }
+        Unit
+    }
+
+    @Test
+    fun saysWhyAnAnswerWasNotTaken() = runBlocking {
+        val app = withExample()
+        val w = app.asks("T-06")
+        hub.answers = { said("""{"ok":false,"detail":"it was answered already","code":"gone"}""") }
+        assertEquals(false, app.answer("landing-page", w, text = "Kırmızı"))
+        assertEquals(Say.Failed, app.state.value.notice?.say)
+        assertTrue(app.state.value.answered.isEmpty() && app.state.value.busy.isEmpty())
+        val n = hub.commands.size
+        assertEquals(false, app.answer("landing-page", w, text = "x".repeat(MAX_ANSWER_CHARS + 1)))
+        assertEquals(Say.TooLong, app.state.value.notice?.say)
+        // The chat of T-12 is on a computer that only the board names.
+        assertEquals(false, app.answer("landing-page", app.asks("T-12"), choice = 0))
+        assertEquals(Say.OtherComputer, app.state.value.notice?.say)
+        assertEquals(n, hub.commands.size, "neither was sent")
+    }
+
+    @Test
+    fun aCommandOnItsWayIsNotSentTwice() = runBlocking {
+        val app = withExample()
+        val w = app.asks("T-06")
+        val first = async(Dispatchers.Default) { app.answer("landing-page", w, choice = 1) }
+        app.wait("on its way") { w.id in it.busy }
+        assertEquals(false, app.answer("landing-page", w, choice = 0))
+        withTimeout(5_000) { while (hub.commands.isEmpty()) delay(20) }
+        hub.answers = { said("""{"ok":true}""") }
+        assertTrue(app.later("landing-page", "T-09", null))
+        assertEquals(JsonNull, hub.commands.last().getValue("args").jsonObject.getValue("at"))
+        assertEquals(Say.Done, app.state.value.notice?.say)
+        assertTrue(app.reply("landing-page", "T-06", "hello"))
+        assertEquals(Say.Sent, app.state.value.notice?.say)
+        assertEquals(setOf(w.id), app.state.value.busy)
+        first.cancel()
     }
 }

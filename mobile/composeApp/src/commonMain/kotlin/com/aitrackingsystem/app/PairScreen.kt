@@ -16,7 +16,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
-import com.aitrackingsystem.shared.AppModel
+import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.Say
 import com.aitrackingsystem.shared.UiState
@@ -26,7 +26,7 @@ import org.jetbrains.compose.resources.stringResource
 
 /** The first screen: the eye is closed until this phone and a computer know each other's code. "opened": they do now. */
 @Composable
-fun PairScreen(state: UiState, model: AppModel, opened: Boolean, onLeft: (() -> Unit)?) {
+fun PairScreen(state: UiState, model: Phone, opened: Boolean, onLeft: (() -> Unit)?) {
     val waiting = state.stage == UiState.Stage.Waiting
     var url by rememberSaveable { mutableStateOf(state.hubUrl.ifBlank { "https://hub.aitrackingsystem.com" }) }
     var name by rememberSaveable { mutableStateOf(state.name.ifBlank { phoneModel }) }
