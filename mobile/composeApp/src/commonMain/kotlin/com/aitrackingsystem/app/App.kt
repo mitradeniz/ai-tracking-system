@@ -240,15 +240,36 @@ private fun ClockBar(clock: Clock) {
 @Composable
 private fun NoticeBar(notice: Notice, dismiss: () -> Unit) {
     val good = notice.say == Say.Done || notice.say == Say.Sent || notice.say == Say.Shown || notice.say == Say.DeviceIn || notice.say == Say.DeviceOut
-    if (good) LaunchedEffect(notice) {
+    // A late one stays: nobody was looking for it.
+    if (good && notice.of == null) LaunchedEffect(notice) {
         delay(4000)
         dismiss()
     }
     val c = Look.current.colors
     Panel(Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }.clickable(onClickLabel = stringResource(Res.string.say_close), onClick = dismiss), edge = if (good) c.line else c.bad, gap = 4) {
+        notice.of?.let {
+            Small(stringResource(Res.string.say_late, clockText(it.at)), color = c.text)
+            Small(listOfNotNull(stringResource(askedText(it.action)), it.task, it.project.ifEmpty { null }).joinToString(" · "), color = c.text)
+        }
         Text(stringResource(noticeText(notice.say)), color = c.strong)
         notice.detail?.let { Small(it, color = c.text) }
     }
+}
+
+/** What the person asked for, as its button says it. */
+private fun askedText(action: String) = when (action) {
+    "stop.all" -> Res.string.stop_yes
+    "task.run" -> Res.string.task_run
+    "task.handBack" -> Res.string.task_hand_back
+    "task.later" -> Res.string.task_later
+    "task.show" -> Res.string.task_show
+    "task.stop" -> Res.string.task_stop
+    "task.answer" -> Res.string.asked_answer
+    "task.reply" -> Res.string.asked_reply
+    "manager.message", "manager.edit" -> Res.string.asked_message
+    "manager.unsend" -> Res.string.asked_unsend
+    "manager.stop" -> Res.string.asked_stop_look
+    else -> Res.string.asked_other
 }
 
 private fun noticeText(say: Say) = when (say) {
@@ -261,6 +282,7 @@ private fun noticeText(say: Say) = when (say) {
     Say.HubBusy -> Res.string.say_hub_busy
     Say.HubRefused -> Res.string.say_hub_refused
     Say.HubLater -> Res.string.say_hub_later
+    Say.NotTaken -> Res.string.say_not_taken
     Say.NobodyLeft -> Res.string.say_nobody_left
     Say.ClockWrong -> Res.string.say_clock
     Say.NotSent -> Res.string.say_not_sent
