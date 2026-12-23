@@ -49,7 +49,9 @@ What it does now:
   without a safe enough sensor says what
   cannot be done there. The dialog names the project, the chat, the sort of right and the answer, or the device and what
   it may do. What it has no room for is read on a page of the app first (`Reader.kt`). A device's name and kind come from the
-  phone's own list; one that is not in it is an "unknown device" with only its code. Why it is made so: [the phone's two keys](../docs/cloud/security.md#the-phones-two-keys).
+  phone's own list; one that is not in it is an "unknown device" with only its code.
+  Before a device is removed, the settings and the dialog name the devices that go with it, because they were approved through it. This phone can be one of
+  them: when it removes the computer that approved it, it has to be paired again. Why it is made so: [the phone's two keys](../docs/cloud/security.md#the-phones-two-keys).
 - **Projects**, each with its own eye and the computer that manages it, and its **board**, grouped by what the
   tasks do (the hub document `board`). It says when the computer wrote it, in amber when that computer cannot be
   reached or the board is older than a day. A computer writes only when something changed.

@@ -207,7 +207,9 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
         ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     }
 
-    private val others get() = listOf(DeviceView("a", "Mac mini", "7K2M-Q9TX-4HWD-R3VN", computer = true, strong = false), DeviceView("b", if (long) "Tablet of the meeting room on the second floor" else "Tablet", "M4XE-81ZP-C6QF-2YKB", computer = false, strong = false), DeviceView("d", "", "PX5T-0VJ2-N8GA-KE4W", computer = false, strong = false, known = false))
+    /** The computer let all the others in, this phone too. */
+    private val others get() = guests.let { listOf(DeviceView("a", "Mac mini", "7K2M-Q9TX-4HWD-R3VN", computer = true, strong = false, along = it + DeviceView("p", "Pixel", "", computer = false, strong = false, own = true), stranded = !long)) + it }
+    private val guests get() = listOf(DeviceView("b", if (long) "Tablet of the meeting room on the second floor" else "Tablet", "M4XE-81ZP-C6QF-2YKB", computer = false, strong = false), DeviceView("d", "", "PX5T-0VJ2-N8GA-KE4W", computer = false, strong = false, known = false))
 
     private fun strongOf(name: String) = StrongView(
         StrongView.Stage.entries.find { it.name.equals(name, ignoreCase = true) } ?: if (name == "doubt") StrongView.Stage.On else StrongView.Stage.Off,
@@ -220,7 +222,7 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
     override suspend fun turnOffStrong(hereOnly: Boolean) = play(STRONG_KEY, null) { it.copy(strong = strongOf("off")) }
     override suspend fun findDevice(code: String): Newcomer? = Newcomer("c", "MacBook", if (code.startsWith("1") || code.startsWith("2")) "node" else "app", code.startsWith("2") || code.startsWith("3"), Jwk(x = "", y = ""), "9DQS-V2JK-7MXA-T8WE").also { play(STRONG_KEY, null) }
     override suspend fun letIn(device: Newcomer) = confirmed(device.confirm()) && play(STRONG_KEY, Say.DeviceIn) { it.copy(devices = it.devices + DeviceView(device.kid, device.name, device.code, device.computer, device.strong)) }
-    override suspend fun takeOut(device: DeviceView) = confirmed(device.confirm()) && play(STRONG_KEY, Say.DeviceOut) { it.copy(devices = it.devices - device) }
+    override suspend fun takeOut(device: DeviceView) = confirmed(device.confirm()) && play(STRONG_KEY, Say.DeviceOut) { it.copy(devices = it.devices - device - device.along.toSet()) }
 
     override suspend fun leave(hereOnly: Boolean) = false
     override fun register(url: String, name: String, computerCode: String) = Unit

@@ -11,7 +11,7 @@ import type { LeadRole } from "./lead.ts";
 import { giveUpKey, keyProblem, keysIn } from "./device-key.ts";
 import type { KeyProblem } from "./keychain.ts";
 import { deviceKey, HubClient, HubError, hubProblem, NodeFiles, readPolicy, type CloudConfig, type CloudNode, type CloudStatus, type DeviceKey, type HubProblem, type Policy } from "./node.ts";
-import { plainName, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
+import { goesWith, plainName, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 
 const ROLES: readonly LeadRole[] = ["first", "backup", "never"];
 
@@ -29,6 +29,8 @@ export interface DeviceView {
    */
   trusted?: { name: string; strong?: boolean; computer?: boolean; unconfirmed?: boolean; by: string };
   strong?: boolean;
+  /** The ids of the devices that go with it when this computer takes it out: they were let in through it. */
+  with?: string[];
 }
 
 export interface CloudView {
@@ -137,11 +139,11 @@ export class CloudAdmin {
   }
 
   /** The person changed something: the next look asks the hub at once, and what was done shows even if it fails. */
-  private changed(device?: HubDevice): void {
+  private changed(...devices: HubDevice[]): void {
     this.changes += 1;
     if (!this.seen) return;
     this.seen.failed = undefined;
-    if (device) this.seen.devices = [...this.seen.devices.filter((d) => d.kid !== device.kid), device];
+    if (devices.length) this.seen.devices = [...this.seen.devices.filter((d) => !devices.some((x) => x.kid === d.kid)), ...devices];
   }
 
   /** Makes this computer's keys (once), registers it and turns the hub on for it. */
@@ -245,6 +247,12 @@ export class CloudAdmin {
     view.devices = listed.map((d) => ({ kid: d.kid, name: plainName(d.name), kind: plainName(d.kind) as DeviceKind, state: plainName(d.state), ...(d.strong && { strong: true }), ...(d.kid === view.kid && { me: true }), ...trustedAs(d.kid) }));
     // Trusted here, and the hub does not list it: shown, so the person can take it out.
     for (const t of trust.list()) if (!listed.some((d) => d.kid === t.kid)) view.devices.push({ kid: t.kid, name: t.name, kind: t.kind ?? "app", state: "unlisted", ...trustedAs(t.kid) });
+    // Without the hub's list, by who let them in here.
+    const known = [...listed, ...trust.list().filter((t) => !listed.some((d) => d.kid === t.kid)).map((t) => ({ kid: t.kid, state: "active", approvedBy: t.via }))];
+    for (const d of view.devices) {
+      const goes = d.me || d.state === "revoked" ? [] : goesWith(known, d.kid, view.kid ?? "");
+      if (goes.length) d.with = goes;
+    }
     return view;
   }
 
@@ -317,9 +325,9 @@ export class CloudAdmin {
     if (kid === c.key.kid) throw new HttpError(409, "This computer cannot revoke itself: do it from another device.");
     await (await this.trust()).remove(kid);
     try {
-      await this.hub(() => c.revoke(kid));
-      const d = this.seen?.devices.find((x) => x.kid === kid);
-      this.changed(d && { ...d, state: "revoked" });
+      const { revoked } = await this.hub(() => c.revoke(kid));
+      const out = new Set([kid, ...(Array.isArray(revoked) ? revoked : [])]);
+      this.changed(...(this.seen?.devices ?? []).filter((d) => out.has(d.kid)).map((d) => ({ ...d, state: "revoked" })));
       return { hub: true };
     } catch (e) {
       return { hub: false, error: (e as Error).message };

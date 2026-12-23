@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.Away
+import com.aitrackingsystem.shared.DeviceView
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.RingPart
@@ -93,13 +94,13 @@ fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (()
             Text(state.name, color = Look.current.colors.strong)
             Code(state.code, 15.sp)
         }
-        if (onLeft != null) Remove(model, state.strong?.stage == StrongView.Stage.On, onLeft)
+        if (onLeft != null) Remove(model, state.strong?.stage == StrongView.Stage.On, goWithStrong(state), onLeft)
     }
 }
 
 /** Takes the phone out, asked twice; on this phone alone only when the hub could not be told. */
 @Composable
-private fun Remove(model: Phone, strong: Boolean, onLeft: () -> Unit) {
+private fun Remove(model: Phone, strong: Boolean, along: List<DeviceView>, onLeft: () -> Unit) {
     var asking by rememberSaveable { mutableStateOf(false) }
     var untold by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -109,6 +110,7 @@ private fun Remove(model: Phone, strong: Boolean, onLeft: () -> Unit) {
     Panel(edge = bad) {
         Text(stringResource(if (untold) Res.string.set_remove_untold else Res.string.set_remove_text), color = Look.current.colors.strong)
         if (strong) Small(stringResource(Res.string.set_remove_strong))
+        if (strong && !untold && along.isNotEmpty()) Text(alongText(along), color = Look.current.colors.strong)
         LineButton(stringResource(if (untold) Res.string.set_remove_here else Res.string.set_remove_yes), Modifier.fillMaxWidth(), enabled = !busy, ink = bad) {
             busy = true
             scope.launch {

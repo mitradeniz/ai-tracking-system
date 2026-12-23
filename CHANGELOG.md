@@ -25,6 +25,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- **Before you take a device out, you read which others go with it.** The hub also takes out the devices that were approved through it. Settings → Cloud, the phone's settings and its fingerprint dialog now name them, and say when the phone you hold is one of them. The list is up to date right after it. When the hub refuses because nobody would be left who can approve devices, the app says what to do.
 - The README's pictures of the board, still and moving, show the new logo and the interface of today.
 - The sample texts where you write to the manager name tasks and chats of the example project.
 

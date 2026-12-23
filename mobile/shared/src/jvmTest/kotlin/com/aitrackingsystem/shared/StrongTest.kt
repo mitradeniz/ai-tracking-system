@@ -8,6 +8,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -17,6 +18,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
@@ -82,6 +84,7 @@ class StrongTest {
     private class Device(val jwk: Jwk, val kind: String, val strong: Boolean, val enc: JsonElement, @Volatile var name: String, @Volatile var state: String) {
         @Volatile var approval: Envelope? = null
         @Volatile var revocation: Envelope? = null
+        @Volatile var approvedBy: String? = null
     }
 
     private val mac = Keys()
@@ -136,6 +139,7 @@ class StrongTest {
         fun approveAtComputer(code: String) {
             val d = devices.values.single { deviceCode(it.jwk) == code }
             d.state = "active"
+            d.approvedBy = macSigner.kid
             d.approval = macSigner.sign("device.trust", "*", buildJsonObject {
                 put("device", buildJsonObject {
                     put("kid", deviceId(d.jwk)); put("name", d.name); put("kind", d.kind); put("jwk", Json.encodeToJsonElement(Jwk.serializer(), d.jwk))
@@ -227,10 +231,18 @@ class StrongTest {
                         if (waits.kind != text(d, "kind") || waits.strong != (d["strong"]?.jsonPrimitive?.booleanOrNull == true)) return no(409, "strength")
                         waits.state = "active"
                         waits.approval = e
+                        waits.approvedBy = me
                     }
                     "POST devices/revoke" -> {
                         if (!changes && text(b, "kid") != me) return no(403, "needs a computer or a strong key")
-                        devices.getValue(text(b, "kid")).also { it.revocation = e }.state = "revoked"
+                        // As the hub does it (store.go): with those it let in, but not the one that signs.
+                        val kid = text(b, "kid")
+                        val out = goesWith(kid, me, devices.mapValues { it.value.approvedBy }) + kid
+                        if (devices.none { (k, d) -> k !in out && d.state == "active" && (d.kind == "node" || d.strong) }) return no(409, "no device that can approve others would be left")
+                        devices.getValue(kid).revocation = e
+                        val taken = out.filter { devices.getValue(it).state == "active" }
+                        for (k in taken) devices.getValue(k).state = "revoked"
+                        return ok(buildJsonObject { put("kid", kid); put("revoked", buildJsonArray { for (k in taken) add(k) }) })
                     }
                     else -> return no(404, path)
                 }
@@ -245,7 +257,7 @@ class StrongTest {
                 path == "GET devices" -> ok(buildJsonObject {
                     put("devices", buildJsonArray {
                         for (d in devices.values) add(buildJsonObject {
-                            put("name", d.name); put("kind", d.kind); put("state", d.state); put("strong", d.strong)
+                            put("name", d.name); put("kind", d.kind); put("state", d.state); put("strong", d.strong); d.approvedBy?.let { put("approvedBy", it) }
                             put("jwk", Json.encodeToJsonElement(Jwk.serializer(), d.jwk)); put("enc", d.enc)
                             d.approval?.let { put("approval", Json.encodeToJsonElement(Envelope.serializer(), it)) }
                             d.revocation?.let { put("revocation", Json.encodeToJsonElement(Envelope.serializer(), it)) }
@@ -288,6 +300,7 @@ class StrongTest {
         hub.add(macSigner.jwk, "node", false, record(macSigner, macSealer), "Mac mini", "active")
         return app().also {
             hub.add(EnvelopeSigner(phone, phone).jwk, "app", false, record(EnvelopeSigner(phone, phone), Sealer(phone, EnvelopeSigner(phone, phone).kid)), "Phone", "active")
+            hub.devices.getValue(EnvelopeSigner(phone, phone).kid).approvedBy = macSigner.kid
             it.register("https://hub.test", "Phone", macSigner.code)
             it.wait("live") { s -> s.link == Link.Live && s.devices.size == 2 }
         }
@@ -507,6 +520,73 @@ class StrongTest {
         assertNull(app.findDevice(EnvelopeSigner(odd, odd).code))
     }
 
+    /** A device that waits on the hub. */
+    private fun waits(name: String, kind: String = "app") = Keys().let { k ->
+        EnvelopeSigner(k, k).also { hub.add(it.jwk, kind, false, record(it, Sealer(k, it.kid)), name, "pending") }
+    }
+
+    @Test
+    fun itSaysWhoGoesWithADevice() = runBlocking<Unit> {
+        val app = withKey()
+        val everyday = EnvelopeSigner(phone, phone).kid
+        val pad = waits("Pad")
+        val book = waits("MacBook", "node")
+        hub.approveAtComputer(book.code)
+        assertTrue(app.letIn(assertNotNull(app.findDevice(pad.code))))
+        val s = app.wait("all of them") { s -> s.devices.size == 5 }
+        fun view(kid: String) = s.devices.single { it.kid == kid }
+        assertEquals(emptyList(), view(book.kid).along)
+        assertEquals(Confirm.TakeOut("MacBook", book.code, computer = true), view(book.kid).confirm(), "nothing more is said")
+        // The Mac let the MacBook and this phone in. The fingerprint key signs, so it stays, and so does the pad it let in.
+        assertEquals(setOf("MacBook", "Phone"), view(macSigner.kid).along.map { it.name }.toSet())
+        assertEquals(everyday, view(macSigner.kid).along.single { it.own }.kid)
+        assertTrue(view(macSigner.kid).stranded, "no computer is left for the phone")
+        assertEquals(listOf("Pad"), s.devices.single { it.own && it.strong }.along.map { it.name })
+        // The dialog is told the same, and the list is new right after it, without a word on the stream.
+        assertTrue(app.takeOut(view(book.kid)))
+        assertEquals(setOf(macSigner.kid, everyday, pad.kid, s.devices.single { it.own && it.strong }.kid), app.state.value.devices.map { it.kid }.toSet())
+        assertTrue(app.turnOffStrong())
+        assertEquals(listOf("Pad"), (finger.asked.last() as Confirm.TurnOff).along.map { it.name })
+        assertEquals("revoked", hub.devices.getValue(pad.kid).state)
+        assertEquals(setOf(macSigner.kid, everyday), app.state.value.devices.map { it.kid }.toSet())
+    }
+
+    @Test
+    fun anotherComputerCanLetThePhoneInAgain() = runBlocking<Unit> {
+        val app = withKey()
+        val book = waits("MacBook", "node")
+        assertTrue(app.letIn(assertNotNull(app.findDevice(book.code))))
+        val mac = app.wait("it is listed") { s -> s.devices.any { it.kid == book.kid } }.devices.single { it.kid == macSigner.kid }
+        assertEquals(listOf(true), mac.along.map { it.own })
+        assertFalse(mac.stranded, "the MacBook stays")
+        assertTrue(app.takeOut(mac))
+        assertEquals("revoked", hub.devices.getValue(EnvelopeSigner(phone, phone).kid).state)
+        assertEquals("active", hub.devices.getValue(book.kid).state)
+        assertEquals(listOf("MacBook", "Phone (fingerprint)"), app.state.value.devices.map { it.name }.sorted(), "the hub gives this phone no list any more, and it is right all the same")
+    }
+
+    @Test
+    fun theLastThatCanApproveStays() = runBlocking<Unit> {
+        val app = withKey()
+        hub.devices.getValue(macSigner.kid).state = "revoked"
+        assertFalse(app.turnOffStrong())
+        assertEquals(Say.NobodyLeft, app.wait("told") { it.notice != null }.notice!!.say)
+        assertNotNull(finger.pair, "the key is kept")
+        assertEquals(StrongView.Stage.On, app.state.value.strong!!.stage)
+    }
+
+    @Test
+    fun whoGoesIsWhatTheHubDoes() {
+        val v = Json.parseToJsonElement(File(generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "protocol/vectors/revoke.json").exists() }, "protocol/vectors/revoke.json").readText()).jsonObject
+        val devices = v.getValue("devices").jsonObject.mapValues { it.value.jsonObject }
+        val cases = v.getValue("cases").jsonArray.map { it.jsonObject }
+        assertTrue(cases.size >= 8)
+        for (c in cases) {
+            val out = goesWith(c.getValue("kid").jsonPrimitive.content, c.getValue("by").jsonPrimitive.content, devices.mapValues { it.value["approvedBy"]?.jsonPrimitive?.content })
+            assertEquals(c.getValue("with").jsonArray.map { it.jsonPrimitive.content }, out.filter { devices.getValue(it).getValue("state").jsonPrimitive.content == "active" }.sorted(), c.getValue("what").jsonPrimitive.content)
+        }
+    }
+
     @Test
     fun aKeyThatEndedSaysSo() = runBlocking {
         val app = withKey()
@@ -587,7 +667,7 @@ class StrongTest {
         hub.add(oddSigner.jwk, "node", true, record(oddSigner, Sealer(odd, oddSigner.kid)), "MacBook", "active")
         hub.stream.trySend(HubEvent("device", "{}"))
         val devices = app.wait("the odd one") { s -> s.devices.any { it.kid == oddSigner.kid } }.devices.associateBy { it.kid }
-        assertEquals(DeviceView(macSigner.kid, "Mac mini", macSigner.code, computer = true, strong = false), devices[macSigner.kid])
+        assertEquals(DeviceView(macSigner.kid, "Mac mini", macSigner.code, computer = true, strong = false), devices.getValue(macSigner.kid).copy(along = emptyList(), stranded = false))
         assertEquals(DeviceView(padSigner.kid, "Pad", padSigner.code, computer = false, strong = false), devices[padSigner.kid])
         assertEquals(DeviceView(oddSigner.kid, "", oddSigner.code, computer = false, strong = false, known = false), devices[oddSigner.kid])
         // What a screen says it is does not count when it is taken out.
