@@ -1,6 +1,8 @@
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { deviceCode, newPayload, readPhoneBoard, signEnvelope, type PhoneBoard, type PublicJwk } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
@@ -135,27 +137,39 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
       expect(await readFile(nodeFiles.log, "utf8")).not.toContain(imageRef.key);
       expect(await ask(phone.client, "manager.image", { id: "../../key" })).toMatchObject({ ok: false });
 
-      // A device the phone approves is trusted here too, and reads what this computer publishes.
+      // The phone's key does not ask for the person: it can let nobody in and throw nobody out, not on the hub either.
+      const finger = await phoneLike("Finger");
+      await finger.client.register(undefined, "app", true);
+      const listed = async (kid: string) => (await phone.client.devices()).find((d) => d.kid === kid);
+      const approve = { kid: finger.key.kid, name: "Finger", kind: "app" as const, jwk: finger.key.jwk, strong: true };
+      await expect(phone.client.approve(approve)).rejects.toThrow(/only a computer, or a key that asks for the person/);
+      await expect(phone.client.revoke(mac.kid)).rejects.toThrow(/only a computer, or a key that asks for the person/);
+      expect([(await listed(finger.key.kid))?.state, (await listed(mac.kid))?.state]).toEqual(["pending", "active"]);
+      expect(cloud.trust.get(finger.key.kid)).toBeUndefined();
+      expect(await ask(phone.client, "ping")).toEqual({ ok: true, detail: "pong" });
+
+      // One whose key does, by the person's word on this computer: what it approves is trusted here too, and reads what this computer publishes.
+      await aitrack("approve", finger.code, "--strong");
+      await finger.trust.addLocal(mac.jwk, "Mac mini");
+      expect((await ask(finger.client, "access.set", { access: "full" })).detail).not.toMatch(/Face ID/);
       const tablet = await phoneLike("Tablet");
-      await tablet.client.register(undefined, "app", true);
-      const approve = { kid: tablet.key.kid, name: "Tablet", kind: "app" as const, jwk: tablet.key.jwk };
-      await expect(phone.client.approve(approve)).rejects.toThrow(/strength/);
-      await phone.client.approve({ ...approve, strong: true });
+      await tablet.client.register(undefined, "app");
+      const second = { kid: tablet.key.kid, name: "Tablet", kind: "app" as const, jwk: tablet.key.jwk };
+      await expect(finger.client.approve({ ...second, strong: true })).rejects.toThrow(/strength/);
+      await finger.client.approve(second);
       await until(() => Boolean(cloud.trust.get(tablet.key.kid)?.enc));
-      // A key that is not strong cannot bring in a strong one.
-      expect(cloud.trust.get(tablet.key.kid)).toMatchObject({ via: phone.key.kid });
-      expect(cloud.trust.get(tablet.key.kid)?.strong).toBeUndefined();
+      expect(cloud.trust.get(tablet.key.kid)).toMatchObject({ via: finger.key.kid });
       await tablet.trust.addLocal(mac.jwk, "Mac mini");
       await until(async () => Boolean(await tablet.reader.doc(PROJECT, "board")));
       expect(await ask(tablet.client, "manager.stop", { then: "again" })).toMatchObject({ ok: true });
       expect((await ask(tablet.client, "access.set", { access: "full" })).detail).toMatch(/Face ID/);
 
-      // Revoked by the phone: gone here, and what is published from now on is closed for it.
+      // Revoked by the strong phone: gone here, and what is published from now on is closed for it.
       const tabletRaw = async () => (await phone.client.call<{ body: { key: string } }>("GET", `v1/projects/${PROJECT}/docs/board`)).body;
       const before = await tabletRaw();
       const had = (await new ContentKeys(tablet.files.keys).theirs(PROJECT, mac.kid)).map((k) => k.id);
       expect(had).toContain(before.key);
-      await phone.client.revoke(tablet.key.kid);
+      await finger.client.revoke(tablet.key.kid);
       await until(() => !cloud.trust.get(tablet.key.kid)).catch((e: Error) => Promise.reject(new Error(`${e.message}: ${logs.join(" | ")}`)));
       await until(async () => !had.includes((await tabletRaw()).key));
       expect((await phone.reader.doc<typeof board>(PROJECT, "board"))?.body.counts).toEqual({ total: 2, done: 2 });
@@ -182,7 +196,8 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
       const old = await phone.client.call<{ rev: number; body: unknown }>("GET", `v1/projects/${PROJECT}/docs/board`);
       board = { ...board, counts: { total: 3, done: 2 } };
       await cloud.publishAll();
-      expect((await phone.reader.doc<typeof board>(PROJECT, "board"))?.body.counts).toEqual({ total: 3, done: 2 });
+      // It may be publishing at that moment (the list just changed): then it does so once more, and does not wait for that here.
+      await until(async () => (await phone.reader.doc<{ counts: { total: number } }>(PROJECT, "board"))?.body.counts.total === 3);
       const lying = { call: async (m: string, p: string, b?: unknown) => (p.endsWith("/docs/board") ? old : phone.client.call(m, p, b)) } as unknown as HubClient;
       (phone.reader as unknown as { client: HubClient }).client = lying;
       expect(await phone.reader.doc(PROJECT, "board")).toBeNull();
@@ -204,18 +219,108 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
       cloud.stop();
     }
 
-    // Off while the phone approved a device: it catches up when it is back.
+    // Off while the strong phone approved a device: it catches up when it is back.
+    const finger = await phoneLike("Finger");
     const watch = await phoneLike("Watch");
     await watch.client.register(undefined, "app");
-    await phone.client.approve({ kid: watch.key.kid, name: "Watch", kind: "app", jwk: watch.key.jwk });
+    await finger.client.approve({ kid: watch.key.kid, name: "Watch", kind: "app", jwk: watch.key.jwk });
     await new Promise((r) => setTimeout(r, 20));
     const again = new CloudNode(nodeFiles, eventsDir, actions, (m) => logs.push(m));
     await again.start();
     try {
       await until(() => Boolean(again.trust.get(watch.key.kid)?.enc));
-      expect(again.trust.get(watch.key.kid)?.via).toBe(phone.key.kid);
+      expect(again.trust.get(watch.key.kid)?.via).toBe(finger.key.kid);
+
+      // A second computer, let in here as one: what the person does there counts here, and the other way round.
+      const laptop = path.join(dir, "laptop");
+      const there = (...args: string[]) => cloudCommand([...args, "--data-dir", laptop]);
+      await there("init", "--hub", url, "--hub-id", "hub.test", "--name", "Laptop");
+      const laptopKey = await deviceKey(new NodeFiles(path.join(laptop, "cloud")));
+      await aitrack("approve", await deviceCode(laptopKey.jwk), "--computer");
+      await there("trust", await deviceCode(mac.jwk), "--computer");
+      const laptopNode = new CloudNode(new NodeFiles(path.join(laptop, "cloud")), path.join(laptop, "events"), { ...actions, projects: () => [] }, (m) => logs.push(m));
+      await laptopNode.start();
+      try {
+        const pocket = await phoneLike("Pocket2");
+        await pocket.client.register(undefined, "app");
+        await there("approve", pocket.code);
+        await until(() => again.trust.get(pocket.key.kid)?.via === laptopKey.kid);
+        // Lost: taken out on the computer that did not let it in. The hub, the other computer and this one agree.
+        await aitrack("revoke", pocket.key.kid);
+        await until(() => !laptopNode.trust.get(pocket.key.kid) && !again.trust.get(pocket.key.kid));
+        expect((await finger.client.devices()).find((d) => d.kid === pocket.key.kid)?.state).toBe("revoked");
+        // The first phone takes itself out, without a strong key.
+        await phone.client.revoke(phone.key.kid);
+        await until(() => !again.trust.get(phone.key.kid));
+        expect(again.trust.get(laptopKey.kid)).toMatchObject({ kind: "node", changesDevices: true });
+      } finally {
+        laptopNode.stop();
+      }
     } finally {
       again.stop();
+    }
+  });
+
+  it("hears of a device that is taken out while it connects, or while the hub does not give the list", { timeout: 30_000 }, async () => {
+    const files = new NodeFiles(path.join(dir, "node", "cloud"));
+    const boss = new HubClient({ hub: url, hubId: "hub.test", name: "Mac mini" }, await deviceKey(files));
+    const [lost, second] = [await phoneLike("Lost"), await phoneLike("Lost too")];
+    await lost.client.register(undefined, "app");
+    await second.client.register(undefined, "app");
+    const late = new NodeFiles(path.join(dir, "late", "cloud"));
+    await mkdir(late.dir, { recursive: true });
+    await writeFile(late.config, JSON.stringify({ hub: url, hubId: "hub.test", name: "Late" }));
+    const me = new HubClient({ hub: url, hubId: "hub.test", name: "Late" }, await deviceKey(late));
+    await me.register(undefined, "node");
+    await boss.approve({ kid: me.key.kid, name: "Late", kind: "node", jwk: me.key.jwk });
+    await boss.approve({ kid: lost.key.kid, name: "Lost", kind: "app", jwk: lost.key.jwk });
+    await boss.approve({ kid: second.key.kid, name: "Lost too", kind: "app", jwk: second.key.jwk });
+    await new TrustStore(late.trust).addLocal(boss.key.jwk, "Mac mini", { kind: "node" });
+    // It has the list with the phone in it; the other computer takes the phone out; only then the hub answers its next request.
+    let listed = false;
+    let revoked = false;
+    let busy = 0;
+    let streams = 0;
+    setFlagsFromString("--expose-gc");
+    const collect = runInNewContext("gc") as () => void;
+    const slow: typeof fetch = async (input, init) => {
+      if (String(input).endsWith("/v1/stream")) streams += 1;
+      // Between opening the stream and reading it, garbage is collected: that ended the stream.
+      else if (streams) {
+        collect();
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      if (busy && String(input).endsWith("/v1/devices")) {
+        busy -= 1;
+        return new Response('{"error":"too many requests"}', { status: 429 });
+      }
+      if (listed && !revoked) {
+        revoked = true;
+        await boss.revoke(lost.key.kid);
+      }
+      const res = await fetch(input, init);
+      if (String(input).endsWith("/v1/devices")) listed = true;
+      return res;
+    };
+    const none = async () => "ok";
+    const node = new CloudNode(late, path.join(dir, "late", "events"), {
+      projects: () => [{ key: "p-late", hubId: "late", name: "Late" }],
+      run: none, tasks: noTasks, handBack: none, stopRuns: none, stopLook: none, message: none, editMessage: none, unsend: none, addImage: none, readImage: async () => new Uint8Array(),
+      board: () => ({ v: 1 }),
+      manager: () => null,
+    }, () => undefined, slow);
+    await node.start();
+    try {
+      await until(() => revoked && Boolean(node.trust.get(second.key.kid)) && !node.trust.get(lost.key.kid));
+      // The hub says it once, and at that moment has no list to give.
+      busy = 1;
+      await boss.revoke(second.key.kid);
+      await until(() => !node.trust.get(second.key.kid));
+      expect(busy).toBe(0);
+      expect(streams).toBe(1);
+      expect(node.trust.get(boss.key.kid)).toBeDefined();
+    } finally {
+      node.stop();
     }
   });
 

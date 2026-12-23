@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boxJson, deviceCode, deviceId, encKeyRecord, exportPublicJwk, generateDeviceKey, generateEncKey, newPayload, peekPayload, signEnvelope, type Envelope, type PublicJwk } from "@aitrack/core";
+import { boxJson, deviceCode, deviceId, encKeyRecord, exportPublicJwk, generateDeviceKey, generateEncKey, newPayload, peekPayload, signEnvelope, type DeviceKind, type Envelope, type PublicJwk } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { startServer } from "../src/index.ts";
 import { Lead } from "../src/cloud/lead.ts";
@@ -92,6 +92,29 @@ describe("approving a device over a hub that was taken over", () => {
     expect(await trusted()).toMatchObject([{ kid: phone.kid, strong: true }]);
   });
 
+  it("takes a device for a computer only when the person says so, whatever the device and the hub say", async () => {
+    const [phone, mac] = [await device(), await device()];
+    const [phoneCode, macCode] = [await deviceCode(phone.jwk), await deviceCode(mac.jwk)];
+    for (const [command, state] of [["approve", "pending"], ["trust", "active"]] as const) {
+      // A phone that calls itself a computer (or that the hub calls one): the person is asked first, and nothing is done.
+      devices = [row(phone, { state, kind: "node" }), row(mac, { state, kind: "app" })];
+      await expect(cloudCommand([command, phoneCode, "--data-dir", dir])).rejects.toThrow(/says it is a computer.*--computer/);
+      // And the other way round: a computer the hub calls an app does not become one that may not change devices unseen.
+      await expect(cloudCommand([command, macCode, "--computer", "--data-dir", dir])).rejects.toThrow(/did not register as a computer/);
+    }
+    expect(await trusted()).toEqual([]);
+    expect(approvals).toEqual([]);
+    devices = [row(phone), row(mac, { name: "Studio", kind: "node" })];
+    await cloudCommand(["approve", phoneCode, "--data-dir", dir]);
+    await cloudCommand(["approve", macCode, "--computer", "--data-dir", dir]);
+    const [first, second] = await trusted();
+    expect(first).toMatchObject({ kid: phone.kid, kind: "app" });
+    expect(first).not.toHaveProperty("changesDevices");
+    expect(second).toMatchObject({ kid: mac.kid, kind: "node", changesDevices: true });
+    // The other computers hear it from the approval this one signed.
+    expect(approvals.map((x) => (peekPayload((x as { envelope: Envelope }).envelope)!.body as { device: { kind: string } }).device.kind)).toEqual(["app", "node"]);
+  });
+
   it("does not approve a device whose encryption key the hub changed", async () => {
     const phone = await device();
     const attacker = await device();
@@ -153,33 +176,34 @@ describe("the trust list, from what the hub kept", () => {
   const trust = (by: Device, d: Device, at: number, more: object = {}) => signEnvelope(by.sign, by.kid, newPayload("device.trust", "*", { device: { kid: d.kid, name: "Pad", kind: "app", jwk: d.jwk, ...more } }, 60_000, at));
   const revoke = (by: Device, kid: string, at: number) => signEnvelope(by.sign, by.kid, newPayload("device.revoke", "*", { kid }, 60_000, at));
   const listed = (d: Device, more: Partial<HubDevice> = {}): HubDevice => ({ kid: d.kid, name: "Pad", kind: "app", jwk: d.jwk, enc: d.enc, state: "active", ...more });
-  const store = async (phone: Device) => {
+  /** This computer's list, with one key the person added: another computer, unless something else is said. */
+  const store = async (by: Device, options: { strong?: boolean; kind?: DeviceKind } = { kind: "node" }) => {
     const t = new TrustStore(path.join(dir, "t", "trust.json"));
-    await t.addLocal(phone.jwk, "Phone");
+    await t.addLocal(by.jwk, "Studio", options);
     return t;
   };
 
   it("takes approvals and revocations from while it was off, in the order they were signed", async () => {
-    const [phone, pad, old, stranger] = [await device(), await device(), await device(), await device()];
-    const t = await store(phone);
+    const [mac, pad, old, stranger] = [await device(), await device(), await device(), await device()];
+    const t = await store(mac);
     // Listed the wrong way round; one approved and revoked again; one approved by nobody trusted here.
     const list = [
-      listed(old, { state: "revoked", revocation: await revoke(phone, old.kid, minutes(-10)), approval: await trust(phone, old, minutes(-30)) }),
-      listed(pad, { approval: await trust(phone, pad, minutes(-20)) }),
+      listed(old, { state: "revoked", revocation: await revoke(mac, old.kid, minutes(-10)), approval: await trust(mac, old, minutes(-30)) }),
+      listed(pad, { approval: await trust(mac, pad, minutes(-20)) }),
       listed(stranger, { approval: await trust(stranger, stranger, minutes(-5)) }),
     ];
     expect(await t.sync(list)).toBe(true);
-    expect(t.list().map((k) => k.kid).sort()).toEqual([phone.kid, pad.kid].sort());
-    expect(t.get(pad.kid)).toMatchObject({ via: phone.kid, enc: { kty: "EC" } });
+    expect(t.list().map((k) => k.kid).sort()).toEqual([mac.kid, pad.kid].sort());
+    expect(t.get(pad.kid)).toMatchObject({ via: mac.kid, enc: { kty: "EC" } });
     expect(await t.sync(list)).toBe(false);
   });
 
   it("never lets the hub bring a device back that was revoked or taken out here", async () => {
-    const [phone, pad] = [await device(), await device()];
-    const t = await store(phone);
-    const approval = await trust(phone, pad, minutes(-30));
+    const [mac, pad] = [await device(), await device()];
+    const t = await store(mac);
+    const approval = await trust(mac, pad, minutes(-30));
     expect(await t.apply(approval)).toBe("trusted");
-    expect(await t.apply(await revoke(phone, pad.kid, minutes(-10)))).toBe("revoked 1");
+    expect(await t.apply(await revoke(mac, pad.kid, minutes(-10)))).toBe("revoked 1");
     // The old approval again, also after a restart; and with the revocation held back.
     expect(await t.apply(approval)).toBe("taken out since");
     const restarted = await new TrustStore(path.join(dir, "t", "trust.json")).load();
@@ -191,21 +215,22 @@ describe("the trust list, from what the hub kept", () => {
     expect(await t.apply(approval)).toBe("taken out since");
     // Trusted again by the person: an old revocation does not take it away.
     await t.addLocal(pad.jwk, "Pad");
-    expect(await t.apply(await revoke(phone, pad.kid, minutes(-10)))).toBe("trusted again since");
+    expect(await t.apply(await revoke(mac, pad.kid, minutes(-10)))).toBe("trusted again since");
     expect(t.get(pad.kid)).toBeDefined();
   });
 
   it("drops with a device what it brought in, and keeps what the person added", async () => {
-    const [phone, pad, watch] = [await device(), await device(), await device()];
-    const t = await store(phone);
-    await t.apply(await trust(phone, pad, minutes(-30), { strong: true }));
+    const [mac, pad, watch] = [await device(), await device(), await device()];
+    const t = await store(mac);
+    await t.apply(await trust(mac, pad, minutes(-30), { strong: true }));
     await t.apply(await trust(pad, watch, minutes(-20)));
     // Strong only when a strong key says so; an approval of a device trusted already changes nothing.
     expect(t.get(pad.kid)?.strong).toBeUndefined();
-    expect(await t.apply(await trust(pad, phone, minutes(-10)))).toBe("trusted already");
-    expect(t.get(phone.kid)?.via).toBe("local");
+    expect(t.get(watch.kid)?.via).toBe(pad.kid);
+    expect(await t.apply(await trust(pad, mac, minutes(-10)))).toBe("trusted already");
+    expect(t.get(mac.kid)?.via).toBe("local");
     await t.remove(pad.kid);
-    expect(t.list().map((k) => k.kid)).toEqual([phone.kid]);
+    expect(t.list().map((k) => k.kid)).toEqual([mac.kid]);
     expect(await t.apply(await trust(pad, watch, minutes(0)))).toBe("unknown or untrusted key");
   });
 
@@ -216,6 +241,100 @@ describe("the trust list, from what the hub kept", () => {
     expect(t.get(phone.kid)?.enc).toBeUndefined();
     await t.sync([listed(phone)]);
     expect(t.get(phone.kid)?.enc).toBeDefined();
+  });
+
+  it("takes an approval or a revocation from a phone only when its key asks for the person", async () => {
+    const [phone, pad, mac] = [await device(), await device(), await device()];
+    // Somebody holds the unlocked phone, or got its key: they cannot let their own device in, nor throw the others out.
+    const t = await store(phone, { kind: "app" });
+    await t.addLocal(mac.jwk, "Studio", { kind: "node" });
+    for (const more of [{}, { strong: true }, { kind: "node" }]) expect(await t.apply(await trust(phone, pad, minutes(-5), more))).toBe("needs a key that asks for the person");
+    expect(await t.apply(await revoke(phone, mac.kid, minutes(1)))).toBe("needs a key that asks for the person");
+    // Nor by way of the hub's list, whatever it says about the phone there.
+    const listing = [
+      listed(phone, { kind: "node", strong: true }),
+      listed(pad, { approval: await trust(phone, pad, minutes(-4)) }),
+      listed(mac, { state: "revoked", revocation: await revoke(phone, mac.kid, minutes(1)) }),
+    ];
+    await t.sync(listing);
+    expect(t.list().map((k) => k.kid).sort()).toEqual([phone.kid, mac.kid].sort());
+    expect(t.get(phone.kid)).not.toHaveProperty("changesDevices");
+
+    // The same phone with a key that asks: both are taken.
+    const s = new TrustStore(path.join(dir, "s", "trust.json"));
+    await s.addLocal(phone.jwk, "Phone", { kind: "app", strong: true });
+    await s.addLocal(mac.jwk, "Studio", { kind: "node" });
+    expect(await s.apply(await trust(phone, pad, minutes(-5)))).toBe("trusted");
+    expect(await s.apply(await revoke(phone, mac.kid, minutes(1)))).toBe("revoked 1");
+    expect(s.list().map((k) => k.kid).sort()).toEqual([phone.kid, pad.kid].sort());
+    // What it let in is a phone without such a key: that one changes nothing.
+    expect(await s.apply(await trust(pad, mac, minutes(1)))).toBe("needs a key that asks for the person");
+  });
+
+  it("goes by what the person said on a computer, not by what is only noted as the device's kind", async () => {
+    const [phone, pad] = [await device(), await device()];
+    const file = path.join(dir, "t", "trust.json");
+    const t = await store(phone, { kind: "node" });
+    // A list from before this was asked: it says "node", and nobody confirmed it.
+    const saved = JSON.parse(await readFile(file, "utf8")) as { keys: Record<string, unknown>[] };
+    await writeFile(file, JSON.stringify({ ...saved, keys: saved.keys.map(({ changesDevices: _, ...k }) => k) }));
+    const approval = await trust(phone, pad, minutes(-5));
+    expect(await t.apply(approval)).toBe("needs a key that asks for the person");
+    // Nothing is lost by refusing: once the person says it, what the hub kept is taken.
+    await t.addLocal(phone.jwk, "Studio", { kind: "node" });
+    await t.sync([listed(pad, { approval })]);
+    expect(t.get(pad.kid)?.via).toBe(phone.kid);
+  });
+
+  it("takes from another computer what the person did there: a phone let in, a lost one taken out, a third computer", async () => {
+    const [mac, phone, pad, third] = [await device(), await device(), await device(), await device()];
+    const t = await store(mac);
+    await t.apply(await trust(mac, phone, minutes(-30), { strong: true }));
+    await t.apply(await trust(mac, third, minutes(-29), { kind: "node" }));
+    await t.apply(await trust(mac, pad, minutes(-28)));
+    // The hub takes the strong phone's word too, so this computer does not fall behind it.
+    expect([phone, third, pad].map((d) => Boolean(t.get(d.kid)?.changesDevices))).toEqual([true, true, false]);
+    // Raising a chat's access here still needs that the person said "strong" here.
+    expect(t.get(phone.kid)?.strong).toBeUndefined();
+    expect(await t.apply(await revoke(third, pad.kid, minutes(-20)))).toBe("revoked 1");
+    expect(await t.apply(await revoke(mac, phone.kid, minutes(-10)))).toBe("revoked 1");
+    expect(t.list().map((k) => k.kid).sort()).toEqual([mac.kid, third.kid].sort());
+  });
+
+  it("lets any device take itself out, and nobody else with it", async () => {
+    const [mac, phone, pad] = [await device(), await device(), await device()];
+    const t = await store(mac);
+    await t.apply(await trust(mac, phone, minutes(-30)));
+    await t.apply(await trust(mac, pad, minutes(-30)));
+    expect(await t.apply(await revoke(phone, phone.kid, minutes(-10)))).toBe("revoked 1");
+    expect(t.list().map((k) => k.kid).sort()).toEqual([mac.kid, pad.kid].sort());
+  });
+
+  it("does not write back a device the person takes out while the hub's list is read", async () => {
+    const mac = await device();
+    // The node and the screen of the app each have a list of the same file. Which of them comes first differs from run to run.
+    for (let i = 0; i < 25; i += 1) {
+      const phone = await device();
+      const file = path.join(dir, `both-${i}`, "trust.json");
+      const [node, screen] = [new TrustStore(file), new TrustStore(file)];
+      await node.addLocal(mac.jwk, "Studio", { kind: "node" });
+      const looking = node.sync([listed(phone, { approval: await trust(mac, phone, minutes(-1)) })]);
+      while (!node.get(phone.kid)) await new Promise((r) => setImmediate(r));
+      await screen.remove(phone.kid);
+      await looking;
+      expect((await new TrustStore(file).load()).list().map((k) => k.kid), `run ${i}`).toEqual([mac.kid]);
+    }
+  });
+
+  it("follows what this computer itself revoked on the hub, and lets nobody in by its own approval there", async () => {
+    const [me, phone, pad] = [await device(), await device(), await device()];
+    const t = await store(phone, { kind: "app" });
+    const list = [listed(phone, { state: "revoked", revocation: await revoke(me, phone.kid, minutes(1)) }), listed(pad, { approval: await trust(me, pad, minutes(-1)) })];
+    // Only its own key makes it its own: for another computer this is a stranger's word.
+    await t.sync(list, await device());
+    expect(t.list().map((k) => k.kid)).toEqual([phone.kid]);
+    await t.sync(list, me);
+    expect(t.list()).toEqual([]);
   });
 });
 
@@ -391,6 +510,33 @@ describe("commands", () => {
     await trust.addLocal(phone.jwk, "Phone", { strong: true });
     expect(await send(lead, "task.answer", answer)).toMatchObject({ code: "busy", detail: "strong: true" });
   });
+
+  it("raises a chat's access only for a key that asks for the person; answering, writing and stopping need none", async () => {
+    const mac = await deviceKey(new NodeFiles(path.join(dir, "mac")));
+    const phone = await deviceKey(new NodeFiles(path.join(dir, "phone")));
+    const trust = new TrustStore(path.join(dir, "t2", "trust.json"));
+    const did: string[] = [];
+    const say = (what: string) => async () => (did.push(what), what);
+    const tasks = { ...noTasks, answer: say("answer"), reply: say("reply"), stop: say("stop") };
+    const none = say("other");
+    const actions: NodeActions = { projects: () => [{ key: "p", hubId: "demo", name: "Demo" }], run: none, tasks, handBack: none, stopRuns: say("stop all"), stopLook: none, message: say("message"), editMessage: none, unsend: none, addImage: none, readImage: async () => new Uint8Array(), board: () => null, manager: () => null };
+    // The person allowed it in this computer's policy: what is left is the key.
+    const runner = new CommandRunner(mac, trust, () => ({ allow: [...DEFAULT_POLICY.allow, "access.set"] }), actions);
+    const send = async (action: string, args: object = {}) =>
+      runner.run(await signEnvelope(phone.sign, phone.kid, newPayload("command", mac.kid, { box: await boxJson("command", phone.kid, mac.kid, mac.enc, { project: "demo", action, args }) })));
+    // Neither saying it in the command nor being let in as a computer makes the key a strong one.
+    for (const kind of ["app", "node"] as const) {
+      await trust.addLocal(phone.jwk, "Phone", { kind });
+      expect(await send("access.set", { access: "full", strong: true }), kind).toMatchObject({ ok: false, code: "strong" });
+    }
+    await trust.addLocal(phone.jwk, "Phone", { kind: "app" });
+    const everyday = [["task.answer", { task: "T-01", id: "w_0123456789012345678901", choice: 0 }], ["task.reply", { task: "T-01", text: "go on" }], ["manager.message", { text: "hi" }], ["task.stop", { task: "T-01" }], ["stop.all", {}]] as const;
+    for (const [action, args] of everyday) expect(await send(action, args), action).toMatchObject({ ok: true });
+    expect(did).toEqual(["answer", "reply", "message", "stop", "stop all"]);
+    // A strong key gets past that check (this version does not raise the access yet, and says so).
+    await trust.addLocal(phone.jwk, "Phone", { kind: "app", strong: true });
+    expect(await send("access.set", { access: "full" })).toMatchObject({ code: "invalid", detail: "access.set is not done by this version yet" });
+  });
 });
 
 describe("the app's own cloud screen", () => {
@@ -429,6 +575,65 @@ describe("the app's own cloud screen", () => {
       expect((await call("POST", "/api/cloud/settings", { lead: "always" })).status).toBe(400);
       expect((await call("POST", "/api/cloud/settings", { lead: "backup", enabled: false })).json).toMatchObject({ lead: "backup", enabled: false });
       expect(running.cloud).toBeNull();
+    } finally {
+      await running.close();
+    }
+  });
+
+  it("takes a device for a computer only with the person's tick, also one that was paired before", { timeout: 30_000 }, async () => {
+    const token = "0123456789abcdef0123456789abcdef";
+    const data = path.join(dir, "box");
+    const running = await startServer({ port: 0, dataDir: data, controlToken: token, watch: false });
+    const call = async (method: string, p: string, body?: unknown) => {
+      const res = await fetch(`${running.url}/api/cloud${p}`, { method, headers: { "content-type": "application/json", "x-aitrack-token": token }, ...(body !== undefined && { body: JSON.stringify(body) }) });
+      return { status: res.status, json: (await res.json()) as { error?: string; devices?: { kid: string; trusted?: object }[] } };
+    };
+    const file = path.join(data, "cloud", "trust.json");
+    const list = async () => JSON.parse(await readFile(file, "utf8").catch(() => '{"keys":[]}')) as { keys: Record<string, unknown>[] };
+    const noted = async (kid: string) => (await list()).keys.find((k) => k.kid === kid);
+    try {
+      await call("POST", "/connect", { hub, name: "Mac", setupCode: "x" });
+      for (const [at, state] of [["/approve", "pending"], ["/trust", "active"]] as const) {
+        const [mac, phone] = [await device(), await device()];
+        devices = [row(mac, { state, kind: "node", name: "Studio" }), row(phone, { state })];
+        const [macCode, phoneCode] = [await deviceCode(mac.jwk), await deviceCode(phone.jwk)];
+        const signed = approvals.length;
+        // No tick, no field, or something that is not a yes: it says "computer" itself, and that is not enough.
+        for (const said of [{}, { computer: false }, { computer: null }, { computer: "true" }, { computer: 1 }, { computer: ["true"] }, { computer: {} }]) {
+          const r = await call("POST", at, { code: macCode, ...said });
+          expect([r.status, r.json.error], `${at} ${JSON.stringify(said)}`).toEqual([409, expect.stringMatching(/^That device says it is a computer/)]);
+        }
+        expect(await noted(mac.kid)).toBeUndefined();
+        expect(approvals.length).toBe(signed);
+        expect(await call("POST", at, { code: macCode, computer: true })).toMatchObject({ status: 200, json: { kid: mac.kid, trusted: { computer: true } } });
+        expect(await noted(mac.kid)).toMatchObject({ kind: "node", changesDevices: true });
+        // A phone: with the tick it is refused, without it it is let in, and may not change devices.
+        expect(await call("POST", at, { code: phoneCode, computer: true })).toMatchObject({ status: 409, json: { error: expect.stringMatching(/^That device did not register as a computer/) } });
+        expect((await call("POST", at, { code: phoneCode })).json).not.toHaveProperty("trusted.computer");
+        expect(await noted(phone.kid)).not.toHaveProperty("changesDevices");
+      }
+
+      // Paired by an older version: trusted, and nobody was asked whether it is a computer.
+      const old = await device();
+      const code = await deviceCode(old.jwk);
+      const older = { kid: old.kid, jwk: old.jwk, name: "Old Mac", kind: "node", via: "local", addedAt: new Date().toISOString() };
+      const { keys, ...rest } = (await list()) as { keys: Record<string, unknown>[] };
+      await writeFile(file, JSON.stringify({ ...rest, keys: [...keys, older] }));
+      devices = [row(old, { state: "active", kind: "node", name: "Old Mac" })];
+      const shown = async () => (await call("GET", "")).json.devices!.find((d) => d.kid === old.kid)!.trusted;
+      expect(await shown()).toEqual({ name: "Old Mac", by: "you", unconfirmed: true });
+      // The screen asks for an approval first, and trusts it when nobody waits with that code.
+      expect((await call("POST", "/approve", { code, computer: true })).status).toBe(404);
+      expect((await call("POST", "/trust", { code })).status).toBe(409);
+      expect(await noted(old.kid)).not.toHaveProperty("changesDevices");
+      expect((await call("POST", "/trust", { code, computer: true })).status).toBe(200);
+      expect(await noted(old.kid)).toMatchObject({ changesDevices: true });
+      devices = [row(old, { state: "active", kind: "node", name: "Old Mac" })];
+      expect(await shown()).toEqual({ name: "Old Mac", by: "you", computer: true });
+      // What the hub says about a phone does not ask the person to make a computer of it.
+      const phone = (await list()).keys.find((k) => k.kind === "app")!;
+      devices = [{ ...row(await device()), kid: phone.kid, jwk: phone.jwk, state: "active", kind: "node" }];
+      expect((await call("GET", "")).json.devices!.find((d) => d.kid === phone.kid)!.trusted).toEqual({ name: "Phone", by: "you" });
     } finally {
       await running.close();
     }

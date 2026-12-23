@@ -414,6 +414,11 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusForbidden, "wrong or used setup code")
 			return
 		}
+		// The code stays: nobody could approve the next device.
+		if !(Device{Kind: req.Kind, Strong: req.Strong}).ChangesDevices() {
+			fail(w, http.StatusConflict, "the first device has to be a computer: register this one without the code and approve it from there")
+			return
+		}
 		d := Device{Kid: kid, Name: req.Name, Kind: req.Kind, JWK: req.JWK, Enc: &req.Enc, Strong: req.Strong, State: Active, Owner: true, CreatedAt: now.UnixMilli(), ApprovedAt: now.UnixMilli(), ApprovedBy: "setup-code"}
 		if err := s.store.PutDevice(d); err != nil {
 			fail(w, http.StatusInternalServerError, "could not save")
@@ -557,6 +562,17 @@ type trustBody struct {
 	} `json:"device"`
 }
 
+// mayChange: whether this device may approve or revoke others; if not, it is told so, and it is written
+// down: a phone that tries may be in the wrong hands.
+func (s *Server) mayChange(w http.ResponseWriter, r *http.Request, kid, what string) bool {
+	if d, ok := s.store.Device(kid); ok && d.ChangesDevices() {
+		return true
+	}
+	s.audit(r, kid, what+" refused: not a computer, and its key does not ask for the person", nil)
+	fail(w, http.StatusForbidden, "only a computer, or a key that asks for the person (Face ID, fingerprint), can approve or revoke other devices")
+	return false
+}
+
 // approve: an active device signs a device.trust envelope for a pending one (after comparing the code).
 func (s *Server) approve(w http.ResponseWriter, r *http.Request, kid string) {
 	var req struct {
@@ -567,6 +583,9 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, kid string) {
 	}
 	if req.Envelope.Kid != kid {
 		fail(w, http.StatusForbidden, "sign with this device's own key")
+		return
+	}
+	if !s.mayChange(w, r, kid, "approval") {
 		return
 	}
 	p, err := envelope.Verify(req.Envelope, s.store.ActiveKey, envelope.Options{Aud: "*", Types: []string{envelope.TypeTrust}, Now: s.now(), AllowBroadcast: true, Seen: s.cmdSeen})
@@ -615,7 +634,8 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, kid string) {
 	send(w, http.StatusOK, map[string]any{"device": d})
 }
 
-// revoke: an active device signs a device.revoke envelope. The last active device cannot be revoked.
+// revoke: an active device signs a device.revoke envelope; about itself it always may. The last device that
+// can approve others cannot be revoked, nor the last active one.
 func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 	var req struct {
 		Envelope envelope.Envelope `json:"envelope"`
@@ -636,6 +656,9 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 		Kid string `json:"kid"`
 	}
 	_ = json.Unmarshal(p.Body, &body)
+	if body.Kid != kid && !s.mayChange(w, r, kid, "revocation") {
+		return
+	}
 	target, ok := s.store.Device(body.Kid)
 	if !ok {
 		fail(w, http.StatusNotFound, "unknown device")
@@ -643,6 +666,10 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 	}
 	if target.State == Active && s.store.CountActive() <= 1 {
 		fail(w, http.StatusConflict, "the last active device cannot be revoked")
+		return
+	}
+	if target.State == Active && target.ChangesDevices() && s.store.LastToChange(target.Kid) {
+		fail(w, http.StatusConflict, "the last device that can approve others cannot be revoked: approve another computer first")
 		return
 	}
 	now := s.now().UnixMilli()

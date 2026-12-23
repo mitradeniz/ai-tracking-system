@@ -23,10 +23,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- Cloud (in progress): **only a computer, or a phone whose key asks for your fingerprint or face, can add and remove devices.** Somebody with your unlocked phone cannot let their own device in or throw your computer out. A phone can still take itself out, and a lost phone is removed on any of your computers. When you approve a second computer in Settings → Cloud, tick *That device is a computer*: the app does not take the device's word for it. Computers paired before are confirmed once in the same place; the list says which ones.
 - *Needs you* follows one rule for the desktop app and the phone (`packages/core/src/needs.ts`). What the desktop app lists and counts stays the same.
 
 ### Fixed
 
+- Cloud (in progress): a computer could go on trusting a device that had been removed, when the removal came while it was connecting, while the hub was busy, or at the same moment as another change to its list.
 - **An option written by a chat could pick an answer in its Terminal window.** With the app's own mark in a question's title, option or answer, pressing a harmless-looking option while the window asked for a permission could choose *Yes* there. A text never picks anything in a window now: you and the manager pick only on the card the app wrote itself for what the window asks at that moment.
 - **A question you answered in your own words stayed under *Needs you*** in the desktop app until the chat's next report. It now closes at once, in the list, the count and on the task (there it is under the closed problems, *Answered*), and comes back when the chat asks again. A permission stays until you give it.
 - Building the app from source no longer installs versions of `cross-spawn`, `tar` and `minimatch` with known security problems. They are used only to package the app and were never part of it.

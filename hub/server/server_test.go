@@ -166,7 +166,7 @@ func (d *device) approve(other *device, kind string) (int, map[string]any) {
 // owner and node: the owner registered with the setup code, the node approved by it; both signed in.
 func pair(t *testing.T, h *hub) (*device, *device) {
 	owner := h.newDevice()
-	if status, out := owner.register("app", "SETUPCODE123"); status != 201 || out["state"] != Active {
+	if status, out := owner.register("node", "SETUPCODE123"); status != 201 || out["state"] != Active {
 		t.Fatalf("owner: %d %v", status, out)
 	}
 	owner.login()
@@ -244,6 +244,10 @@ func TestSetupPairingAndSignIn(t *testing.T) {
 	if status, _ := stranger.register("app", "WRONGCODE"); status != 403 {
 		t.Fatalf("wrong setup code: %d", status)
 	}
+	// A phone could approve nobody after it: it is not the first, and the code still works.
+	if status, _ := stranger.register("app", "SETUPCODE123"); status != 409 {
+		t.Fatalf("a phone as the first device: %d", status)
+	}
 	owner, node := pair(t, h)
 	if _, err := os.Stat(filepath.Join(h.dir, "setup-code")); !os.IsNotExist(err) {
 		t.Fatal("the setup code is removed once used")
@@ -319,6 +323,76 @@ func TestRevoke(t *testing.T) {
 	self := owner.sign(envelope.TypeRevoke, "*", map[string]any{"kid": owner.kid}, time.Minute)
 	if status, _ := h.call("POST", "/v1/devices/revoke", owner.token, map[string]any{"envelope": self}); status != 409 {
 		t.Fatalf("last device: %d", status)
+	}
+}
+
+// A phone whose key does not ask for the person may be in anybody's hands: it changes no device but itself.
+// What the hub refuses here every computer refuses too, so nothing is left half done on the hub.
+func TestOnlyComputersAndStrongKeysChangeOtherDevices(t *testing.T) {
+	h := newHub(t, t.TempDir(), nil)
+	owner, mac := pair(t, h)
+	join := func(strong bool) *device {
+		d := h.newDevice()
+		h.call("POST", "/v1/devices", "", map[string]any{"name": "phone", "kind": "app", "jwk": d.jwk, "enc": d.encRecord(), "strong": strong})
+		return d
+	}
+	approve := func(by, d *device, strong bool) int {
+		env := by.sign(envelope.TypeTrust, "*", map[string]any{"device": map[string]any{"kid": d.kid, "name": "phone", "kind": "app", "jwk": d.jwk, "strong": strong}}, time.Minute)
+		status, _ := h.call("POST", "/v1/devices/approve", by.token, map[string]any{"envelope": env})
+		return status
+	}
+	revoke := func(by, d *device) int {
+		status, _ := h.call("POST", "/v1/devices/revoke", by.token, map[string]any{"envelope": by.sign(envelope.TypeRevoke, "*", map[string]any{"kid": d.kid}, time.Minute)})
+		return status
+	}
+	state := func(d *device) string {
+		got, _ := h.srv.store.Device(d.kid)
+		return got.State
+	}
+	weak, finger, other := join(false), join(true), join(false)
+	if approve(owner, weak, false) != 200 || approve(owner, finger, true) != 200 {
+		t.Fatal("a computer approves phones")
+	}
+	weak.login()
+	finger.login()
+
+	stream := owner.stream("")
+	if a, b := approve(weak, other, false), revoke(weak, mac); a != 403 || b != 403 {
+		t.Fatalf("a phone without a strong key: approve %d, revoke %d", a, b)
+	}
+	if state(other) != Pending || state(mac) != Active {
+		t.Fatalf("something was done all the same: %s %s", state(other), state(mac))
+	}
+	if d, _ := h.srv.store.Device(mac.kid); d.Revocation != nil {
+		t.Fatal("the refused envelope was kept, and would be passed on")
+	}
+	if status, _ := h.call("GET", "/v1/devices", mac.token, nil); status != 200 {
+		t.Fatalf("the computer's session ended: %d", status)
+	}
+	// With a strong key both are done; the first thing the others hear is that, not what was refused.
+	if status := approve(finger, other, false); status != 200 {
+		t.Fatalf("a strong key approves: %d", status)
+	}
+	if got := stream.next(t, "device"); got["kid"] != other.kid || got["state"] != Active {
+		t.Fatalf("broadcast: %v", got)
+	}
+	if status := revoke(finger, mac); status != 200 || state(mac) != Revoked {
+		t.Fatalf("a strong key revokes: %d", status)
+	}
+	// Out by itself, and taken out by a computer (a lost phone).
+	if status := revoke(weak, weak); status != 200 || state(weak) != Revoked {
+		t.Fatalf("a phone takes itself out: %d", status)
+	}
+	if status := revoke(owner, finger); status != 200 || state(finger) != Revoked {
+		t.Fatalf("a computer takes a phone out: %d", status)
+	}
+	// Only a phone would be left, and nobody could approve a computer any more.
+	if status := revoke(owner, owner); status != 409 || state(owner) != Active {
+		t.Fatalf("the last one that can approve: %d", status)
+	}
+	raw, _ := os.ReadFile(filepath.Join(h.dir, "audit.jsonl"))
+	if !strings.Contains(string(raw), "approval refused") || !strings.Contains(string(raw), "revocation refused") {
+		t.Fatal("a refused try is written down")
 	}
 }
 
@@ -460,9 +534,10 @@ func TestCommandsGoOnlyThroughSignatures(t *testing.T) {
 		t.Fatalf("someone else's: %d", status)
 	}
 	bad := owner.sign(envelope.TypeCmd, node.kid, owner.box(), time.Minute)
-	bad.Sig = "A" + bad.Sig[1:]
-	if bad.Sig == cmd.Sig {
+	if first := bad.Sig[0]; first == 'A' {
 		bad.Sig = "B" + bad.Sig[1:]
+	} else {
+		bad.Sig = "A" + bad.Sig[1:]
 	}
 	if status, out := h.call("POST", "/v1/commands", owner.token, map[string]any{"envelope": bad}); status != 400 || out["error"] != "bad signature" {
 		t.Fatalf("bad signature: %d %v", status, out)

@@ -22,8 +22,11 @@ export interface DeviceView {
   state: string;
   /** This computer itself. */
   me?: boolean;
-  /** Trusted here, under this name. */
-  trusted?: { name: string; strong?: boolean; by: string };
+  /**
+   * Trusted here, under this name. "computer": the person said that it is one, so it may change devices.
+   * "unconfirmed": paired as one before that was asked, so it may not until they say it.
+   */
+  trusted?: { name: string; strong?: boolean; computer?: boolean; unconfirmed?: boolean; by: string };
   strong?: boolean;
 }
 
@@ -193,7 +196,7 @@ export class CloudAdmin {
     const nameOf = (kid: string) => trust.get(kid)?.name ?? kid;
     const trustedAs = (kid: string) => {
       const t = trust.get(kid);
-      return t && { trusted: { name: t.name, ...(t.strong && { strong: true }), by: t.via === "local" ? "you" : nameOf(t.via) } };
+      return t && { trusted: { name: t.name, ...(t.strong && { strong: true }), ...(t.kind === "node" && (t.changesDevices ? { computer: true } : { unconfirmed: true })), by: t.via === "local" ? "you" : nameOf(t.via) } };
     };
     let listed: HubDevice[] = [];
     if (view.enabled && !(key instanceof Error)) {
@@ -211,7 +214,7 @@ export class CloudAdmin {
   }
 
   /** The device whose own key gives the code the person typed from its screen. */
-  private async find(c: HubClient, typed: string, state: "pending" | "active", strong: boolean): Promise<HubDevice> {
+  private async find(c: HubClient, typed: string, state: "pending" | "active", strong: boolean, computer: boolean): Promise<HubDevice> {
     const code = parseDeviceCode(typed);
     if (!code) throw new HttpError(400, "Type the code that device shows on its own screen (16 characters, like 7Z9C-R8J2-4KQM-X0TB).");
     for (const d of await this.hub(() => c.devices())) {
@@ -222,6 +225,15 @@ export class CloudAdmin {
           strong ? "That device did not register a key that asks for you each time it signs: leave that out." : "That device says its key asks for you (Face ID, fingerprint) each time it signs. If it does, say so and try again.",
         );
       }
+      // What it is, it says itself, and the hub passes it on: only the person, who has it in front of them, knows.
+      if ((d.kind === "node") !== computer) {
+        throw new HttpError(
+          409,
+          computer
+            ? "That device did not register as a computer: leave that out."
+            : "That device says it is a computer. A computer may let other devices in and take them out. If it is one, say so and try again: the box in Settings → Cloud, or --computer in Terminal. If it is not, do not let it in.",
+        );
+      }
       return d;
     }
     throw new HttpError(
@@ -230,19 +242,22 @@ export class CloudAdmin {
     );
   }
 
-  /** Lets a device that waits onto the hub, and trusts it here. */
-  approve(typed: string, strong = false): Promise<DeviceView> {
-    return this.add(typed, "pending", strong);
+  /**
+   * Lets a device that waits onto the hub, and trusts it here. "strong", "computer": what the person
+   * says it is. The approval carries it to the other computers.
+   */
+  approve(typed: string, strong = false, computer = false): Promise<DeviceView> {
+    return this.add(typed, "pending", strong, computer);
   }
 
   /** Trusts an active device here (another computer approved it). */
-  trustActive(typed: string, strong = false): Promise<DeviceView> {
-    return this.add(typed, "active", strong);
+  trustActive(typed: string, strong = false, computer = false): Promise<DeviceView> {
+    return this.add(typed, "active", strong, computer);
   }
 
-  private async add(typed: string, state: "pending" | "active", strong: boolean): Promise<DeviceView> {
+  private async add(typed: string, state: "pending" | "active", strong: boolean, computer: boolean): Promise<DeviceView> {
     const c = await this.client();
-    const d = await this.find(c, typed, state, strong);
+    const d = await this.find(c, typed, state, strong, computer);
     if (d.kid === c.key.kid) throw new HttpError(409, "That is this computer's own code. Type the one on the other device.");
     const enc = await encKeyOf(d.enc, d.jwk);
     if (!enc) throw new HttpError(409, "That device's encryption key is not signed by the device: do not approve it.");
@@ -251,7 +266,7 @@ export class CloudAdmin {
     await (await this.trust()).addLocal(d.jwk, name, { strong, kind: d.kind, enc });
     this.changed({ ...d, state: "active" });
     await this.app?.node()?.trustChanged().catch(() => undefined);
-    return { kid: d.kid, name, kind: d.kind, state: "active", trusted: { name, by: "you", ...(strong && { strong: true }) } };
+    return { kid: d.kid, name, kind: d.kind, state: "active", trusted: { name, by: "you", ...(strong && { strong: true }), ...(computer && { computer: true }) } };
   }
 
   /** Stops trusting a device here: it can neither command this computer nor read what it publishes from now on. */

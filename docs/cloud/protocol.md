@@ -213,11 +213,29 @@ the person wrote, and shows the next board. Sending `task.answer` again is safe.
   take commands from; the hub cannot change it.
 - A computer trusts a key when the person adds it on that computer (`aitrack cloud approve <code>` /
   `aitrack cloud trust <code>`, with the code on the other device's screen), or when an
-  approval (`device.trust`) is signed by a key it already trusts. A key that is not strong cannot
-  bring in a strong one. A revocation signed by a trusted key drops the key and every key it brought in.
+  approval (`device.trust`) is signed by a key it already trusts and that may change devices. A
+  revocation (`device.revoke`) signed by such a key drops the key it names and every key that one brought in.
+- **Who may change devices**: a computer, and a *strong* key (it asks for the person each time it signs).
+  An approval or a revocation signed by any other key, an ordinary phone's, is refused. One exception: every
+  device may revoke itself.
+- **What counts as a computer** is the person's word, not the device's. A device says its `kind` when it
+  registers and the hub passes it on; when that is `node`, the person confirms it with the code (the box in
+  Settings → Cloud, never ticked by itself, or `--computer`), and without that nothing is approved. So `kind: "node"` and
+  `strong: true` in a signed approval say what the person confirmed where it was signed: whoever signs one
+  asks first. The computer notes it (`changesDevices` in `trust.json`); a key without the note, also one
+  from an older list, may not change devices until the person confirms it the same way (Settings → Cloud
+  says which ones).
+- An approval from a computer passes on that the new device may change devices, but not `strong` itself: a
+  key that is not strong cannot bring in a strong one. For `access.set` and strong answers on another
+  computer the person confirms the phone's key there (`aitrack cloud trust <code> --strong`).
+- The hub applies the same rule to its registry (by the `kind` and `strong` of the signed approval), so it
+  does not carry out what the computers would refuse. The computers do not rely on that. A refused envelope
+  is not kept and not passed on.
 - The hub keeps approvals and revocations. A computer that was off takes them later, in the order they
   were signed (`iat`), each checked the same way. It remembers when a key was taken out, by a
   revocation or by the person: an approval signed before that never brings the key back.
+- A computer opens the stream first and reads the device list after it, and asks for the list again until it
+  gets it, so that no change falls in between. A revocation it signed itself counts for it too.
 - A phone trusts the computer whose code the person typed on it, and the devices that one approved.
 - An id, a name or a state in the hub's device list is the hub's word: whoever reads the list works the
   id out from the key.
@@ -327,13 +345,13 @@ again only after a `401`; after a `429` wait.
 | method and path | who | what |
 |-----------------|-----|------|
 | `GET /health` | anyone | `{ok, hub, version}` |
-| `POST /devices` | anyone (rate limited) | register `{name, kind: node\|app\|browser, jwk, enc, strong?, setupCode?}` (`enc`: its `device.enc` record). With the setup code (first device only): active owner. Otherwise pending until `pairUntil` (10 minutes) |
+| `POST /devices` | anyone (rate limited) | register `{name, kind: node\|app\|browser, jwk, enc, strong?, setupCode?}` (`enc`: its `device.enc` record). With the setup code (first device only, a computer or a strong key; 409 for others, and the code stays valid): active owner. Otherwise pending until `pairUntil` (10 minutes) |
 | `POST /auth/challenge` | active device | `{kid}` → `{challenge}` (1 minute) |
 | `POST /auth/session` | active device | `{envelope}` of type `auth` for the hub's id with `{challenge}` → `{token, exp}` |
 | `DELETE /auth/session` | session | sign out |
 | `GET /devices` | session | the registry, with each approval and revocation envelope |
-| `POST /devices/approve` | session | `{envelope}` of type `device.trust` signed by the session's device; must match the key, kind and strength that registered |
-| `POST /devices/revoke` | session | `{envelope}` of type `device.revoke`; the last active device cannot be revoked |
+| `POST /devices/approve` | session | `{envelope}` of type `device.trust` signed by the session's device; must match the key, kind and strength that registered. 403 unless the signer is a computer or has a strong key |
+| `POST /devices/revoke` | session | `{envelope}` of type `device.revoke`. 403 unless the signer is a computer, has a strong key or names itself; 409 for the last active device and for the last one that may approve others |
 | `GET /projects`, `PUT /projects/{id}` | session | list; create or rename `{name}` (`id`: `[a-z0-9][a-z0-9-]{0,63}`, the plan's `project.id`) |
 | `POST /projects/{id}/events` | session | `{events: [{oid, event}]}` (≤ 500, each ≤ 128 KB, closed by the sender: anything else is refused); numbered in arrival order; the same `oid` from the same device is kept once |
 | `GET /projects/{id}/events?after=&limit=` | session | `{events: [{seq, at, origin, oid, event}], last}` |

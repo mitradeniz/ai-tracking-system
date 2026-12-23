@@ -305,8 +305,15 @@ export interface CloudDevice {
   kind: "node" | "app" | "browser";
   state: string;
   me?: boolean;
-  trusted?: { name: string; strong?: boolean; by: string };
+  /** "unconfirmed": paired as a computer before the person was asked whether it is one. */
+  trusted?: { name: string; strong?: boolean; computer?: boolean; unconfirmed?: boolean; by: string };
   strong?: boolean;
+}
+
+/** What the person says about a device they let in; the device's own word does not count. */
+export interface DeviceSays {
+  strong: boolean;
+  computer: boolean;
 }
 
 /** Why the hub gave nothing: it cannot be reached, it asks to wait, or it has not let this computer in. */
@@ -701,8 +708,8 @@ export const api = {
   // The cloud hub: this computer, and the devices it trusts.
   cloud: () => request<CloudView>("GET", "/api/cloud"),
   cloudConnect: (input: { hub: string; name: string; setupCode?: string }) => request<{ state: string; code: string }>("POST", "/api/cloud/connect", input),
-  cloudApprove: (code: string, strong: boolean) => request<CloudDevice>("POST", "/api/cloud/approve", { code, strong }),
-  cloudTrust: (code: string, strong: boolean) => request<CloudDevice>("POST", "/api/cloud/trust", { code, strong }),
+  cloudApprove: (code: string, says: DeviceSays) => request<CloudDevice>("POST", "/api/cloud/approve", { code, ...says }),
+  cloudTrust: (code: string, says: DeviceSays) => request<CloudDevice>("POST", "/api/cloud/trust", { code, ...says }),
   cloudUntrust: (kid: string) => request<{ had: boolean }>("POST", "/api/cloud/untrust", { kid }),
   cloudRevoke: (kid: string) => request<{ hub: boolean; error?: string }>("POST", "/api/cloud/revoke", { kid }),
   cloudSettings: (patch: { enabled?: boolean; lead?: LeadRole }) => request<CloudView>("POST", "/api/cloud/settings", patch),

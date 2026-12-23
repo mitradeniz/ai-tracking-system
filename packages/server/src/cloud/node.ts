@@ -245,13 +245,13 @@ export class NodeFiles {
 }
 
 /** Reads the hub's server-sent events from a fetch response. */
-export async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<{ name: string; data: string }> {
+export async function* readEvents(body: ReadableStreamDefaultReader<Uint8Array>): AsyncGenerator<{ name: string; data: string }> {
   const decoder = new TextDecoder();
   let buffer = "";
   let name = "message";
   let data: string[] = [];
-  for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
-    buffer += decoder.decode(chunk, { stream: true });
+  for (let chunk = await body.read(); !chunk.done; chunk = await body.read()) {
+    buffer += decoder.decode(chunk.value, { stream: true });
     for (let i = buffer.indexOf("\n"); i >= 0; i = buffer.indexOf("\n")) {
       const line = buffer.slice(0, i).replace(/\r$/, "");
       buffer = buffer.slice(i + 1);
@@ -415,7 +415,11 @@ export class HubClient {
   }
 
   /** The stream of events, commands and results; ends when the connection does. */
-  async stream(query: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+  /**
+   * The hub's events, to be read with readEvents, also some time later. A reader and not the body: Node
+   * ends a response that nobody reads yet when it collects garbage, and the connection would be over.
+   */
+  async stream(query: string, signal?: AbortSignal): Promise<ReadableStreamDefaultReader<Uint8Array>> {
     if (!this.token) await this.signIn();
     const token = this.token;
     const open = () => this.fetchImpl(this.url(`v1/stream${query}`), { headers: { authorization: `Bearer ${this.token}`, accept: "text/event-stream" }, redirect: "error", signal });
@@ -425,7 +429,7 @@ export class HubClient {
       res = await open();
     }
     if (!res.ok || !res.body) throw new HubError(res.status, `stream: HTTP ${res.status}`);
-    return res.body;
+    return res.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
   }
 }
 
@@ -679,6 +683,7 @@ export class CloudNode {
   /** The content key used last per project, for a moment: many events are closed in a row. */
   private warm = new Map<string, { key: ContentKey; until: number }>();
   private leadTimer: NodeJS.Timeout | null = null;
+  private lookTimer?: NodeJS.Timeout;
   /** The hub's devices as of the last look: who is active, and their encryption keys. */
   private devices: HubDevice[] = [];
   private connected = false;
@@ -737,6 +742,7 @@ export class CloudNode {
     if (this.stopped) return;
     this.stopped = true;
     if (this.leadTimer) clearInterval(this.leadTimer);
+    if (this.lookTimer) clearTimeout(this.lookTimer);
     if (this.connected) void this.lead?.leave();
     this.abort?.abort();
   }
@@ -797,7 +803,7 @@ export class CloudNode {
     // Not itself: what others say about this computer is for them.
     this.devices = (await this.client.devices()).filter((d) => d.kid !== this.client.key.kid);
     this.warm.clear();
-    if (await this.trust.sync(this.devices)) this.log("cloud: the devices this computer trusts changed");
+    if (await this.trust.sync(this.devices, this.client.key)) this.log("cloud: the devices this computer trusts changed");
   }
 
   /** This computer's key for a project, given to every device it trusts. One at a time per project. */
@@ -936,7 +942,11 @@ export class CloudNode {
   private async loop(): Promise<void> {
     let wait = 1000;
     while (!this.stopped) {
+      const abort = (this.abort = new AbortController());
       try {
+        // The stream first, the list after it: a device taken out while this computer connects is in one
+        // of them. The other way round it was in neither, and trusted here until the next connection.
+        const body = await this.client.stream("", abort.signal);
         await this.lookAtDevices();
         this.connected = true;
         this.lastError = this.lastProblem = undefined;
@@ -947,8 +957,6 @@ export class CloudNode {
         await this.leadTick();
         await this.pushAll();
         await this.publishAll();
-        this.abort = new AbortController();
-        const body = await this.client.stream("", this.abort.signal);
         wait = 1000;
         for await (const e of readEvents(body)) {
           if (this.stopped) break;
@@ -962,6 +970,8 @@ export class CloudNode {
         if (!this.stopped) this.log(`cloud: ${(e as Error).message}; trying again in ${Math.round(wait / 1000)} s`);
       }
       this.connected = false;
+      // Also when something after it failed: the hub does not go on sending to nobody.
+      abort.abort();
       // The hub may have been set up anew: it is told the projects again.
       this.told.clear();
       if (this.stopped) break;
@@ -980,7 +990,10 @@ export class CloudNode {
     }
     if (name === "device") {
       // Approved or revoked: checked with the whole list, which has the new device's encryption key too.
-      await this.trustChanged().catch((e: Error) => this.log(`cloud: ${e.message}`));
+      await this.trustChanged().catch((e: Error) => {
+        this.log(`cloud: ${e.message}`);
+        this.lookLater();
+      });
       return;
     }
     if (name === "lease" && value.name === "lead") {
@@ -1005,6 +1018,16 @@ export class CloudNode {
     if (!this.client) return;
     await this.lookAtDevices();
     await this.publishAll();
+  }
+
+  /** The list could not be had when a device was let in or taken out: asked for again until it is there, as the hub says it only once. */
+  private lookLater(wait = 1000): void {
+    if (this.stopped || this.lookTimer) return;
+    this.lookTimer = setTimeout(() => {
+      this.lookTimer = undefined;
+      if (!this.stopped) void this.trustChanged().catch(() => this.lookLater(Math.min(wait * 2, 60_000)));
+    }, wait);
+    this.lookTimer.unref?.();
   }
 
   /** The outcome goes back signed by this computer and closed for the device that asked. */

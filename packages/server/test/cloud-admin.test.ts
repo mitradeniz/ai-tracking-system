@@ -207,7 +207,11 @@ describe.skipIf(!go)("Settings → Cloud", () => {
     between.clear();
     for (let i = 0; i < 5; i += 1) expect(await admin.view()).toMatchObject({ problem: "waiting", error: "The hub: not an active device", devices: [] });
     expect(between.open()).toBe(1);
-    await ask("POST", "/api/cloud/approve", { code: r.code });
+    // Another computer: only when the person says that it is one. Without that nothing happens, on the hub either.
+    const mac = new CloudAdmin(path.join(dir, "mac"));
+    await expect(mac.approve(r.code!)).rejects.toThrow(/says it is a computer.*--computer/);
+    expect((await mac.view()).devices?.find((d) => d.kid === r.kid)).toMatchObject({ state: "pending" });
+    expect(await mac.approve(r.code!, false, true)).toMatchObject({ state: "active", trusted: { computer: true } });
     waited(admin);
     const v = await admin.view();
     expect(v.problem).toBeUndefined();

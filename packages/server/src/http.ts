@@ -875,15 +875,16 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     if (!words(b.hub, 500) || !words(b.name, 80)) throw new HttpError(400, "Give the hub's address and a name for this computer.");
     send(ctx.res, 200, await admin.connect({ hub: words(b.hub, 500), name: words(b.name, 80), hubId: words(b.hubId, 253), setupCode: words(b.setupCode, 100) }));
   });
+  // "strong" and "computer" are the person's word about the device; anything but true is a no.
   route("POST", "/api/cloud/approve", async (ctx) => {
     const admin = cloud(ctx);
     const b = await readJson(ctx.req);
-    send(ctx.res, 200, await admin.approve(words(b.code, 60), b.strong === true));
+    send(ctx.res, 200, await admin.approve(words(b.code, 60), b.strong === true, b.computer === true));
   });
   route("POST", "/api/cloud/trust", async (ctx) => {
     const admin = cloud(ctx);
     const b = await readJson(ctx.req);
-    send(ctx.res, 200, await admin.trustActive(words(b.code, 60), b.strong === true));
+    send(ctx.res, 200, await admin.trustActive(words(b.code, 60), b.strong === true, b.computer === true));
   });
   route("POST", "/api/cloud/untrust", async (ctx) => {
     const admin = cloud(ctx);

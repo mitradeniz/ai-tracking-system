@@ -123,7 +123,9 @@ async function waitFor(task: string, status: string, timeout = 8000): Promise<vo
 
 async function invocations(): Promise<{ args: string[]; stdin: string; run?: string; chat?: string; cwd: string; bashMax?: string }[]> {
   try {
-    return (await readFile(fakeLog, "utf8")).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const text = await readFile(fakeLog, "utf8");
+    // The last line may be half written by a chat that starts just now: it counts once it is whole.
+    return text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map((l) => JSON.parse(l));
   } catch {
     return [];
   }
