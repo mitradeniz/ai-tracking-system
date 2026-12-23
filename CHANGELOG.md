@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - **The hub keeps no more than it has room for**: events and documents are read from the disk, not kept in memory, and have limits per project and in all; the oldest make room, the last revision of a document stays ([the numbers](docs/cloud/protocol.md#what-the-hub-keeps)). Data from before opens as it is.
 - **Reading needs the app's key too**, not only changing: projects, tasks, run output and the live updates are no longer open to other users of the same computer. The desktop app has the key by itself. In a browser, open the link that `aitrack serve` prints; a page without the key shows no project and says what to do. Reports, hooks and `aitrack-report` go on working as they are. If you read the local addresses with a script of your own, send the key from `~/.aitrack/control-token` in the `X-Aitrack-Token` header.
+- **The app's data folder is closed to other users of the computer**: the list of projects, the event logs and everything else the app keeps in `~/.aitrack` can be opened by you alone. What is there already is closed the next time the app starts; you do nothing. Your `.aitrack` files keep the rights you gave them, now also when the app changes them (one that only you could read became readable for others before).
 - The desktop app joins a tracker that runs already only when it is the one of its own data folder; beside another one it starts its own.
 - **The hub checks who signed a document or an event** before it takes it, gives a project's lead only to a computer, and takes documents only from computers. Asking for a document that is not there leaves nothing behind.
 
@@ -21,6 +22,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - **A message that ends in `@/a/path` or `\` is sent at once** to a chat in a Terminal window; before, it stayed in the input line and went out with the next one.
 - **Claude Code's new "Trust this folder?" question** (2.1.357) is answered in a chat's Terminal window as the old one was: yes for the folders the chat was given, any other folder is yours to answer. In a git repository Claude Code asks about the whole repository; for a chat that works in a part or a worktree of it, that is yours too.
 - **A Terminal chat is not left waiting at a folder question while Claude Code is busy**: the app waits until the menu takes keys, does not press a key twice, and confirms only while the cursor is on the answer. A folder whose path wraps in a narrow window is read whole.
+- **A chat's program that is done within milliseconds is no longer shown at work for ever**: its end could come before the app listened for it, most of all on a busy computer.
 - **Stop works right after a task is sent**: pressed before the chat's program had started, it was lost and the chat worked on. Now the program does not start, or its Terminal window ends as soon as it is there. "Stop everything" also keeps back what was about to start.
 
 ## [0.3.0] - 2026-12-23

@@ -2,7 +2,7 @@ import { closeSync, openSync, readdirSync, readSync, readFileSync, statSync } fr
 import { homedir } from "node:os";
 import path from "node:path";
 import { compareVersions, modelLabel, modelVersion, sameModel } from "@aitrack/core";
-import { writeFileAtomic } from "../store.ts";
+import { writePrivateAtomic } from "../store.ts";
 import type { ModelChoice } from "./providers.ts";
 
 /**
@@ -116,7 +116,7 @@ export class ModelsSeen {
   }
 
   private save(): void {
-    void writeFileAtomic(this.file, JSON.stringify({ seen: Object.fromEntries(this.seen), opened: Object.fromEntries(this.opened) }, null, 1) + "\n").catch(() => undefined);
+    void writePrivateAtomic(this.file, JSON.stringify({ seen: Object.fromEntries(this.seen), opened: Object.fromEntries(this.opened) }, null, 1) + "\n").catch(() => undefined);
   }
 
   /** A model answered at this time. */
