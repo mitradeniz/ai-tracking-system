@@ -22,6 +22,14 @@ mobile/.gradle/
 mobile/**/build/
 mobile/local.properties
 mobile/.kotlin/
+# Keys that sign the app, and the app itself: never part of the repo
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.apk
+*.aab
+*.idsig
 
 # this project's own plan and its chats' worktrees: the repository is public (the example stays in it)
 /*.aitrack

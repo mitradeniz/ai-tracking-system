@@ -374,7 +374,7 @@ Yapay zekâ sohbetleri ve yönetici senin bilgisayarlarında çalışır, asla s
 | **Bir sunucu ve bir alan adı** | 1 GB bellekli herhangi bir Ubuntu 24.04 sunucusu: AWS Lightsail'de ayda yaklaşık 7 dolar. |
 | **Masaüstü uygulaması** | Bilgisayarında [kurulu](#-sisteme-gir). |
 | **Bir Android telefon** | Android 12 ya da yenisi ve veri taşıyan bir USB kablosu. Uygulama hiçbir mağazada yok: kendin derleyip telefona koyarsın. |
-| **Derlemek için** | JDK 17 ya da yenisi ve platform 37.1 ile Android SDK. İkisini de [Android Studio](https://developer.android.com/studio) kurar. |
+| **Derlemek için** | Mac ya da Linux terminali, JDK 17 ya da yenisi ve platform 37.1 ile Android SDK. İkisini de [Android Studio](https://developer.android.com/studio) kurar. |
 
 **1 · Hub.** Sunucuyu, açılış betiği (launch script) olarak şu satırlarla oluştur; `hub.example.com` yerine kendi adını yaz. Ya da satırları sunucuda root olarak çalıştır. Ad verilmezse betik hiçbir şeyi değiştirmeden durur:
 
@@ -392,14 +392,33 @@ Bu adla bir DNS `A` kaydını sunucunun adresine yönelt; 80 ve 443 portlarını
 
 <img src="docs/images/cloud.png" alt="Ayarlar → Bulut: hub'a bağlı, bu bilgisayarın kodu, cihaz onaylama alanı ve cihazlar listesinde onaylanmış telefon" width="560">
 
-**3 · Telefonun.** Telefonda USB hata ayıklamayı aç ve telefonu tak ([nasıl](mobile/README.md#on-your-own-phone), İngilizce). Sonra bir terminalde:
+**3 · Telefonun.** Uygulamayı kendi anahtarınla imzalarsın. Anahtarı bir kez oluştur; senden yeni bir parola ister. Dosyayı ve parolayı güvenli bir yerde, deponun dışında sakla ([nasıl](mobile/README.md#on-your-own-phone), İngilizce):
+
+```bash
+umask 077
+mkdir -p "$HOME/aitrack-phone-key"
+"$JAVA_HOME/bin/keytool" -genkeypair -storetype PKCS12 -keystore "$HOME/aitrack-phone-key/phone.p12" \
+  -alias phone -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=AI Tracking System"
+```
+
+Uygulamayı derle ve imzala; imza aracı o parolayı sorar:
 
 ```bash
 git clone https://github.com/mitradeniz/ai-tracking-system.git
 cd ai-tracking-system/mobile
-./gradlew :androidApp:assembleDebug
-adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
+./release.sh "$HOME/aitrack-phone-key/phone.p12"
 ```
+
+Telefonda USB hata ayıklamayı aç, telefonu tak ([nasıl](mobile/README.md#on-your-own-phone), İngilizce) ve kur:
+
+```bash
+adb install -r androidApp/build/outputs/apk/release/androidApp-release.apk
+```
+
+> [!IMPORTANT]
+> **Şimdi, eşleştirmeden önce, USB hata ayıklamayı yeniden kapat.** Açık kaldıkça telefonun izin verdiği bilgisayardaki bir program ekranı okuyabilir ve düğmelere basabilir. `adb devices` artık telefonu göstermemeli.
+
+Başka bir anahtarla imzalanmış uygulama, örneğin önceden kurduğun hata ayıklama sürümü, önce kaldırılmalıdır; telefon sonra [yeniden eşleştirilir](mobile/README.md#changing-the-key) (İngilizce).
 
 Gradle Java'yı ya da SDK'yı bulamazsa: `JAVA_HOME` Android Studio'nun kendi Java'sıdır (Mac'te `/Applications/Android Studio.app/Contents/jbr/Contents/Home`), `ANDROID_HOME` SDK'dır (Mac'te `~/Library/Android/sdk`), `adb` de onun `platform-tools` klasöründedir.
 
@@ -408,7 +427,7 @@ Telefonda **AI Tracking System**'i aç. *Hub adresi* altına **kendi** hub'ını
 <details>
 <summary><b>Önce sunucusuz bir bak</b></summary>
 
-Bilgisayarında [Go](https://go.dev/dl/) varsa hub orada çalışır, telefon da ona kablodan ulaşır:
+Bilgisayarında [Go](https://go.dev/dl/) varsa hub orada çalışır, aynı bilgisayardaki bir Android emülatörü de (Android Studio'da var) ona ulaşır:
 
 ```bash
 git clone https://github.com/mitradeniz/ai-tracking-system.git
@@ -422,13 +441,16 @@ cd ai-tracking-system
 npm install && npm run desktop:test               # test sürümü: verisi ayrı, içinde yalnız örnek proje
 ```
 
-Üçüncüsünde, 3. adımdaki uygulama telefona (ya da bir emülatöre) kurulduktan sonra:
+Üçüncüsünde, bir emülatör açıkken. Hata ayıklama sürümü yalnız denemek içindir: 3. adımdaki uygulama yalnız https kabul eder, bu sürüm de kullandığın telefona kurulmaz:
 
 ```bash
+cd ai-tracking-system/mobile
+./gradlew :androidApp:assembleDebug
+adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
 adb reverse tcp:8080 tcp:8080
 ```
 
-Sonra 2. ve 3. adımlar yukarıdaki gibi; ikisinde de hub adresi `http://localhost:8080`. Kablo takılı ve hub açık kaldıkça çalışır.
+Sonra bilgisayarı bağla (2. adım) ve uygulamayı 3. adımın sonundaki gibi eşleştir; ikisinde de hub adresi `http://localhost:8080`. Hub açık kaldıkça çalışır.
 
 </details>
 
@@ -448,10 +470,10 @@ Daha fazlası (İngilizce): [docs/cloud/security.md](docs/cloud/security.md) · 
 
 | | |
 | --- | --- |
-| **Bu adımlar** | 23 Aralık 2026'da boş bir klasörden başlayarak izlendi: sunucu betiği, bir kapsayıcıdaki yeni bir Ubuntu 24.04'te, herkese açık sertifika yerine kendi sertifikasıyla; sunucusuz yol, bir Mac'te masaüstü uygulamasının test sürümü ve bir Android 15 emülatörüyle. |
+| **Bu adımlar** | 23 Aralık 2026'da boş bir klasörden başlayarak izlendi: sunucu betiği, bir kapsayıcıdaki yeni bir Ubuntu 24.04'te, herkese açık sertifika yerine kendi sertifikasıyla; sunucusuz yol, bir Mac'te masaüstü uygulamasının test sürümü ve bir Android 15 emülatörüyle. Anahtar oluşturma, `release.sh`, başka anahtarın üstüne kurma ve uygulamayı açma aynı gün sonradan denendi: bir Mac'te ve o emülatörde, geçici anahtarlarla. |
 | **Gerçek bir telefon** | Android 12'li bir Xiaomi ve gerçek bir sunucu: eşleştirme, yanıtlama, yöneticiye görselle yazma, durdurma, ağ değiştirme, telefon kilitliyken bildirim. [Listenin tamamı](mobile/README.md) (İngilizce). |
 | **İşler ters gidince** | Gerçek bir hub ile [on bir senaryo](docs/cloud/trial.md) (İngilizce): hub kapanır, bilgisayar uyur, saatler yanlıştır, ağ yavaştır, disk doludur, bir komut iki kez gelir. |
-| **Denenmedi** | Hub'a bağlı Windows ya da Linux bilgisayar (otomatik testler dışında). Gerçekten uyuyan bir Mac (denemede taklit edildi). Tailscale ile kurulan yol. Telefon uygulamasının ekran okuyucuyla kullanımı ve bir gecelik pil tüketimi. |
+| **Denenmedi** | Hub'a bağlı Windows ya da Linux bilgisayar (otomatik testler dışında). Gerçekten uyuyan bir Mac (denemede taklit edildi). Tailscale ile kurulan yol. Telefon uygulamasının ekran okuyucuyla kullanımı ve bir gecelik pil tüketimi. İmzalı yayın sürümünün gerçek bir hub ile ve gerçek bir telefonda kullanımı (yukarıdaki telefonda hata ayıklama sürümü vardı) ve `release.sh`'ın Linux'ta çalışması. |
 | **Henüz yok** | iPhone uygulaması: kodu hiç derlenmedi. Birden çok bilgisayar için tek pano: bugün her birinin kendi panosu var, yalnız kimin yöneteceğinde anlaşırlar. |
 
 ## 🧭 Nasıl çalışır

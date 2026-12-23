@@ -231,6 +231,18 @@ What it does not do:
 - When the phone is taken out and the person does not confirm for the second key, that key is deleted on the phone and
   stays in the list on the hub until it is removed on a computer. Nobody can sign with it.
 
+### Which build is on the phone
+
+- **The release build, signed with the person's own key** (`mobile/release.sh`). A debug build lets a program on a computer that the phone allows for USB
+  debugging into the app: its files, its memory and its everyday key. The release build does not, has no trial screens, and
+  speaks only https.
+- **The signing key is the person's.** It is not in the repository, and the build knows neither the key nor its password: Android's signing tool asks for it. Whoever has both
+  can make an app that the phone takes for an update of this one, with everything the old one had.
+- **USB debugging is turned off before the phone is paired.** While it is on, an allowed computer can read the screen, press buttons and
+  install apps, whichever build is there. The app does not look whether it is on.
+- **Another key is another app for Android:** the old one is taken out and uninstalled, and the phone is paired again.
+  [The steps](../../mobile/README.md#on-your-own-phone).
+
 ### Android 12: the encryption key is in the app
 
 A phone has another key besides those it signs with: the one that *opens* what is closed for the phone.
