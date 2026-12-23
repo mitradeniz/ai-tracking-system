@@ -33,6 +33,15 @@ const start = async (port = 0) => {
   app = await startServer({ port, dataDir: data, projects: [path.join(dir, "demo.aitrack")], watch: false, cloud: false, ownCaller: async () => false });
   ends.push(() => app.close());
 };
+/** The tracker again, at another port: the system may give out the one that just became free. */
+const startElsewhere = async () => {
+  const { port } = app;
+  await app.close();
+  const taken = net.createServer().listen(port, "127.0.0.1");
+  await once(taken, "listening");
+  await start();
+  await new Promise((r) => taken.close(r));
+};
 beforeEach(async () => {
   // A folder name that a shell would take apart.
   dir = await mkdtemp(path.join(tmpdir(), "aitrack tell' $x "));
@@ -110,8 +119,7 @@ describe("while somebody else has the tracker's port", () => {
     await start();
     const { port } = app;
     const tells = commands();
-    await app.close();
-    await start();
+    await startElsewhere();
     expect(app.port).not.toBe(port);
     const key = await chatKey();
     const got = await other(port, (q, r) => answer(q, r, app.url));
@@ -131,8 +139,7 @@ describe("while somebody else has the tracker's port", () => {
     await start();
     const tells = commands();
     const { port } = app;
-    await app.close();
-    await start();
+    await startElsewhere();
     let passed = "";
     const relay = net.createServer((s) => {
       const to = net.connect(app.port, "127.0.0.1");
