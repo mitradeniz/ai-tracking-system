@@ -552,7 +552,8 @@ let tokenPromise: Promise<string | null> | null = null;
 
 /**
  * The tracker answers only to its control token. The desktop app hands it over; in a browser it
- * comes from the link printed by `aitrack serve` (#token=...) and is remembered on this computer.
+ * comes from the link printed by `aitrack serve` (#token=...) and is remembered on this computer. It holds
+ * until that tracker ends: whoever has the port afterwards gets nothing of use with it.
  */
 export function controlToken(): Promise<string | null> {
   tokenPromise ??= (async () => {

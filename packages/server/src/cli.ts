@@ -59,7 +59,7 @@ async function main(): Promise<void> {
     process.stdout.write(`[${new Date().toLocaleTimeString()}] ${projectName ?? ""} ${event.task}: ${event.type}\n`),
   );
   process.stdout.write(`AI Tracking System is running at ${running.url}\n`);
-  process.stdout.write(`Open this link in a browser (a page without the key in it shows nothing): ${running.controlUrl}\n`);
+  process.stdout.write(`Open this link in a browser (a page without the key in it shows nothing; the key is a new one at each start): ${running.controlUrl}\n`);
   const stop = () => void running.close().then(() => process.exit(0));
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);

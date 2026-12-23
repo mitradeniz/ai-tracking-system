@@ -85,7 +85,7 @@ so for macOS each update is another program: tried with two builds of the same s
 was refused what the first had put there. Each update would ask for the login password, and a *Deny* would
 leave the computer without its key. `aitrack cloud …` could not read it at all. And it would not be the wall
 either: the packaged app can be started to run any script as itself (`ELECTRON_RUN_AS_NODE`), and the app's
-own control token is a file of the same user. With a Developer ID certificate this is worth another look.
+own key is a file of the same user. With a Developer ID certificate this is worth another look.
 
 **Good to know**
 
