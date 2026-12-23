@@ -231,6 +231,8 @@
     <string name="asked_message">Yöneticiye mesaj</string>
     <string name="asked_unsend">Yöneticiye yazılan mesajı geri alma</string>
     <string name="asked_stop_look">Yöneticinin baktığı işi durdurma</string>
+    <string name="say_devices_unsure">Hub'ın bunu alıp almadığı kesin değil. Yeniden denemeden önce bilgisayarındaki cihaz listesine bak (Ayarlar → Bulut).</string>
+    <string name="asked_device_out">Cihazı kaldır</string>
     <string name="asked_other">Bir komut</string>
     <string name="say_nobody_left">Hub hiçbir şeyi kaldırmadı, çünkü başka cihazları onaylayabilen kimse kalmazdı. Önce başka bir bilgisayar onayla, sonra yeniden dene.</string>
     <string name="say_clock">Hub kabul etmedi: telefonunun saati yanlış.</string>

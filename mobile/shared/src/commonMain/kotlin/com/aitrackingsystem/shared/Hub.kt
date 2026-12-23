@@ -1,5 +1,6 @@
 package com.aitrackingsystem.shared
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -111,11 +112,7 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
      * Returns all that are out now, as the hub says.
      */
     suspend fun revoke(kid: String, what: Confirm): Set<String> {
-        val said = try {
-            call("POST", "v1/devices/revoke", wrapped("envelope", signer.envelope("device.revoke", "*", buildJsonObject { put("kid", kid) }, nowMillis(), what)))
-        } catch (e: HubException) {
-            throw if (e.status == 409) NoticeException(Say.NobodyLeft) else e
-        }
+        val said = aboutDevices("revoke", signer.envelope("device.revoke", "*", buildJsonObject { put("kid", kid) }, nowMillis(), what))
         return ((said as? JsonObject)?.get("revoked") as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }.toSet() + kid
     }
 
@@ -130,7 +127,21 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
                 if (device.strong) put("strong", true)
             })
         }
-        call("POST", "v1/devices/approve", wrapped("envelope", signer.envelope("device.trust", "*", body, nowMillis(), what)))
+        aboutDevices("approve", signer.envelope("device.trust", "*", body, nowMillis(), what))
+    }
+
+    /**
+     * Sends what is signed about a device. When that fails after the person has confirmed it, only the hub says that it was not
+     * taken, and the signature is out of the phone's hands: that is not said as a fact.
+     */
+    private suspend fun aboutDevices(path: String, signed: Envelope): JsonElement = try {
+        call("POST", "v1/devices/$path", wrapped("envelope", signed))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: KeyGone) {
+        throw e
+    } catch (e: Exception) {
+        throw if (e is HubException && e.status == 409 && path == "revoke") NoticeException(Say.NobodyLeft) else if (signer.strong) NoticeException(Say.DevicesUnsure) else e
     }
 
     /** Their ids, as the hub lists them: only what is one, each once, and no more than the hub itself keeps. */
@@ -170,8 +181,11 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
         call("POST", "v1/commands", wrapped("envelope", env))
     }
 
-    /** How a command went, as the stream would have said it; null: not known (yet). */
-    suspend fun result(jti: String): JsonObject? = (call("GET", "v1/commands/$jti", again = !signer.strong) as? JsonObject)?.get("result") as? JsonObject
+    /**
+     * How a command went, as the stream would have said it; null: not known (yet). The key that asks for the person does not sign in
+     * for this: they would be asked for a fingerprint only to hear an answer.
+     */
+    suspend fun result(jti: String): JsonObject? = if (signer.strong && token == null) throw HubException(401) else (call("GET", "v1/commands/$jti", again = !signer.strong) as? JsonObject)?.get("result") as? JsonObject
 
     /** Puts an image on the hub, closed; what is returned goes in a command. */
     suspend fun putFile(project: String, bytes: ByteArray): FileRef = closeFile(project, bytes).let { (ref, closed) -> ref.also { putFile(project, it, closed) } }

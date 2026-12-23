@@ -52,12 +52,7 @@ Not trusted: the hub, although it is yours, and everything between it and your d
 
 ## How far to trust it
 
-**No security expert has reviewed this project.** A separate AI chat reviewed the tracker, the hub, the phone app and what they say to each other, in four rounds in December 2026, the last on the 24th. What it rated critical or high is closed. Still open are:
-
-- one point of medium weight: on the phone a short "done" can belong to another command when two are under way at once;
-- some small ones.
-
-All of them, with what to do meanwhile: [What the review left open](docs/cloud/security.md#what-the-review-left-open).
+**No security expert has reviewed this project.** A separate AI chat reviewed the tracker, the hub, the phone app and what they say to each other, in four rounds in December 2026, the last on the 24th. What it rated critical, high or medium is closed. Some small points are still open. All of them, with what to do meanwhile: [What the review left open](docs/cloud/security.md#what-the-review-left-open).
 
 ## What you should do
 

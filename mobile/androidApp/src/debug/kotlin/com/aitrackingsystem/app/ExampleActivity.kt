@@ -15,6 +15,7 @@ import com.aitrackingsystem.shared.BoardDoc
 import com.aitrackingsystem.shared.Clock
 import com.aitrackingsystem.shared.Confirm
 import com.aitrackingsystem.shared.DeviceView
+import com.aitrackingsystem.shared.Earlier
 import com.aitrackingsystem.shared.Jwk
 import com.aitrackingsystem.shared.KeyGone
 import com.aitrackingsystem.shared.KeystorePersonKey
@@ -40,6 +41,7 @@ import com.aitrackingsystem.shared.Writing
 import com.aitrackingsystem.shared.busyKey
 import com.aitrackingsystem.shared.confirm
 import com.aitrackingsystem.shared.epochMs
+import com.aitrackingsystem.shared.nowMillis
 import com.aitrackingsystem.shared.readBoard
 import com.aitrackingsystem.shared.seenText
 import com.aitrackingsystem.shared.stopKey
@@ -113,10 +115,12 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
         )
     }
 
-    private suspend fun play(key: String, say: Say?, then: (UiState) -> UiState = { it }): Boolean {
+    private fun of(action: String, project: String, task: String? = null) = Earlier(action, state.value.projects.find { it.id == project }?.name.orEmpty(), task, nowMillis())
+
+    private suspend fun play(key: String, say: Say?, of: Earlier? = null, then: (UiState) -> UiState = { it }): Boolean {
         state.update { it.copy(busy = it.busy + key) }
         delay(900)
-        state.update { then(it.copy(busy = it.busy - key, notice = say?.let { s -> Notice(s) })) }
+        state.update { then(it.copy(busy = it.busy - key, notices = listOfNotNull(say?.let { s -> Notice(s, of = of) }))) }
         return true
     }
 
@@ -126,7 +130,7 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
         finger.sign(byteArrayOf(1), what)
         true
     } catch (e: NoticeException) {
-        state.update { it.copy(notice = Notice(e.say)) }
+        state.update { it.copy(notices = listOf(Notice(e.say))) }
         false
     } catch (e: KeyGone) {
         finger.forget()
@@ -141,10 +145,10 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
         return true
     }
 
-    override suspend fun act(project: String, task: String, action: String) = play(busyKey(project, task, action), Say.Done)
-    override suspend fun reply(project: String, task: String, text: String) = play(busyKey(project, task, "task.reply"), Say.Sent)
-    override suspend fun later(project: String, task: String, at: Long?) = play(busyKey(project, task, "task.later"), Say.Done)
-    override suspend fun stopAll(projects: List<String>) = play("stop", Say.Done)
+    override suspend fun act(project: String, task: String, action: String) = play(busyKey(project, task, action), Say.Done, of(action, project, task))
+    override suspend fun reply(project: String, task: String, text: String) = play(busyKey(project, task, "task.reply"), Say.Sent, of("task.reply", project, task))
+    override suspend fun later(project: String, task: String, at: Long?) = play(busyKey(project, task, "task.later"), Say.Done, of("task.later", project, task))
+    override suspend fun stopAll(projects: List<String>) = play("stop", Say.Done, of("stop.all", projects.singleOrNull().orEmpty()))
 
     /** A conversation with one of each: answered, stopped, being read, waiting. */
     private fun talks(now: Long): ManagerDoc {
@@ -221,13 +225,13 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
     override suspend fun setUpStrong(name: String) = play(STRONG_KEY, null) { it.copy(strong = strongOf("waiting")) }
     override suspend fun turnOffStrong(hereOnly: Boolean) = play(STRONG_KEY, null) { it.copy(strong = strongOf("off")) }
     override suspend fun findDevice(code: String): Newcomer? = Newcomer("c", "MacBook", if (code.startsWith("1") || code.startsWith("2")) "node" else "app", code.startsWith("2") || code.startsWith("3"), Jwk(x = "", y = ""), "9DQS-V2JK-7MXA-T8WE").also { play(STRONG_KEY, null) }
-    override suspend fun letIn(device: Newcomer) = confirmed(device.confirm()) && play(STRONG_KEY, Say.DeviceIn) { it.copy(devices = it.devices + DeviceView(device.kid, device.name, device.code, device.computer, device.strong)) }
-    override suspend fun takeOut(device: DeviceView) = confirmed(device.confirm()) && play(STRONG_KEY, Say.DeviceOut) { it.copy(devices = it.devices - device - device.along.toSet()) }
+    override suspend fun letIn(device: Newcomer) = confirmed(device.confirm()) && play(STRONG_KEY, Say.DeviceIn, Earlier("device.in", device.name, null, nowMillis())) { it.copy(devices = it.devices + DeviceView(device.kid, device.name, device.code, device.computer, device.strong)) }
+    override suspend fun takeOut(device: DeviceView) = confirmed(device.confirm()) && play(STRONG_KEY, Say.DeviceOut, Earlier("device.out", device.name, null, nowMillis())) { it.copy(devices = it.devices - device - device.along.toSet()) }
 
     override suspend fun leave(hereOnly: Boolean) = false
     override fun register(url: String, name: String, computerCode: String) = Unit
     override fun cancelPairing() = Unit
     override fun retry() = Unit
     override fun select(project: String?) = state.update { it.copy(selected = project) }
-    override fun dismissNotice() = state.update { it.copy(notice = null) }
+    override fun dismissNotice(notice: Notice?) = state.update { it.copy(notices = if (notice == null) emptyList() else it.notices - notice) }
 }

@@ -59,21 +59,21 @@ fun StrongPanel(key: StrongView, state: UiState, model: Phone) = Panel {
             if (key.doubt) {
                 Text(stringResource(Res.string.strong_doubt), color = Look.current.colors.warn)
                 // The hub does not take the key any more, so it cannot be told.
-                return@Panel Sure(stringResource(Res.string.strong_delete), stringResource(Res.string.strong_delete_text), stringResource(Res.string.strong_delete_yes), true) { model.turnOffStrong(hereOnly = true) }
+                return@Panel Sure(stringResource(Res.string.strong_delete), { stringResource(Res.string.strong_delete_text) }, stringResource(Res.string.strong_delete_yes), true) { model.turnOffStrong(hereOnly = true) }
             }
-            Sure(stringResource(Res.string.strong_turn_off), lines(stringResource(Res.string.strong_turn_off_text), alongText(goWithStrong(state))), stringResource(Res.string.strong_turn_off_yes), free) { model.turnOffStrong() }
+            Sure(stringResource(Res.string.strong_turn_off), { lines(stringResource(Res.string.strong_turn_off_text), alongText(goWithStrong(state))) }, stringResource(Res.string.strong_turn_off_yes), free) { model.turnOffStrong() }
         }
     }
 }
 
-/** A step that is asked once more where it stands. */
+/** A step that is asked once more where it stands. "text" is made only then: who goes with a device can be a long list, for each of many. */
 @Composable
-private fun Sure(name: String, text: String, yes: String, free: Boolean, work: suspend () -> Boolean) {
+private fun Sure(name: String, text: @Composable () -> String, yes: String, free: Boolean, work: suspend () -> Boolean) {
     var asking by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val bad = Look.current.colors.bad
     if (!asking) return LineButton(name, Modifier.fillMaxWidth(), free, ink = bad) { asking = true }
-    Text(text, color = Look.current.colors.strong)
+    Text(text(), color = Look.current.colors.strong)
     LineButton(yes, Modifier.fillMaxWidth(), free, ink = bad, edge = bad) {
         scope.launch {
             // Not confirmed: it stands there to be tried again.
@@ -118,7 +118,7 @@ private fun Device(d: DeviceView, free: Boolean, model: Phone) = Column(vertical
     Small(stringResource(if (!d.known) Res.string.device_unknown_text else if (d.computer) Res.string.device_computer else if (d.strong) Res.string.device_strong else Res.string.device_phone))
     Code(d.code, 15.sp)
     Sure(
-        stringResource(Res.string.device_take_out), lines(stringResource(if (d.computer) Res.string.device_take_out_computer else Res.string.device_take_out_text, name), alongText(d.along, d.stranded)),
+        stringResource(Res.string.device_take_out), { lines(stringResource(if (d.computer) Res.string.device_take_out_computer else Res.string.device_take_out_text, name), alongText(d.along, d.stranded)) },
         stringResource(Res.string.device_take_out_yes), free,
     ) { model.takeOut(d) }
 }

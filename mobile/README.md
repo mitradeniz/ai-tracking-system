@@ -50,7 +50,7 @@ What it does now:
   cannot be done there. The dialog names the project, the chat, the sort of right and the answer, or the device and what
   it may do. What it has no room for is read on a page of the app first (`Reader.kt`), and so is every text with letters whose
   width the app does not know (it knows those of western Europe and Turkey, Greek, Russian, Chinese, Japanese and Korean). A device's name and kind come from the
-  phone's own list; one that is not in it is an "unknown device" with only its code. The name of a new device comes from the hub: at most 15 letters and digits
+  phone's own list; one that is not in it is an "unknown device" with only its code. A device's name came from the hub once: at most 15 letters and digits
   of it are shown.
   Before a device is removed, the settings and the dialog name the devices that go with it, because they were approved through it. This phone can be one of
   them: when it removes the computer that approved it, it has to be paired again. Why it is made so: [the phone's two keys](../docs/cloud/security.md#the-phones-two-keys).
@@ -60,9 +60,10 @@ What it does now:
 - **A task**: how it stands, its questions, what its chat wrote last, writing to the chat, and the buttons
   that the computer names for it (`can`): leave to the manager, look at it later, open its window, stop the chat,
   start it. What is half written stays until the computer took it. When no answer comes the app says that it is
-  not known whether it was done, also when sending failed on the way: it may have arrived. An answer that comes later says which
-  request it belongs to and when that was made, and is shown only as long as you have asked for nothing else; six minutes after
-  the request none is taken any more.
+  not known whether it was done, also when sending failed on the way: it may have arrived. What the app says about a request names it, and
+  up to three such notices stand one below the other: "done" for one does not cover that nothing is known of another. An answer that comes
+  later also says when the request was made, and is shown as long as you have asked for nothing else or its "not known" still
+  stands; six minutes after the request none is taken any more.
 - **Old and new versions**: the app reads the board entry by entry (`shared/…/Board.kt`), leaves out what it
   does not know and shows the rest; a board from a later version asks you to update the app.
 - **The manager**: its conversation, as in the eye on the desktop and by the same rules (`shared/…/Talks.kt`).

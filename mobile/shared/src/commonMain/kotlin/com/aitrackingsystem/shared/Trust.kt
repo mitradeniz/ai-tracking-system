@@ -45,10 +45,18 @@ internal class Brought(approvedBy: Map<String, String?>) {
 /** As many devices of the hub's list as the phone looks at. */
 const val MAX_DEVICES = 500
 
-/** Of a list that is longer, the ones this phone knows ("known": their ids) come first: what is said about them is not lost to the others. */
-internal fun fewer(devices: List<HubDevice>, known: Set<String?>): List<HubDevice> =
-    if (devices.size <= MAX_DEVICES) devices
-    else devices.distinctBy { it.jwk }.partition { d -> runCatching { deviceId(d.jwk) }.getOrNull() in known }.let { (a, b) -> (a + b).take(MAX_DEVICES) }
+/**
+ * Of a list that is longer, the ones this phone knows ("known": their ids) come first: what is said about them is not lost to the
+ * others. Then the active ones, then those that wait, and last those that are out, which stay in the hub's list for good: the
+ * newest first each time, as the hub lists them by age. So a new computer is seen however many were there before. What has no key
+ * that can be read takes nobody's place.
+ */
+internal fun fewer(devices: List<HubDevice>, known: Set<String>): List<HubDevice> {
+    if (devices.size <= MAX_DEVICES) return devices
+    val byId = devices.mapNotNull { d -> runCatching { deviceId(d.jwk) }.getOrNull()?.let { it to d } }.distinctBy { it.first }
+    val (mine, others) = byId.partition { it.first in known }
+    return (mine.map { it.second } + others.asReversed().map { it.second }.sortedBy { if (it.state == "active") 0 else if (it.state == "revoked") 2 else 1 }).take(MAX_DEVICES)
+}
 
 /** "via" of a computer whose code the person typed on this phone; else it is the id of the device that approved it. */
 private const val TYPED = "typed"
@@ -93,7 +101,7 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
             val s = runCatching { json.decodeFromString(SavedTrust.serializer(), text) }.getOrNull()
             if (s == null) broken = true
             else {
-                trusted = s.devices.map { it.copy(name = if (it.via == TYPED) hubName(it.name) else plainName(it.name)) }.associateBy { it.kid }.toMutableMap()
+                trusted = s.devices.map { it.copy(name = hubName(it.name)) }.associateBy { it.kid }.toMutableMap()
                 gone = s.gone.toMutableMap()
                 since = s.since
             }
@@ -146,12 +154,18 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
      */
     fun sync(devices: List<HubDevice>, now: Long) {
         val signed = devices.flatMap { listOfNotNull(it.approval, it.revocation) }
-            .mapNotNull { e -> sealer.peek(e)?.number("iat")?.let { e to it } }
-            .sortedBy { it.second }
-        // Again when somebody came in: by a clock that is behind, what they signed can stand before their approval.
-        do { val more = signed.count { (e) -> letIn(e, now) } } while (more > 0)
+            .mapNotNull { e -> sealer.peek(e)?.let { e to it } }
+            .sortedBy { (_, said) -> said.number("iat") }
+            .groupBy({ (_, said) -> said.text("typ") }, { it.first })
+        // Again when somebody came in: by a clock that is behind, what they signed can stand before their approval. Each is checked
+        // once, when its signer is known: nothing here changes later what it says.
+        var left = signed["device.trust"].orEmpty()
+        do {
+            val before = trusted.size
+            left = left.filter { e -> if (e.kid in trusted) letIn(e, now); e.kid !in trusted }
+        } while (trusted.size > before)
         val then = trusted.toMap()
-        for ((e) in signed) hearOut(e, then[e.kid], now)
+        for (e in signed["device.revoke"].orEmpty()) hearOut(e, then[e.kid], now)
         for (d in devices) {
             val c = runCatching { trusted[deviceId(d.jwk)] }.getOrNull() ?: continue
             if (c.enc == null) sealer.encKeyOf(d.enc, c.jwk, now)?.let { trusted[c.kid] = c.copy(enc = it) }
@@ -163,27 +177,26 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
      * Only a key that may change devices counts, for an approval and for a revocation; any other key can only
      * take itself out. The hub refuses the same ones; it is checked here because a hub can be taken over.
      * A revocation is stronger than an approval, whatever the times in them: they are from the clocks of
-     * different devices. Only the person brings a key back that was taken out. Returns whether a device came in.
+     * different devices. Only the person brings a key back that was taken out.
      */
-    private fun letIn(e: Envelope, now: Long): Boolean {
-        val signer = trusted[e.kid] ?: return false
+    private fun letIn(e: Envelope, now: Long) {
+        val signer = trusted[e.kid] ?: return
         val said = sealer.verify(e, { signer.jwk }, "*", listOf("device.trust"), now, stored = true)
-        val iat = said.payload?.number("iat") ?: return false
-        if (!signer.changesDevices) return false
+        val iat = said.payload?.number("iat") ?: return
+        if (!signer.changesDevices) return
         val d = said.body.getValue("device").jsonObject
         val jwk = json.decodeFromJsonElement(Jwk.serializer(), d.getValue("jwk"))
         val kid = deviceId(jwk)
-        if (kid == sealer.kid) return false
+        if (kid == sealer.kid) return
         val computer = d.text("kind") == "node"
         val known = trusted[kid]
         if (known != null) {
             // It stays as it is. Only what an older list did not note is read from the approval that brought it.
             if (computer && known.via == e.kid && known.at == iat) trusted[kid] = known.copy(computer = true)
-            return false
+            return
         }
-        if (kid in gone || since?.let { iat <= it + CLOCKS_MS } == true) return false
-        trusted[kid] = TrustedDevice(kid, jwk, null, plainName(d.text("name").orEmpty()), e.kid, iat, changesDevices = computer || d.isTrue("strong"), computer = computer)
-        return true
+        if (kid in gone || since?.let { iat <= it + CLOCKS_MS } == true) return
+        trusted[kid] = TrustedDevice(kid, jwk, null, hubName(d.text("name").orEmpty()), e.kid, iat, changesDevices = computer || d.isTrue("strong"), computer = computer)
     }
 
     /** A signed revocation. "signer": who signed it, as it was trusted when it may have signed that. */

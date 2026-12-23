@@ -1,13 +1,29 @@
 package com.aitrackingsystem.shared
 
 /**
- * Something to tell the person. The screens say it in the phone's language; "detail" is somebody else's words. "of": what it is
- * about, when the answer came after the app had stopped waiting for it: it must not pass for one to something else.
+ * Something to tell the person. The screens say it in the phone's language; "detail" is somebody else's words. "of": what the person
+ * asked for that it is about, so that it does not pass for the answer to something else. "late": it came after the app had stopped
+ * waiting for it.
  */
-data class Notice(val say: Say, val detail: String? = null, val of: Earlier? = null)
+data class Notice(val say: Say, val detail: String? = null, val of: Earlier? = null, val late: Boolean = false) {
+    /** It went as the person wanted. */
+    val good: Boolean get() = say == Say.Done || say == Say.Sent || say == Say.Shown || say == Say.DeviceIn || say == Say.DeviceOut
+}
 
-/** A command of this phone: what was asked, where ("project" as it is shown; empty: it has no name yet), and when. */
+/** What the person asked for, where ("project" as it is shown; empty: it has no name yet; for a device its name), and when. */
 data class Earlier(val action: String, val project: String, val task: String?, val at: Long)
+
+/** As many notices as stand on the screen at once. */
+const val MAX_NOTICES = 3
+
+/**
+ * One more notice. It takes the place of the one about the same thing only: "done" for one command must not cover that nothing is
+ * known of another. When there are too many, one that says that all went well goes first, be it the new one.
+ */
+internal fun List<Notice>.with(n: Notice): List<Notice> {
+    val all = filter { it.of != n.of } + n
+    return if (all.size <= MAX_NOTICES) all else all - (all.firstOrNull { it.good } ?: all.first())
+}
 
 enum class Say {
     /** The hub's address is not https. */
@@ -34,6 +50,12 @@ enum class Say {
 
     /** The hub says that it did not take a command. Only the computer could say that it was not done, and it has said nothing. */
     NotTaken,
+
+    /**
+     * Something signed about a device went to the hub, which refused it or broke off. The signature may count all the same: it has no
+     * end, and the computers take it from whoever brings it.
+     */
+    DevicesUnsure,
 
     /** The hub has too much to do, or a fault of its own: it may take it in a while. */
     HubLater,

@@ -101,7 +101,7 @@ private fun AppOf(model: Phone, settings: Settings, given: Way) = InLanguage(set
             Box(Modifier.fillMaxSize().background(c.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Column(Modifier.fillMaxSize()) {
                     if (state.clock != Clock.Right) ClockBar(state.clock)
-                    state.notice?.let { NoticeBar(it) { model.dismissNotice() } }
+                    for (n in state.notices) key(n) { NoticeBar(n) { model.dismissNotice(n) } }
                     Box(Modifier.weight(1f)) {
                         // What is under the page stays as it is, but is not read out.
                         Box(if (page == null) Modifier else Modifier.clearAndSetSemantics {}) { Stage(state, model, settings, given) }
@@ -239,16 +239,15 @@ private fun ClockBar(clock: Clock) {
 /** What the app has to say; good news goes by itself. */
 @Composable
 private fun NoticeBar(notice: Notice, dismiss: () -> Unit) {
-    val good = notice.say == Say.Done || notice.say == Say.Sent || notice.say == Say.Shown || notice.say == Say.DeviceIn || notice.say == Say.DeviceOut
     // A late one stays: nobody was looking for it.
-    if (good && notice.of == null) LaunchedEffect(notice) {
+    if (notice.good && !notice.late) LaunchedEffect(notice) {
         delay(4000)
         dismiss()
     }
     val c = Look.current.colors
-    Panel(Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }.clickable(onClickLabel = stringResource(Res.string.say_close), onClick = dismiss), edge = if (good) c.line else c.bad, gap = 4) {
+    Panel(Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }.clickable(onClickLabel = stringResource(Res.string.say_close), onClick = dismiss), edge = if (notice.good) c.line else c.bad, gap = 4) {
         notice.of?.let {
-            Small(stringResource(Res.string.say_late, clockText(it.at)), color = c.text)
+            if (notice.late) Small(stringResource(Res.string.say_late, clockText(it.at)), color = c.text)
             Small(listOfNotNull(stringResource(askedText(it.action)), it.task, it.project.ifEmpty { null }).joinToString(" · "), color = c.text)
         }
         Text(stringResource(noticeText(notice.say)), color = c.strong)
@@ -269,6 +268,10 @@ private fun askedText(action: String) = when (action) {
     "manager.message", "manager.edit" -> Res.string.asked_message
     "manager.unsend" -> Res.string.asked_unsend
     "manager.stop" -> Res.string.asked_stop_look
+    "device.find", "device.in" -> Res.string.device_add
+    "device.out" -> Res.string.asked_device_out
+    "key.make" -> Res.string.strong_make
+    "key.off" -> Res.string.strong_turn_off
     else -> Res.string.asked_other
 }
 
@@ -283,6 +286,7 @@ private fun noticeText(say: Say) = when (say) {
     Say.HubRefused -> Res.string.say_hub_refused
     Say.HubLater -> Res.string.say_hub_later
     Say.NotTaken -> Res.string.say_not_taken
+    Say.DevicesUnsure -> Res.string.say_devices_unsure
     Say.NobodyLeft -> Res.string.say_nobody_left
     Say.ClockWrong -> Res.string.say_clock
     Say.NotSent -> Res.string.say_not_sent

@@ -242,6 +242,8 @@
     <string name="asked_message">Message to the manager</string>
     <string name="asked_unsend">Take back a message to the manager</string>
     <string name="asked_stop_look">Stop what the manager is looking at</string>
+    <string name="say_devices_unsure">It is not certain whether the hub took this. Look at the list of devices on your computer (Settings → Cloud) before you try again.</string>
+    <string name="asked_device_out">Remove a device</string>
     <string name="asked_other">A command</string>
     <string name="say_nobody_left">The hub removed nothing, because no device that can approve others would be left. Approve another computer first, then try again.</string>
     <string name="say_clock">The hub did not take it: this phone's clock is wrong.</string>

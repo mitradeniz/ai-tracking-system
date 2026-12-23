@@ -57,7 +57,7 @@ private val CODE_IN_A_ROW = Regex("(?=[A-Z]*[0-9])[0-9A-HJKMNP-TV-Z]{16}")
 private const val NAME_SIGNS = 15
 
 /**
- * A device's name when only the hub says it: the computer whose code was typed, and a new device that is to be let in. The person
+ * A device's name as it is shown: the hub said it, to this phone or to the computer that signed it. The person
  * is asked for codes, and must not find another one in a name: one that looks like a code is not repeated, and of any other only as
  * much is shown as cannot be one.
  */
@@ -67,7 +67,8 @@ internal fun hubName(s: String): String {
     var signs = 0
     // Whatever is no usual blank or mark counts: it may look like a letter.
     val end = name.indexOfFirst { !it.isWhitespace() && it !in " .,:;'\"!?()[]_-+&/\u2019" && ++signs > NAME_SIGNS }
-    return (if (end < 0) name.take(40) else name.take(minOf(end, 40)).trimEnd() + "…").trim().ifEmpty { "device" }
+    // Not half a picture.
+    return (if (end < 0) name.take(40) else name.take(minOf(end, 40)).dropLastWhile { it.isHighSurrogate() }.trimEnd() + "…").trim().ifEmpty { "device" }
 }
 
 /** What one device sent as its name, without what could move a cursor or hide text. */
