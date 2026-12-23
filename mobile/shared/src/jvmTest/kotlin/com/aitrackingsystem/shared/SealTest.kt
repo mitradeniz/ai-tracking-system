@@ -150,6 +150,7 @@ class SealTest {
         // Another computer: approved by the first. The approval may be old; one signed by nobody trusted is not taken.
         fun device(jwk: Jwk) = kotlinx.serialization.json.buildJsonObject {
             put("device", kotlinx.serialization.json.buildJsonObject {
+                put("kind", kotlinx.serialization.json.JsonPrimitive("node"))
                 put("kid", kotlinx.serialization.json.JsonPrimitive(deviceId(jwk)))
                 put("name", kotlinx.serialization.json.JsonPrimitive("MacBook"))
                 put("jwk", Json.encodeToJsonElement(Jwk.serializer(), jwk))

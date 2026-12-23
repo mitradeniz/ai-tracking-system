@@ -130,9 +130,9 @@ data class UiState(
 /**
  * What the screens show and do. All network work runs off the main thread. "cache" keeps the last board for
  * when there is no connection, closed as it came from the hub: only this phone's own key opens it. "patience": how
- * long a computer has to answer (ms).
+ * long a computer has to answer (ms). "opening": how long the hub has for the first word of its stream (ms).
  */
-class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null, private val patience: Long = 90_000) : Phone {
+class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null, private val patience: Long = 90_000, private val opening: Long = 20_000) : Phone {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json { ignoreUnknownKeys = true }
     private val envelopes = EnvelopeSigner(signer, crypto)
@@ -155,6 +155,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     /** The network the phone is on (null: none), and how often what goes over it was given up. */
     private data class Net(val id: String?, val n: Int = 0)
     private class NetworkChanged : Exception()
+    private class SilentHub : Exception()
     private val net = MutableStateFlow(Net(""))
     /** Commands this phone sent and has no answer to yet, and the computer each went to. */
     private val sent = mutableMapOf<String, String>()
@@ -301,17 +302,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 }
                 try {
                     whileOn(on) {
-                        refresh(h)
-                        seen(h)
-                        _state.update { it.copy(link = Link.Live) }
+                        follow(h)
                         wait = FIRST_WAIT
-                        try {
-                            h.stream { e -> onEvent(h, e) }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            // Whether the hub is gone, the next try says.
-                        }
                         delay(500)
                     }
                     continue
@@ -328,6 +320,48 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 wait = (wait * 2).coerceAtMost(LONGEST_WAIT)
             }
         }
+    }
+
+    /**
+     * The hub's stream, from its first word to its end. The stream first, the device list after it: a device
+     * taken out while the phone connects is in one of them. The other way round it was in neither, and believed
+     * until the list was read again. Without the list the phone is not live: this throws, and it is tried again.
+     * So it is when the list cannot be had later, as a device is let in or taken out: the stream ends with it.
+     */
+    private suspend fun follow(h: Hub) {
+        var live = false
+        var problem: Exception? = null
+        try {
+            coroutineScope {
+                val silent = launch {
+                    delay(opening)
+                    throw SilentHub()
+                }
+                h.stream { e ->
+                    if (e.name == "hello") {
+                        silent.cancel()
+                        try {
+                            refresh(h)
+                            seen(h)
+                        } catch (x: Exception) {
+                            // Kept: on its way out the stream makes another one of it.
+                            problem = x
+                            throw x
+                        }
+                        live = true
+                        _state.update { it.copy(link = Link.Live) }
+                    }
+                    onEvent(h, e)
+                }
+                silent.cancel()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!live) throw problem ?: e
+            // Whether the hub is gone, the next try says.
+        }
+        if (!live) throw SilentHub()
     }
 
     /** Does it, and gives it up when the network is another one. */
@@ -435,7 +469,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         }
     }
 
-    /** A document, opened: only what a trusted computer wrote for this place, and nothing older than seen before. */
+    /** A document, opened: only what a computer this phone believes wrote for this place, and nothing older than seen before. */
     private suspend fun read(source: Source, project: String, name: String): Content? {
         val body = source.doc(project, name) ?: return null
         fun open() = sealer.openContent(body, project, "doc:$name", trust::jwkOf) { from, id -> keys["$project/$from/$id"] }
@@ -503,7 +537,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     override fun select(project: String?) = _state.update { it.copy(selected = project) }
 
-    private fun managerOf(project: String): TrustedComputer? = _state.value.projects.find { it.id == project }?.computer?.let { trust.get(it) }
+    private fun managerOf(project: String): TrustedDevice? = _state.value.projects.find { it.id == project }?.computer?.let { trust.get(it) }
 
     /** Sends a command to the computer that manages the project; what it answers is shown. */
     override fun send(project: String, action: String, args: Map<String, String>) {
@@ -523,7 +557,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     }
 
     /** Sends a command and waits for the answer; null when the computer does not answer in time. */
-    private suspend fun ask(project: String, action: String, args: JsonObject, wait: Long = patience, other: TrustedComputer? = null, quiet: Boolean = false): CommandResult? {
+    private suspend fun ask(project: String, action: String, args: JsonObject, wait: Long = patience, other: TrustedDevice? = null, quiet: Boolean = false): CommandResult? {
         val h = hub ?: return null
         val to = other ?: managerOf(project) ?: throw NoticeException(Say.NoComputer)
         val answer = CompletableDeferred<CommandResult>()

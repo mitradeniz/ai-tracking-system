@@ -234,13 +234,18 @@ the person wrote, and shows the next board. Sending `task.answer` again is safe.
 - The hub keeps approvals and revocations. A computer that was off takes them later, in the order they
   were signed (`iat`), each checked the same way. It remembers when a key was taken out, by a
   revocation or by the person: an approval signed before that never brings the key back.
-- A computer opens the stream first and reads the device list after it, and asks for the list again until it
+- A computer, and a phone too, opens the stream first and reads the device list after it, and asks for the list again until it
   gets it, so that no change falls in between. A revocation it signed itself counts for it too.
 - A phone keeps its own list too, by the same rules (`Trust.kt`). It trusts the computer whose code the
   person typed on it, and the devices approved by a key that may change devices. That typed code is the
   person's word that it is a computer; a key the hub does not list as one is not taken. For an approved device
   the signed approval says it (`kind: "node"`, `strong: true`), never the hub's list. An approved device in a
   list from before this was noted may not change devices.
+- Only a computer counts as one on the phone: boards, the keys to them and answers to commands are taken from
+  it, commands go to it, and the settings list it. That it is one comes from the typed code or from
+  `kind: "node"` in the signed approval. Another phone the computer approved is kept only for its signature
+  about devices, which counts when its key is strong. A list from before this was noted: the typed computer is
+  one, an approved device is one again once the approval that brought it is read again and says so.
 - An id, a name or a state in the hub's device list is the hub's word: whoever reads the list works the
   id out from the key.
 
