@@ -21,6 +21,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - **See and stop the manager's look.** While the manager looks, its dialog and the eye show what it does: the tasks it looks at, for how long, its steps and its last one, how long it has been quiet, and a command it gave more than the usual time, with why. **■ Stop** ends the look while it thinks; it is not a failure (no wait before the next look), what it looked at is left until something there changes, and the next look is told where it was stopped. **↻ Stop and look again** starts a new one at once, and writing to the manager during a look of two minutes or more offers **Stop and answer me**. `POST /api/projects/:key/manager/stop` with `{"then": "leave" | "again" | "answer"}`. A look that did not end well keeps its last steps in the log.
 - **Which model version runs.** A Claude Code chat's badge, its window in the run settings and the eye show the version that answers now (*Opus 5.6*), read from the conversation's own record rather than from the setting; the manager's log says it for each look. An open window keeps the version it started with: when the chat would open with another, it says so (*opens with Opus 5.6 once this window closes*). The model list tells the choices apart: *Opus: latest (now 5.6)* follows new versions, *Opus 5.5: always this version* stays; the versions come from what was used on this computer. Settings stay as they are.
 
+### Changed
+
+- *Needs you* follows one rule for the desktop app and the phone (`packages/core/src/needs.ts`). What the desktop app lists and counts stays the same.
+
 ### Fixed
 
 - Cloud (in progress): **Settings → Cloud signed in to the hub again every 5 seconds** while it was open, and used up the hub's limit for your network within a minute; the list of devices then stayed empty. It now uses the session the computer has already. When the hub is off or asks to wait, the screen says so and keeps the last list, with its time.

@@ -14,8 +14,8 @@ import {
   statusLabel,
   type Model,
 } from "../model.ts";
-import { openAsks } from "@aitrack/core";
-import { asksWhileWatching, needsYou, needsYouNote } from "../waiting.ts";
+import { asksWhileWatching, openAsks } from "@aitrack/core";
+import { needsYou, needsYouNote } from "../waiting.ts";
 import { Bang, useNow } from "./Info.tsx";
 import { HandBack } from "./PersonControl.tsx";
 import { ShowWindow } from "./ShowWindow.tsx";

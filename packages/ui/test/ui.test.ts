@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { splitReport } from "../src/components/Markdown.tsx";
 import { tasksWithPerson } from "../src/components/PersonControl.tsx";
-import type { TaskSnapshot } from "@aitrack/core";
+import { asksWhileWatching, lastQuestion, WINDOW_ASKS, type TaskSnapshot } from "@aitrack/core";
 import type { RunSummary } from "../src/api.ts";
 import { translator } from "../src/i18n.ts";
 import { askedIn, askedOfManager, atWork, cardNote, cloudNotes, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy } from "../src/problemActions.ts";
-import { asksWhileWatching, needsYou, waitingForYou } from "../src/waiting.ts";
+import { needsYou, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
 
 describe("permission rules", () => {
@@ -382,6 +382,53 @@ describe("refused steps and decisions", () => {
     expect(waitingForYou(model, log, { fullAuthority: true }, t).map((i) => i.task ?? null)).toEqual(["T2", null]);
     // An item keeps its id while it says the same thing.
     expect(waitingForYou(model, log, { fullAuthority: false }, t)[0]!.id).toBe(items[0]!.id);
+  });
+
+  it("says in the person's language why a task is theirs, in the same order as the core rule", () => {
+    const tr = translator("tr");
+    const window = `${WINDOW_ASKS}Claude Code runs with full access (Bypass Permissions mode): go on?`;
+    const snaps = [
+      { id: "W", status: "blocked", reasons: [], issues: [{ title: `${WINDOW_ASKS}Another question?`, kind: "needs-you", state: "resolved" }, { title: window, kind: "needs-you" }] },
+      { id: "P", status: "blocked", reasons: [], reason: "Stopped from the tracker.", issues: [{ title: "Permission denied: Bash ls /x", kind: "needs-you" }] },
+      { id: "F", status: "failed", reasons: [], reason: "Waiting for your reply." },
+      { id: "N", status: "failed", reasons: [] },
+      { id: "L", status: "blocked", reasons: [], reason: "Which one?" },
+      { id: "R", status: "review", reasons: [] },
+    ] as unknown as TaskSnapshot[];
+    const model = (manager?: unknown) =>
+      ({ task: new Map(snaps.map((s) => [s.id, { id: s.id, title: s.id, agent: "a" }])), snap: new Map(snaps.map((s) => [s.id, s])), runners: { runs: [], settings: { chats: { a: { provider: "claude" } } }, manager } }) as unknown as Model;
+    const warning = window.slice(WINDOW_ASKS.length);
+    expect([...needsYou(model(), tr)]).toEqual([
+      ["W", warning],
+      ["P", tr("run_reason_stopped")],
+      ["F", tr("run_state_waiting")],
+      ["N", tr("status_failed")],
+      ["L", "Which one?"],
+      ["R", tr("needs_review")],
+    ]);
+    const manager = { settings: { enabled: true }, log: [{ forYou: ["L: Karar senin.", "Alan adını satın al."] }], left: [] };
+    const managed = model(manager);
+    expect([...needsYou(managed, tr)]).toEqual([["L", "Karar senin."], ["P", tr("issue_refusedOne")], ["R", tr("needs_review")], ["W", warning]]);
+    // The eye lists the same without the warning, and the note about no task. What the person marked as
+    // seen is kept by these ids on their computer: they stay the same from version to version.
+    const eye = waitingForYou(managed, manager.log as never, manager.settings as never, tr);
+    expect(eye.map((w) => [w.id, w.task ?? null, w.problems.length])).toEqual([
+      ["g8xmp5", "L", 1],
+      ["10a4svx", "P", 1],
+      ["iu8zh", "R", 0],
+      ["1fo2gbu", null, 0],
+    ]);
+  });
+
+  it("lists a task the person talks about with its chat without its problems: the talk is there", () => {
+    const snaps = [{ id: "T1", agent: "a", status: "blocked", reasons: [], issues: [{ title: "Red or orange?", kind: "needs-you", choices: [{ label: "Red" }] }] }] as unknown as TaskSnapshot[];
+    const model = { task: new Map([["T1", { id: "T1", title: "One", agent: "a" }]]), snap: new Map([["T1", snaps[0]]]), runners: { runs: [], settings: { chats: {}, withPerson: { T1: { agent: "a", since: "x" } } } } } as unknown as Model;
+    expect(waitingForYou(model, [], { enabled: true }, t).map((w) => [w.task, w.message, w.problems])).toEqual([["T1", t("withYou_wait"), []]]);
+  });
+
+  it("reads what a chat asked as the core does", () => {
+    const text = "I fixed the gate.\n\n**Should I also rebase #43 on main?**\nThe rest is done.\n```\nwhat?\n```";
+    expect(askedIn(text)).toBe(lastQuestion(text));
   });
 
   it("lists the tasks that are with the person, to hand them all back at once", () => {
