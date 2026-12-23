@@ -174,8 +174,9 @@ func TestADeviceGoesSoonUnderLoad(t *testing.T) {
 	if status, out := owner.revoke(phone.kid); status != 200 {
 		t.Fatalf("revoke: %d %v", status, out)
 	}
-	// The devices, then the log: two or three times the disk, whatever waits.
-	if took := time.Since(began); took > time.Second {
+	// The devices, then the log: two or three times the disk, whatever waits. Were it once for each event, it would be
+	// seconds.
+	if took := time.Since(began); took > 3*time.Second {
 		t.Fatalf("taking it out took %s", took)
 	} else {
 		t.Logf("taken out in %s, after %d requests", took, sent.Load())

@@ -46,6 +46,8 @@ Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the wo
    that it is one, as computers may let devices in and take them out: tick *That device is a computer* (or add
    `--computer`). Then do the same on the new one with the code of the first. For a phone leave it unticked; how
    the app gets onto the phone: [mobile/README.md](../../mobile/README.md#on-your-own-phone).
+   If the hub says that too many devices wait for approval, strangers have taken the places: let the new device register
+   from a network where one of yours is connected to the hub (at home, a phone on the Wi-Fi). There it always finds one.
 
 Steps 1, 5 and 6 were run on 23 December 2026 on a fresh Ubuntu 24.04 in a container, with a certificate of its own
 in place of a public one: under 4 minutes to a hub that answers, and the update (below) in half a minute.
@@ -82,6 +84,12 @@ through Tailscale too.
 The hub's data is one folder (the `aitrack_hub-data` volume), closed to whoever reads it without a device's
 key. Lightsail's automatic snapshots keep the last seven days of the whole server. To move or restore only
 the hub, copy the folder with the hub stopped and put it back before it starts: devices go on as before.
+
+**After going back to a backup or a snapshot, look at the list of devices again** (Settings → Cloud, or `aitrack cloud
+devices`). The hub then knows only what it knew that day: **a device you took out since is in again**, and can sign in
+and see the hub's view (closed content, names, times). Take it out once more, before anything else. Your computers have
+lists of their own and go on refusing it, and it gets no key to what they publish. A device you let in since is not on the
+hub: register and approve it again.
 
 ## Updates
 

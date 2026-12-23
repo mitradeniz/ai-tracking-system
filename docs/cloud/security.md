@@ -25,7 +25,7 @@ The design keeps the hub, the one part on the internet, from being able to do th
 | A chat writes a harmless question whose option does something else (presses *Yes* in its own Terminal window, asks for more than it says, hides a part with invisible characters) | A window's options are offered only when the app reads that very question, option by option, in the window. The right that is asked for stands on a line of its own; when a part of it is cut, hidden (characters nobody sees, a long gap) or taken out, no option is offered. Changing what an option tells the chat gives the question another id. |
 | A text somebody left in the input line of a chat's Terminal window (a single `!` is enough) makes a command of the next message, or is sent with it | The computer looks at that line first, puts the text aside, and presses Enter only when the line shows the message alone; else the message is not sent, with the reason (`inputline.ts`, `windows.ts`). Somebody typing there in the very instant between that look and Enter is not caught. |
 | A chat writes a password, a key or a folder into its words | They go to the phone closed, so the hub cannot read them; before that, what looks like one is taken out of the board and of what the manager writes (`words.ts`). It is found by how it looks, so not every one is. Events carry no words at all ([protocol](protocol.md#events)). What the person writes to the manager is not cleaned: a password typed there can be read on every device this computer trusts. |
-| Someone registers devices | Registration is rate limited per address, and of the 20 devices that may wait at a time 5 may come from one address; a new device waits (10 minutes) until an active device approves it with the code on the new device's screen. The first device needs the one-time setup code the hub writes to its data folder. |
+| Someone registers devices | Registration is rate limited per address, and of the 20 devices that may wait at a time 5 may come from one address (a whole network, in IPv6). Strangers with many addresses can take all 20; a new device still finds a place where another one of yours is signed in from, at home on the same Wi-Fi for example. a new device waits (10 minutes) until an active device approves it with the code on the new device's screen. The first device needs the one-time setup code the hub writes to its data folder. |
 | Its settings on a computer are changed | `trust.json` and `policy.json` are read again before each command, so taking a key out or allowing less counts at once, without a restart. What the computer publishes is closed anew, without the key that was taken out, within about 10 seconds, also when `aitrack cloud untrust` did it in Terminal. A trust list that cannot be read trusts nobody and is not replaced by itself: it holds who was taken out ([protocol](protocol.md#trust)). A policy file that cannot be read, or has a field the app does not know, allows nothing but a ping, and nothing is published until it is repaired; a command that came with a later version is taken only when the file names it. A project that `policy.json` leaves out is not published either ([protocol](protocol.md#which-projects-go-out)). |
 | A chat is tricked (prompt injection) or makes a mistake | Not the hub's job: see the plan (a separate macOS user for chats, a narrow GitHub token, protected `main`, no production secrets on the computer). Until then a chat with full access can get this computer's keys like any program of the same user, also out of the Keychain ([below](#where-a-computer-keeps-its-keys)), and act as this computer towards devices that trust it. |
 
@@ -125,12 +125,17 @@ own key is a file of the same user. With a Developer ID certificate this is wort
   capabilities, behind Caddy (HTTPS). Only Caddy's ports are open to everyone. The way in to
   manage the server (SSH) is never left open to the internet; [Running the hub](deploy.md) says how to restrict it.
 - Data in plain files under one folder (0700/0600): events and document revisions are appended, a
-  line whole or not at all (also when the disk is full), and read from there: memory holds only where they are;
+  line whole or not at all (also when the disk is full), and read from there: memory holds only where they are. The
+  events of a request are one write, and what a crash leaves of the last write is dropped at the start. Damage in
+  anything before it is not passed over: the hub does not start, and says in which file;
   devices and projects are written whole and renamed into place. An audit log records sign-ins,
   approvals, revocations and commands (who, what, from where), never a token or the setup code. What
   somebody does who is not signed in (registers, is refused) has a log of its own (`audit-open.jsonl`), so that it
-  pushes nothing out of the other. Each log keeps its last 4 to 8 MB, in two files.
+  pushes nothing out of the other. Each log keeps its last 4 to 8 MB, in two files. Of what a device can do over and
+  over (sign in, send commands, try what it may not) the log takes 30 entries of a kind at once and then one a minute,
+  each with how many were left out (`more`); approvals and revocations are always written.
 - Limits: request size (16 KB without a session, else 1 MB, events 4 MB, documents 8 MB), 500 events per request, 128 KB per event,
+  6,000 events of a device at once and 3,000 a minute,
   images 8 MB, a day at most and 200 at a time,
   rate limits per address (open endpoints) and per device, 200 waiting commands from one device to another,
   what a device may have open, waiting or on its way at a time, counted as the memory it takes,
@@ -138,6 +143,10 @@ own key is a file of the same user. With a Developer ID certificate this is wort
 - **What it keeps has an end**, per project and in all, and the oldest makes room
   ([the numbers](protocol.md#what-the-hub-keeps)). A device that is in can still push out old copies and use up room
   until it is taken out; it cannot use up the server, and the last revision of a document stays.
+- **Taking a device out waits for nothing the hub writes.** The list of devices has a lock of its own, so a device
+  that keeps the hub busy is out as soon as the list is saved, and of what it still has waiting nothing is done. What
+  is on its way to the disk at that very moment, one write at most, may get there. A device taken out a second time
+  takes nobody along.
 - **Whoever does not read does not fill its memory.** Events and commands are read when they are sent, what else waits
   for a stream has a limit, and a stream that is not read for a minute ends. A device can hold about 64 MB with its streams and
   requests and 16 MB with its commands, whatever it does. That is for each device: whoever may let others in can bring

@@ -667,7 +667,8 @@ func (s *Store) isActive(kid string) bool {
 // Revoke takes a device out, and with it every device it let in, and those let in by them: the computers do
 // the same (trust.ts). All in one step, so that of two devices that revoke each other only the first does.
 // "by" signed it and stays, also when the device taken out had let it in: it is the one the person holds.
-// Returns the ids of those that were active, or an error and nothing is changed.
+// Returns the ids of those that were active, or an error and nothing is changed. For one that is out already it is
+// errAlready, and nobody goes: those that are in stayed when it went.
 func (s *Store) Revoke(kid, by string, env envelope.Envelope, now int64) ([]string, error) {
 	s.devicesMu.Lock()
 	defer s.devicesMu.Unlock()
@@ -677,6 +678,9 @@ func (s *Store) Revoke(kid, by string, env envelope.Envelope, now int64) ([]stri
 	}
 	if !s.isActive(by) {
 		return nil, errInactive
+	}
+	if target.State == Revoked {
+		return nil, s.signedAnew(target, env)
 	}
 	out := map[string]bool{kid: true}
 	for grew := true; grew; {
@@ -727,6 +731,22 @@ func (s *Store) Revoke(kid, by string, env envelope.Envelope, now int64) ([]stri
 	}
 	sort.Strings(taken)
 	return taken, nil
+}
+
+// signedAnew keeps this revocation of a device that is out already when there is none that the others can go by: it
+// went along with another one, or who signed for it was taken out since. The caller holds the devices' lock.
+func (s *Store) signedAnew(d *Device, env envelope.Envelope) error {
+	if by := d.Revocation; by != nil && (by.Kid == d.Kid || s.isActive(by.Kid)) {
+		return errAlready
+	}
+	next := *d
+	next.Revocation = &env
+	s.devices[d.Kid] = &next
+	if err := writeJSON(filepath.Join(s.dir, "devices.json"), s.devices); err != nil {
+		s.devices[d.Kid] = d
+		return err
+	}
+	return errAlready
 }
 
 // PutDevice saves a device (whole file rewritten).
@@ -828,8 +848,15 @@ func (s *Store) PutProject(id, name, by string, now int64) (Project, bool, error
 			own++
 		}
 	}
-	if len(s.projects) >= s.max.projects || own >= s.max.projectsOf {
+	if own >= s.max.projectsOf {
 		return Project{}, false, ErrFull
+	}
+	if len(s.projects) >= s.max.projects {
+		if dropped, err := s.dropDeadProject(); err != nil {
+			return Project{}, false, err
+		} else if !dropped {
+			return Project{}, false, ErrFull
+		}
 	}
 	if err := s.loadEvents(id); err != nil {
 		return Project{}, false, err
@@ -848,7 +875,72 @@ func (s *Store) PutProject(id, name, by string, now int64) (Project, bool, error
 	return *p, true, nil
 }
 
-// forget closes the files of a project that was not made after all.
+// dropDeadProject removes a project that only devices which were taken out made and wrote in: nobody takes anything
+// from there any more. Of several the one with the least in it. False: there is none. The caller holds the lock.
+func (s *Store) dropDeadProject() (bool, error) {
+	s.keysMu.Lock()
+	defer s.keysMu.Unlock()
+	dead, least := "", int64(0)
+	for id, p := range s.projects {
+		if s.active(p.CreatedBy) || s.inUse(id) {
+			continue
+		}
+		if size := s.events[id].file.end + s.docsSize(id); dead == "" || size < least || (size == least && id < dead) {
+			dead, least = id, size
+		}
+	}
+	if dead == "" {
+		return false, nil
+	}
+	p := s.projects[dead]
+	delete(s.projects, dead)
+	if err := writeJSON(filepath.Join(s.dir, "projects.json"), s.projects); err != nil {
+		s.projects[dead] = p
+		return false, err
+	}
+	s.forget(dead)
+	_ = os.Remove(s.eventsPath(dead))
+	_ = os.RemoveAll(filepath.Join(s.dir, "docs", dead))
+	_ = os.RemoveAll(filepath.Join(s.dir, "files", dead))
+	if _, had := s.grants[dead]; had {
+		_ = s.saveGrants(dead, nil) // what stays on a full disk is of no use to anybody
+	}
+	return true, nil
+}
+
+// inUse: whether a device that is in has something in a project: an event, a revision, or a key it gave. The caller
+// holds the project's lock and the keys'.
+func (s *Store) inUse(id string) bool {
+	in := map[string]bool{} // each device is looked up once
+	active := func(kid string) bool {
+		is, known := in[kid]
+		if !known {
+			is = s.active(kid)
+			in[kid] = is
+		}
+		return is
+	}
+	for _, g := range s.grants[id] {
+		if active(g.From) {
+			return true
+		}
+	}
+	for _, l := range s.docs[id] {
+		for _, r := range l.revs {
+			if active(r.by) {
+				return true
+			}
+		}
+	}
+	for _, r := range s.events[id].recs {
+		if active(r.origin) {
+			return true
+		}
+	}
+	return false
+}
+
+// forget closes the files of a project that is not there any more, or was not made after all.
 func (s *Store) forget(id string) {
 	if l, ok := s.events[id]; ok {
 		l.file.close()
@@ -1168,7 +1260,11 @@ func (s *Store) fewerGrants(id string, list []Grant, from string, added int) ([]
 
 func (s *Store) saveGrants(id string, list []Grant) error {
 	before, had := s.grants[id]
-	s.grants[id] = list
+	if len(list) > 0 {
+		s.grants[id] = list
+	} else {
+		delete(s.grants, id)
+	}
 	if err := writeJSON(filepath.Join(s.dir, "keys.json"), s.grants); err != nil {
 		if had {
 			s.grants[id] = before
@@ -1302,6 +1398,7 @@ func (s *Store) ReadAudit() []map[string]any {
 var (
 	errNotFound     = errors.New("not found")
 	errInactive     = errors.New("device not active")
+	errAlready      = errors.New("that device is out already")
 	errAgain        = errors.New("that was a revision of this document already: close it anew")
 	errLastActive   = errors.New("the last active device cannot be revoked")
 	errLastToChange = errors.New("no device that can approve others would be left: approve another computer first, or revoke this one from there")
