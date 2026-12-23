@@ -54,7 +54,7 @@ Everything that makes a device do something is an envelope signed by the sender:
 | field | meaning |
 |-------|---------|
 | `typ` | `auth`, `command`, `device.trust`, `device.revoke` |
-| `jti` | unique id: an envelope is accepted once |
+| `jti` | unique id, 16 to 64 of `A–Z a–z 0–9 _ -`: an envelope is accepted once |
 | `iat`, `exp` | epoch milliseconds; at most 5 minutes apart; `iat` at most 1 minute ahead of the verifier's clock |
 | `aud` | who it is for: a device id (`command`), the hub's id (`auth`), `*` (`device.trust`, `device.revoke`) |
 | `body` | a JSON object |
@@ -62,6 +62,24 @@ Everything that makes a device do something is an envelope signed by the sender:
 A verifier checks, in order: shape, that the signer is a key it trusts, that the key matches its id,
 the signature, the type, the audience, the times, and that the `jti` was not seen before. Test
 vectors shared by every implementation: `protocol/vectors/envelope.json`.
+
+**One reading.** The hub, a computer and a phone each read a payload with another language's JSON reader, and
+those differ in what they let pass. So a payload (a record's too) is taken only when it can be read in one way;
+anything else is malformed, for all three:
+
+- base64url without line breaks or `=`, in the one spelling the bytes have (bits of the last character that
+  are no part of them are 0);
+- UTF-8 without a byte order mark, one JSON object and nothing after it, at most 32 objects and lists deep;
+- names in small letters `a–z`, at most 32 of them, and none twice in an object;
+- numbers that are whole, not negative, at most 2^53 − 1, written as their digits (`1800000000000`, not `1.8e12`);
+- no half of a character that takes two (`\ud83d` alone).
+
+Other names than the ones described may be there and are passed over. The body of a `device.revoke` and of a
+`device.trust` is checked with the envelope: `kid` is a device's id; `device` has its `kid`, which is the one its
+key gives, a `jwk` that is a point on the curve, a `name`, a `kind` that is `node`, `app` or `browser`, and
+`strong` as `true`, `false` or not at all. What is missing or of another type is not guessed. The rules are in
+`packages/core/src/payload.ts`, `hub/envelope/payload.go` and `Payload.kt`; a change to one is a change to all
+three and to the vectors.
 
 A `device.trust` or `device.revoke` envelope kept by the hub is also taken after it expired (a computer
 that was off): see Trust.
@@ -233,6 +251,14 @@ another way that waiting does not change, and at most until a minute after the c
 whom it is closed is looked up at each try: a device taken out since it asked gets nothing. After a new connection the
 hub sends every command again that has no result; one that was taken before is not run and not answered a second time.
 
+**Who gets a result.** A result is the computer's signed word that this is what became of the command, so it is
+given only when nothing the hub does can change that: the sender did sign the command, for this computer, and its
+id is used up and written down, so it never runs after that. This goes for a refusal too: a device this computer
+does not trust is told so when it signed the command (its key is in the hub's list, and gives its id), and a command that
+came at the wrong time by this computer's clock does not run when the clock is right. Whatever else arrives
+(another signature, not for this computer, no command, an id that was used or could not be written down) is only
+noted in the computer's log; the phone then has no result.
+
 **No result.** A command lives for a minute, and the hub forgets it then. A phone without a result by that time
 does not know whether it was done (the computer may be off, or its answer got lost): it says so, keeps what
 the person wrote, and shows the next board. Sending `task.answer` again is safe.
@@ -264,8 +290,17 @@ the person wrote, and shows the next board. Sending `task.answer` again is safe.
   does not carry out what the computers would refuse. The computers do not rely on that. A refused envelope
   is not kept and not passed on.
 - The hub keeps approvals and revocations. A computer that was off takes them later, in the order they
-  were signed (`iat`), each checked the same way. It remembers when a key was taken out, by a
-  revocation or by the person: an approval signed before that never brings the key back.
+  were signed (`iat`), each checked the same way and by itself: one that is broken holds none of the others up.
+- **A revocation is stronger than an approval, whatever the times in them.** They are from the clocks of
+  different devices, up to 6 minutes from the order they were signed in. So a key that was taken out, by a revocation or
+  by the person, is never brought back by an approval, whenever that was signed; the hub does not let such a key
+  in again either. Only the person brings it back on this computer, with its code. A revocation then leaves it
+  only when it is more than 6 minutes older than that. One that is signed "in the future" counts at once.
+- **A trust list that cannot be read** (`trust.json`, or the phone's) is not an empty one: it would no longer
+  know who was taken out. Nobody is trusted then and nothing changes the file by itself; `aitrack cloud status`,
+  Settings → Cloud and the log say so. The first code the person types starts a new list; the damaged file stays
+  beside it (`trust.json.….old`). The new list notes when it was started (`since`): approvals from before that, and
+  up to 6 minutes after, do not count, so the other devices are added with their codes too.
 - A computer, and a phone too, opens the stream first and reads the device list after it, and asks for the list again until it
   gets it, so that no change falls in between. A revocation it signed itself counts for it too.
 - A phone keeps its own list too, by the same rules (`Trust.kt`). It trusts the computer whose code the
