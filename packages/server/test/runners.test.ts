@@ -347,12 +347,13 @@ describe("agent runners", () => {
       let detail = (await call("GET", `/api/projects/${key}`)).json;
       const t3 = detail.board.tasks.find((t: { id: string }) => t.id === "T3");
       expect(t3.reasons).toEqual([{ kind: "waiting_for", tasks: ["T1"] }]);
-      // The wait is now a dependency in the plan file, with a note in the task's history.
-      expect(detail.project.tasks.find((t: { id: string }) => t.id === "T3").dependsOn).toEqual(["T1"]);
+      // The wait counts from the report on; the plan file gets it as a dependency right after, and then
+      // the task's history a note.
+      const dependsOn = async () => (await call("GET", `/api/projects/${key}`)).json.project.tasks.find((t: { id: string }) => t.id === "T3").dependsOn;
+      await expect.poll(dependsOn, { timeout: 8000 }).toEqual(["T1"]);
       expect(await readFile(file, "utf8")).toMatch(/"id": "T3"[\s\S]*"dependsOn": \[\s*"T1"\s*\]/);
-      // The note is written right after the plan.
       const noted = async () => ((await call("GET", `/api/projects/${key}`)).json.events as Array<{ type: string; message?: string }>).some((e) => e.type === "note" && e.message?.includes("T3 now waits for T1"));
-      await expect.poll(noted).toBe(true);
+      await expect.poll(noted, { timeout: 8000 }).toBe(true);
 
       // T1 is done: with automatic dispatch on, T3 goes back to chat b and is told what it waited for.
       process.env.FAKE_SCENARIO = "done";

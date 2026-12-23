@@ -25,9 +25,10 @@ Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the wo
    bash. Tick automatic snapshots. The script installs Docker from Ubuntu's packages, turns on daily security
    updates, builds the hub from this repository and starts it behind Caddy: 5 to 10 minutes.
 2. **Address.** *Networking* → *Create static IP* and attach it to the instance (free while attached).
-3. **Firewall.** In the instance's *Networking* tab: keep HTTP 80, add **HTTPS 443**, and restrict SSH 22 to
-   your own address with *Allow Lightsail browser SSH* ticked. Turn IPv6 off: the hub's per-address limits
-   count on IPv4 here.
+3. **Firewall.** In the instance's *Networking* tab: keep HTTP 80, add **HTTPS 443**, and do not leave SSH 22
+   open to everyone: restrict it to *Allow Lightsail browser SSH*, which is all these steps need, and add an
+   address of your own only if you use another SSH program. Turn IPv6 off: the hub's per-address limits count
+   on IPv4 here.
 4. **Domain.** At the domain's DNS add one `A` record, `hub` → the static IP, and no `AAAA` record. At
    Cloudflare choose *DNS only* (grey cloud), not *Proxied*: the hub is behind Caddy already.
 5. **Check.** `https://<host>/v1/health` answers `{"ok":true,…}`. Caddy asks for the certificate as soon as it
