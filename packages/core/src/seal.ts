@@ -7,6 +7,7 @@
  */
 
 import { CLOCK_SKEW_MS, deviceId, parseEnvelope, publicJwk, validJwk, importPublicJwk, PROJECT_ID, randomId, type Envelope, type PublicJwk } from "./cloud.ts";
+import { isObject, readPayload } from "./payload.ts";
 import { B64URL, buf, fromBase64url, randomBytes, subtle, toBase64url, utf8, type CryptoKeyLike, type CryptoKeyPairLike } from "./webcrypto.ts";
 
 /** Before a record's payload in its signature: a record never passes for an envelope, nor the other way. */
@@ -52,13 +53,9 @@ export async function signRecord<B>(key: CryptoKeyLike, kid: string, typ: Record
 export async function verifyRecord<B = Record<string, unknown>>(value: unknown, jwk: PublicJwk | undefined, typ: RecordType, now = Date.now()): Promise<RecordPayload<B> | null> {
   const e = parseEnvelope(value);
   if (!e || !jwk || !(await signedBy(jwk, e.kid, e.sig, RECORD_CONTEXT + e.payload))) return null;
-  try {
-    const p = JSON.parse(new TextDecoder().decode(fromBase64url(e.payload))) as RecordPayload<B>;
-    if (!RECORD_TYPES.includes(p?.typ) || p.typ !== typ || typeof p.iat !== "number" || p.iat > now + CLOCK_SKEW_MS) return null;
-    return p.body && typeof p.body === "object" && !Array.isArray(p.body) ? p : null;
-  } catch {
-    return null;
-  }
+  const p = readPayload(e.payload);
+  if (!p || !RECORD_TYPES.includes(p.typ as RecordType) || p.typ !== typ || typeof p.iat !== "number" || p.iat > now + CLOCK_SKEW_MS) return null;
+  return isObject(p.body) ? (p as unknown as RecordPayload<B>) : null;
 }
 
 // --- encryption keys ---------------------------------------------------------------------------

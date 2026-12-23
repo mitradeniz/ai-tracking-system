@@ -7,7 +7,6 @@
 package envelope
 
 import (
-	"bytes"
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -85,11 +84,11 @@ func (j JWK) point() ([]byte, error) {
 	if len(j.X) != 43 || len(j.Y) != 43 {
 		return nil, errors.New("bad x or y")
 	}
-	x, err := b64url.DecodeString(j.X)
+	x, err := decode(j.X)
 	if err != nil || len(x) != 32 {
 		return nil, errors.New("bad x")
 	}
-	y, err := b64url.DecodeString(j.Y)
+	y, err := decode(j.Y)
 	if err != nil || len(y) != 32 {
 		return nil, errors.New("bad y")
 	}
@@ -146,10 +145,10 @@ func (e Envelope) Shape() error {
 	if e.Payload == "" || len(e.Payload) > MaxPayloadChars || len(e.Sig) != 86 {
 		return errors.New("malformed envelope")
 	}
-	if _, err := b64url.DecodeString(e.Payload); err != nil {
+	if _, err := decode(e.Payload); err != nil {
 		return errors.New("malformed envelope")
 	}
-	if _, err := b64url.DecodeString(e.Sig); err != nil {
+	if _, err := decode(e.Sig); err != nil {
 		return errors.New("malformed envelope")
 	}
 	return nil
@@ -157,21 +156,24 @@ func (e Envelope) Shape() error {
 
 // Peek reads the payload without checking the signature: to route an envelope, never to act on it.
 func (e Envelope) Peek() (*Payload, error) {
-	raw, err := b64url.DecodeString(e.Payload)
+	malformed := errors.New("malformed payload")
+	o, err := readPayload(e.Payload)
 	if err != nil {
-		return nil, errors.New("malformed payload")
+		return nil, malformed
 	}
-	var p Payload
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if err := dec.Decode(&p); err != nil {
-		return nil, errors.New("malformed payload")
+	p := Payload{}
+	p.Typ, _ = o["typ"].(string)
+	p.Jti, _ = o["jti"].(string)
+	p.Aud, _ = o["aud"].(string)
+	iat, issued := o["iat"].(int64)
+	exp, expires := o["exp"].(int64)
+	p.Iat, p.Exp = iat, exp
+	body, ok := o["body"].(map[string]any)
+	if !types[p.Typ] || !jtiPattern.MatchString(p.Jti) || p.Aud == "" || !issued || !expires || !ok || !fits(p.Typ, body) {
+		return nil, malformed
 	}
-	if !types[p.Typ] || len(p.Jti) < 16 || len(p.Jti) > 64 || p.Aud == "" {
-		return nil, errors.New("malformed payload")
-	}
-	body := bytes.TrimSpace(p.Body)
-	if len(body) < 2 || body[0] != '{' {
-		return nil, errors.New("malformed payload")
+	if p.Body, err = json.Marshal(body); err != nil {
+		return nil, malformed
 	}
 	return &p, nil
 }
@@ -210,7 +212,7 @@ func Verify(e Envelope, keyOf KeyOf, o Options) (*Payload, error) {
 	if err != nil {
 		return nil, errors.New("key does not match its id")
 	}
-	sig, _ := b64url.DecodeString(e.Sig)
+	sig, _ := decode(e.Sig)
 	digest := sha256.Sum256([]byte(Context + e.Payload))
 	if len(sig) != 64 || !ecdsa.Verify(pub, digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
 		return nil, errors.New("bad signature")

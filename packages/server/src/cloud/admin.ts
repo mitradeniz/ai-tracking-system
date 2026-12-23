@@ -55,6 +55,8 @@ export interface CloudView {
   listedAt?: string;
   /** This computer's clock is wrong by the hub's: by so many milliseconds (more than 0: ahead). Commands are refused then. */
   clockOff?: number;
+  /** The list of trusted devices cannot be read: nobody is trusted until the person types a device's code again. */
+  trustBroken?: true;
 }
 
 /** The hub's devices as this process saw them last, and why there is no newer list. */
@@ -221,6 +223,7 @@ export class CloudAdmin {
       keys: await keysIn(this.files),
       lead: config.lead ?? "first",
       policy: await readPolicy(this.files.policy),
+      ...(trust.broken !== undefined && { trustBroken: true }),
     };
     const nameOf = (kid: string) => trust.get(kid)?.name ?? kid;
     const trustedAs = (kid: string) => {

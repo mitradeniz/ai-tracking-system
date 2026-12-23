@@ -37,30 +37,27 @@ func VerifyRecord(e Envelope, jwk JWK, typ string, now time.Time) (json.RawMessa
 	if err != nil {
 		return nil, errors.New("key does not match its id")
 	}
-	sig, _ := b64url.DecodeString(e.Sig)
+	sig, _ := decode(e.Sig)
 	digest := sha256.Sum256([]byte(RecordContext + e.Payload))
 	if len(sig) != 64 || !ecdsa.Verify(pub, digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
 		return nil, errors.New("bad signature")
 	}
-	raw, err := b64url.DecodeString(e.Payload)
+	o, err := readPayload(e.Payload)
 	if err != nil {
 		return nil, errors.New("malformed record")
 	}
-	var p struct {
-		Typ  string          `json:"typ"`
-		Iat  int64           `json:"iat"`
-		Body json.RawMessage `json:"body"`
-	}
-	if err := json.Unmarshal(raw, &p); err != nil || p.Typ != typ {
+	if o["typ"] != typ {
 		return nil, errors.New("not a " + typ + " record")
 	}
-	if p.Iat > now.Add(ClockSkew).UnixMilli() {
-		return nil, errors.New("issued in the future")
-	}
-	if body := bytes.TrimSpace(p.Body); len(body) < 2 || body[0] != '{' {
+	iat, issued := o["iat"].(int64)
+	body, ok := o["body"].(map[string]any)
+	if !issued || !ok {
 		return nil, errors.New("malformed record")
 	}
-	return p.Body, nil
+	if iat > now.Add(ClockSkew).UnixMilli() {
+		return nil, errors.New("issued in the future")
+	}
+	return json.Marshal(body)
 }
 
 // SignRecord writes a record (tests).
@@ -88,7 +85,7 @@ func strict(raw []byte, into any) bool {
 }
 
 func isB64(s string) bool {
-	_, err := b64url.DecodeString(s)
+	_, err := decode(s)
 	return s != "" && err == nil
 }
 
@@ -135,7 +132,7 @@ func VerifySealed(raw []byte, kid string, jwk JWK, project, slot string) bool {
 	if err != nil {
 		return false
 	}
-	sig, _ := b64url.DecodeString(s.Sig)
+	sig, _ := decode(s.Sig)
 	digest := sha256.Sum256([]byte(strings.Join([]string{SealContext, project, slot, kid, s.Key, s.N, s.C}, "\n")))
 	return len(sig) == 64 && ecdsa.Verify(pub, digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))
 }

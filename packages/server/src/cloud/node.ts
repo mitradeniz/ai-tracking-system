@@ -28,6 +28,7 @@ import {
   exportPublicJwk,
   grantKey,
   hubProjectId,
+  MAX_ENVELOPE_MS,
   MAX_PAYLOAD_CHARS,
   newPayload,
   NonceCache,
@@ -44,6 +45,7 @@ import {
   validJwk,
   verifyEnvelope,
   verifyRecord,
+  WRONG_TIME,
   type CommandAction,
   type ContentKey,
   type CryptoKeyLike,
@@ -537,8 +539,12 @@ export interface CommandRun extends CommandOutcome {
   secret?: boolean;
   /** It came from a key trusted here and was not seen before: until when it is valid. */
   exp?: number;
-  /** It was taken before, and has an answer of its own: this is none. */
-  again?: boolean;
+  /**
+   * This is what became of it, whatever the hub does: "from" did sign it, and its id is used up and written
+   * down, so it does not run after this. Only then does the answer get this computer's signature. Without
+   * it, the command may be somebody else's word, or have an answer of its own.
+   */
+  final?: boolean;
 }
 
 /** Commands about which tasks go out: for the computer that manages the project. */
@@ -559,6 +565,8 @@ export class CommandRunner {
     private readonly actions: NodeActions,
     private readonly leads: (hubId: string) => boolean = () => true,
     private readonly files?: Pick<HubClient, "putFile" | "takeFile">,
+    /** The key of a device that is not trusted here, from the hub's list: to tell whether it signed what is refused. */
+    private readonly registered: (kid: string) => Promise<PublicJwk | undefined> = async () => undefined,
   ) {}
 
   /** The images of a message: the ones it already had, by their id, and new ones, taken from the hub. */
@@ -597,19 +605,32 @@ export class CommandRunner {
 
   async run(value: unknown): Promise<CommandRun> {
     const env = parseEnvelope(value) as Envelope | null;
-    const jti = env ? peekPayload(env)?.jti : undefined;
+    const said = env && peekPayload(env);
+    const jti = said?.jti;
+    const refused = (why: string, final = false): CommandRun => ({ ok: false, code: "refused", detail: `refused: ${why}`, jti, from: env?.kid, ...(final && { final }) });
     await this.trust.load();
-    const v = await verifyEnvelope(value, (kid) => this.trust.get(kid)?.jwk, { aud: this.me.kid, types: ["command"], seen: this.seen });
-    if (!v.ok) return { ok: false, code: "refused", detail: `refused: ${v.error}`, jti, from: env?.kid, ...(v.error === "replayed" && { again: true }) };
-    const { exp } = v.payload;
+    const known = env ? this.trust.get(env.kid)?.jwk : undefined;
+    const jwk = known ?? (env ? await this.registered(env.kid).catch(() => undefined) : undefined);
+    const v = await verifyEnvelope(value, () => jwk, { aud: this.me.kid, types: ["command"] });
+    // Not signed by whoever it says it is from, or not for this computer: nobody is told anything.
+    if (!env || !said || !(v.ok || (known && WRONG_TIME.includes(v.error)))) return refused(v.ok ? "malformed envelope" : v.error);
+    // Another device cannot use up the id of a trusted one's command.
+    const theirs = `${env.kid}/${said.jti}`;
+    if (this.seen.has(said.jti) || this.seen.has(theirs)) return refused("replayed");
+    // One that comes at the wrong time has its id used up too: the clock may be set, and it would run then.
+    const until = v.ok ? said.exp : Math.max(said.exp, Date.now()) + MAX_ENVELOPE_MS;
+    this.seen.add(known ? said.jti : theirs, until);
     try {
-      await this.accepted(v.payload.jti, v.payload.exp);
+      await this.accepted(known ? said.jti : theirs, until);
     } catch (e) {
-      return { ok: false, code: "refused", detail: `refused: its id could not be written down (${(e as Error).message})`, jti, from: v.kid, exp };
+      return refused(`its id could not be written down (${(e as Error).message})`);
     }
+    if (!known) return refused("unknown or untrusted key", true);
+    if (!v.ok) return refused(v.error, true);
+    const { exp } = v.payload;
     const cmd = parseCommand(await unboxJson("command", v.kid, this.me.kid, this.me.encPrivate, (v.payload.body as { box?: unknown }).box));
-    if (!cmd) return { ok: false, code: "invalid", detail: "refused: not a command this app knows", jti, from: v.kid, exp };
-    const base = { jti, from: v.kid, exp, action: cmd.action, project: cmd.project };
+    if (!cmd) return { ok: false, code: "invalid", detail: "refused: not a command this app knows", jti, from: v.kid, exp, final: true };
+    const base = { jti, from: v.kid, exp, final: true, action: cmd.action, project: cmd.project };
     if (COMMAND_ACTIONS[cmd.action] === "high" && !this.trust.get(v.kid)?.strong) return { ...base, ok: false, code: "strong", detail: "refused: this needs a key that asks for the person (Face ID, fingerprint)" };
     const policy = await this.policy();
     if (!policy.allow.includes(cmd.action)) return { ...base, ok: false, code: "refused", detail: `refused: ${cmd.action} is not allowed on this computer` };
@@ -857,6 +878,8 @@ export class CloudNode {
   private connected = false;
   private lastError: string | undefined;
   private lastProblem: HubProblem | undefined;
+  /** Why the trust list cannot be read, as it was said last. */
+  private listBroken?: string;
   /** Projects the hub knows (it is told once per start). */
   private told = new Set<string>();
   /** What was published last per project and document: its revision and a hash of its body. */
@@ -900,7 +923,7 @@ export class CloudNode {
     this.keys = await new ContentKeys(this.files.keys, key).load();
     this.lead = await new Lead(this.client, key.kid, this.files.lead, () => config.lead ?? "first", (p) => this.leadChanged(p)).load();
     this.watchLead();
-    this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.lead.leads(p), this.client).remember(this.files.seen);
+    this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.lead.leads(p), this.client, async (kid) => (await this.registered(kid))?.jwk).remember(this.files.seen);
     this.pusher = new EventPusher(this.client, this.files, this.eventsDir, (p, slot, seq, body) => this.seal(p, slot, seq, body));
     void this.loop();
     return true;
@@ -1053,6 +1076,9 @@ export class CloudNode {
   }
 
   private keysTrusted(): string {
+    const { broken } = this.trust;
+    if (broken !== this.listBroken && broken !== undefined) this.log(`cloud: the list of trusted devices (${this.files.trust}) cannot be read: ${broken}. Nobody is trusted until a device's code is typed again: aitrack cloud trust <code>`);
+    this.listBroken = broken;
     return this.trust.list().map((t) => t.kid).sort().join();
   }
 
@@ -1279,20 +1305,24 @@ export class CloudNode {
     }
     if (name !== "command") return;
     const outcome = await this.runner.run(value.envelope);
-    const { secret, exp, again, ...said } = outcome;
+    const { secret, exp, final, ...said } = outcome;
     // A key does not belong in a log.
     if (secret) said.detail = "sent";
     await appendFile(this.files.log, JSON.stringify({ at: new Date().toISOString(), ...said }) + "\n", { mode: 0o600 }).catch(() => undefined);
     // The one who asked sees what became of it at once, not with the next change.
     if (outcome.ok && /^(?:manager|task)\./.test(outcome.action ?? "") && !secret) void this.publishAll();
-    if (!outcome.jti || !outcome.from) return;
-    // After each new connection the hub sends the commands again that it has no answer to. What this one did is
-    // on its way or waits to go; a refusal now would be taken for it.
-    if (again || this.answers.has(outcome.jti)) return;
+    // The hub sends commands again that it has no answer to, after each new connection. What such a one did is on
+    // its way or waits to go; a refusal now would be taken for it, as it would for one the hub made up.
+    if (!final || !outcome.jti || !outcome.from || this.answers.has(outcome.jti)) return;
     const { ok, detail, code } = outcome;
     const answer: Answer = { to: outcome.from, outcome: { ok, detail, ...(code && { code }) }, ...(exp !== undefined && { until: exp + CLOCK_SKEW_MS }) };
     this.answers.set(outcome.jti, answer);
     await this.answer(outcome.jti, answer);
+  }
+
+  /** A device by its id, as the hub lists it: trusted here or not. */
+  private async registered(kid: string): Promise<HubDevice | undefined> {
+    return this.devices.find((x) => x.kid === kid) ?? (await this.client.devices()).find((x) => x.kid === kid);
   }
 
   /** The person changed the trust list, or an approval or revocation came: the keys follow at once, also what waits to go again. */
@@ -1342,7 +1372,7 @@ export class CloudNode {
     let enc = trusted?.enc;
     if (!enc) {
       // Not trusted here (its command was refused): told so all the same, with the key it registered.
-      const d = this.devices.find((x) => x.kid === to) ?? (await this.client.devices()).find((x) => x.kid === to);
+      const d = await this.registered(to);
       enc = (d && (await encKeyOf(d.enc, d.jwk))) ?? undefined;
     }
     if (!enc) return;

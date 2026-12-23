@@ -70,6 +70,7 @@ export async function cloudCommand(args: string[]): Promise<void> {
       if (v.clockOff !== undefined) out(`This computer's clock is ${Math.round(Math.abs(v.clockOff) / 60_000)} min ${v.clockOff > 0 ? "ahead of" : "behind"} the hub's: commands are refused until it is right. Let the system set the date and time automatically.`);
       if (v.kid) out(`This computer: ${v.kid} (${v.name}), code ${v.code}`);
       out(`Its keys: ${v.keys === "keychain" ? "in this Mac's Keychain" : "in a file only this user can read"}`);
+      if (v.trustBroken) out("The list of trusted devices is damaged and cannot be read: nobody is trusted now. For each device you still use: aitrack cloud trust <the code on its screen>. The damaged file is kept.");
       const trusted = (v.devices ?? []).filter((d) => d.trusted);
       out(`Trusted devices (${trusted.length}):`);
       for (const d of trusted) out(`  ${d.kid}  ${d.trusted!.name}${d.trusted!.strong ? "  [strong]" : ""}${d.trusted!.computer ? "  [computer]" : d.trusted!.unconfirmed ? "  [computer, not confirmed]" : ""}  by ${d.trusted!.by}`);

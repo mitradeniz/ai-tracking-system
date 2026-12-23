@@ -7,7 +7,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.longOrNull
 
 /** A device as the hub lists it: its id, name and state are only the hub's word. */
 @Serializable
@@ -38,30 +37,43 @@ private const val TYPED = "typed"
 data class TrustedDevice(val kid: String, val jwk: Jwk, val enc: Jwk? = null, val name: String, val via: String, val at: Long, val changesDevices: Boolean = via == TYPED, val computer: Boolean = via == TYPED)
 
 @Serializable
-private data class SavedTrust(@SerialName("computers") val devices: List<TrustedDevice> = emptyList(), val gone: Map<String, Long> = emptyMap())
+private data class SavedTrust(@SerialName("computers") val devices: List<TrustedDevice> = emptyList(), val gone: Map<String, Long> = emptyMap(), val since: Long? = null)
+
+/** How far the time in two envelopes the hub took can be from the order they were signed in. */
+private const val CLOCKS_MS = Protocol.MAX_VALIDITY_MS + Protocol.CLOCK_SKEW_MS
 
 /**
  * The computers this phone believes: the one whose code the person typed, and those a trusted device
  * approved with its signature, if it may change devices. What the phone shows was written by one of them;
  * the hub cannot add one. Other phones that were approved are kept too, for their signature about devices, and
  * nothing here gives them out as a computer.
+ * A list that cannot be read trusts nobody, until the person types a computer's code again: an empty one in
+ * its place would not know who was taken out, and the hub still has their approvals.
  * The same rules as packages/server/src/cloud/trust.ts.
  */
 class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
     private val json = Json { ignoreUnknownKeys = true }
     private var trusted = mutableMapOf<String, TrustedDevice>()
     private var gone = mutableMapOf<String, Long>()
+    /** This list was started in place of one that could not be read, at this time: who was taken out before is not known. */
+    private var since: Long? = null
+    private var broken = false
 
     init {
         prefs.get("trust")?.let { text ->
-            runCatching { json.decodeFromString(SavedTrust.serializer(), text) }.getOrNull()?.let { s ->
+            val s = runCatching { json.decodeFromString(SavedTrust.serializer(), text) }.getOrNull()
+            if (s == null) broken = true
+            else {
                 trusted = s.devices.associateBy { it.kid }.toMutableMap()
                 gone = s.gone.toMutableMap()
+                since = s.since
             }
         }
     }
 
-    private fun save() = prefs.set("trust", json.encodeToString(SavedTrust.serializer(), SavedTrust(trusted.values.toList(), gone)))
+    private fun save() {
+        if (!broken) prefs.set("trust", json.encodeToString(SavedTrust.serializer(), SavedTrust(trusted.values.toList(), gone, since)))
+    }
 
     /** The computers: only they write what the phone shows. */
     fun list(): List<TrustedDevice> = trusted.values.filter { it.computer }
@@ -87,18 +99,24 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
         val kid = deviceId(d.jwk)
         if (kid == sealer.kid) return null
         val c = TrustedDevice(kid, d.jwk, sealer.encKeyOf(d.enc, d.jwk, now), d.name, TYPED, now)
+        if (broken) {
+            prefs.set("trust.old", prefs.get("trust"))
+            since = now
+            broken = false
+        }
         trusted[kid] = c
         gone.remove(kid)
         save()
         return c
     }
 
-    /** The approvals and revocations the hub kept, in the order they were signed, each checked. */
+    /** The approvals and revocations the hub kept, in the order they were signed, each checked by itself. */
     fun sync(devices: List<HubDevice>, now: Long) {
-        devices.flatMap { listOfNotNull(it.approval, it.revocation) }
-            .mapNotNull { e -> payloadOf(e)?.let { e to it } }
-            .sortedBy { (_, p) -> p.number("iat") ?: 0 }
-            .forEach { (e, p) -> apply(e, p, now) }
+        val signed = devices.flatMap { listOfNotNull(it.approval, it.revocation) }
+            .mapNotNull { e -> sealer.peek(e)?.number("iat")?.let { e to it } }
+            .sortedBy { it.second }
+        // Again when somebody came in: by a clock that is behind, what they signed can stand before their approval.
+        do { val more = signed.count { (e) -> apply(e, now) } } while (more > 0)
         for (d in devices) {
             val c = runCatching { trusted[deviceId(d.jwk)] }.getOrNull() ?: continue
             if (c.enc == null) sealer.encKeyOf(d.enc, c.jwk, now)?.let { trusted[c.kid] = c.copy(enc = it) }
@@ -106,42 +124,45 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
         save()
     }
 
-    private fun payloadOf(e: Envelope): JsonObject? = runCatching { json.parseToJsonElement(Base64Url.decode(e.payload).decodeToString()).jsonObject }.getOrNull()
-
     /**
      * Only a key that may change devices counts, for an approval and for a revocation; any other key can only
      * take itself out. The hub refuses the same ones; it is checked here because a hub can be taken over.
+     * A revocation is stronger than an approval, whatever the times in them: they are from the clocks of
+     * different devices. Only the person brings a key back that was taken out. Returns whether a device came in.
      */
-    private fun apply(e: Envelope, p: JsonObject, now: Long) {
-        val signer = trusted[e.kid] ?: return
-        if (!sealer.envelopeSignedBy(e, signer.jwk)) return
-        val iat = p.number("iat") ?: return
-        val body = p["body"] as? JsonObject ?: return
-        if (iat > now + Protocol.CLOCK_SKEW_MS || p.text("aud") != "*") return
+    private fun apply(e: Envelope, now: Long): Boolean {
+        val signer = trusted[e.kid] ?: return false
+        val said = sealer.verify(e, { signer.jwk }, "*", listOf("device.trust", "device.revoke"), now, stored = true)
+        val p = said.payload ?: return false
+        val iat = p.number("iat") ?: return false
         when (p.text("typ")) {
             "device.trust" -> {
-                if (!signer.changesDevices) return
-                val d = body["device"] as? JsonObject ?: return
-                val jwk = runCatching { json.decodeFromJsonElement(Jwk.serializer(), d.getValue("jwk")) }.getOrNull() ?: return
-                val kid = runCatching { deviceId(jwk) }.getOrNull() ?: return
-                if (kid != d.text("kid") || kid == sealer.kid) return
+                if (!signer.changesDevices) return false
+                val d = said.body.getValue("device").jsonObject
+                val jwk = json.decodeFromJsonElement(Jwk.serializer(), d.getValue("jwk"))
+                val kid = deviceId(jwk)
+                if (kid == sealer.kid) return false
                 val computer = d.text("kind") == "node"
                 val known = trusted[kid]
                 if (known != null) {
                     // It stays as it is. Only what an older list did not note is read from the approval that brought it.
                     if (computer && known.via == e.kid && known.at == iat) trusted[kid] = known.copy(computer = true)
-                    return
+                    return false
                 }
-                if (iat <= (gone[kid] ?: 0)) return
+                if (kid in gone || since?.let { iat <= it + CLOCKS_MS } == true) return false
                 trusted[kid] = TrustedDevice(kid, jwk, null, d.text("name") ?: "device", e.kid, iat, changesDevices = computer || d.isTrue("strong"), computer = computer)
+                return true
             }
             "device.revoke" -> {
-                val kid = body.text("kid") ?: return
-                if (!signer.changesDevices && kid != e.kid) return
-                if ((trusted[kid]?.at ?: 0) > iat) return
+                val kid = said.body.text("kid") ?: return false
+                if (!signer.changesDevices && kid != e.kid) return false
+                // The person typed its code after that.
+                val known = trusted[kid]
+                if (known?.via == TYPED && known.at - iat > CLOCKS_MS) return false
                 drop(kid, iat)
             }
         }
+        return false
     }
 
     /** Takes a device out, with those it brought in. */
@@ -158,9 +179,5 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
         }
     }
 
-    private fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
-
     private fun JsonObject.isTrue(name: String): Boolean = (this[name] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
-
-    private fun JsonObject.number(name: String): Long? = (this[name] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
 }

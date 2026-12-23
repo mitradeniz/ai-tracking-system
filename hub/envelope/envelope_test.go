@@ -5,8 +5,10 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -15,7 +17,7 @@ type vectorCase struct {
 	Name     string          `json:"name"`
 	Aud      string          `json:"aud"`
 	Types    []string        `json:"types"`
-	Envelope Envelope        `json:"envelope"`
+	Envelope json.RawMessage `json:"envelope"`
 	Payload  json.RawMessage `json:"payload"`
 	Now      int64           `json:"now"`
 	Error    string          `json:"error"`
@@ -33,6 +35,25 @@ type vectors struct {
 	Now     int64        `json:"now"`
 	Valid   []vectorCase `json:"valid"`
 	Invalid []vectorCase `json:"invalid"`
+	Records struct {
+		Valid   []recordCase `json:"valid"`
+		Invalid []recordCase `json:"invalid"`
+	} `json:"records"`
+}
+
+type recordCase struct {
+	Name   string   `json:"name"`
+	Record Envelope `json:"record"`
+	Enc    JWK      `json:"enc"`
+}
+
+// What the hub does with an envelope in a request: one it cannot even take apart is malformed.
+func (c vectorCase) verify(keyOf KeyOf, now int64) (*Payload, error) {
+	var e Envelope
+	if json.Unmarshal(c.Envelope, &e) != nil {
+		return nil, errors.New("malformed envelope")
+	}
+	return Verify(e, keyOf, Options{Aud: c.Aud, Types: c.Types, Now: time.UnixMilli(now)})
 }
 
 func load(t *testing.T) vectors {
@@ -56,7 +77,7 @@ func TestVectors(t *testing.T) {
 		t.Fatalf("device id %s, want %s", id, v.Key.Kid)
 	}
 	for _, c := range v.Valid {
-		p, err := Verify(c.Envelope, keyOf, Options{Aud: c.Aud, Types: c.Types, Now: time.UnixMilli(v.Now)})
+		p, err := c.verify(keyOf, v.Now)
 		if err != nil {
 			t.Fatalf("%s: %v", c.Name, err)
 		}
@@ -64,7 +85,7 @@ func TestVectors(t *testing.T) {
 		_ = json.Unmarshal(c.Payload, &want)
 		raw, _ := json.Marshal(p)
 		_ = json.Unmarshal(raw, &got)
-		if want["jti"] != got["jti"] || want["aud"] != got["aud"] || want["typ"] != got["typ"] {
+		if !reflect.DeepEqual(want, got) {
 			t.Fatalf("%s: payload %v, want %v", c.Name, got, want)
 		}
 	}
@@ -73,9 +94,26 @@ func TestVectors(t *testing.T) {
 		if c.Now != 0 {
 			now = c.Now
 		}
-		_, err := Verify(c.Envelope, keyOf, Options{Aud: c.Aud, Types: c.Types, Now: time.UnixMilli(now)})
-		if err == nil || err.Error() != c.Error {
-			t.Fatalf("%s: got %v, want %q", c.Name, err, c.Error)
+		if _, err := c.verify(keyOf, now); err == nil || err.Error() != c.Error {
+			t.Errorf("%s: got %v, want %q", c.Name, err, c.Error)
+		}
+	}
+	// As the hub reads the encryption key of a device that registers.
+	enc := func(c recordCase) (JWK, bool) {
+		var b struct {
+			Enc JWK `json:"enc"`
+		}
+		body, err := VerifyRecord(c.Record, v.Key.Public, RecordEnc, time.UnixMilli(v.Now))
+		return b.Enc, err == nil && json.Unmarshal(body, &b) == nil && b.Enc.Valid()
+	}
+	for _, c := range v.Records.Valid {
+		if _, ok := enc(c); !ok {
+			t.Errorf("record %s: refused", c.Name)
+		}
+	}
+	for _, c := range v.Records.Invalid {
+		if _, ok := enc(c); ok {
+			t.Errorf("record %s: taken", c.Name)
 		}
 	}
 }

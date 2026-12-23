@@ -240,6 +240,12 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
           <span className="small">{clock.how}</span>
         </div>
       )}
+      {view.trustBroken && (
+        <div className="warn cloud-clock" role="alert">
+          <strong>{t("cloud_trustBroken")}</strong>
+          <span className="small">{t("cloud_trustBroken_how")}</span>
+        </div>
+      )}
 
       {signs ? (
         <div className="cloud-code">

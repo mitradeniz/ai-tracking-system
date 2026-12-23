@@ -18,7 +18,9 @@ import {
   peekPayload,
   signEnvelope,
   toBase64url,
+  validJwk,
   verifyEnvelope,
+  verifyRecord,
   type PublicJwk,
 } from "../src/index.ts";
 
@@ -46,6 +48,28 @@ describe("signed envelopes", () => {
       const r = await verifyEnvelope(v.envelope, (kid) => keys[kid], { aud: v.aud, types: v.types, now: v.now ?? vectors.now });
       expect(r, v.name).toEqual({ ok: false, error: v.error });
     }
+    // As encKeyOf reads them, at the time of these.
+    const enc = async (record: unknown) => {
+      const p = await verifyRecord<{ enc?: unknown }>(record, vectors.key.public, "device.enc", vectors.now);
+      return p && validJwk(p.body.enc) ? p.body.enc : null;
+    };
+    for (const v of vectors.records.valid) expect(await enc(v.record), v.name).toEqual(v.enc);
+    for (const v of vectors.records.invalid) expect(await enc(v.record), v.name).toBeNull();
+  });
+
+  it("takes a point on the curve for a key, and nothing beside it", async () => {
+    for (let i = 0; i < 20; i += 1) {
+      const jwk = await exportPublicJwk((await generateDeviceKey()).publicKey);
+      expect(validJwk(jwk)).toBe(true);
+      expect(validJwk({ ...jwk, x: jwk.y, y: jwk.x })).toBe(false);
+    }
+    const zero = "A".repeat(43);
+    expect(validJwk({ kty: "EC", crv: "P-256", x: zero, y: zero })).toBe(false);
+    // p itself is 0 again, and no coordinate.
+    const p = Buffer.from("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff", "hex").toString("base64url");
+    const root = "ZkhceA4vg9ckM71dhKBrtlQcKvMdrocXKL-FahdPk_Q";
+    expect(validJwk({ kty: "EC", crv: "P-256", x: zero, y: root })).toBe(true);
+    expect(validJwk({ kty: "EC", crv: "P-256", x: p, y: root })).toBe(false);
   });
 
   it("signs with a key that never leaves, verifies, and refuses replays, strangers, and long or future envelopes", async () => {
@@ -71,7 +95,7 @@ describe("signed envelopes", () => {
     const ahead = await signEnvelope(pair.privateKey, kid, newPayload("command", opts.aud, {}, 60_000, now + 5 * 60_000));
     expect(await verifyEnvelope(ahead, lookup, { ...opts, seen: undefined })).toEqual({ ok: false, error: "issued in the future" });
     // Broadcasts only when asked for.
-    const all = await signEnvelope(pair.privateKey, kid, newPayload("device.revoke", "*", { kid: "d_x" }));
+    const all = await signEnvelope(pair.privateKey, kid, newPayload("device.revoke", "*", { kid }));
     expect(await verifyEnvelope(all, lookup, { aud: "d_me", types: ["device.revoke"] })).toEqual({ ok: false, error: "not for this device" });
     expect(await verifyEnvelope(all, lookup, { aud: "d_me", types: ["device.revoke"], allowBroadcast: true })).toMatchObject({ ok: true });
   });

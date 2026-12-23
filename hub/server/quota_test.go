@@ -127,7 +127,7 @@ func TestADocumentIsSignedByItsWriterForItsPlace(t *testing.T) {
 	}
 	unsigned, changed := owner.sealed("p", "doc:board", "eA"), owner.sealed("p", "doc:board", "eA")
 	unsigned["sig"] = strings.Repeat("A", 86)
-	changed["c"] = "eB"
+	changed["c"] = "eQ"
 	for name, body := range map[string]any{
 		"with no true signature": unsigned, "changed after it was signed": changed,
 		"for another project": owner.sealed("q", "doc:board", "eA"), "for another document": owner.sealed("p", "doc:manager", "eA"),

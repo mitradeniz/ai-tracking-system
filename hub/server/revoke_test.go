@@ -299,7 +299,7 @@ func TestAStreamEndsWithItsSession(t *testing.T) {
 	// Expired: it gets nothing that comes after that.
 	h.clock.add(sessionTTL + time.Second)
 	owner.login()
-	if status, _ := h.call("PUT", "/v1/projects/p/docs/board", owner.token, map[string]any{"base": 1, "body": owner.sealed("p", "doc:board", "eB")}); status != 200 {
+	if status, _ := h.call("PUT", "/v1/projects/p/docs/board", owner.token, map[string]any{"base": 1, "body": owner.sealed("p", "doc:board", "eQ")}); status != 200 {
 		t.Fatalf("document: %d", status)
 	}
 	timeout := time.After(5 * time.Second)

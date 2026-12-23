@@ -2,10 +2,20 @@ package com.aitrackingsystem.shared
 
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Required
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
 /** The protocol's constants (docs/cloud/protocol.md); they match packages/core and hub/envelope. */
@@ -19,15 +29,37 @@ object Protocol {
     const val MAX_VALIDITY_MS = 5 * 60_000L
 }
 
-// Fields with a default are written too (kotlinx.serialization leaves them out unless told): the
-// others check every one of them.
+// Fields with a default are written too (kotlinx.serialization leaves them out unless told), and have to be
+// there when it is read: the others check every one of them.
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
-data class Jwk(@EncodeDefault val kty: String = "EC", @EncodeDefault val crv: String = "P-256", val x: String, val y: String)
+data class Jwk(@Required @EncodeDefault val kty: String = "EC", @Required @EncodeDefault val crv: String = "P-256", val x: String, val y: String) {
+    /** A P-256 public key: 32-byte coordinates of a point on the curve. */
+    fun valid(): Boolean = try {
+        kty == "EC" && crv == "P-256" && x.length == 43 && y.length == 43 && Curve.has(Base64Url.decode(x), Base64Url.decode(y))
+    } catch (e: Exception) {
+        false
+    }
+}
 
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
-data class Envelope(@EncodeDefault val v: Int = 1, @EncodeDefault val alg: String = "ES256", val kid: String, val payload: String, val sig: String)
+data class Envelope(@Required @EncodeDefault @Serializable(with = Version::class) val v: Int = 1, @Required @EncodeDefault val alg: String = "ES256", val kid: String, val payload: String, val sig: String)
+
+/** A number that is one: kotlinx.serialization takes "1" for 1 too. */
+private object Version : KSerializer<Int> {
+    override val descriptor = PrimitiveSerialDescriptor("Version", PrimitiveKind.INT)
+    override fun serialize(encoder: Encoder, value: Int) = encoder.encodeInt(value)
+    override fun deserialize(decoder: Decoder): Int {
+        val p = (decoder as? JsonDecoder ?: return decoder.decodeInt()).decodeJsonElement() as? JsonPrimitive
+        return p?.takeIf { !it.isString }?.intOrNull ?: throw SerializationException("not a number")
+    }
+}
+
+/** What a signed envelope says, or in "error" why it does not count. */
+class Checked(val payload: JsonObject?, val error: String?) {
+    val body: JsonObject get() = payload!!.getValue("body") as JsonObject
+}
 
 /** A code as a person typed it, in the form deviceCode gives; null when it is not one. */
 fun parseDeviceCode(text: String): String? {
@@ -56,11 +88,7 @@ fun jwkOf(x963: ByteArray): Jwk {
 }
 
 /** SHA-256 over the uncompressed point. */
-private fun keyHash(jwk: Jwk): ByteArray {
-    val point = byteArrayOf(4) + Base64Url.decode(jwk.x) + Base64Url.decode(jwk.y)
-    require(point.size == 65) { "not a P-256 key" }
-    return Sha256.digest(point)
-}
+private fun keyHash(jwk: Jwk): ByteArray = Sha256.digest(x963Of(jwk))
 
 /** "d_" and 22 base64url characters of the key's hash. */
 fun deviceId(jwk: Jwk): String = "d_" + Base64Url.encode(keyHash(jwk)).substring(0, 22)
@@ -114,9 +142,8 @@ interface DeviceCrypto {
 class EphemeralAgreement(val publicX963: ByteArray, val shared: ByteArray)
 
 fun x963Of(jwk: Jwk): ByteArray {
-    val point = byteArrayOf(4) + Base64Url.decode(jwk.x) + Base64Url.decode(jwk.y)
-    require(jwk.kty == "EC" && jwk.crv == "P-256" && point.size == 65) { "not a P-256 key" }
-    return point
+    require(jwk.valid()) { "not a P-256 key" }
+    return byteArrayOf(4) + Base64Url.decode(jwk.x) + Base64Url.decode(jwk.y)
 }
 
 /** What an envelope says, as the text that is signed. */

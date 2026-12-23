@@ -1,16 +1,18 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boxJson, deviceCode, deviceId, encKeyRecord, exportPublicJwk, generateDeviceKey, generateEncKey, newPayload, peekPayload, signEnvelope, type DeviceKind, type Envelope, type PublicJwk } from "@aitrack/core";
+import { boxJson, deviceCode, deviceId, encKeyRecord, exportPublicJwk, generateDeviceKey, generateEncKey, newPayload, peekPayload, signEnvelope, signRecord, toBase64url, type DeviceKind, type Envelope, type PublicJwk } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { startServer } from "../src/index.ts";
+import { CloudAdmin } from "../src/cloud/admin.ts";
 import { Lead } from "../src/cloud/lead.ts";
-import { CommandRunner, DEFAULT_POLICY, deviceKey, HubError, NodeFiles, readPolicy, TrustStore, type HubDevice, type NodeActions } from "../src/cloud/node.ts";
+import { CloudNode, CommandRunner, DEFAULT_POLICY, deviceKey, HubError, NodeFiles, readPolicy, TrustStore, type HubDevice, type NodeActions } from "../src/cloud/node.ts";
 import { Refusal } from "../src/cloud/tasks.ts";
-import { noTasks } from "./hub.ts";
+import { plainName } from "../src/cloud/trust.ts";
+import { noTasks, until } from "./hub.ts";
 
 // What a hub that was taken over could do while the person approves a device: it answers as it likes.
 let dir: string;
@@ -18,11 +20,14 @@ let server: Server;
 let hub: string;
 let devices: unknown[];
 let approvals: unknown[];
+/** The commands this computer answered, by their ids. */
+let answered: string[];
 
 beforeEach(async () => {
   dir = await mkdtemp(path.join(tmpdir(), "aitrack-trust-"));
   devices = [];
   approvals = [];
+  answered = [];
   server = createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
@@ -33,6 +38,8 @@ beforeEach(async () => {
       if (req.url === "/v1/devices" && req.method === "GET") return say({ devices });
       if (req.url === "/v1/devices") return say({ state: "active", kid: "x" });
       if (req.url === "/v1/devices/approve") approvals.push(JSON.parse(body));
+      const result = /^\/v1\/commands\/([^/]+)\/result$/.exec(req.url ?? "");
+      if (result) answered.push(result[1]!);
       return say({});
     });
   });
@@ -205,14 +212,14 @@ describe("the trust list, from what the hub kept", () => {
     expect(await t.apply(approval)).toBe("trusted");
     expect(await t.apply(await revoke(mac, pad.kid, minutes(-10)))).toBe("revoked 1");
     // The old approval again, also after a restart; and with the revocation held back.
-    expect(await t.apply(approval)).toBe("taken out since");
+    expect(await t.apply(approval)).toBe("taken out");
     const restarted = await new TrustStore(path.join(dir, "t", "trust.json")).load();
     await restarted.sync([listed(pad, { approval })]);
     expect(restarted.get(pad.kid)).toBeUndefined();
     // Taken out by the person here: an approval from before does not count either.
     await t.addLocal(pad.jwk, "Pad");
     await t.remove(pad.kid);
-    expect(await t.apply(approval)).toBe("taken out since");
+    expect(await t.apply(approval)).toBe("taken out");
     // Trusted again by the person: an old revocation does not take it away.
     await t.addLocal(pad.jwk, "Pad");
     expect(await t.apply(await revoke(mac, pad.kid, minutes(-10)))).toBe("trusted again since");
@@ -338,6 +345,210 @@ describe("the trust list, from what the hub kept", () => {
   });
 });
 
+describe("the trust list, whatever the hub's list has in it", () => {
+  const MIN = 60_000;
+  const minutes = (n: number) => Date.now() + n * MIN;
+  const say = (by: Device, typ: "device.trust" | "device.revoke", body: object, at: number) => signEnvelope(by.sign, by.kid, newPayload(typ, "*", body, MIN, at));
+  const trust = (by: Device, d: Device, at: number, more: object = {}) => say(by, "device.trust", { device: { kid: d.kid, name: "Pad", kind: "app", jwk: d.jwk, ...more } }, at);
+  const revoke = (by: Device, d: Device, at: number) => say(by, "device.revoke", { kid: d.kid }, at);
+  const listed = (d: Device, more: Partial<HubDevice> = {}): HubDevice => ({ kid: d.kid, name: "Pad", kind: "app", jwk: d.jwk, enc: d.enc, state: "active", ...more });
+  const file = () => path.join(dir, "t", "trust.json");
+  const names = (t: TrustStore, all: Record<string, Device>) => Object.keys(all).filter((n) => t.get(all[n]!.kid));
+  const store = async (by: Device) => {
+    const t = new TrustStore(file());
+    await t.addLocal(by.jwk, "Studio", { kind: "node" });
+    return t;
+  };
+
+  it("checks each record by itself: one that cannot be read holds nothing else up", async () => {
+    const [mac, phone, pad, watch] = [await device(), await device(), await device(), await device()];
+    const t = await store(mac);
+    await t.apply(await trust(mac, phone, minutes(-30)));
+    // An ordinary phone signs what is no revocation of anybody; a trusted computer's own words can be damaged too.
+    const odd = [{ kid: { toString: 7, valueOf: 7 } }, { kid: 7 }, { kid: ["x"] }, {}, { KID: phone.kid }];
+    const list = [
+      ...(await Promise.all(odd.map(async (body, i) => listed(phone, { revocation: await say(phone, "device.revoke", body, minutes(-20 + i)) })))),
+      listed(watch, { approval: await trust(mac, watch, minutes(-9), { name: { toString: 7 } }) }),
+      listed(watch, { approval: await signEnvelope(mac.sign, mac.kid, { ...peekPayload(await trust(mac, watch, minutes(-9)))!, iat: 9e15, exp: 9e15 + 1 }) }),
+      listed(pad, { approval: await trust(mac, pad, minutes(-1)) }),
+    ];
+    await t.sync(list);
+    expect(names(t, { mac, phone, pad, watch })).toEqual(["mac", "phone", "pad"]);
+
+    // Whatever goes wrong with one of them, but not when the file cannot be written.
+    const next = await device();
+    const both = [listed(watch, { approval: await trust(mac, watch, minutes(-8)) }), listed(next, { approval: await trust(mac, next, minutes(-7)) })];
+    const apply = t.apply.bind(t);
+    const fails = vi.spyOn(t, "apply").mockImplementationOnce(() => Promise.reject(new TypeError("odd"))).mockImplementation(apply);
+    await t.sync(both);
+    expect(t.get(next.kid)).toBeDefined();
+    fails.mockImplementationOnce(() => Promise.reject(Object.assign(new Error("full"), { code: "ENOSPC" })));
+    await expect(t.sync(both)).rejects.toThrow("full");
+  });
+
+  it("stays with the hub when an ordinary phone's word about itself is broken", async () => {
+    const files = new NodeFiles(path.join(dir, "cloud"));
+    const [mac, phone, pad] = [await device(), await device(), await device()];
+    const own = new TrustStore(files.trust);
+    await own.addLocal(mac.jwk, "Studio", { kind: "node" });
+    await own.addLocal(phone.jwk, "Phone", { kind: "app" });
+    devices = [listed(phone, { revocation: await say(phone, "device.revoke", { kid: { toString: 7 } }, minutes(-2)) }), listed(pad, { approval: await trust(mac, pad, minutes(-1)) })];
+    const logs: string[] = [];
+    const node = new CloudNode(files, dir, nothing(), (m) => logs.push(m));
+    try {
+      await node.start();
+      await until(() => Boolean(node.trust.get(pad.kid)));
+      expect(logs.join("\n")).not.toMatch(/convert|primitive/);
+    } finally {
+      node.stop();
+    }
+  });
+
+  it("closes for a device only with a key on the curve, so one device cannot stop it for all", async () => {
+    const [mac, phone] = [await device(), await device()];
+    const t = await store(mac);
+    const beside = { ...phone.jwk, y: phone.jwk.x };
+    await t.addLocal(phone.jwk, "Phone");
+    await t.sync([listed(phone, { enc: await signRecord(phone.sign, phone.kid, "device.enc", { enc: beside }) })]);
+    expect(t.get(phone.kid)).not.toHaveProperty("enc");
+    // One that an earlier version took: it goes, the device stays, and its record is read again.
+    const saved = JSON.parse(await readFile(file(), "utf8")) as { keys: { kid: string }[] };
+    await writeFile(file(), JSON.stringify({ ...saved, keys: saved.keys.map((k) => (k.kid === phone.kid ? { ...k, enc: beside } : k)) }));
+    expect((await t.load()).get(phone.kid)).not.toHaveProperty("enc");
+    await t.sync([listed(phone)]);
+    expect(t.get(phone.kid)?.enc).toBeDefined();
+  });
+
+  it("lets no approval bring back who was taken out, whatever the clocks say", async () => {
+    const [mac, other, pad, watch] = [await device(), await device(), await device(), await device()];
+    const t = await store(mac);
+    await t.addLocal(other.jwk, "Other", { kind: "node" });
+    // Signed by a clock that is ahead of this computer's, then taken out here.
+    const ahead = await trust(mac, pad, minutes(0.9));
+    expect(await t.apply(ahead)).toBe("trusted");
+    await t.remove(pad.kid);
+    expect(await t.apply(ahead)).toBe("taken out");
+    // Nor one that was held back, nor one signed later; after a restart too.
+    const again = [ahead, await trust(other, pad, minutes(0.9)), await trust(mac, pad, minutes(0.5))];
+    for (const list of [t, await new TrustStore(file()).load()]) {
+      await list.sync(again.map((approval) => listed(pad, { approval })));
+      expect(names(list, { mac, other, pad })).toEqual(["mac", "other"]);
+    }
+    // The revocation may stand before the approval, by the clocks they were signed with.
+    await t.sync([listed(watch, { approval: await trust(mac, watch, minutes(0)), revocation: await revoke(other, watch, minutes(-4)) })]);
+    expect(t.get(watch.kid)).toBeUndefined();
+    // Only the person brings one back.
+    await t.addLocal(pad.jwk, "Pad");
+    expect(t.get(pad.kid)).toBeDefined();
+  });
+
+  it("takes a device out at once, by a clock that is behind or ahead", async () => {
+    const [mac, other, pad, watch] = [await device(), await device(), await device(), await device()];
+    const t = await store(mac);
+    await t.addLocal(other.jwk, "Other", { kind: "node" });
+    await t.apply(await trust(mac, pad, minutes(0)));
+    expect(await t.apply(await revoke(other, pad, minutes(-4)))).toBe("revoked 1");
+    await t.apply(await trust(mac, watch, minutes(0)));
+    expect(await t.apply(await revoke(other, watch, minutes(10)))).toBe("revoked 1");
+    // An approval from ahead waits for its time.
+    const next = await device();
+    expect(await t.apply(await trust(mac, next, minutes(10)))).toBe("issued in the future");
+    // One the person added here: what was signed about then may be from after it, what is clearly older is not.
+    const phone = await device();
+    await t.addLocal(phone.jwk, "Phone");
+    expect(await t.apply(await revoke(other, phone, minutes(-7)))).toBe("trusted again since");
+    expect(await t.apply(await revoke(other, phone, minutes(-4)))).toBe("revoked 1");
+  });
+
+  it("hears in one look whoever came in, also with a clock that is behind", async () => {
+    const [mac, third, pad] = [await device(), await device(), await device()];
+    const t = await store(mac);
+    await t.sync([listed(pad, { approval: await trust(third, pad, minutes(-3)) }), listed(third, { approval: await trust(mac, third, minutes(0), { kind: "node" }) })]);
+    expect(names(t, { mac, third, pad })).toEqual(["mac", "third", "pad"]);
+  });
+
+  it("signs no name that nobody would take", () => {
+    expect(plainName(`${"x".repeat(79)}📱`)).toBe("x".repeat(79));
+    expect(plainName("Pad \ud83d")).toBe("Pad ");
+    expect(plainName("Telefon 📱")).toBe("Telefon 📱");
+  });
+
+  describe("when its file is damaged", () => {
+    afterEach(() => void vi.useRealTimers());
+
+    it("trusts nobody, changes nothing by itself, and starts anew with the person's word, without who was taken out", async () => {
+      const [me, mac, gone, later] = [await device(), await device(), await device(), await device()];
+      const before = [listed(gone, { approval: await trust(mac, gone, minutes(-10)) }), listed(later, { state: "revoked", revocation: await revoke(me, later, minutes(-9)) })];
+      const damaged = ["", "{", "null", "[]", "{}", '{"keys":{}}', `{"keys":[],"gone":{"${gone.kid}":"yesterday"}}`, '{"keys":[],"gone":["x"]}', '{"keys":[],"gone":{},"since":"now"}'];
+      for (const text of damaged) {
+        await rm(path.dirname(file()), { recursive: true, force: true });
+        await mkdir(path.dirname(file()));
+        await writeFile(file(), text);
+        const t = await new TrustStore(file()).load();
+        expect(t.broken, text).toBeDefined();
+        await t.sync(before, me);
+        expect(await t.remove(mac.kid)).toBe(false);
+        expect([t.list(), await readFile(file(), "utf8"), await readdir(path.dirname(file()))], text).toEqual([[], text, ["trust.json"]]);
+
+        await t.addLocal(mac.jwk, "Studio", { kind: "node" });
+        expect(t.broken).toBeUndefined();
+        const kept = (await readdir(path.dirname(file()))).filter((f) => /^trust\.json\.\d+\.old$/.test(f));
+        expect(kept).toHaveLength(1);
+        expect(await readFile(path.join(path.dirname(file()), kept[0]!), "utf8")).toBe(text);
+        // Not even one from a clock that is ahead: it may be older than this list.
+        const near = listed(later, { approval: await trust(mac, later, minutes(0.9)) });
+        for (const list of [t, await new TrustStore(file()).load()]) {
+          await list.sync([...before, near]);
+          expect(names(list, { mac, gone, later }), text).toEqual(["mac"]);
+        }
+      }
+      // What is approved from now on counts again.
+      vi.useFakeTimers({ toFake: ["Date"], now: minutes(20) });
+      const t = await new TrustStore(file()).load();
+      expect(await t.apply(await trust(mac, later, minutes(0)))).toBe("trusted");
+    });
+
+    it("does the same when it may not be read, and takes a missing one for a new list", async () => {
+      const [mac, pad] = [await device(), await device()];
+      const approval = await trust(mac, pad, minutes(-10));
+      const fresh = await new TrustStore(file()).load();
+      expect(fresh.broken).toBeUndefined();
+      await fresh.addLocal(mac.jwk, "Studio", { kind: "node" });
+      expect(await fresh.apply(approval)).toBe("trusted");
+      await fresh.remove(pad.kid);
+      if (process.getuid?.() === 0) return;
+      await chmod(file(), 0);
+      const t = await new TrustStore(file()).load();
+      expect([t.broken, t.list()]).toEqual([expect.stringMatching(/EACCES/), []]);
+      await t.addLocal(mac.jwk, "Studio", { kind: "node" });
+      expect(await t.apply(approval)).toBe("from before this list was started anew");
+    });
+
+    it("is said on the screen, in Terminal and in the log", async () => {
+      const files = new NodeFiles(path.join(dir, "cloud"));
+      expect(await new CloudAdmin(dir).view()).not.toHaveProperty("trustBroken");
+      await writeFile(files.trust, "{");
+      expect(await new CloudAdmin(dir).view()).toMatchObject({ trustBroken: true });
+      let said = "";
+      const out = vi.spyOn(process.stdout, "write").mockImplementation((s) => ((said += String(s)), true));
+      await cloudCommand(["status", "--data-dir", dir]).finally(() => out.mockRestore());
+      expect(said).toMatch(/damaged.*aitrack cloud trust/);
+      const logs: string[] = [];
+      const node = new CloudNode(files, dir, nothing(), (m) => logs.push(m));
+      try {
+        await node.start();
+        await until(() => logs.some((m) => m.includes("cannot be read")));
+        // Said once, not at each look.
+        await node.trustChanged();
+        await node.trustChanged();
+        expect(logs.filter((m) => m.includes("cannot be read"))).toHaveLength(1);
+      } finally {
+        node.stop();
+      }
+    });
+  });
+});
+
 describe("which computer manages a project", () => {
   /** One lease on a hub that can be cut off, with a clock the test moves. */
   class FakeHub {
@@ -442,6 +653,130 @@ describe("which computer manages a project", () => {
     expect(first.leads("p")).toBe(false);
     await pass(other, 40_000, second);
     expect(second.leads("p")).toBe(true);
+  });
+});
+
+/** An app without projects. */
+const nothing = (): NodeActions => {
+  const none = async () => "ok";
+  return { projects: () => [], run: none, tasks: noTasks, handBack: none, stopRuns: none, stopLook: none, message: none, editMessage: none, unsend: none, addImage: none, readImage: async () => new Uint8Array(), board: () => null, manager: () => null };
+};
+
+describe("answers to commands", () => {
+  const MIN = 60_000;
+  afterEach(() => void vi.useRealTimers());
+  /** Two devices and the computer; the hub has both in its list, and the phone is trusted. */
+  const setUp = async () => {
+    const files = (who: string) => new NodeFiles(path.join(dir, who));
+    const [mac, phone, stranger] = [await deviceKey(files("mac")), await deviceKey(files("phone")), await deviceKey(files("stranger"))];
+    const trust = new TrustStore(path.join(dir, "t3", "trust.json"));
+    await trust.addLocal(phone.jwk, "Phone");
+    const start = () => new CommandRunner(mac, trust, () => DEFAULT_POLICY, nothing(), () => true, undefined, async (kid) => (kid === stranger.kid ? stranger.jwk : undefined)).remember(path.join(dir, "seen3.jsonl"));
+    const ping = async (from = phone, more: { at?: number; jti?: string; aud?: string; typ?: "auth" } = {}) =>
+      signEnvelope(from.sign, from.kid, { ...newPayload(more.typ ?? "command", more.aud ?? mac.kid, { box: await boxJson("command", from.kid, mac.kid, mac.enc, { project: "demo", action: "ping" }) }, MIN, more.at), ...(more.jti && { jti: more.jti }) });
+    return { mac, phone, stranger, trust, start, ping };
+  };
+  const pong = { ok: true, detail: "pong", final: true };
+
+  it("signs none for what the sender did not sign, or did not send here: the command itself still counts", async () => {
+    const { phone, stranger, start, ping } = await setUp();
+    const runner = await start();
+    const command = await ping();
+    const { jti } = peekPayload(command)!;
+    const other = await ping();
+    const text = (o: object) => toBase64url(new TextEncoder().encode(JSON.stringify(o)));
+    for (const [what, e] of Object.entries({
+      "another signature": { ...command, sig: other.sig },
+      "another's name on it": { ...command, kid: stranger.kid },
+      "another text": { ...command, payload: other.payload },
+      "for another device": await ping(phone, { jti, aud: stranger.kid }),
+      "no command": await ping(phone, { jti, typ: "auth" }),
+      "somebody nobody knows": await ping(await deviceKey(new NodeFiles(path.join(dir, "nobody"))), { jti }),
+      "cannot be read": await signEnvelope(phone.sign, phone.kid, { ...peekPayload(command)!, KID: "x" } as never),
+      "no envelope": { payload: text(peekPayload(command)!) },
+    })) {
+      const r = await runner.run(e);
+      expect(r, what).toMatchObject({ ok: false, code: "refused" });
+      expect(r, what).not.toHaveProperty("final");
+    }
+    expect(await runner.run(command)).toMatchObject(pong);
+    // The hub sends it once more: it has its answer.
+    const twice = await runner.run(command);
+    expect(twice).toMatchObject({ detail: "refused: replayed" });
+    expect(twice).not.toHaveProperty("final");
+  });
+
+  it("tells a device that is not trusted so, and what it was told stays true", async () => {
+    const { phone, stranger, trust, start, ping } = await setUp();
+    let runner = await start();
+    const command = await ping(stranger);
+    expect(await runner.run(command)).toMatchObject({ ok: false, detail: "refused: unknown or untrusted key", from: stranger.kid, final: true });
+    // Trusted a moment later, also after a restart: it does not run after all.
+    await trust.addLocal(stranger.jwk, "Laptop");
+    expect(await runner.run(command)).toMatchObject({ detail: "refused: replayed" });
+    runner = await start();
+    expect(await runner.run(command)).toMatchObject({ detail: "refused: replayed" });
+    expect(await runner.run(await ping(stranger))).toMatchObject(pong);
+    // It cannot use up the id of somebody else's command.
+    await trust.remove(stranger.kid);
+    const wanted = await ping(phone);
+    expect(await runner.run(await ping(stranger, { jti: peekPayload(wanted)!.jti }))).toMatchObject({ detail: "refused: unknown or untrusted key" });
+    expect(await runner.run(wanted)).toMatchObject(pong);
+  });
+
+  it("says that a command came at the wrong time only when it does not run at the right one", async () => {
+    const { phone, start, ping } = await setUp();
+    const now = Date.now();
+    let runner = await start();
+    const early = await ping(phone, { at: now + 5 * MIN });
+    expect(await runner.run(early)).toMatchObject({ detail: "refused: issued in the future", final: true });
+    // This computer's clock is ahead, and is set right then.
+    vi.useFakeTimers({ toFake: ["Date"], now: now + 10 * MIN });
+    const late = await ping(phone, { at: now });
+    expect(await runner.run(late)).toMatchObject({ detail: "refused: expired", final: true });
+    // Also after a restart, before the clock was set or after it.
+    for (const restarted of [runner, await start()]) {
+      vi.setSystemTime(now + 5000);
+      expect(await restarted.run(late)).toMatchObject({ detail: "refused: replayed" });
+    }
+    runner = await start();
+    expect(await runner.run(late)).toMatchObject({ detail: "refused: replayed" });
+    vi.setSystemTime(now + 5 * MIN);
+    expect(await runner.run(early)).toMatchObject({ detail: "refused: replayed" });
+  });
+
+  it("signs none when the command's id could not be written down", async () => {
+    const { stranger, start, ping } = await setUp();
+    const runner = await start();
+    await rm(path.join(dir, "seen3.jsonl"));
+    await mkdir(path.join(dir, "seen3.jsonl"));
+    for (const from of [undefined, stranger]) {
+      const r = await runner.run(await ping(from));
+      expect(r).toMatchObject({ ok: false, detail: expect.stringMatching(/could not be written down/) });
+      expect(r).not.toHaveProperty("final");
+    }
+  });
+
+  it("goes to the hub only for the command itself", async () => {
+    const files = new NodeFiles(path.join(dir, "cloud"));
+    const [mac, phone] = [await deviceKey(files), await deviceKey(new NodeFiles(path.join(dir, "phone")))];
+    await new TrustStore(files.trust).addLocal(phone.jwk, "Phone", { enc: phone.enc });
+    const node = new CloudNode(files, dir, nothing());
+    try {
+      await node.start();
+      const write = async () => signEnvelope(phone.sign, phone.kid, newPayload("command", mac.kid, { box: await boxJson("command", phone.kid, mac.kid, mac.enc, { project: "demo", action: "ping" }) }));
+      const [command, other] = [await write(), await write()];
+      const hears = (envelope: unknown) => node.handle("command", JSON.stringify({ envelope }));
+      await hears({ ...command, sig: other.sig });
+      expect(answered).toEqual([]);
+      await hears(command);
+      await hears(command);
+      expect(answered).toEqual([peekPayload(command)!.jti]);
+      // The log has all three.
+      expect((await readFile(files.log, "utf8")).match(/bad signature|pong|replayed/g)).toEqual(["bad signature", "pong", "replayed"]);
+    } finally {
+      node.stop();
+    }
   });
 });
 

@@ -39,6 +39,8 @@ object Base64Url {
                 out[o++] = (bits shr count and 0xff).toByte()
             }
         }
+        // The last character can hold bits that are no part of the bytes: those are 0, so that bytes have one spelling.
+        require(bits and ((1 shl count) - 1) == 0) { "not base64url" }
         return out.copyOf(o)
     }
 }
