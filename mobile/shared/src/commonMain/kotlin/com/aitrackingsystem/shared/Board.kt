@@ -96,6 +96,12 @@ data class Waiting(
     val need: Need? = null,
 )
 
+/** What is to be read before a question is answered. */
+enum class Part { Need, Question, Detail, Note }
+
+/** All of it that this one has, in the order it is read; the same on the home screen and on the task's own. */
+fun Waiting.parts(): List<Part> = listOfNotNull(Part.Need.takeIf { need != null }, Part.Question, Part.Detail.takeIf { detail != null }, Part.Note.takeIf { note != null })
+
 /** The commands about a task that this version has buttons for. */
 val TASK_ACTIONS = setOf("task.run", "task.reply", "task.handBack", "task.answer", "task.show", "task.later", "task.stop")
 

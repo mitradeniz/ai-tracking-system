@@ -21,14 +21,29 @@ sealed interface Confirm {
     /** The hub's session of this key: once, then not again for hours. What it is for is asked next. */
     data object SignIn : Confirm
 
-    /** An option that gives a chat a right: exactly what the card shows. "option" null: plain approval, which has no words of the chat's. */
-    data class Answer(val task: String, val question: String?, val detail: String?, val option: String?) : Confirm
-    data class LetIn(val name: String, val code: String, val computer: Boolean) : Confirm
-    data class TakeOut(val name: String, val code: String) : Confirm
+    /**
+     * An option that gives a chat a right: where, to whom, which sort of right, and exactly what the card shows.
+     * "option" null: plain approval, which has no words of the chat's.
+     */
+    data class Answer(val project: String, val chat: String?, val task: String, val need: Need?, val question: String?, val detail: String?, val option: String?) : Confirm
+
+    /** "strong": it says that it asks for its person at each signature. What is signed passes that on, of a computer too. */
+    data class LetIn(val name: String, val code: String, val computer: Boolean, val strong: Boolean) : Confirm
+
+    /** "name" null: no device this phone trusts has vouched for it, so nothing is known of it but its code. */
+    data class TakeOut(val name: String?, val code: String, val computer: Boolean) : Confirm
 
     /** The key takes itself out. */
     data object TurnOff : Confirm
 }
+
+/** What the person confirms with an answer, made from what the board says. */
+fun ProjectView.confirm(w: Waiting, option: Choice) =
+    Confirm.Answer(name, board?.chat(w.agent) ?: w.agent, w.task, w.need, w.question, w.detail, option.label.takeUnless { option.approve })
+
+fun Newcomer.confirm() = Confirm.LetIn(name, code, computer, strong)
+
+fun DeviceView.confirm() = Confirm.TakeOut(name.takeIf { known }, code, computer)
 
 /** The key does not work any more: the phone's fingerprints or faces have changed since it was made. */
 class KeyGone : Exception("the key is not usable any more")
@@ -45,6 +60,12 @@ interface PersonKey {
 
     /** Makes a new one in place of any there was. */
     fun make()
+
+    /**
+     * What does not fit into the dialog of "sign" is shown whole before it. On its own, because the time of what is signed runs
+     * from when it is made: reading must not use it up. NoticeException: they went back.
+     */
+    suspend fun show(what: Confirm) {}
 
     /** Asks the person, then signs (raw or DER). NoticeException: they did not confirm. KeyGone: the key is of no use. */
     suspend fun sign(data: ByteArray, what: Confirm): ByteArray

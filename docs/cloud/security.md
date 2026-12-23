@@ -128,7 +128,16 @@ An Android phone has one key for every day and, when the person sets it up, a se
   `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG)`: each use has to be unlocked on its own, for exactly the
   data that is signed. The phone's PIN does not do, so somebody who knows only the PIN cannot sign. They could add
   a fingerprint of their own, and that ends the key (`setInvalidatedByBiometricEnrollment`). It cannot be exported.
-- **What is signed is said** in the system's dialog: the option and the command, or the device's name and code.
+- **What is signed is said** in the system's dialog: the project, the chat, the sort of right, the answer and the command;
+  or the device's name and code, what it is, and whether it is strong, for a computer too. What the dialog may have no room for
+  is shown whole on a page of the app first (on Android 12 it has one line for all of that and cuts the rest, so there a command is
+  always read on the page). The time of what is signed starts after that.
+- **What a device is comes from the phone's own list**, from the approvals that a device it trusts has signed, not from the
+  hub's list. A device that is not in it is shown as unknown, with its code only, which is made from its key. (The name of the
+  computer whose code was typed is the one the hub gave at that moment.)
+- **The hub's word alone deletes no key.** The phone deletes its fingerprint key when it has the signature of a device that may
+  take it out. When the hub only says so, the key stays, the settings say it, and the person can delete it there.
+- **No other app draws over this one** while it is open (`setHideOverlayWindows`): not over a code, nor over what is approved.
 - **Not confirmed means not sent**: nothing leaves the phone, and nothing is tried with the other key.
 - **Only "class 3" biometrics** count, Android's strongest class. Face unlock on most phones is not in it. A phone without it
   says what cannot be done there and that the computer does it; everything else works.

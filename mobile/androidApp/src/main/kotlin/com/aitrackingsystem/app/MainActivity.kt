@@ -25,6 +25,7 @@ import com.aitrackingsystem.shared.KeystoreCrypto
 import com.aitrackingsystem.shared.KeystorePersonKey
 import com.aitrackingsystem.shared.KeystoreSigner
 import com.aitrackingsystem.shared.forgetKeystoreKeys
+import com.aitrackingsystem.shared.Reader
 import com.aitrackingsystem.shared.UiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -41,6 +42,9 @@ class TrackerApp : Application() {
     private val now by lazy { mutableStateOf(newModel() to Drafts()) }
     val model get() = now.value.first
     val drafts get() = now.value.second
+
+    /** What is read whole before it is signed. */
+    val reader = Reader()
 
     private val networks by lazy { getSystemService(ConnectivityManager::class.java) }
 
@@ -64,7 +68,7 @@ class TrackerApp : Application() {
 
     private val keys by lazy { FolderPrefs(File(noBackupFilesDir, "keys")) }
 
-    private fun newModel() = AppModel(KeystoreSigner(), KeystoreCrypto(keys), prefs, cache = FolderPrefs(File(noBackupFilesDir, "last")), person = KeystorePersonKey(this) { personWords(it, settings) }, awake = { if (settings.alerts && !visible) lock.acquire(it) }).also { m ->
+    private fun newModel() = AppModel(KeystoreSigner(), KeystoreCrypto(keys), prefs, cache = FolderPrefs(File(noBackupFilesDir, "last")), person = KeystorePersonKey(this, reader, { wasRead(settings) }) { personWords(it, settings) }, awake = { if (settings.alerts && !visible) lock.acquire(it) }).also { m ->
         m.network(networks.activeNetwork?.toString())
         m.foreground(visible)
         stages?.cancel()
@@ -145,10 +149,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // While the app is in front nothing of another app is drawn over it: not over a code, nor over what is being approved.
+        window.setHideOverlayWindows(true)
         val alerts = PhoneAlerts(this, app).also { alerts = it }
         // Not again when it is made anew, or comes back from the list of recent apps.
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) opening = openingOf(intent)
-        setContent { App(app.model, app.settings, app.drafts, app::startAnew, alerts, opening) { opening = null } }
+        setContent { App(app.model, app.settings, app.drafts, app::startAnew, alerts, app.reader, opening) { opening = null } }
     }
 
     override fun onNewIntent(intent: Intent) {

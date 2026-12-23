@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -57,6 +58,7 @@ import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.Clock
 import com.aitrackingsystem.shared.Notice
 import com.aitrackingsystem.shared.Phone
+import com.aitrackingsystem.shared.Reader
 import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.Say
 import com.aitrackingsystem.shared.UiState
@@ -71,14 +73,15 @@ enum class Place { Home, Projects, Project, Task, Chat, Settings }
  * The app: pairing with a computer, then the eye with the projects on one side and the manager on the other.
  * "drafts": what is being written to the managers; made with the model and kept as long. "onLeft": the phone was taken out (AppModel.leave); delete its keys and come back with a new model. Null: it
  * cannot do that here, and does not offer it. "alerts": the same for telling the person while it is closed.
+ * "reader": what is read whole before it is signed.
  * "opening": what the person tapped a notification for; "opened": it was opened.
  */
 @Composable
-fun App(model: Phone, settings: Settings, drafts: Drafts, onLeft: (() -> Unit)? = null, alerts: Alerts? = null, opening: Opening? = null, opened: () -> Unit = {}) =
+fun App(model: Phone, settings: Settings, drafts: Drafts, onLeft: (() -> Unit)? = null, alerts: Alerts? = null, reader: Reader? = null, opening: Opening? = null, opened: () -> Unit = {}) =
     // Not the model itself: what the system keeps while the app is ended is found again by this key.
-    key(drafts.number) { AppOf(model, settings, Way(drafts, onLeft, alerts, opening, opened)) }
+    key(drafts.number) { AppOf(model, settings, Way(drafts, onLeft, alerts, reader, opening, opened)) }
 
-private class Way(val drafts: Drafts, val onLeft: (() -> Unit)?, val alerts: Alerts?, val opening: Opening?, val opened: () -> Unit)
+private class Way(val drafts: Drafts, val onLeft: (() -> Unit)?, val alerts: Alerts?, val reader: Reader?, val opening: Opening?, val opened: () -> Unit)
 
 @Composable
 private fun AppOf(model: Phone, settings: Settings, given: Way) = InLanguage(settings.language) {
@@ -93,12 +96,17 @@ private fun AppOf(model: Phone, settings: Settings, given: Way) = InLanguage(set
                 delay(15_000)
             }
         }
+        val page = given.reader?.page?.collectAsState()?.value
         CompositionLocalProvider(LocalNow provides now, LocalContentColor provides c.text, LocalTextStyle provides LocalTextStyle.current.copy(fontSize = 15.sp, lineHeight = 1.4.em)) {
             Box(Modifier.fillMaxSize().background(c.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Column(Modifier.fillMaxSize()) {
                     if (state.clock != Clock.Right) ClockBar(state.clock)
                     state.notice?.let { NoticeBar(it) { model.dismissNotice() } }
-                    Box(Modifier.weight(1f)) { Stage(state, model, settings, given) }
+                    Box(Modifier.weight(1f)) {
+                        // What is under the page stays as it is, but is not read out.
+                        Box(if (page == null) Modifier else Modifier.clearAndSetSemantics {}) { Stage(state, model, settings, given) }
+                        page?.let { ReadScreen(it, given.reader) }
+                    }
                 }
             }
         }
