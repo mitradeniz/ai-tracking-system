@@ -1,11 +1,16 @@
 #!/bin/bash
-# Turns a new Ubuntu 24.04 server into the hub (docs/cloud/deploy.md). Paste it as the server's launch
-# script when you create it, or run it there with sudo. It can run again: it brings what is there up
-# to date and leaves the hub's data alone.
+# Turns a new Ubuntu 24.04 server into the hub. Do not paste this file as the server's launch script:
+# Lightsail runs that with sh, and this needs bash. Paste the few lines in docs/cloud/deploy.md, which
+# fetch this file and run it with bash; or run it on the server: sudo bash server-setup.sh. It can run
+# again: it brings what is there up to date and leaves the hub's data alone.
 #
 # It installs Docker from Ubuntu's own packages (so security updates come by themselves), fetches this
 # public repository, builds the hub and starts it behind Caddy, which gets the HTTPS certificate once
 # the host name points at this server.
+
+# This line has to work in every sh. It does not start itself again with bash: inside another script
+# (a launch script) $0 is that script, and all of it would run twice.
+[ -n "${BASH_VERSION:-}" ] || { echo "This needs bash, not sh: sudo bash server-setup.sh. As a launch script, paste the lines in docs/cloud/deploy.md instead." >&2; exit 1; }
 set -euo pipefail
 
 HUB_HOST="${HUB_HOST:-hub.aitrackingsystem.com}"   # the hub's host name: its DNS A record is this server
