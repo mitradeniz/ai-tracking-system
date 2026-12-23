@@ -42,8 +42,8 @@ Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the wo
 7. **Other devices** register without the code and wait. Each shows a code of its own (16 characters);
    type it on an active computer: Settings → Cloud → Approve a device (or `aitrack cloud approve
    <code>`). Take it from the device's own screen, not from anywhere else. Another computer needs your word
-   that it is one, as computers may let devices in and take them out: `aitrack cloud approve <code> --computer`,
-   and on the new one `aitrack cloud trust <code of the first> --computer`.
+   that it is one, as computers may let devices in and take them out: tick *That device is a computer* (or add
+   `--computer`). Then do the same on the new one with the code of the first.
 
 By hand, on any server with Docker: copy `hub/` and `deploy/`, then
 

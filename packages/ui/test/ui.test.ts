@@ -1,10 +1,13 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { addDevice, Connected } from "../src/components/Cloud.tsx";
 import { splitReport } from "../src/components/Markdown.tsx";
 import { tasksWithPerson } from "../src/components/PersonControl.tsx";
 import { asksWhileWatching, lastQuestion, WINDOW_ASKS, type TaskSnapshot } from "@aitrack/core";
-import type { RunSummary } from "../src/api.ts";
-import { translator } from "../src/i18n.ts";
-import { askedIn, askedOfManager, atWork, cardNote, cloudNotes, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
+import { ApiError, type CloudDevice, type RunSummary } from "../src/api.ts";
+import { I18nContext, translator, type Lang } from "../src/i18n.ts";
+import { askedIn, askedOfManager, atWork, cardNote, cloudNotes, localError, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy } from "../src/problemActions.ts";
 import { needsYou, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
@@ -65,6 +68,69 @@ describe("the cloud screen when the hub gives nothing", () => {
       state: "This computer's key is not in the Keychain",
       list: "The hub's list has not been read yet: only devices trusted here are shown.",
     });
+  });
+});
+
+describe("letting a device in from the cloud screen", () => {
+  const mac: CloudDevice = { kid: "d_mac", name: "Studio", kind: "node", state: "pending" };
+  const page = (devices: CloudDevice[], lang: Lang = "en") =>
+    renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(Connected, { view: { configured: true, enabled: true, status: { connected: true }, devices }, busy: false, act: async () => true })));
+  const boxes = (html: string) => html.match(/<input type="checkbox"[^>]*>/g) ?? [];
+
+  it("always shows the box for a computer, not ticked, also when a waiting device calls itself one", () => {
+    for (const devices of [[], [mac], [{ ...mac, state: "active", trusted: { name: "Studio", by: "you", unconfirmed: true } }]]) {
+      const html = page(devices);
+      expect(boxes(html)).toHaveLength(1);
+      expect(boxes(html)[0]).not.toContain("checked");
+      expect(html).toContain("That device is a computer");
+      expect(html).toContain("A computer may approve and remove other devices.");
+    }
+    const tr = page([mac], "tr");
+    expect(tr).toContain("O cihaz bir bilgisayar");
+    expect(tr).toContain("başka cihazları onaylayıp kaldırabilir");
+  });
+
+  it("shows what went wrong at the box, not below the devices", () => {
+    const html = renderToStaticMarkup(createElement(Connected, { view: { configured: true, enabled: true, devices: [mac] }, busy: false, act: async () => true, error: createElement("p", { role: "alert" }, "tick it") }));
+    const [box, error, list] = ['type="checkbox"', "tick it", "Studio"].map((x) => html.indexOf(x));
+    expect([box! > 0, error! > box!, list! > error!]).toEqual([true, true, true]);
+  });
+
+  it("says how to confirm a computer that was paired before, and only for that one", () => {
+    const how = /Not confirmed as a computer yet.*type its code above and tick the box/;
+    expect(page([{ ...mac, state: "active", trusted: { name: "Studio", by: "you", unconfirmed: true } }])).toMatch(how);
+    expect(page([mac, { ...mac, kid: "d_2", state: "active", trusted: { name: "Studio", by: "you", computer: true } }, { ...mac, kid: "d_3", kind: "app", state: "active", trusted: { name: "Phone", by: "you" } }])).not.toMatch(how);
+  });
+
+  it("sends what the person ticked, the same when the device is approved already and only trusted here", async () => {
+    const t = translator("tr");
+    const asked: unknown[][] = [];
+    const calls = (waits: boolean) => ({
+      cloudApprove: async (...a: unknown[]) => {
+        asked.push(["approve", ...a]);
+        if (!waits) throw new ApiError("No device that waits for approval has a key with that code.", 404);
+        return mac;
+      },
+      cloudTrust: async (...a: unknown[]) => (asked.push(["trust", ...a]), mac),
+    });
+    for (const computer of [true, false]) {
+      const says = { strong: false, computer };
+      asked.length = 0;
+      expect(await addDevice(calls(true), "CODE", says, t)).toBe("Studio onaylandı, bu bilgisayar ona güveniyor.");
+      expect(await addDevice(calls(false), "CODE", says, t)).toBe("Bu bilgisayar artık Studio cihazına güveniyor.");
+      expect(asked).toEqual([["approve", "CODE", says], ["approve", "CODE", says], ["trust", "CODE", says]]);
+    }
+    // Refused for another reason: not tried again another way.
+    asked.length = 0;
+    const refuses = { ...calls(true), cloudApprove: async () => Promise.reject(new ApiError("That device says it is a computer. If it is one, say so.", 409)) };
+    await expect(addDevice(refuses, "CODE", { strong: false, computer: false }, t)).rejects.toThrow(/says it is a computer/);
+    expect(asked).toEqual([]);
+  });
+
+  it("explains a tick that is missing or one too many in the person's language", () => {
+    const t = translator("tr");
+    expect(localError("That device says it is a computer. A computer may …", t)).toMatch(/bilgisayar olduğunu söylüyor.*kutuyu işaretle/);
+    expect(localError("That device did not register as a computer: leave that out.", t)).toMatch(/bilgisayar olarak kaydolmadı/);
   });
 });
 

@@ -219,11 +219,12 @@ the person wrote, and shows the next board. Sending `task.answer` again is safe.
   An approval or a revocation signed by any other key, an ordinary phone's, is refused. One exception: every
   device may revoke itself.
 - **What counts as a computer** is the person's word, not the device's. A device says its `kind` when it
-  registers and the hub passes it on; when that is `node`, the person confirms it with the code
-  (`--computer`, as `--strong` for a strong key), and without that nothing is approved. So `kind: "node"` and
+  registers and the hub passes it on; when that is `node`, the person confirms it with the code (the box in
+  Settings → Cloud, never ticked by itself, or `--computer`), and without that nothing is approved. So `kind: "node"` and
   `strong: true` in a signed approval say what the person confirmed where it was signed: whoever signs one
   asks first. The computer notes it (`changesDevices` in `trust.json`); a key without the note, also one
-  from an older list, may not change devices until the person adds it again.
+  from an older list, may not change devices until the person confirms it the same way (Settings → Cloud
+  says which ones).
 - An approval from a computer passes on that the new device may change devices, but not `strong` itself: a
   key that is not strong cannot bring in a strong one. For `access.set` and strong answers on another
   computer the person confirms the phone's key there (`aitrack cloud trust <code> --strong`).

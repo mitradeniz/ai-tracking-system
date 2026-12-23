@@ -22,8 +22,11 @@ export interface DeviceView {
   state: string;
   /** This computer itself. */
   me?: boolean;
-  /** Trusted here, under this name. */
-  trusted?: { name: string; strong?: boolean; computer?: boolean; by: string };
+  /**
+   * Trusted here, under this name. "computer": the person said that it is one, so it may change devices.
+   * "unconfirmed": paired as one before that was asked, so it may not until they say it.
+   */
+  trusted?: { name: string; strong?: boolean; computer?: boolean; unconfirmed?: boolean; by: string };
   strong?: boolean;
 }
 
@@ -193,7 +196,7 @@ export class CloudAdmin {
     const nameOf = (kid: string) => trust.get(kid)?.name ?? kid;
     const trustedAs = (kid: string) => {
       const t = trust.get(kid);
-      return t && { trusted: { name: t.name, ...(t.strong && { strong: true }), ...(t.kind === "node" && t.changesDevices && { computer: true }), by: t.via === "local" ? "you" : nameOf(t.via) } };
+      return t && { trusted: { name: t.name, ...(t.strong && { strong: true }), ...(t.kind === "node" && (t.changesDevices ? { computer: true } : { unconfirmed: true })), by: t.via === "local" ? "you" : nameOf(t.via) } };
     };
     let listed: HubDevice[] = [];
     if (view.enabled && !(key instanceof Error)) {
@@ -228,7 +231,7 @@ export class CloudAdmin {
           409,
           computer
             ? "That device did not register as a computer: leave that out."
-            : `That device says it is a computer. A computer may let other devices in and take them out, a phone only with a key that asks for you. If it is a computer, say so in Terminal: aitrack cloud ${state === "pending" ? "approve" : "trust"} <code> --computer. If it is not, do not let it in.`,
+            : "That device says it is a computer. A computer may let other devices in and take them out. If it is one, say so and try again: the box in Settings → Cloud, or --computer in Terminal. If it is not, do not let it in.",
         );
       }
       return d;

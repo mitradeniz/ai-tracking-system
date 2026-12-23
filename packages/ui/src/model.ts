@@ -147,6 +147,8 @@ export function localError(message: string, t: T): string {
   if (message.includes("wrong or used setup code")) return t("err_cloudSetupCode");
   if (message.startsWith("That is this computer's own code")) return t("err_cloudOwnCode");
   if (message.startsWith("That device says its key asks for you")) return t("err_cloudStrong");
+  if (message.startsWith("That device says it is a computer")) return t("err_cloudComputer");
+  if (message.startsWith("That device did not register as a computer")) return t("err_cloudNotComputer");
   if (/^(The hub: )?not an active device/.test(message)) return t("err_cloudPending");
   if (/^(The hub: )?too many requests/.test(message)) return t("cloud_problem_busy");
   if (message.startsWith("The manager answered that message already")) return t("err_chatAnswered");

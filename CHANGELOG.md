@@ -23,7 +23,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
-- Cloud (in progress): **only a computer, or a phone whose key asks for your fingerprint or face, can add and remove devices.** Somebody with your unlocked phone cannot let their own device in or throw your computer out. A phone can still take itself out, and a lost phone is removed on any of your computers. A second computer is added with `aitrack cloud approve <code> --computer`: you say that it is one, the app does not take the device's word for it. Computers paired before confirm each other once with `aitrack cloud trust <code> --computer`.
+- Cloud (in progress): **only a computer, or a phone whose key asks for your fingerprint or face, can add and remove devices.** Somebody with your unlocked phone cannot let their own device in or throw your computer out. A phone can still take itself out, and a lost phone is removed on any of your computers. When you approve a second computer in Settings → Cloud, tick *That device is a computer*: the app does not take the device's word for it. Computers paired before are confirmed once in the same place; the list says which ones.
 - *Needs you* follows one rule for the desktop app and the phone (`packages/core/src/needs.ts`). What the desktop app lists and counts stays the same.
 
 ### Fixed

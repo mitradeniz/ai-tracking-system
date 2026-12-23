@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, type CloudDevice, type CloudView, type LeadRole } from "../api.ts";
-import { useI18n } from "../i18n.ts";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { api, ApiError, type CloudDevice, type CloudView, type DeviceSays, type LeadRole } from "../api.ts";
+import { useI18n, type T } from "../i18n.ts";
 import { cloudNotes, localError, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
@@ -55,16 +55,16 @@ export function CloudDialog({ onClose, onInfo }: { onClose: () => void; onInfo: 
     }
   };
 
+  const said = error && (
+    <p className="error small" role="alert">
+      {error}
+    </p>
+  );
   return (
     <Dialog title={t("cloud_title")} onClose={onClose}>
       {!view && !error && <p className="muted">{t("loading")}</p>}
       {view && !view.configured && <Setup busy={busy} act={act} />}
-      {view?.configured && <Connected view={view} busy={busy} act={act} />}
-      {error && (
-        <p className="error small" role="alert">
-          {error}
-        </p>
-      )}
+      {view?.configured ? <Connected view={view} busy={busy} act={act} error={said} /> : said}
     </Dialog>
   );
 }
@@ -112,11 +112,24 @@ function Setup({ busy, act }: { busy: boolean; act: Act }) {
   );
 }
 
-function Connected({ view, busy, act }: { view: CloudView; busy: boolean; act: Act }) {
+/** Lets the device with this code in; one another computer approved already is trusted here. Returns what to tell the person. */
+export async function addDevice(calls: Pick<typeof api, "cloudApprove" | "cloudTrust">, code: string, says: DeviceSays, t: T): Promise<string> {
+  try {
+    return t("cloud_approved", { name: (await calls.cloudApprove(code, says)).name });
+  } catch (e) {
+    // Nobody waits with that code.
+    if (e instanceof ApiError && e.status === 404) return t("cloud_trusted", { name: (await calls.cloudTrust(code, says)).name });
+    throw e;
+  }
+}
+
+export function Connected({ view, busy, act, error }: { view: CloudView; busy: boolean; act: Act; error?: ReactNode }) {
   const { t, lang } = useI18n();
   const [code, setCode] = useState("");
   const [strong, setStrong] = useState(false);
   const [asksStrong, setAsksStrong] = useState(false);
+  // Only the person ticks it: what the device calls itself may be wrong.
+  const [computer, setComputer] = useState(false);
   const online = view.status?.connected === true;
   // Not let in yet: a registration waits ten minutes, then it has to be made again.
   const pending = view.enabled === true && [view.status?.problem, view.problem].includes("waiting");
@@ -127,11 +140,8 @@ function Connected({ view, busy, act }: { view: CloudView; busy: boolean; act: A
   const add = () =>
     act(async () => {
       try {
-        const d = await api.cloudApprove(code, strong);
-        return t("cloud_approved", { name: d.name });
+        return await addDevice(api, code, { strong, computer }, t);
       } catch (e) {
-        // Nobody waits with that code: a device another computer approved already is trusted here with it.
-        if (e instanceof ApiError && e.status === 404) return t("cloud_trusted", { name: (await api.cloudTrust(code, strong)).name });
         if (/Face ID/.test((e as Error).message)) setAsksStrong(true);
         throw e;
       }
@@ -140,6 +150,7 @@ function Connected({ view, busy, act }: { view: CloudView; busy: boolean; act: A
       setCode("");
       setStrong(false);
       setAsksStrong(false);
+      setComputer(false);
     });
 
   return (
@@ -184,12 +195,21 @@ function Connected({ view, busy, act }: { view: CloudView; busy: boolean; act: A
           {t("cloud_approve")}
         </button>
       </form>
+      <label className="check plain">
+        <input type="checkbox" checked={computer} onChange={(e) => setComputer(e.target.checked)} />
+        <span>
+          {t("cloud_computer")}
+          <span className="small muted">{t("cloud_computerHint")}</span>
+        </span>
+      </label>
       {(asksStrong || strong) && (
         <label className="check">
           <input type="checkbox" checked={strong} onChange={(e) => setStrong(e.target.checked)} />
           {t("cloud_strong")}
         </label>
       )}
+      {/* Here and not at the end: below a list of devices nobody would see what to tick. */}
+      {error}
 
       <h3 className="settings-h">{t("cloud_devices")}</h3>
       {notes.list && (
@@ -238,6 +258,7 @@ function DeviceRow({ device: d, busy, act }: { device: CloudDevice; busy: boolea
           {d.trusted && d.trusted.by !== "you" ? ` · ${t("cloud_by", { name: d.trusted.by })}` : ""}
           {d.trusted?.strong ? " · Face ID" : ""}
         </span>
+        {d.trusted?.unconfirmed && d.state === "active" && <span className="small muted block">{t("cloud_unconfirmed")}</span>}
       </span>
       {sure ? (
         <>

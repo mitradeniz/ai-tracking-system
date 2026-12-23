@@ -98,7 +98,7 @@ describe("approving a device over a hub that was taken over", () => {
     for (const [command, state] of [["approve", "pending"], ["trust", "active"]] as const) {
       // A phone that calls itself a computer (or that the hub calls one): the person is asked first, and nothing is done.
       devices = [row(phone, { state, kind: "node" }), row(mac, { state, kind: "app" })];
-      await expect(cloudCommand([command, phoneCode, "--data-dir", dir])).rejects.toThrow(new RegExp(`says it is a computer.*aitrack cloud ${command} .*--computer`));
+      await expect(cloudCommand([command, phoneCode, "--data-dir", dir])).rejects.toThrow(/says it is a computer.*--computer/);
       // And the other way round: a computer the hub calls an app does not become one that may not change devices unseen.
       await expect(cloudCommand([command, macCode, "--computer", "--data-dir", dir])).rejects.toThrow(/did not register as a computer/);
     }
@@ -575,6 +575,65 @@ describe("the app's own cloud screen", () => {
       expect((await call("POST", "/api/cloud/settings", { lead: "always" })).status).toBe(400);
       expect((await call("POST", "/api/cloud/settings", { lead: "backup", enabled: false })).json).toMatchObject({ lead: "backup", enabled: false });
       expect(running.cloud).toBeNull();
+    } finally {
+      await running.close();
+    }
+  });
+
+  it("takes a device for a computer only with the person's tick, also one that was paired before", { timeout: 30_000 }, async () => {
+    const token = "0123456789abcdef0123456789abcdef";
+    const data = path.join(dir, "box");
+    const running = await startServer({ port: 0, dataDir: data, controlToken: token, watch: false });
+    const call = async (method: string, p: string, body?: unknown) => {
+      const res = await fetch(`${running.url}/api/cloud${p}`, { method, headers: { "content-type": "application/json", "x-aitrack-token": token }, ...(body !== undefined && { body: JSON.stringify(body) }) });
+      return { status: res.status, json: (await res.json()) as { error?: string; devices?: { kid: string; trusted?: object }[] } };
+    };
+    const file = path.join(data, "cloud", "trust.json");
+    const list = async () => JSON.parse(await readFile(file, "utf8").catch(() => '{"keys":[]}')) as { keys: Record<string, unknown>[] };
+    const noted = async (kid: string) => (await list()).keys.find((k) => k.kid === kid);
+    try {
+      await call("POST", "/connect", { hub, name: "Mac", setupCode: "x" });
+      for (const [at, state] of [["/approve", "pending"], ["/trust", "active"]] as const) {
+        const [mac, phone] = [await device(), await device()];
+        devices = [row(mac, { state, kind: "node", name: "Studio" }), row(phone, { state })];
+        const [macCode, phoneCode] = [await deviceCode(mac.jwk), await deviceCode(phone.jwk)];
+        const signed = approvals.length;
+        // No tick, no field, or something that is not a yes: it says "computer" itself, and that is not enough.
+        for (const said of [{}, { computer: false }, { computer: null }, { computer: "true" }, { computer: 1 }, { computer: ["true"] }, { computer: {} }]) {
+          const r = await call("POST", at, { code: macCode, ...said });
+          expect([r.status, r.json.error], `${at} ${JSON.stringify(said)}`).toEqual([409, expect.stringMatching(/^That device says it is a computer/)]);
+        }
+        expect(await noted(mac.kid)).toBeUndefined();
+        expect(approvals.length).toBe(signed);
+        expect(await call("POST", at, { code: macCode, computer: true })).toMatchObject({ status: 200, json: { kid: mac.kid, trusted: { computer: true } } });
+        expect(await noted(mac.kid)).toMatchObject({ kind: "node", changesDevices: true });
+        // A phone: with the tick it is refused, without it it is let in, and may not change devices.
+        expect(await call("POST", at, { code: phoneCode, computer: true })).toMatchObject({ status: 409, json: { error: expect.stringMatching(/^That device did not register as a computer/) } });
+        expect((await call("POST", at, { code: phoneCode })).json).not.toHaveProperty("trusted.computer");
+        expect(await noted(phone.kid)).not.toHaveProperty("changesDevices");
+      }
+
+      // Paired by an older version: trusted, and nobody was asked whether it is a computer.
+      const old = await device();
+      const code = await deviceCode(old.jwk);
+      const older = { kid: old.kid, jwk: old.jwk, name: "Old Mac", kind: "node", via: "local", addedAt: new Date().toISOString() };
+      const { keys, ...rest } = (await list()) as { keys: Record<string, unknown>[] };
+      await writeFile(file, JSON.stringify({ ...rest, keys: [...keys, older] }));
+      devices = [row(old, { state: "active", kind: "node", name: "Old Mac" })];
+      const shown = async () => (await call("GET", "")).json.devices!.find((d) => d.kid === old.kid)!.trusted;
+      expect(await shown()).toEqual({ name: "Old Mac", by: "you", unconfirmed: true });
+      // The screen asks for an approval first, and trusts it when nobody waits with that code.
+      expect((await call("POST", "/approve", { code, computer: true })).status).toBe(404);
+      expect((await call("POST", "/trust", { code })).status).toBe(409);
+      expect(await noted(old.kid)).not.toHaveProperty("changesDevices");
+      expect((await call("POST", "/trust", { code, computer: true })).status).toBe(200);
+      expect(await noted(old.kid)).toMatchObject({ changesDevices: true });
+      devices = [row(old, { state: "active", kind: "node", name: "Old Mac" })];
+      expect(await shown()).toEqual({ name: "Old Mac", by: "you", computer: true });
+      // What the hub says about a phone does not ask the person to make a computer of it.
+      const phone = (await list()).keys.find((k) => k.kind === "app")!;
+      devices = [{ ...row(await device()), kid: phone.kid, jwk: phone.jwk, state: "active", kind: "node" }];
+      expect((await call("GET", "")).json.devices!.find((d) => d.kid === phone.kid)!.trusted).toEqual({ name: "Phone", by: "you" });
     } finally {
       await running.close();
     }
