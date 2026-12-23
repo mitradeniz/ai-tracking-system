@@ -2,6 +2,7 @@
 
 Newest first. Plan and decisions: docs/cloud/README.md; the person's plan notes are outside the repo.
 
+- **The test of a task that waits for another one does not depend on timing** (`packages/server/test/runners.test.ts`): it looked at the plan as soon as the task was blocked, a moment before the dependency is written there. The app was right: the wait counts from the report itself, so the task is not sent again in between.
 - **The documents follow the decisions.** Notifications on Android use no outside service: the phone stays connected to the hub and shows them itself. Several computers on one board come in 0.4.0. How SSH is closed is in `deploy.md` only; `security.md` says the rule.
 - **Settings → Cloud does not use up the hub's limit** (`packages/server/src/cloud/admin.ts`): it signed in at each look (24 of the 30 open requests a minute an address has), and each sign-in pushed one of the device's 20 sessions out, in the end the running node's own. The screen now shares the node's session, sign-ins at the same moment are one, and after a look that failed the hub is left alone for 15 seconds. What the person approves, trusts or revokes shows at once. Approving still reads the list anew from the hub.
 - **The launch script for a new server works as written.** Lightsail puts what is pasted into a script of its own that runs with `sh` (dash on Ubuntu), so the setup script stopped at `set -o pipefail`. `deploy.md` gives a few lines for `sh` that fetch it and run it with bash.
