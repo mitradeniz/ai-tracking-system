@@ -604,13 +604,13 @@ schema/ examples/ scripts/ docs/
 | Plan | `.aitrack` dosyan, deponda |
 | Görev durumu (olay günlüğü) | `~/.aitrack/events/` |
 | Çalıştırma ayarları, çıktılar, yöneticinin günlüğü | `~/.aitrack/runners.json`, `~/.aitrack/runs/`, `~/.aitrack/manager/` |
-| Denetim tokenı | `~/.aitrack/control-token` |
+| Denetim tokenı; rapor ve hook'ların anahtarı | `~/.aitrack/control-token`; `~/.aitrack/report-key` |
 | Hub'ın adresi, güvendiğin cihazlar | `~/.aitrack/cloud/`, yalnız bir hub'a bağlanınca; Mac'te anahtarlar Anahtar Zinciri'nde |
 | Düzenler, görünüm, kayıtlı promptlar | Uygulamanın içinde, bu bilgisayarda |
 
 - İzleyici **yalnızca 127.0.0.1**'i dinler, yabancı `Host` başlıklarını ve başka kaynaklardan yazmaları reddeder. Güncelleme denetimleri `git` üzerinden GitHub'la konuşur; bir hub bağlamadıkça dışarı başka bir şey gitmez.
 - **Hub ile** uygulama senin sunucunu arar, dışarıdan kimse içeri bağlanmaz: [neyin kapalı olduğu ve hub'ın yine de gördükleri](#kısaca-güvenlik).
-- Ajan başlatmak **denetim tokenı** ister; çalıştırma ayarları asla proje dosyalarına girmez.
+- Ajan başlatmak ve başka her değişiklik **denetim tokenı** ister; rapor ve hook'ların yalnız onlara yarayan ayrı bir anahtarı vardır. Çalıştırma ayarları asla proje dosyalarına girmez.
 - Raporlar veridir: görev durumunu değiştirir ve metin olarak gösterilir, asla çalıştırılmaz.
 - `.aitrack` dosyalarına ya da raporlara asla gizli bilgi koyma — dosya commit'lenmek içindir.
 

@@ -134,6 +134,7 @@ export const INSTALL: Record<string, { install: string; login: string }> = {
 const DEEPSEEK_NO_KEY = /MISSING_CREDENTIAL[\s\S]*deepseek|no API key for provider route "deepseek/i;
 
 export function localError(message: string, t: T): string {
+  if (message.startsWith("This action needs the app's control token")) return t("err_noToken");
   if (DEEPSEEK_NO_KEY.test(message)) return t("err_deepseekKey");
   if (message.startsWith("macOS does not let the app control the terminal app.")) return t("err_automation");
   if (message.startsWith("Its window was not found in the terminal app")) return t("err_windowGone");

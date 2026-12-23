@@ -42,6 +42,7 @@ function call(
         method,
         headers: {
           ...(payload ? { "content-type": "application/json", "content-length": Buffer.byteLength(payload) } : {}),
+          "x-aitrack-token": running.controlToken,
           ...headers,
         },
       },
