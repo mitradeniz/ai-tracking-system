@@ -94,6 +94,14 @@ describe("a wrong clock on the cloud screen", () => {
     expect(shown({ ...on, enabled: false, clockOff: 10 * MIN }, "tr")).not.toContain("cloud-clock");
   });
 
+  it("stands beside a damaged list of trusted devices, which is said with what to do", () => {
+    for (const [lang, what, how] of [["tr", "Güvenilen cihazların listesi bozulmuş", "ekranındaki kodu aşağıya yaz"], ["en", "The list of trusted devices is damaged", "Type the code on the screen of each device"]] as const) {
+      const html = shown({ ...on, trustBroken: true }, lang);
+      expect(html).toMatch(new RegExp(`role="alert".*${what}.*${how}`));
+      expect(shown(on, lang)).not.toContain(what);
+    }
+  });
+
   it("is told in minutes, hours or days", () => {
     const why = (off: number, lang: Lang = "en") => clockNote({ ...on, clockOff: off }, translator(lang), lang)!.why;
     expect(why(61_000)).toContain("about 1 minute ahead");

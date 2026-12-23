@@ -5,9 +5,9 @@
  * nothing the hub says by itself changes it.
  */
 
-import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
+import { constants, copyFile, link, mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { deviceId, encKeyOf, parseEnvelope, peekPayload, publicJwk, validJwk, verifyEnvelope, type DeviceKind, type DeviceRevokeBody, type DeviceTrustBody, type Envelope, type PublicJwk } from "@aitrack/core";
+import { CLOCK_SKEW_MS, deviceId, encKeyOf, MAX_ENVELOPE_MS, parseEnvelope, peekPayload, publicJwk, validJwk, verifyEnvelope, type DeviceKind, type DeviceRevokeBody, type DeviceTrustBody, type Envelope, type PublicJwk } from "@aitrack/core";
 
 export interface TrustedKey {
   kid: string;
@@ -68,10 +68,47 @@ export async function writeSecretJson(file: string, value: unknown, safe = false
 }
 
 /** A name that came from elsewhere, without what could move a cursor or hide text. */
-export const plainName = (s: unknown) => String(s ?? "").replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, 80) || "device";
+export const plainName = (s: unknown) =>
+  String(s ?? "")
+    .replace(/[\p{Cc}\p{Cf}]/gu, "")
+    .trim()
+    .slice(0, 80)
+    // Half of a character that takes two, also one that was just cut: nobody takes a signed name with it.
+    .replace(/\p{Cs}/gu, "") || "device";
 
 const NEEDS_STRONG = "needs a key that asks for the person";
 const UNKNOWN = "unknown or untrusted key";
+const TRUSTED = "trusted";
+
+/**
+ * How far the time in two envelopes the hub took can be from the order they were signed in: it takes one
+ * from a clock that is a minute ahead, and as long as it is valid.
+ */
+const CLOCKS_MS = MAX_ENVELOPE_MS + CLOCK_SKEW_MS;
+
+interface Saved {
+  keys: TrustedKey[];
+  gone: Record<string, number>;
+  since?: number;
+}
+
+/** What the file says; an error when there is one and it cannot be told what it says. Only without a file is it an empty list. */
+async function readTrust(file: string): Promise<Saved | Error> {
+  let text: string;
+  try {
+    text = await readFile(file, "utf8");
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? { keys: [], gone: {} } : (e as Error);
+  }
+  try {
+    const o = JSON.parse(text) as Partial<Saved> | null;
+    const gone = o?.gone ?? {};
+    const whole = Array.isArray(o?.keys) && typeof gone === "object" && !Array.isArray(gone) && Object.values(gone).every((at) => typeof at === "number") && ["undefined", "number"].includes(typeof o?.since);
+    return whole ? { ...(o as Saved), gone } : new Error("it is not a list of devices");
+  } catch (e) {
+    return e as Error;
+  }
+}
 
 /** The changes to each list that wait for their turn: the app's screen and its node each hold a TrustStore of the same file. */
 const turns = new Map<string, Promise<unknown>>();
@@ -80,33 +117,55 @@ const turns = new Map<string, Promise<unknown>>();
  * The trust list. The file is the truth: `aitrack cloud …` and the app both change it, so it is read
  * again before each decision (a key taken out stops counting at once), and each change is made to
  * what the file says at that moment, so nobody writes back a key that was taken out meanwhile.
+ *
+ * A file that cannot be read trusts nobody, and nothing but the person changes that: an empty list in its
+ * place would no longer know who was taken out, and the hub still has their approvals.
  */
 export class TrustStore {
   private keys = new Map<string, TrustedKey>();
-  /** Keys revoked or taken out, and when: an approval signed before that never brings them back. */
+  /** Keys revoked or taken out, and when: no approval brings one back, only the person does. */
   private gone = new Map<string, number>();
+  /** This list was started in place of one that could not be read, at this time: who was taken out before is not known. */
+  private since?: number;
+  /** Why the file cannot be read; there is one. */
+  broken?: string;
   constructor(private readonly file: string) {}
 
   async load(): Promise<this> {
-    const saved = await readJson<{ keys?: TrustedKey[]; gone?: Record<string, number> }>(this.file, {});
-    this.keys = new Map((Array.isArray(saved.keys) ? saved.keys : []).filter((k) => validJwk(k?.jwk)).map((k) => [k.kid, k]));
-    this.gone = new Map(Object.entries(saved.gone ?? {}).filter(([, at]) => typeof at === "number"));
+    const saved = await readTrust(this.file);
+    this.broken = saved instanceof Error ? saved.message : undefined;
+    const { keys, gone, since } = saved instanceof Error ? { keys: [], gone: {}, since: undefined } : saved;
+    // An encryption key from before it was checked to be on the curve: the device's record is read again.
+    this.keys = new Map(keys.filter((k) => validJwk(k?.jwk)).map(({ enc, ...k }) => [k.kid, { ...k, ...(validJwk(enc) && { enc }) }]));
+    this.gone = new Map(Object.entries(gone));
+    this.since = since;
     return this;
   }
 
   /**
    * Reads the list, changes it and writes it, one after the other within this process. "work" waits for
    * nothing (signatures are checked before), so that `aitrack cloud …`, another process, has no more
-   * than the moment between reading and writing to come in between.
+   * than the moment between reading and writing to come in between. A file that cannot be read stays as it
+   * is, unless "anew": it is put aside then.
    */
-  private change<T>(work: () => T): Promise<T> {
+  private change<T>(work: () => T, anew = false): Promise<T> {
     const turn = (turns.get(this.file) ?? Promise.resolve()).then(async () => {
       const fresh = await new TrustStore(this.file).load();
       const before = fresh.text();
       this.keys = fresh.keys;
       this.gone = fresh.gone;
+      this.since = fresh.since;
+      this.broken = fresh.broken;
       const result = work();
-      if (this.text() !== before) await writeSecretJson(this.file, this.content());
+      if (this.broken !== undefined) {
+        if (!anew) return result;
+        // Put aside before it is replaced, in one step: without a file the list would start as a new one.
+        const aside = `${this.file}.${new Date().toISOString().replace(/\D/g, "")}.old`;
+        await link(this.file, aside).catch(() => copyFile(this.file, aside, constants.COPYFILE_EXCL));
+        this.since = Date.now();
+        this.broken = undefined;
+      }
+      if (this.text() !== before) await writeSecretJson(this.file, this.content(), true);
       return result;
     });
     const settled = turn.catch(() => undefined);
@@ -116,7 +175,7 @@ export class TrustStore {
   }
 
   private content() {
-    return { keys: [...this.keys.values()], gone: Object.fromEntries(this.gone) };
+    return { keys: [...this.keys.values()], gone: Object.fromEntries(this.gone), ...(this.since !== undefined && { since: this.since }) };
   }
 
   private text(): string {
@@ -134,7 +193,7 @@ export class TrustStore {
   /**
    * The person trusts a key on this computer (after typing the code the other device shows). The
    * options are the person's word, not the device's: "strong", its key asks for them each time it
-   * signs; "node", it is a computer.
+   * signs; "node", it is a computer. With a list that cannot be read, this starts a new one.
    */
   async addLocal(jwk: PublicJwk, name: string, options: { strong?: boolean; kind?: DeviceKind; enc?: PublicJwk } = {}): Promise<TrustedKey> {
     const kid = await deviceId(jwk);
@@ -153,7 +212,7 @@ export class TrustStore {
       this.keys.set(kid, key);
       this.gone.delete(kid);
       return key;
-    });
+    }, true);
   }
 
   /** The person takes a key out here, with the keys it brought in. */
@@ -189,23 +248,22 @@ export class TrustStore {
    * An approval or a revocation the hub passed on, now or later (this computer was off): taken only
    * when a key trusted here signed it that may change devices; any other key can only take itself
    * out. The hub refuses the same ones, so that nothing is done there that computers do not follow;
-   * it is checked here all the same. Its age does not matter, its order does: an approval signed
-   * before the key was taken out is refused, and a revocation from before the person trusted the key
-   * again leaves it. The hub can hold one back; it cannot make one up or bring an old one back to life.
+   * it is checked here all the same. A revocation is stronger than an approval, whatever the times in
+   * them: they are from the clocks of different devices, and the hub lets no key in again that was taken
+   * out. So an approval never brings one back; only the person does, on this computer, and a revocation that
+   * is clearly from before that leaves the key. The hub can hold one back; it cannot make one up or bring
+   * an old one back to life.
    * "me": this computer's own key. What the person revoked here is revoked here, whatever kept it in the
    * list; an approval of its own adds nothing, as the person's choice here is in the list already.
    */
   async apply(value: unknown, me?: { kid: string; jwk: PublicJwk }): Promise<string> {
-    const env = parseEnvelope(value);
-    if (!env || !peekPayload(env)) return "malformed";
     await this.load();
-    const ok = await verifyEnvelope(env, (kid) => (kid === me?.kid ? me.jwk : this.keys.get(kid)?.jwk), { aud: "*", types: ["device.trust", "device.revoke"], allowBroadcast: true, stored: true });
+    const ok = await verifyEnvelope(value, (kid) => (kid === me?.kid ? me.jwk : this.keys.get(kid)?.jwk), { aud: "*", types: ["device.trust", "device.revoke"], allowBroadcast: true, stored: true });
     if (!ok.ok) return ok.error;
     const at = ok.payload.iat;
     const own = ok.kid === me?.kid;
     if (ok.payload.typ === "device.trust") {
       const d = (ok.payload.body as DeviceTrustBody).device;
-      if (!d || !validJwk(d.jwk) || (await deviceId(d.jwk)) !== d.kid) return "malformed device";
       return this.change(() => {
         // This computer itself is not in its list: its own approval changes nothing here.
         const signer = this.keys.get(ok.kid);
@@ -213,7 +271,8 @@ export class TrustStore {
         if (!signer.changesDevices) return NEEDS_STRONG;
         // Trusted already (by the person here, or by another key): it stays as it is.
         if (this.keys.has(d.kid)) return "trusted already";
-        if (at <= (this.gone.get(d.kid) ?? 0)) return "taken out since";
+        if (this.gone.has(d.kid)) return "taken out";
+        if (this.since !== undefined && at <= this.since + CLOCKS_MS) return "from before this list was started anew";
         // A key that is not "strong" cannot bring in one that is: a computer cannot give a key more here
         // than it has itself. Changing devices it may do itself, so it can pass that on.
         const strong = Boolean(d.strong) && Boolean(signer.strong);
@@ -222,38 +281,50 @@ export class TrustStore {
           kid: d.kid,
           jwk: publicJwk(d.jwk),
           name: plainName(d.name),
-          ...(d.kind && { kind: d.kind }),
+          kind: d.kind,
           ...(strong && { strong }),
           ...(changesDevices && { changesDevices }),
           via: ok.kid,
           addedAt: new Date(at).toISOString(),
         });
-        return "trusted";
+        return TRUSTED;
       });
     }
-    const kid = String((ok.payload.body as Partial<DeviceRevokeBody>).kid ?? "");
+    const { kid } = ok.payload.body as DeviceRevokeBody;
     return this.change(() => {
       const signer = this.keys.get(ok.kid);
       if (!signer && !own) return UNKNOWN;
       // A device may always take itself out: it only gives up what it had.
       if (!own && !signer?.changesDevices && kid !== ok.kid) return NEEDS_STRONG;
       const key = this.keys.get(kid);
-      if (key && Date.parse(key.addedAt) > at) return "trusted again since";
-      if (!key && (this.gone.get(kid) ?? 0) >= at) return "taken out already";
+      if (key?.via === "local" && Date.parse(key.addedAt) - at > CLOCKS_MS) return "trusted again since";
+      if (!key && this.gone.has(kid)) return "taken out already";
       return `revoked ${this.drop(kid, at)}`;
     });
   }
 
   /**
    * What the hub's device list says now: the approvals and revocations in it, in the order they were
-   * signed, and the encryption keys of the devices trusted here. "me": see apply. Returns whether
-   * anything changed.
+   * signed, and the encryption keys of the devices trusted here. Each is checked by itself: one that
+   * cannot be holds none of the others up. "me": see apply. Returns whether anything changed.
    */
   async sync(devices: HubDevice[], me?: { kid: string; jwk: PublicJwk }): Promise<boolean> {
     const before = this.text();
     const signed = devices.flatMap((d) => [d.approval, d.revocation]).filter((e): e is Envelope => Boolean(e && parseEnvelope(e)));
     const at = (e: Envelope) => peekPayload(e)?.iat ?? 0;
-    for (const e of signed.sort((a, b) => at(a) - at(b))) await this.apply(e, me);
+    signed.sort((a, b) => at(a) - at(b));
+    // Again when somebody came in: by a clock that is behind, what they signed can stand before their approval.
+    for (let more = true; more; ) {
+      more = false;
+      for (const e of signed) {
+        try {
+          if ((await this.apply(e, me)) === TRUSTED) more = true;
+        } catch (error) {
+          // The file could not be read or written: that is not about this one.
+          if (typeof (error as NodeJS.ErrnoException).code === "string") throw error;
+        }
+      }
+    }
     await this.load();
     const found = new Map<string, PublicJwk>();
     for (const d of devices) {
