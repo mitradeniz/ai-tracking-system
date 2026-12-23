@@ -80,7 +80,7 @@ describe("a new data folder", () => {
     await post(`/api/projects/${key}/manager/notes`, { text: "Red buttons" });
     await post(`/api/projects/${key}/tasks/T1/run`, {});
     new ModelsSeen(path.join(data, "models.json")).saw("claude-opus-5-5", Date.now());
-    const want = ["registry.json", "runners.json", "app-key", "report-key", "models.json", `events/${key}.jsonl`, "runs/active.json"];
+    const want = ["registry.json", "runners.json", "app-key", "chat-key", "tell", "tell.mjs", "models.json", `events/${key}.jsonl`, "runs/active.json"];
     await vi.waitFor(() => {
       for (const f of want) expect(existsSync(path.join(data, f)), f).toBe(true);
       expect(app!.runs.activeTotal()).toBe(0);
@@ -88,7 +88,8 @@ describe("a new data folder", () => {
     expect(await rights(data)).toBe("700");
     const found = await all(data);
     expect(Object.keys(found).some((f) => f.endsWith(".log"))).toBe(true);
-    for (const [name, mode] of Object.entries(found)) expect(mode, name).toBe((await stat(path.join(data, name))).isDirectory() ? "700" : "600");
+    // A folder, and the program chats start, can be opened and started; nothing else.
+    for (const [name, mode] of Object.entries(found)) expect(mode, name).toBe(name === "tell" || (await stat(path.join(data, name))).isDirectory() ? "700" : "600");
     // The project's own file is as it was.
     expect(await rights(file)).toBe("644");
     // Longer than the wait above, which says what is missing.
@@ -129,7 +130,7 @@ describe("a data folder from before", () => {
     await start();
     expect(await rights(data)).toBe("700");
     for (const [name, mode] of Object.entries(await all(data))) {
-      const own = name.endsWith(".command") || (await stat(path.join(data, name))).isDirectory();
+      const own = name === "tell" || name.endsWith(".command") || (await stat(path.join(data, name))).isDirectory();
       expect(mode, name).toBe(own ? "700" : "600");
     }
     expect(app!.manager.detail(key).events.map((e) => e.message)).toEqual(["Working"]);

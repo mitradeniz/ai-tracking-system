@@ -1,9 +1,10 @@
 /**
  * Hooks let sessions that a person opened by hand (Claude Code, Codex) tell the tracker when a turn
- * starts and ends. The tracker accepts the CLIs' own hook payloads as they are, so the hook can be
- * a one-line curl that forwards its input.
+ * starts and ends. The tracker accepts the CLIs' own hook payloads as they are, so the hook only
+ * forwards its input.
  */
 
+import type { ChatFiles } from "../manager.ts";
 import { shq } from "./terminal.ts";
 
 /** prompt: a turn starts; stop: it ends; attention: it waits for the person; tool: it used a tool (it works). */
@@ -145,39 +146,35 @@ export function normalizeHook(
 /**
  * Snippets the settings dialog shows, ready to paste. They stay in the person's own settings and run
  * in every session, also in one that another tracker on this computer opened (the test version): a
- * session a tracker opened names its address in AITRACK_SERVER, and that one is told, with the key in
- * AITRACK_KEY_FILE. The key itself is never in a snippet: curl reads it from its file.
+ * session a tracker opened names its address in AITRACK_SERVER, and that one is told, with its key
+ * (AITRACK_CHAT_KEY_FILE). They tell it through a program that first makes sure who listens (tell.ts).
  */
-export function hookSnippets(serverUrl: string, keyFile?: string): { claude: string; codex: string; generic: string } {
-  const to = `"\${AITRACK_SERVER:-${serverUrl}}/api/hook`;
-  // The path in a variable of its own: quotes inside "${…:-…}" mean something else in each shell.
-  const file = keyFile ? `K=${shq(keyFile)}; ` : "";
-  const key = keyFile ? ` -H "@\${AITRACK_KEY_FILE:-$K}"` : "";
-  const headers = `-H 'Content-Type: application/json'${key} -H "X-Aitrack-Chat: \${AITRACK_CHAT:-}" -H "X-Aitrack-Run: \${AITRACK_RUN:-}"`;
-  const claudeCmd = `${file}curl -s -m 3 -X POST ${to}?tool=claude" ${headers} --data-binary @- >/dev/null 2>&1 || true`;
+export function hookSnippets(serverUrl: string, chats: ChatFiles): { claude: string; codex: string; generic: string } {
+  const to = `--server "\${AITRACK_SERVER:-${serverUrl}}"`;
+  const claudeCmd = `${shq(chats.tell)} hook --tool claude ${to} >/dev/null 2>&1 || true`;
   const entry = [{ hooks: [{ type: "command", command: claudeCmd }] }];
   const claude = JSON.stringify({ hooks: { UserPromptSubmit: entry, Stop: entry, Notification: entry, PostToolUse: entry } }, null, 2);
-  const codexScript = `${file}curl -s -m 3 -X POST ${to}?tool=codex" ${headers} -d "$1" >/dev/null 2>&1 || true`;
+  const codexScript = `${shq(chats.tell)} hook --tool codex ${to} "$1" >/dev/null 2>&1 || true`;
   const codex = `notify = ["sh", "-c", ${JSON.stringify(codexScript)}, "aitrack"]`;
-  const generic = `${file}curl -s -X POST ${to}?tool=mytool" -H 'Content-Type: application/json'${key} -d '{"event":"stop","sessionId":"...","cwd":"'"$PWD"'","message":"..."}'`;
+  const generic = `${shq(chats.tell)} hook --tool mytool ${to} '{"event":"stop","sessionId":"...","cwd":"'"$PWD"'","message":"..."}'`;
   return { claude, codex, generic };
 }
 
 /**
  * Hooks for a session the tracker opens in a Terminal window, passed with `--settings` so they work
- * without anything in the person's own settings. They name the project too, so a chat id used in
- * several projects is not mixed up. Hooks the person added themselves may fire as well; the tracker
- * takes the same signal only once.
+ * without anything in the person's own settings. The session's environment names the project too, so a
+ * chat id used in several projects is not mixed up. Hooks the person added themselves may fire as well;
+ * the tracker takes the same signal only once.
+ *
+ * The window may outlive the tracker, and anybody can be at its port then: the program these start gives
+ * and takes nothing before the other side showed the key (tell.ts).
  */
-export function trackerHookSettings(serverUrl: string, keyFile?: string): string {
-  const key = keyFile ? ` -H ${shq(`@${keyFile}`)}` : "";
-  const headers = `-H 'Content-Type: application/json'${key} -H "X-Aitrack-Chat: \${AITRACK_CHAT:-}" -H "X-Aitrack-Project: \${AITRACK_PROJECT:-}"`;
-  const command = `curl -s -m 3 -X POST '${serverUrl}/api/hook?tool=claude' ${headers} --data-binary @- >/dev/null 2>&1 || true`;
-  const entry = [{ hooks: [{ type: "command", command }] }];
+export function trackerHookSettings(serverUrl: string, chats: ChatFiles): string {
+  const to = `--tool claude --server ${shq(serverUrl)} --key-file ${shq(chats.keyFile)}`;
+  const entry = [{ hooks: [{ type: "command", command: `${shq(chats.tell)} hook ${to} >/dev/null 2>&1 || true` }] }];
   // PermissionRequest: before Claude Code shows a permission prompt, the tracker may answer it under
   // the manager's full authority; its answer is the hook's output. No answer: the prompt shows.
-  const ask = `curl -s -m 8 -X POST '${serverUrl}/api/hook/permission?tool=claude' ${headers} --data-binary @- 2>/dev/null || true`;
-  const permission = [{ hooks: [{ type: "command", command: ask, timeout: 15 }] }];
+  const permission = [{ hooks: [{ type: "command", command: `${shq(chats.tell)} permission ${to} 2>/dev/null || true`, timeout: 15 }] }];
   // PostToolUse: after the person answered a question in the window, the session goes on with no new
   // prompt; its next tool call tells the board it works again.
   return JSON.stringify({ hooks: { UserPromptSubmit: entry, Stop: entry, Notification: entry, PostToolUse: entry, PermissionRequest: permission } });

@@ -1,13 +1,12 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PRIVATE_DIR } from "./private.ts";
 
-/** Reads a key from a file only this user can read, or makes a new one. The file is `before` + the key. */
-async function ensureKey(file: string, before = ""): Promise<string> {
+/** Reads a key from a file only this user can read, or makes a new one. */
+async function ensureKey(file: string): Promise<string> {
   try {
-    const text = (await readFile(file, "utf8")).trim();
-    const existing = text.startsWith(before) ? text.slice(before.length) : "";
+    const existing = (await readFile(file, "utf8")).trim();
     if (/^[a-f0-9]{32,128}$/.test(existing)) {
       await chmod(file, 0o600).catch(() => undefined);
       return existing;
@@ -17,7 +16,7 @@ async function ensureKey(file: string, before = ""): Promise<string> {
   }
   const key = randomBytes(24).toString("hex");
   await mkdir(path.dirname(file), { recursive: true, mode: PRIVATE_DIR });
-  await writeFile(file, `${before}${key}\n`, { encoding: "utf8", mode: 0o600 });
+  await writeFile(file, `${key}\n`, { encoding: "utf8", mode: 0o600 });
   await chmod(file, 0o600).catch(() => undefined);
   return key;
 }
@@ -75,15 +74,57 @@ export async function provenToken(url: string, key: string): Promise<string | nu
   }
 }
 
-/** Where the key for reports and hooks is, as the header it is sent in: `curl -H @<file>` reads it. */
-export const reportKeyFile = (dataDir: string): string => path.join(path.resolve(dataDir), "report-key");
+/** Where the key for reports and hooks is. */
+export const chatKeyFile = (dataDir: string): string => path.join(path.resolve(dataDir), "chat-key");
 
 /**
  * The key chats report with. It opens the endpoints for reports and hooks and no others, so a chat never
- * needs the control token. curl reads it from the file: on a command line every user could see it.
+ * needs the control token. Like the app's key it is never sent: both sides show that they have it
+ * (chatTalk; the chats' side is in tell.ts).
+ *
+ * Versions before this one sent what is in "report-key" itself, to whoever had the port: that file goes, and
+ * nothing takes it any more. The curl commands that read it then end before they send anything.
  */
-export function ensureReportKey(dataDir: string): Promise<string> {
-  return ensureKey(reportKeyFile(dataDir), "X-Aitrack-Token: ");
+export async function ensureChatKey(dataDir: string): Promise<string> {
+  const key = await ensureKey(chatKeyFile(dataDir));
+  await rm(path.join(dataDir, "report-key"), { force: true }).catch(() => undefined);
+  return key;
+}
+
+const sha = (data: Buffer | string): string => createHash("sha256").update(data).digest("hex");
+const madeForChats = (key: string, what: string, ...from: string[]): string => made(key, `aitrack chats: ${what}`, ...from);
+
+/** One connection's talk: what each side asked. It is good for one message. */
+interface Talk {
+  address: string;
+  mine: string;
+  theirs: string;
+}
+
+/**
+ * The tracker's side of a report or hook. On one connection: the chat asks for a proof for a value of its
+ * own and is given one with a value of the tracker's; its message carries a proof made from both, the
+ * address and the text; and the answer one made from the message's. So nothing is sent before the other
+ * side is known, nothing can be sent again, and an answer belongs to one message.
+ */
+export function chatTalk(key: string) {
+  const talks = new WeakMap<object, Talk>();
+  return {
+    /** Shows that this tracker has the key, for the address it listens at: passed on from another port the answer is wrong. */
+    hello(connection: object, nonce: string, address: string): { nonce: string; proof: string } {
+      const mine = randomBytes(32).toString("hex");
+      talks.set(connection, { address, mine, theirs: nonce });
+      return { nonce: mine, proof: madeForChats(key, "tracker", address, nonce, mine) };
+    },
+    /** Whether this message comes from who asked on this connection and has the key; then the proof for an answer to it. */
+    take(connection: object, given: string, method: string, at: string, body: Buffer): ((status: number, text: string) => string) | null {
+      const talk = talks.get(connection);
+      talks.delete(connection);
+      if (!talk) return null;
+      const sent = madeForChats(key, "message", talk.address, talk.theirs, talk.mine, method, at, sha(body));
+      return tokenMatches(sent, given) ? (status, text) => madeForChats(key, "answer", sent, String(status), sha(text)) : null;
+    },
+  };
 }
 
 export function tokenMatches(expected: string, given: string | undefined): boolean {

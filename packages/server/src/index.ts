@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import { ownCallers, type CallerCheck } from "./callers.ts";
-import { ensureAppKey, ensureReportKey, newRun, reportKeyFile } from "./control.ts";
+import { chatKeyFile, ensureAppKey, ensureChatKey, newRun } from "./control.ts";
 import { createHttpServer } from "./http.ts";
 import { ProjectManager } from "./manager.ts";
 import { closeDataFolder } from "./private.ts";
@@ -12,6 +12,7 @@ import { RunnerStore } from "./runners/store.ts";
 import { Supervisor } from "./runners/supervisor.ts";
 import path from "node:path";
 import { defaultDataDir, Store, sweepTempFiles } from "./store.ts";
+import { writeTell } from "./tell.ts";
 import { CloudAdmin } from "./cloud/admin.ts";
 import { boardDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type BoardState, type NodeActions } from "./cloud/node.ts";
 import { taskActions } from "./cloud/tasks.ts";
@@ -103,8 +104,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   for (const p of options.projects ?? []) await manager.addProject(p);
   const run = options.controlToken ? undefined : newRun(await ensureAppKey(dataDir));
   const controlToken = options.controlToken ?? run!.token;
-  const reportKey = await ensureReportKey(dataDir);
-  manager.reportKeyFile = reportKeyFile(dataDir);
+  const chatKey = await ensureChatKey(dataDir);
+  manager.chats = { tell: await writeTell(dataDir), keyFile: chatKeyFile(dataDir) };
   const runs = new RunManager(manager, new RunnerStore(dataDir), dataDir);
 
   const generator = new ProjectGenerator();
@@ -120,7 +121,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const admin = { node: (): CloudNode | null => null, restart: async (): Promise<void> => undefined };
   const cloudFiles = new NodeFiles(path.join(dataDir, "cloud"), options.keychain);
   const cloudAdmin = options.cloud === false ? undefined : new CloudAdmin(dataDir, { node: () => admin.node(), restart: () => admin.restart() }, cloudFiles);
-  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, prove: run?.prove, reportKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin });
+  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin });
   const preferred = options.port ?? 4317;
   let port = -1;
   let lastError: unknown;

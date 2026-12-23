@@ -86,9 +86,9 @@ export function writeFileAtomic(target: string, content: string): Promise<void> 
   return write(target, content);
 }
 
-/** The same for the app's own files in the data folder: only this user can read them, the temp file too. */
-export function writePrivateAtomic(target: string, content: string): Promise<void> {
-  return write(target, content, PRIVATE_FILE);
+/** The same for the app's own files in the data folder: only this user can read them, the temp file too. PRIVATE_DIR's rights: one this user can start. */
+export function writePrivateAtomic(target: string, content: string, mode: typeof PRIVATE_FILE | typeof PRIVATE_DIR = PRIVATE_FILE): Promise<void> {
+  return write(target, content, mode);
 }
 
 function write(target: string, content: string, mode?: number): Promise<void> {
