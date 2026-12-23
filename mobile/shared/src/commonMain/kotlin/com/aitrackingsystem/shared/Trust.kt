@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 
@@ -19,15 +20,25 @@ data class HubDevice(
     val revocation: Envelope? = null,
 )
 
+/** "via" of a computer whose code the person typed on this phone; else it is the id of the device that approved it. */
+private const val TYPED = "typed"
+
+/**
+ * "changesDevices": what it signs about other devices counts here. A computer may do that, and a key that
+ * asks for the person each time it signs. Which of them it is, the person said: here, by typing the code of
+ * their computer, or where the approval was signed that brought it; never the hub or the device itself. An
+ * approved device in a list from before this was noted may not.
+ */
 @Serializable
-data class TrustedComputer(val kid: String, val jwk: Jwk, val enc: Jwk? = null, val name: String, val via: String, val at: Long)
+data class TrustedComputer(val kid: String, val jwk: Jwk, val enc: Jwk? = null, val name: String, val via: String, val at: Long, val changesDevices: Boolean = via == TYPED)
 
 @Serializable
 private data class SavedTrust(val computers: List<TrustedComputer> = emptyList(), val gone: Map<String, Long> = emptyMap())
 
 /**
  * The computers this phone believes: the one whose code the person typed, and those a trusted device
- * approved with its signature. What the phone shows was written by one of them; the hub cannot add one.
+ * approved with its signature, if it may change devices. What the phone shows was written by one of them;
+ * the hub cannot add one.
  * The same rules as packages/server/src/cloud/trust.ts.
  */
 class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
@@ -52,13 +63,16 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
 
     fun get(kid: String): TrustedComputer? = computers[kid]
 
-    /** The computer whose own key gives the code the person typed from its screen; null when none does. */
+    /**
+     * The computer whose own key gives the code the person typed from its screen; null when none does. A key
+     * the hub does not list as a computer is not taken as one: that word can only take away, it gives nothing.
+     */
     fun addByCode(devices: List<HubDevice>, typed: String, now: Long): TrustedComputer? {
         val code = parseDeviceCode(typed) ?: return null
-        val d = devices.firstOrNull { it.state == "active" && runCatching { deviceCode(it.jwk) }.getOrNull() == code } ?: return null
+        val d = devices.firstOrNull { it.state == "active" && it.kind == "node" && runCatching { deviceCode(it.jwk) }.getOrNull() == code } ?: return null
         val kid = deviceId(d.jwk)
         if (kid == sealer.kid) return null
-        val c = TrustedComputer(kid, d.jwk, sealer.encKeyOf(d.enc, d.jwk, now), d.name, "typed", now)
+        val c = TrustedComputer(kid, d.jwk, sealer.encKeyOf(d.enc, d.jwk, now), d.name, TYPED, now)
         computers[kid] = c
         gone.remove(kid)
         save()
@@ -80,6 +94,10 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
 
     private fun payloadOf(e: Envelope): JsonObject? = runCatching { json.parseToJsonElement(Base64Url.decode(e.payload).decodeToString()).jsonObject }.getOrNull()
 
+    /**
+     * Only a key that may change devices counts, for an approval and for a revocation; any other key can only
+     * take itself out. The hub refuses the same ones; it is checked here because a hub can be taken over.
+     */
     private fun apply(e: Envelope, p: JsonObject, now: Long) {
         val signer = computers[e.kid] ?: return
         if (!sealer.envelopeSignedBy(e, signer.jwk)) return
@@ -88,14 +106,17 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
         if (iat > now + Protocol.CLOCK_SKEW_MS || p.text("aud") != "*") return
         when (p.text("typ")) {
             "device.trust" -> {
+                if (!signer.changesDevices) return
                 val d = body["device"] as? JsonObject ?: return
                 val jwk = runCatching { json.decodeFromJsonElement(Jwk.serializer(), d.getValue("jwk")) }.getOrNull() ?: return
                 val kid = runCatching { deviceId(jwk) }.getOrNull() ?: return
                 if (kid != d.text("kid") || kid == sealer.kid || kid in computers || iat <= (gone[kid] ?: 0)) return
-                computers[kid] = TrustedComputer(kid, jwk, null, d.text("name") ?: "device", e.kid, iat)
+                val changesDevices = d.text("kind") == "node" || d.isTrue("strong")
+                computers[kid] = TrustedComputer(kid, jwk, null, d.text("name") ?: "device", e.kid, iat, changesDevices)
             }
             "device.revoke" -> {
                 val kid = body.text("kid") ?: return
+                if (!signer.changesDevices && kid != e.kid) return
                 if ((computers[kid]?.at ?: 0) > iat) return
                 drop(kid, iat)
             }
@@ -117,6 +138,8 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
     }
 
     private fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    private fun JsonObject.isTrue(name: String): Boolean = (this[name] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
 
     private fun JsonObject.number(name: String): Long? = (this[name] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
 }

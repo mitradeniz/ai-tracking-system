@@ -23,7 +23,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
-- Cloud (in progress): **only a computer, or a phone whose key asks for your fingerprint or face, can add and remove devices.** Somebody with your unlocked phone cannot let their own device in or throw your computer out. A phone can still take itself out, and a lost phone is removed on any of your computers. When you approve a second computer in Settings → Cloud, tick *That device is a computer*: the app does not take the device's word for it. Computers paired before are confirmed once in the same place; the list says which ones.
+- Cloud (in progress): **only a computer, or a phone whose key asks for your fingerprint or face, can add and remove devices.** Somebody with your unlocked phone cannot let their own device in or throw your computer out. A phone can still take itself out, and a lost phone is removed on any of your computers. The phone app checks the same for its own list of computers. When you approve a second computer in Settings → Cloud, tick *That device is a computer*: the app does not take the device's word for it. Computers paired before are confirmed once in the same place; the list says which ones.
 - *Needs you* follows one rule for the desktop app and the phone (`packages/core/src/needs.ts`). What the desktop app lists and counts stays the same.
 
 ### Fixed
