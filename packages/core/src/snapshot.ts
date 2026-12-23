@@ -1,3 +1,4 @@
+import { answeredInWords } from "./asked.ts";
 import type { Board, BoardStatus, Proposal, Reason } from "./board.ts";
 import type { TaskIssue } from "./schema.ts";
 
@@ -11,6 +12,8 @@ export interface TaskSnapshot {
   pr: string | null;
   verify: string | null;
   issues: TaskIssue[];
+  /** Problems (by their place in issues) whose chat got an answer in words after it wrote them down. Left out: none. */
+  answered?: number[];
   lastMessage: string | null;
   updatedAt: string | null;
   startedAt: string | null;
@@ -45,29 +48,33 @@ export interface BoardSnapshot {
 }
 
 export function serializeBoard(board: Board): BoardSnapshot {
-  const tasks = board.tasks.map((v) => ({
-    id: v.task.id,
-    status: v.status,
-    agent: v.runtime.agent ?? null,
-    summary: v.runtime.summary ?? null,
-    reason: v.runtime.reason ?? null,
-    pr: v.runtime.pr ?? null,
-    verify: v.runtime.verify ?? null,
-    issues: v.runtime.issues,
-    lastMessage: v.runtime.lastMessage ?? null,
-    updatedAt: v.runtime.updatedAt ?? null,
-    startedAt: v.runtime.startedAt ?? null,
-    finishedAt: v.runtime.finishedAt ?? null,
-    depsDone: v.depsDone,
-    dispatchable: v.dispatchable,
-    candidates: v.candidates,
-    reasons: v.reasons,
-    resumes: v.resumes ?? null,
-    layer: v.layer,
-    chain: v.chain,
-    critical: v.critical,
-    dependents: board.graph.dependents.get(v.task.id) ?? [],
-  }));
+  const tasks = board.tasks.map((v) => {
+    const answered = answeredInWords(v.runtime.history, v.runtime.issues);
+    return {
+      id: v.task.id,
+      status: v.status,
+      agent: v.runtime.agent ?? null,
+      summary: v.runtime.summary ?? null,
+      reason: v.runtime.reason ?? null,
+      pr: v.runtime.pr ?? null,
+      verify: v.runtime.verify ?? null,
+      issues: v.runtime.issues,
+      ...(answered && { answered }),
+      lastMessage: v.runtime.lastMessage ?? null,
+      updatedAt: v.runtime.updatedAt ?? null,
+      startedAt: v.runtime.startedAt ?? null,
+      finishedAt: v.runtime.finishedAt ?? null,
+      depsDone: v.depsDone,
+      dispatchable: v.dispatchable,
+      candidates: v.candidates,
+      reasons: v.reasons,
+      resumes: v.resumes ?? null,
+      layer: v.layer,
+      chain: v.chain,
+      critical: v.critical,
+      dependents: board.graph.dependents.get(v.task.id) ?? [],
+    };
+  });
   return {
     tasks,
     agents: board.agents.map((a) => ({

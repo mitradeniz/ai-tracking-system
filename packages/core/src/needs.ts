@@ -30,11 +30,6 @@ export interface PersonView {
   /** Runs, newest first. */
   runs?: ReadonlyArray<{ task: string; state: string; provider: string; error?: string; workdir?: string }>;
   chats?: Readonly<Record<string, { provider: string } | undefined>>;
-  /**
-   * Whether the chat got an answer in words after it asked this. Such a question is not open any more: the
-   * chat works on the answer, or asks again. A permission is only answered by giving it.
-   */
-  answered?: (task: string, issue: TaskIssue) => boolean;
   /** Tasks the person works on with their chat themselves. */
   withPerson?: Readonly<Record<string, { agent: string } | undefined>>;
   manager?: {
@@ -108,22 +103,28 @@ const AUTO_MODE = /auto mode|invalid[^\n]{0,80}permission-mode|permission-mode[^
 export const WAITING_FOR_REPLY = "Waiting for your reply.";
 const NO_QUESTION = (reason: string) => reason === WAITING_FOR_REPLY || reason.startsWith("Stopped from") || reason.startsWith("The run stopped");
 
-type HowItRuns = Pick<PersonView, "runs" | "chats" | "planned" | "answered">;
+type HowItRuns = Pick<PersonView, "runs" | "chats" | "planned">;
 
 /** The CLI of a task's chat: in a sandbox (Codex, DeepSeek) a problem may show a permission the chat did not name. */
 const providerOf = (view: HowItRuns, s: TaskSnapshot): string | undefined =>
   view.runs?.find((r) => r.task === s.id)?.provider ?? view.chats?.[s.agent ?? view.planned.get(s.id) ?? ""]?.provider;
 
-/** The task with the questions that were answered in words closed. */
-function withoutAnswered(view: HowItRuns, s: TaskSnapshot): TaskSnapshot {
-  if (!view.answered || !s.issues?.length) return s;
+/**
+ * The task with the questions that were answered in words closed: the chat works on the answer, or asks
+ * again. A permission is only answered by giving it, and a problem that asks nothing stays what it is.
+ */
+export function withoutAnswered(view: HowItRuns, s: TaskSnapshot): TaskSnapshot {
+  if (!s.answered?.length) return s;
   const provider = providerOf(view, s);
-  const closed = (i: TaskIssue) => !i.state && !i.title.startsWith(REFUSED) && !i.title.startsWith(WINDOW_ASKS) && !neededPermission(i, provider) && view.answered!(s.id, i);
-  return { ...s, issues: s.issues.map((i) => (closed(i) ? { ...i, state: "resolved" as const } : i)) };
+  const asks = (i: TaskIssue) => i.kind === "needs-you" || Boolean(i.choices?.length);
+  const closed = (i: TaskIssue, index: number) =>
+    s.answered!.includes(index) && !i.state && asks(i) && !i.title.startsWith(REFUSED) && !i.title.startsWith(WINDOW_ASKS) && !neededPermission(i, provider);
+  return { ...s, issues: s.issues.map((i, index) => (closed(i, index) ? { ...i, state: "resolved" as const } : i)) };
 }
 
 /** Every open problem of a task, in the order the app shows them. Notes (kind "warning") need no answer and are not among them. */
-export function problemsOfTask(view: Omit<HowItRuns, "answered">, s: TaskSnapshot): TaskProblem[] {
+export function problemsOfTask(view: HowItRuns, task: TaskSnapshot): TaskProblem[] {
+  const s = withoutAnswered(view, task);
   const out: TaskProblem[] = [];
   const run = view.runs?.find((r) => r.task === s.id);
   const provider = providerOf(view, s);
@@ -167,7 +168,7 @@ export const asksPersonFor = (p: TaskProblem): p is PersonAsk =>
   p.from === "issue" ? Boolean(p.permission || p.issue.choices?.length || p.issue.kind === "needs-you") : p.from !== "autoMode" && p.from !== "failed";
 
 /** Everything a task needs the person for. */
-export const asksOfTask = (view: Omit<HowItRuns, "answered">, s: TaskSnapshot): PersonAsk[] => problemsOfTask(view, s).filter(asksPersonFor);
+export const asksOfTask = (view: HowItRuns, s: TaskSnapshot): PersonAsk[] => problemsOfTask(view, s).filter(asksPersonFor);
 
 const asksRight = (a: PersonAsk) => a.from === "steps" || ((a.from === "issue" || a.from === "reason") && Boolean(a.permission));
 

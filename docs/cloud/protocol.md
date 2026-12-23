@@ -283,8 +283,8 @@ buttons for it.
 An entry goes when the question is answered, when the task is handed back to the manager, or when the task's
 status changes: the computer publishes the board again within about 3 seconds. An answer in words
 (`task.reply`, or the same in the app) closes the chat's questions from before it; what still needs one is asked
-again, with a new `id`. An answer that names its question (an option, or `task.answer`) closes that one only. A permission stays until it is given or the chat goes on without it. (The desktop app
-still shows a question answered in words until the chat's next report.)
+again, with a new `id`. An answer that names its question (an option, or `task.answer`) closes that one only. A permission stays until it is given or the chat goes on without it. The desktop
+app goes by the same (`packages/core/src/asked.ts`), also with the cloud off.
 
 **No blind yes.** What is `strong` has `choices` only when `question` or `detail` says exactly what they allow.
 When that is cut, or cannot be said without something that never goes in, there are none, and it is answered at

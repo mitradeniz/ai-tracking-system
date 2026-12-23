@@ -1,5 +1,5 @@
 import type { Agent, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
-import { modelLabel, parseLimitReason, problemsOfTask, shownAs, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, type RefusedStep, type WatchKind } from "@aitrack/core";
+import { modelLabel, parseLimitReason, problemsOfTask, shownAs, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
 import type { ChatRunner, CloudView, HubProblem, ManagerRun, ManagerState, PersonMessage, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
@@ -596,9 +596,9 @@ export function openProposals(model: Model) {
   return (model.detail.board?.proposals ?? []).filter((p) => p.state === "open");
 }
 
-/** The problems a chat reported that the person resolved or ignored. */
-export function closedIssuesOf(s: TaskSnapshot): Array<TaskIssue & { index: number }> {
-  return (s.issues ?? []).map((i, index) => ({ ...i, index })).filter((i) => Boolean(i.state));
+/** The problems a chat reported that the person resolved or ignored, and its questions they answered in words. */
+export function closedIssuesOf(model: Model, s: TaskSnapshot): Array<Omit<TaskIssue, "state"> & { index: number; state: "resolved" | "ignored" | "answered" }> {
+  return withoutAnswered(viewOf(model), s).issues.flatMap((i, index) => (i.state ? [{ ...i, index, state: s.issues[index]!.state ?? ("answered" as const) }] : []));
 }
 
 export function formatDuration(ms: number): string {

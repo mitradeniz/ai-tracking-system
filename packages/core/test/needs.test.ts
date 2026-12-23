@@ -142,12 +142,17 @@ describe("what only the person can move on", () => {
   });
 
   it("closes a question that was answered in words, and keeps a permission until it is given", () => {
-    const view = (issues: TaskIssue[], status: TaskSnapshot["status"], reason: string | null = null): PersonView => ({ tasks: [snap({ status, issues, reason })], planned: new Map([["T1", "a"]]), chats: { a: { provider: "claude" } }, answered: () => true });
+    const view = (issues: TaskIssue[], status: TaskSnapshot["status"], reason: string | null = null, answered: number[] | undefined = issues.map((_, i) => i)): PersonView => ({ tasks: [snap({ status, issues, reason, answered })], planned: new Map([["T1", "a"]]), chats: { a: { provider: "claude" } } });
     expect(needsPerson(view([ask], "in_progress")).size).toBe(0);
-    expect(needsPerson({ ...view([ask], "in_progress"), answered: () => false }).size).toBe(1);
+    expect(needsPerson(view([ask], "in_progress", null, [])).size).toBe(1);
     // It stopped again without saying the old question again: what it says now is what waits.
     expect(needsPerson(view([ask], "blocked", "And the font?")).get("T1")!.asks).toEqual([{ from: "reason", reason: "And the font?" }]);
     for (const issue of [npmCi, refused[0]!, fullAccess]) expect(needsPerson(view([issue], "in_progress")).get("T1")?.asks, issue.title).toHaveLength(1);
+    // Of several, only the ones it was answered for; a problem that asks nothing stays on the task.
+    const broken: TaskIssue = { title: "2 tests are red", kind: "error" };
+    const mixed = view([ask, npmCi, broken, { ...ask, title: "Round or square?" }], "in_progress", null, [0, 1, 2]);
+    expect(needsPerson(mixed).get("T1")!.asks.map((a) => a.from === "issue" && a.index)).toEqual([1, 3]);
+    expect(problemsOfTask(mixed, mixed.tasks[0]!).map((p) => p.from === "issue" && p.index)).toEqual([1, 2, 3]);
   });
 
   it("finds what a chat asked in its words", () => {
