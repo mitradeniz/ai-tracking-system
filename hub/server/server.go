@@ -83,8 +83,8 @@ type request struct {
 	key  string // of its session
 	rc   *http.ResponseController
 	done chan struct{}
-	// ended: nothing may be done for it any more (s.mu).
-	ended bool
+	// ended: nothing may be done for it any more; reading: its body is still being read (both s.mu).
+	ended, reading bool
 }
 
 // end cuts it off, also while it is still being sent or read (s.mu held).
@@ -94,7 +94,11 @@ func (q *request) end() {
 	}
 	q.ended = true
 	close(q.done)
-	_ = q.rc.SetReadDeadline(time.Now())
+	// Only while it is read: later the connection would pass for broken, to every request that a proxy
+	// still sends over it, and a stream would end as soon as it opens.
+	if q.reading {
+		_ = q.rc.SetReadDeadline(time.Now())
+	}
 	_ = q.rc.SetWriteDeadline(time.Now().Add(endGrace))
 }
 
@@ -345,9 +349,32 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, string)) http
 	}
 }
 
-func readBody(w http.ResponseWriter, r *http.Request, max int64, into any) bool {
+// reads says that a request's body is being read, or that it is not any more. False when the request was ended.
+func (s *Server) reads(r *http.Request, now bool) bool {
+	q, ok := r.Context().Value(requestKey{}).(*request)
+	if !ok {
+		return true // of who is not signed in
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q.reading = now
+	return !q.ended
+}
+
+func (s *Server) readBody(w http.ResponseWriter, r *http.Request, max int64, into any) bool {
+	goesOn := s.reads(r, true)
 	r.Body = http.MaxBytesReader(w, r.Body, max)
-	raw, err := io.ReadAll(r.Body)
+	var raw []byte
+	var err error
+	if goesOn {
+		raw, err = io.ReadAll(r.Body)
+	}
+	if !s.reads(r, false) {
+		// Its connection may have been cut off for reading: nothing else goes over it.
+		w.Header().Set("Connection", "close")
+		fail(w, http.StatusUnauthorized, "session expired")
+		return false
+	}
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
@@ -449,7 +476,7 @@ var kinds = map[string]bool{"node": true, "app": true, "browser": true}
 // owner and active at once; otherwise it waits until an active device approves it.
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	var req registerRequest
-	if !readBody(w, r, maxOpenBody, &req) {
+	if !s.readBody(w, r, maxOpenBody, &req) {
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
@@ -541,7 +568,7 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Kid string `json:"kid"`
 	}
-	if !readBody(w, r, maxOpenBody, &req) {
+	if !s.readBody(w, r, maxOpenBody, &req) {
 		return
 	}
 	if _, ok := s.store.ActiveKey(req.Kid); !ok {
@@ -566,7 +593,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Envelope envelope.Envelope `json:"envelope"`
 	}
-	if !readBody(w, r, maxOpenBody, &req) {
+	if !s.readBody(w, r, maxOpenBody, &req) {
 		return
 	}
 	p, err := envelope.Verify(req.Envelope, s.store.ActiveKey, envelope.Options{Aud: s.cfg.HubID, Types: []string{envelope.TypeAuth}, Now: s.now(), Seen: s.authSeen})
@@ -669,7 +696,7 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, kid string) {
 	var req struct {
 		Envelope envelope.Envelope `json:"envelope"`
 	}
-	if !readBody(w, r, maxBody, &req) {
+	if !s.readBody(w, r, maxBody, &req) {
 		return
 	}
 	if req.Envelope.Kid != kid {
@@ -733,7 +760,7 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 	var req struct {
 		Envelope envelope.Envelope `json:"envelope"`
 	}
-	if !readBody(w, r, maxBody, &req) {
+	if !s.readBody(w, r, maxBody, &req) {
 		return
 	}
 	if req.Envelope.Kid != kid {
@@ -820,7 +847,7 @@ func (s *Server) putProject(w http.ResponseWriter, r *http.Request, kid string) 
 	var req struct {
 		Name string `json:"name"`
 	}
-	if !readBody(w, r, maxBody, &req) {
+	if !s.readBody(w, r, maxBody, &req) {
 		return
 	}
 	name := strings.TrimSpace(req.Name)
@@ -853,7 +880,7 @@ func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) 
 	var req struct {
 		Events []NewEvent `json:"events"`
 	}
-	if !readBody(w, r, maxEventsBody, &req) {
+	if !s.readBody(w, r, maxEventsBody, &req) {
 		return
 	}
 	if len(req.Events) == 0 || len(req.Events) > maxEventsBatch {
@@ -955,7 +982,7 @@ func (s *Server) putDoc(w http.ResponseWriter, r *http.Request, kid string) {
 		Base int64           `json:"base"`
 		Body json.RawMessage `json:"body"`
 	}
-	if !readBody(w, r, maxDocBody, &req) {
+	if !s.readBody(w, r, maxDocBody, &req) {
 		return
 	}
 	body := []byte(strings.TrimSpace(string(req.Body)))
@@ -991,7 +1018,7 @@ func (s *Server) postKeys(w http.ResponseWriter, r *http.Request, kid string) {
 	var req struct {
 		Grants []envelope.Envelope `json:"grants"`
 	}
-	if !readBody(w, r, maxBody, &req) {
+	if !s.readBody(w, r, maxBody, &req) {
 		return
 	}
 	if len(req.Grants) == 0 || len(req.Grants) > maxGrants {
