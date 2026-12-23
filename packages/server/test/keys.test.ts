@@ -49,7 +49,7 @@ const call = async (method: string, at: string, token?: string, body: unknown = 
   const res = await fetch(`${app.url}${at}`, { method, headers: { "content-type": "application/json", ...(token && { "x-aitrack-token": token }) }, ...(method !== "GET" && { body: JSON.stringify(body) }) });
   return { status: res.status, text: await res.text() };
 };
-const reportKey = async () => (await readFile(path.join(data, "report-key"), "utf8")).trim().replace("X-Aitrack-Token: ", "");
+const chatKey = async () => (await readFile(path.join(data, "chat-key"), "utf8")).trim();
 const statusOf = (task = "T1") => app.manager.context(key).board.byId.get(task)?.status;
 const sh = (command: string, env: Record<string, string> = {}, stdin = "") =>
   new Promise<string>((resolve) => {
@@ -74,14 +74,19 @@ describe("changing something", () => {
     const all = await changing();
     expect(all.length).toBeGreaterThan(60);
     expect(all.map((r) => r.at)).toEqual(expect.arrayContaining([...FOR_CHATS, `/api/projects/${key}/tasks`, `/api/projects/${key}/plan`, `/api/projects/${key}/prompts`, `/api/projects/${key}/info`, `/api/projects/${key}/events`, `/api/projects/${key}/export`]));
-    const chats = await reportKey();
+    const chats = await chatKey();
     expect(chats).not.toBe(app.controlToken);
+    const tell = async (at: string) => {
+      const res = await fetch(`${app.url}/api/proof/chat?nonce=${"1".repeat(64)}`);
+      return (await fetch(`${app.url}${at}`, { method: "POST", headers: { "content-type": "application/json", "x-aitrack-proof": ((await res.json()) as { proof: string }).proof }, body: "{}" })).status;
+    };
     for (const { method, at } of all) {
       expect((await call(method, at)).status, `${method} ${at} without a key`).toBe(401);
       expect((await call(method, at, "0".repeat(48))).status, `${method} ${at} with a wrong key`).toBe(401);
-      const status = (await call(method, at, chats)).status;
-      if (FOR_CHATS.includes(at)) expect(status, `${at} with the chats' key`).not.toBe(401);
-      else expect(status, `${method} ${at} with the chats' key`).toBe(401);
+      // The chats' key has no business in a request; what it opens is in tell.test.ts.
+      expect((await call(method, at, chats)).status, `${method} ${at} with the chats' key`).toBe(401);
+      if (method === "POST") expect(await tell(at), `${at} with the tracker's own proof given back`).toBe(401);
+      if (FOR_CHATS.includes(at)) expect((await call(method, at, app.controlToken)).status, `${at} with the app's key`).not.toBe(401);
     }
     expect(await readFile(path.join(dir, "demo.aitrack"), "utf8")).toBe(before);
     expect(app.manager.detail(key).events).toEqual([]);
@@ -91,9 +96,9 @@ describe("changing something", () => {
 
   it("keeps both keys in files only this user can read, and keeps them over a restart", async () => {
     await start();
-    const keys = async () => [await readFile(path.join(data, "app-key"), "utf8"), await reportKey()];
+    const keys = async () => [await readFile(path.join(data, "app-key"), "utf8"), await chatKey()];
     const before = await keys();
-    for (const f of ["app-key", "report-key"]) expect((await stat(path.join(data, f))).mode & 0o777, f).toBe(0o600);
+    for (const f of ["app-key", "chat-key"]) expect((await stat(path.join(data, f))).mode & 0o777, f).toBe(0o600);
     await app.close();
     await start();
     expect(await keys()).toEqual(before);
@@ -132,7 +137,7 @@ describe("who has the tracker's port", () => {
       expect(await provenToken(it.url, secret), what).toBeNull();
       expect(it.got, what).toHaveLength(1);
       expect(it.got[0], what).toMatch(/^GET \/api\/proof\?nonce=[a-f0-9]{64} /);
-      for (const s of [secret, app.controlToken, await reportKey()]) expect(it.got[0], what).not.toContain(s);
+      for (const s of [secret, app.controlToken, await chatKey()]) expect(it.got[0], what).not.toContain(s);
       await it.close();
     }
   });
@@ -190,7 +195,7 @@ describe("reading", () => {
     await start(true);
     const all = (await endpoints()).filter((r) => r.method === "GET").map((r) => r.at);
     expect(all).toEqual(expect.arrayContaining(["/api/projects", "/api/stream", "/api/runs/x/log", `/api/projects/${key}`, `/api/projects/${key}/export`]));
-    const chats = await reportKey();
+    const chats = await chatKey();
     const open: string[] = [];
     for (const at of all) {
       const without = await get(at);
@@ -205,7 +210,7 @@ describe("reading", () => {
       }
       if (at !== "/api/providers") expect(await get(at, { "x-aitrack-token": app.controlToken }), `${at} with the app's key`).not.toBe(401);
     }
-    expect(open).toEqual(["/api/health", "/api/proof"]);
+    expect(open).toEqual(["/api/health", "/api/proof", "/api/proof/chat"]);
   });
 
   it("tells nothing about the projects without a key", async () => {
@@ -246,28 +251,28 @@ describe("reports and hooks", () => {
     await start(false);
     const prompt = JSON.parse((await call("GET", `/api/projects/${key}/tasks/T1/prompt`, app.controlToken)).text).text as string;
     // Neither a prompt nor a hook tells the key itself.
-    expect(prompt).not.toContain(await reportKey());
-    const command = /^curl .*$/m.exec(prompt)![0].replace('"done"', '"started"');
+    expect(prompt).not.toContain(await chatKey());
+    const command = /^'.*' report .*$/m.exec(prompt)![0].replace('"done"', '"started"');
     expect(await sh(command)).toContain('"ok":true');
     expect(statusOf()).toBe("in_progress");
 
     const { trackerHookSettings, hookSnippets } = await import("../src/runners/hooks.ts");
     const stop = JSON.stringify({ hook_event_name: "Stop", session_id: "s-1", last_assistant_message: "Which colour?" });
-    const inWindow = JSON.parse(trackerHookSettings(app.url, app.manager.reportKeyFile)).hooks.Stop[0].hooks[0].command as string;
+    const inWindow = JSON.parse(trackerHookSettings(app.url, app.manager.chats!)).hooks.Stop[0].hooks[0].command as string;
     await sh(inWindow, { AITRACK_CHAT: "a", AITRACK_PROJECT: "demo" }, stop);
     expect(statusOf()).toBe("blocked");
 
-    const pasted = JSON.parse(hookSnippets(app.url, app.manager.reportKeyFile).claude).hooks.UserPromptSubmit[0].hooks[0].command as string;
+    const pasted = JSON.parse(hookSnippets(app.url, app.manager.chats!).claude).hooks.UserPromptSubmit[0].hooks[0].command as string;
     const turn = JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "s-1", prompt: "Red" });
     await sh(pasted, { AITRACK_CHAT: "a" }, turn);
     expect(statusOf()).toBe("in_progress");
-    const notify = JSON.parse(`[${/\[(.*)\]/.exec(hookSnippets(app.url, app.manager.reportKeyFile).codex)![1]}]`) as string[];
+    const notify = JSON.parse(`[${/\[(.*)\]/.exec(hookSnippets(app.url, app.manager.chats!).codex)![1]}]`) as string[];
     await new Promise((r) => execFile(notify[0]!, [...notify.slice(1), JSON.stringify({ type: "agent-turn-complete", "thread-id": "c-1", "last-assistant-message": "Which size?" })], { env: { PATH: process.env.PATH, AITRACK_CHAT: "a" } }, r));
     expect(statusOf()).toBe("blocked");
     await sh(pasted, { AITRACK_CHAT: "a" }, turn);
     // Pasted from another tracker's settings: the session's own tracker and its key are used.
-    const elsewhere = JSON.parse(hookSnippets("http://127.0.0.1:9", "/nowhere/report-key").claude).hooks.Stop[0].hooks[0].command as string;
-    await sh(elsewhere, { AITRACK_CHAT: "a", AITRACK_SERVER: app.url, AITRACK_KEY_FILE: app.manager.reportKeyFile! }, JSON.stringify({ hook_event_name: "Stop", session_id: "s-2", last_assistant_message: "And the size?" }));
+    const elsewhere = JSON.parse(hookSnippets("http://127.0.0.1:9", { ...app.manager.chats!, keyFile: "/nowhere/chat-key" }).claude).hooks.Stop[0].hooks[0].command as string;
+    await sh(elsewhere, { AITRACK_CHAT: "a", AITRACK_SERVER: app.url, AITRACK_CHAT_KEY_FILE: app.manager.chats!.keyFile }, JSON.stringify({ hook_event_name: "Stop", session_id: "s-2", last_assistant_message: "And the size?" }));
     expect(statusOf()).toBe("blocked");
 
     const node = `'${process.execPath}' '${REPORTER}'`;
@@ -297,7 +302,7 @@ describe("reports and hooks", () => {
     const body = { project: "demo", task: "T1", agent: "a", status: "started" };
     expect((await call("POST", "/api/report", undefined, body)).status).toBe(401);
     expect(app.manager.detail(key).events).toEqual([]);
-    expect((await call("POST", "/api/report", await reportKey(), body)).status).toBe(201);
+    expect((await call("POST", "/api/report", app.controlToken, body)).status).toBe(201);
   });
 });
 

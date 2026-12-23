@@ -334,7 +334,7 @@ export interface RunnerState {
     model?: string;
     next?: string;
   }>;
-  hooks: ReturnType<typeof hookSnippets>;
+  hooks?: ReturnType<typeof hookSnippets>;
   /** Another computer manages the project now, or it is not known yet which one does (cloud version). */
   lead?: LeadInfo;
 }
@@ -468,7 +468,7 @@ export function runnerPreamble(taskId: string, runner: ChatRunner, language = "E
     runner.provider === "claude" && runner.terminal
       ? `You were started by AI Tracking System for task ${taskId}, in a Terminal window: the person can watch this session and answer you here, and the tracker reads your final message. Computer use may be available in this session: use it for what needs the screen (native apps, simulators, GUI-only tools), and the shell, MCP servers or the browser for the rest.`
       : `You were started by AI Tracking System for task ${taskId}. Nobody watches this session live: a person reads your final message in the tracker and can reply to it.`,
-    `- Reporting: skip the HTTP call and the report files described below. Just end your final message with the aitrack-report block; the tracker reads it from your output.`,
+    `- Reporting: skip the report command and the report files described below. Just end your final message with the aitrack-report block; the tracker reads it from your output.`,
     `- Solve what you can yourself before asking. Find missing facts with read-only commands (the folders, git, this computer, running services). When a choice is low-risk and easy to undo, take the sensible option, say so in the summary and carry on.`,
     `- When you wait for something you started that runs by itself (a CI gate, a build, a deploy, a long test run), do not stop to ask whether to wait: wait for it with a monitor or a background command that tells you when it ends, and go on then. If your turn ends while it still runs, end with an aitrack-report of status "progress" whose summary starts with "Watching:" and says what you wait for: the task stays in progress instead of waiting for a reply.`,
     `- If, while you watch something like that, you also need an approval or a decision now (a green pull request to merge, a choice between options), do not wait for the watch to end to ask: keep the "progress" report whose summary starts with "Watching:", and add the question as one "needs-you" issue with "choices", your recommendation first. Whoever answers writes into this session, and the watch goes on.`,
@@ -664,7 +664,7 @@ export class RunManager extends EventEmitter {
           // What it watches, and until when (HH:MM).
           ...(w.watchUntil && w.watchUntil > Date.now() && { watching: `${w.watchWhat ?? "what it started"} (until ${new Date(w.watchUntil).toTimeString().slice(0, 5)})` }),
         })),
-      hooks: hookSnippets(this.manager.serverUrl, this.manager.reportKeyFile),
+      hooks: this.manager.chats && hookSnippets(this.manager.serverUrl, this.manager.chats),
       ...(!this.lead(key).here && { lead: this.lead(key) }),
     };
   }
@@ -1220,7 +1220,7 @@ export class RunManager extends EventEmitter {
     // Saving mode: what other chats already checked, so this one does not check it again.
     const facts = settings.saving === true ? this.store.facts(key) : [];
     if (facts.length) parts.push(factsBlock(facts));
-    parts.push(renderTaskPrompt(project, taskId, { serverUrl: this.manager.serverUrl, reportKeyFile: this.manager.reportKeyFile, agentId: agent }));
+    parts.push(renderTaskPrompt(project, taskId, { serverUrl: this.manager.serverUrl, reportCommand: this.manager.reportCommand, agentId: agent }));
     // The chat stopped this task until other tasks were done; they are, so it picks up where it stopped.
     if (view.resumes?.length) {
       const done = view.resumes.map((id) => {
@@ -1345,7 +1345,7 @@ export class RunManager extends EventEmitter {
     // unaware of the other (two copies of the chat, both working on the same branch). A message goes
     // into the open window; one for another conversation ends it first.
     const liveWindow = terminal ? await this.windowFor(key, agent, resume, kind) : undefined;
-    const interactive = terminal ? { interactive: true, settings: trackerHookSettings(this.manager.serverUrl, this.manager.reportKeyFile) } : {};
+    const interactive = terminal ? { interactive: true, ...(this.manager.chats && { settings: trackerHookSettings(this.manager.serverUrl, this.manager.chats) }) } : {};
     let invocation: Invocation;
     const newSessionId = randomUUID();
     // The plan's repository, when the chat works elsewhere: the plan and its docs live there.
@@ -1468,7 +1468,7 @@ export class RunManager extends EventEmitter {
       FORCE_COLOR: "0",
       TERM: process.env.TERM && process.env.TERM !== "dumb" ? process.env.TERM : "xterm-256color",
       AITRACK_SERVER: this.manager.serverUrl,
-      ...(this.manager.reportKeyFile && { AITRACK_KEY_FILE: this.manager.reportKeyFile }),
+      ...(this.manager.chats && { AITRACK_CHAT_KEY_FILE: this.manager.chats.keyFile }),
       AITRACK_PROJECT: ctxProject,
       AITRACK_CHAT: agent,
       AITRACK_TASK: task,
@@ -1641,7 +1641,7 @@ export class RunManager extends EventEmitter {
           args: invocation.args,
           promptFile,
           path: input.path,
-          env: { AITRACK_SERVER: this.manager.serverUrl, ...(this.manager.reportKeyFile && { AITRACK_KEY_FILE: this.manager.reportKeyFile }), AITRACK_PROJECT: input.project, AITRACK_CHAT: run.agent, AITRACK_TASK: run.task },
+          env: { AITRACK_SERVER: this.manager.serverUrl, ...(this.manager.chats && { AITRACK_CHAT_KEY_FILE: this.manager.chats.keyFile }), AITRACK_PROJECT: input.project, AITRACK_CHAT: run.agent, AITRACK_TASK: run.task },
           title: `${run.agent} · task ${run.task}`,
           pidFile: run.pidFile,
           relay: { script: relay, ctl: this.terminals.ctl(run.id) },

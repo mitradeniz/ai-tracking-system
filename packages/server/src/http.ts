@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from "node:path";
 import { authoringPrompt, parsePlan, readGeneratedProject, ReportSchema, type AuthoringInput, type IntegrationPlan } from "@aitrack/core";
 import type { CallerCheck } from "./callers.ts";
-import { NONCE, tokenMatches, type TrackerRun } from "./control.ts";
+import { chatTalk, NONCE, tokenMatches, type TrackerRun } from "./control.ts";
 import { HttpError, type ProjectManager } from "./manager.ts";
 import { detectProviders } from "./runners/env.ts";
 import { normalizeHook, readPermissionAsk } from "./runners/hooks.ts";
@@ -53,8 +53,8 @@ export interface HttpOptions {
   controlToken?: string;
   /** Shows that this tracker has the app's key, before the app gives it a token. */
   prove?: TrackerRun["prove"];
-  /** Opens the endpoints for reports and hooks, and no others. */
-  reportKey?: string;
+  /** The chats' key: who shows it can report and send hooks, and nothing else. It is never sent. */
+  chatKey?: string;
   /** Whether a connection without a key comes from a program of this user (reports and hooks from before the key). */
   ownCaller?: CallerCheck;
   /** The manager that stands in for the person while they are away. */
@@ -107,9 +107,14 @@ export function inspectFolder(dir: string): FolderInfo {
   return info;
 }
 
+/** Answers to chats that showed their key carry a proof as well: made by this for each. */
+const proofs = new WeakMap<ServerResponse, (status: number, text: string) => string>();
+
 function send(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   const text = typeof body === "string" ? body : JSON.stringify(body);
+  const proof = proofs.get(res)?.(status, text);
   res.writeHead(status, {
+    ...(proof && { "x-aitrack-proof": proof }),
     "content-type": typeof body === "string" ? "text/plain; charset=utf-8" : "application/json; charset=utf-8",
     "cache-control": "no-store",
     ...SECURITY_HEADERS,
@@ -131,19 +136,32 @@ async function readBytes(req: IncomingMessage, max: number): Promise<Buffer> {
 
 const ids = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined);
 
+/** What was sent, as it came. Read once, also when it is asked for again. */
+const bodies = new WeakMap<IncomingMessage, Promise<Buffer>>();
+function readBody(req: IncomingMessage): Promise<Buffer> {
+  let body = bodies.get(req);
+  if (!body) {
+    body = (async () => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += (chunk as Buffer).length;
+        if (size > MAX_BODY) throw new HttpError(413, "Request body is too large.");
+        chunks.push(chunk as Buffer);
+      }
+      return Buffer.concat(chunks);
+    })();
+    bodies.set(req, body);
+  }
+  return body;
+}
+
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
   const type = req.headers["content-type"] ?? "";
   if (!type.toLowerCase().includes("application/json")) {
     throw new HttpError(415, 'Send JSON with "Content-Type: application/json".');
   }
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    if (size > MAX_BODY) throw new HttpError(413, "Request body is too large.");
-    chunks.push(chunk as Buffer);
-  }
-  const text = Buffer.concat(chunks).toString("utf8");
+  const text = (await readBody(req)).toString("utf8");
   if (!text.trim()) return {};
   try {
     const parsed = JSON.parse(text) as unknown;
@@ -254,6 +272,14 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     if (!options.prove) throw new HttpError(404, "Not found");
     if (!NONCE.test(nonce)) throw new HttpError(400, '"nonce" must be 64 hexadecimal digits.');
     send(ctx.res, 200, options.prove(nonce, `127.0.0.1:${ctx.port}`));
+  }, "anyone");
+  // The same for a chat before it reports: on this connection, for one message.
+  const chats = options.chatKey ? chatTalk(options.chatKey) : undefined;
+  route("GET", "/api/proof/chat", (ctx) => {
+    const nonce = ctx.url.searchParams.get("nonce") ?? "";
+    if (!chats) throw new HttpError(404, "Not found");
+    if (!NONCE.test(nonce)) throw new HttpError(400, '"nonce" must be 64 hexadecimal digits.');
+    send(ctx.res, 200, chats.hello(ctx.req.socket, nonce, `127.0.0.1:${ctx.port}`));
   }, "anyone");
   route("GET", "/api/projects", (ctx) => send(ctx.res, 200, { projects: manager.list() }));
   route("POST", "/api/projects", async (ctx) => {
@@ -473,12 +499,19 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
       throw new HttpError(401, "The tracker answers only to the app's control token. Open the tracker from the desktop app or from the link printed by `aitrack serve` (a new one each time it starts).");
     }
   };
-  /** Reports and hooks: the report key, the control token, or a program of this user that has no key yet. */
+  /** Reports and hooks: who shows the chats' key, the control token, or a program of this user from before there was a key. */
   const chat = async (ctx: Ctx): Promise<void> => {
-    if (opens(ctx, options.reportKey) || opens(ctx, options.controlToken)) return;
+    const proof = ctx.req.headers["x-aitrack-proof"];
+    if (chats && typeof proof === "string") {
+      const answer = chats.take(ctx.req.socket, proof, ctx.req.method ?? "", ctx.req.url ?? "", await readBody(ctx.req));
+      if (!answer) throw new HttpError(401, "This is not a proof of the chats' key.");
+      proofs.set(ctx.res, answer);
+      return;
+    }
+    if (opens(ctx, options.controlToken)) return;
     const { remoteAddress, remotePort, localAddress, localPort } = ctx.req.socket;
     if (options.ownCaller && (await options.ownCaller({ remoteAddress, remotePort, localAddress, localPort })) && !ctx.req.socket.destroyed) return;
-    throw new HttpError(401, "Reports and hooks need the tracker's report key (the file report-key in its data folder: curl -H @<file>).");
+    throw new HttpError(401, "Reports and hooks have to show the chats' key: send them with the program \"tell\" in the tracker's data folder.");
   };
   const generator = () => {
     if (!options.generator) throw new HttpError(404, "Not available.");
@@ -910,18 +943,19 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   route("GET", "/api/runs/:id/log", (ctx, [id]) =>
     send(ctx.res, 200, runs().log(decodeURIComponent(id!), Number(ctx.url.searchParams.get("after") ?? 0) || 0)),
   );
+  /** Who sends a hook: in the address; in a header from hooks of before the chats' key. */
+  const sender = (ctx: Ctx, name: "chat" | "project" | "run"): string | undefined => {
+    const header = ctx.req.headers[`x-aitrack-${name}`];
+    return ctx.url.searchParams.get(name)?.trim() || (typeof header === "string" ? header.trim() : "") || undefined;
+  };
   // Hooks from sessions opened by hand. They only move a task's status, like a report does.
   route("POST", "/api/hook", async (ctx) => {
     const body = await readJson(ctx.req);
-    const header = (name: string) => {
-      const v = ctx.req.headers[name];
-      return typeof v === "string" && v.trim() ? v.trim() : undefined;
-    };
     const signal = normalizeHook(body, {
       tool: ctx.url.searchParams.get("tool") ?? undefined,
-      chat: header("x-aitrack-chat"),
-      project: header("x-aitrack-project"),
-      runId: header("x-aitrack-run"),
+      chat: sender(ctx, "chat"),
+      project: sender(ctx, "project"),
+      runId: sender(ctx, "run"),
     });
     if (!signal || !options.runs) {
       send(ctx.res, 200, { handled: false, detail: "Ignored." });
@@ -934,11 +968,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   // under the manager's full authority, or nothing (the prompt shows as usual).
   route("POST", "/api/hook/permission", async (ctx) => {
     const body = await readJson(ctx.req);
-    const header = (name: string) => {
-      const v = ctx.req.headers[name];
-      return typeof v === "string" && v.trim() ? v.trim() : undefined;
-    };
-    const ask = readPermissionAsk(body, { chat: header("x-aitrack-chat"), project: header("x-aitrack-project") });
+    const ask = readPermissionAsk(body, { chat: sender(ctx, "chat"), project: sender(ctx, "project") });
     send(ctx.res, 200, ask && options.runs ? await options.runs.permission(ask) : {});
   }, "chat");
 

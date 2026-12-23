@@ -193,7 +193,7 @@ describe.skipIf(process.platform === "win32")("beside the installed app", () => 
     // The chat: keeps its prompt and variables, fires a hook pasted from the installed app's
     // settings, then sends its report to the address the prompt gives.
     const { hooks } = running!.runs.state(key);
-    const personal = JSON.parse(hooks.claude.replaceAll(url, installedUrl)).hooks.Stop[0].hooks[0].command as string;
+    const personal = JSON.parse(hooks!.claude.replaceAll(url, installedUrl)).hooks.Stop[0].hooks[0].command as string;
     const seen = path.join(home, "seen.json");
     const cli = path.join(home, "chat.mjs");
     writeFileSync(
@@ -204,26 +204,31 @@ import { writeFileSync } from "node:fs";
 let prompt = "";
 for await (const c of process.stdin) prompt += c;
 const hook = execFileSync("sh", ["-c", ${JSON.stringify(personal.replace(">/dev/null 2>&1 || true", ""))}], { input: JSON.stringify({ hook_event_name: "Stop", session_id: "s", cwd: process.cwd() }), encoding: "utf8" });
-const to = /https?:\\/\\/[^\\s"']+\\/api\\/report/.exec(prompt)[0];
+const command = /^'.*' report --server \\S+/m.exec(prompt)[0];
+const to = /https?:\\/\\/\\S+/.exec(command)[0];
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("AITRACK_")));
 writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ prompt, env, hook, to, cwd: process.cwd() }));
 const report = { project: env.AITRACK_PROJECT, task: env.AITRACK_TASK, agent: env.AITRACK_CHAT, status: "done", summary: "ok", verify: "ok" };
-await fetch(to, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(report) });
+execFileSync("sh", ["-c", command], { input: JSON.stringify(report) });
 `,
     );
     chmodSync(cli, 0o755);
+    const hooked: unknown[] = [];
+    const hook = running!.runs.hook.bind(running!.runs);
+    running!.runs.hook = (signal) => (hooked.push(signal), hook(signal));
     const { task, chat } = ready(key);
     await post(`/api/projects/${key}/runners/${chat}`, { runner: { provider: "codex", binary: cli } });
     await post(`/api/projects/${key}/tasks/${task}/run`, {});
     await expect.poll(() => running!.manager.context(key).board.byId.get(task)!.status, { timeout: 15_000 }).toBe("done");
 
     const told = JSON.parse(readFileSync(seen, "utf8"));
-    expect(told.to).toBe(`${url}/api/report`);
+    expect(told.to).toBe(url);
     expect(told.prompt).not.toContain(":4317");
     expect(told.env).toMatchObject({ AITRACK_SERVER: url, AITRACK_CHAT: chat, AITRACK_TASK: task, AITRACK_DATA_DIR: path.join(home, ".aitrack-test") });
     expect(told.env.AITRACK_RUN).not.toBe("r-real");
-    // Its own tracker answered the hook: it knows the run.
-    expect(JSON.parse(told.hook)).toMatchObject({ detail: "Run managed by the tracker." });
+    // Its own tracker got the hook, with its own key, and it says nothing to the chat.
+    expect(told.hook).toBe("");
+    expect(hooked).toEqual([expect.objectContaining({ event: "stop", runId: told.env.AITRACK_RUN })]);
     expect(told.cwd).toContain(".aitrack-test");
 
     await running!.close();
@@ -243,8 +248,8 @@ await fetch(to, { method: "POST", headers: { "content-type": "application/json" 
     await post(`/api/projects/${key}/runners/${chat}`, { runner: { provider: "claude", binary: process.execPath, terminal: true } });
     await post(`/api/projects/${key}/tasks/${task}/run`, {});
     expect(scripts).toHaveLength(1);
-    expect(scripts[0]).toContain(`${running!.url}/api/hook?tool=claude`);
-    expect(scripts[0]).toContain(`${running!.url}/api/hook/permission?tool=claude`);
+    expect(scripts[0]).toContain(`hook --tool claude --server`);
+    expect(scripts[0]).toContain(`permission --tool claude --server`);
     expect(scripts[0]).toContain(`export AITRACK_SERVER='${running!.url}'`);
     expect(scripts[0]).not.toContain(":4317");
     expect(scripts[0]).not.toContain(installedUrl);
@@ -258,7 +263,7 @@ await fetch(to, { method: "POST", headers: { "content-type": "application/json" 
       process.env.AITRACK_PORT = String(port);
       const key = await open();
       expect(running!.port).toBeGreaterThan(port);
-      expect(running!.manager.taskPrompt(key, ready(key).task)).toContain(`http://127.0.0.1:${running!.port}/api/report`);
+      expect(running!.manager.taskPrompt(key, ready(key).task)).toContain(`tell' report --server http://127.0.0.1:${running!.port} `);
       expect(running!.manager.detail(key).serverUrl).toBe(running!.url);
     } finally {
       await new Promise((r) => taken.close(r));
