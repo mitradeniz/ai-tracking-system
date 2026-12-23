@@ -376,7 +376,7 @@ The AI chats and the manager run on your computers, never on the server. Everyth
 | **An Android phone** | Android 12 or newer, and a USB cable that carries data. The app is in no store: you build it and put it on the phone. |
 | **To build it** | JDK 17 or newer and the Android SDK with platform 37.1. [Android Studio](https://developer.android.com/studio) installs both. |
 
-**1 · The hub.** Create the server with these lines as its launch script, with your own name in place of `hub.example.com`, or run them on it as root:
+**1 · The hub.** Create the server with these lines as its launch script, with your own name in place of `hub.example.com`, or run them on it as root. Without a name the script stops and changes nothing:
 
 ```sh
 #!/bin/sh

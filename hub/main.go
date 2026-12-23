@@ -1,6 +1,6 @@
 // Command aitrack-hub is the cloud hub of AI Tracking System. It uses Go's standard library only.
 //
-//	aitrack-hub -addr 127.0.0.1:8080 -data ./data -id hub.aitrackingsystem.com
+//	aitrack-hub -addr 127.0.0.1:8080 -data ./data -id hub.example.com
 //
 // Every flag can also be set in the environment (AITRACK_HUB_ADDR, AITRACK_HUB_DATA, AITRACK_HUB_ID,
 // AITRACK_HUB_TRUST_PROXY, AITRACK_HUB_HSTS). Serve it behind a TLS-terminating reverse proxy

@@ -60,7 +60,7 @@
     },
     {
       "name": "auth",
-      "aud": "hub.aitrackingsystem.com",
+      "aud": "hub.example.com",
       "types": [
         "auth"
       ],
@@ -68,15 +68,15 @@
         "v": 1,
         "alg": "ES256",
         "kid": "d_-sxyiIdb8qMCLU2KbNMK4A",
-        "payload": "eyJ0eXAiOiJhdXRoIiwianRpIjoidmVjdG9yLWF1dGgtMDAwMDAxIiwiaWF0IjoxODAwMDAwMDAwMDAwLCJleHAiOjE4MDAwMDAwMzAwMDAsImF1ZCI6Imh1Yi5haXRyYWNraW5nc3lzdGVtLmNvbSIsImJvZHkiOnsiY2hhbGxlbmdlIjoiWTJoaGJHeGxibWRsTFdadmNpMTBaWE4wY3cifX0",
-        "sig": "k0LXGLiggw0P1azDha9_go3SYbd-E-UM-hKfKJSUZ19iFlt-TMbvSPE1WZ_3J0h4Kh4Iro7XHftLqGRFcrSjWw"
+        "payload": "eyJ0eXAiOiJhdXRoIiwianRpIjoidmVjdG9yLWF1dGgtMDAwMDAxIiwiaWF0IjoxODAwMDAwMDAwMDAwLCJleHAiOjE4MDAwMDAwMzAwMDAsImF1ZCI6Imh1Yi5leGFtcGxlLmNvbSIsImJvZHkiOnsiY2hhbGxlbmdlIjoiWTJoaGJHeGxibWRsTFdadmNpMTBaWE4wY3cifX0",
+        "sig": "mEtLxQupTFqbY51zVsLhXa5oqJWVC36FipV9xthNKm9vtGKqDcS-Ci9jmBO-fsiiYdtrOLNgKLSwr3cbrZLV9w"
       },
       "payload": {
         "typ": "auth",
         "jti": "vector-auth-000001",
         "iat": 1800000000000,
         "exp": 1800000030000,
-        "aud": "hub.aitrackingsystem.com",
+        "aud": "hub.example.com",
         "body": {
           "challenge": "Y2hhbGxlbmdlLWZvci10ZXN0cw"
         }
