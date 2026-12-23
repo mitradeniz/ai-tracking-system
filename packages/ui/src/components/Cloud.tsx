@@ -244,7 +244,7 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
       {signs ? (
         <div className="cloud-code">
           <span className="small muted">
-            {t("cloud_thisCode", { name: view.name ?? "" })} <InfoTip text={t("cloud_thisCodeHint")} />
+            {t("cloud_thisCode", { name: view.name ?? "" })} <InfoTip align="center" text={t("cloud_thisCodeHint")} />
           </span>
           <b className="mono">{view.code}</b>
           {view.keys && <span className="small muted">{t(view.keys === "keychain" ? "cloud_keys_keychain" : "cloud_keys_file")}</span>}
