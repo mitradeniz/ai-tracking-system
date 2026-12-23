@@ -507,6 +507,27 @@ describe("agent runners", () => {
     }
   });
 
+  it("leaves only a task the person stopped alone, not a chat's question that begins with the same words", { timeout: 20000 }, async () => {
+    process.env.FAKE_FORMAT = "claude";
+    process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [{ type: "leave", task: "T1", message: "The backups are yours to decide." }], summary: "Looked." });
+    try {
+      await call("POST", "/api/report", { project: "demo", task: "T3", agent: "b", status: "blocked", reason: "Stopped from the tracker. Reply to continue or send it again." });
+      await call("POST", "/api/report", { project: "demo", task: "T1", agent: "a", status: "blocked", reason: "Stopped from the tracker. May I delete the backups?" });
+      let log = (await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "claude", binary: FAKE, resumeStopped: false })).json.log;
+      for (let i = 0; i < 150 && log[0]?.state !== "done"; i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        log = (await call("GET", `/api/projects/${key}/runners`)).json.manager.log;
+      }
+      expect(log[0]).toMatchObject({ state: "done", forYou: ["T1: The backups are yours to decide."] });
+      const { stdin } = (await invocations()).find((i) => i.stdin.includes("You are the manager"))!;
+      expect(stdin).toMatch(/^### T1 .* · blocked$/m);
+      expect(stdin).toContain("Reason: Stopped from the tracker. May I delete the backups?");
+      expect(stdin).not.toMatch(/^### T3 /m);
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
   it("approves finished work for the person only when allowed, and never work with open problems", async () => {
     process.env.FAKE_FORMAT = "claude";
     process.env.FAKE_MANAGER_ANSWER = JSON.stringify({

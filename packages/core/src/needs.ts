@@ -101,7 +101,21 @@ const AUTO_MODE = /auto mode|invalid[^\n]{0,80}permission-mode|permission-mode[^
 
 /** What the tracker writes when a chat stopped without a question of its own. */
 export const WAITING_FOR_REPLY = "Waiting for your reply.";
-const NO_QUESTION = (reason: string) => reason === WAITING_FOR_REPLY || reason.startsWith("Stopped from") || reason.startsWith("The run stopped");
+/** The person stopped it. */
+export const STOPPED_BY_PERSON = "Stopped from the tracker. Reply to continue or send it again.";
+/** The app closed while it ran: written as it closes, or when it starts again and finds the run it left. */
+export const APP_CLOSED = "The run stopped when the app closed. Reply to continue or send it again.";
+export const APP_HAD_CLOSED = "The run stopped when the app closed. Send it again or reply to continue.";
+
+/**
+ * Who stopped a run, when the reason is the tracker's own sentence about it. Only the whole text counts, as on
+ * the phone (mobile/shared, Reason.kt): a chat's own words may begin the same way and ask something.
+ */
+export function stoppedBy(reason: string | null | undefined): "person" | "app" | undefined {
+  if (reason === STOPPED_BY_PERSON || reason === "Stopped from the tracker.") return "person";
+  return reason === APP_CLOSED || reason === APP_HAD_CLOSED ? "app" : undefined;
+}
+const asksNothing = (reason: string) => reason === WAITING_FOR_REPLY || stoppedBy(reason) !== undefined;
 
 type HowItRuns = Pick<PersonView, "runs" | "chats" | "planned">;
 
@@ -156,7 +170,7 @@ export function problemsOfTask(view: HowItRuns, task: TaskSnapshot): TaskProblem
     else if (!told) out.unshift({ from: "failed", reason, run: byRun });
   }
   // The chat's own question, unless it already wrote down what it needs as problems.
-  if (s.status === "blocked" && s.reason && !said && !goesOnByItself(s) && !NO_QUESTION(s.reason)) {
+  if (s.status === "blocked" && s.reason && !said && !goesOnByItself(s) && !asksNothing(s.reason)) {
     const permission = rights ? undefined : neededPermission({ title: s.reason }, provider);
     out.unshift({ from: "reason", reason: s.reason, ...(permission && { permission }) });
   }

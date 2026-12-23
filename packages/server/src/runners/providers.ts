@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { CLI_NAMES, type CliName } from "@aitrack/core";
 import { isSessionId } from "./hooks.ts";
 import { asArgument } from "./terminal.ts";
 
@@ -153,7 +154,8 @@ export interface ModelChoice {
 
 export interface ProviderInfo {
   id: ProviderId;
-  name: string;
+  /** The core knows it too: the reason of a used up limit is read back by it. */
+  name: CliName;
   /** Models offered when the CLI cannot list its own; aliases that follow the latest versions. */
   models: ModelChoice[];
   /** Effort levels the CLI accepts; empty when it has no such option. */
@@ -169,7 +171,7 @@ export interface ProviderInfo {
 export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
   codex: {
     id: "codex",
-    name: "Codex CLI",
+    name: CLI_NAMES.codex,
     bin: "codex",
     models: [],
     efforts: ["low", "medium", "high", "xhigh", "max"],
@@ -182,7 +184,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
   },
   claude: {
     id: "claude",
-    name: "Claude Code",
+    name: CLI_NAMES.claude,
     bin: "claude",
     models: [
       { id: "fable", label: "Fable" },
@@ -200,7 +202,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
   },
   copilot: {
     id: "copilot",
-    name: "GitHub Copilot CLI",
+    name: CLI_NAMES.copilot,
     bin: "copilot",
     models: [{ id: "auto", label: "Auto" }],
     efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
@@ -213,7 +215,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
   },
   antigravity: {
     id: "antigravity",
-    name: "Antigravity CLI",
+    name: CLI_NAMES.antigravity,
     // Google Antigravity's CLI (agy), which follows Gemini CLI. Its models (Gemini, Claude, GPT) are
     // the ones the signed-in account may use: `agy models` lists them (see modelsOf in env.ts).
     bin: "agy",
@@ -228,7 +230,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
   },
   gemini: {
     id: "gemini",
-    name: "Gemini CLI",
+    name: CLI_NAMES.gemini,
     bin: "gemini",
     models: [
       { id: "auto", label: "Auto" },
@@ -246,7 +248,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
   },
   cursor: {
     id: "cursor",
-    name: "Cursor CLI",
+    name: CLI_NAMES.cursor,
     // Installed as "cursor-agent"; newer installs also call it "agent" (see cursorAgent in env.ts).
     bin: "cursor-agent",
     models: [{ id: "auto", label: "Auto" }],
@@ -260,7 +262,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
   },
   deepseek: {
     id: "deepseek",
-    name: "DeepSeek CLI",
+    name: CLI_NAMES.deepseek,
     // DeepSeek Harness (npm @deepseek-ai/dsh); its one-shot "headless" profile runs a task.
     bin: "dsh",
     models: [
@@ -277,7 +279,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
   },
   custom: {
     id: "custom",
-    name: "Custom command",
+    name: CLI_NAMES.custom,
     bin: null,
     models: [],
     efforts: [],

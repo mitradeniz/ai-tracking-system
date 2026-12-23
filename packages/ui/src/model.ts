@@ -1,5 +1,5 @@
 import type { Agent, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
-import { modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
+import { modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
 import type { ChatRunner, CloudView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
@@ -94,7 +94,6 @@ export function agentName(model: Model, id: string | null | undefined): string {
   return model.agent.get(id)?.name ?? id;
 }
 
-/** Reasons the tracker writes itself, shown in the UI language. */
 /** When a CLI's usage limit resets, as a short local time: "15:00", or "Mon 09:00" on another day. */
 export function untilText(until: number): string {
   const d = new Date(until);
@@ -102,12 +101,13 @@ export function untilText(until: number): string {
   return d.toLocaleString(undefined, today ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+/** Reasons the tracker writes itself, shown in the UI language. Any other is a chat's own words, also one that only begins like these: it stays as it is. */
 export function localReason(reason: string, t: T): string {
   const limit = parseLimitReason(reason);
   if (limit) return t("run_reason_limit", { cli: limit.cli, time: untilText(limit.until) });
   if (reason === WAITING_FOR_REPLY) return t("run_state_waiting");
-  if (reason.startsWith("Stopped from the tracker.")) return t("run_reason_stopped");
-  if (reason.startsWith("The run stopped when the app closed.")) return t("run_reason_closed");
+  const stopped = stoppedBy(reason);
+  if (stopped) return t(stopped === "person" ? "run_reason_stopped" : "run_reason_closed");
   if (reason.startsWith("Needs you: ")) return t("run_reason_needs", { message: reason.slice(11) });
   const unread = "Its report could not be read, so the tracker did not take it: ";
   if (reason.startsWith(unread)) return t("run_reason_unreadReport", { why: reason.slice(unread.length) });
