@@ -14,13 +14,14 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
-class HubException(val status: Int, message: String) : Exception(message)
+/** The hub refused, or answered with something that is none. Its own words are not kept: nothing of them may come to a screen. */
+class HubException(val status: Int) : Exception("HTTP $status")
 
 @Serializable
 data class Registered(val kid: String, val state: String, val pairUntil: Long? = null)
 
-@Serializable
-data class HubProject(val id: String, val name: String)
+/** As many projects as the hub keeps (maxProjects in hub/server). */
+const val MAX_PROJECTS = 200
 
 @Serializable
 data class DocRev(val rev: Long = 0, val at: Long = 0, val by: String = "", val body: JsonElement? = null)
@@ -52,7 +53,7 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
                 continue
             }
             val parsed = runCatching { json.parseToJsonElement(res.body) }.getOrElse { JsonObject(emptyMap()) }
-            if (res.status !in 200..299) throw HubException(res.status, text(parsed, "error") ?: "HTTP ${res.status}")
+            if (res.status !in 200..299) throw HubException(res.status)
             return parsed
         }
     }
@@ -80,9 +81,9 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
     }
 
     suspend fun signIn() {
-        val challenge = text(call("POST", "v1/auth/challenge", buildJsonObject { put("kid", signer.kid) }, auth = false), "challenge") ?: throw HubException(502, "no challenge")
+        val challenge = text(call("POST", "v1/auth/challenge", buildJsonObject { put("kid", signer.kid) }, auth = false), "challenge") ?: throw HubException(502)
         val env = signer.envelope("auth", hubId, buildJsonObject { put("challenge", challenge) }, nowMillis(), Confirm.SignIn)
-        token = text(call("POST", "v1/auth/session", wrapped("envelope", env), auth = false), "token") ?: throw HubException(502, "no session")
+        token = text(call("POST", "v1/auth/session", wrapped("envelope", env), auth = false), "token") ?: throw HubException(502)
     }
 
     /** Signs in when there is no session yet: before something else is signed, whose time would run meanwhile. */
@@ -123,7 +124,9 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
         call("POST", "v1/devices/approve", wrapped("envelope", signer.envelope("device.trust", "*", body, nowMillis(), what)))
     }
 
-    suspend fun projects(): List<HubProject> = json.decodeFromJsonElement(call("GET", "v1/projects").jsonObject.getValue("projects"))
+    /** Their ids, as the hub lists them: only what is one, each once, and no more than the hub itself keeps. */
+    suspend fun projects(): List<String> =
+        call("GET", "v1/projects").jsonObject.getValue("projects").jsonArray.mapNotNull { text(it, "id")?.takeIf(::isProjectId) }.distinct().take(MAX_PROJECTS)
 
     /** A device that cannot be read is left out: the others still count. */
     suspend fun devices(): List<HubDevice> =
@@ -138,7 +141,8 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
     suspend fun lead(project: String): String? = text(call("GET", "v1/projects/$project/leases/lead"), "holder")?.ifEmpty { null }
 
     /**
-     * Sends a command signed by this phone and closed for the computer it is for; returns its id. "first": done once this is
+     * Sends a command signed by this phone and closed for the computer it is for; returns its id, which is the one this phone
+     * signed: an answer to another command must not pass for one to this, whatever id the hub says back. "first": done once this is
      * signed and before it goes. "uploads": that puts images on the hub, so what is signed holds longer.
      */
     suspend fun command(to: TrustedDevice, project: String, action: String, args: JsonObject = JsonObject(emptyMap()), what: Confirm? = null, uploads: Boolean = false, first: (suspend () -> Unit)? = null): String {
@@ -150,7 +154,8 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
             first()
             if (uploads && nowMillis() - made >= Protocol.MAX_VALIDITY_MS) throw NoticeException(Say.TooSlow)
         }
-        return text(call("POST", "v1/commands", wrapped("envelope", env)), "jti") ?: throw HubException(502, "no answer")
+        call("POST", "v1/commands", wrapped("envelope", env))
+        return Payload.read(env.payload)!!.text("jti")!!
     }
 
     /** How a command went, as the stream would have said it; null: not known (yet). */

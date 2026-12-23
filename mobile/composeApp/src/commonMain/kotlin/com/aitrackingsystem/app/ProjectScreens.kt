@@ -82,7 +82,7 @@ fun ProjectsScreen(state: UiState, desk: Desk) = Scrolling(gap = 14) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Eye(p.ring().ifEmpty { listOf(RingPart.Wait) }, p.eye(state), 84.dp, gaze = EyeGaze.Right, spoken = false)
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Title(p.name, 17.sp)
+                Title(p.shownName(), 17.sp)
                 Text(p.line(state))
                 p.computerName?.let { Small(stringResource(Res.string.project_managed, it)) }
                 if (p.stale(state) || p.board?.newer == true) BoardAge(p, state)
@@ -106,13 +106,17 @@ private fun Legend(ring: List<RingPart>) {
     }
 }
 
+/** Its name; before a board of it was opened the app's own words, as an id is only what the hub says. */
+@Composable
+fun ProjectView.shownName(): String = name.ifEmpty { stringResource(Res.string.project_unopened) }
+
 @Composable
 fun ProjectScreen(view: ProjectView, state: UiState, desk: Desk) = Scrolling {
     BackTo(stringResource(Res.string.nav_projects)) { desk.go(Place.Projects) }
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
         Eye(view.ring().ifEmpty { listOf(RingPart.Wait) }, view.eye(state), 116.dp, gaze = EyeGaze.Down, spoken = false)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Title(view.name, 22.sp)
+            Title(view.shownName(), 22.sp)
             Text(view.line(state))
         }
     }

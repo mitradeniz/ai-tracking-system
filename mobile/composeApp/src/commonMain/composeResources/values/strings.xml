@@ -110,6 +110,7 @@
     <string name="board_old">This board is old: %1$s wrote it %2$s. It may be different now.</string>
     <string name="board_quiet">%1$s wrote this board %2$s. Nothing newer has come since.</string>
     <string name="board_newer">The app on this computer is newer than the one on your phone. Update the phone's app: some of this may be missing or wrong.</string>
+    <string name="project_unopened">A project not opened yet</string>
     <string name="project_no_board">No board has come yet</string>
     <string name="project_talk">Write to the manager</string>
     <string name="project_stop_all">Stop all runs</string>
@@ -233,6 +234,7 @@
     <string name="say_unreachable">The hub cannot be reached. Check the address and the internet.</string>
     <string name="say_hub_busy">The hub has too many requests from your network right now. Leave it as it is: the app tries again by itself.</string>
     <string name="say_hub_refused">The hub did not take it.</string>
+    <string name="say_hub_later">The hub cannot take it right now. Try again in a minute.</string>
     <string name="say_nobody_left">The hub removed nothing, because no device that can approve others would be left. Approve another computer first, then try again.</string>
     <string name="say_clock">The hub did not take it: this phone's clock is wrong.</string>
     <string name="say_not_sent">Not sent: there is no connection to your computer.</string>

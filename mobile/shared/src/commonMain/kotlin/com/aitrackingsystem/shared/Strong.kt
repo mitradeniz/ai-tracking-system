@@ -47,8 +47,17 @@ data class Newcomer(val kid: String, val name: String, val kind: String, val str
     val computer: Boolean get() = kind == "node"
 }
 
+/** Something that could be read as a device's code: four times four, together or apart, with a digit in it. */
+private val LIKE_A_CODE = Regex("(?<![0-9A-Za-z])(?=[^0-9]*[0-9])[0-9A-Za-z]{4}(?:[^0-9A-Za-z]*[0-9A-Za-z]{4}){3}(?![0-9A-Za-z])")
+
+/**
+ * A device's name when only the hub says it, as for the computer whose code was typed. It is shorter, and one that holds what
+ * looks like a code is not repeated: the person is asked for codes, and must not find another one in a name.
+ */
+internal fun hubName(s: String): String = plainName(s).take(40).trim().let { if (it.isEmpty() || LIKE_A_CODE.containsMatchIn(it)) "device" else it }
+
 /** What one device sent as its name, without what could move a cursor or hide text. */
-internal fun plainName(s: String): String = s.filterNot { it.isISOControl() || it.category == CharCategory.FORMAT }.trim().take(80).ifEmpty { "device" }
+internal fun plainName(s: String): String = s.let(::seenText).replace(Regex("\\s+"), " ").take(80).ifEmpty { "device" }
 
 /**
  * What the phone does with the key that asks for the person at each signature. For the hub and the computers that key is a

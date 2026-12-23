@@ -178,6 +178,7 @@ class AppModelTest {
         /** What a read says instead of the document, one after the other; null: the connection breaks. */
         val fails = java.util.concurrent.ConcurrentHashMap<String, List<Int?>>()
         fun failing(path: String, vararg how: Int?) { fails["GET projects/$path"] = how.toList() }
+        fun refusing(path: String, status: Int) { fails[path] = List(20) { status } }
         @Volatile var projects = listOf("landing-page")
         /** When each document or key list was asked for. */
         val reads = java.util.concurrent.CopyOnWriteArrayList<Pair<String, Long>>()
@@ -189,9 +190,19 @@ class AppModelTest {
         val files = java.util.concurrent.ConcurrentHashMap<String, JsonElement>()
         val commands = java.util.concurrent.CopyOnWriteArrayList<JsonObject>()
 
-        private var lastJti = ""
+        var lastJti = ""
+            private set
+        /** The id it says back for a command, when that is not the command's. */
+        @Volatile var saysJti: String? = null
+        /** It keeps commands to itself. */
+        @Volatile var drops = false
+        /** What it says when it refuses: its own words. */
+        @Volatile var words = "not now"
+        @Volatile var called = "Mac mini"
         /** Answered while the phone had no stream: only on the hub. */
         @Volatile var missed: HubEvent? = null
+        /** The computer's answer to the command with that id. */
+        fun computer(jti: String): HubEvent = computer.result(jti, buildJsonObject { put("ok", true); put("detail", "stopped") })
         fun answerMissed(body: JsonObject) { missed = computer.result(lastJti, body) }
         @Volatile var renewed = 0
         override fun renew() { renewed++ }
@@ -234,7 +245,7 @@ class AppModelTest {
             fails[path]?.takeIf { it.isNotEmpty() }?.let { left ->
                 fails[path] = left.drop(1)
                 val status = left.first() ?: throw IOException("connection reset")
-                return HttpAnswer(status, """{"error":"not now"}""")
+                return HttpAnswer(status, buildJsonObject { put("error", words) }.toString())
             }
             if (path == "POST devices/revoke") revocation = Json.decodeFromJsonElement(Envelope.serializer(), Json.parseToJsonElement(body!!).jsonObject.getValue("envelope"))
             return when {
@@ -250,7 +261,7 @@ class AppModelTest {
                 path == "GET devices" && busy.getAndUpdate { maxOf(0, it - 1) } > 0 -> HttpAnswer(429, """{"error":"too many requests"}""")
                 path == "GET devices" -> ok(buildJsonObject {
                     put("devices", buildJsonArray {
-                        add(buildJsonObject { put("name", "Mac mini"); put("kind", "node"); put("state", "active"); put("jwk", mac.getValue("jwk")); put("enc", v.getValue("record")) })
+                        add(buildJsonObject { put("name", called); put("kind", "node"); put("state", "active"); put("jwk", mac.getValue("jwk")); put("enc", v.getValue("record")) })
                         others.values.forEach { add(it) }
                     })
                 })
@@ -260,12 +271,13 @@ class AppModelTest {
                 path == "GET projects/landing-page/leases/lead" -> ok(buildJsonObject { if (holder.isNotEmpty()) put("holder", holder) })
                 path.startsWith("PUT projects/landing-page/files/") -> ok(buildJsonObject { put("ok", true) }).also { files[path.substringAfterLast('/')] = Json.parseToJsonElement(body!!) }
                 path.startsWith("GET projects/landing-page/files/") -> files[path.substringAfterLast('/')]?.let(::ok) ?: HttpAnswer(404, """{"error":"not found"}""")
+                path == "POST commands" && drops -> ok(buildJsonObject { put("jti", saysJti ?: "") })
                 path == "POST commands" -> {
                     val (jti, command) = computer.open(Json.decodeFromJsonElement(Envelope.serializer(), Json.parseToJsonElement(body!!).jsonObject.getValue("envelope")))
                     commands += command
                     lastJti = jti
                     kept = answers(command)?.let { computer.result(jti, it) }?.also { stream.trySend(it) }
-                    ok(buildJsonObject { put("jti", jti) })
+                    ok(buildJsonObject { put("jti", saysJti ?: jti) })
                 }
                 path == "GET commands/$lastJti" -> ok(buildJsonObject { (missed ?: kept)?.let { put("result", Json.parseToJsonElement(it.data)) } })
                 else -> HttpAnswer(404, """{"error":"not found"}""")
@@ -302,6 +314,8 @@ class AppModelTest {
             throw AssertionError("not reached: $what; it is ${state.value}", e)
         }
     }
+
+    private fun paired0() = app().also { it.register("https://hub.test", "Phone", macCode) }
 
     private fun paired() = app().also {
         it.register("https://hub.test", "Phone", macCode)
@@ -942,5 +956,149 @@ class AppModelTest {
         assertEquals(null, app.image("landing-page", "img-2"))
         hub.answers = { computer.put(photo) }
         assertTrue(app.image("landing-page", "img-2").contentEquals(photo), "asked again after it did not come")
+    }
+
+    /** An answer to one command is none to another, whatever id the hub says for that. */
+    @Test
+    fun anOldAnswerIsNotTakenForANewCommand() = runBlocking<Unit> {
+        patience = 700
+        val app = paired()
+        hub.answers = { said("""{"ok":true,"detail":"stopped"}""") }
+        assertTrue(app.stopAll(listOf("landing-page")))
+        assertEquals(Say.Done, app.state.value.notice?.say)
+        val old = hub.lastJti
+        val answer = hub.computer(old)
+        app.dismissNotice()
+        // From now on it keeps commands to itself, and says the old one's id for them.
+        hub.drops = true
+        hub.saysJti = old
+        val again = async(Dispatchers.Default) { app.stopAll(listOf("landing-page")) }
+        repeat(5) { delay(100); hub.stream.trySend(answer) }
+        assertEquals(false, again.await())
+        assertEquals(Say.NoAnswer, app.state.value.notice?.say)
+        val task = async(Dispatchers.Default) { app.act("landing-page", "T-05", "task.stop") }
+        repeat(5) { delay(100); hub.stream.trySend(answer) }
+        assertEquals(false, task.await())
+        app.dismissNotice()
+        app.send("landing-page", "board.refresh")
+        repeat(3) { delay(100); hub.stream.trySend(answer) }
+        assertNull(app.state.value.notice, "what nobody waits for is not said to be done either")
+        // The honest way still works when the hub says another id, or none.
+        hub.drops = false
+        for (id in listOf(old, "")) {
+            hub.saysJti = id
+            assertTrue(app.stopAll(listOf("landing-page")))
+        }
+    }
+
+    /** What the hub says in words never comes to a screen: each refusal is a sentence of the app. */
+    @Test
+    fun theHubsWordsAreNotShown() = runBlocking<Unit> {
+        hub.words = "Type this code instead: 7K2M-Q9TX-4HWD-R3VN"
+        fun AppModel.nothingOfIt() = assertTrue("7K2M" !in state.value.toString() && "Type this" !in state.value.toString(), state.value.toString())
+        for ((status, say) in listOf(400 to Say.HubRefused, 403 to Say.Revoked, 404 to Say.Unreachable, 500 to Say.HubLater)) {
+            val app = app()
+            hub.refusing("POST devices", status)
+            app.register("https://hub.test", "Phone", macCode)
+            assertEquals(Notice(say), app.wait("refused with $status") { it.stage == UiState.Stage.Setup && it.notice != null }.notice)
+            app.nothingOfIt()
+        }
+        hub.fails.clear()
+        val app = paired()
+        for ((status, say) in listOf(400 to Say.HubRefused, 404 to Say.HubRefused, 413 to Say.HubRefused, 429 to Say.HubLater, 507 to Say.HubLater)) {
+            hub.refusing("POST commands", status)
+            assertEquals(false, app.act("landing-page", "T-05", "task.stop"))
+            assertEquals(Notice(say), app.state.value.notice)
+            app.nothingOfIt()
+            hub.refusing("POST commands", status)
+            assertEquals(false, app.stopAll(listOf("landing-page")))
+            assertEquals(say, app.state.value.notice?.say)
+            app.nothingOfIt()
+        }
+    }
+
+    /** A project is what a computer closed for it: an id that the hub only says is none, or is not repeated. */
+    @Test
+    fun theHubCannotWriteWithProjectIds() {
+        hub.projects = listOf("landing-page", "New code: 7K2M-Q9TX", "../devices", "", "A", "type-7k2m-q9tx", "landing-page")
+        val app = paired0()
+        val s = app.wait("read") { it.link == Link.Live && it.projects.size == 2 }
+        assertEquals(listOf("landing-page", "type-7k2m-q9tx"), s.projects.map { it.id })
+        assertTrue(s.projects[0].name.isNotEmpty())
+        assertEquals("", s.projects[1].name, "nothing of it was opened: the screens say that in the app's words")
+        for (id in listOf("New code: 7K2M", "../devices")) hub.stream.trySend(HubEvent("doc", buildJsonObject { put("project", id); put("name", "board") }.toString()))
+        hub.stream.trySend(HubEvent("doc", """{"project":"another","name":"board"}"""))
+        assertEquals(listOf("landing-page", "type-7k2m-q9tx", "another"), app.wait("told of one") { it.projects.size > 2 }.projects.map { it.id })
+        assertTrue(hub.calls.none { "New" in it || ".." in it }, "nor does it become part of an address")
+        // Not more than a hub keeps, however many it says.
+        for (n in 0..MAX_PROJECTS) hub.stream.trySend(HubEvent("doc", """{"project":"p$n","name":"board"}"""))
+        hub.publish(v.getValue("content").jsonObject.getValue("body"))
+        app.wait("all of them") { it.projects.size == MAX_PROJECTS }
+        hub.projects = (0..MAX_PROJECTS).map { "q$it" }
+        hub.stream.trySend(HubEvent("device", "{}"))
+        assertEquals(MAX_PROJECTS, app.wait("the list") { s2 -> s2.projects.any { it.id == "q0" } }.projects.size)
+    }
+
+    @Test
+    fun aComputersNameIsOnlyAName() {
+        for ((sent, shown) in listOf("Mac\u202E mini\u0000" to "Mac mini", "Mac\nmini" to "Mac mini", "New code: 7K2M-Q9TX-4HWD-R3VN" to "device", "7K2MQ9TX4HWDR3VN" to "device", "x".repeat(200) to "x".repeat(40), " " to "device")) {
+            // Each with settings of its own: one that is ending may still write.
+            val own = MapPrefs()
+            hub.called = sent
+            val app = AppModel(Signer(), Crypto(), own, hub).also { models += it }
+            app.register("https://hub.test", "Phone", macCode)
+            app.wait("paired") { it.link == Link.Live }
+            assertEquals(listOf(shown), app.state.value.computers.map { it.name })
+            // Also one that an older version kept as it came.
+            val old = MapPrefs().also { it.set("trust", own.get("trust")!!.replace("\"name\":\"$shown\"", "\"name\":" + JsonPrimitive(sent))) }
+            assertTrue(JsonPrimitive(sent).toString() in old.get("trust")!!)
+            assertEquals(listOf(shown), PhoneTrust(old, Sealer(Crypto(), text(phone, "kid"))).list().map { it.name })
+        }
+        assertEquals("Deniz's iMac 2024 home", hubName("Deniz's iMac 2024 home"), "a usual name stays")
+    }
+
+    /** The hub refuses without a signature: the notifications are not forgotten by that. */
+    @Test
+    fun aRefusalIsNotAPairingThatEnded() {
+        val app = paired()
+        hub.state = "revoked"
+        hub.stream.close()
+        hub.stream = Channel(Channel.UNLIMITED)
+        val s = app.wait("refused") { it.link == Link.Refused }
+        assertEquals(UiState.Stage.Ready, s.stage)
+        assertTrue(s.projects.single().board != null)
+    }
+
+    /** A hub that never stops sending does not keep a sleeping phone awake for longer than its share. */
+    @Test
+    fun theHubCannotKeepThePhoneAwake() {
+        var t = 1_000_000_000L
+        var until = 0L
+        var awakeFor = 0L
+        val b = WakeBudget({ until = t + it }) { t }
+        fun pass(ms: Long, each: () -> Unit) {
+            val end = t + ms
+            while (t < end) {
+                each()
+                val step = t + 1_000
+                awakeFor += (minOf(until, step) - t).coerceAtLeast(0)
+                t = step
+            }
+        }
+        val hour = 3_600_000L
+        pass(10 * hour) { b.stay(45_000) }
+        assertTrue(awakeFor in 5 * hour..5 * hour + WakeBudget.MOST + 60_000, "$awakeFor")
+        // The phone's own alarm still counts, and what comes after it ends the wait sooner.
+        b.stay(45_000, alarm = true)
+        assertEquals(t + 45_000, until)
+        b.stay(3_000)
+        assertEquals(t + 3_000, until)
+        // A usual day: a word every ten seconds for eight hours is never held back.
+        t += hour
+        repeat(8 * 360) { b.stay(45_000); assertEquals(t + 45_000, until); t += 1_000; b.stay(3_000); assertEquals(t + 3_000, until); t += 9_000 }
+        // The clock set back does no harm.
+        t -= 10 * hour
+        b.stay(3_000)
+        assertEquals(t + 3_000, until)
     }
 }

@@ -127,6 +127,10 @@ class StrongTest {
         val done = CopyOnWriteArrayList<JsonObject>()
         val signedAt = CopyOnWriteArrayList<Long>()
         val lasts = CopyOnWriteArrayList<Long>()
+        /** It says that a device is out, and keeps the signature to itself. */
+        @Volatile var forgetsRevocations = false
+        /** It keeps commands to itself, and says the last one's id for them. */
+        @Volatile var dropsAsLast = false
         /** The images put here, and what is done while one is on its way. */
         val files = CopyOnWriteArrayList<String>()
         var uploading: () -> Unit = {}
@@ -214,6 +218,7 @@ class StrongTest {
                         commands += me to command
                         signedAt += p.getValue("iat").jsonPrimitive.content.toLong()
                         lasts += p.getValue("exp").jsonPrimitive.content.toLong() - signedAt.last()
+                        if (dropsAsLast) return ok(buildJsonObject { put("jti", results.keys.single()) })
                         val jti = text(p, "jti")
                         val enc = macSealer.encKeyOf(Json.decodeFromJsonElement(Envelope.serializer(), signer.enc), signer.jwk, nowMillis())!!
                         val back = macSealer.box("result:$jti", me, enc, computerDoes(me, command))
@@ -239,7 +244,7 @@ class StrongTest {
                         val kid = text(b, "kid")
                         val out = goesWith(kid, me, devices.mapValues { it.value.approvedBy }) + kid
                         if (devices.none { (k, d) -> k !in out && d.state == "active" && (d.kind == "node" || d.strong) }) return no(409, "no device that can approve others would be left")
-                        devices.getValue(kid).revocation = e
+                        if (!forgetsRevocations) devices.getValue(kid).revocation = e
                         val taken = out.filter { devices.getValue(it).state == "active" }
                         for (k in taken) devices.getValue(k).state = "revoked"
                         return ok(buildJsonObject { put("kid", kid); put("revoked", buildJsonArray { for (k in taken) add(k) }) })
@@ -489,6 +494,66 @@ class StrongTest {
         assertEquals(plain, (finger.asked.last() as Confirm.Message).text)
         assertEquals(listOf(plain to true), hub.counted.toList(), "shown and signed are the same")
         assertEquals("a", seenText(" a\uDB40"))
+    }
+
+    @Test
+    fun nothingHiddenStaysInAText() {
+        // Shown as nothing: gone.
+        for (c in listOf("\u034F", "\u115F", "\u1160", "\u17B4", "\u180B", "\u180E", "\u200B", "\u2060", "\u2065", "\u3164", "\uFE00", "\uFE0F", "\uFEFF", "\uFFA0", "\uFFF5", "\u00AD", "\u202E", "\uD834\uDD73", "\uD82F\uDCA0", "\uDB40\uDC41", "\uDB40\uDD01", "\u200D", "\u200C"))
+            assertEquals("ab", seenText("a${c}b"), c.map { it.code.toString(16) }.toString())
+        // Blanks are spaces, new lines are new lines.
+        for (c in listOf("\u00A0", "\u2003", "\u202F", "\u2800", "\u3000")) assertEquals("a b", seenText("a${c}b"))
+        for (c in listOf("\u2028", "\u2029", "\u0085", "\u000B", "\r", "\r\n")) assertEquals("a\nb", seenText("a${c}b"))
+        // Where they do something they stay, once.
+        for (s in listOf("\u2764\uFE0F", "1\uFE0F\u20E3", "\uD83D\uDC69\u200D\uD83D\uDCBB", "\uD83C\uDFF3\uFE0F\u200D\uD83C\uDF08", "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645", "Çok iyi, \uD83D\uDC4D\uD83C\uDFFD!")) assertEquals(s, seenText(s))
+        assertEquals("\u2764\uFE0F", seenText("\u2764\uFE0F\uFE0F\uFE0E"))
+        assertEquals("\uD83D\uDC69\u200D\uD83D\uDCBB", seenText("\uD83D\uDC69\u200D\u200D\u200C\uD83D\uDCBB"))
+        // Half of a character that takes two.
+        assertEquals("ab", seenText("a\uD83Db\uDC4D"))
+        // What a chat asks is cleaned where it is read, so that the card and the page before the fingerprint show the same.
+        val w = readBoard(Json.parseToJsonElement("""{"v":1,"tasks":[],"waiting":[{"id":"w_0123456789012345678901","task":"T-1","since":"2026-01-01T00:00:00Z","question":"May\u202e it\u2028now?","detail":"\u200b","choices":[{"label":"Y\u3164es"},{"label":"No"}]}]}"""))!!.waiting!!.single()
+        assertEquals("May it\nnow?", w.question)
+        assertNull(w.detail)
+        assertEquals(listOf("Yes", "No"), w.choices.map { it.label })
+    }
+
+    /** The person took a computer out; the hub says that it is done, and leaves the signature out of its list. */
+    @Test
+    fun whatThePersonTookOutIsNotTrustedAnyMore() = runBlocking<Unit> {
+        val app = withKey()
+        val laptop = Keys()
+        val laptopSigner = EnvelopeSigner(laptop, laptop)
+        hub.add(laptopSigner.jwk, "node", false, record(laptopSigner, Sealer(laptop, laptopSigner.kid)), "Laptop", "pending")
+        hub.approveAtComputer(laptopSigner.code)
+        app.wait("a second computer") { it.computers.map { c -> c.name }.toSet() == setOf("Mac mini", "Laptop") }
+        hub.forgetsRevocations = true
+        assertTrue(app.takeOut(app.state.value.devices.single { it.name == "Laptop" }))
+        assertEquals(Say.DeviceOut, app.state.value.notice?.say)
+        assertEquals(listOf("Mac mini"), app.state.value.computers.map { it.name })
+        // Its approval is still in the hub's list: that does not bring it back, nor does a start of the app.
+        hub.stream.trySend(HubEvent("device", "{}"))
+        delay(300)
+        assertEquals(listOf("Mac mini"), app.state.value.computers.map { it.name })
+        app.close()
+        val again = app()
+        again.wait("live") { it.link == Link.Live }
+        assertEquals(listOf("Mac mini"), again.state.value.computers.map { it.name })
+        // Not confirmed: nothing changed.
+        finger.answer = { throw NoticeException(Say.NotConfirmed) }
+        assertFalse(again.takeOut(again.state.value.devices.single { it.name == "Mac mini" }))
+        assertEquals(listOf("Mac mini"), again.state.value.computers.map { it.name })
+    }
+
+    /** The same for the key that asks for the person: an old answer is none to what they confirm now. */
+    @Test
+    fun anOldAnswerIsNotTakenForWhatIsConfirmedNow() = runBlocking<Unit> {
+        val app = withKey()
+        assertTrue(app.answers(right, choice = 0))
+        val done = hub.done.size
+        hub.dropsAsLast = true
+        assertFalse(app.answers(right.copy(id = "w_1123456789012345678901"), choice = 0))
+        assertEquals(done, hub.done.size)
+        assertEquals(Say.NoAnswer, app.state.value.notice?.say)
     }
 
     @Test

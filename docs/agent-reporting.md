@@ -106,7 +106,7 @@ Response:
 
 `next` lists the tasks this chat could take next, most urgent first. The status code is `201`. Errors: `400` invalid report, `401` no key (below), `404` no open project has the task, `409` the task id exists in several projects (add `project`).
 
-`~/.aitrack/report-key` holds the key for reports and hooks, as a header that curl reads from the file (`-H @<file>`), so it is on no command line. The tracker writes the file when it starts; the prompts it makes name it. The key opens nothing but reports and hooks. Commands and hooks from before there was a key go on working without it, as long as the system (macOS, Linux) says that the connection comes from a program of the user the tracker runs as; a report from anybody else is refused.
+`~/.aitrack/report-key` holds the key for reports and hooks, as a header that curl reads from the file (`-H @<file>`), so it is on no command line. The tracker writes the file when it starts; the prompts it makes name it. The key opens nothing but reports and hooks. Commands and hooks from before there was a key go on working without it, as long as the system (macOS, Linux) says that this very connection (address and port of both ends) comes from a program of the user the tracker runs as; a report from anybody else is refused.
 
 The tracker only accepts requests addressed to a loopback host with `Content-Type: application/json`, and refuses cross-origin browser requests. See [SECURITY.md](../SECURITY.md).
 

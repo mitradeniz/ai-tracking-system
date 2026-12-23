@@ -158,6 +158,15 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
  * Only requests addressed to the loopback host are served (protects against DNS rebinding),
  * and state-changing requests from a browser must come from the app's own origin (CSRF).
  */
+/** The address a request asks for. One that cannot be read is the caller's fault: nothing may end for it. */
+function addressOf(req: IncomingMessage): URL {
+  try {
+    return new URL(req.url ?? "/", "http://127.0.0.1");
+  } catch {
+    throw new HttpError(400, "The address cannot be read.");
+  }
+}
+
 function checkRequest(ctx: Ctx): void {
   const host = (ctx.req.headers.host ?? "").toLowerCase();
   const allowedHosts = [`127.0.0.1:${ctx.port}`, `localhost:${ctx.port}`, `[::1]:${ctx.port}`];
@@ -467,8 +476,8 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   /** Reports and hooks: the report key, the control token, or a program of this user that has no key yet. */
   const chat = async (ctx: Ctx): Promise<void> => {
     if (opens(ctx, options.reportKey) || opens(ctx, options.controlToken)) return;
-    const from = ctx.req.socket.remotePort;
-    if (from && options.ownCaller && (await options.ownCaller(from, ctx.port)) && !ctx.req.socket.destroyed) return;
+    const { remoteAddress, remotePort, localAddress, localPort } = ctx.req.socket;
+    if (options.ownCaller && (await options.ownCaller({ remoteAddress, remotePort, localAddress, localPort })) && !ctx.req.socket.destroyed) return;
     throw new HttpError(401, "Reports and hooks need the tracker's report key (the file report-key in its data folder: curl -H @<file>).");
   };
   const generator = () => {
@@ -936,9 +945,9 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   const server = createServer((req, res) => {
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : 0;
-    const ctx: Ctx = { req, res, url: new URL(req.url ?? "/", "http://127.0.0.1"), port };
     void (async () => {
       try {
+        const ctx: Ctx = { req, res, url: addressOf(req), port };
         checkRequest(ctx);
         const method = req.method ?? "GET";
         if (ctx.url.pathname.startsWith("/api/")) {
@@ -960,7 +969,8 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
         }
         serveStatic(ctx, options.uiDir);
       } catch (e) {
-        const status = e instanceof HttpError ? e.status : 500;
+        // URIError: a name in the address with a "%" that stands for nothing.
+        const status = e instanceof HttpError ? e.status : e instanceof URIError ? 400 : 500;
         if (status === 500) manager.emit("warning", e);
         if (!res.headersSent) send(res, status, { error: status === 500 ? "Internal error" : (e as Error).message });
         else res.end();

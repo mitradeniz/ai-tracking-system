@@ -70,8 +70,8 @@ data class ManagerDoc(
 
 data class ProjectView(
     val id: String,
-    /** As the computer calls it; the hub only knows the id. */
-    val name: String,
+    /** As the computer calls it, or its id once a board of it was opened; empty before that: an id is only the hub's word then. */
+    val name: String = "",
     val board: BoardDoc? = null,
     val manager: ManagerDoc? = null,
     /** The computer that wrote the board, by its signature: commands go to it. */
@@ -145,7 +145,8 @@ data class UiState(
  * "silence": how long it may then say nothing at all (ms). "awake" keeps the phone from sleeping while it works.
  * "person": the key that asks for the person; only what a computer takes from no other key is signed with it.
  */
-class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null, private val patience: Long = 90_000, private val opening: Long = 20_000, private val silence: Long = 60_000, person: PersonKey? = null, private val awake: Awake = Awake {}) : Phone {
+class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null, private val patience: Long = 90_000, private val opening: Long = 20_000, private val silence: Long = 60_000, person: PersonKey? = null, awake: Awake = Awake {}) : Phone {
+    private val awake = WakeBudget(awake)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json { ignoreUnknownKeys = true }
     private val envelopes = EnvelopeSigner(signer, crypto)
@@ -201,13 +202,15 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     private fun say(e: Exception) = when (e) {
         is NoticeException -> say(e.say)
-        // What is signed with a wrong clock it refuses with a technical word.
-        is HubException -> if (e.status in 400..401 && _state.value.clock != Clock.Right) say(Say.ClockWrong) else say(Say.HubRefused, e.message)
+        is HubException -> say(sayOf(e))
         else -> {
             unheard()
             say(Say.Unreachable)
         }
     }
+
+    /** What is signed with a wrong clock it refuses too. */
+    private fun sayOf(e: HubException) = if (e.status in 400..401 && _state.value.clock != Clock.Right) Say.ClockWrong else if (e.status == 429 || e.status >= 500) Say.HubLater else Say.HubRefused
 
     /** The hub has said when it is (Hub.clock): the person is told when this phone's clock is too far from it, and until it is not. */
     private fun clock(off: Long) {
@@ -243,7 +246,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
      * sleeps the waits here stand still, so a connection that ended without a word would go unnoticed.
      */
     fun tick() {
-        awake.stay(CONNECTING)
+        awake.stay(CONNECTING, alarm = true)
         if (_state.value.link != Link.Live) return retry()
         scope.launch {
             // What came while the phone slept is read first.
@@ -299,7 +302,9 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             } catch (e: Exception) {
                 _state.update { it.copy(stage = UiState.Stage.Setup) }
                 // The hub says 403 to a key that was revoked, and to nothing else here.
-                if (e is HubException && e.status == 403) say(Say.Revoked) else say(e)
+                if (e is HubException && e.status == 403) say(Say.Revoked)
+                // No hub says 404 to these: something else is at that address.
+                else if (e is HubException && e.status == 404) say(Say.Unreachable) else say(e)
             }
         }
     }
@@ -478,7 +483,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     /** Reads a project's documents and shows them; under the lock. */
     private suspend fun show(h: Hub, project: String, names: List<String> = DOCS) {
         val known = _state.value.projects.any { it.id == project }
-        if (!known) _state.update { it.copy(projects = it.projects + ProjectView(project, project)) }
+        if (!known && (!isProjectId(project) || _state.value.projects.size >= MAX_PROJECTS)) return
+        if (!known) _state.update { it.copy(projects = it.projects + ProjectView(project)) }
         val fresh = load(Live(h), _state.value.projects.first { it.id == project }, names)
         // Whether its computer is on may have changed meanwhile, outside the lock.
         _state.update { s -> s.copy(projects = s.projects.map { if (it.id == project) fresh.copy(on = it.on) else it }).settled() }
@@ -543,8 +549,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         trust.sync(listed, nowMillis())
         devices(listed)
         val from = Live(h)
-        val ids = h.projects().map { it.id }
-        val projects = ids.map { id -> load(from, _state.value.projects.find { it.id == id } ?: ProjectView(id, id)) }
+        val ids = h.projects()
+        val projects = ids.map { id -> load(from, _state.value.projects.find { it.id == id } ?: ProjectView(id)) }
         cache?.let { c ->
             for (gone in cachedProjects() - ids.toSet()) for (k in listOf("doc/$gone/board", "doc/$gone/manager", "grants/$gone")) c.set(k, null)
             c.set("projects", json.encodeToString(ids))
@@ -603,7 +609,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     /** The last board, until there is a newer one. */
     private suspend fun openCached() = lock.withLock {
         val known = _state.value.projects.map { it.id }.toSet()
-        val projects = (cachedProjects() - known).map { load(Cached(), ProjectView(it, it)) }
+        val projects = (cachedProjects() - known).map { load(Cached(), ProjectView(it)) }
         if (projects.isNotEmpty()) _state.update { it.copy(projects = it.projects + projects) }
     }
 
@@ -682,7 +688,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         val manager = if ("manager" in names) tryRead(from, view.id, "manager") else null
         val doc = board?.let { readBoard(it.body) }
         return view.copy(
-            name = doc?.project?.name?.ifBlank { null } ?: view.name,
+            // What a computer closed for this project says the id too.
+            name = if (doc == null) view.name else doc.project?.name?.ifBlank { null } ?: view.id,
             board = doc ?: view.board,
             manager = manager?.let { runCatching { json.decodeFromJsonElement<ManagerDoc>(it.body) }.getOrNull() } ?: view.manager,
             computer = board?.by ?: view.computer,
@@ -859,7 +866,9 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         command(project, task, action, args, busyKey(project, task, action)) { say(then) }
 
     override suspend fun stopAll(projects: List<String>): Boolean = scope.async {
-        val names = _state.value.projects.associate { it.id to it.name }
+        // What was said of the try before is not about this one.
+        dismissNotice()
+        val names = _state.value.projects.filter { it.name.isNotEmpty() }.associate { it.id to it.name }
         val failed = projects.map { id ->
             async {
                 try {
@@ -869,7 +878,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Notice((e as? NoticeException)?.say ?: Say.Unreachable, names[id])
+                    Notice(if (e is NoticeException) e.say else if (e is HubException) sayOf(e) else Say.Unreachable, names[id])
                 }
             }
         }.awaitAll().filterNotNull()
@@ -937,8 +946,9 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     override suspend fun takeOut(device: DeviceView): Boolean =
         change(Say.DeviceOut) {
             val out = it.takeOut(_state.value.devices.find { d -> d.kid == device.kid } ?: throw NoticeException(Say.NoSuchDevice))
+            lock.withLock { trust.takeOut(device.kid, nowMillis()) }
             // The list is read again after this, but not by a phone that went too: the hub gives it nothing more.
-            _state.update { s -> s.copy(devices = s.devices.filter { d -> d.kid !in out }) }
+            _state.update { s -> s.copy(devices = s.devices.filter { d -> d.kid !in out }, computers = computers()) }
         }
 
     private suspend fun change(done: Say, work: suspend (Strong) -> Unit): Boolean = withStrong { s, h ->

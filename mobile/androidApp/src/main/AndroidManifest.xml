@@ -25,6 +25,7 @@
     <application
         android:name=".TrackerApp"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/stays_here"
         android:icon="@mipmap/ic_launcher"
         android:label="AI Tracking System"
         android:usesCleartextTraffic="false"

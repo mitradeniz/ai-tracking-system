@@ -49,8 +49,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   server.close();
-  // The trust list may still be on its way to the disk when a node is stopped: tried again then.
-  await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  // What a node was writing when it was stopped may still come.
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 const device = async () => {

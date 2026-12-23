@@ -1,12 +1,14 @@
 import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import { connect, type AddressInfo } from "node:net";
+import { networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
+import { text } from "node:stream/consumers";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ProjectFileSchema, serializeProject } from "@aitrack/core";
-import { lsofClients, ownCallers, procClients } from "../src/callers.ts";
+import { lsofClients, ownCallers, procClients, type Connection } from "../src/callers.ts";
 import { ensureAppKey, provenToken, startServer, type RunningServer } from "../src/index.ts";
 import { readPolicy } from "../src/cloud/node.ts";
 import { normalizeHook } from "../src/runners/hooks.ts";
@@ -300,38 +302,101 @@ describe("reports and hooks", () => {
 });
 
 describe("whose connection it is", () => {
+  it("is asked with both ends of the connection", async () => {
+    const asked: Connection[] = [];
+    app = await startServer({ port: 0, dataDir: data, projects: [path.join(dir, "demo.aitrack")], watch: false, cloud: false, ownCaller: async (c) => (asked.push(c), false) });
+    const socket = connect(app.port, "127.0.0.1");
+    await once(socket, "connect");
+    const { localPort } = socket;
+    socket.write(`POST /api/report HTTP/1.1\r\nHost: 127.0.0.1:${app.port}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}`);
+    expect(await text(socket)).toMatch(/^HTTP\/1\.1 401 /);
+    expect(asked).toEqual([{ remoteAddress: "127.0.0.1", remotePort: localPort, localAddress: "127.0.0.1", localPort: app.port }]);
+  });
+
+  // Another address of this computer: Linux has all of 127.x, a Mac those of its network.
+  const other = process.platform === "linux" ? "127.0.0.2" : Object.values(networkInterfaces()).flat().find((a) => a?.family === "IPv4" && !a.internal)?.address;
+  it.skipIf(!other)("is not that of a program of this user which has the same port at another address", async () => {
+    await start();
+    const report = JSON.stringify({ project: "demo", task: "T1", agent: "a", status: "started" });
+    const request = `POST /api/report HTTP/1.1\r\nHost: 127.0.0.1:${app.port}\r\nContent-Type: application/json\r\nContent-Length: ${report.length}\r\nConnection: close\r\n\r\n${report}`;
+    const mine = connect(app.port, "127.0.0.1");
+    await once(mine, "connect");
+    const theirs = connect({ port: app.port, host: "127.0.0.1", localAddress: other, localPort: mine.localPort });
+    await once(theirs, "connect");
+    // Not ended: the tracker answers nobody who has hung up.
+    theirs.write(request);
+    expect(await text(theirs)).toMatch(/^HTTP\/1\.1 401 /);
+    expect(statusOf()).toBe("ready");
+    mine.write(request);
+    expect(await text(mine)).toMatch(/^HTTP\/1\.1 201 /);
+    expect(statusOf()).toBe("in_progress");
+  });
+
   it("is read from what the system lists", () => {
     // The server's own end of a connection names the same ports the other way round.
-    expect([...lsofClients("p10\nf14\nn127.0.0.1:4317->127.0.0.1:60001\np11\nf5\nn127.0.0.1:60002->127.0.0.1:4317\nn127.0.0.1:60003->127.0.0.1:43170\n", 4317)]).toEqual([60002]);
+    expect([...lsofClients("p10\nf14\nn127.0.0.1:4317->127.0.0.1:60001\np11\nf5\nn127.0.0.1:60002->127.0.0.1:4317\nn127.0.0.1:60003->127.0.0.1:43170\nf6\nn127.0.0.2:60004->127.0.0.1:4317\n", 4317)]).toEqual(["127.0.0.1:60002->127.0.0.1:4317"]);
     const row = (local: string, remote: string, uid: number) => `   0: ${local} ${remote} 01 00000000:00000000 00:00000000 00000000 ${String(uid).padStart(5)}        0 12345 1`;
-    const table = ["  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode", row("0100007F:EA61", "0100007F:10DD", 501), row("0100007F:EA62", "0100007F:10DD", 502), row("0100007F:10DD", "0100007F:EA62", 501), row("0100007F:EA63", "0200007F:10DD", 501)].join("\n");
-    expect([...procClients(table, 4317, 501)]).toEqual([0xea61]);
+    const table = ["  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode", row("0100007F:EA61", "0100007F:10DD", 501), row("0100007F:EA62", "0100007F:10DD", 502), row("0100007F:10DD", "0100007F:EA62", 501), row("0100007F:EA63", "0200007F:10DD", 501), row("0200007F:EA64", "0100007F:10DD", 501)].join("\n");
+    expect([...procClients(table, 4317, 501)]).toEqual(["127.0.0.1:60001->127.0.0.1:4317"]);
   });
 
   it("is looked up once for all who ask at a time, never with a look that began before they asked", async () => {
     let looks = 0;
-    const open: number[] = [];
+    const open: string[] = [];
+    const from = (remotePort: number, remoteAddress = "127.0.0.1", localPort = 4317): Connection => ({ remoteAddress, remotePort, localAddress: "127.0.0.1", localPort });
+    const pair = (port: number) => `127.0.0.1:${port}->127.0.0.1:4317`;
     const own = ownCallers(async () => {
       looks += 1;
       const seen = new Set(open);
       await new Promise((r) => setTimeout(r, 30));
       return seen;
     });
-    open.push(1);
-    const first = own(1, 4317);
+    open.push(pair(1));
+    const first = own(from(1));
     await new Promise((r) => setTimeout(r, 10));
-    open.push(2, 3);
-    expect(await Promise.all([first, own(2, 4317), own(3, 4317), own(4, 4317)])).toEqual([true, true, true, false]);
+    open.push(pair(2), pair(3));
+    expect(await Promise.all([first, own(from(2)), own(from(3)), own(from(4))])).toEqual([true, true, true, false]);
     expect(looks).toBe(2);
+    // The same port at another address, or to another port, is another connection. One that is over has no ends.
+    expect(await Promise.all([own(from(2, "127.0.0.2")), own(from(2, "::1")), own(from(2, "127.0.0.1", 4318)), own({ ...from(2), localAddress: "127.0.0.2" }), own({}), own(from(2))])).toEqual([false, false, false, false, false, true]);
     // When the system does not say, it is a no, and the next one is looked up again.
     let fails = true;
     const shaky = ownCallers(async () => {
       if (fails) throw new Error("no");
-      return new Set([1]);
+      return new Set([pair(1)]);
     });
-    expect(await shaky(1, 4317)).toBe(false);
+    expect(await shaky(from(1))).toBe(false);
     fails = false;
-    expect(await shaky(1, 4317)).toBe(true);
+    expect(await shaky(from(1))).toBe(true);
+  });
+});
+
+describe("a request nobody can read", () => {
+  /** What the tracker answers to this first line, as it is: a client would put it right. */
+  const ask = async (target: string, method = "GET") => {
+    const socket = connect(app.port, "127.0.0.1");
+    socket.write(`${method} ${target} HTTP/1.1\r\nHost: 127.0.0.1:${app.port}\r\nConnection: close\r\n\r\n`);
+    return Number(/^HTTP\/1\.1 (\d+) /.exec(await text(socket))?.[1]);
+  };
+
+  it("gets a 400, and the tracker goes on", async () => {
+    const uiDir = path.join(dir, "ui");
+    await mkdir(uiDir);
+    await writeFile(path.join(uiDir, "index.html"), "<p>Hello</p>");
+    app = await startServer({ port: 0, dataDir: data, projects: [path.join(dir, "demo.aitrack")], watch: false, cloud: false, uiDir });
+    key = app.manager.list()[0]!.key;
+    const warnings: unknown[] = [];
+    app.manager.on("warning", (e) => warnings.push(e));
+    for (const target of ["//", "//:", "http://", "http://[", "//a:99999/", "/%", "/%ff", "/%E0%A4%A"]) {
+      for (const method of ["GET", "POST"]) expect(await ask(target, method), `${method} ${target}`).toBe(method === "POST" && target.startsWith("/%") ? 405 : 400);
+      expect((await call("GET", "/api/health")).status, target).toBe(200);
+    }
+    // In the name of a task it is the same.
+    const bad = await fetch(`${app.url}/api/projects/${key}/tasks/%ff/prompt`, { headers: { "x-aitrack-token": app.controlToken } });
+    expect(bad.status).toBe(400);
+    // It is the caller's fault, and nothing to warn the person of.
+    expect(warnings).toEqual([]);
+    expect(await ask("/api/health")).toBe(200);
   });
 });
 

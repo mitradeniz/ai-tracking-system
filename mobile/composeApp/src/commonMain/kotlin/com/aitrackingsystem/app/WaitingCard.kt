@@ -36,7 +36,7 @@ fun WaitingCard(view: ProjectView, waiting: Waiting, state: UiState, desk: Desk)
     val c = Look.current.colors
     val task = view.board?.tasks?.find { it.id == waiting.task }
     // More than one project: which one it is about.
-    val project = if (state.projects.size > 1) view.name else null
+    val project = if (state.projects.size > 1) view.shownName() else null
     if (waiting.kind == WaitingKind.SignIn) return SignInCard(view, waiting, task, project, state, desk)
     Panel(edge = c.warn) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {

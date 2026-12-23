@@ -38,7 +38,7 @@ fun TaskScreen(view: ProjectView, task: BoardTask, state: UiState, desk: Desk) =
     val c = Look.current.colors
     val board = view.board
     val part = partOf(task, board?.needsPerson.orEmpty())
-    BackTo(view.name) { desk.go(Place.Project) }
+    BackTo(view.shownName()) { desk.go(Place.Project) }
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.Top) {
         Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
             Small(listOfNotNull(task.id, board?.chat(task.agent)).joinToString(" · "))
@@ -145,7 +145,7 @@ fun StopSheet(state: UiState, projects: List<String>, close: () -> Unit, stop: (
     Title(stringResource(Res.string.stop_title), 22.sp, align = TextAlign.Center)
     val now = if (running > 0) pluralStringResource(Res.plurals.stop_running, running, running) else stringResource(Res.string.stop_none)
     Text(now + " " + stringResource(Res.string.stop_text), textAlign = TextAlign.Center)
-    if (others.isNotEmpty()) Text(stringResource(Res.string.stop_not, others.joinToString(", ") { it.name }), color = Look.current.colors.warn, textAlign = TextAlign.Center)
+    if (others.isNotEmpty()) Text(stringResource(Res.string.stop_not, others.map { it.shownName() }.joinToString(", ")), color = Look.current.colors.warn, textAlign = TextAlign.Center)
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
         BadButton(stringResource(Res.string.stop_yes), Modifier.fillMaxWidth(), reached.isNotEmpty()) {
             stop(reached.map { it.id })
