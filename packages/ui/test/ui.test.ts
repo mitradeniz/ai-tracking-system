@@ -194,6 +194,17 @@ describe("letting a device in from the cloud screen", () => {
     expect(page([mac, { ...mac, kid: "d_2", state: "active", trusted: { name: "Studio", by: "you", computer: true } }, { ...mac, kid: "d_3", kind: "app", state: "active", trusted: { name: "Phone", by: "you" } }])).not.toMatch(how);
   });
 
+  it("says that a device is approved, only where the hub let it in and this computer trusts it", () => {
+    const phone: CloudDevice = { kid: "d_p", name: "Phone", kind: "app", state: "active", trusted: { name: "Phone", by: "you" } };
+    for (const [lang, word] of [["en", "Approved"], ["tr", "Onaylandı"]] as const) {
+      const said = (d: CloudDevice) => page([d], lang).includes(`✓ ${word}</span>`);
+      expect(said(phone)).toBe(true);
+      expect(said({ ...phone, trusted: { name: "Phone", by: "Studio" } })).toBe(true);
+      expect(said({ ...phone, trusted: undefined })).toBe(false);
+      for (const state of ["pending", "revoked", "unlisted"]) expect(said({ ...phone, state })).toBe(false);
+    }
+  });
+
   it("sends what the person ticked, the same when the device is approved already and only trusted here", async () => {
     const t = translator("tr");
     const asked: unknown[][] = [];
