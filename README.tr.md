@@ -208,7 +208,7 @@ npm run desktop                                   # masaüstü uygulamasını de
 npm run serve -- examples/landing-page.aitrack    # aynı arayüz tarayıcıda, yazdığı bağlantıda
 ```
 
-`serve` denetim tokenı içeren bir bağlantı yazar: tarayıcıda o bağlantıyı aç. Token olmadan açılan sayfa proje göstermez.
+`serve` denetim tokenı içeren bir bağlantı yazar, her başladığında yenisini: tarayıcıda o bağlantıyı aç. Token olmadan açılan sayfa proje göstermez.
 
 </details>
 
@@ -604,7 +604,7 @@ schema/ examples/ scripts/ docs/
 | Plan | `.aitrack` dosyan, deponda |
 | Görev durumu (olay günlüğü) | `~/.aitrack/events/` |
 | Çalıştırma ayarları, çıktılar, yöneticinin günlüğü | `~/.aitrack/runners.json`, `~/.aitrack/runs/`, `~/.aitrack/manager/` |
-| Denetim tokenı; rapor ve hook'ların anahtarı | `~/.aitrack/control-token`; `~/.aitrack/report-key` |
+| Uygulamanın anahtarı (her başlangıcın denetim tokenı ondan üretilir); rapor ve hook'ların anahtarı | `~/.aitrack/app-key`; `~/.aitrack/report-key` |
 | Hub'ın adresi, güvendiğin cihazlar | `~/.aitrack/cloud/`, yalnız bir hub'a bağlanınca; Mac'te anahtarlar Anahtar Zinciri'nde |
 | Düzenler, görünüm, kayıtlı promptlar | Uygulamanın içinde, bu bilgisayarda |
 
