@@ -439,7 +439,8 @@ Sonra 2. ve 3. adımlar yukarıdaki gibi; ikisinde de hub adresi `http://localho
 - **Kaybolan telefon** bilgisayardan çıkarılır (**İptal et**). Anahtarı telefondan kopyalanamaz ve sonradan yazılanlar ona kapalıdır.
 - **Riskli işler parmak ister.** Bir sohbete izin vermek ve bir cihazı almak ya da çıkarmak için bilgisayar gerekir ya da telefonda her seferinde parmak izini isteyen ikinci bir anahtar.
 - **Hub'ın gördükleri**: cihaz adları, proje kimlikleri, ne zaman, ne kadar ve hangi adresten gönderildiği.
-- **Bunun engellemediği**: tam erişimli bir sohbet senin adına çalışır ve bilgisayarının anahtarlarını alabilir. Protokolü henüz proje dışından kimse incelemedi.
+- **Bunun engellemediği**: tam erişimli bir sohbet senin adına çalışır ve bilgisayarının anahtarlarını alabilir.
+- **Ne kadar güvenmeli**: ayrı bir yapay zekâ sohbeti Aralık 2026'da kodu inceledi ve yukarıdakilere henüz tam uymayan yerler buldu. Bunlar tek tek kapatılıyor; bitenler [değişiklik günlüğünde](CHANGELOG.md). Kodu bir güvenlik uzmanı incelemedi.
 
 Daha fazlası (İngilizce): [docs/cloud/security.md](docs/cloud/security.md) · [protokol](docs/cloud/protocol.md).
 

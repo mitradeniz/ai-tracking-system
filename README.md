@@ -439,7 +439,8 @@ Then steps 2 and 3 as above, with `http://localhost:8080` as the hub's address o
 - **A lost phone** is taken out on the computer (**Revoke**). Its key cannot be copied off the phone, and what is written afterwards is closed without it.
 - **Risky things ask for a finger.** Giving a chat a right and letting a device in or out take the computer, or a second key on the phone that wants your fingerprint each time.
 - **What the hub does see**: device names, project ids, when and how much is sent, and from which address.
-- **What this does not stop**: a chat with full access runs as you, and could take your computer's keys. Nobody outside the project has reviewed the protocol yet.
+- **What this does not stop**: a chat with full access runs as you, and could take your computer's keys.
+- **How far to trust it**: a separate AI chat reviewed the code in December 2026 and found places that did not yet keep to all of the above. They are being closed one by one; the [changelog](CHANGELOG.md) names what is done. No security expert has reviewed it.
 
 More: [docs/cloud/security.md](docs/cloud/security.md) · [the protocol](docs/cloud/protocol.md).
 
