@@ -105,7 +105,7 @@ Looked for known holes, licenses that do not fit, and packages nobody looks afte
   than the holes: the list empties when `cloud` goes to `main`.
 - **Nobody looks after** `boolean`, `glob` 7, `inflight` and `rimraf` 2 any more; they too are only there for
   `electron-builder`. Everything we chose ourselves had a release in the last five months.
-- **Electron** 45.3.1 has no known hole in the audit's list, but 45.8.2 is out, and Chromium's fixes come with it.
+- **Electron** is at 45.8.2 since then (it was 45.3.1 in this trial): Chromium's fixes come with it.
 
 How: `npm audit` and `npm audit --omit=dev`; `npm run audit:hub`, and again with `GOTOOLCHAIN=go1.27.5`; the resolved
 versions of `:androidApp:dependencies` (`releaseRuntimeClasspath`) and `buildEnvironment` asked at osv.dev, with the
