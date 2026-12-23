@@ -46,7 +46,7 @@ fun UiState.mood(): EyeMood = when {
 
 /** The eye: whether something waits for the person, and what, or why nothing can be known now. */
 @Composable
-fun HomeScreen(state: UiState, desk: Desk) {
+fun HomeScreen(state: UiState, desk: Desk, ask: @Composable () -> Unit = {}) {
     val asks = state.projects.flatMap { p -> p.board?.waiting.orEmpty().map { p to it } }.sortedBy { it.second.since }
     Scrolling(gap = 14, center = asks.isEmpty()) {
         val stop = @Composable { m: Modifier -> StopPill(m) { desk.stop(state.projects.map { it.id }) } }
@@ -75,6 +75,7 @@ fun HomeScreen(state: UiState, desk: Desk) {
         // Before the cards: it is not looked for when it is needed.
         if (stops && !wide) stop(Modifier.fillMaxWidth())
         state.away?.let { AwayPanel(it, state, desk) }
+        ask()
         for (p in state.projects) if (p.stale(state) || p.board?.newer == true) BoardAge(p, state)
         for ((p, w) in asks) key(p.id, w.id) { WaitingCard(p, w, state, desk) }
     }

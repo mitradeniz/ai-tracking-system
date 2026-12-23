@@ -245,4 +245,30 @@
     <string name="say_invalid">The computer does not know this command. Its app may be older than the phone's.</string>
     <string name="say_failed">The computer did not do it.</string>
     <string name="say_close">Close</string>
+
+    <string name="set_alerts">Notifications</string>
+    <string name="alerts_ask">Shall the app tell you when something waits for you?</string>
+    <string name="alerts_why">It then stays connected to your hub while it is closed. No other service is used. The phone asks you two things: whether the app may show notifications, and whether it may keep its connection while the phone sleeps. Without the second one, news can come late at night.</string>
+    <string name="alerts_yes">Yes, tell me</string>
+    <string name="alerts_no">Not now</string>
+    <string name="alerts_on">Tell me while the app is closed</string>
+    <string name="alerts_off_text">Off: you see what waits when you open the app.</string>
+    <string name="alerts_not_allowed">The phone does not show this app's notifications.</string>
+    <string name="alerts_allow">Allow notifications</string>
+    <string name="alerts_restricted">The phone may cut the connection while it sleeps, to save the battery. News then come late.</string>
+    <string name="alerts_unrestrict">Keep the connection</string>
+    <string name="alerts_maker">Xiaomi phones have a switch of their own: turn Autostart on for AI Tracking System. Without it the phone may end the app, and after a restart nothing is told until you open it.</string>
+    <string name="alerts_open_maker">Open Autostart</string>
+    <string name="quiet">Quiet hours</string>
+    <string name="quiet_text">In these hours notifications come without a sound.</string>
+    <string name="quiet_from">From</string>
+    <string name="quiet_to">Until</string>
+    <string name="quiet_earlier">%1$s %2$s, half an hour earlier</string>
+    <string name="quiet_later">%1$s %2$s, half an hour later</string>
+    <string name="channel_waiting">Waits for you</string>
+    <string name="channel_quiet">Waits for you, in quiet hours</string>
+    <string name="channel_watch">Connection</string>
+    <string name="watch_live">Connected. You are told when something waits for you.</string>
+    <string name="watch_lost">No connection to the hub. It is tried again.</string>
+    <string name="notice_hidden">Something waits for you</string>
 </resources>

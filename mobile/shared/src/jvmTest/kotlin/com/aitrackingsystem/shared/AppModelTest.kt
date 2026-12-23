@@ -260,7 +260,9 @@ class AppModelTest {
     private val models = mutableListOf<AppModel>()
     private var patience = 90_000L
     private var opening = 20_000L
-    private fun app() = AppModel(Signer(), Crypto(), prefs, hub, cache, patience, opening).also { models += it }
+    private var silence = 60_000L
+    private val awake = java.util.concurrent.CopyOnWriteArrayList<Long>()
+    private fun app() = AppModel(Signer(), Crypto(), prefs, hub, cache, patience, opening, silence) { awake += it }.also { models += it }
 
     @AfterTest
     fun end() = models.forEach { it.close() }
@@ -334,6 +336,40 @@ class AppModelTest {
         runBlocking { withTimeout(5_000) { while (signs() == then) delay(20) } }
         app.wait("still live") { it.link == Link.Live }
         assertEquals(null, app.state.value.notice)
+    }
+
+    @Test
+    fun noticesASilentHubWhileThePhoneSleeps() {
+        val app = paired()
+        app.foreground(false)
+        fun signs() = hub.calls.count { it == "GET devices" }
+        val before = signs()
+        // Heard just now: left as it is.
+        app.tick()
+        Thread.sleep(3_300)
+        assertEquals(before, signs())
+        assertTrue(awake.isNotEmpty(), "the phone is kept awake for it")
+        silence = 0
+        val other = paired()
+        val then = signs()
+        other.foreground(false)
+        other.tick()
+        runBlocking { withTimeout(10_000) { while (signs() == then) delay(20) } }
+        other.wait("live again") { it.link == Link.Live }
+    }
+
+    @Test
+    fun triesAgainWhenThePhoneIsWoken() {
+        val app = paired()
+        app.foreground(false)
+        hub.down()
+        app.wait("lost") { it.link == Link.Lost }
+        // By now it waits for some seconds between two tries.
+        Thread.sleep(3_500)
+        hub.up = true
+        app.tick()
+        runBlocking { withTimeout(1_000) { app.state.first { it.link == Link.Live } } }
+        assertEquals("T-01", app.state.value.projects.single().board?.tasks?.first()?.id)
     }
 
     @Test

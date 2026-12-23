@@ -6,6 +6,9 @@ import android.graphics.Paint
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.aitrackingsystem.shared.Attached
 import com.aitrackingsystem.shared.BoardDoc
 import com.aitrackingsystem.shared.Link
@@ -49,8 +52,20 @@ class ExampleActivity : ComponentActivity() {
         })
         val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"))
         val drafts = Drafts()
-        setContent { App(phone, settings, drafts) }
+        // --es alerts all|missing: with the notifications' part, everything in place or not.
+        val alerts = asked("alerts")?.let { ExampleAlerts(settings, it == "all") }
+        setContent { App(phone, settings, drafts, alerts = alerts) }
     }
+}
+
+private class ExampleAlerts(private val settings: Settings, all: Boolean) : Alerts {
+    override var allowed by mutableStateOf(all)
+    override var unrestricted by mutableStateOf(all)
+    override val maker = !all
+    override fun turn(on: Boolean) = settings.alerts(on)
+    override fun allow() { allowed = true }
+    override fun unrestrict() { unrestricted = true }
+    override fun openMaker() = Unit
 }
 
 private class ExamplePhone(vectors: String, which: String, away: String?) : Phone {

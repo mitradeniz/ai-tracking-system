@@ -34,6 +34,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
+import kotlin.concurrent.Volatile
 
 @Serializable
 data class ManagerRunDoc(
@@ -131,8 +132,9 @@ data class UiState(
  * What the screens show and do. All network work runs off the main thread. "cache" keeps the last board for
  * when there is no connection, closed as it came from the hub: only this phone's own key opens it. "patience": how
  * long a computer has to answer (ms). "opening": how long the hub has for the first word of its stream (ms).
+ * "silence": how long it may then say nothing at all (ms). "awake" keeps the phone from sleeping while it works.
  */
-class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null, private val patience: Long = 90_000, private val opening: Long = 20_000) : Phone {
+class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null, private val patience: Long = 90_000, private val opening: Long = 20_000, private val silence: Long = 60_000, private val awake: Awake = Awake {}) : Phone {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json { ignoreUnknownKeys = true }
     private val envelopes = EnvelopeSigner(signer, crypto)
@@ -151,6 +153,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     private val again = Channel<Unit>(Channel.CONFLATED)
     private val foreground = MutableStateFlow(true)
     private var hiddenAt = 0L
+    /** When the hub was last heard. */
+    @Volatile private var heard = 0L
 
     /** The network the phone is on (null: none), and how often what goes over it was given up. */
     private data class Net(val id: String?, val n: Int = 0)
@@ -190,8 +194,28 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         val was = foreground.getAndUpdate { on }
         if (!on && was) hiddenAt = nowMillis()
         // The phone may have slept, and its connection ended without a word: not trusted after the hub's own pause.
-        if (on && !was && nowMillis() - hiddenAt > HUB_PAUSE) net.update { it.copy(n = it.n + 1) }.also { transport.renew() }
+        if (on && !was && nowMillis() - maxOf(hiddenAt, heard) > HUB_PAUSE) anew()
         if (on) retry()
+    }
+
+    /** Gives up what goes over the present connections, and connects again. */
+    private fun anew() {
+        transport.renew()
+        net.update { it.copy(n = it.n + 1) }
+    }
+
+    /**
+     * To be called now and then while the app is in the background, by a clock that wakes the phone: while it
+     * sleeps the waits here stand still, so a connection that ended without a word would go unnoticed.
+     */
+    fun tick() {
+        awake.stay(CONNECTING)
+        if (_state.value.link != Link.Live) return retry()
+        scope.launch {
+            // What came while the phone slept is read first.
+            delay(TICK_READS)
+            if (_state.value.link == Link.Live && nowMillis() - heard > silence) anew() else awake.stay(AFTER)
+        }
     }
 
     /**
@@ -317,6 +341,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                     continue
                 }
                 try {
+                    awake.stay(CONNECTING)
                     whileOn(on) {
                         follow(h)
                         wait = FIRST_WAIT
@@ -332,8 +357,9 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                     val refused = e is HubException && (e.status == 401 || e.status == 403)
                     _state.update { it.copy(link = if (refused) Link.Refused else Link.Lost) }
                 }
+                if (wait <= SHORT_WAIT) awake.stay(wait + AFTER) else awake.stay(AFTER)
                 withTimeoutOrNull(wait) { again.receive() }
-                wait = (wait * 2).coerceAtMost(LONGEST_WAIT)
+                wait = (wait * 2).coerceAtMost(if (foreground.value) LONGEST_WAIT else LONGEST_HIDDEN)
             }
         }
     }
@@ -354,6 +380,9 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                     throw SilentHub()
                 }
                 h.stream { e ->
+                    heard = nowMillis()
+                    if (e.name == PING) return@stream
+                    awake.stay(CONNECTING)
                     if (e.name == "hello") {
                         silent.cancel()
                         try {
@@ -368,6 +397,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                         _state.update { it.copy(link = Link.Live) }
                     }
                     onEvent(h, e)
+                    awake.stay(AFTER)
                 }
                 silent.cancel()
             }
@@ -762,7 +792,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         scope.coroutineContext[Job]?.cancelAndJoin()
         for (p in cachedProjects()) for (k in listOf("doc/$p/board", "doc/$p/manager", "grants/$p")) cache?.set(k, null)
         cache?.set("projects", null)
-        for (k in listOf("active", "trust", "newest", "seen", "hub", "hubId", "name")) prefs.set(k, null)
+        for (k in listOf("active", "trust", "newest", "seen", "hub", "hubId", "name", Told.TOLD)) prefs.set(k, null)
         return true
     }
 
@@ -770,6 +800,15 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         const val FIRST_WAIT = 1_000L
         const val POLL = 5_000L
         const val LONGEST_WAIT = 30_000L
+        /** The same while nobody looks: the phone's battery counts more then. A new network ends the wait. */
+        const val LONGEST_HIDDEN = 300_000L
+        /** The phone is kept awake for a wait up to this one. */
+        const val SHORT_WAIT = 8_000L
+        /** What a connection, or what an event asks for, may take. */
+        const val CONNECTING = 45_000L
+        /** Kept awake after something was done, for what is shown because of it. */
+        const val AFTER = 3_000L
+        const val TICK_READS = 3_000L
         const val COMPUTER_CHECK = 15_000L
         /** How often the hub writes at least (docs/cloud/protocol.md). */
         const val HUB_PAUSE = 25_000L

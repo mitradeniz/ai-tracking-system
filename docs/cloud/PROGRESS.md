@@ -2,6 +2,8 @@
 
 Newest first. Plan and decisions: docs/cloud/README.md; the person's plan notes are outside the repo.
 
+- **Notifications on Android while the app is closed** (`mobile/`, [how](../../mobile/README.md#notifications)): a foreground service of the type `specialUse` keeps the app's own connection to the hub, no outside service. Each question is told once and goes when it is settled anywhere; no details on the lock screen; quiet hours. On the real phone (Xiaomi, Android 12, locked, app closed, on the charger) 18 of 18 came within 1.7 to 2.3 seconds; forced deep sleep, a lost network and hub and a restart were tried on an Android 15 emulator. The battery use of a night is not measured yet.
+- **Android 12's Keystore fills up with key agreements** (`LockedKey.kt`, `Platform.android.kt`, [why](../../mobile/README.md#the-phones-keys-on-android-12)): found on the real phone, where no app could use its keys until a restart. On Android 12 the encryption key is now with the app, closed with a key from the Keystore; the signing key, and Android 13 and newer, are as before. Tried on that phone: 18 new starts of the app, each opening a new question, and no "busy" from the Keystore, which has 15 places.
 - **The logo is a black flag with the Eye of Ra**, chosen by the person among twelve: `apps/desktop/build/icon.svg` and `icon.png`, `icon.icns` for the Mac (made with `iconutil`; its 16 and 32 pixels are drawn from `packages/ui/public/favicon.svg`, where the eye is plain), and the Android app's adaptive icon with its one-color version (`mobile/androidApp/src/main/res/drawable/ic_launcher_*.xml`). The eye inside the app and the pictures of the README stay as they are.
 - **The answer to a command goes again too** (`packages/server/src/cloud/node.ts`, [protocol](protocol.md#commands)): one that did not reach the hub waits in memory and goes by the timer that boards and keys have, while the hub may have the command. When the connection broke, the phone was even told "refused" for something that was done: the hub sends a command again after a new connection, and the computer answered that it had seen it before. Only what a trusted key sent is kept, and only for it. Tested against the real hub (`cloud-retry.test.ts`).
 - **What did not reach the hub goes again by itself** (`packages/server/src/cloud/node.ts`, [protocol](protocol.md#http-api-prefix-v1)): boards, the manager's state, events, keys and the look at the device list, by one timer with a growing wait, each project on its own. In the first trial with a real phone the hub had too many requests from the home's address at the moment of the approval, and the phone got no key until the app was started again. The same happened to a device trusted with `aitrack cloud trust` while the app ran, and one project's error at the start kept all the others from connecting. Tested against the real hub with the way to it closed (`cloud-retry.test.ts`). Settings → Cloud says *Approved* at the code and in the list.
@@ -55,7 +57,7 @@ Newest first. Plan and decisions: docs/cloud/README.md; the person's plan notes 
 
 ## Next
 
-- Notifications on Android, part of the phone's first release: no outside service, the phone stays connected to the hub and shows them itself.
+- The battery use of the phone's connection over a night, off the charger.
 - The phone: strong keys on Android.
 - 0.4.0: pull other computers' events into this computer's board; plans as hub documents.
 - Passkeys on aitrackingsystem.com; separate macOS user for chats.

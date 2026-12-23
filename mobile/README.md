@@ -7,7 +7,7 @@
 > for its CLI, no AI): changing, taking back, stopping, sending again, images from the picker and the camera, a
 > computer that falls silent. Tried on a real phone (Xiaomi, Android 12) against the real hub: pairing, answering a
 > question, a message with an image to the manager (the real Claude Code) and its answer, opening a chat's window and
-> stopping the chat (with a stand-in for its CLI), airplane mode, changing between Wi-Fi and mobile data. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
+> stopping the chat (with a stand-in for its CLI), airplane mode, changing between Wi-Fi and mobile data, notifications while the app is closed and the phone locked. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
 > off by default (see *Building*).
 
 What it does now:
@@ -54,10 +54,10 @@ What it does now:
   changed in between. When the system ends the app in the background the words come back, the images do not. The
   field says how far a message is; when the computer does not answer it says that it is not known whether it arrived.
 - Everything is a command signed by the phone, closed for that computer and checked by it (docs/cloud/protocol.md).
-- Live updates over the hub's stream while the app is open.
+- Live updates over the hub's stream while the app is open, and on Android, when you turn notifications on, while it is
+  closed: see *Notifications*.
 
-Not yet: strong keys (Face ID / fingerprint on every signature) on Android; notifications. On
-Android these need no outside service: the app stays connected to the hub in the background and shows them itself.
+Not yet: strong keys (Face ID / fingerprint on every signature) on Android; notifications on iOS.
 
 ## Layout
 
@@ -80,6 +80,44 @@ Android these need no outside service: the app stays connected to the hub in the
 Every text is in `composeResources/values/strings.xml` (English) and `values-tr/strings.xml` (Turkish), and
 the app opens in the phone's language. `TextsTest` fails when one is missing in a language, is not used, or
 is written in the code. The shared code has no texts: it says what happened (`Notice`), the screens say it.
+
+## Notifications
+
+On Android, off until you say yes to the app's one question (or in the settings). No Firebase, ntfy or other service: the
+app keeps its own connection to your hub and shows the notifications itself.
+
+- **What you get.** One notification for each thing that waits for you; a tap opens its task. A question is told once, also
+  when the app or the phone started anew in between (`shared/…/Told.kt`; the phone keeps the questions' ids), and not when
+  you have the app open. When it is settled, here or elsewhere, its notification goes. After a restart of the phone, or an
+  update of the app, those that still wait come back without a sound. In the *quiet hours* all come without a sound.
+- **On the lock screen** it says "Something waits for you" and nothing else, whatever the phone's own setting for lock
+  screens is: the app rewrites its notifications when the screen goes off, and gives the details back when the phone is
+  unlocked (`Bell.kt`).
+- **What keeps it connected** (`Watcher.kt`): a foreground service; Android shows a silent line for it. It has no
+  connection of its own, it only keeps the app and its model running. When the connection ends it is tried again after 1
+  second, then more and more rarely, up to 5 minutes (30 seconds while the app is open), and at once when the phone has another
+  network. While the phone sleeps the app's own waits stand still, so an alarm wakes it about every 5 minutes (Android
+  makes that 9 in deep sleep) to look whether the hub has gone silent (`AppModel.tick`). The processor is
+  kept awake only for as long as something is read or tried.
+- **What it asks the phone for**: to show notifications (Android 13 and newer ask), and to be left out of battery
+  optimization: in deep sleep Android cuts the network of all other apps, also of those with such a service. On Xiaomi phones
+  also turn *Autostart* on (the settings have a button for it; the app cannot see whether it is on).
+- **After a restart** it connects once the phone was unlocked for the first time: its keys and settings cannot be
+  read before.
+
+**The service's type is `specialUse`.** An app for Android 14 or newer has to name one. `dataSync` sounds right, but Android 15
+ends it after 6 hours a day and does not let it start when the phone does. `remoteMessaging` is for handing text messages from
+one device to another. `specialUse` is for what no other type covers, has no time limit and may start with the phone; its
+drawback is a review by Google's store, where this app does not go.
+
+## The phone's keys on Android 12
+
+The key the phone signs with is in the Android Keystore on every phone. The one that opens what was closed for the phone is
+there from Android 13 on. Android 12's Keystore loses one of its 15 places at each use of such a key (on phones whose
+key hardware is older than KeyMint); when all are lost, every app on the phone that uses the Keystore stands still until
+the phone is restarted. This happened on a real phone. So on Android 12 that key is in the app's own folder (never in a
+backup), closed with an AES key that stays in the Keystore (`LockedKey.kt`); it is in the app's memory while it is used.
+A phone with Android 12 that was paired before has to be paired once more.
 
 ## Looks and the eye
 
@@ -105,7 +143,8 @@ adb shell am start -S -n com.aitrackingsystem.app/.EyeGalleryActivity --es look 
 
 A debug build has the whole app on the contract's example board (`protocol/vectors/phone.json`), without a hub.
 Nothing is sent: a command only looks as if a computer did it. `--es board board|older|newer` (a computer of today,
-from before, from after), `--es away hub|computer`, `--es look …`, `--es language tr|en`.
+from before, from after), `--es away hub|computer`, `--es look …`, `--es language tr|en`,
+`--es alerts all|missing` (the notifications' part, with the phone's permissions in place or not).
 
 ```sh
 adb shell am start -S -n com.aitrackingsystem.app/.ExampleActivity --es language tr --es board board

@@ -234,4 +234,30 @@
     <string name="say_invalid">Bilgisayar bu komutu tanımıyor. Oradaki uygulama telefondakinden eski olabilir.</string>
     <string name="say_failed">Bilgisayar yapmadı.</string>
     <string name="say_close">Kapat</string>
+
+    <string name="set_alerts">Bildirimler</string>
+    <string name="alerts_ask">Seni bekleyen bir iş olunca haber vereyim mi?</string>
+    <string name="alerts_why">Bunun için uygulama kapalıyken de hub'ına bağlı kalır; başka bir servis kullanılmaz. Telefon sana iki şey sorar: uygulama bildirim gösterebilsin mi ve telefon uyurken bağlantısı açık kalabilsin mi. İkincisi olmazsa haberler gecikebilir.</string>
+    <string name="alerts_yes">Evet, haber ver</string>
+    <string name="alerts_no">Şimdi değil</string>
+    <string name="alerts_on">Uygulama kapalıyken haber ver</string>
+    <string name="alerts_off_text">Kapalı: seni bekleyenleri uygulamayı açınca görürsün.</string>
+    <string name="alerts_not_allowed">Telefon bu uygulamanın bildirimlerini göstermiyor.</string>
+    <string name="alerts_allow">Bildirimlere izin ver</string>
+    <string name="alerts_restricted">Telefon uyurken pil için bağlantıyı kesebilir. O zaman haberler geç gelir.</string>
+    <string name="alerts_unrestrict">Bağlantı açık kalsın</string>
+    <string name="alerts_maker">Xiaomi telefonlarda ayrı bir izin daha var: AI Tracking System için Otomatik başlatma'yı aç. Açmazsan telefon uygulamayı kapatabilir; yeniden başlayınca da sen uygulamayı açana kadar haber gelmez.</string>
+    <string name="alerts_open_maker">Otomatik başlatmayı aç</string>
+    <string name="quiet">Sessiz saat</string>
+    <string name="quiet_text">Bu saatlerde bildirimler sessizce gelir.</string>
+    <string name="quiet_from">Başlangıç</string>
+    <string name="quiet_to">Bitiş</string>
+    <string name="quiet_earlier">%1$s %2$s, yarım saat erkene al</string>
+    <string name="quiet_later">%1$s %2$s, yarım saat geçe al</string>
+    <string name="channel_waiting">Seni bekleyenler</string>
+    <string name="channel_quiet">Seni bekleyenler, sessiz saatte</string>
+    <string name="channel_watch">Bağlantı</string>
+    <string name="watch_live">Bağlı. Seni bekleyen bir iş olunca haber verir.</string>
+    <string name="watch_lost">Hub'a bağlantı yok. Yeniden deneniyor.</string>
+    <string name="notice_hidden">Bir iş seni bekliyor</string>
 </resources>
