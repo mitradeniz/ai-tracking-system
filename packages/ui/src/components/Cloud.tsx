@@ -186,6 +186,8 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
   const [asksStrong, setAsksStrong] = useState(false);
   // Only the person ticks it: what the device calls itself may be wrong.
   const [computer, setComputer] = useState(false);
+  /** What came of the last code: it stays until the next one is typed. */
+  const [added, setAdded] = useState<string | null>(null);
   const online = view.status?.connected === true;
   // Not let in yet: a registration waits ten minutes, then it has to be made again.
   const pending = view.enabled === true && [view.status?.problem, view.problem].includes("waiting");
@@ -197,8 +199,11 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
 
   const add = () =>
     act(async () => {
+      setAdded(null);
       try {
-        return await addDevice(api, code, { strong, computer }, t);
+        const message = await addDevice(api, code, { strong, computer }, t);
+        setAdded(message);
+        return message;
       } catch (e) {
         if (/Face ID/.test((e as Error).message)) setAsksStrong(true);
         throw e;
@@ -255,11 +260,14 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
               void add();
             }}
           >
-            <input className="input mono grow" aria-label={t("cloud_code")} value={code} placeholder="XXXX-XXXX-XXXX-XXXX" autoComplete="off" spellCheck={false} onChange={(e) => setCode(e.target.value.toUpperCase())} />
+            <input className="input mono grow" aria-label={t("cloud_code")} value={code} placeholder="XXXX-XXXX-XXXX-XXXX" autoComplete="off" spellCheck={false} onChange={(e) => (setCode(e.target.value.toUpperCase()), setAdded(null))} />
             <button className="btn primary" disabled={busy || code.replace(/[\s-]/g, "").length !== 16}>
               {t("cloud_approve")}
             </button>
           </form>
+          <p className="small cloud-added" role="status">
+            {added && `✓ ${added}`}
+          </p>
           <label className="check plain">
             <input type="checkbox" checked={computer} onChange={(e) => setComputer(e.target.checked)} />
             <span>
@@ -320,6 +328,7 @@ function DeviceRow({ device: d, signs, busy, act }: { device: CloudDevice; signs
     <li>
       <span className="grow">
         <b>{name}</b> <span className="small muted">{kind}</span>
+        {d.state === "active" && d.trusted && <span className="pill cloud-approved">✓ {t("cloud_state_approved")}</span>}
         <span className="small muted block">
           {state}
           {d.trusted && d.trusted.by !== "you" ? ` · ${t("cloud_by", { name: d.trusted.by })}` : ""}

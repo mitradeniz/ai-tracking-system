@@ -7068,6 +7068,18 @@ details.advanced[open] {
   flex: 1;
   min-width: 0;
 }
+.cloud-approved {
+  margin-left: 6px;
+  color: var(--ready);
+  border-color: var(--ready-line);
+}
+.cloud-added {
+  margin: 6px 0 0;
+  color: var(--ready);
+}
+.cloud-added:empty {
+  display: none;
+}
 .settings-h .pill {
   margin-left: 8px;
   text-transform: none;
