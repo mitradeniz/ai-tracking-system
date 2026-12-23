@@ -30,7 +30,7 @@ TEXT
   exit 1
 fi
 REPO="${REPO:-https://github.com/mitradeniz/ai-tracking-system.git}"
-BRANCH="${BRANCH:-cloud}"
+BRANCH="${BRANCH:-main}"
 DIR="${DIR:-/opt/aitrack}"
 
 [ "$(id -u)" = 0 ] || { echo "Run it as root (sudo)." >&2; exit 1; }

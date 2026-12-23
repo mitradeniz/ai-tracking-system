@@ -382,7 +382,7 @@ Yapay zekâ sohbetleri ve yönetici senin bilgisayarlarında çalışır, asla s
 #!/bin/sh
 export HUB_HOST=hub.example.com
 curl -fsSL --retry 10 --retry-all-errors -o /root/aitrack-setup.sh \
-  https://raw.githubusercontent.com/mitradeniz/ai-tracking-system/cloud/deploy/server-setup.sh &&
+  https://raw.githubusercontent.com/mitradeniz/ai-tracking-system/main/deploy/server-setup.sh &&
   bash /root/aitrack-setup.sh
 ```
 
@@ -458,11 +458,11 @@ Sonra bilgisayarı bağla (2. adım) ve uygulamayı 3. adımın sonundaki gibi e
 
 - **Hub okuyamaz.** Görevlerin, konuşmaların, görsellerin ve komutların onayladığın cihazlar için şifrelenir (P-256, AES-256-GCM).
 - **Hub emir veremez.** Bilgisayarın yalnız güvendiği bir cihazın imzaladığını yapar; bir kez yapar ve beş dakikadan eskisini yapmaz. Güven senin yazdığın koddan gelir, asla hub'dan değil.
-- **Kaybolan telefon** bilgisayardan çıkarılır (**İptal et**). Anahtarı telefondan kopyalanamaz ve sonradan yazılanlar ona kapalıdır.
+- **Kaybolan telefon** bilgisayardan çıkarılır (**İptal et**). İmza anahtarı telefondan kopyalanamaz ve sonradan yazılanlar ona kapalıdır.
 - **Riskli işler parmak ister.** Bir sohbete izin vermek ve bir cihazı almak ya da çıkarmak için bilgisayar gerekir ya da telefonda her seferinde parmak izini isteyen ikinci bir anahtar. Yöneticiye yazdığın mesajı da onunla gönderebilirsin; o zaman bilgisayarda yazılmış gibi sayılır.
 - **Hub'ın gördükleri**: cihaz adları, proje kimlikleri, ne zaman, ne kadar ve hangi adresten gönderildiği.
 - **Bunun engellemediği**: tam erişimli bir sohbet senin adına çalışır ve bilgisayarının anahtarlarını alabilir.
-- **Ne kadar güvenmeli**: ayrı bir yapay zekâ sohbeti Aralık 2026'da kodu inceledi ve yukarıdakilere henüz tam uymayan yerler buldu. Bunlar tek tek kapatılıyor; bitenler [değişiklik günlüğünde](CHANGELOG.md). Kodu bir güvenlik uzmanı incelemedi.
+- **Ne kadar güvenmeli**: **kodu bir güvenlik uzmanı incelemedi.** Ayrı bir yapay zekâ sohbeti Aralık 2026'da dört turda inceledi. Kritik ya da yüksek önemde bulduklarının hepsi kapatıldı; orta önemde iki nokta ve birkaç küçüğü hâlâ açık, [burada yazılı](SECURITY.md#how-far-to-trust-it) (İngilizce).
 
 Daha fazlası (İngilizce): [docs/cloud/security.md](docs/cloud/security.md) · [protokol](docs/cloud/protocol.md).
 
@@ -630,7 +630,7 @@ schema/ examples/ scripts/ docs/
 | Hub'ın adresi, güvendiğin cihazlar | `~/.aitrack/cloud/`, yalnız bir hub'a bağlanınca; Mac'te anahtarlar Anahtar Zinciri'nde |
 | Düzenler, görünüm, kayıtlı promptlar | Uygulamanın içinde, bu bilgisayarda |
 
-- İzleyici **yalnızca 127.0.0.1**'i dinler, yabancı `Host` başlıklarını ve başka kaynaklardan yazmaları reddeder. Güncelleme denetimleri `git` üzerinden GitHub'la konuşur; bir hub bağlamadıkça dışarı başka bir şey gitmez.
+- İzleyici **yalnızca 127.0.0.1**'i dinler, yabancı `Host` başlıklarını ve başka kaynaklardan yazmaları reddeder. Güncelleme denetimleri `git` üzerinden GitHub'la, başlattığın yapay zekâ CLI'ları kendi sağlayıcılarıyla konuşur; bir hub bağlamadıkça dışarı başka bir şey gitmez.
 - **Hub ile** uygulama senin sunucunu arar, dışarıdan kimse içeri bağlanmaz: [neyin kapalı olduğu ve hub'ın yine de gördükleri](#kısaca-güvenlik).
 - Projelerini okumak, ajan başlatmak ve her değişiklik **denetim tokenı** ister; rapor ve hook'ların yalnız onlara yarayan ayrı bir anahtarı vardır. Çalıştırma ayarları asla proje dosyalarına girmez.
 - Raporlar veridir: görev durumunu değiştirir ve metin olarak gösterilir, asla çalıştırılmaz.

@@ -382,7 +382,7 @@ The AI chats and the manager run on your computers, never on the server. Everyth
 #!/bin/sh
 export HUB_HOST=hub.example.com
 curl -fsSL --retry 10 --retry-all-errors -o /root/aitrack-setup.sh \
-  https://raw.githubusercontent.com/mitradeniz/ai-tracking-system/cloud/deploy/server-setup.sh &&
+  https://raw.githubusercontent.com/mitradeniz/ai-tracking-system/main/deploy/server-setup.sh &&
   bash /root/aitrack-setup.sh
 ```
 
@@ -458,11 +458,11 @@ Then connect the computer (step 2) and pair the app as at the end of step 3, wit
 
 - **The hub cannot read** your tasks, conversations, images or commands: they are encrypted for the devices you approved (P-256, AES-256-GCM).
 - **The hub cannot give orders.** Your computer does only what a device it trusts has signed, once, and nothing older than five minutes. Trust comes from the code you typed, never from the hub.
-- **A lost phone** is taken out on the computer (**Revoke**). Its key cannot be copied off the phone, and what is written afterwards is closed without it.
+- **A lost phone** is taken out on the computer (**Revoke**). The key it signs with cannot be copied off the phone, and what is written afterwards is closed without it.
 - **Risky things ask for a finger.** Giving a chat a right and letting a device in or out take the computer, or a second key on the phone that wants your fingerprint each time. A message to the manager can be sent with it too, and then counts like one written at the computer.
 - **What the hub does see**: device names, project ids, when and how much is sent, and from which address.
 - **What this does not stop**: a chat with full access runs as you, and could take your computer's keys.
-- **How far to trust it**: a separate AI chat reviewed the code in December 2026 and found places that did not yet keep to all of the above. They are being closed one by one; the [changelog](CHANGELOG.md) names what is done. No security expert has reviewed it.
+- **How far to trust it**: **no security expert has reviewed it.** A separate AI chat did, in four rounds in December 2026. What it rated critical or high is closed; two points of medium weight and some small ones are still open, and [written down](SECURITY.md#how-far-to-trust-it).
 
 More: [docs/cloud/security.md](docs/cloud/security.md) · [the protocol](docs/cloud/protocol.md).
 
@@ -630,7 +630,7 @@ schema/ examples/ scripts/ docs/
 | The hub's address, the devices you trust | `~/.aitrack/cloud/`, only when you connect a hub; on a Mac the keys are in the Keychain |
 | Layouts, appearance, saved prompts | Inside the app, on this computer |
 
-- The tracker listens on **127.0.0.1 only**, refuses foreign `Host` headers and cross-origin writes. Update checks talk to GitHub through `git`; nothing else goes out unless you connect a hub.
+- The tracker listens on **127.0.0.1 only**, refuses foreign `Host` headers and cross-origin writes. Update checks talk to GitHub through `git`, and the AI CLIs you start talk to their own providers; nothing else goes out unless you connect a hub.
 - **With a hub** the app calls your server, nobody calls in: [what is closed, and what the hub still sees](#security-in-short).
 - Reading your projects, starting agents and every change need the **control token**; reports and hooks have a key of their own that opens nothing else. Run settings never go into project files.
 - Reports are data: they change task status and are shown as text, never executed.
