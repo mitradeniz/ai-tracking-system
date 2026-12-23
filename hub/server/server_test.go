@@ -6,6 +6,8 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -131,8 +133,20 @@ func (d *device) record(typ string, body any) envelope.Envelope {
 }
 
 // sealed: closed content by this device, as the hub sees it (it cannot open it, nor can this test).
-func (d *device) sealed(cipher string) map[string]any {
-	return map[string]any{"v": 1, "kid": d.kid, "key": "a2V5LWlk", "n": "AAAAAAAAAAAAAAAA", "c": cipher, "sig": strings.Repeat("A", 86)}
+func (d *device) sealed(project, slot, cipher string) map[string]any {
+	const key = "a2V5LWlk"
+	nonce := make([]byte, 12) // a new one each time, as the devices do
+	_, _ = rand.Read(nonce)
+	n := base64.RawURLEncoding.EncodeToString(nonce)
+	digest := sha256.Sum256([]byte(strings.Join([]string{envelope.SealContext, project, slot, d.kid, key, n, cipher}, "\n")))
+	r, s, err := ecdsa.Sign(rand.Reader, d.priv, digest[:])
+	if err != nil {
+		d.h.t.Fatal(err)
+	}
+	sig := make([]byte, 64)
+	r.FillBytes(sig[:32])
+	s.FillBytes(sig[32:])
+	return map[string]any{"v": 1, "kid": d.kid, "key": key, "n": n, "c": cipher, "sig": base64.RawURLEncoding.EncodeToString(sig)}
 }
 
 // box: what a command holds, closed for its target.
@@ -412,7 +426,7 @@ func TestEventsDocsAndRestart(t *testing.T) {
 		t.Fatalf("bad id: %d", status)
 	}
 	stream := owner.stream("?projects=landing-page")
-	batch := []map[string]any{{"oid": "e1", "event": node.sealed("b25l")}, {"oid": "e2", "event": node.sealed("dHdv")}}
+	batch := []map[string]any{{"oid": "e1", "event": node.sealed("landing-page", "event:e1", "b25l")}, {"oid": "e2", "event": node.sealed("landing-page", "event:e2", "dHdv")}}
 	status, out := h.call("POST", "/v1/projects/landing-page/events", node.token, map[string]any{"events": batch})
 	if status != 200 || out["accepted"].(float64) != 2 || out["last"].(float64) != 2 {
 		t.Fatalf("events: %d %v", status, out)
@@ -429,7 +443,7 @@ func TestEventsDocsAndRestart(t *testing.T) {
 		t.Fatalf("not an object: %d", status)
 	}
 	// In the clear, or under another device's name: refused.
-	for name, e := range map[string]any{"clear": map[string]any{"type": "done", "task": "T-01"}, "another's": owner.sealed("b25l"), "with more": map[string]any{"v": 1, "kid": node.kid, "key": "a2V5LWlk", "n": "AAAAAAAAAAAAAAAA", "c": "b25l", "sig": strings.Repeat("A", 86), "title": "x"}} {
+	for name, e := range map[string]any{"clear": map[string]any{"type": "done", "task": "T-01"}, "another's": owner.sealed("landing-page", "event:x", "b25l"), "with more": map[string]any{"v": 1, "kid": node.kid, "key": "a2V5LWlk", "n": "AAAAAAAAAAAAAAAA", "c": "b25l", "sig": strings.Repeat("A", 86), "title": "x"}} {
 		if status, _ := h.call("POST", "/v1/projects/landing-page/events", node.token, map[string]any{"events": []map[string]any{{"oid": "x", "event": e}}}); status != 400 {
 			t.Fatalf("%s event: %d", name, status)
 		}
@@ -437,7 +451,7 @@ func TestEventsDocsAndRestart(t *testing.T) {
 			t.Fatalf("%s document: %d", name, status)
 		}
 	}
-	if status, _ := h.call("POST", "/v1/projects/nope/events", node.token, map[string]any{"events": batch}); status != 404 {
+	if status, _ := h.call("POST", "/v1/projects/nope/events", node.token, map[string]any{"events": []map[string]any{{"oid": "e1", "event": node.sealed("nope", "event:e1", "b25l")}}}); status != 404 {
 		t.Fatalf("unknown project: %d", status)
 	}
 	_, got := h.call("GET", "/v1/projects/landing-page/events?after=1", owner.token, nil)
@@ -445,13 +459,13 @@ func TestEventsDocsAndRestart(t *testing.T) {
 		t.Fatalf("after: %v", got)
 	}
 	// Documents: a write on an old revision is refused.
-	if status, out := h.call("PUT", "/v1/projects/landing-page/docs/plan", owner.token, map[string]any{"base": 0, "body": owner.sealed("cGxhbg")}); status != 200 || out["rev"].(float64) != 1 {
+	if status, out := h.call("PUT", "/v1/projects/landing-page/docs/plan", owner.token, map[string]any{"base": 0, "body": owner.sealed("landing-page", "doc:plan", "cGxhbg")}); status != 200 || out["rev"].(float64) != 1 {
 		t.Fatalf("doc: %d %v", status, out)
 	}
-	if status, out := h.call("PUT", "/v1/projects/landing-page/docs/plan", node.token, map[string]any{"base": 0, "body": node.sealed("cGxhbg")}); status != 409 || out["rev"].(float64) != 1 {
+	if status, out := h.call("PUT", "/v1/projects/landing-page/docs/plan", node.token, map[string]any{"base": 0, "body": node.sealed("landing-page", "doc:plan", "cGxhbg")}); status != 409 || out["rev"].(float64) != 1 {
 		t.Fatalf("conflict: %d %v", status, out)
 	}
-	h.call("PUT", "/v1/projects/landing-page/docs/plan", node.token, map[string]any{"base": 1, "body": node.sealed("cGxhbjI")})
+	h.call("PUT", "/v1/projects/landing-page/docs/plan", node.token, map[string]any{"base": 1, "body": node.sealed("landing-page", "doc:plan", "cGxhbjI")})
 	if got := stream.next(t, "doc"); got["name"] != "plan" {
 		t.Fatalf("doc event: %v", got)
 	}
@@ -477,7 +491,7 @@ func TestEventsDocsAndRestart(t *testing.T) {
 	if got["last"].(float64) != 2 {
 		t.Fatalf("after restart: %v", got)
 	}
-	_, out = h2.call("POST", "/v1/projects/landing-page/events", owner.token, map[string]any{"events": []map[string]any{{"oid": "e3", "event": owner.sealed("bm90ZQ")}}})
+	_, out = h2.call("POST", "/v1/projects/landing-page/events", owner.token, map[string]any{"events": []map[string]any{{"oid": "e3", "event": owner.sealed("landing-page", "event:e3", "bm90ZQ")}}})
 	if out["last"].(float64) != 3 {
 		t.Fatalf("append after restart: %v", out)
 	}
@@ -615,7 +629,7 @@ func TestLimits(t *testing.T) {
 	owner, _ := pair(t, h)
 	h.call("PUT", "/v1/projects/demo", owner.token, map[string]any{"name": "Demo"})
 	big := strings.Repeat("eHh4", 40<<10)
-	if status, _ := h.call("POST", "/v1/projects/demo/events", owner.token, map[string]any{"events": []map[string]any{{"oid": "1", "event": owner.sealed(big)}}}); status != 400 {
+	if status, _ := h.call("POST", "/v1/projects/demo/events", owner.token, map[string]any{"events": []map[string]any{{"oid": "1", "event": owner.sealed("demo", "event:1", big)}}}); status != 400 {
 		t.Fatalf("event too big: %d", status)
 	}
 	huge := strings.Repeat("x", 2<<20)
@@ -645,7 +659,7 @@ func TestStateDocumentsKeepTheirLastRevisions(t *testing.T) {
 	owner, _ := pair(t, h)
 	h.call("PUT", "/v1/projects/demo", owner.token, map[string]any{"name": "Demo"})
 	for i := 0; i < 105; i++ {
-		if status, out := h.call("PUT", "/v1/projects/demo/docs/board", owner.token, map[string]any{"base": i, "body": owner.sealed("Ym9hcmQ")}); status != 200 {
+		if status, out := h.call("PUT", "/v1/projects/demo/docs/board", owner.token, map[string]any{"base": i, "body": owner.sealed("demo", "doc:board", "Ym9hcmQ")}); status != 200 {
 			t.Fatalf("put %d: %d %v", i, status, out)
 		}
 	}
@@ -667,7 +681,7 @@ func TestStateDocumentsKeepTheirLastRevisions(t *testing.T) {
 	if doc["rev"].(float64) != 105 {
 		t.Fatalf("latest: %v", doc)
 	}
-	if status, _ := h2.call("PUT", "/v1/projects/demo/docs/board", owner.token, map[string]any{"base": 105, "body": owner.sealed("Ym9hcmQ")}); status != 200 {
+	if status, _ := h2.call("PUT", "/v1/projects/demo/docs/board", owner.token, map[string]any{"base": 105, "body": owner.sealed("demo", "doc:board", "Ym9hcmQ")}); status != 200 {
 		t.Fatalf("put after restart: %d", status)
 	}
 }
@@ -839,7 +853,7 @@ func TestAFileMayTakeLongerThanOtherRequests(t *testing.T) {
 		t.Fatalf("a file that takes its time: %d %v", status, err)
 	}
 	// Anything else that comes so slowly is given up, also with a session.
-	if status, _ := send("PUT", "/v1/projects/demo/docs/board", map[string]any{"base": 0, "body": owner.sealed("Ym9hcmQ")}); status == 200 {
+	if status, _ := send("PUT", "/v1/projects/demo/docs/board", map[string]any{"base": 0, "body": owner.sealed("demo", "doc:board", "Ym9hcmQ")}); status == 200 {
 		t.Fatal("a document may not take that long")
 	}
 	// Without a session nobody gets more time.

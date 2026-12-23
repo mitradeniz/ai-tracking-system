@@ -27,6 +27,7 @@ type subscriber struct {
 	q        *request
 	projects map[string]bool // nil: every project
 	ch       chan event
+	at       int64 // the later it opened the larger
 }
 
 // offer queues an event; a subscriber that cannot keep up is dropped (it comes back with its cursors).
@@ -46,6 +47,20 @@ func (sub *subscriber) offer(e event) bool {
 
 func (sub *subscriber) wants(project string) bool {
 	return project == "" || sub.projects == nil || sub.projects[project]
+}
+
+// endOldStreams makes room for one more: a device that connects again may have left some behind (s.mu held).
+func (s *Server) endOldStreams(kid string) {
+	open := make([]*subscriber, 0, len(s.streams[kid]))
+	for sub := range s.streams[kid] {
+		if !sub.q.ended {
+			open = append(open, sub)
+		}
+	}
+	sort.Slice(open, func(i, j int) bool { return open[i].at < open[j].at })
+	for i := 0; i <= len(open)-maxStreams; i++ {
+		open[i].q.end()
+	}
 }
 
 // broadcast sends to every stream that follows the project ("" for all).
@@ -135,6 +150,9 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 	if s.streams[kid] == nil {
 		s.streams[kid] = map[*subscriber]struct{}{}
 	}
+	s.opened++
+	sub.at = s.opened
+	s.endOldStreams(kid)
 	s.streams[kid][sub] = struct{}{}
 	s.mu.Unlock()
 	defer func() {
@@ -227,7 +245,7 @@ func (s *Server) postCommand(w http.ResponseWriter, r *http.Request, kid string)
 	var req struct {
 		Envelope envelope.Envelope `json:"envelope"`
 	}
-	if !readBody(w, r, maxBody, &req) {
+	if !s.readBody(w, r, maxBody, &req) {
 		return
 	}
 	if req.Envelope.Kid != kid {
@@ -260,18 +278,18 @@ func (s *Server) postCommand(w http.ResponseWriter, r *http.Request, kid string)
 		return
 	}
 	s.dropOldCommands(now)
-	queued := 0
+	queued, size := 0, len(req.Envelope.Payload)
 	for _, c := range s.commands {
-		if c.to == p.Aud && c.result == nil {
+		if c.from == kid && c.to == p.Aud && c.result == nil {
 			queued++
 		}
 	}
-	if queued >= maxCommandQueue {
+	if queued >= maxCommandQueue || !s.commandRoom(kid, size, "") {
 		s.mu.Unlock()
 		fail(w, http.StatusTooManyRequests, "too many commands wait for that device")
 		return
 	}
-	c := &command{jti: p.Jti, from: kid, to: p.Aud, exp: p.Exp, env: req.Envelope}
+	c := &command{jti: p.Jti, from: kid, to: p.Aud, exp: p.Exp, env: req.Envelope, size: size}
 	s.commands[p.Jti] = c
 	s.mu.Unlock()
 	if s.to(p.Aud, event{name: "command", data: map[string]any{"envelope": req.Envelope}}) {
@@ -308,6 +326,29 @@ func (s *Server) dropOldCommands(now time.Time) {
 	}
 }
 
+// commandRoom forgets a device's oldest answered commands, but not "but", until this much more fits. False:
+// those that wait for an answer are too many (s.mu held).
+func (s *Server) commandRoom(from string, more int, but string) bool {
+	size, done := more, []*command{}
+	for _, c := range s.commands {
+		if c.from == from {
+			size += c.size
+			if c.result != nil && c.jti != but {
+				done = append(done, c)
+			}
+		}
+	}
+	sort.Slice(done, func(i, j int) bool { return done[i].resultAt.Before(done[j].resultAt) })
+	for _, c := range done {
+		if size <= maxCommandBytes {
+			break
+		}
+		size -= c.size
+		delete(s.commands, c.jti)
+	}
+	return size <= maxCommandBytes
+}
+
 func (s *Server) getCommand(w http.ResponseWriter, r *http.Request, kid string) {
 	jti := r.PathValue("jti")
 	s.mu.Lock()
@@ -337,7 +378,7 @@ func (s *Server) postResult(w http.ResponseWriter, r *http.Request, kid string) 
 	var req struct {
 		Record envelope.Envelope `json:"record"`
 	}
-	if !readBody(w, r, maxBody, &req) {
+	if !s.readBody(w, r, maxBody, &req) {
 		return
 	}
 	var body struct {
@@ -363,6 +404,8 @@ func (s *Server) postResult(w http.ResponseWriter, r *http.Request, kid string) 
 	res := &commandResult{Jti: jti, From: kid, Record: req.Record, At: s.now().UnixMilli()}
 	c.result = res
 	c.resultAt = s.now()
+	c.size += len(req.Record.Payload)
+	s.commandRoom(c.from, 0, jti)
 	from := c.from
 	s.mu.Unlock()
 	s.to(from, event{name: "result", data: res})
@@ -377,8 +420,8 @@ func (s *Server) leaseOf(w http.ResponseWriter, r *http.Request) (string, string
 		return "", "", false
 	}
 	name := r.PathValue("name")
-	if !docPattern.MatchString(name) {
-		fail(w, http.StatusBadRequest, "bad lease name")
+	if name != "lead" {
+		fail(w, http.StatusNotFound, "unknown lease")
 		return "", "", false
 	}
 	if !s.store.HasProject(id) {
@@ -422,13 +465,15 @@ func (s *Server) getLease(w http.ResponseWriter, r *http.Request, kid string) {
 	if !ok {
 		return
 	}
+	// Only a computer can want it: its holder goes by who does.
+	seeks := r.URL.Query().Get("seek") == "1" && s.computer(kid)
 	s.mu.Lock()
 	l := s.leases[id+"/"+name]
 	if l == nil {
 		l = &Lease{Project: id, Name: name}
 		s.leases[id+"/"+name] = l
 	}
-	if r.URL.Query().Get("seek") == "1" {
+	if seeks {
 		l.seek(kid, s.now())
 	}
 	v := s.leaseView(l, s.now())
@@ -436,16 +481,20 @@ func (s *Server) getLease(w http.ResponseWriter, r *http.Request, kid string) {
 	send(w, http.StatusOK, v)
 }
 
-// takeLease: take a free (or expired) lease, or renew one's own. 409 with the holder otherwise.
+// takeLease: a computer takes a free (or expired) lease, or renews its own. 409 with the holder otherwise.
 func (s *Server) takeLease(w http.ResponseWriter, r *http.Request, kid string) {
 	id, name, ok := s.leaseOf(w, r)
 	if !ok {
 		return
 	}
+	if !s.computer(kid) {
+		fail(w, http.StatusForbidden, "only a computer manages a project")
+		return
+	}
 	var req struct {
 		TTLMs int64 `json:"ttlMs"`
 	}
-	if !readBody(w, r, maxBody, &req) {
+	if !s.readBody(w, r, maxBody, &req) {
 		return
 	}
 	ttl := time.Duration(req.TTLMs) * time.Millisecond

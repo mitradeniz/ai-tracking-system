@@ -43,7 +43,7 @@ func TestAStreamThatIsEndedBreaksOffNoOther(t *testing.T) {
 			stays.next(t, "hello")
 			for rev := 0; rev < 2; rev++ {
 				time.Sleep(100 * time.Millisecond)
-				if status, out := h.call("PUT", "/v1/projects/p/docs/board", owner.token, map[string]any{"base": rev, "body": owner.sealed("eA")}); status != 200 {
+				if status, out := h.call("PUT", "/v1/projects/p/docs/board", owner.token, map[string]any{"base": rev, "body": owner.sealed("p", "doc:board", "eA")}); status != 200 {
 					t.Fatalf("document: %d %v", status, out)
 				}
 				stays.next(t, "doc")
