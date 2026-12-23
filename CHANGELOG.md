@@ -15,6 +15,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **A text left unsent in a chat's Terminal window stays out of the app's messages**: it used to go out in front of the next one, and a single `!` made a shell command of it. The app now looks at the window's input line first, puts what stands there aside and lets it come back after the message. When that cannot be done (somebody is typing, two texts wait there, another view is open), the message is not sent and the app says why.
+- **A message that ends in `@/a/path` or `\` is sent at once** to a chat in a Terminal window; before, it stayed in the input line and went out with the next one.
 - **Stop works right after a task is sent**: pressed before the chat's program had started, it was lost and the chat worked on. Now the program does not start, or its Terminal window ends as soon as it is there. "Stop everything" also keeps back what was about to start.
 
 ## [0.3.0] - 2026-12-23
