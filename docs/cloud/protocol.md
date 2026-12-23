@@ -146,8 +146,8 @@ The envelope's `body` is `{"box": …}`; in the box:
 | `task.stop` | `task`: stops the chat of this task, and no other | low |
 | `run.stop`, `stop.all` | none: they stop every run of the project | low |
 | `manager.stop` | `then`: `leave`, `again`, `answer` | low |
-| `manager.message` | `text`, `images?`: written to the project's manager as the person | low |
-| `manager.edit` | `id`, `text`, `images?`: changes a message the manager has not answered (one it is reading: its look starts over) | low |
+| `manager.message` | `text`, `images?`: written to the project's manager as the person | low; what it may ask for depends on the key ([below](#a-message-to-the-manager)) |
+| `manager.edit` | `id`, `text`, `images?`: changes a message the manager has not answered (one it is reading: its look starts over); it then counts as this key's | low |
 | `manager.unsend` | `id`: takes back a message it has not read | low |
 | `manager.image` | `id`: puts an image of the conversation on the hub for the asker; the result's `detail` is `{"file", "key"}` | low |
 | `access.set` | `access` | **high**: only from a *strong* key (one that asks for Face ID or a fingerprint each time it signs) |
@@ -165,6 +165,14 @@ default, without that file: every low action). A file that leaves `allow` out, b
 computer takes, so newer commands are taken only when the file names them. A file that has any field but `allow` and
 `projects`, or cannot be read, allows nothing but `ping`. The outcome goes back to the sender and into the computer's own log
 (`~/.aitrack/cloud/commands.jsonl`).
+
+### A message to the manager
+
+Any key the computer trusts may write to the manager. The computer keeps with the message whether that key is *strong*, by its
+own list and never by what the command says. For a message from a key that is not, it does not approve or merge work, give a
+permission or allow steps, pick or close a question that would give a chat a right, change a setting or a chat's run settings, add or
+remove a chat, or drop a standing note, whatever the manager answers. That stays with the person: the task is in the
+document "manager" under `left`, and the look's `reply` ends with what was not done and what it needs. There is no field for it.
 
 ### The task screen
 
