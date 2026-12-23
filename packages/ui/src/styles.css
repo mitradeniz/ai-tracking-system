@@ -4402,7 +4402,8 @@ details.advanced[open] {
   font-size: 13px;
 }
 
-.closed-problem .pill.closed-resolved {
+.closed-problem .pill.closed-resolved,
+.closed-problem .pill.closed-answered {
   color: var(--ready);
   border-color: var(--ready-line);
 }

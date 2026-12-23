@@ -9,8 +9,8 @@
 
 import { createHash } from "node:crypto";
 import {
-  answersOne,
-  asksStatus,
+  askedAt,
+  askKey,
   goesOnByItself,
   hubProjectId,
   lastQuestion,
@@ -23,6 +23,7 @@ import {
   windowAnswer,
   WINDOW_ANSWER,
   WINDOW_ASKS,
+  type Asked,
   type Board,
   type CommandAction,
   type PersonAsk,
@@ -68,59 +69,6 @@ const cardClip = (s: string, n: number) => {
   const t = s.trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
-
-/** What a problem asks, without what the person did with it. */
-const askKey = (i: TaskIssue) => JSON.stringify([i.title, i.detail ?? "", i.kind ?? "", i.permission ?? null, (i.choices ?? []).map((c) => [c.label, c.reply ?? "", c.recommended ?? false])]);
-
-/**
- * The person's (or the manager's) words went to the chat: what it asked before that is answered. "How is
- * it going?" answers nothing, and an answer that names its question closes that one only (it is marked).
- */
-const isReply = (e: TrackEvent) => {
-  const said = e.type === "started" && e.source === "runner" ? /^Reply sent: ([\s\S]*)$/.exec(e.message ?? "")?.[1] : undefined;
-  return said !== undefined && !asksStatus(said) && !answersOne(said);
-};
-
-/**
- * When each open problem was asked, and since when the task waits as it does. A question that is
- * reported twice was asked once; one that comes back after the chat went on is asked anew.
- */
-function askedAt(history: readonly TrackEvent[]) {
-  let issues = new Map<string, { at: string; said: number }>();
-  let status = { key: "", at: "" };
-  let went = false;
-  let reply = -1;
-  history.forEach((e, i) => {
-    if (e.type === "dispatched" || e.type === "started" || e.type === "reopened" || e.type === "approved") went = true;
-    if (isReply(e)) reply = i;
-    const states = e.type === "blocked" || e.type === "failed" || e.type === "review" || e.type === "done";
-    if (e.issues) {
-      const next = new Map<string, { at: string; said: number }>();
-      for (const issue of e.issues) {
-        if (issue.state) continue;
-        const key = askKey(issue);
-        const was = issues.get(key);
-        // A note only marks problems resolved or open: nothing is asked again.
-        if (was && e.type === "note") next.set(key, was);
-        else next.set(key, { at: was && was.said > reply && !(went && states) ? was.at : e.ts, said: i });
-      }
-      issues = next;
-    } else if (e.type === "dispatched" || e.type === "done" || e.type === "approved" || e.type === "reopened") issues.clear();
-    if (states) {
-      const key = JSON.stringify([e.type === "done" ? "review" : e.type, e.reason ?? "", e.message ?? ""]);
-      if (key !== status.key || went) status = { key, at: e.ts };
-      went = false;
-    }
-  });
-  return {
-    issue: (issue: TaskIssue) => issues.get(askKey(issue))?.at,
-    /** Asked before the last reply to the chat. */
-    answered: (issue: TaskIssue) => (issues.get(askKey(issue))?.said ?? history.length) < reply,
-    status: status.at,
-  };
-}
-
-type Asked = ReturnType<typeof askedAt>;
 
 /** What the chat itself wrote last: not what was sent to it, nor what the app or the manager notes. */
 function lastOfChat(history: readonly TrackEvent[]): string | undefined {
@@ -342,7 +290,6 @@ function worked(state: BoardState) {
     planned: new Map(state.board.tasks.map((v) => [v.task.id, v.task.agent])),
     runs: state.runners.runs,
     chats: state.runners.settings.chats,
-    answered: (task, issue) => askedOf(state.board.byId.get(task)!).answered(issue),
     withPerson: state.runners.settings.withPerson,
     manager: state.manager,
   });

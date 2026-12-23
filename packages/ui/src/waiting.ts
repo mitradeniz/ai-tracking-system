@@ -1,4 +1,4 @@
-import { asksWhileWatching, needsPerson, notesForPerson, openAsks, WINDOW_ASKS, type PersonNeed } from "@aitrack/core";
+import { asksWhileWatching, needsPerson, notesForPerson, openAsks, WINDOW_ASKS, withoutAnswered, type PersonNeed } from "@aitrack/core";
 import type { ManagerRun, ManagerSettings } from "./api.ts";
 import type { T } from "./i18n.ts";
 import { localReason, problemCard, viewOf, withPerson, type Model, type Problem } from "./model.ts";
@@ -70,7 +70,7 @@ export function needsYou(model: Model, t: T): Map<string, string> {
 }
 
 function whyText(model: Model, need: PersonNeed, t: T): string {
-  const s = model.snap.get(need.task)!;
+  const s = withoutAnswered(viewOf(model), model.snap.get(need.task)!);
   switch (need.why) {
     case "left":
       return need.message ?? "";
