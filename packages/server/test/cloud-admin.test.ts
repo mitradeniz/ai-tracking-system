@@ -118,6 +118,34 @@ describe.skipIf(!go)("Settings → Cloud", () => {
     expect(revoked).not.toHaveProperty("trusted");
   });
 
+  it("says who goes with a device, and shows all of them revoked at once, also when the hub refuses the next look", { timeout: 30_000 }, async () => {
+    const [finger, pad, other] = [await hub.phone("Finger"), await hub.phone("Pad"), await hub.phone("Other")];
+    await finger.client.register(undefined, "app", true);
+    await pad.client.register(undefined, "app");
+    await other.client.register(undefined, "app");
+    await ask("POST", "/api/cloud/approve", { code: finger.code, strong: true });
+    await ask("POST", "/api/cloud/approve", { code: other.code });
+    await finger.client.approve({ kid: pad.key.kid, name: "Pad", kind: "app", jwk: pad.key.jwk });
+    const before = await screen();
+    expect(device(before, finger.key.kid)!.with).toEqual([pad.key.kid]);
+    expect(before.devices!.find((d) => d.me)).not.toHaveProperty("with");
+    for (const kid of [pad.key.kid, other.key.kid]) expect(device(before, kid)).not.toHaveProperty("with");
+
+    await ask("POST", "/api/cloud/revoke", { kid: finger.key.kid });
+    between.state.mode = "busy";
+    const refused = await screen();
+    between.state.mode = "pass";
+    expect(refused).toMatchObject({ problem: "busy" });
+    const states = (v: CloudView) => [finger, pad, other].map((d) => device(v, d.key.kid)!.state);
+    expect(states(refused)).toEqual(["revoked", "revoked", "active"]);
+    expect(device(refused, finger.key.kid)).not.toHaveProperty("with");
+    // Something else the person does ends the wait after a refusal: the hub says the same.
+    await ask("POST", "/api/cloud/settings", { lead: "first" });
+    await until(async () => (await screen()).problem === undefined);
+    expect(states(await screen())).toEqual(["revoked", "revoked", "active"]);
+    await expect(pad.client.devices()).rejects.toThrow();
+  });
+
   it("does not let a list that was asked for before a change undo it on the screen", async () => {
     const phone = await hub.phone("Slow");
     await phone.client.register(undefined, "app");

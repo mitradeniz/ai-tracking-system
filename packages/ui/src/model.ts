@@ -153,6 +153,7 @@ export function localError(message: string, t: T): string {
   if (message.startsWith("That device says it is a computer")) return t("err_cloudComputer");
   if (message.startsWith("That device did not register as a computer")) return t("err_cloudNotComputer");
   if (/^(The hub: )?not an active device/.test(message)) return t("err_cloudPending");
+  if (/^(The hub: )?(no device that can approve others would be left|the last active device cannot be revoked)/.test(message)) return t("err_cloudLast");
   if (/^(The hub: )?too many requests/.test(message)) return t("cloud_problem_busy");
   if (/^(The hub: )?(expired|issued in the future)$/.test(message)) return t("cloud_problem_clock");
   if (message.startsWith("The manager answered that message already")) return t("err_chatAnswered");

@@ -272,7 +272,8 @@ the person wrote, and shows the next board. Sending `task.answer` again is safe.
   approval (`device.trust`) is signed by a key it already trusts and that may change devices. A
   revocation (`device.revoke`) signed by such a key drops the key it names and every key that one brought in.
   The hub does the same with its registry, in one step, except that the device that signed it stays: a second computer
-  can take out the lost first one that had let it in.
+  can take out the lost first one that had let it in. Who goes with whom stands in `approvedBy` of `GET /devices`; an app says it
+  before the person confirms. The cases every implementation holds to: `protocol/vectors/revoke.json`.
 - **Who may change devices**: a computer, and a *strong* key (it asks for the person each time it signs).
   An approval or a revocation signed by any other key, an ordinary phone's, is refused. One exception: every
   device may revoke itself.
@@ -433,7 +434,7 @@ device taken out meanwhile gets none.
 | `POST /auth/challenge` | active device | `{kid}` → `{challenge}` (1 minute) |
 | `POST /auth/session` | active device | `{envelope}` of type `auth` for the hub's id with `{challenge}` → `{token, exp}` |
 | `DELETE /auth/session` | session | sign out: its streams end too |
-| `GET /devices` | session | the registry, with each approval and revocation envelope |
+| `GET /devices` | session | the registry, with each approval and revocation envelope and who approved it (`approvedBy`, the hub's word) |
 | `POST /devices/approve` | session | `{envelope}` of type `device.trust` signed by the session's device; must match the key, kind and strength that registered. 403 unless the signer is a computer or has a strong key |
 | `POST /devices/revoke` | session | `{envelope}` of type `device.revoke`. 403 unless the signer is a computer, has a strong key or names itself; 409 when no active device, or none that may approve others, would be left. → `{kid, state, revoked: [ids]}`: those it let in go with it, each with a `device` event of its own that carries this envelope |
 | `GET /projects`, `PUT /projects/{id}` | session | list; create or rename `{name}` (`id`: `[a-z0-9][a-z0-9-]{0,63}`, the plan's `project.id`); `507` past 200 projects, or 100 made by this device |

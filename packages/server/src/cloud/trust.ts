@@ -39,9 +39,29 @@ export interface HubDevice {
   jwk: PublicJwk;
   state: string;
   strong?: boolean;
+  /** The id of the device that let it in, as the hub has it. Only for saying who goes with whom: nothing is trusted by it. */
+  approvedBy?: string;
   enc?: Envelope;
   approval?: Envelope;
   revocation?: Envelope;
+}
+
+/**
+ * The active devices that the hub takes out together with "kid" when "by" signs that: those it let in, and those let in by
+ * them, also through one that is out already. "by" stays, and so do those it let in. The hub's own rule (Revoke in
+ * hub/server/store.go), said before the person confirms; the cases in protocol/vectors/revoke.json hold for both.
+ */
+export function goesWith(devices: Pick<HubDevice, "kid" | "state" | "approvedBy">[], kid: string, by: string): string[] {
+  const out = new Set([kid]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const d of devices) {
+      if (out.has(d.kid) || d.kid === by || !d.approvedBy || !out.has(d.approvedBy)) continue;
+      out.add(d.kid);
+      grew = true;
+    }
+  }
+  return devices.filter((d) => d.kid !== kid && d.state === "active" && out.has(d.kid)).map((d) => d.kid);
 }
 
 export async function readJson<T>(file: string, fallback: T): Promise<T> {
