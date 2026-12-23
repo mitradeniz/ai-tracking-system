@@ -10,7 +10,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { open, readFile, rename, rm } from "node:fs/promises";
 import {
   deviceId,
   exportPrivateJwk,
@@ -97,6 +97,8 @@ async function imported({ sign, enc, local }: Pair & { local?: ContentKey }): Pr
   return { kid: await deviceId(sign), jwk: publicJwk(sign), sign: await importPrivateJwk(sign), enc: publicJwk(enc), encPrivate: await importEncPrivateJwk(enc), ...(local && { local }) };
 }
 
+const asNew = (files: NodeFiles) => `To set this computer up as a new device: Settings → Cloud in the app, or move ${files.key} aside and connect again.`;
+
 async function fromKeychain(files: NodeFiles, place: Place): Promise<Item> {
   const seen = seenOf(files);
   if (seen.item?.account === place.account) return seen.item.item;
@@ -107,7 +109,7 @@ async function fromKeychain(files: NodeFiles, place: Place): Promise<Item> {
     const item = text === null ? null : await parseItem(text, place.account);
     if (!item) {
       throw new KeychainError(
-        `This computer's key is ${text === null ? "not in the Keychain" : "damaged in the Keychain"} (“${SERVICE}”, ${place.account}). Was this folder copied from another Mac? To set this computer up as a new device, delete ${files.key} and connect it again.`,
+        `This computer's key is ${text === null ? "not in the Keychain" : "damaged in the Keychain"} (“${SERVICE}”, ${place.account}). Was this folder copied from another Mac? ${asNew(files)}`,
         text === null ? "key-missing" : "key-damaged",
       );
     }
@@ -152,20 +154,27 @@ async function pairIn(files: NodeFiles, saved: PrivateJwk & { enc?: unknown }): 
   return { sign: bare(saved), enc };
 }
 
+/** The keys this computer has; null when none were made yet. */
+async function existing(files: NodeFiles): Promise<DeviceKey | null> {
+  const saved = await readJson<unknown>(files.key, null);
+  const place = placeOf(saved);
+  if (place) return imported(await fromKeychain(files, place));
+  // A key file that is there but cannot be read is not written over: that would be another device.
+  const damaged = () => new KeyError(`This computer's key file is damaged: ${files.key}. ${asNew(files)}`, "key-damaged");
+  if (isPrivate(saved)) {
+    const pair = await pairIn(files, saved);
+    return imported(pair).catch(() => Promise.reject(damaged()));
+  }
+  // Damaged is only what could be read: a key that is still whole must not be given up for a new one.
+  if (existsSync(files.key)) throw await readFile(files.key).then(damaged, (e: Error) => new KeyError(`This computer's key file cannot be read: ${e.message}`));
+  return null;
+}
+
 /** This computer's keys: read, or made once. */
 export function deviceKey(files: NodeFiles): Promise<DeviceKey> {
   return inTurn(files, async () => {
-    const saved = await readJson<unknown>(files.key, null);
-    const place = placeOf(saved);
-    if (place) return imported(await fromKeychain(files, place));
-    // A key file that is there but cannot be read is not written over: that would be another device.
-    const damaged = () => new KeyError(`This computer's key file is damaged: ${files.key}. To set this computer up as a new device, delete it and connect again.`, "key-damaged");
-    if (isPrivate(saved)) {
-      const pair = await pairIn(files, saved);
-      return imported(pair).catch(() => Promise.reject(damaged()));
-    }
-    // Damaged is only what could be read: "delete it" must not be the advice for a key that is still whole.
-    if (existsSync(files.key)) throw await readFile(files.key).then(damaged, (e: Error) => new KeyError(`This computer's key file cannot be read: ${e.message}`));
+    const there = await existing(files);
+    if (there) return there;
     const pair: Pair = { sign: await exportPrivateJwk((await generateDeviceKey(true)).privateKey), enc: await exportPrivateJwk((await generateEncKey(true)).privateKey) };
     if (files.keychain) {
       const item = await keep(files, pair).catch(() => null);
@@ -193,6 +202,51 @@ export function moveKeys(files: NodeFiles, log: (message: string) => void): Prom
     } catch (e) {
       log(`cloud: this computer's keys stay in a file only this user can read: ${(e as Error).message}`);
       return false;
+    }
+  });
+}
+
+/** Moves a file to a new name beside it. The name is taken first, so nothing that is there is written over. */
+async function putAside(file: string): Promise<string> {
+  const at = new Date().toISOString().replace(/[-:]|\.\d+/g, "");
+  for (let n = 1; ; n += 1) {
+    const to = `${file}.${at}${n > 1 ? `-${n}` : ""}.old`;
+    try {
+      await (await open(to, "wx", 0o600)).close();
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "EEXIST") continue;
+      throw e;
+    }
+    try {
+      await rename(file, to);
+      return to;
+    } catch (e) {
+      await rm(to, { force: true });
+      throw e;
+    }
+  }
+}
+
+/**
+ * Gives up keys that are gone or damaged: their file is put aside, and the next use makes new ones. This
+ * computer is another device then, so the keys are read anew here, past what was seen before: the request
+ * may come late, or from elsewhere than the screen's button. Keys that are sound, locked away, or not to be
+ * read for a reason nobody knows stay as they are ("stays" says why). The Keychain is only read.
+ */
+export function giveUpKey(files: NodeFiles): Promise<{ aside: string } | { stays: string; sound: boolean }> {
+  return inTurn(files, async () => {
+    const seen = seenOf(files);
+    const { item } = seen;
+    seen.item = seen.failed = undefined;
+    try {
+      const key = await existing(files);
+      return { stays: key ? "This computer's key is there and works: it stays." : "This computer has no key yet.", sound: key !== null };
+    } catch (e) {
+      const problem = keyProblem(e);
+      if (problem === "key-missing" || problem === "key-damaged") return { aside: await putAside(files.key) };
+      // Whoever works with it goes on.
+      seen.item = item;
+      return { stays: `This computer's key may still be good: it stays. ${(e as Error).message}`, sound: false };
     }
   });
 }

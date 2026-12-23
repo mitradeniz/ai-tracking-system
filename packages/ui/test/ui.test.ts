@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { addDevice, Connected, NoKey } from "../src/components/Cloud.tsx";
+import { addDevice, Connected, newDevice, NoKey, SureNewDevice } from "../src/components/Cloud.tsx";
 import { splitReport } from "../src/components/Markdown.tsx";
 import { tasksWithPerson } from "../src/components/PersonControl.tsx";
 import { asksWhileWatching, computeBoard, lastQuestion, ProjectFileSchema, serializeBoard, WINDOW_ASKS, type TaskIssue, type TaskSnapshot, type TrackEvent } from "@aitrack/core";
@@ -73,13 +73,11 @@ describe("the cloud screen when the hub gives nothing", () => {
 });
 
 describe("this computer's key on the cloud screen", () => {
-  const file = "/Users/me/.aitrack/cloud/device.json";
   const phone: CloudDevice = { kid: "d_p", name: "Phone", kind: "app", state: "active", trusted: { name: "Phone", by: "you" } };
   const base: CloudView = { configured: true, enabled: true, name: "Mac mini", hub: "https://hub.example.com", devices: [phone] };
   const show = (view: CloudView, lang: Lang, of: typeof Connected | typeof NoKey = Connected) =>
     renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(of as typeof Connected, { view, busy: false, act: async () => true }))).replaceAll("&#x27;", "'");
   const without = (problem: CloudView["problem"], more: Partial<CloudView> = {}): CloudView => ({ ...base, keys: "keychain", problem, error: "ENGLISH TEXT", ...more });
-  const gone = { keyFile: file };
 
   it("says where the key is, under the code", () => {
     const at = (keys: CloudView["keys"], lang: Lang) => show({ ...base, code: "7Z9C-R8J2-4KQM-X0TB", keys }, lang);
@@ -95,9 +93,9 @@ describe("this computer's key on the cloud screen", () => {
   it("says in place of the code why the key cannot be read and what to do, each case its own", () => {
     const cases: [CloudView, Record<Lang, [RegExp, RegExp]>][] = [
       [without("key-locked"), { en: [/Keychain is locked/, /Unlock the Keychain, then quit the app and open it again/], tr: [/Keychain \(Anahtar Zinciri\) kilitli/, /kilidini aç, sonra uygulamadan çıkıp yeniden aç/] }],
-      [without("key-missing", gone), { en: [/key is not in the Keychain/, /as a new device: delete the file below/], tr: [/anahtarı Keychain'de \(Anahtar Zinciri\) yok/, /yeni bir cihaz olarak bağla: aşağıdaki dosyayı sil/] }],
-      [without("key-damaged", gone), { en: [/key in the Keychain is damaged/, /as a new device: delete the file below/], tr: [/Keychain'deki \(Anahtar Zinciri\) anahtarı bozuk/, /yeni bir cihaz olarak bağla/] }],
-      [without("key-damaged", { ...gone, keys: "file" }), { en: [/The file with this computer's key is damaged/, /as a new device/], tr: [/anahtarının durduğu dosya bozuk/, /yeni bir cihaz olarak bağla/] }],
+      [without("key-missing"), { en: [/key is not in the Keychain/, /only connect as a new device.*<button[^>]*>Connect as a new device/], tr: [/anahtarı Keychain'de \(Anahtar Zinciri\) yok/, /yalnız yeni bir cihaz olarak.*<button[^>]*>Yeni cihaz olarak bağla/] }],
+      [without("key-damaged"), { en: [/key in the Keychain is damaged/, /<button[^>]*>Connect as a new device/], tr: [/Keychain'deki \(Anahtar Zinciri\) anahtarı bozuk/, /<button[^>]*>Yeni cihaz olarak bağla/] }],
+      [without("key-damaged", { keys: "file" }), { en: [/The file with this computer's key is damaged/, /<button[^>]*>Connect as a new device/], tr: [/anahtarının durduğu dosya bozuk/, /<button[^>]*>Yeni cihaz olarak bağla/] }],
       [without("key-failed"), { en: [/key could not be read\./, /Quit the app and open it again.*Do not delete anything/], tr: [/anahtarı okunamadı\./, /çıkıp yeniden aç.*Hiçbir şeyi silme/] }],
     ];
     for (const lang of ["en", "tr"] as const) {
@@ -108,27 +106,60 @@ describe("this computer's key on the cloud screen", () => {
         const t = translator(lang);
         for (const k of ["cloud_addDevice", "cloud_revoke", "cloud_problem_unreachable", "cloud_keys_keychain", "cloud_keys_file"] as const) expect(html).not.toContain(t(k));
         expect(html).toContain(t("cloud_untrust"));
-        // The path only where the file is to be deleted; the server's own words only where there are no others.
-        expect(html.includes(file)).toBe(Boolean(view.keyFile));
+        // The button only for a key that is lost, and nothing is asked before it is pressed.
+        expect(html.includes(`>${t("cloud_newKey")}</button>`), view.problem).toBe(view.problem === "key-missing" || view.problem === "key-damaged");
+        expect(html).not.toContain(t("cloud_newKey_sure"));
+        // The server's own words only where there are no others.
         expect(html.includes("ENGLISH TEXT")).toBe(view.problem === "key-failed");
         // The same before this computer is connected.
-        expect(show({ ...view, configured: false }, lang, NoKey)).toMatch(said[lang][0]);
-        return /<strong>(.*?)<\/strong>/.exec(html)![1]!;
+        for (const s of said[lang]) expect(show({ ...view, configured: false }, lang, NoKey)).toMatch(s);
+        return /<strong[^>]*>(.*?)<\/strong>/.exec(html)![1]!;
       });
       expect(new Set(reasons).size).toBe(cases.length);
     }
   });
 
-  it("names the button that is there once the file is deleted", () => {
-    expect(show(without("key-missing", gone), "tr")).toContain("“Yeniden kaydol” düğmesine bas");
-    expect(show({ ...without("key-missing", gone), configured: false }, "en", NoKey)).toContain("press “Connect” here");
+  it("offers no new key while there is one, or when only the hub is away", () => {
+    for (const problem of [undefined, "unreachable", "busy", "waiting"] as const) expect(show({ ...base, code: "7Z9C-R8J2-4KQM-X0TB", keys: "keychain", ...(problem && { problem, error: "x" }) }, "en")).not.toContain("Connect as a new device");
   });
 
-  it("goes by the server's word, not by the text: a hub's message never tells to delete the key", () => {
-    const html = show({ ...base, code: "7Z9C-R8J2-4KQM-X0TB", keys: "keychain", error: "This computer's key is not in the Keychain: delete it", keyFile: file }, "en");
+  it("asks once more, and says what it means for this computer", () => {
+    const ask = (lang: Lang) => renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(SureNewDevice, { busy: false, onYes: () => undefined, onNo: () => undefined })));
+    expect(ask("en")).toMatch(/becomes a new device with a new code.*approved on another computer that is connected.*not deleted.*>Yes<.*>Cancel</);
+    expect(ask("tr")).toMatch(/yeni bir cihaz olur.*bağlı olan başka bir bilgisayarda onaylanması gerekir.*silinmez.*>Evet<.*>Vazgeç</);
+  });
+
+  it("registers with the new key where it was connected, and changes nothing else for the person", async () => {
+    const t = translator("tr");
+    const asked: unknown[][] = [];
+    const calls = (refuse?: ApiError) => ({
+      cloudNewKey: async () => {
+        asked.push(["new-key"]);
+        if (refuse) throw refuse;
+        return { code: "C", aside: "device.json.x.old" };
+      },
+      cloudConnect: async (x: unknown) => (asked.push(["connect", x]), { state: "pending", code: "C" }),
+    });
+    const lost = without("key-missing");
+    expect(await newDevice(calls(), lost, t)).toBe(t("cloud_waitsToast"));
+    expect(asked).toEqual([["new-key"], ["connect", { hub: base.hub, name: base.name }]]);
+    // Turned off by the person, or never connected: no more than the key.
+    for (const view of [{ ...lost, enabled: false }, { ...lost, configured: false }]) {
+      asked.length = 0;
+      expect(await newDevice(calls(), view, t)).toBe("Bu bilgisayarın yeni bir kodu var.");
+      expect(asked).toEqual([["new-key"]]);
+    }
+    // Refused, because the key may be good: said so by the answer's status, and not registered.
+    asked.length = 0;
+    await expect(newDevice(calls(new ApiError("whatever", 409)), lost, t)).rejects.toThrow(/Hiçbir şey değişmedi/);
+    await expect(newDevice(calls(new ApiError("Internal error", 500)), lost, t)).rejects.toThrow("Internal error");
+    expect(asked).toEqual([["new-key"], ["new-key"]]);
+  });
+
+  it("goes by the server's word, not by the text: a hub's message never offers a new key", () => {
+    const html = show({ ...base, code: "7Z9C-R8J2-4KQM-X0TB", keys: "keychain", error: "This computer's key is not in the Keychain: make a new one" }, "en");
     expect(html).toContain("7Z9C-R8J2-4KQM-X0TB");
     expect(html).not.toContain("as a new device");
-    expect(html).not.toContain(file);
   });
 });
 

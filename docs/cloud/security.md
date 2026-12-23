@@ -71,11 +71,19 @@ own control token is a file of the same user. With a Developer ID certificate th
   not manage a project that another computer wants, as when the hub cannot be reached.
 - The screen tells four cases apart, by a fixed word from the computer's own code (`problem` in
   `GET /api/cloud`) and never by a text: `key-locked` (unlock, restart, the same device), `key-missing` and
-  `key-damaged` (only a new key helps: it names the file to delete, and the computer is a new device), and
-  `key-failed` (anything else: restart, delete nothing). What the hub answers cannot become one of them, so
-  a hub that was taken over cannot make the screen tell the person to throw the key away. That the Keychain
+  `key-damaged` (only a new key helps: the button *Connect as a new device*), and `key-failed` (anything
+  else: restart, delete nothing). What the hub answers cannot become one of them, so a hub that was taken
+  over cannot make the screen offer to give the key up. That the Keychain
   is locked is told from how `security` ends: 36 was measured with a locked one, 29, 51 and 128 are
   macOS's codes for the same (a question that is not allowed, a wrong password, *Cancel*).
+- *Connect as a new device* asks once more, then `POST /api/cloud/new-key` (with the app's control token, like
+  all of this screen). The server reads the key again at that moment and goes on only when it is missing or
+  damaged: a key that is sound, locked away or not readable for an unknown reason stays, whatever the screen
+  showed (409). `device.json` is not deleted but renamed to `device.json.<time>.old` in the same folder, and
+  no older one is written over. No item of the Keychain is changed; the new key gets one of its own. The
+  computer then registers at the hub and waits for approval, as any new device. A set-aside file can still
+  hold (part of) the old key when the keys were in a file: delete it when it is of no more use. To go back,
+  when the old item turns up in a backup: quit the app and give the file its old name again.
 - After *a new device*: the old one stays on the hub until another computer revokes it. Do that when its key
   is lost; not when the folder was copied, because then the old one is the other Mac, which still works.
 - Over SSH the login Keychain is usually locked: `security unlock-keychain` first.
