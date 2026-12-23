@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { createInterface } from "node:readline";
-import { asksStatus, handsToManager, limitReason, parseLimitReason, parseReports, permissionVerdict, renderBootstrapPrompt, renderTaskPrompt, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, type Report, type TaskIssue } from "@aitrack/core";
+import { asksStatus, handsToManager, limitReason, parseLimitReason, parseReports, permissionVerdict, renderBootstrapPrompt, renderTaskPrompt, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, type Report, type TaskIssue, type TaskView } from "@aitrack/core";
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
@@ -231,6 +231,9 @@ const CONFIRMS = /^(?:copy this session to|continue this session as)\b/i;
 const CONFIRM_ARM_MS = 1_500;
 /** After a window took nothing written to it, new messages for it wait this long. */
 const REFUSE_MS = 3 * 60_000;
+/** A window whose input line could not take a message is tried again when it has been still this long after a change, and at the latest then. */
+const LINE_STILL_MS = 2_000;
+const LINE_AGAIN_MS = 5 * 60_000;
 /** How older versions parked a task on Claude Code's idle note. */
 const IDLE_REASON = "Needs you: Claude is waiting for your input";
 
@@ -1329,6 +1332,7 @@ export class RunManager extends EventEmitter {
         invocation = buildInvocation({ runner, prompt, cwd: workdir, resume, newSessionId, addDirs, autoMode: true, ...interactive });
       }
     }
+    if (liveWindow) await this.lineFree(liveWindow);
     // Closed while it looked for the program: the chat would work on with nobody to read or stop it.
     if (this.closed) throw new HttpError(409, "The app is closing.");
     // Everything was stopped meanwhile: it has no run yet that could be stopped, so it does not start.
@@ -1650,6 +1654,31 @@ export class RunManager extends EventEmitter {
     return undefined;
   }
 
+  /**
+   * Refuses a message its window's input line cannot take now (somebody types there, or it is not in sight),
+   * before the task counts as sent. The look takes a moment: the window must still be free after it.
+   */
+  private async lineFree(w: LiveWindow): Promise<void> {
+    const why = await this.terminals.lineProblem(w);
+    w.lineTaken = why ? { why, at: Date.now(), size: this.terminals.screenSize(w) } : undefined;
+    if (!this.terminals.alive(w) || w.closing) throw new HttpError(409, "This chat's Terminal window has just ended: send again, and it opens a new one.");
+    if (w.busy || w.question || this.activeFor(w.key, w.agent)) throw new HttpError(409, "This chat is still working.");
+    if (why) throw new HttpError(409, `The message was not sent to this chat's Terminal window: ${why}. Look at the window, then send it again.`);
+  }
+
+  /** A window whose input line could not take a message is tried again: what waited for it goes on. */
+  private async lineFreed(w: LiveWindow): Promise<void> {
+    this.errors.delete(`${w.key}:${w.agent}`);
+    this.emit("runners", { key: w.key });
+    try {
+      const view = this.manager.context(w.key).board.byId.get(w.task);
+      if (view && this.lead(w.key).here) await this.goOnAfterLimit(w.key, view);
+    } catch {
+      // The project is no longer open.
+    }
+    this.scheduleAuto(w.key);
+  }
+
   /** Writes a message (a reply, or the next task) into the chat's open Terminal window. */
   private async writeToWindow(run: Run, w: LiveWindow, prompt: string): Promise<void> {
     const typedBefore = w.typed;
@@ -1840,6 +1869,14 @@ export class RunManager extends EventEmitter {
         if (news.hit) await this.windowLimit(w, news.hit, news.autoContinue === true);
         // "Continuing automatically" says something only while the window waits for its limit.
         else if (news.autoContinue && w.limitUntil !== undefined && w.autoContinue === undefined) w.autoContinue = true;
+      }
+      // Its input line could not take a message: tried again once the window has drawn something since and is
+      // still again.
+      const taken = w.lineTaken;
+      if (taken && ((this.terminals.screenSize(w) !== taken.size && Date.now() - w.changedAt > LINE_STILL_MS) || Date.now() - taken.at > LINE_AGAIN_MS)) {
+        w.lineTaken = undefined;
+        // Not waited for: the other windows are looked at meanwhile.
+        void this.lineFreed(w).catch((e) => this.emit("warning", e));
       }
       if (!w.idleChecked) {
         w.idleChecked = true;
@@ -2426,6 +2463,7 @@ export class RunManager extends EventEmitter {
     if (w.closing) return "its Terminal window is closing";
     if (w.question) return `its Terminal window waits for an answer: "${w.question.text}"`;
     if (w.busy) return `it is working in its Terminal window (task ${w.task})`;
+    if (w.lineTaken) return `its Terminal window could not take the last message: ${w.lineTaken.why}`;
     if (w.autoContinue) return "Claude Code goes on by itself in its Terminal window when the usage limit resets";
     return null;
   }
@@ -3175,22 +3213,33 @@ export class RunManager extends EventEmitter {
         continue;
       }
       for (const view of board.tasks) {
-        if (view.status !== "blocked" || !parseLimitReason(view.runtime.reason)) continue;
-        const agent = view.runtime.agent ?? view.task.agent;
-        const runner = this.store.chat(key, agent);
-        if (limitKeyOf(runner) !== id || runner.provider === "manual" || this.terminalBlocker(key, agent) || this.activeFor(key, agent)) continue;
-        // The same conversation when one was started; else the task again, told to go on from where it got to.
-        const last = [...this.runs.values()].reverse().find((r) => r.key === key && r.agent === agent && r.task === view.task.id);
-        const noConversation = Boolean(last?.freshSession) && !last?.tools && !last?.usage?.output;
-        try {
-          if (noConversation) await this.start(key, view.task.id, agent, { auto: true });
-          else await this.reply(key, agent, CONTINUE_AFTER_LIMIT, view.task.id, { auto: true }).catch(() => this.start(key, view.task.id, agent, { auto: true }));
-        } catch (e) {
-          this.errors.set(`${key}:${agent}`, (e as Error).message);
-        }
+        if (limitKeyOf(this.store.chat(key, view.runtime.agent ?? view.task.agent)) === id) await this.goOnAfterLimit(key, view);
       }
       this.emit("runners", { key });
       this.scheduleAuto(key);
+    }
+  }
+
+  /** Goes on with a task a limit parked, unless its chat cannot take it now. */
+  private async goOnAfterLimit(key: string, view: TaskView): Promise<void> {
+    if (view.status !== "blocked" || !parseLimitReason(view.runtime.reason)) return;
+    const agent = view.runtime.agent ?? view.task.agent;
+    const runner = this.store.chat(key, agent);
+    if (this.limits.has(limitKeyOf(runner)) || runner.provider === "manual" || this.terminalBlocker(key, agent) || this.activeFor(key, agent)) return;
+    // The same conversation when one was started; else the task again, told to go on from where it got to.
+    const last = [...this.runs.values()].reverse().find((r) => r.key === key && r.agent === agent && r.task === view.task.id);
+    const noConversation = Boolean(last?.freshSession) && !last?.tools && !last?.usage?.output;
+    try {
+      if (noConversation) await this.start(key, view.task.id, agent, { auto: true });
+      else {
+        await this.reply(key, agent, CONTINUE_AFTER_LIMIT, view.task.id, { auto: true }).catch((e) => {
+          // Its window cannot take a message now: it goes on there once it can (see tickWindows).
+          if (this.terminals.of(key, agent)?.lineTaken) throw e;
+          return this.start(key, view.task.id, agent, { auto: true });
+        });
+      }
+    } catch (e) {
+      this.errors.set(`${key}:${agent}`, (e as Error).message);
     }
   }
 

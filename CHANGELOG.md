@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **A text left unsent in a chat's Terminal window stays out of the app's messages**: it used to go out in front of the next one, and a single `!` made a shell command of it. The app now looks at the window's input line first, puts what stands there aside and lets it come back after the message. When that cannot be done (somebody is typing, two texts wait there, another view is open), the message is not sent and the app says why.
+- **A message that ends in `@/a/path` or `\` is sent at once** to a chat in a Terminal window; before, it stayed in the input line and went out with the next one.
 - **Claude Code's new "Trust this folder?" question** (2.1.357) is answered in a chat's Terminal window as the old one was: yes for the folders the chat was given, any other folder is yours to answer. In a git repository Claude Code asks about the whole repository; for a chat that works in a part or a worktree of it, that is yours too.
 - **A Terminal chat is not left waiting at a folder question while Claude Code is busy**: the app waits until the menu takes keys, does not press a key twice, and confirms only while the cursor is on the answer. A folder whose path wraps in a narrow window is read whole.
 - **A chat's program that is done within milliseconds is no longer shown at work for ever**: its end could come before the app listened for it, most of all on a busy computer.

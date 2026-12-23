@@ -2493,6 +2493,8 @@ describe("Terminal runs (computer use)", () => {
     running.runs.terminalPlatform = "darwin";
     running.runs.pythonHere = () => true;
     running.runs.windowGapMs = 0;
+    running.runs.terminals.sizeOf = async () => ({ rows: 40, cols: 100 });
+    running.runs.terminals.redraw = async () => undefined;
     running.runs.openTerminal = async (app, f) => {
       opened.push({ app, file: f, script: await readFile(f, "utf8"), at: Date.now() });
     };
@@ -2585,6 +2587,51 @@ describe("Terminal runs (computer use)", () => {
     expect(detail.events.filter((e: { type: string; task: string }) => e.task === "T3" && e.type === "done")).toHaveLength(1);
   });
 
+  /** Claude Code's input line, as far as the tracker uses it: what is typed there, pasted, put aside, taken back and sent. */
+  class FakeLine {
+    text = "";
+    shell = false;
+    aside: { text: string; shell: boolean } | null = null;
+    /** What was sent from it, a shell command with its "!". */
+    sent: string[] = [];
+    private undo: { text: string; shell: boolean }[] = [];
+
+    keys(keys: string): void {
+      for (const [key] of keys.matchAll(/\x1b\[200~[^]*?\x1b\[201~|\x1b\[[A-Z]|[^]/g)) {
+        const now = { text: this.text, shell: this.shell };
+        if (key === "\r" && /(?:^|\s)@\S+$/.test(this.text)) this.text += " "; // Picked from the list of files.
+        else if (key === "\r" && this.text.endsWith("\\")) this.text = `${this.text.slice(0, -1)}\n`;
+        else if (key === "\r") {
+          if (this.text.trim()) this.sent.push(`${this.shell ? "!" : ""}${this.text.trim()}`);
+          const back = this.aside && !this.aside.shell ? this.aside : null;
+          if (back) this.aside = null;
+          [this.text, this.shell, this.undo] = [back?.text ?? "", false, []];
+        } else if (key === "\x13") {
+          if (this.text) [this.aside, this.text, this.shell] = [now, "", false];
+          else if (!this.shell && this.aside) [this.text, this.shell, this.aside] = [this.aside.text, this.aside.shell, null];
+        } else if (key === "\x1f") ({ text: this.text, shell: this.shell } = this.undo.pop() ?? now);
+        else if (key === "\x7f") {
+          if (this.text) this.text = this.text.slice(0, -1);
+          else this.shell = false;
+        } else if (key === "!" && !this.text && !this.shell) this.shell = true;
+        else if (!/^\x1b\[[A-Z]$/.test(key)) {
+          this.undo.push(now);
+          this.text += key.replace(/^\x1b\[200~|\x1b\[201~$/g, "");
+        }
+      }
+    }
+
+    /** The bottom of its screen, drawn below what was there, with the cursor on the line. */
+    draw(): string {
+      const lines = this.text.split("\n");
+      // A long paste is shown in short.
+      const long = this.text.length > 800 || lines.length > 3;
+      const rows = long ? [`[Pasted text #1 +${lines.length - 1} lines]`] : this.text ? lines : ['\x1b[2mTry "fix lint errors"\x1b[22m'];
+      const rule = "─".repeat(100);
+      return `\x1b[40;1H\r\n${rule}\r\n${rows.map((l, i) => `${i ? "  " : this.shell ? "!\xa0" : "❯\xa0"}${l}`).join("\r\n")}\r\n${rule}\r\n  ? for shortcuts${this.aside ? "      draft stashed" : ""}\x1b[2A\x1b[3G`;
+    }
+  }
+
   /** Stands in for a window's relay: a process for its pid, the relay's marker, and a file that keeps what is typed. */
   const sleepers: ChildProcess[] = [];
   const echoes: ReturnType<typeof setInterval>[] = [];
@@ -2592,14 +2639,17 @@ describe("Terminal runs (computer use)", () => {
     for (const p of sleepers.splice(0)) p.kill("SIGKILL");
     for (const e of echoes.splice(0)) clearInterval(e);
   });
-  async function fakeRelay(file: string, options: { deaf?: true | number } = {}): Promise<{ ctl: string; typed: () => Promise<string>; show: (screen: string) => Promise<void>; pid: number }> {
+  async function fakeRelay(file: string, options: { deaf?: true | number } = {}): Promise<{ ctl: string; typed: () => Promise<string>; show: (screen: string) => Promise<void>; pid: number; line: FakeLine; type: (keys: string) => void }> {
     const ctl = file.replace(/\.command$/, "");
     const sleeper = spawn("sleep", ["60"], { stdio: "ignore" });
     sleepers.push(sleeper);
     await writeFile(`${ctl}.pid`, String(sleeper.pid));
     await writeFile(`${ctl}.relay`, String(sleeper.pid));
     await writeFile(`${ctl}.in`, "");
-    await writeFile(`${ctl}.screen`, "");
+    const line = new FakeLine();
+    const drawn = () => readFileSync(`${ctl}.screen`, "utf8");
+    const draw = () => writeFileSync(`${ctl}.screen`, drawn() + line.draw());
+    await writeFile(`${ctl}.screen`, `\x1b[?2004h${line.draw()}`);
     // Like Claude Code's menus: arrow keys move the cursor, which is drawn again on the option it is on
     // (unless the menu does not take keys: never, or not the first times).
     if (options.deaf !== true) {
@@ -2613,13 +2663,17 @@ describe("Terminal runs (computer use)", () => {
             const fresh = keys.slice(seen);
             seen = keys.length;
             const moves = (fresh.match(/\x1b\[B/g)?.length ?? 0) - (fresh.match(/\x1b\[A/g)?.length ?? 0);
+            const q = readQuestion(screenText(drawn()));
+            if (!q) {
+              line.keys(fresh);
+              draw();
+              return;
+            }
             if (!moves) return;
             // Lost: Claude Code draws its menu again as it was.
-            if (lost-- > 0) return void writeFileSync(`${ctl}.screen`, readFileSync(`${ctl}.screen`, "utf8") + dialogs.addDirCursor357!);
-            const q = readQuestion(screenText(readFileSync(`${ctl}.screen`, "utf8")));
-            if (!q) return;
+            if (lost-- > 0) return void writeFileSync(`${ctl}.screen`, drawn() + dialogs.addDirCursor357!);
             const at = Math.max(0, Math.min(q.options.length - 1, q.selected + moves));
-            writeFileSync(`${ctl}.screen`, readFileSync(`${ctl}.screen`, "utf8") + `\r\x1b[1C\x1b[2A\x1b[38;5;153m❯\x1b[4G${q.options[at]}\x1b[39m\r\n`);
+            writeFileSync(`${ctl}.screen`, drawn() + `\r\x1b[1C\x1b[2A\x1b[38;5;153m❯\x1b[4G${q.options[at]}\x1b[39m\r\n`);
           } catch {
             // Gone.
           }
@@ -2630,7 +2684,16 @@ describe("Terminal runs (computer use)", () => {
       ctl,
       pid: sleeper.pid!,
       typed: () => readFile(`${ctl}.in`, "utf8"),
-      show: async (screen) => writeFile(`${ctl}.screen`, (await readFile(`${ctl}.screen`, "utf8")) + screen),
+      show: async (screen) => {
+        writeFileSync(`${ctl}.screen`, drawn() + screen);
+        if (!readQuestion(screenText(drawn()))) draw();
+      },
+      line,
+      /** Typed in the window by the person: the tracker's pipe does not have it. */
+      type: (keys) => {
+        line.keys(keys);
+        draw();
+      },
     };
   }
   const dialogs = JSON.parse(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "claude-dialogs.json"), "utf8")) as Record<string, string>;
@@ -2861,12 +2924,12 @@ describe("Terminal runs (computer use)", () => {
     const reply = (text: string) => call("POST", `/api/projects/${key}/agents/b/reply`, { text, task: "T3" });
     for (const [text, words] of [["!ls", "Message: !ls"], ["\u0001/help\u009b", "Message: /help"], ["exit", "Message: exit"], ["Yes:\r\n\t!ls", "Yes:\n\t!ls"]] as const) {
       expect((await reply(text)).status).toBe(201);
-      expect(await typed()).toBe(`\x1b[200~${words}\x1b[201~`);
+      expect(await typed()).toBe(`\x1b[200~${words} \x1b[201~`);
       await waits(words);
     }
     // The manager's: a file it names is not attached either.
     await running.runs.reply(key, "b", "/help @notes.md", "T3", { auto: true });
-    expect(await typed()).toBe("\x1b[200~Message: /help `@notes.md`\x1b[201~");
+    expect(await typed()).toBe("\x1b[200~Message: /help `@notes.md` \x1b[201~");
     await waits("Message: /help `@notes.md`");
     // Nothing but control characters: nothing to send.
     expect((await reply("\u0001\u001b")).status).toBe(400);
@@ -2878,6 +2941,120 @@ describe("Terminal runs (computer use)", () => {
     // Claude Code tells it back as it was typed, also much later: still the tracker's, not the person's.
     const w = running.runs.terminals.of(key, "b")!;
     expect(w.typed!.text).toBe("Message: /help");
+  });
+
+  it("sends its message alone when a text or a \"!\" was left in the window's input line, and leaves that text there", { timeout: 30000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const session = (await call("POST", `/api/projects/${key}/tasks/T3/run`, {})).json.sessionId as string;
+    const { ctl, line, type } = await fakeRelay(opened[0]!.file);
+    const say = async (text: string) => {
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+      await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: `Which one, before ${text}?` });
+      await waitFor("T3", "blocked");
+      const res = await call("POST", `/api/projects/${key}/agents/b/reply`, { text, task: "T3" });
+      expect(res.json).toMatchObject({ state: "terminal" });
+      // What it brings back itself is drawn a moment later.
+      await new Promise((r) => setTimeout(r, 100));
+    };
+    // Left there and not sent: it stays, and is no part of the message.
+    type("half a text");
+    await say("The first one.");
+    expect(line).toMatchObject({ sent: ["The first one."], text: "half a text", shell: false, aside: null });
+    // A lone "!" would make a shell command of what comes next.
+    type("\x7f".repeat(11));
+    type("!");
+    await say("rm the first one");
+    expect(line).toMatchObject({ sent: ["The first one.", "rm the first one"], text: "", shell: true, aside: null });
+    // A shell command left there, not run and not lost.
+    type("ls");
+    await say("The second one.");
+    expect(line.sent.slice(2)).toEqual(["The second one."]);
+    expect(line).toMatchObject({ text: "ls", shell: true, aside: null });
+    // Enter after a file's name or a "\" does something else in that line: the message goes all the same, at once.
+    type("\x7f\x7f\x7f");
+    await say("Read @/a/path");
+    await say("Is it C:\\");
+    expect(line.sent.slice(3)).toEqual(["Read @/a/path", "Is it C:\\"]);
+    expect(line).toMatchObject({ text: "", shell: false, aside: null });
+    // The file with the window's output started over, and the text is not in it: it is drawn anew and seen.
+    type("half");
+    writeFileSync(`${ctl}.screen`, "");
+    running.runs.terminals.redraw = async () => writeFileSync(`${ctl}.screen`, `\x1b[2J${line.draw()}`);
+    await say("The last one.");
+    expect(line.sent.slice(5)).toEqual(["The last one."]);
+    expect(line).toMatchObject({ text: "half", aside: null });
+  });
+
+  it("does not send into an input line it cannot free, says why, and tries again once the window changed", { timeout: 40000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const session = (await call("POST", `/api/projects/${key}/tasks/T3/run`, {})).json.sessionId as string;
+    const relay = await fakeRelay(opened[0]!.file);
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Which one?" });
+    await waitFor("T3", "blocked");
+    const terminals = running.runs.terminals;
+    const reply = () => call("POST", `/api/projects/${key}/agents/b/reply`, { text: "The first one.", task: "T3" });
+    const refused = async (why: RegExp) => {
+      const res = await reply();
+      expect([res.status, res.json.error]).toEqual([409, expect.stringMatching(why)]);
+      // Nothing was typed, and nothing changed on the board.
+      expect(await relay.typed()).toBe("");
+      expect(await statusOf("T3")).toBe("blocked");
+      expect(running.runs.terminalBlocker(key, "b")).toMatch(why);
+    };
+    // One text is put aside already: another one put aside would take its place.
+    relay.type("one\x13two");
+    await refused(/holds a text that was not sent, and another one is put aside/);
+    expect(relay.line).toMatchObject({ text: "two", aside: { text: "one" } });
+    // Something else is open in the window: it is made to draw itself anew, twice at most, without a key.
+    let redrawn = 0;
+    terminals.redraw = async () => void (redrawn += 1);
+    writeFileSync(`${relay.ctl}.screen`, readFileSync(`${relay.ctl}.screen`, "utf8") + "\x1b[2J\x1b[H  Showing detailed transcript · ctrl+o to toggle");
+    await refused(/not in sight/);
+    expect(redrawn).toBe(2);
+    // Its output started over and holds only a part of the screen: the line looks empty, but may not be.
+    writeFileSync(`${relay.ctl}.screen`, new FakeLine().draw());
+    await refused(/not in sight/);
+    expect(redrawn).toBe(4);
+    writeFileSync(`${relay.ctl}.screen`, `\x1b[2J${relay.line.draw()}`);
+    // Somebody types there, on and on.
+    relay.type("a");
+    const typing = setInterval(() => relay.type("a"), 300);
+    try {
+      await refused(/somebody is typing/);
+    } finally {
+      clearInterval(typing);
+    }
+    // The person is done with it: the chat takes messages again, by itself, and the text put aside is back.
+    relay.type("\x7f".repeat(100));
+    await until(() => running.runs.terminalBlocker(key, "b") === null, 10_000);
+    expect((await reply()).status).toBe(201);
+    expect(relay.line).toMatchObject({ sent: ["The first one."], text: "one", aside: null });
+  });
+
+  it("takes its message back when a \"!\" was typed in the window at the same moment", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const session = (await call("POST", `/api/projects/${key}/tasks/T3/run`, {})).json.sessionId as string;
+    const relay = await fakeRelay(opened[0]!.file);
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Which one?" });
+    await waitFor("T3", "blocked");
+    const terminals = running.runs.terminals;
+    const type = terminals.type.bind(terminals);
+    terminals.type = async (w, keys) => {
+      if (keys.startsWith("\x1b[200~")) relay.type("!");
+      return type(w, keys);
+    };
+    const run = (await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "ls", task: "T3" })).json;
+    expect(run.state).toBe("failed");
+    await until(() => relay.line.text === "");
+    expect(relay.line).toMatchObject({ sent: [], text: "", shell: true });
+    expect(await relay.typed()).not.toContain("\r");
+    const t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    expect(JSON.stringify(t3)).toMatch(/Could not write into the Terminal window: something else was typed in its input line at the same moment, so the message was taken back/);
   });
 
   it("knows that a window just opened has closed, also when the watch over the windows sees it first", { timeout: 20000 }, async () => {
@@ -3247,6 +3424,7 @@ describe("Terminal runs (computer use)", () => {
     await steps();
     expect(told).toEqual([true, false, true]);
     // Interrupted with Esc, which no hook tells: its screen is still for a minute.
+    await until(() => w.offset > 0);
     w.changedAt = Date.now() - 61_000;
     await until(() => told.length > 3, 5000);
     expect(told).toEqual([true, false, true, false]);
@@ -3384,6 +3562,30 @@ describe("Terminal runs (computer use)", () => {
     await until(() => running.runs.terminalBlocker(key, "b")?.includes("goes on by itself") === true, 6000);
     await running.runs.retryLimit(key, "b");
     expect(running.runs.terminalBlocker(key, "b")).toBeNull();
+  });
+
+  it("goes on after a limit once the input line of its window is free, when the limit ended while it was not", { timeout: 30000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const session = (await call("POST", `/api/projects/${key}/tasks/T3/run`, {})).json.sessionId as string;
+    const relay = await fakeRelay(opened[0]!.file);
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await hook({ hook_event_name: "PostToolUse", session_id: session, cwd: dir, tool_name: "Read", tool_input: { file_path: "x" } });
+    await waitFor("T3", "in_progress");
+    await relay.show("\r\n  ⎿  You've hit your 5-hour limit · resets 3:30am (Europe/Istanbul)\r\n");
+    await waitFor("T3", "blocked", 6000);
+    // The person left two texts there: neither may get lost.
+    relay.type("one\x13two");
+    await running.runs.retryLimit(key, "b");
+    expect(relay.line.sent).toEqual([]);
+    expect(await statusOf("T3")).toBe("blocked");
+    expect((await call("GET", `/api/projects/${key}/runners`)).json.errors.b).toMatch(/another one is put aside/);
+    // One of them is sent or deleted: the chat goes on by itself.
+    relay.type("\x7f\x7f\x7f");
+    await until(() => relay.line.sent.length > 0, 10_000);
+    expect(relay.line).toMatchObject({ sent: [expect.stringContaining("T3")], text: "one", aside: null });
+    await until(async () => (await statusOf("T3")) !== "blocked");
+    expect((await call("GET", `/api/projects/${key}/runners`)).json.errors.b).toBeUndefined();
   });
 
   it("does not confirm a menu pick until the cursor is on the option, so Enter never ends the session", { timeout: 20000 }, async () => {
@@ -4374,7 +4576,7 @@ describe("Terminal runs (computer use)", () => {
     expect(asRemoteMessage("\x01@a")).toBe("`@a`");
     for (const text of ["!x @y", "@y", "exit", "Yes"]) expect(asRemoteMessage(asRemoteMessage(text))).toBe(asRemoteMessage(text));
     expect([promptArgument("!x"), promptArgument("-x\x1b"), promptArgument("x")]).toEqual(["Message: !x", " -x", "x"]);
-    expect(pasteKeys("a\nb\x1b[2J")).toEqual({ paste: "\x1b[200~a\nb[2J\x1b[201~", enter: "\r" });
+    expect(pasteKeys("a\nb\x1b[2J")).toEqual({ paste: "\x1b[200~a\nb[2J \x1b[201~", enter: "\r" });
     expect(sameFolder("/private/tmp/x", "/tmp/x")).toBe(true);
     expect(sameFolder("~/code", "/Users/me/code", "/Users/me")).toBe(true);
     expect(sameFolder("/tmp/x", "/tmp/y")).toBe(false);
