@@ -124,12 +124,8 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
-<<<<<<< HEAD
-	h.Set("Connection", "close") // nothing else goes over it after the stream
-=======
 	// Its connection ends with it, and is not handed on to another device by a proxy.
 	h.Set("Connection", "close")
->>>>>>> origin/cloud
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
@@ -231,7 +227,7 @@ func (s *Server) postCommand(w http.ResponseWriter, r *http.Request, kid string)
 	var req struct {
 		Envelope envelope.Envelope `json:"envelope"`
 	}
-	if !s.readBody(w, r, maxBody, &req) {
+	if !readBody(w, r, maxBody, &req) {
 		return
 	}
 	if req.Envelope.Kid != kid {
@@ -341,7 +337,7 @@ func (s *Server) postResult(w http.ResponseWriter, r *http.Request, kid string) 
 	var req struct {
 		Record envelope.Envelope `json:"record"`
 	}
-	if !s.readBody(w, r, maxBody, &req) {
+	if !readBody(w, r, maxBody, &req) {
 		return
 	}
 	var body struct {
@@ -449,7 +445,7 @@ func (s *Server) takeLease(w http.ResponseWriter, r *http.Request, kid string) {
 	var req struct {
 		TTLMs int64 `json:"ttlMs"`
 	}
-	if !s.readBody(w, r, maxBody, &req) {
+	if !readBody(w, r, maxBody, &req) {
 		return
 	}
 	ttl := time.Duration(req.TTLMs) * time.Millisecond

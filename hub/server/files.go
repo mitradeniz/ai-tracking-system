@@ -153,7 +153,7 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request, kid string) {
 	}
 	s.slowly(r)
 	var body json.RawMessage
-	if !s.readBody(w, r, maxFileBody, &body) {
+	if !readBody(w, r, maxFileBody, &body) {
 		return
 	}
 	raw := []byte(strings.TrimSpace(string(body)))
