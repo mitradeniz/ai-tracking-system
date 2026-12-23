@@ -124,7 +124,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
-	h.Set("Connection", "keep-alive")
+	h.Set("Connection", "close") // nothing else goes over it after the stream
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
@@ -226,7 +226,7 @@ func (s *Server) postCommand(w http.ResponseWriter, r *http.Request, kid string)
 	var req struct {
 		Envelope envelope.Envelope `json:"envelope"`
 	}
-	if !readBody(w, r, maxBody, &req) {
+	if !s.readBody(w, r, maxBody, &req) {
 		return
 	}
 	if req.Envelope.Kid != kid {
@@ -336,7 +336,7 @@ func (s *Server) postResult(w http.ResponseWriter, r *http.Request, kid string) 
 	var req struct {
 		Record envelope.Envelope `json:"record"`
 	}
-	if !readBody(w, r, maxBody, &req) {
+	if !s.readBody(w, r, maxBody, &req) {
 		return
 	}
 	var body struct {
@@ -444,7 +444,7 @@ func (s *Server) takeLease(w http.ResponseWriter, r *http.Request, kid string) {
 	var req struct {
 		TTLMs int64 `json:"ttlMs"`
 	}
-	if !readBody(w, r, maxBody, &req) {
+	if !s.readBody(w, r, maxBody, &req) {
 		return
 	}
 	ttl := time.Duration(req.TTLMs) * time.Millisecond
