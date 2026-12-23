@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Security
 
+- **The phone app is installed as a release build that you sign with your own key** (`mobile/release.sh`). Until now the guide built a debug build, which lets a program on a computer that your phone allows for USB debugging into the app. *What you do:* make a key, take the phone out in the app, uninstall it, install the new one, turn USB debugging off and pair again; the steps are in [mobile/README.md](mobile/README.md#changing-the-key).
 - **The phone says "Done" only when your computer did this very command.** A hub that is not honest could pass off an old answer for a new one. It also cannot write on your phone's screen any more: when it refuses something, you read a sentence of the app, and a project shows its name once your phone has opened its board.
 - **A device you take out on the phone is out there at once**, whatever the hub does with it. A chat's question is always shown in the chat's own words, and characters that nobody sees are taken out before you confirm with your fingerprint.
 - **When the hub refuses your phone, the notifications stay but say no details**, and they do not ring again when it lets the phone in. The app's data never goes along when you move to another phone; pair the new one. A hub that sends without end can no longer fill the phone's memory or keep it awake.

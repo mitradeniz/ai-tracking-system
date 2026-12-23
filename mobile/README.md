@@ -12,7 +12,7 @@
 > changed and taken back, the message being read changed (it looks again and answers the new one), holding a task back
 > for an hour, leaving a task to the manager, writing to a chat whose task is under way, stopping everything
 > (the manager and the chat were stand-ins, no AI). Not seen on the phone
-> itself: the new words of the message that was being read (the computer shows them). Not tried yet: TalkBack. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
+> itself: the new words of the message that was being read (the computer shows them). All of this was with the debug build; the signed release build was installed and opened on the emulator, and not tried yet with a hub or on a real phone. Not tried yet: TalkBack. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
 > off by default (see *Building*).
 
 What it does now:
@@ -188,34 +188,73 @@ The chat with the manager in it:
 
 ## On your own phone
 
-There is no store: the app is put on the phone by cable. Android 12 or newer, a USB cable that carries data (some only
-charge), and a hub with https (docs/cloud/deploy.md).
+There is no store: you build the app, sign it with a key of your own and put it on the phone by cable. Android 12 or newer, a USB
+cable that carries data (some only charge), and a hub with https (docs/cloud/deploy.md).
 
-1. **On the phone, once:** Settings → About phone → tap *Build number* seven times (on Xiaomi: *OS version*). Then in
-   *Developer options* turn on **USB debugging** (on Xiaomi also **Install via USB**).
-2. **Plug it into the computer.** On the phone choose *File transfer* if it asks, and allow this computer when it
-   asks about USB debugging. `adb devices` then names the phone followed by `device`; `unauthorized` means that the
-   question on the phone is not answered yet, and an empty list that the cable or the first step is missing.
-3. **Build and install** (from `mobile/`; `adb` is in the Android SDK's `platform-tools`):
+**Only the release build belongs on a phone that you use.** A debug build lets every program on a computer that the phone allows for USB
+debugging into the app itself: its memory, its files, what it can sign. The release build does not, and has no trial screens. But USB debugging can also install
+apps, read the screen and press buttons, whichever app is there. So **turning it off again is part of the installation**, not a matter of taste.
+
+1. **Make your key, once.** It signs the app; Android takes an update only when it is signed with the same key.
 
    ```sh
-   ./gradlew :androidApp:assembleDebug
-   adb -s <the phone's name> install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
+   umask 077
+   mkdir -p "$HOME/aitrack-phone-key"
+   "$JAVA_HOME/bin/keytool" -genkeypair -storetype PKCS12 -keystore "$HOME/aitrack-phone-key/phone.p12" \
+     -alias phone -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=AI Tracking System"
    ```
 
-   The same command puts a new version over the old one; the pairing and the last board stay. The version stands in
-   `androidApp/build.gradle.kts`: with each release of the project `versionName` becomes its version, and `versionCode` grows with it.
+   It asks for a new password: a long one from your password manager, used for nothing else. The name in `-dname` can be read in
+   the app, so leave yours out. (`JAVA_HOME`: see [Building](#building).)
 
-4. **Pair.** Open *AI Tracking System* on the phone and type your own
+   **Keep it** outside the repository, which is public (git ignores such files here, and `release.sh` refuses a key that lies inside).
+   Put a copy of the file and the password in your password manager or on an encrypted disk. Send it to nobody, also not to an AI chat:
+   whoever has both can make an app that your phone takes for an update of this one. **When it is lost** nothing is locked: make a
+   new one and follow [Changing the key](#changing-the-key).
+2. **Build and sign** (from `mobile/`):
+
+   ```sh
+   ./release.sh "$HOME/aitrack-phone-key/phone.p12"
+   ```
+
+   It builds the release, looks into the finished app (it must not be debuggable and have no trial screens in it) and only then asks for
+   your password. The password goes to Android's signing tool and nowhere else: not into a file, a command or Gradle. At the end
+   it says where the app is.
+3. **On the phone:** Settings → About phone → tap *Build number* seven times (on Xiaomi: *OS version*). Then in
+   *Developer options* turn on **USB debugging** (on Xiaomi also **Install via USB**).
+4. **Plug it into the computer.** On the phone choose *File transfer* if it asks, and allow this computer when it
+   asks about USB debugging; leave *Always allow from this computer* unticked. `adb devices` then names the phone followed by `device`; `unauthorized` means that the
+   question on the phone is not answered yet, and an empty list that the cable or the step before is missing.
+5. **Install** (from `mobile/`; `adb` is in the Android SDK's `platform-tools`):
+
+   ```sh
+   adb -s <the phone's name> install -r androidApp/build/outputs/apk/release/androidApp-release.apk
+   ```
+
+   `INSTALL_FAILED_UPDATE_INCOMPATIBLE` means that the app on the phone has another signature, for example a debug build from before:
+   [Changing the key](#changing-the-key).
+6. **Turn USB debugging off, before you pair.** In *Developer options*: *Revoke USB debugging authorizations*, then turn **USB debugging** off, and *Wireless debugging* and
+   *Install via USB* too if they are on. To be sure: with the cable still in, `adb devices` does not name the phone any more. Do not go on while it does.
+7. **Pair.** Open *AI Tracking System* on the phone and type your own
    hub's address. Type the computer's code (on the computer: Settings → Cloud), then type the phone's code on the computer,
    under *Approve a device*. Type each code from the screen of the device it belongs to. The eye opens. Once the
    computer shows *Revoke* next to the phone, it is approved: do not press it. When the phone says that the hub has
    too many requests, wait: it goes on by itself (the phone and the computer at home share the hub's limit).
-5. The cable can go. Turn USB debugging off again if you do not need it.
 
-An update is step 3 again: the phone stays paired. Install it from the same computer: a debug build is signed with a key
-of that computer, and Android takes no update signed with another. Removing the app deletes its keys; take the phone out
-first (its Settings), or revoke it on the computer afterwards.
+**An update** is steps 2 to 6 again, with the same key: the phone stays paired and the last board stays. The version stands in
+`androidApp/build.gradle.kts`: with each release of the project `versionName` becomes its version, and `versionCode` grows with it.
+
+### Changing the key
+
+From a debug build to your own key, or from a lost key to a new one: Android does not put one over the other. The old app has to go, and its
+keys, its pairing and its settings go with it. The phone is then a new device for your computers.
+
+1. **Take the phone out while the old app is still there:** in the app, Settings → *Remove this phone*. If that is not possible any more, press
+   *Revoke* next to the phone on the computer (Settings → Cloud).
+2. Uninstall the app, on the phone or with `adb -s <the phone's name> uninstall com.aitrackingsystem.app`.
+3. Install the new one and turn USB debugging off (steps 2 to 6 above).
+4. **Pair again** (step 7): the phone shows a new code. Then set up the fingerprint key and the notifications again, with what they ask the phone for.
+5. On the computer the old entry of the phone must not be active any more (Settings → Cloud).
 
 ## Building
 
@@ -228,14 +267,17 @@ cd mobile
 ./gradlew :shared:jvmTest :composeApp:assembleDebug
 ```
 
-The app is then in `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
-(`:composeApp:assembleDebug` builds `:androidApp:assembleDebug`). On a phone with USB debugging on, or a
-running emulator (Android 12 or newer):
+This is the debug build, for developing: it can be debugged, has the trial screens and talks to a hub without https on this computer. The one for a phone
+that you use is the release build: [On your own phone](#on-your-own-phone). The debug build is then in `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
+(`:composeApp:assembleDebug` builds `:androidApp:assembleDebug`). On a running emulator (Android 12 or newer), or on a phone kept for trying things:
 
 ```sh
 adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
 adb shell am start -n com.aitrackingsystem.app/.MainActivity
 ```
+
+`./gradlew :androidApp:assembleRelease` alone gives an app without a signature, which no phone takes; `release.sh` signs it. The build
+knows no key and no password, on purpose.
 
 **Trying it with a hub on this computer.** A debug build may talk to `localhost` (and to `10.0.2.2`, this computer seen
 from an emulator) without https; a release build may not. `adb reverse` carries the phone's `localhost` to this computer,
