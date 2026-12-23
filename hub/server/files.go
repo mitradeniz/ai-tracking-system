@@ -29,8 +29,8 @@ const (
 
 var filePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// ErrFull: too many files wait to be taken.
-var ErrFull = errors.New("too many files")
+// ErrFull: the hub keeps no more of that.
+var ErrFull = errors.New("full")
 
 func (s *Store) filePath(project, id string) string {
 	return filepath.Join(s.dir, "files", project, id+".json")
@@ -103,8 +103,8 @@ func (s *Store) PutFile(project, id, by string, body []byte, now time.Time) erro
 
 // File reads a closed file that is not past its day.
 func (s *Store) File(project, id string, now time.Time) ([]byte, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock() // one is read at a time
+	defer s.mu.Unlock()
 	file := s.filePath(project, id)
 	info, err := os.Stat(file)
 	if err != nil || now.Sub(info.ModTime()) > fileKeep {
@@ -153,7 +153,7 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request, kid string) {
 	}
 	s.slowly(r)
 	var body json.RawMessage
-	if !readBody(w, r, maxFileBody, &body) {
+	if !s.readBody(w, r, maxFileBody, &body) {
 		return
 	}
 	raw := []byte(strings.TrimSpace(string(body)))
@@ -186,6 +186,9 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request, _ string) {
 	raw, err := s.store.File(project, id, s.now())
 	if err != nil {
 		fail(w, http.StatusNotFound, "no such file")
+		return
+	}
+	if !s.holds(w, r, len(raw)) {
 		return
 	}
 	send(w, http.StatusOK, json.RawMessage(raw))

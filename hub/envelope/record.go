@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"strings"
 	"time"
 )
 
@@ -112,6 +113,31 @@ func ClosedFile(raw []byte) bool {
 		C string `json:"c"`
 	}
 	return strict(raw, &f) && len(f.N) == 16 && isB64(f.N) && isB64(f.C)
+}
+
+// SealContext begins what is signed of closed content (packages/core/src/seal.ts).
+const SealContext = "aitrack-seal-v1"
+
+// VerifySealed tells whether this is closed content that this device signed for this place ("doc:board",
+// "event:<oid>") of this project, and nothing besides.
+func VerifySealed(raw []byte, kid string, jwk JWK, project, slot string) bool {
+	if !SealedBy(raw, kid) {
+		return false
+	}
+	var s struct{ Key, N, C, Sig string }
+	if json.Unmarshal(raw, &s) != nil {
+		return false
+	}
+	if id, err := DeviceID(jwk); err != nil || id != kid {
+		return false
+	}
+	pub, err := jwk.PublicKey()
+	if err != nil {
+		return false
+	}
+	sig, _ := b64url.DecodeString(s.Sig)
+	digest := sha256.Sum256([]byte(strings.Join([]string{SealContext, project, slot, kid, s.Key, s.N, s.C}, "\n")))
+	return len(sig) == 64 && ecdsa.Verify(pub, digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))
 }
 
 type box struct {

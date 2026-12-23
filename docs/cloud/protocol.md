@@ -388,20 +388,34 @@ device taken out meanwhile gets none.
 | `GET /devices` | session | the registry, with each approval and revocation envelope |
 | `POST /devices/approve` | session | `{envelope}` of type `device.trust` signed by the session's device; must match the key, kind and strength that registered. 403 unless the signer is a computer or has a strong key |
 | `POST /devices/revoke` | session | `{envelope}` of type `device.revoke`. 403 unless the signer is a computer, has a strong key or names itself; 409 when no active device, or none that may approve others, would be left. → `{kid, state, revoked: [ids]}`: those it let in go with it, each with a `device` event of its own that carries this envelope |
-| `GET /projects`, `PUT /projects/{id}` | session | list; create or rename `{name}` (`id`: `[a-z0-9][a-z0-9-]{0,63}`, the plan's `project.id`) |
-| `POST /projects/{id}/events` | session | `{events: [{oid, event}]}` (≤ 500, each ≤ 128 KB, closed by the sender: anything else is refused); numbered in arrival order; the same `oid` from the same device is kept once |
-| `GET /projects/{id}/events?after=&limit=` | session | `{events: [{seq, at, origin, oid, event}], last}` |
+| `GET /projects`, `PUT /projects/{id}` | session | list; create or rename `{name}` (`id`: `[a-z0-9][a-z0-9-]{0,63}`, the plan's `project.id`); `507` past 200 projects, or 100 made by this device |
+| `POST /projects/{id}/events` | session | `{events: [{oid, event}]}` (≤ 500, each ≤ 128 KB, closed and signed by the sender for `event:<oid>` of this project: anything else is refused); numbered in arrival order; the same `oid` from the same device is kept once, as long as it is there |
+| `GET /projects/{id}/events?after=&limit=` | session | `{events: [{seq, at, origin, oid, event}], last}`: about 2 MB at a time, ask again until `last`. `seq` grows, with gaps where [older ones were dropped](#what-the-hub-keeps) |
 | `GET /projects/{id}/docs/{name}` (`?rev=`) | session | `{rev, at, by, body}` |
-| `PUT /projects/{id}/docs/{name}` | session | `{base, body}`: a new revision on top of `base`, closed by the sender; `409 {rev}` if another came first |
+| `PUT /projects/{id}/docs/{name}` | session of a computer | `{base, body}`: a new revision on top of `base`, closed and signed by the sender for `doc:<name>` of this project (`400` otherwise, and for the content of a revision the hub still has; `403` for a device that is no computer); `409 {rev}` if another came first; `507` when it does not fit |
 | `GET /projects/{id}/docs/{name}/history` | session | revisions, newest first, without bodies |
 | `PUT/GET/DELETE /projects/{id}/files/{file}` | session | a closed file `{n, c}` (≤ 8 MB, kept for a day, an id used once; `507` when 200 files or 256 MB wait). It may take two minutes on its way, any other request one |
-| `POST /projects/{id}/keys` | session | `{grants}`: `key.grant` records signed by the session's device, each for an active device |
+| `POST /projects/{id}/keys` | session | `{grants}`: `key.grant` records signed by the session's device, each for an active device and at most 4 KB |
 | `GET /projects/{id}/keys` (`?given=1`) | session | the grants for this device; or which key it gave to whom |
-| `GET/POST/DELETE /projects/{id}/leases/{name}` | session | the lead lease: `POST {ttlMs ≤ 60000}` takes or renews; `409` with the holder; `epoch` goes up when the holder changes; `seekers`: other devices that asked in the last minute (`GET ?seek=1` counts as asking) |
-| `POST /commands` | session | `{envelope}` signed by the session's device for an active device; queued until it expires |
+| `GET/POST/DELETE /projects/{id}/leases/lead` | session; `POST`: of a computer | the lead lease, the only one: `POST {ttlMs ≤ 60000}` takes or renews, `403` for a device that is no computer; `409` with the holder; `epoch` goes up when the holder changes; `seekers`: other computers that asked in the last minute (`GET ?seek=1` counts as asking) |
+| `POST /commands` | session | `{envelope}` signed by the session's device for an active device; queued until it expires; `429` when 200 to that device, or 16 MB in all, wait |
 | `GET /commands/{jti}` | sender or target | `waiting`, `delivered`, `done` with its result |
 | `POST /commands/{jti}/result` | target | `{record}`: a `result` record, once |
 | `GET /stream?projects=a,b&after=a:12,b:40` | session | server-sent events (below) |
+
+## What the hub keeps
+
+Copies, up to a limit: the computers have the events, and write the documents anew.
+
+| what | at most |
+|------|---------|
+| events of a project | 64 MB and 50,000; past that the oldest go, first of the device that wrote the most |
+| documents of a project | 16, with 32 MB of revisions; past that the older revisions go, never the last one of a document. Of all but `plan`, 10 to 100 revisions in any case |
+| all projects together | 1 GB and 400,000 events; the project that takes the most gives first |
+| a device at a time | 8 streams (the oldest ends for a new one), 32 MB of requests being answered (`429`), 16 MB of commands, 4,000 keys given |
+
+A document whose last revision is from a device that was taken out also makes room: nobody takes it from there any
+more. When nothing older is left, the answer is `507` and what is there stays.
 
 ## Stream
 

@@ -70,12 +70,12 @@ func TestAFullDiskLeavesNoHalfLines(t *testing.T) {
 	post := func(oids ...string) (int, map[string]any) {
 		events := []map[string]any{}
 		for _, oid := range oids {
-			events = append(events, map[string]any{"oid": oid, "event": node.sealed("b25l")})
+			events = append(events, map[string]any{"oid": oid, "event": node.sealed("demo", "event:"+oid, "b25l")})
 		}
 		return h.call("POST", "/v1/projects/demo/events", node.token, map[string]any{"events": events})
 	}
 	put := func(base int) (int, map[string]any) {
-		return h.call("PUT", "/v1/projects/demo/docs/board", node.token, map[string]any{"base": base, "body": node.sealed("Ym9hcmQ")})
+		return h.call("PUT", "/v1/projects/demo/docs/board", node.token, map[string]any{"base": base, "body": node.sealed("demo", "doc:board", "Ym9hcmQ")})
 	}
 	if status, out := post("e1"); status != 200 {
 		t.Fatalf("event: %d %v", status, out)
@@ -181,7 +181,7 @@ func TestDocumentsAreSavedWhenTheirOlderRevisionsCannotBeDropped(t *testing.T) {
 	}
 	put := func(base int) {
 		t.Helper()
-		if status, out := h.call("PUT", "/v1/projects/demo/docs/board", owner.token, map[string]any{"base": base, "body": owner.sealed("Ym9hcmQ")}); status != 200 || out["rev"].(float64) != float64(base+1) {
+		if status, out := h.call("PUT", "/v1/projects/demo/docs/board", owner.token, map[string]any{"base": base, "body": owner.sealed("demo", "doc:board", "Ym9hcmQ")}); status != 200 || out["rev"].(float64) != float64(base+1) {
 			t.Fatalf("put %d: %d %v", base, status, out)
 		}
 	}
