@@ -108,6 +108,8 @@ class TrackerApp : Application() {
         } else {
             stopService(service)
             Woken.cancel(this)
+            // Also when the phone was taken out: what it was told is not for it any more.
+            bell.clear()
         }
         return on
     }
