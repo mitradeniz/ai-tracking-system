@@ -113,6 +113,10 @@ data class UiState(
     val answered: Set<String> = emptySet(),
     /** Messages to the manager on their way, by project. */
     val writing: Map<String, Writing> = emptyMap(),
+    /** The key for what is risky; null: this app has none on this phone's system. */
+    val strong: StrongView? = null,
+    /** The devices the hub lets in now, this phone's own too. */
+    val devices: List<DeviceView> = emptyList(),
 ) {
     enum class Stage { Setup, Waiting, Ready }
 
@@ -133,13 +137,15 @@ data class UiState(
  * when there is no connection, closed as it came from the hub: only this phone's own key opens it. "patience": how
  * long a computer has to answer (ms). "opening": how long the hub has for the first word of its stream (ms).
  * "silence": how long it may then say nothing at all (ms). "awake" keeps the phone from sleeping while it works.
+ * "person": the key that asks for the person; only what a computer takes from no other key is signed with it.
  */
-class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null, private val patience: Long = 90_000, private val opening: Long = 20_000, private val silence: Long = 60_000, private val awake: Awake = Awake {}) : Phone {
+class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null, private val patience: Long = 90_000, private val opening: Long = 20_000, private val silence: Long = 60_000, person: PersonKey? = null, private val awake: Awake = Awake {}) : Phone {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json { ignoreUnknownKeys = true }
     private val envelopes = EnvelopeSigner(signer, crypto)
     private val sealer = Sealer(crypto, envelopes.kid)
     private val trust = PhoneTrust(prefs, sealer)
+    private val strong = person?.let { Strong(it, crypto, prefs, patience, ::hubOf) }
     /** Keys of the computers' content, given to this phone; asked for again when the app starts. */
     private val keys = mutableMapOf<String, ContentKey>()
     /** The newest seen of each document and writer: an older one put back in its place is not shown. */
@@ -172,6 +178,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     override val state: StateFlow<UiState> = _state
 
     init {
+        strong?.let { s -> scope.launch { s.view.collect { v -> _state.update { it.copy(strong = v) } } } }
         if (prefs.get("active") == "1" && _state.value.hubUrl.isNotBlank() && trust.list().isNotEmpty()) connect()
     }
 
@@ -195,7 +202,10 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         if (!on && was) hiddenAt = nowMillis()
         // The phone may have slept, and its connection ended without a word: not trusted after the hub's own pause.
         if (on && !was && nowMillis() - maxOf(hiddenAt, heard) > HUB_PAUSE) anew()
-        if (on) retry()
+        if (on) {
+            strong?.look()
+            retry()
+        }
     }
 
     /** Gives up what goes over the present connections, and connects again. */
@@ -319,9 +329,11 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         _state.update { it.copy(stage = UiState.Stage.Setup, notice = null) }
     }
 
-    private fun newHub(): Hub {
+    private fun newHub(): Hub = hubOf(envelopes, sealer).also { hub = it }
+
+    private fun hubOf(signer: HubSigner, sealer: Sealer): Hub {
         val url = prefs.get("hub") ?: ""
-        return Hub(url, prefs.get("hubId") ?: hubIdOf(url), envelopes, sealer, transport).also { hub = it }
+        return Hub(url, prefs.get("hubId") ?: hubIdOf(url), signer, sealer, transport)
     }
 
     private fun connect() {
@@ -331,6 +343,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         connection = scope.launch {
             openCached()
             launch { watchComputers(h) }
+            launch { waitForStrong(h) }
             var wait = FIRST_WAIT
             while (true) {
                 val on = net.value
@@ -465,7 +478,9 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     }
 
     private suspend fun refresh(h: Hub) = lock.withLock {
-        trust.sync(h.devices(), nowMillis())
+        val listed = h.devices()
+        trust.sync(listed, nowMillis())
+        devices(listed)
         val from = Live(h)
         val ids = h.projects().map { it.id }
         val projects = ids.map { id -> load(from, _state.value.projects.find { it.id == id } ?: ProjectView(id, id)) }
@@ -475,6 +490,33 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         }
         // Whether a computer is on may have changed meanwhile, outside the lock.
         _state.update { s -> s.copy(projects = projects.map { p -> p.copy(on = s.projects.find { it.id == p.id }?.on) }, computers = computers()).settled() }
+    }
+
+    private fun devices(listed: List<HubDevice>) {
+        if (strong?.seen(listed) == true) say(Say.KeyTakenOut)
+        val own = setOfNotNull(envelopes.kid, strong?.kid)
+        val shown = listed.filter { it.state == "active" }.mapNotNull { d ->
+            runCatching { deviceId(d.jwk).let { kid -> DeviceView(kid, plainName(d.name), deviceCode(d.jwk), d.kind == "node", d.strong, kid in own) } }.getOrNull()
+        }
+        _state.update { it.copy(devices = shown) }
+    }
+
+    /** While a computer has not let the second key in: it stays registered, and the hub's list is looked at now and then. */
+    private suspend fun waitForStrong(h: Hub) {
+        val s = strong ?: return
+        while (true) {
+            s.view.first { it.stage == StrongView.Stage.Waiting }
+            foreground.first { it }
+            try {
+                s.register()
+                refresh(h)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Again in a while. The hub's stream tells of the approval too.
+            }
+            withTimeoutOrNull(STRONG_WAIT) { s.view.first { it.stage != StrongView.Stage.Waiting } }
+        }
     }
 
     private fun cachedProjects(): List<String> = cache?.get("projects")?.let { runCatching { json.decodeFromString<List<String>>(it) }.getOrNull() }.orEmpty()
@@ -667,8 +709,14 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     override suspend fun answer(project: String, waiting: Waiting, choice: Int?, text: String?): Boolean {
         if (text != null && text.length > MAX_ANSWER_CHARS) return false.also { say(Say.TooLong) }
-        return command(project, waiting.task, "task.answer", TaskArgs.answer(waiting, choice, text), waiting.id) {
-            _state.update { it.copy(answered = it.answered + waiting.id).settled() }
+        val args = TaskArgs.answer(waiting, choice, text)
+        val done = { _state.update { it.copy(answered = it.answered + waiting.id).settled() } }
+        val option = choice?.let { waiting.choices.getOrNull(it) }
+        // Only an option gives the right. With the everyday key the computer refuses it, whatever this phone thinks.
+        val s = strong?.takeIf { waiting.strong && option != null && it.view.value.on } ?: return command(project, waiting.task, "task.answer", args, waiting.id, done)
+        return once(project, waiting.id, done) {
+            val to = chatOf(project, waiting.task) ?: managerOf(project) ?: throw NoticeException(Say.NoComputer)
+            s.ask(to, project, "task.answer", args, Confirm.Answer(waiting.task, waiting.question, waiting.detail, option!!.label.takeUnless { option.approve }))
         }
     }
 
@@ -705,14 +753,81 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     }.await()
 
     private suspend fun command(project: String, task: String, action: String, args: JsonObject, key: String, done: () -> Unit) = once(project, key, done) {
-        // Only to a computer this phone believes itself, whatever the board names.
-        val on = if (action in CHAT_ACTIONS) _state.value.projects.find { it.id == project }?.board?.tasks?.find { it.id == task }?.computer else null
-        ask(project, action, args, other = on?.let { trust.get(it) ?: throw NoticeException(Say.OtherComputer) })
+        ask(project, action, args, other = if (action in CHAT_ACTIONS) chatOf(project, task) else null)
+    }
+
+    /** The computer a task's chat is on, when the board names one: only one this phone believes itself. */
+    private fun chatOf(project: String, task: String): TrustedDevice? =
+        _state.value.projects.find { it.id == project }?.board?.tasks?.find { it.id == task }?.computer?.let { trust.get(it) ?: throw NoticeException(Say.OtherComputer) }
+
+    /** Something done with the strong key itself, or to devices: one at a time. */
+    private suspend fun <T> withStrong(work: suspend (Strong, Hub) -> T): T? {
+        val s = strong ?: return null
+        if (STRONG_KEY in _state.getAndUpdate { it.copy(busy = it.busy + STRONG_KEY) }.busy) return null
+        dismissNotice()
+        return scope.async {
+            try {
+                val h = hub?.takeIf { _state.value.link == Link.Live } ?: throw NoticeException(Say.NotSent)
+                work(s, h)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say(e)
+                null
+            } finally {
+                _state.update { it.copy(busy = it.busy - STRONG_KEY) }
+            }
+        }.await()
+    }
+
+    override suspend fun setUpStrong(name: String): Boolean = withStrong { s, _ ->
+        s.setUp(name)
+        s.view.value.stage == StrongView.Stage.Waiting
+    } == true
+
+    override suspend fun turnOffStrong(hereOnly: Boolean): Boolean {
+        if (hereOnly) return true.also { strong?.forget() }
+        return withStrong { s, h ->
+            s.turnOff()
+            refreshQuietly(h)
+            true
+        } == true
+    }
+
+    override suspend fun findDevice(code: String): Newcomer? = withStrong { _, h ->
+        val typed = parseDeviceCode(code) ?: throw NoticeException(Say.NotACode)
+        val d = h.devices().firstOrNull { it.state == "pending" && runCatching { deviceCode(it.jwk) }.getOrNull() == typed } ?: throw NoticeException(Say.NoSuchDevice)
+        // As a computer does it: a device whose encryption key is not its own word is not let in.
+        if (sealer.encKeyOf(d.enc, d.jwk, nowMillis()) == null) throw NoticeException(Say.NoSuchDevice)
+        Newcomer(deviceId(d.jwk), plainName(d.name), d.kind, d.strong, d.jwk, typed)
+    }
+
+    override suspend fun letIn(device: Newcomer): Boolean = change(Say.DeviceIn) { it.letIn(device) }
+
+    override suspend fun takeOut(device: DeviceView): Boolean = change(Say.DeviceOut) { it.takeOut(device) }
+
+    private suspend fun change(done: Say, work: suspend (Strong) -> Unit): Boolean = withStrong { s, h ->
+        work(s)
+        refreshQuietly(h)
+        say(done)
+        true
+    } == true
+
+    /** The hub's stream tells of it too: this one is only sooner. */
+    private suspend fun refreshQuietly(h: Hub) {
+        try {
+            refresh(h)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+        }
     }
 
     /** Runs to its end also when the screen that asked for it is left: what comes back is told all the same. */
     private suspend fun once(project: String, key: String, done: () -> Unit, work: suspend () -> CommandResult?): Boolean {
         if (key in _state.getAndUpdate { it.copy(busy = it.busy + key) }.busy) return false
+        // What was said of the try before is not about this one.
+        dismissNotice()
         return scope.async {
             try {
                 if (!_state.value.reaches(project)) throw NoticeException(Say.NotSent)
@@ -787,9 +902,18 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 // 403: the hub does not take this key any more, so it is out already.
                 if ((e as? HubException)?.status != 403) return false
             }
+            // The other key has its own place on the hub. When the person does not confirm, it stays listed there, but it is
+            // deleted here with everything else, and nobody can sign with it any more.
+            try {
+                if (strong?.view?.value?.on == true) strong.turnOff()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+            }
         }
         // Nothing that still runs may write after it is cleared.
         scope.coroutineContext[Job]?.cancelAndJoin()
+        strong?.forget()
         for (p in cachedProjects()) for (k in listOf("doc/$p/board", "doc/$p/manager", "grants/$p")) cache?.set(k, null)
         cache?.set("projects", null)
         for (k in listOf("active", "trust", "newest", "seen", "hub", "hubId", "name", Told.TOLD)) prefs.set(k, null)
@@ -810,6 +934,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         const val AFTER = 3_000L
         const val TICK_READS = 3_000L
         const val COMPUTER_CHECK = 15_000L
+        /** A registration waits ten minutes on the hub. */
+        const val STRONG_WAIT = 60_000L
         /** How often the hub writes at least (docs/cloud/protocol.md). */
         const val HUB_PAUSE = 25_000L
         /** Bytes of the conversation's images kept at once. */

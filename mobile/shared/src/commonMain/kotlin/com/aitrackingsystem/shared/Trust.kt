@@ -19,6 +19,7 @@ data class HubDevice(
     val enc: Envelope? = null,
     val approval: Envelope? = null,
     val revocation: Envelope? = null,
+    val strong: Boolean = false,
 )
 
 /** "via" of a computer whose code the person typed on this phone; else it is the id of the device that approved it. */

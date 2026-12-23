@@ -23,16 +23,16 @@ data class HubProject(val id: String, val name: String)
 data class DocRev(val rev: Long = 0, val at: Long = 0, val by: String = "", val body: JsonElement? = null)
 
 /** The hub as the phone sees it (docs/cloud/protocol.md). What it says is checked by whoever uses it. */
-class Hub(private val baseUrl: String, private val hubId: String, private val signer: EnvelopeSigner, private val sealer: Sealer, private val transport: Transport) {
+class Hub(private val baseUrl: String, private val hubId: String, private val signer: HubSigner, private val sealer: Sealer, private val transport: Transport) {
     private val json = Json { ignoreUnknownKeys = true }
     private var token: String? = null
 
-    private suspend fun call(method: String, path: String, body: JsonElement? = null, auth: Boolean = true): JsonElement {
+    private suspend fun call(method: String, path: String, body: JsonElement? = null, auth: Boolean = true, again: Boolean = true): JsonElement {
         var attempt = 0
         while (true) {
             if (auth && token == null) signIn()
             val res = transport.request(method, baseUrl.trimEnd('/') + "/" + path, if (auth) token else null, body?.toString())
-            if (res.status == 401 && auth && attempt++ == 0) {
+            if (res.status == 401 && auth && again && attempt++ == 0) {
                 token = null
                 continue
             }
@@ -46,26 +46,57 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
 
     private fun wrapped(name: String, e: Envelope) = buildJsonObject { put(name, json.encodeToJsonElement(Envelope.serializer(), e)) }
 
-    /** Registers this phone; it waits until a computer approves it with the code of the phone's own key. */
-    suspend fun register(name: String): Registered = json.decodeFromJsonElement(
-        call("POST", "v1/devices", buildJsonObject {
-            put("name", name)
-            put("kind", "app")
-            put("jwk", json.encodeToJsonElement(Jwk.serializer(), signer.jwk))
-            val enc = buildJsonObject { put("enc", json.encodeToJsonElement(Jwk.serializer(), sealer.enc)) }
-            put("enc", json.encodeToJsonElement(Envelope.serializer(), signer.record("device.enc", enc, nowMillis())))
-        }, auth = false),
-    )
+    /** The phone's encryption key, stated by the key that registers. */
+    suspend fun encRecord(): Envelope =
+        signer.statement("device.enc", buildJsonObject { put("enc", json.encodeToJsonElement(Jwk.serializer(), sealer.enc)) }, nowMillis(), Confirm.SetUp)
+
+    /** Registers this phone's key; it waits until a computer approves it with the code of that key. "enc": a record made before. */
+    suspend fun register(name: String, enc: Envelope? = null): Registered {
+        val record = enc ?: encRecord()
+        return json.decodeFromJsonElement(
+            call("POST", "v1/devices", buildJsonObject {
+                put("name", name)
+                put("kind", "app")
+                put("jwk", json.encodeToJsonElement(Jwk.serializer(), signer.jwk))
+                put("enc", json.encodeToJsonElement(Envelope.serializer(), record))
+                if (signer.strong) put("strong", true)
+            }, auth = false),
+        )
+    }
 
     suspend fun signIn() {
         val challenge = text(call("POST", "v1/auth/challenge", buildJsonObject { put("kid", signer.kid) }, auth = false), "challenge") ?: throw HubException(502, "no challenge")
-        val env = signer.sign("auth", hubId, buildJsonObject { put("challenge", challenge) }, nowMillis(), 30_000)
+        val env = signer.envelope("auth", hubId, buildJsonObject { put("challenge", challenge) }, nowMillis(), Confirm.SignIn)
         token = text(call("POST", "v1/auth/session", wrapped("envelope", env), auth = false), "token") ?: throw HubException(502, "no session")
+    }
+
+    /** Signs in when there is no session yet: before something else is signed, whose time would run meanwhile. */
+    suspend fun open() {
+        if (token == null) signIn()
     }
 
     /** Takes this phone out: the hub and every computer that trusts it stop taking what its key signs. It cannot come back with this key. */
     suspend fun revokeSelf() {
-        call("POST", "v1/devices/revoke", wrapped("envelope", signer.sign("device.revoke", "*", buildJsonObject { put("kid", signer.kid) }, nowMillis())))
+        revoke(signer.kid, Confirm.TurnOff)
+    }
+
+    /** Takes a device out. Of others the hub and the computers take it only from a computer or a key that asks for the person. */
+    suspend fun revoke(kid: String, what: Confirm) {
+        call("POST", "v1/devices/revoke", wrapped("envelope", signer.envelope("device.revoke", "*", buildJsonObject { put("kid", kid) }, nowMillis(), what)))
+    }
+
+    /** Lets a device in that waits. What stands here about it is the word of the person who read its code. The same rule as for revoke. */
+    suspend fun approve(device: Newcomer, what: Confirm) {
+        val body = buildJsonObject {
+            put("device", buildJsonObject {
+                put("kid", device.kid)
+                put("name", device.name)
+                put("kind", device.kind)
+                put("jwk", json.encodeToJsonElement(Jwk.serializer(), device.jwk))
+                if (device.strong) put("strong", true)
+            })
+        }
+        call("POST", "v1/devices/approve", wrapped("envelope", signer.envelope("device.trust", "*", body, nowMillis(), what)))
     }
 
     suspend fun projects(): List<HubProject> = json.decodeFromJsonElement(call("GET", "v1/projects").jsonObject.getValue("projects"))
@@ -83,15 +114,15 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
     suspend fun lead(project: String): String? = text(call("GET", "v1/projects/$project/leases/lead"), "holder")?.ifEmpty { null }
 
     /** Sends a command signed by this phone and closed for the computer it is for; returns its id. */
-    suspend fun command(to: TrustedDevice, project: String, action: String, args: JsonObject = JsonObject(emptyMap())): String {
+    suspend fun command(to: TrustedDevice, project: String, action: String, args: JsonObject = JsonObject(emptyMap()), what: Confirm? = null): String {
         val enc = to.enc ?: throw NoticeException(Say.NotReady)
-        val env = signer.sign("command", to.kid, sealer.commandBody(to.kid, enc, project, action, args), nowMillis())
+        val env = signer.envelope("command", to.kid, sealer.commandBody(to.kid, enc, project, action, args), nowMillis(), what)
         if (env.payload.length > Protocol.MAX_PAYLOAD_CHARS) throw NoticeException(Say.TooLong)
         return text(call("POST", "v1/commands", wrapped("envelope", env)), "jti") ?: throw HubException(502, "no answer")
     }
 
     /** How a command went, as the stream would have said it; null: not known (yet). */
-    suspend fun result(jti: String): JsonObject? = (call("GET", "v1/commands/$jti") as? JsonObject)?.get("result") as? JsonObject
+    suspend fun result(jti: String): JsonObject? = (call("GET", "v1/commands/$jti", again = !signer.strong) as? JsonObject)?.get("result") as? JsonObject
 
     /** Puts an image on the hub, closed; what is returned goes in a command. */
     suspend fun putFile(project: String, bytes: ByteArray): FileRef {

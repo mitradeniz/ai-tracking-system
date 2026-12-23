@@ -18,8 +18,8 @@ What it does now:
   knows your computer, and shows only what it, or a computer it approved, wrote.
 - **The eye** in the middle: whether something waits for you, and the ring of all tasks. What waits is below it as
   cards, the oldest first: the question, its options as buttons (the recommended one filled), *Leave to the
-  manager*, *Go to the task*. A question that gives a chat a right (`strong`) is shown without buttons: it is
-  answered on the computer until the phone has strong keys. Projects are on the eye's left, the manager on its
+  manager*, *Go to the task*. A question that gives a chat a right (`strong`) has
+  buttons only with the fingerprint key; without it the card says how to set one up, or that the computer answers it. Projects are on the eye's left, the manager on its
   right, the settings (look, language, hub, computers and their codes) at the top.
 - **Stop everything** asks first and says what it does: the chats stop, and automatic starting is off until you turn
   it on at the computer. It goes to every project whose computer can be reached; one that did not stop is named.
@@ -30,9 +30,13 @@ What it does now:
   the phone has another network (Wi-Fi, mobile data); what a computer answered meanwhile is asked for then.
   The last board is kept as it came from the hub, closed for this phone's key, and is not in backups.
 - **Removing the phone** (Settings): the phone signs its own `device.revoke`, so the hub and the computers stop
-  taking its key; then it deletes its two keys, the devices it believes, the hub's address and the last board,
+  taking its key; then it deletes its keys, the devices it believes, the hub's address and the last board,
   and starts again with a new code. When the hub cannot be told nothing is removed, unless you choose to delete
   on the phone only; the computer then still lists it. A phone that was removed on the computer does the same.
+- **The fingerprint key** (Settings, Android): a second key for giving a chat a right and for approving and removing
+  devices. It asks for a fingerprint each time; the dialog says what is confirmed. It is approved on the computer with a
+  code of its own and the box "asks for Face ID or a fingerprint". A phone without a safe enough sensor says what
+  cannot be done there. Why it is made so: [the phone's two keys](../docs/cloud/security.md#the-phones-two-keys).
 - **Projects**, each with its own eye and the computer that manages it, and its **board**, grouped by what the
   tasks do (the hub document `board`). It says when the computer wrote it, in amber when that computer cannot be
   reached or the board is older than a day. A computer writes only when something changed.
@@ -57,7 +61,7 @@ What it does now:
 - Live updates over the hub's stream while the app is open, and on Android, when you turn notifications on, while it is
   closed: see *Notifications*.
 
-Not yet: strong keys (Face ID / fingerprint on every signature) on Android; notifications on iOS.
+Not yet, on iOS: the key that asks for the person, and notifications.
 
 ## Layout
 

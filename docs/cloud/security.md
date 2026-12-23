@@ -107,6 +107,46 @@ own control token is a file of the same user. With a Developer ID certificate th
   rate limits per address (open endpoints) and per device, 200 waiting commands per device,
   security headers (CSP `default-src 'none'`, `nosniff`, `DENY` framing, `no-store`, HSTS behind TLS).
 
+## The phone's two keys
+
+An Android phone has one key for every day and, when the person sets it up, a second one for what is risky.
+
+| | everyday key | fingerprint key (*strong*) |
+| --- | --- | --- |
+| Asks for the person | never | at **every** signature, by a fingerprint |
+| Signs | answers in words, ordinary options, messages, stopping, starting, putting off, looking | an option that gives a chat a right, approving a device, removing a device, `access.set` (no computer does it yet, so the app does not offer it) |
+| Ends | when the phone is taken out | also when a fingerprint is added to the phone, or all are removed |
+
+- **The computer enforces it, not the phone.** For the hub and the computers the second key is a device of its own, with
+  its own code, that the person approves with the box "asks for Face ID or a fingerprint each time". Something
+  risky signed by the everyday key is refused by the computer (`strong`), whatever the app on the phone shows or does.
+- **The Android Keystore enforces the fingerprint, not the app.** The key is made with
+  `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG)`: each use has to be unlocked on its own, for exactly the
+  data that is signed. The phone's PIN does not do, so somebody who knows only the PIN cannot sign. They could add
+  a fingerprint of their own, and that ends the key (`setInvalidatedByBiometricEnrollment`). It cannot be exported.
+- **What is signed is said** in the system's dialog: the option and the command, or the device's name and code.
+- **Not confirmed means not sent**: nothing leaves the phone, and nothing is tried with the other key.
+- **Only "class 3" biometrics** count, Android's strongest class. Face unlock on most phones is not in it. A phone without it
+  says what cannot be done there and that the computer does it; everything else works.
+- **Two fingerprints at the first use.** The hub takes a command only in a session of the key that signed it, so the key
+  signs in first. The dialog says that this one does nothing yet. The session lasts for hours, while the app runs.
+
+What it does not do:
+
+- **The computer cannot check that the key really asks for a finger.** It is the person's word, given with the box when they
+  approve it. A changed app could register a key that asks nobody. (Android can attest how a key was made; the protocol
+  has no place for that yet.)
+- **A taken-over phone** (malware with the system's rights) can show one thing in the dialog and have another signed. It
+  still needs the person's finger for each one.
+- When the phone is taken out and the person does not confirm for the second key, that key is deleted on the phone and
+  stays in the list on the hub until it is removed on a computer. Nobody can sign with it.
+
+**Android 12: the encryption key is in the app.** Neither signing key is touched by this. On Android 12 the Keystore loses one of its 15 places
+at each key agreement, for all apps, until a restart. So there the key that *opens* what is closed for the phone lies in the
+app's own folder (never in a backup), closed with a key that stays in the Keystore. The risk: while the app uses it, it is
+in the app's memory, so somebody who controls the running app (a rooted phone, malware with the system's rights) can copy it and read what the
+computers write for this phone until it is taken out. They cannot sign with it. From Android 13 on it does not leave the Keystore.
+
 ## Not done yet
 
 - **What the hub still sees**: device names, project ids (from the plan's `project.id`), document names,
@@ -114,10 +154,10 @@ own control token is a file of the same user. With a Developer ID certificate th
 - **Gaps in the events** a device sends are not noticed yet (`seq` is there for it).
 - **An outside review** of the protocol before anybody else's data goes through a hub.
 - **Passkeys** for signing in from a browser on the final domain (`aitrackingsystem.com`).
-- **Strong keys on the phone** (the Kotlin app makes a Secure Enclave / Keystore key that asks for
-  biometrics): designed, see `mobile/`. Until then only computers approve and revoke devices. If the only
-  computer is lost, nobody can let a new one in: start the hub with an empty data folder
-  (it makes a new setup code) and pair the devices again. What the hub had were copies.
+- **Strong keys on an iPhone**: the iOS part has a key for it that has never been compiled. On Android they work,
+  see [the phone's two keys](#the-phones-two-keys).
+- **When the only computer is lost** and no phone has a strong key, nobody can let a new computer in: start the hub
+  with an empty data folder (it makes a new setup code) and pair the devices again. What the hub had were copies.
 - **A separate macOS user** for chats, and a computer-side limit on folders and access.
 - **Pinning base images by digest** in `hub/Dockerfile` and `deploy/compose.yaml`.
 

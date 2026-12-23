@@ -119,40 +119,46 @@ fun x963Of(jwk: Jwk): ByteArray {
     return point
 }
 
-/** Signs envelopes with the phone's key. */
-class EnvelopeSigner(private val signer: DeviceSigner, private val crypto: DeviceCrypto) {
-    val jwk: Jwk = jwkOf(signer.publicKeyX963())
-    val kid: String = deviceId(jwk)
+/** What an envelope says, as the text that is signed. */
+internal fun envelopePayload(crypto: DeviceCrypto, typ: String, aud: String, body: JsonObject, now: Long, ttlMs: Long): String = payloadText(
+    buildJsonObject {
+        put("typ", typ)
+        put("jti", Base64Url.encode(crypto.random(16)))
+        put("iat", now)
+        put("exp", now + ttlMs.coerceIn(1_000, Protocol.MAX_VALIDITY_MS))
+        put("aud", aud)
+        put("body", body)
+    },
+)
+
+internal fun recordPayload(typ: String, body: JsonObject, now: Long): String = payloadText(
+    buildJsonObject {
+        put("typ", typ)
+        put("iat", now)
+        put("body", body)
+    },
+)
+
+private fun payloadText(o: JsonObject) = Base64Url.encode(Json.encodeToString(JsonObject.serializer(), o).encodeToByteArray())
+
+internal fun signatureText(raw: ByteArray): String = Base64Url.encode(if (raw.size == 64) raw else EcdsaSignature.derToRaw(raw))
+
+/** Signs envelopes with the phone's everyday key, which asks nobody. */
+class EnvelopeSigner(private val signer: DeviceSigner, private val crypto: DeviceCrypto) : HubSigner {
+    override val jwk: Jwk = jwkOf(signer.publicKeyX963())
+    override val kid: String = deviceId(jwk)
+    override val strong: Boolean get() = signer.requiresPerson
 
     /** What the person types on their computer to approve this phone. */
     val code: String = deviceCode(jwk)
 
-    fun sign(typ: String, aud: String, body: JsonObject, now: Long, ttlMs: Long = 60_000): Envelope {
-        val payload = buildJsonObject {
-            put("typ", typ)
-            put("jti", Base64Url.encode(crypto.random(16)))
-            put("iat", now)
-            put("exp", now + ttlMs.coerceIn(1_000, Protocol.MAX_VALIDITY_MS))
-            put("aud", aud)
-            put("body", body)
-        }
-        return signed(Protocol.CONTEXT, payload)
-    }
+    fun sign(typ: String, aud: String, body: JsonObject, now: Long, ttlMs: Long = 60_000): Envelope = signed(Protocol.CONTEXT, envelopePayload(crypto, typ, aud, body, now, ttlMs))
 
     /** A record: a signed statement without an expiry (Seal.kt). */
-    fun record(typ: String, body: JsonObject, now: Long): Envelope = signed(
-        Protocol.RECORD_CONTEXT,
-        buildJsonObject {
-            put("typ", typ)
-            put("iat", now)
-            put("body", body)
-        },
-    )
+    fun record(typ: String, body: JsonObject, now: Long): Envelope = signed(Protocol.RECORD_CONTEXT, recordPayload(typ, body, now))
 
-    private fun signed(context: String, payload: JsonObject): Envelope {
-        val encoded = Base64Url.encode(Json.encodeToString(JsonObject.serializer(), payload).encodeToByteArray())
-        val raw = signer.sign((context + encoded).encodeToByteArray())
-        val sig = if (raw.size == 64) raw else EcdsaSignature.derToRaw(raw)
-        return Envelope(kid = kid, payload = encoded, sig = Base64Url.encode(sig))
-    }
+    override suspend fun envelope(typ: String, aud: String, body: JsonObject, now: Long, what: Confirm?) = sign(typ, aud, body, now, if (typ == "auth") 30_000 else 60_000)
+    override suspend fun statement(typ: String, body: JsonObject, now: Long, what: Confirm) = record(typ, body, now)
+
+    private fun signed(context: String, payload: String): Envelope = Envelope(kid = kid, payload = payload, sig = signatureText(signer.sign((context + payload).encodeToByteArray())))
 }
