@@ -433,11 +433,11 @@ export class TerminalWindows {
   }
 
   /**
-   * A window marked busy whose screen has been still for a minute is not working: its spinner would
-   * have moved (a turn interrupted with Esc sends no stop hook).
+   * Whether a window marked busy is not working after all: its screen has been still for a minute, and
+   * its spinner would have moved (a turn interrupted with Esc sends no stop hook).
    */
-  settle(w: LiveWindow): void {
-    if (w.busy && w.relay === true && Date.now() - w.changedAt >= 60_000) w.busy = false;
+  settled(w: LiveWindow): boolean {
+    return w.busy && w.relay === true && Date.now() - w.changedAt >= 60_000;
   }
 
   /** Whether Claude Code may be told yes to this question for the chat: it is about a folder the tracker gave it. */

@@ -1672,7 +1672,7 @@ export class RunManager extends EventEmitter {
     }
     w.task = run.task;
     w.current = run.id;
-    w.busy = true;
+    this.setBusy(w, true);
     w.sentAt = Date.now();
     this.terminals.save(w);
     this.append(run, `⧉ Written into its open Terminal window (${w.sessionId ?? "session"}), where it goes on.`);
@@ -1681,6 +1681,16 @@ export class RunManager extends EventEmitter {
     run.file = null;
     await this.persistActive();
     this.emit("run", { key: run.key, run: this.summary(run) });
+  }
+
+  /**
+   * Whether a window is at work. Always set here: the board and the phone show it, and learn it only when
+   * they are told. Told when it changes, and not with each step of a turn.
+   */
+  private setBusy(w: LiveWindow, busy: boolean): void {
+    if (w.busy === busy) return;
+    w.busy = busy;
+    this.emit("runners", { key: w.key });
   }
 
   /** Looks at the open windows every second while there are any. */
@@ -1802,7 +1812,7 @@ export class RunManager extends EventEmitter {
       if (knew !== true) this.noPython = null;
       if (knew === false) this.note(w, "✓ Its relay started after all: the tracker reads and types in this window again.");
       const fresh = this.terminals.read(w);
-      this.terminals.settle(w);
+      if (this.terminals.settled(w)) this.setBusy(w, false);
       // The plan's limit, as Claude Code says it in the window (no hook tells it).
       if (fresh) {
         const news = this.terminals.limitNews(fresh);
@@ -1818,7 +1828,7 @@ export class RunManager extends EventEmitter {
       // It works again (an answer typed in the window, a background command that ended, the limit
       // that reset): the board follows.
       if (!w.question && this.terminals.working(w, fresh)) {
-        w.busy = true;
+        this.setBusy(w, true);
         w.autoContinue = undefined;
         // Working again after the limit it hit (the reset came, or the person went on with extra
         // usage): the CLI no longer waits, and other chats on it get work again.
@@ -1958,7 +1968,7 @@ export class RunManager extends EventEmitter {
     if (!hit) return;
     // The notice of a limit it has gone on past, drawn again as the screen changes: nothing new.
     if (w.limitPast === hit.until) return;
-    w.busy = false;
+    this.setBusy(w, false);
     w.activeSince = undefined;
     w.autoContinue = autoContinue || w.autoContinue === true;
     // Claude Code draws the notice again as its screen changes: it is taken once.
@@ -2086,7 +2096,7 @@ export class RunManager extends EventEmitter {
   private async didNotGoOn(w: LiveWindow): Promise<void> {
     const was = w.wentOn!;
     w.wentOn = undefined;
-    w.busy = false;
+    this.setBusy(w, false);
     w.activeSince = undefined;
     try {
       const view = this.manager.context(w.key).board.byId.get(w.task);
@@ -2807,7 +2817,7 @@ export class RunManager extends EventEmitter {
     // Whether its window is working on a turn: a message waits until it is not.
     for (const w of this.terminals.list()) {
       if (w.sessionId !== signal.sessionId) continue;
-      w.busy = signal.event !== "stop";
+      this.setBusy(w, signal.event !== "stop");
       // A turn goes on there indeed (or just ended): the hooks tell from now on.
       w.wentOn = undefined;
       // Its turn ended: the spinner that turned in it is over. (Read a moment later, it would mark the
