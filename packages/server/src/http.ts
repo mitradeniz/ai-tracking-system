@@ -612,12 +612,12 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   // The person writes to the manager: it looks at once with the message and answers.
   route("POST", "/api/projects/:key/manager/message", async (ctx, [key]) => {
     const body = await readJson(ctx.req);
-    send(ctx.res, 202, await supervisor().message(key!, typeof body.text === "string" ? body.text : "", { images: ids(body.images) }));
+    send(ctx.res, 202, await supervisor().message(key!, typeof body.text === "string" ? body.text : "", { strong: true, images: ids(body.images) }));
   });
   // Change a message that waits, or that it is reading (the look starts over with the new text).
   route("POST", "/api/projects/:key/manager/message/edit", async (ctx, [key]) => {
     const body = await readJson(ctx.req);
-    send(ctx.res, 202, await supervisor().editMessage(key!, String(body.id ?? ""), typeof body.text === "string" ? body.text : "", ids(body.images)));
+    send(ctx.res, 202, await supervisor().editMessage(key!, String(body.id ?? ""), typeof body.text === "string" ? body.text : "", { strong: true, images: ids(body.images) }));
   });
   // Take back a message it has not read yet.
   route("POST", "/api/projects/:key/manager/message/unsend", async (ctx, [key]) => {

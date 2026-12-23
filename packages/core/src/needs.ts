@@ -10,7 +10,7 @@ import { parseLimitReason } from "./limit.ts";
 import { neededPermission, type NeededPermission } from "./permissions.ts";
 import type { TaskIssue } from "./schema.ts";
 import type { TaskSnapshot } from "./snapshot.ts";
-import { explainStep, REFUSED, WINDOW_ASKS, type RefusedStep } from "./steps.ts";
+import { explainStep, REFUSED, WINDOW_ASKS, windowAnswer, type RefusedStep } from "./steps.ts";
 import { openAsks } from "./watch.ts";
 
 /** The manager's settings that say what it does without the person. */
@@ -166,6 +166,17 @@ export function problemsOfTask(view: HowItRuns, task: TaskSnapshot): TaskProblem
 /** Whether a problem needs the person: a permission, refused steps, a decision, a question. The others are the chat's to solve. */
 export const asksPersonFor = (p: TaskProblem): p is PersonAsk =>
   p.from === "issue" ? Boolean(p.permission || p.issue.choices?.length || p.issue.kind === "needs-you") : p.from !== "autoMode" && p.from !== "failed";
+
+/**
+ * Whether answering a problem may give its chat a right it does not have: a permission it asks for, steps
+ * its CLI refused, a question of its Terminal window (or a text that would pick an option there). The
+ * phone's board marks these `strong` (packages/server/src/cloud/board.ts).
+ */
+export const givesRight = (issue: TaskIssue, provider?: string): boolean =>
+  issue.title.startsWith(WINDOW_ASKS) ||
+  issue.title.startsWith(REFUSED) ||
+  Boolean(neededPermission(issue, provider)) ||
+  [issue.title, ...(issue.choices ?? []).flatMap((c) => [c.label, c.reply])].some((t) => Boolean(t) && windowAnswer(t!) !== undefined);
 
 /** Everything a task needs the person for. */
 export const asksOfTask = (view: HowItRuns, s: TaskSnapshot): PersonAsk[] => problemsOfTask(view, s).filter(asksPersonFor);

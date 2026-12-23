@@ -132,10 +132,13 @@ export interface NodeActions {
   handBack(key: string, task: string): Promise<string>;
   stopRuns(key: string): Promise<string>;
   stopLook(key: string, then: "leave" | "again" | "answer"): Promise<string>;
-  /** Writes to the project's manager (as the person). */
-  message(key: string, text: string, images: string[]): Promise<string>;
-  /** Changes a message the manager has not answered, or takes back one it has not read. */
-  editMessage(key: string, id: string, text: string, images: string[]): Promise<string>;
+  /**
+   * Writes to the project's manager (as the person). "strong": the key asked for the person when it signed;
+   * without it the manager gives no right, changes no setting, adds or removes no chat and approves nothing.
+   */
+  message(key: string, text: string, images: string[], strong: boolean): Promise<string>;
+  /** Changes a message the manager has not answered (it counts as the key that changed it), or takes back one it has not read. */
+  editMessage(key: string, id: string, text: string, images: string[], strong: boolean): Promise<string>;
   unsend(key: string, id: string): Promise<string>;
   /** Images of the messages: one that came is kept here (its id), one that is here is read. */
   addImage(key: string, bytes: Uint8Array): Promise<string>;
@@ -603,6 +606,9 @@ export class CommandRunner {
       return args;
     };
     const arg = (name: string) => (typeof cmd.args?.[name] === "string" ? (cmd.args[name] as string) : "");
+    // Whether the key is strong is what this computer noted when it was approved, not what the command says.
+    // Looked up when it is needed: the images of a message may take a while to come.
+    const strong = () => Boolean(this.trust.get(v.kid)?.strong);
     try {
       switch (cmd.action) {
         case "task.run":
@@ -610,8 +616,7 @@ export class CommandRunner {
         case "task.reply":
           return { ...base, ok: true, detail: await this.actions.tasks.reply(local.key, arg("task"), arg("text").slice(0, 20_000)) };
         case "task.answer":
-          // Whether the key is strong is what this computer noted when it was approved, not what the command says.
-          return { ...base, ok: true, detail: await this.actions.tasks.answer(local.key, given("task.answer"), Boolean(this.trust.get(v.kid)?.strong)) };
+          return { ...base, ok: true, detail: await this.actions.tasks.answer(local.key, given("task.answer"), strong()) };
         case "task.show":
           return { ...base, ok: true, detail: await this.actions.tasks.show(local.key, given("task.show").task) };
         case "task.later":
@@ -627,11 +632,11 @@ export class CommandRunner {
           const text = arg("text").trim().slice(0, 4000);
           const images = await this.images(local.key, cmd.project, cmd.args?.images);
           if (!text && !images.length) return { ...base, ok: false, detail: "nothing to send" };
-          return { ...base, ok: true, detail: await this.actions.message(local.key, text, images) };
+          return { ...base, ok: true, detail: await this.actions.message(local.key, text, images, strong()) };
         }
         case "manager.edit": {
           const images = await this.images(local.key, cmd.project, cmd.args?.images);
-          return { ...base, ok: true, detail: await this.actions.editMessage(local.key, arg("id"), arg("text").trim().slice(0, 4000), images) };
+          return { ...base, ok: true, detail: await this.actions.editMessage(local.key, arg("id"), arg("text").trim().slice(0, 4000), images, strong()) };
         }
         case "manager.unsend":
           return { ...base, ok: true, detail: await this.actions.unsend(local.key, arg("id")) };

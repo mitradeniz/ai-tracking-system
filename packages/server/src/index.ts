@@ -150,12 +150,12 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       supervisor.stopLook(key, then);
       return "the manager's look was stopped";
     },
-    message: async (key, text, images) => {
-      const state = await supervisor.message(key, text, { images });
+    message: async (key, text, images, strong) => {
+      const state = await supervisor.message(key, text, { strong, images });
       return state.queued?.length ? "it waits for the look going on" : "the manager reads it now";
     },
-    editMessage: async (key, id, text, images) => {
-      await supervisor.editMessage(key, id, text, images);
+    editMessage: async (key, id, text, images, strong) => {
+      await supervisor.editMessage(key, id, text, { strong, images });
       return "the message was changed";
     },
     unsend: async (key, id) => {

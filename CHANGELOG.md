@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Security
 
+- **A message from the phone without your fingerprint cannot get a right through the manager**: it no longer approves or merges work, gives a chat a permission, changes settings, adds or removes chats or drops your standing notes for such a message. It leaves these for you and says in its answer what was not done. Messages written at the computer work as before, and so does everything else you ask from the phone.
 - **The hub keeps no more than it has room for**: events and documents are read from the disk, not kept in memory, and have limits per project and in all; the oldest make room, the last revision of a document stays ([the numbers](docs/cloud/protocol.md#what-the-hub-keeps)). Data from before opens as it is.
 - **Reading needs the app's key too**, not only changing: projects, tasks, run output and the live updates are no longer open to other users of the same computer. The desktop app has the key by itself. In a browser, open the link that `aitrack serve` prints; a page without the key shows no project and says what to do. Reports, hooks and `aitrack-report` go on working as they are. If you read the local addresses with a script of your own, send the key from `~/.aitrack/control-token` in the `X-Aitrack-Token` header.
 - The desktop app joins a tracker that runs already only when it is the one of its own data folder; beside another one it starts its own.

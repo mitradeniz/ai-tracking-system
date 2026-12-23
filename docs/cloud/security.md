@@ -126,11 +126,18 @@ An Android phone has one key for every day and, when the person sets it up, a se
 | --- | --- | --- |
 | Asks for the person | never | at **every** signature, by a fingerprint |
 | Signs | answers in words, ordinary options, messages, stopping, starting, putting off, looking | an option that gives a chat a right, approving a device, removing a device, `access.set` (no computer does it yet, so the app does not offer it) |
+| A message to the manager | is read and answered; what gives a chat a right, changes a setting, adds or removes a chat or approves work stays a question for the person | counts like one written at the computer |
 | Ends | when the phone is taken out | also when a fingerprint is added to the phone, or all are removed |
 
 - **The computer enforces it, not the phone.** For the hub and the computers the second key is a device of its own, with
   its own code, that the person approves with the box "asks for Face ID or a fingerprint each time". Something
   risky signed by the everyday key is refused by the computer (`strong`), whatever the app on the phone shows or does.
+- **It holds for what is asked of the manager too.** The computer notes with each message whether the key that signed it is *strong*,
+  and the app decides by that what it carries out of the manager's answer, action by action (`ACTION_KEYS` in
+  `packages/server/src/runners/supervisor.ts`; an action that is not in that list is not done). It does not depend on what
+  the manager makes of the message. Messages of different strength are never read in the same look; one that is changed counts as
+  the key that changed it last; the strength stays with it when a look is stopped or fails. The person's standing notes
+  are not dropped for the everyday key, and what such a message leaves in the manager's memory is marked there.
 - **The Android Keystore enforces the fingerprint, not the app.** The key is made with
   `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG)`: each use has to be unlocked on its own, for exactly the
   data that is signed. The phone's PIN does not do, so somebody who knows only the PIN cannot sign. They could add
@@ -156,6 +163,11 @@ What it does not do:
 - **The computer cannot check that the key really asks for a finger.** It is the person's word, given with the box when they
   approve it. A changed app could register a key that asks nobody. (Android can attest how a key was made; the protocol
   has no place for that yet.)
+- **The manager's own decisions are not the message's.** What the person let the manager do by itself (*Full authority*, *Full
+  automation*) it goes on doing in the looks nobody asked for. It is told there that a message without a fingerprint is no
+  reason for any of it, but what it reads can influence an AI. Who does not want that leaves these settings off.
+- **The app on the phone does not sign messages to the manager with the fingerprint key yet.** Until it does, what such a message may
+  not ask for is done at the computer, or on the question's own card when it has one.
 - **A taken-over phone** (malware with the system's rights) can show one thing in the dialog and have another signed. It
   still needs the person's finger for each one.
 - When the phone is taken out and the person does not confirm for the second key, that key is deleted on the phone and
