@@ -403,7 +403,7 @@ adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
 
 If Gradle finds no Java or no SDK: `JAVA_HOME` is Android Studio's own Java (on a Mac `/Applications/Android Studio.app/Contents/jbr/Contents/Home`), `ANDROID_HOME` the SDK (on a Mac `~/Library/Android/sdk`), and `adb` is in its `platform-tools`.
 
-Open **AI Tracking System** on the phone. Under *Hub address and this phone's name* put **your** hub's address in place of the one that is there. Type the computer's code and press **Connect**. Now type the phone's code on the computer, under **Approve a device**, leave *That device is a computer* unticked, and press **Approve**. The eye opens. Take each code only from the screen of the device it belongs to.
+Open **AI Tracking System** on the phone. Under *Hub address* type **your** hub's address. Type the computer's code and press **Connect**. Now type the phone's code on the computer, under **Approve a device**, leave *That device is a computer* unticked, and press **Approve**. The eye opens. Take each code only from the screen of the device it belongs to.
 
 <details>
 <summary><b>See it first, without a server</b></summary>
