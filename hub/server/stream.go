@@ -124,7 +124,8 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
-	h.Set("Connection", "keep-alive")
+	// Its connection ends with it, and is not handed on to another device by a proxy.
+	h.Set("Connection", "close")
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
