@@ -3062,6 +3062,43 @@ describe("Terminal runs (computer use)", () => {
     expect(spinning("❯ tamam yaptın mı")).toBe(false);
   });
 
+  it("tells when a window starts and stops working, and not with each step of its turn", { timeout: 25000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const session = (await call("POST", `/api/projects/${key}/tasks/T3/run`, {})).json.sessionId as string;
+    const relay = await fakeRelay(opened[0]!.file);
+    const w = running.runs.terminals.of(key, "b")!;
+    // What the board and the phone would read each time they are told.
+    const told: boolean[] = [];
+    running.runs.on("runners", () => told.push(running.runs.state(key).windows[0]!.busy));
+    const send = (event: string, more: object = {}) => hook({ hook_event_name: event, session_id: session, cwd: dir, ...more });
+    const steps = async () => {
+      for (const tool_name of ["Read", "Bash", "Edit"]) await send("PostToolUse", { tool_name });
+    };
+    expect([w.busy, running.runs.state(key).runs[0]!.state]).toEqual([false, "terminal"]);
+
+    // Its run stays "terminal" all along: only that it is at work changes.
+    await send("UserPromptSubmit");
+    expect(told).toEqual([true]);
+    await steps();
+    expect(told).toEqual([true]);
+    await send("Stop", { last_assistant_message: "Which one?" });
+    expect(told).toEqual([true, false]);
+    // Answered in the window: the next tool it uses says so.
+    await steps();
+    expect(told).toEqual([true, false, true]);
+    // Interrupted with Esc, which no hook tells: its screen is still for a minute.
+    w.changedAt = Date.now() - 61_000;
+    await until(() => told.length > 3, 5000);
+    expect(told).toEqual([true, false, true, false]);
+    // It works again, and only its screen shows it: the spinner turns for a few seconds.
+    for (let i = 0; i < 40 && told.length < 5; i += 1) {
+      await relay.show(`\r\x1b[2K${"✢✳✶✻✽"[i % 5]}\x1b[2C${i % 2 ? "Orbiting…" : "Zesting…"}`);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    expect(told).toEqual([true, false, true, false, true]);
+  });
+
   it("puts a task back in progress when its window goes on after the person answered there", { timeout: 25000 }, async () => {
     const opened = catchTerminal();
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
