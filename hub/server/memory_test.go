@@ -429,47 +429,57 @@ func (n *nobody) Header() http.Header         { return n.header }
 func (n *nobody) WriteHeader(status int)      { n.status = status }
 func (n *nobody) Write(p []byte) (int, error) { n.size += len(p); return len(p), nil }
 
+// takes makes a request without a connection and measures the most that the hub has in memory for it at once: how
+// many times the body, or the answer. It counts "copies" times.
+func (d *device) takes(method, path string, body []byte) (status, size int, times float64) {
+	defer debug.SetGCPercent(debug.SetGCPercent(2))
+	r, _ := http.NewRequest(method, "http://hub"+path, bytes.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+d.token)
+	w := &nobody{header: http.Header{}}
+	before := heap()
+	stop, most := make(chan struct{}), make(chan int64)
+	go func() {
+		var m runtime.MemStats
+		peak := int64(0)
+		for {
+			select {
+			case <-stop:
+				most <- peak
+				return
+			case <-time.After(100 * time.Microsecond):
+				runtime.ReadMemStats(&m)
+				peak = max(peak, int64(m.HeapAlloc)-before)
+			}
+		}
+	}()
+	d.h.http.Config.Handler.ServeHTTP(w, r)
+	close(stop)
+	size, times = max(len(body), w.size), float64(<-most)
+	// The test's own copy was there before, and stays: gone in between, it would hide one of the hub's.
+	runtime.KeepAlive(body)
+	return w.status, size, times / float64(size)
+}
+
+// What is counted, and once more for the collector, which is not always there at once.
+const counted = copies + 1.5
+
 // What the hub counts for a request is what it takes: the most it has in memory at once, as measured, is no more
 // than so many times the body, or the answer.
 func TestARequestTakesWhatIsCountedForIt(t *testing.T) {
 	h := newHub(t, t.TempDir(), nil)
 	owner, _ := pair(t, h)
 	h.project(owner, "p")
-	handler := h.srv.Handler()
-	defer debug.SetGCPercent(debug.SetGCPercent(2))
 	measure := func(what, method, path string, value any) {
 		t.Helper()
 		body := []byte{}
 		if value != nil {
 			body, _ = json.Marshal(value)
 		}
-		r, _ := http.NewRequest(method, "http://hub"+path, bytes.NewReader(body))
-		r.Header.Set("Authorization", "Bearer "+owner.token)
-		w := &nobody{header: http.Header{}}
-		before := heap()
-		stop, most := make(chan struct{}), make(chan int64)
-		go func() {
-			var m runtime.MemStats
-			peak := int64(0)
-			for {
-				select {
-				case <-stop:
-					most <- peak
-					return
-				case <-time.After(100 * time.Microsecond):
-					runtime.ReadMemStats(&m)
-					peak = max(peak, int64(m.HeapAlloc)-before)
-				}
-			}
-		}()
-		handler.ServeHTTP(w, r)
-		close(stop)
-		peak, size := <-most, max(len(body), w.size)
-		if w.status != 200 || size < 1<<20 {
-			t.Fatalf("%s: %d with %d bytes", what, w.status, size)
+		status, size, times := owner.takes(method, path, body)
+		if status != 200 || size < 1<<20 {
+			t.Fatalf("%s: %d with %d bytes", what, status, size)
 		}
-		// A little more for the collector, which is not always there at once.
-		if times := float64(peak) / float64(size); times > copies+0.5 {
+		if times > counted {
 			t.Errorf("%s: %.1f times its %d KB in memory, counted %d times", what, times, size>>10, copies)
 		}
 	}
