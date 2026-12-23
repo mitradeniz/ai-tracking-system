@@ -83,8 +83,16 @@ type request struct {
 	key  string // of its session
 	rc   *http.ResponseController
 	done chan struct{}
+<<<<<<< HEAD
 	// ended: nothing may be done for it any more; reading: its body is still being read (both s.mu).
 	ended, reading bool
+=======
+	// ended: nothing may be done for it any more (s.mu).
+	ended bool
+
+	answer             sync.Mutex
+	answered, cutShort bool // its answer has begun; its reading was cut before that (answer)
+>>>>>>> origin/cloud
 }
 
 // end cuts it off, also while it is still being sent or read (s.mu held).
@@ -94,12 +102,39 @@ func (q *request) end() {
 	}
 	q.ended = true
 	close(q.done)
+<<<<<<< HEAD
 	// Only while it is read: later the connection would pass for broken, to every request that a proxy
 	// still sends over it, and a stream would end as soon as it opens.
 	if q.reading {
 		_ = q.rc.SetReadDeadline(time.Now())
 	}
+=======
+	// Go breaks off whatever comes later on a connection whose reading was cut, of any device: it may not be used
+	// again. With the answer begun nothing is left to read, and it is too late to say so.
+	q.answer.Lock()
+	if !q.answered {
+		q.cutShort = true
+		_ = q.rc.SetReadDeadline(time.Now())
+	}
+	q.answer.Unlock()
+>>>>>>> origin/cloud
 	_ = q.rc.SetWriteDeadline(time.Now().Add(endGrace))
+}
+
+// answerWriter closes the connection after the answer to a request that was cut short.
+type answerWriter struct {
+	http.ResponseWriter
+	q *request
+}
+
+func (w *answerWriter) WriteHeader(status int) {
+	w.q.answer.Lock()
+	w.q.answered = true
+	if w.q.cutShort {
+		w.Header().Set("Connection", "close")
+	}
+	w.q.answer.Unlock()
+	w.ResponseWriter.WriteHeader(status)
 }
 
 type requestKey struct{}
@@ -331,6 +366,7 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, string)) http
 			delete(s.requests, q)
 			s.mu.Unlock()
 		}()
+		w = &answerWriter{w, q}
 		r = r.WithContext(context.WithValue(r.Context(), requestKey{}, q))
 		// Listed first, looked at then: a device revoked in between is noticed here, or its request ended there.
 		if _, active := s.store.ActiveKey(sess.kid); !active {
@@ -349,6 +385,7 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, string)) http
 	}
 }
 
+<<<<<<< HEAD
 // reads says that a request's body is being read, or that it is not any more. False when the request was ended.
 func (s *Server) reads(r *http.Request, now bool) bool {
 	q, ok := r.Context().Value(requestKey{}).(*request)
@@ -375,6 +412,15 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, max int64, int
 		fail(w, http.StatusUnauthorized, "session expired")
 		return false
 	}
+=======
+func readBody(w http.ResponseWriter, r *http.Request, max int64, into any) bool {
+	gos := w // Go's own, which MaxBytesReader tells that the request is too large
+	if a, ok := w.(*answerWriter); ok {
+		gos = a.ResponseWriter
+	}
+	r.Body = http.MaxBytesReader(gos, r.Body, max)
+	raw, err := io.ReadAll(r.Body)
+>>>>>>> origin/cloud
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {

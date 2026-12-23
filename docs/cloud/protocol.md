@@ -408,7 +408,8 @@ device taken out meanwhile gets none.
 `GET /v1/stream` stays open (a comment every 25 seconds). Events after each cursor come first, then
 what happens; commands waiting for the device come right after `hello`. A device that hears nothing for a minute
 takes the connection for dead and makes a new one. The hub ends a stream with its session (after 12 hours, or when it
-is signed out) and when the device is revoked.
+is signed out) and when the device is revoked. A stream's connection ends with it (`Connection: close`), so that a proxy
+hands it on to nobody.
 
 | event | data |
 |-------|------|
