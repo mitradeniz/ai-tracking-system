@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, managerReviews, type ManagerApproval, type ManagerProvider, type ManagerRun, type ManagerSettings, type ManagerState } from "../api.ts";
+import { managerReviews } from "@aitrack/core";
+import { api, type ManagerApproval, type ManagerProvider, type ManagerRun, type ManagerSettings, type ManagerState } from "../api.ts";
 import { useI18n, type Key } from "../i18n.ts";
 import { askedOfManager, formatTime, localError, modelName, modelOption, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";

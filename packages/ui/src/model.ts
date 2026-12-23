@@ -1,6 +1,5 @@
-import { neededPermission, type NeededPermission } from "@aitrack/core";
-import type { Agent, BoardStatus, Reason, Task, TaskIssue, TaskSnapshot, TrackEvent } from "@aitrack/core";
-import { explainStep, modelLabel, parseLimitReason, REFUSED, watchKind, type RefusedStep, type WatchKind } from "@aitrack/core";
+import type { Agent, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
+import { modelLabel, parseLimitReason, problemsOfTask, shownAs, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, type RefusedStep, type WatchKind } from "@aitrack/core";
 import type { ChatRunner, CloudView, HubProblem, ManagerRun, ManagerState, PersonMessage, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
@@ -106,7 +105,7 @@ export function untilText(until: number): string {
 export function localReason(reason: string, t: T): string {
   const limit = parseLimitReason(reason);
   if (limit) return t("run_reason_limit", { cli: limit.cli, time: untilText(limit.until) });
-  if (reason === "Waiting for your reply.") return t("run_state_waiting");
+  if (reason === WAITING_FOR_REPLY) return t("run_state_waiting");
   if (reason.startsWith("Stopped from the tracker.")) return t("run_reason_stopped");
   if (reason.startsWith("The run stopped when the app closed.")) return t("run_reason_closed");
   if (reason.startsWith("Needs you: ")) return t("run_reason_needs", { message: reason.slice(11) });
@@ -246,17 +245,9 @@ export function reasonText(model: Model, reason: Reason, t: T): string {
   }
 }
 
-/** The tasks a blocked task waits for: the chat stopped it until they are done. Null otherwise. */
-export function waitingFor(s: TaskSnapshot): string[] | null {
-  const r = s.reasons.find((x) => x.kind === "waiting_for");
-  return r?.kind === "waiting_for" ? r.tasks : null;
-}
-
-/** The status a pill shows: a task waiting for other tasks needs nothing from the person, so it is not shown as blocked. */
-/** In progress, but it watches what it started (a gate, a build) and goes on by itself when that ends. */
-export function watching(s: TaskSnapshot): boolean {
-  return s.status === "in_progress" && /^Watching:/.test(s.lastMessage ?? "");
-}
+// What a task waits for, whether it watches what it started, and the status a pill shows ("Needs you" for
+// what only the person can move on, see needsYou): the rule is in packages/core.
+export { shownAs as shownStatus, waitsForTasks as waitingFor, watching } from "@aitrack/core";
 
 /** A chat of the project at work, as the eye lists it: in the background, in its Terminal window, or by hand. */
 export interface AtWork {
@@ -336,22 +327,14 @@ export function atWork(model: Model, t: T): AtWork[] {
  * still queued, a merge, tests or a build, a deploy, a device test, a time); otherwise its status.
  * Only the words differ: the status is the same.
  */
-export function statusLabel(s: TaskSnapshot, shown: ReturnType<typeof shownStatus>, t: T): string {
+export function statusLabel(s: TaskSnapshot, shown: ReturnType<typeof shownAs>, t: T): string {
   if (shown === "watching") return t(`watch_${watchKind(s.lastMessage)}`);
   return t(`status_${shown}`);
 }
 
 /** The pill's extra class for a watching task: its queue shows apart. */
-export function statusClass(s: TaskSnapshot, shown: ReturnType<typeof shownStatus>): string {
+export function statusClass(s: TaskSnapshot, shown: ReturnType<typeof shownAs>): string {
   return shown === "watching" ? `${shown} w-${watchKind(s.lastMessage)}` : shown;
-}
-
-export function shownStatus(s: TaskSnapshot, forYou?: ReadonlyMap<string, string>): BoardStatus | "watching" | "needs_you" {
-  // Waiting for other tasks, or for a CLI's usage limit to reset: nothing for the person to do.
-  if (waitingFor(s) || (s.status === "blocked" && parseLimitReason(s.reason))) return "waiting";
-  // Only the person can move it on (see needsYou); other blocked tasks are the manager's.
-  if (forYou?.has(s.id) && (s.status === "blocked" || s.status === "failed" || s.status === "review")) return "needs_you";
-  return watching(s) ? "watching" : s.status;
 }
 
 /**
@@ -375,7 +358,7 @@ export function askedIn(message: string | null | undefined): string {
 /** What a blocked task waits for, in a line: the chat's question, the window's question, the reason. */
 export function blockedNote(s: TaskSnapshot, t: T): string {
   if (!s.reason) return "";
-  if (s.reason === "Waiting for your reply.") {
+  if (s.reason === WAITING_FOR_REPLY) {
     const q = askedIn(s.lastMessage);
     return q ? t("card_asks", { text: q }) : localReason(s.reason, t);
   }
@@ -384,7 +367,7 @@ export function blockedNote(s: TaskSnapshot, t: T): string {
 
 /** One short line under a card title. */
 export function cardNote(model: Model, s: TaskSnapshot, t: T): string {
-  const wait = waitingFor(s);
+  const wait = waitsForTasks(s);
   if (wait) return t("card_waitingFor", { tasks: wait.join(", ") });
   if (s.resumes?.length) return t("card_resumes", { tasks: s.resumes.join(", ") });
   if (s.status === "blocked" || s.status === "failed") return blockedNote(s, t);
@@ -520,13 +503,6 @@ function issueFix(taskId: string, title: string, issue: TaskIssue): string {
     .join("\n");
 }
 
-/** A CLI that is installed but not signed in. */
-const SIGN_IN = /not logged in|please run \/login|not authenticated|unauthori[sz]ed|authentication (?:failed|required|error)|invalid (?:x-)?api[- ]key|codex login|please log ?in/i;
-/** A CLI that was asked to continue a session it no longer has. */
-const SESSION_GONE = /no conversation found|unknown session|could not (?:find|resume) (?:the )?session/i;
-/** Claude Code refused auto mode (an older version, or turned off for the account). */
-const AUTO_MODE = /auto mode|invalid[^\n]{0,80}permission-mode|permission-mode[^\n]{0,80}(?:invalid|choices)/i;
-
 /**
  * The CLI a chat's saved conversation belongs to, when that is not the CLI it runs with now: that
  * CLI cannot continue it, and the conversation id should be reset. From what the tracker recorded,
@@ -542,93 +518,72 @@ export function foreignSession(runner: ChatRunner | null | undefined): string | 
   return null;
 }
 
+/** How the project's tasks run, as the rule in packages/core looks at it. */
+const views = new WeakMap<Model, Pick<PersonView, "planned" | "runs" | "chats"> & { withPerson?: RunnerState["settings"]["withPerson"] }>();
+export function viewOf(model: Model) {
+  let v = views.get(model);
+  if (!v) {
+    const settings = model.runners?.settings;
+    v = { planned: new Map([...model.task].map(([id, task]) => [id, task.agent])), runs: model.runners?.runs, chats: settings?.chats, withPerson: settings?.withPerson };
+    views.set(model, v);
+  }
+  return v;
+}
+
 /** Problems of a task: what the chat reported, plus failures and blocks the tracker knows about. */
-export function problemsOf(model: Model, s: TaskSnapshot, t: T): Problem[] {
-  const task = model.task.get(s.id);
-  const title = task?.title ?? s.id;
-  const out: Problem[] = [];
-  const lastRun = lastRunOf(model, s.id);
-  // The CLI of the chat: in a sandbox (Codex, DeepSeek) a problem may show a permission the chat did not name.
-  const provider = lastRun?.provider ?? model.runners?.settings?.chats?.[s.agent ?? task?.agent ?? ""]?.provider;
-  const refused: Array<{ index: number; title: string }> = [];
-  (s.issues ?? []).forEach((i, index) => {
-    // Notes need no answer: they are shown with the task, not as problems.
-    if (i.state || i.kind === "warning") return;
-    if (i.title.startsWith(REFUSED)) {
-      refused.push({ index, title: i.title });
-      return;
+export const problemsOf = (model: Model, s: TaskSnapshot, t: T): Problem[] => problemsOfTask(viewOf(model), s).map((p) => problemCard(model, s, p, t));
+
+/** One problem in the person's language, with what fixes it. */
+export function problemCard(model: Model, s: TaskSnapshot, p: TaskProblem, t: T): Problem {
+  const title = model.task.get(s.id)?.title ?? s.id;
+  const provider = lastRunOf(model, s.id)?.provider ?? "";
+  switch (p.from) {
+    case "issue":
+      return {
+        kind: p.issue.kind ?? "error",
+        title: p.issue.title,
+        detail: p.issue.detail,
+        fix: issueFix(s.id, title, p.issue),
+        issues: [{ index: p.index, title: p.issue.title }],
+        ...(p.issue.choices?.length && { choices: p.issue.choices }),
+        ...(p.permission && { permission: p.permission }),
+      };
+    // Every step the CLI refused, on one card.
+    case "steps":
+      return {
+        kind: "needs-you",
+        title: p.steps.length === 1 ? t("issue_refusedOne") : t("issue_refusedMany", { n: p.steps.length }),
+        detail: t(p.steps.some((x) => x.risk === "risky") ? "issue_refusedDetailRisky" : "issue_refusedDetail"),
+        fix: `Task ${s.id} (${title}): your permissions refused these steps: ${p.steps.map((x) => x.tool).join("; ")}. Finish the task without them if you can; otherwise tell me in plain words which one you need and why.`,
+        settings: true,
+        issues: p.indexes.map((index) => ({ index, title: s.issues![index]!.title })),
+        steps: p.steps,
+      };
+    case "signIn": {
+      const how = INSTALL[provider];
+      return { kind: "needs-you", title: t("issue_signIn", { cli: PROVIDER_LABEL[provider] || provider }), detail: t("issue_signInDetail", { login: how?.login ?? provider }), fix: "", command: how?.login };
     }
-    out.push({
-      kind: i.kind ?? "error",
-      title: i.title,
-      detail: i.detail,
-      fix: issueFix(s.id, title, i),
-      issues: [{ index, title: i.title }],
-      ...(i.choices?.length && { choices: i.choices }),
-    });
-    const permission = neededPermission(i, provider);
-    if (permission) out[out.length - 1]!.permission = permission;
-  });
-  // Every step the CLI refused, on one card.
-  if (refused.length) {
-    const list = refused.map((r) => explainStep(r.title.slice(REFUSED.length), lastRun?.workdir));
-    out.push({
-      kind: "needs-you",
-      title: list.length === 1 ? t("issue_refusedOne") : t("issue_refusedMany", { n: list.length }),
-      detail: t(list.some((x) => x.risk === "risky") ? "issue_refusedDetailRisky" : "issue_refusedDetail"),
-      fix: `Task ${s.id} (${title}): your permissions refused these steps: ${list.map((x) => x.tool).join("; ")}. Finish the task without them if you can; otherwise tell me in plain words which one you need and why.`,
-      settings: true,
-      issues: refused,
-      steps: list,
-    });
+    case "sessionGone":
+      return { kind: "needs-you", title: t("issue_sessionGone"), detail: t("issue_sessionGoneDetail"), fix: "", resetSession: true };
+    case "autoMode":
+      return { kind: "warning", title: t("issue_autoMode"), detail: t("issue_autoModeDetail"), fix: "", settings: true, command: "claude update" };
+    case "failed":
+      return {
+        kind: "error",
+        title: p.run ? t("issue_runFailed") : t("issue_failed"),
+        detail: p.reason,
+        fix: `Task ${s.id} (${title}) failed: ${p.reason}\nFind the cause, fix it, verify the result, and report again with the aitrack-report block. If you need something from me, say exactly what.`,
+        settings: p.run,
+      };
+    case "reason":
+      return {
+        kind: "needs-you",
+        title: t("issue_blocked"),
+        detail: localReason(p.reason, t),
+        fix: `About task ${s.id} (${title}), which is blocked: ${p.reason}\n<your answer or decision>\nContinue with this, verify, and report again.`,
+        ...(p.permission && { permission: p.permission }),
+      };
   }
-  const runFailedNow = s.status === "failed" && s.reason && lastRun?.state === "failed" && lastRun.error === s.reason;
-  if (runFailedNow && SIGN_IN.test(s.reason!)) {
-    const how = INSTALL[lastRun!.provider];
-    out.unshift({
-      kind: "needs-you",
-      title: t("issue_signIn", { cli: PROVIDER_LABEL[lastRun!.provider] || lastRun!.provider }),
-      detail: t("issue_signInDetail", { login: how?.login ?? lastRun!.provider }),
-      fix: "",
-      command: how?.login,
-    });
-  } else if (runFailedNow && SESSION_GONE.test(s.reason!)) {
-    out.unshift({ kind: "needs-you", title: t("issue_sessionGone"), detail: t("issue_sessionGoneDetail"), fix: "", resetSession: true });
-  } else if (runFailedNow && lastRun!.provider === "claude" && AUTO_MODE.test(s.reason!)) {
-    out.unshift({ kind: "warning", title: t("issue_autoMode"), detail: t("issue_autoModeDetail"), fix: "", settings: true, command: "claude update" });
-  } else if (s.status === "failed" && s.reason && !out.some((p) => p.detail === s.reason)) {
-    const runFailed = lastRun?.state === "failed" && lastRun.error === s.reason;
-    out.unshift({
-      kind: "error",
-      title: runFailed ? t("issue_runFailed") : t("issue_failed"),
-      detail: s.reason,
-      fix: `Task ${s.id} (${title}) failed: ${s.reason}\nFind the cause, fix it, verify the result, and report again with the aitrack-report block. If you need something from me, say exactly what.`,
-      settings: runFailed,
-    });
-  }
-  // The chat's own question, unless it already wrote down what it needs as problems of its own.
-  const askedAlready = out.some((p) => p.kind === "needs-you" && p.issues && !p.steps);
-  if (
-    s.status === "blocked" &&
-    s.reason &&
-    !askedAlready &&
-    !waitingFor(s) &&
-    !parseLimitReason(s.reason) &&
-    s.reason !== "Waiting for your reply." &&
-    !s.reason.startsWith("Stopped from") &&
-    !s.reason.startsWith("The run stopped")
-  ) {
-    // The reason sums up the problems: it asks for a permission only when none of them does.
-    const permission = out.some((p) => p.permission) ? undefined : neededPermission({ title: s.reason }, provider);
-    out.unshift({
-      kind: "needs-you",
-      title: t("issue_blocked"),
-      detail: localReason(s.reason, t),
-      fix: `About task ${s.id} (${title}), which is blocked: ${s.reason}\n<your answer or decision>\nContinue with this, verify, and report again.`,
-      ...(permission && { permission }),
-    });
-  }
-  return out;
 }
 
 /** What a chat noted without needing an answer (kind "warning"), still open. */
@@ -732,10 +687,8 @@ export function windowOf(model: Model, taskId: string): { agent: string; task: s
 
 /** The chat the person talks with about a task themselves, while the task is not done (the manager leaves it to them). */
 export function withPerson(model: Model, taskId: string): { agent: string; since: string } | undefined {
-  const w = model.runners?.settings?.withPerson?.[taskId];
-  if (!w) return undefined;
   const s = model.snap.get(taskId);
-  return s && s.status !== "done" && (s.agent ?? model.task.get(taskId)?.agent) === w.agent ? w : undefined;
+  return s && talksWithChat(viewOf(model), s);
 }
 
 /** A time to come, short: "today 10:00", "tomorrow 10:00", "Dec 11, 10:00". */

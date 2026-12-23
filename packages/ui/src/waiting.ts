@@ -1,7 +1,7 @@
-import { openAsks, parseLimitReason, WINDOW_ASKS, type TaskSnapshot } from "@aitrack/core";
-import { managerReviews, type ManagerRun, type ManagerSettings } from "./api.ts";
+import { asksWhileWatching, needsPerson, notesForPerson, openAsks, WINDOW_ASKS, type PersonNeed } from "@aitrack/core";
+import type { ManagerRun, ManagerSettings } from "./api.ts";
 import type { T } from "./i18n.ts";
-import { localReason, problemsOf, waitingFor, withPerson, type Model, type Problem } from "./model.ts";
+import { localReason, problemCard, viewOf, withPerson, type Model, type Problem } from "./model.ts";
 
 /**
  * What waits for the person while a manager runs the project: what the manager left for them
@@ -18,14 +18,6 @@ export interface WaitingItem {
   problems: Problem[];
 }
 
-/** Statuses in which a task still waits for something. */
-const WAITING = new Set(["blocked", "failed", "review"]);
-/** In progress, watching what it started, and asking something now (an open "needs-you" problem). */
-export const asksWhileWatching = (s: Pick<TaskSnapshot, "status" | "issues"> | undefined): boolean => s?.status === "in_progress" && openAsks(s.issues).length > 0;
-/** It waits for something: blocked, failed, finished, or asking while it watches. */
-const waits = (s: TaskSnapshot | undefined): boolean => Boolean(s && (WAITING.has(s.status) || asksWhileWatching(s)));
-const FOR_TASK = /^([A-Za-z0-9][\w.-]*): ([\s\S]+)$/;
-
 /** A short, stable fingerprint of a text (FNV-1a). */
 function fingerprint(text: string): string {
   let h = 0x811c9dc5;
@@ -36,7 +28,8 @@ function fingerprint(text: string): string {
   return (h >>> 0).toString(36);
 }
 
-const needsPerson = (p: Problem) => Boolean(p.permission || p.steps?.length || p.choices?.length || p.kind === "needs-you");
+/** The task's problems that a need shows, in the person's language. A task they talk with its chat about shows none: the talk is there. */
+const cards = (model: Model, need: PersonNeed, t: T): Problem[] => (need.why === "talking" ? [] : need.asks.map((p) => problemCard(model, model.snap.get(need.task)!, p, t)));
 
 export function waitingForYou(
   model: Model,
@@ -45,50 +38,17 @@ export function waitingForYou(
   t: T,
   left: Array<{ task: string; message: string }> = [],
 ): WaitingItem[] {
-  const items = new Map<string, Omit<WaitingItem, "id">>();
-  const general: string[] = [];
-  // Newest look first: the first message about a task is the one that counts.
-  log.slice(0, 10).forEach((run, n) => {
-    for (const text of run.forYou) {
-      const m = FOR_TASK.exec(text);
-      const task = m && model.task.has(m[1]!) ? m[1]! : undefined;
-      if (!task) {
-        // Notes about no task in particular: from the last look only, they are about now.
-        if (n === 0 && !general.includes(text)) general.push(text);
-        continue;
-      }
-      if (items.has(task)) continue;
-      if (!waits(model.snap.get(task))) continue;
-      items.set(task, { task, message: m![2]!.trim(), problems: [] });
-    }
-  });
-  // What it left for the person in an older look, while the task still waits as it was then.
-  for (const l of left) {
-    if (items.has(l.task) || !model.task.has(l.task)) continue;
-    if (waits(model.snap.get(l.task))) items.set(l.task, { task: l.task, message: l.message, problems: [] });
-  }
-  for (const s of model.snap.values()) {
-    if (!waits(s)) continue;
-    // The person talks with its chat themselves: it is theirs, and shown as such.
-    if (withPerson(model, s.id)) {
-      items.set(s.id, { task: s.id, message: t(s.status === "review" ? "withYou_review" : "withYou_wait"), problems: [] });
-      continue;
-    }
-    const item = items.get(s.id);
-    const problems = problemsOf(model, s, t).filter(needsPerson);
-    // A permission is the person's to give unless the manager has full authority; the rest of a
-    // task's problems are shown with what the manager wrote about it.
-    const own = settings?.fullAuthority ? [] : problems.filter((p) => p.permission || p.steps?.length);
-    // Finished work the person reviews themselves (the manager's review switch is off).
-    const toReview = s.status === "review" && settings?.enabled !== undefined && !managerReviews(settings as ManagerSettings);
-    if (!item && !own.length && !toReview) continue;
-    items.set(s.id, { task: s.id, message: item?.message ?? (toReview ? t("needs_review") : undefined), problems: item ? problems : own });
-  }
+  const view = viewOf(model);
+  const needs = needsPerson({ ...view, tasks: [...model.snap.values()], manager: { settings: { ...settings, enabled: true }, log, left } });
   const sign = (parts: string[]) => fingerprint(parts.join("\u0000"));
-  return [
-    ...[...items.values()].map((i) => ({ ...i, id: sign([i.task ?? "", i.message ?? "", ...i.problems.map((p) => p.title)]) })),
-    ...general.slice(0, 3).map((message) => ({ id: sign(["", message]), message, problems: [] })),
-  ];
+  // The full access warning is on the board and in its window; the eye does not list it.
+  const items = [...needs.values()].filter((need) => need.why !== "warning").map((need) => {
+    const review = model.snap.get(need.task)!.status === "review";
+    const message = need.why === "talking" ? t(review ? "withYou_review" : "withYou_wait") : need.why === "review" ? t("needs_review") : need.message;
+    const problems = cards(model, need, t);
+    return { id: sign([need.task, message ?? "", ...problems.map((p) => p.title)]), task: need.task, message, problems };
+  });
+  return [...items, ...notesForPerson(log, view.planned).map((message) => ({ id: sign(["", message]), message, problems: [] }))];
 }
 
 const forYouCache = new WeakMap<Model, Map<string, string>>();
@@ -97,45 +57,35 @@ const forYouCache = new WeakMap<Model, Map<string, string>>();
  * The tasks only the person can move on, with why: what the manager left for them and the
  * permissions it may not give, finished work when the person reviews it, the full access warning;
  * with the manager off, every task that waits for an answer, failed or is finished. The board marks
- * them "Needs you"; other blocked tasks are the manager's to handle.
+ * them "Needs you"; other blocked tasks are the manager's to handle. Which they are is worked out in
+ * packages/core (needsPerson), for the phone too; here it gets its words.
  */
 export function needsYou(model: Model, t: T): Map<string, string> {
   const cached = forYouCache.get(model);
   if (cached) return cached;
   const out = new Map<string, string>();
-  const manager = model.runners?.manager;
-  const on = Boolean(manager?.settings.enabled);
-  if (on && manager) {
-    for (const w of waitingForYou(model, manager.log, manager.settings, t, manager.left)) if (w.task) out.set(w.task, w.message ?? w.problems[0]?.title ?? "");
-  }
-  for (const s of model.snap.values()) {
-    if (out.has(s.id)) continue;
-    // The person talks with its chat themselves: its question or its report waits for them.
-    if (withPerson(model, s.id) && (s.status === "blocked" || s.status === "failed" || s.status === "review" || asksWhileWatching(s))) {
-      out.set(s.id, t(s.status === "review" ? "withYou_review" : "withYou_wait"));
-      continue;
-    }
-    // It asks something while it watches: with the manager off, the person answers it.
-    if (asksWhileWatching(s)) {
-      if (!on) out.set(s.id, openAsks(s.issues)[0]!.issue.title);
-      continue;
-    }
-    if (s.status === "review" && !(on && managerReviews(manager?.settings))) {
-      out.set(s.id, t("needs_review"));
-      continue;
-    }
-    if (s.status !== "blocked" && s.status !== "failed") continue;
-    if (waitingFor(s) || parseLimitReason(s.reason)) continue;
-    // Claude Code's full access warning is the person's to accept, once.
-    const warning = s.issues?.find((i) => !i.state && i.title.startsWith(WINDOW_ASKS) && /bypass permissions/i.test(i.title));
-    if (warning) {
-      out.set(s.id, warning.title.slice(WINDOW_ASKS.length));
-      continue;
-    }
-    if (!on) out.set(s.id, s.reason ? localReason(s.reason, t) : t(`status_${s.status}`));
-  }
+  for (const need of needsPerson({ ...viewOf(model), tasks: [...model.snap.values()], manager: model.runners?.manager }).values()) out.set(need.task, whyText(model, need, t));
   forYouCache.set(model, out);
   return out;
+}
+
+function whyText(model: Model, need: PersonNeed, t: T): string {
+  const s = model.snap.get(need.task)!;
+  switch (need.why) {
+    case "left":
+      return need.message ?? "";
+    case "talking":
+      return t(s.status === "review" ? "withYou_review" : "withYou_wait");
+    case "review":
+      return t("needs_review");
+    case "rights":
+      return cards(model, need, t)[0]?.title ?? "";
+    case "warning":
+      return cards(model, need, t)[0]!.title.slice(WINDOW_ASKS.length);
+    case "waits":
+      if (asksWhileWatching(s)) return openAsks(s.issues)[0]!.issue.title;
+      return s.reason ? localReason(s.reason, t) : t(`status_${s.status}`);
+  }
 }
 
 /** The line under a card that only the person can move on: what the manager wrote them, or that it waits for their review. */
