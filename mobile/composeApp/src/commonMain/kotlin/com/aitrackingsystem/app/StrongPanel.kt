@@ -61,7 +61,7 @@ fun StrongPanel(key: StrongView, state: UiState, model: Phone) = Panel {
                 // The hub does not take the key any more, so it cannot be told.
                 return@Panel Sure(stringResource(Res.string.strong_delete), stringResource(Res.string.strong_delete_text), stringResource(Res.string.strong_delete_yes), true) { model.turnOffStrong(hereOnly = true) }
             }
-            Sure(stringResource(Res.string.strong_turn_off), stringResource(Res.string.strong_turn_off_text), stringResource(Res.string.strong_turn_off_yes), free) { model.turnOffStrong() }
+            Sure(stringResource(Res.string.strong_turn_off), lines(stringResource(Res.string.strong_turn_off_text), alongText(goWithStrong(state))), stringResource(Res.string.strong_turn_off_yes), free) { model.turnOffStrong() }
         }
     }
 }
@@ -83,6 +83,21 @@ private fun Sure(name: String, text: String, yes: String, free: Boolean, work: s
     PlainButton(stringResource(Res.string.cancel), Modifier.fillMaxWidth()) { asking = false }
 }
 
+/** The devices this phone's fingerprint key let in. */
+fun goWithStrong(state: UiState) = state.devices.find { it.own && it.strong }?.along.orEmpty()
+
+/** What else goes when a device does, for the person to read before they confirm; empty: nothing. */
+@Composable
+fun alongText(along: List<DeviceView>, stranded: Boolean = false): String {
+    val names = along.filter { !it.own }.map { if (it.known) it.name else stringResource(Res.string.device_unknown_code, it.code) }
+    return listOfNotNull(
+        if (names.isEmpty()) null else stringResource(Res.string.device_along, names.joinToString(", ")),
+        if (along.none { it.own }) null else stringResource(if (stranded) Res.string.device_along_stranded else Res.string.device_along_own),
+    ).joinToString("\n")
+}
+
+private fun lines(vararg texts: String) = texts.filter { it.isNotEmpty() }.joinToString("\n")
+
 /** The devices the hub lets in: one more, or one less. Only with the key that asks; without it, where that is done. */
 @Composable
 fun DevicesPanel(state: UiState, model: Phone) = Panel {
@@ -103,7 +118,7 @@ private fun Device(d: DeviceView, free: Boolean, model: Phone) = Column(vertical
     Small(stringResource(if (!d.known) Res.string.device_unknown_text else if (d.computer) Res.string.device_computer else if (d.strong) Res.string.device_strong else Res.string.device_phone))
     Code(d.code, 15.sp)
     Sure(
-        stringResource(Res.string.device_take_out), stringResource(if (d.computer) Res.string.device_take_out_computer else Res.string.device_take_out_text, name),
+        stringResource(Res.string.device_take_out), lines(stringResource(if (d.computer) Res.string.device_take_out_computer else Res.string.device_take_out_text, name), alongText(d.along, d.stranded)),
         stringResource(Res.string.device_take_out_yes), free,
     ) { model.takeOut(d) }
 }

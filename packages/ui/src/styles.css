@@ -7077,6 +7077,16 @@ details.advanced[open] {
   padding: 8px 0;
   border-bottom: 1px solid var(--edge);
 }
+/* The question has a line of its own: the names in it may be many. */
+.cloud-devices li:has(.cloud-sure) {
+  flex-wrap: wrap;
+}
+.cloud-sure {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 0 100%;
+}
 .cloud-devices li:last-child {
   border-bottom: 0;
 }

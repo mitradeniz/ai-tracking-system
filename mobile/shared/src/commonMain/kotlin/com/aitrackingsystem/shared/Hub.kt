@@ -90,13 +90,20 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
     }
 
     /** Takes this phone out: the hub and every computer that trusts it stop taking what its key signs. It cannot come back with this key. */
-    suspend fun revokeSelf() {
-        revoke(signer.kid, Confirm.TurnOff)
+    suspend fun revokeSelf(what: Confirm = Confirm.TurnOff()) {
+        revoke(signer.kid, what)
     }
 
-    /** Takes a device out. Of others the hub and the computers take it only from a computer or a key that asks for the person. */
+    /**
+     * Takes a device out, and the hub takes those with it that it let in. Of others the hub and the computers take it only from a
+     * computer or a key that asks for the person. NobodyLeft: the hub took nobody out, as none that can approve others would be left.
+     */
     suspend fun revoke(kid: String, what: Confirm) {
-        call("POST", "v1/devices/revoke", wrapped("envelope", signer.envelope("device.revoke", "*", buildJsonObject { put("kid", kid) }, nowMillis(), what)))
+        try {
+            call("POST", "v1/devices/revoke", wrapped("envelope", signer.envelope("device.revoke", "*", buildJsonObject { put("kid", kid) }, nowMillis(), what)))
+        } catch (e: HubException) {
+            throw if (e.status == 409) NoticeException(Say.NobodyLeft) else e
+        }
     }
 
     /** Lets a device in that waits. What stands here about it is the word of the person who read its code. The same rule as for revoke. */

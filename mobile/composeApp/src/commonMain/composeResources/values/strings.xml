@@ -233,6 +233,7 @@
     <string name="say_unreachable">The hub cannot be reached. Check the address and the internet.</string>
     <string name="say_hub_busy">The hub has too many requests from your network right now. Leave it as it is: the app tries again by itself.</string>
     <string name="say_hub_refused">The hub did not take it.</string>
+    <string name="say_nobody_left">The hub removed nothing, because no device that can approve others would be left. Approve another computer first, then try again.</string>
     <string name="say_clock">The hub did not take it: this phone's clock is wrong.</string>
     <string name="say_not_sent">Not sent: there is no connection to your computer.</string>
     <string name="say_no_computer">No computer has this project yet.</string>
@@ -319,6 +320,10 @@
     <string name="device_take_out">Remove</string>
     <string name="device_take_out_text">The hub and your computers stop taking %1$s. Its key can never come back: it would need a new code.</string>
     <string name="device_take_out_computer">%1$s is a computer. Its projects cannot be seen or controlled from here any more, and its key can never come back.</string>
+    <string name="device_along">Devices approved through it are removed with it: %1$s.</string>
+    <string name="device_along_own">This phone is removed with it too: to use it again, pair it with a new code on another computer.</string>
+    <string name="device_along_stranded">This phone is removed with it too, and no computer would be left to approve it again. Approve another computer first; otherwise the hub has to be started anew with an empty folder.</string>
+    <string name="device_unknown_code">Unknown device (%1$s)</string>
     <string name="device_take_out_yes">Yes, remove it</string>
     <string name="device_add">Approve a new device</string>
     <string name="device_add_text">Read the code on the new device's own screen, not anywhere else.</string>

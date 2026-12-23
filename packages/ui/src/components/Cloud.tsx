@@ -308,7 +308,7 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
       {others.length === 0 && (!view.error || view.listedAt) && <p className="small muted">{t("cloud_noDevices")}</p>}
       <ul className="cloud-devices">
         {others.map((d) => (
-          <DeviceRow key={d.kid} device={d} signs={signs} busy={busy} act={act} />
+          <DeviceRow key={d.kid} device={d} along={namesOf(others, d.with)} signs={signs} busy={busy} act={act} />
         ))}
       </ul>
 
@@ -330,11 +330,42 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
   );
 }
 
-function DeviceRow({ device: d, signs, busy, act }: { device: CloudDevice; signs: boolean; busy: boolean; act: Act }) {
+const nameOf = (d: CloudDevice) => d.trusted?.name ?? d.name;
+const namesOf = (devices: CloudDevice[], kids: string[] = []) => devices.filter((d) => kids.includes(d.kid)).map(nameOf);
+
+/** Revokes a device. Returns what to tell the person; an error when the hub was asked and did not do it. */
+export async function revokeDevice(calls: Pick<typeof api, "cloudRevoke">, d: CloudDevice, t: T): Promise<string> {
+  const name = nameOf(d);
+  const r = await calls.cloudRevoke(d.kid);
+  if (r.hub) return t("cloud_revoked", { name });
+  if (!r.error || r.error.startsWith("The hub cannot be reached")) return t("cloud_revokedHere", { name });
+  throw new Error(t("cloud_revokedRefused", { name, why: localError(r.error, t) }));
+}
+
+/** What is asked before a device goes, in place of its buttons. "along": the names of those that go with it. */
+export function SureOut({ what, along, busy, onYes, onNo }: { what: "untrust" | "revoke"; along: string[]; busy: boolean; onYes: () => void; onNo: () => void }) {
+  const { t } = useI18n();
+  return (
+    <span className="cloud-sure">
+      <span className="small grow">
+        {t(what === "revoke" ? "cloud_sureRevoke" : "cloud_sureUntrust")}
+        {what === "revoke" && along.length > 0 && <strong className="block">{t("cloud_revokeWith", { names: along.join(", ") })}</strong>}
+      </span>
+      <button className="btn tiny danger" disabled={busy} onClick={onYes}>
+        {t("cloud_yes")}
+      </button>
+      <button className="btn tiny" onClick={onNo}>
+        {t("cancel")}
+      </button>
+    </span>
+  );
+}
+
+function DeviceRow({ device: d, along, signs, busy, act }: { device: CloudDevice; along: string[]; signs: boolean; busy: boolean; act: Act }) {
   const { t } = useI18n();
   // Taking a device out asks once more, in place.
   const [sure, setSure] = useState<"untrust" | "revoke" | null>(null);
-  const name = d.trusted?.name ?? d.name;
+  const name = nameOf(d);
   const kind = t(d.kind === "node" ? "cloud_kind_node" : d.kind === "browser" ? "cloud_kind_browser" : "cloud_kind_app");
   const state = d.state === "revoked" ? t("cloud_state_revoked") : d.state === "pending" ? t("cloud_state_pending") : d.trusted ? t("cloud_state_trusted") : t("cloud_state_untrusted");
   return (
@@ -350,29 +381,20 @@ function DeviceRow({ device: d, signs, busy, act }: { device: CloudDevice; signs
         {d.trusted?.unconfirmed && d.state === "active" && <span className="small muted block">{t("cloud_unconfirmed")}</span>}
       </span>
       {sure ? (
-        <>
-          <span className="small">{t(sure === "revoke" ? "cloud_sureRevoke" : "cloud_sureUntrust")}</span>
-          <button
-            className="btn tiny danger"
-            disabled={busy}
-            onClick={() =>
-              void act(async () => {
-                setSure(null);
-                if (sure === "untrust") {
-                  await api.cloudUntrust(d.kid);
-                  return t("cloud_untrusted", { name });
-                }
-                const r = await api.cloudRevoke(d.kid);
-                return r.hub ? t("cloud_revoked", { name }) : t("cloud_revokedHere", { name });
-              })
-            }
-          >
-            {t("cloud_yes")}
-          </button>
-          <button className="btn tiny" onClick={() => setSure(null)}>
-            {t("cancel")}
-          </button>
-        </>
+        <SureOut
+          what={sure}
+          along={along}
+          busy={busy}
+          onNo={() => setSure(null)}
+          onYes={() =>
+            void act(async () => {
+              setSure(null);
+              if (sure === "revoke") return revokeDevice(api, d, t);
+              await api.cloudUntrust(d.kid);
+              return t("cloud_untrusted", { name });
+            })
+          }
+        />
       ) : (
         <>
           {d.trusted && (

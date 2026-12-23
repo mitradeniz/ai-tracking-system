@@ -452,7 +452,8 @@ export class HubClient {
 
   async revoke(kid: string) {
     const envelope = await signEnvelope(this.key.sign, this.key.kid, newPayload("device.revoke", "*", { kid }, 60_000));
-    return this.call("POST", "v1/devices/revoke", { envelope });
+    // "revoked": all that went, those it had let in too.
+    return this.call<{ revoked?: string[] }>("POST", "v1/devices/revoke", { envelope });
   }
 
   /** The devices on the hub, each under the id its own key gives. */

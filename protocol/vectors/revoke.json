@@ -1,0 +1,24 @@
+{
+  "about": "Which devices go when one is taken out: those it let in, and those let in by them, but never the one that signs. The hub decides it (hub/server/store.go, Revoke); the desktop app and the phone say it before the person confirms. All three read these cases. 'with': the active devices that go besides 'kid'. 'refused': the hub answers 409 and takes nobody out.",
+  "devices": {
+    "mac": { "approvedBy": "setup-code", "state": "active", "kind": "node" },
+    "phone": { "approvedBy": "mac", "state": "active", "kind": "app" },
+    "finger": { "approvedBy": "mac", "state": "active", "kind": "app", "strong": true },
+    "tablet": { "approvedBy": "finger", "state": "active", "kind": "app" },
+    "laptop": { "approvedBy": "mac", "state": "active", "kind": "node" },
+    "old": { "approvedBy": "laptop", "state": "revoked", "kind": "node" },
+    "studio": { "approvedBy": "old", "state": "active", "kind": "node" },
+    "watch": { "approvedBy": "studio", "state": "active", "kind": "app" },
+    "waits": { "state": "pending", "kind": "app" }
+  },
+  "cases": [
+    { "what": "a device that let nobody in goes alone", "kid": "phone", "by": "mac", "with": [] },
+    { "what": "those it let in go too", "kid": "finger", "by": "mac", "with": ["tablet"] },
+    { "what": "and those let in by them, also through one that was taken out before", "kid": "laptop", "by": "mac", "with": ["studio", "watch"] },
+    { "what": "the one that signs stays, with those it let in", "kid": "mac", "by": "finger", "with": ["laptop", "phone", "studio", "watch"] },
+    { "what": "also when it was let in through others", "kid": "mac", "by": "studio", "with": ["finger", "laptop", "phone", "tablet"] },
+    { "what": "one that takes itself out takes those it let in", "kid": "finger", "by": "finger", "with": ["tablet"] },
+    { "what": "one that waits let nobody in", "kid": "waits", "by": "mac", "with": [] },
+    { "what": "no device that may approve others would be left", "kid": "mac", "by": "mac", "with": ["finger", "laptop", "phone", "studio", "tablet", "watch"], "refused": true }
+  ]
+}

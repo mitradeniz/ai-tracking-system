@@ -11,7 +11,7 @@ import { CloudAdmin } from "../src/cloud/admin.ts";
 import { Lead } from "../src/cloud/lead.ts";
 import { CloudNode, CommandRunner, DEFAULT_POLICY, deviceKey, HubError, NodeFiles, readPolicy, TrustStore, type HubDevice, type NodeActions } from "../src/cloud/node.ts";
 import { Refusal } from "../src/cloud/tasks.ts";
-import { plainName } from "../src/cloud/trust.ts";
+import { goesWith, plainName } from "../src/cloud/trust.ts";
 import { noTasks, until } from "./hub.ts";
 
 // What a hub that was taken over could do while the person approves a device: it answers as it likes.
@@ -972,5 +972,15 @@ describe("the app's own cloud screen", () => {
     } finally {
       await running.close();
     }
+  });
+});
+
+describe("who goes with a device that is taken out (protocol/vectors/revoke.json, the hub and the phone read the same file)", async () => {
+  type Listed = { approvedBy?: string; state: string };
+  const v = JSON.parse(await readFile(new URL("../../../protocol/vectors/revoke.json", import.meta.url), "utf8")) as { devices: Record<string, Listed>; cases: { what: string; kid: string; by: string; with: string[] }[] };
+  const list = Object.entries(v.devices).map(([kid, d]) => ({ kid, ...d }));
+  it.each(v.cases)("$what", (c) => {
+    expect(goesWith(list, c.kid, c.by).sort()).toEqual(c.with);
+    expect(goesWith([...list].reverse(), c.kid, c.by).sort()).toEqual(c.with);
   });
 });
