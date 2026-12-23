@@ -20,7 +20,8 @@ What it does now:
 - **Pairing.** Makes the key the phone signs with (Secure Enclave on iOS, Android Keystore on Android; never
   exportable) and [the one that opens what is closed for it](#the-phones-keys-on-android-12), registers on the hub and shows a code made from that key; you type it on your computer
   (Settings → Cloud → Approve a device). You type the computer's code on the phone too: so the phone
-  knows your computer, and shows only what it, or a computer it approved, wrote.
+  knows your computer, and shows only what it, or a computer it approved, wrote. The hub's address is yours to type: the app
+  has none of its own. Later the phone keeps it, also when a new version is installed over the old one.
 - **The eye** in the middle: whether something waits for you, and the ring of all tasks. What waits is below it as
   cards, the oldest first: the question, its options as buttons (the recommended one filled), *Leave to the
   manager*, *Go to the task*. A question that gives a chat a right (`strong`) has
@@ -193,8 +194,11 @@ charge), and a hub with https (docs/cloud/deploy.md).
    adb -s <the phone's name> install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
    ```
 
-4. **Pair.** Open *AI Tracking System* on the phone and, under *Hub address and this phone's name*, put your own
-   hub's address in place of the one that is there. Type the computer's code (on the computer: Settings → Cloud), then type the phone's code on the computer,
+   The same command puts a new version over the old one; the pairing and the last board stay. The version stands in
+   `androidApp/build.gradle.kts`: with each release of the project `versionName` becomes its version, and `versionCode` grows with it.
+
+4. **Pair.** Open *AI Tracking System* on the phone and type your own
+   hub's address. Type the computer's code (on the computer: Settings → Cloud), then type the phone's code on the computer,
    under *Approve a device*. Type each code from the screen of the device it belongs to. The eye opens. Once the
    computer shows *Revoke* next to the phone, it is approved: do not press it. When the phone says that the hub has
    too many requests, wait: it goes on by itself (the phone and the computer at home share the hub's limit).
@@ -236,7 +240,7 @@ adb reverse tcp:8080 tcp:8080
 ```
 
 The hub's address is `http://localhost:8080` on both: in the test version under Settings → Cloud with the setup code, on
-the phone under *Hub address and this phone's name*.
+the phone under *Hub address*.
 
 In Android Studio: open `mobile/` and run the `androidApp` configuration.
 

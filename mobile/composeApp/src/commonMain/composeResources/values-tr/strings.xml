@@ -25,7 +25,6 @@
     <string name="pair_phone_code">Bu telefonun kodu. Bilgisayarında Ayarlar → Bulut'a yaz.</string>
     <string name="pair_computer_code">Bilgisayarının kodu</string>
     <string name="pair_computer_code_hint">Bilgisayarında aynı ekranda yazar. Yalnız oradan al, başka yerden alma.</string>
-    <string name="pair_more">Hub adresi ve telefonun adı</string>
     <string name="pair_hub">Hub adresi</string>
     <string name="pair_name">Bu telefonun adı</string>
     <string name="pair_connect">Bağlan</string>

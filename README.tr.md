@@ -403,7 +403,7 @@ adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
 
 Gradle Java'yı ya da SDK'yı bulamazsa: `JAVA_HOME` Android Studio'nun kendi Java'sıdır (Mac'te `/Applications/Android Studio.app/Contents/jbr/Contents/Home`), `ANDROID_HOME` SDK'dır (Mac'te `~/Library/Android/sdk`), `adb` de onun `platform-tools` klasöründedir.
 
-Telefonda **AI Tracking System**'i aç. *Hub adresi ve telefonun adı* altında, orada yazan adresin yerine **kendi** hub'ının adresini yaz. Bilgisayarın kodunu yaz ve **Bağlan**'a bas. Şimdi telefonun kodunu bilgisayarda **Cihaz onayla** altına yaz, *O cihaz bir bilgisayar* kutusunu boş bırak ve **Onayla**'ya bas. Göz açılır. Her kodu yalnız ait olduğu cihazın ekranından al.
+Telefonda **AI Tracking System**'i aç. *Hub adresi* altına **kendi** hub'ının adresini yaz. Bilgisayarın kodunu yaz ve **Bağlan**'a bas. Şimdi telefonun kodunu bilgisayarda **Cihaz onayla** altına yaz, *O cihaz bir bilgisayar* kutusunu boş bırak ve **Onayla**'ya bas. Göz açılır. Her kodu yalnız ait olduğu cihazın ekranından al.
 
 <details>
 <summary><b>Önce sunucusuz bir bak</b></summary>
