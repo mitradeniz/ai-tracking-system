@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -200,7 +201,7 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request, kid string) {
 	if !s.readBody(w, r, maxFileBody, &body) {
 		return
 	}
-	raw := []byte(strings.TrimSpace(string(body)))
+	raw := bytes.TrimSpace(body)
 	if !envelope.ClosedFile(raw) {
 		fail(w, http.StatusBadRequest, "the file must be closed by the sender")
 		return

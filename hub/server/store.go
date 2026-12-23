@@ -848,9 +848,24 @@ func (s *Store) AppendEvents(id, origin string, events []NewEvent, now int64) (a
 // eventsPage is about how much of a project's events is read at once: whoever wants more asks again.
 const eventsPage = 2 << 20
 
+// LastEvents tells the number of the newest event of each project (0: it has none).
+func (s *Store) LastEvents() map[string]int64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]int64, len(s.events))
+	for id, l := range s.events {
+		out[id] = l.last()
+	}
+	return out
+}
+
 // EventsAfter returns the next events after seq, up to limit and to eventsPage but at least one, and the
 // last seq. Those that were dropped are left out.
 func (s *Store) EventsAfter(id string, after int64, limit int) ([]EventRecord, int64, error) {
+	return s.eventsAfter(id, after, limit, eventsPage)
+}
+
+func (s *Store) eventsAfter(id string, after int64, limit int, page int64) ([]EventRecord, int64, error) {
 	s.mu.Lock() // one page is read at a time
 	defer s.mu.Unlock()
 	l, ok := s.events[id]
@@ -859,7 +874,7 @@ func (s *Store) EventsAfter(id string, after int64, limit int) ([]EventRecord, i
 	}
 	out, size := []EventRecord{}, int64(0)
 	for i := sort.Search(len(l.recs), func(i int) bool { return l.recs[i].seq > after }); i < len(l.recs) && len(out) < limit; i++ {
-		if size += l.recs[i].n; size > eventsPage && len(out) > 0 {
+		if size += l.recs[i].n; size > page && len(out) > 0 {
 			break
 		}
 		raw, err := l.file.read(l.recs[i].span)

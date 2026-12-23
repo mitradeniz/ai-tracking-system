@@ -462,15 +462,16 @@ Copies, up to a limit: the computers have the events, and write the documents an
 | documents of a project | 16, with 32 MB of revisions; past that the older revisions go, never the last one of a document. Of all but `plan`, 10 to 100 revisions in any case |
 | all projects together | 1 GB and 400,000 events; the project that takes the most gives first |
 | files that wait to be taken | a day; 50 and 64 MB of one device, 200 and 256 MB in all. Nothing makes room for a new one: the answer is `507` until some are taken |
-| a device at a time | 8 streams (the oldest ends for a new one), 32 MB of requests being answered (`429`), 16 MB of commands, 4,000 keys given |
+| a device at a time | 8 streams (the oldest ends for a new one), 64 MB of memory for its streams and the requests being answered (`429`; one request alone always passes), 16 MB of commands, 4,000 keys given. What is sent or read counts four times, which is what the hub needs to check and save it; a stream counts 512 KB, and what waits for it |
 
 A document whose last revision is from a device that was taken out also makes room: nobody takes it from there any
 more. When nothing older is left, the answer is `507` and what is there stays.
 
 ## Stream
 
-`GET /v1/stream` stays open (a comment every 25 seconds). Events after each cursor come first, then
-what happens; commands waiting for the device come right after `hello`. A device that hears nothing for a minute
+`GET /v1/stream` stays open (a comment every 25 seconds). Commands waiting for the device begin right after `hello`, in
+the order they came; the events after each cursor come in turn with them, then what happens. The events of a project
+come in their order, each once; there is no order between them and the other messages. A device that hears nothing for a minute
 takes the connection for dead and makes a new one. The hub ends a stream with its session (after 12 hours, or when it
 is signed out) and when the device is revoked. A stream's connection ends with it (`Connection: close`), so that a proxy
 hands it on to nobody.
@@ -486,4 +487,7 @@ hands it on to nobody.
 | `device` | `{kid, state, envelope}` approvals and revocations, for computers to check against their own trust |
 | `lease` | `{project, name, holder, until, epoch}` |
 
-A client that falls behind is disconnected and comes back with its cursors.
+A slow client misses nothing. Events and commands do not wait in the hub's memory: a stream knows how far it is, and
+the next ones are read when they are sent, however many there are. The other messages wait, up to 1 MB. A stream ends
+when more of them wait, or when nothing of it is taken for a minute; the client comes back with its cursors and reads
+documents, devices and results anew.
