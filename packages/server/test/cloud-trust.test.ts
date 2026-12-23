@@ -49,7 +49,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   server.close();
-  await rm(dir, { recursive: true, force: true });
+  // What a node was writing when it was stopped may still come.
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 const device = async () => {

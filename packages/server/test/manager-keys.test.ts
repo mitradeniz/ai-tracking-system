@@ -654,6 +654,9 @@ describe("what the person says to a chat from the phone", () => {
       expect(did((await looks(n + 1))[n]!)).toEqual([`${type}:false`]);
       expect(c.done()).toBe(false);
     }
+    // It looks no more by itself: the next look is the message's.
+    await app.supervisor.setSettings(key, { enabled: false });
+    await quiet();
     // Their word at the computer or with the fingerprint does it, also when it names no task.
     expect(did(await look("strong key", { actions: [{ type, ...c.action }] }, "do what is left"))).toEqual([`${type}:true`]);
     expect(c.done()).toBe(true);
