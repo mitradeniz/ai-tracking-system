@@ -236,7 +236,11 @@ the person wrote, and shows the next board. Sending `task.answer` again is safe.
   revocation or by the person: an approval signed before that never brings the key back.
 - A computer opens the stream first and reads the device list after it, and asks for the list again until it
   gets it, so that no change falls in between. A revocation it signed itself counts for it too.
-- A phone trusts the computer whose code the person typed on it, and the devices that one approved.
+- A phone keeps its own list too, by the same rules (`Trust.kt`). It trusts the computer whose code the
+  person typed on it, and the devices approved by a key that may change devices. That typed code is the
+  person's word that it is a computer; a key the hub does not list as one is not taken. For an approved device
+  the signed approval says it (`kind: "node"`, `strong: true`), never the hub's list. An approved device in a
+  list from before this was noted may not change devices.
 - An id, a name or a state in the hub's device list is the hub's word: whoever reads the list works the
   id out from the key.
 
