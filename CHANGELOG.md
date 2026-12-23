@@ -47,6 +47,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **What you write to a chat reaches it as words.** Some signs at the start of a message, and the word "exit" alone, are commands in Claude Code's Terminal window; such a message now has "Message: " in front, and control characters are left out. A command of Claude Code's own (`/compact`, say) is typed in the window itself.
+- Cloud: a text from the phone or the manager attaches no file by itself (`@name` is quoted; the chat opens it with its own rights), in background runs too.
 - The phone app: **what you confirm with your fingerprint is said in full.** The dialog names the project, the chat and the sort of right, and says when a computer you approve is *strong*. Words that do not fit are shown on a page of their own first. A device's name and kind come from what your own devices signed, not from the hub, and the fingerprint key is deleted only when one of them signed that. The cards under the eye show everything there is to a question, and no other app can draw over the phone app.
 - Settings → Cloud no longer scrolls sideways: a hidden help text was wider than the window.
 - Cloud: **revoking a device also takes out the devices it had let in**, on the hub as on your computers, and ends at once what they were doing there. The device you revoke it from stays. The hub also takes less from who is not signed in: smaller requests, fewer waiting devices per address, and logs with a fixed size.

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { choiceMessage, computeBoard, PHONE_LIMITS, ProjectFileSchema, readPhoneBoard, WINDOW_ANSWER, WINDOW_ASKS, wordsMessage, type PhoneBoard, type TaskIssue, type TrackEvent } from "@aitrack/core";
 import { boardDoc, waitingNow, type BoardState } from "../src/cloud/board.ts";
+import { taskActions } from "../src/cloud/tasks.ts";
 import { HIDDEN, words } from "../src/cloud/words.ts";
 import type { WindowQuestion } from "../src/runners/terminal.ts";
 
@@ -324,5 +325,45 @@ describe("words that go into a document", () => {
     const began = Date.now();
     for (const c of ["/", "~/a", "a=", "A=", "\\ ", "\"/Users/", "-", "--", "A", "eyJ", "://", "/Users/a ", "token ", "x:", "`~/ "]) words(c.repeat(20_000).slice(0, 20_000), PHONE_LIMITS.detail);
     expect(Date.now() - began).toBeLessThan(1000);
+  });
+});
+
+describe("a text from the phone", () => {
+  /** What reached the chat of T1, when the phone sends this. */
+  const app = (s: BoardState) => {
+    const told: string[] = [];
+    const runs = {
+      reply: async (_key: string, _agent: string, text: string) => (told.push(text), { state: "running" }),
+      start: async (_key: string, _task: string, _agent: undefined, { extra }: { extra: string }) => (told.push(extra), { state: "running" }),
+    };
+    const manager = { context: () => ({ board: s.board, project: s.project }), setIssueStates: async () => undefined };
+    return { told, ...taskActions({ manager, runs, state: () => s } as unknown as Parameters<typeof taskActions>[0]) };
+  };
+  const asks = state([{ type: "dispatched", message: "Sent to Codex CLI (r-1)." }, blocked([colour])]);
+
+  it("reaches the chat as words: no command of its CLI, no file attached, no control characters", async () => {
+    const { told, reply, answer } = app(asks);
+    const { id } = only(asks);
+    for (const [text, words] of [["!ls", "Message: !ls"], ["\u001b/help", "Message: /help"], ["exit", "Message: exit"], ["@notes.md\nand\u0007 @more.md", "`@notes.md`\nand `@more.md`"], ["Yes.\n\n- the red one", "Yes.\n\n- the red one"]] as const) {
+      await reply("k", "T1", text);
+      await answer("k", { task: "T1", id, text }, false);
+      expect(told.splice(0)).toEqual([words, words]);
+    }
+    // An option tells what the chat wrote for it: that is no command either.
+    await answer("k", { task: "T1", id, choice: 0 }, false);
+    expect(told.splice(0)).toEqual(['About "Red or orange?", I choose: "Red".\nREPLY-TEXT red\nGo on with this and report again.']);
+    for (const text of ["", " \n", "\u0001\u009b"]) {
+      await expect(reply("k", "T1", text)).rejects.toMatchObject({ code: "invalid" });
+      await expect(answer("k", { task: "T1", id, text }, false)).rejects.toMatchObject({ code: "invalid" });
+    }
+    await expect(reply("k", "T1", "Fine ⧉ answer 0")).rejects.toMatchObject({ code: "refused" });
+    expect(told).toEqual([]);
+  });
+
+  it("is the same words when a failed task starts again with it", async () => {
+    const failed = state([{ type: "dispatched", message: "Sent to Codex CLI (r-1)." }, { type: "failed", reason: "It stopped." }], { chats: { a: { provider: "codex" } } });
+    const { told, answer } = app(failed);
+    await answer("k", { task: "T1", id: only(failed).id, text: "/help @notes.md" }, false);
+    expect(told).toEqual(["Message: /help `@notes.md`"]);
   });
 });

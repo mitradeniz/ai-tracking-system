@@ -30,11 +30,45 @@ export function terminalAppName(value: string | undefined): string {
 }
 
 /**
- * A prompt is the first argument of the command line; one that starts with "-" would be read as an
- * option, so it gets a space in front.
+ * How a message may start and be only words for Claude Code: with a letter, a digit, an emoji, a quote, a
+ * bracket or a list's sign. At any other sign it may do something of its own ("!" runs a shell command, "/"
+ * one of its commands, ":q" quits), and which signs do changes with its versions.
+ */
+const STARTS_AS_WORDS = /^[\p{L}\p{N}\p{Extended_Pictographic}"'`“”„‘’«([*•–—-]/u;
+/** Words that end the session when they are the whole message. */
+const ENDS_SESSION = /^(?:exit|quit)$/i;
+/** Put in front of a message that Claude Code would not take for words. */
+const LEAD = "Message: ";
+
+/** No control characters but line breaks and tabs: in a terminal they are keys. */
+const withoutKeys = (text: string) =>
+  text
+    .replace(/\r\n?/g, "\n")
+    .replace(/(?![\n\t])\p{Cc}/gu, "")
+    .trim();
+const led = (words: string) => (!words || (STARTS_AS_WORDS.test(words) && !ENDS_SESSION.test(words)) ? words : LEAD + words);
+
+/** A text as a message that Claude Code reads, and does not take for a command. */
+export function asMessage(text: string): string {
+  return led(withoutKeys(text));
+}
+
+/**
+ * The same for a text that was not written at this computer (the phone's, the manager's). Claude Code attaches a
+ * file named with "@" anywhere in a message, without asking also one outside the chat's folders: here the name
+ * is only quoted, and the chat opens the file with the rights it has.
+ */
+export function asRemoteMessage(text: string): string {
+  return led(withoutKeys(text).replace(/(^|\s)(@\S+)/g, "$1`$2`"));
+}
+
+/**
+ * A prompt is the first argument of the command line, and a message like any other; one that starts with "-"
+ * would be read as an option, so it gets a space in front.
  */
 export function promptArgument(prompt: string): string {
-  return prompt.startsWith("-") ? ` ${prompt}` : prompt;
+  const text = asMessage(prompt);
+  return text.startsWith("-") ? ` ${text}` : text;
 }
 
 export interface TerminalScript {
@@ -514,9 +548,9 @@ export function menuKeys(from: number, to: number): string {
   return move;
 }
 
-/** Text typed as a paste (so line breaks do not send it early), then Enter. */
+/** A message typed as a paste (so line breaks do not send it early), then Enter. All text goes into a window through here. */
 export function pasteKeys(text: string): { paste: string; enter: string } {
-  return { paste: `\x1b[200~${text.replace(/\x1b/g, "")}\x1b[201~`, enter: "\r" };
+  return { paste: `\x1b[200~${asMessage(text)}\x1b[201~`, enter: "\r" };
 }
 
 /** The same folder, as Claude Code shows it and as the tracker knows it. */
