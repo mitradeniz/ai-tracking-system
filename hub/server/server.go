@@ -776,12 +776,13 @@ func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) 
 		fail(w, http.StatusNotFound, "unknown project")
 		return
 	}
+	// Those saved before one failed too: when the device sends them all again, they are not new any more.
+	for _, rec := range added {
+		s.broadcast(id, event{name: "event", data: map[string]any{"project": id, "seq": rec.Seq, "at": rec.At, "origin": rec.Origin, "oid": rec.Oid, "event": rec.Event}})
+	}
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "could not save")
 		return
-	}
-	for _, rec := range added {
-		s.broadcast(id, event{name: "event", data: map[string]any{"project": id, "seq": rec.Seq, "at": rec.At, "origin": rec.Origin, "oid": rec.Oid, "event": rec.Event}})
 	}
 	send(w, http.StatusOK, map[string]any{"accepted": len(added), "last": last})
 }

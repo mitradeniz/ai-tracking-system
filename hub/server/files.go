@@ -22,6 +22,9 @@ const (
 	maxFileBody  = 8 << 20
 	maxFiles     = 200
 	maxFilesSize = 256 << 20
+	// fileTime is how long a file may take on its way: a large one over a slow network needs more than the
+	// minute that main.go gives a request. The devices wait as long.
+	fileTime = 2 * time.Minute
 )
 
 var filePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -127,11 +130,20 @@ func (s *Server) fileOf(w http.ResponseWriter, r *http.Request) (string, string,
 	return project, id, true
 }
 
+// slowly gives a request of a signed-in device the time a file may take.
+func slowly(w http.ResponseWriter) {
+	rc := http.NewResponseController(w)
+	until := time.Now().Add(fileTime)
+	_ = rc.SetReadDeadline(until)
+	_ = rc.SetWriteDeadline(until.Add(10 * time.Second)) // for the answer
+}
+
 func (s *Server) putFile(w http.ResponseWriter, r *http.Request, _ string) {
 	project, id, ok := s.fileOf(w, r)
 	if !ok {
 		return
 	}
+	slowly(w)
 	var body json.RawMessage
 	if !readBody(w, r, maxFileBody, &body) {
 		return
@@ -160,6 +172,7 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request, _ string) {
 	if !ok {
 		return
 	}
+	slowly(w)
 	raw, err := s.store.File(project, id, s.now())
 	if err != nil {
 		fail(w, http.StatusNotFound, "no such file")

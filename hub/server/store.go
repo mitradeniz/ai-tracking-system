@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -82,13 +83,13 @@ type DocRev struct {
 }
 
 type eventLog struct {
-	file  *os.File
+	file  *lineFile
 	recs  []EventRecord
 	byOid map[string]int64
 }
 
 type docLog struct {
-	file *os.File
+	file *lineFile
 	revs []DocRev
 }
 
@@ -118,7 +119,7 @@ type Store struct {
 	events   map[string]*eventLog
 	docs     map[string]map[string]*docLog
 	grants   map[string][]Grant // by project
-	audit    *os.File
+	audit    *lineFile
 }
 
 // ErrConflict: the document changed since the revision the writer started from.
@@ -157,7 +158,9 @@ func OpenStore(dir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.audit = audit
+	if s.audit, err = openLines(audit); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -166,14 +169,14 @@ func (s *Store) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, l := range s.events {
-		_ = l.file.Close()
+		l.file.close()
 	}
 	for _, docs := range s.docs {
 		for _, l := range docs {
-			_ = l.file.Close()
+			l.file.close()
 		}
 	}
-	_ = s.audit.Close()
+	s.audit.close()
 }
 
 func readJSON(file string, into any) error {
@@ -198,23 +201,25 @@ func writeJSON(file string, value any) error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(append(raw, '\n')); err != nil {
-		_ = f.Close()
-		return err
+	_, err = f.Write(append(raw, '\n'))
+	if err == nil {
+		err = f.Sync()
 	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
 	}
-	if err := f.Close(); err != nil {
-		return err
+	if err == nil {
+		err = os.Rename(tmp, file)
 	}
-	return os.Rename(tmp, file)
+	if err != nil {
+		_ = os.Remove(tmp) // on a full disk it only takes room
+	}
+	return err
 }
 
 // readLines reads one JSON object per line. A last line cut short (a crash while writing) is
 // dropped and the file truncated to the lines that are whole; a bad line anywhere else is an error.
-func readLines(file string, each func([]byte) error) (*os.File, error) {
+func readLines(file string, each func([]byte) error) (*lineFile, error) {
 	f, err := os.OpenFile(file, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
@@ -249,23 +254,70 @@ func readLines(file string, each func([]byte) error) (*os.File, error) {
 			return nil, err
 		}
 	}
-	if _, err := f.Seek(0, 2); err != nil {
+	l, err := openLines(f)
+	if err != nil {
 		_ = f.Close()
 		return nil, err
 	}
-	return f, nil
+	return l, nil
 }
 
-func appendLine(f *os.File, value any) error {
+// lineFile is a file with one JSON object per line, open for more of them.
+type lineFile struct {
+	file *os.File
+	// end is where its last whole line ends; torn: there may be something after that.
+	end  int64
+	torn bool
+}
+
+func openLines(f *os.File) (*lineFile, error) {
+	end, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return nil, err
+	}
+	return &lineFile{file: f, end: end}, nil
+}
+
+// add writes one line, or nothing: what a full disk took of a line is cut off again. The next line would
+// be written behind it, and a hub that finds such a line in the middle of a file does not start.
+func (l *lineFile) add(value any) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(append(raw, '\n')); err != nil {
+	if err := l.mend(); err != nil {
 		return err
 	}
-	return f.Sync()
+	l.torn = true
+	n, err := l.file.Write(append(raw, '\n'))
+	if err == nil {
+		err = l.file.Sync()
+	}
+	if err != nil {
+		_ = l.mend() // or before the next line
+		return err
+	}
+	l.end += int64(n)
+	l.torn = false
+	return nil
 }
+
+// mend cuts off what is behind the last whole line.
+func (l *lineFile) mend() error {
+	if !l.torn {
+		return nil
+	}
+	if err := l.file.Truncate(l.end); err != nil {
+		return err
+	}
+	if _, err := l.file.Seek(l.end, io.SeekStart); err != nil {
+		return err
+	}
+	l.torn = false
+	return nil
+}
+
+func (l *lineFile) close() { _ = l.file.Close() }
 
 func (s *Store) loadEvents(id string) error {
 	l := &eventLog{byOid: map[string]int64{}}
@@ -342,7 +394,8 @@ func (s *Store) openDoc(id, name string) (*docLog, error) {
 	return l, nil
 }
 
-// compact rewrites a document's file with its last revisions only (renamed into place).
+// compact rewrites a document's file with its last revisions only (renamed into place). When it cannot,
+// the longer file stays, and the next revision tries again.
 func (s *Store) compact(id, name string, l *docLog) error {
 	keep := l.revs[len(l.revs)-keepRevisions:]
 	file := filepath.Join(s.dir, "docs", id, name+".jsonl")
@@ -351,24 +404,21 @@ func (s *Store) compact(id, name string, l *docLog) error {
 	if err != nil {
 		return err
 	}
+	next := &lineFile{file: f}
 	for _, r := range keep {
-		if err := appendLine(f, r); err != nil {
-			_ = f.Close()
+		if err := next.add(r); err != nil {
+			next.close()
+			_ = os.Remove(tmp)
 			return err
 		}
 	}
-	if err := f.Close(); err != nil {
-		return err
-	}
 	if err := os.Rename(tmp, file); err != nil {
+		next.close()
+		_ = os.Remove(tmp)
 		return err
 	}
-	_ = l.file.Close()
-	nf, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	l.file = nf
+	l.file.close()
+	l.file = next
 	l.revs = append([]DocRev(nil), keep...)
 	return nil
 }
@@ -444,9 +494,16 @@ func (s *Store) LastToChange(kid string) bool {
 func (s *Store) PutDevice(d Device) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	copy := d
-	s.devices[d.Kid] = &copy
-	return writeJSON(filepath.Join(s.dir, "devices.json"), s.devices)
+	before, had := s.devices[d.Kid]
+	next := d
+	s.devices[d.Kid] = &next
+	err := writeJSON(filepath.Join(s.dir, "devices.json"), s.devices)
+	if err != nil && had {
+		s.devices[d.Kid] = before
+	} else if err != nil {
+		delete(s.devices, d.Kid)
+	}
+	return err
 }
 
 // UpdateDevice changes a device under the lock; change returns an error to leave it as it was.
@@ -557,7 +614,7 @@ func (s *Store) AppendEvents(id, origin string, events []NewEvent, now int64) (a
 			continue
 		}
 		r := EventRecord{Seq: int64(len(l.recs)) + 1, At: now, Origin: origin, Oid: e.Oid, Event: e.Event}
-		if err := appendLine(l.file, r); err != nil {
+		if err := l.file.add(r); err != nil {
 			return added, int64(len(l.recs)), err
 		}
 		l.recs = append(l.recs, r)
@@ -633,14 +690,12 @@ func (s *Store) PutDoc(id, name string, base int64, body json.RawMessage, by str
 		return DocRev{Rev: current}, ErrConflict
 	}
 	r := DocRev{Rev: current + 1, At: now, By: by, Body: body}
-	if err := appendLine(l.file, r); err != nil {
+	if err := l.file.add(r); err != nil {
 		return DocRev{}, err
 	}
 	l.revs = append(l.revs, r)
 	if !fullHistory[name] && len(l.revs) > compactAfter {
-		if err := s.compact(id, name, l); err != nil {
-			return r, err
-		}
+		_ = s.compact(id, name, l) // the revision is saved, whatever becomes of the older ones
 	}
 	return r, nil
 }
@@ -766,7 +821,7 @@ func (s *Store) DropGrantsTo(kid string) error {
 func (s *Store) Audit(entry map[string]any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_ = appendLine(s.audit, entry)
+	_ = s.audit.add(entry)
 }
 
 // ReadAudit reads the audit log (tests).

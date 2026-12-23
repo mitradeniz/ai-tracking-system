@@ -17,4 +17,5 @@ work and talk to the manager from the phone.
 | Passkeys, separate macOS user | — | planned |
 
 - Trying it out: [the test version](../test-version.md) (`npm run desktop:test`), separate from the installed app
+- What holds when things go wrong, and the packages we use: [the trial](trial.md) (`npx tsx scripts/trial/run.ts`)
 - [Protocol](protocol.md) · [Security](security.md) · [Running the hub](deploy.md) · [Progress](PROGRESS.md)

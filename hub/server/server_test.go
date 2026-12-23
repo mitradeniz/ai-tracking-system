@@ -799,3 +799,47 @@ func TestFilesAreClosedKeptForADayAndTakenOnce(t *testing.T) {
 		t.Fatalf("over the limit: %d", status)
 	}
 }
+
+func TestAFileMayTakeLongerThanOtherRequests(t *testing.T) {
+	h := newHub(t, t.TempDir(), nil)
+	owner, _ := pair(t, h)
+	h.call("PUT", "/v1/projects/demo", owner.token, map[string]any{"name": "Demo"})
+	// The hub as main.go serves it, with a shorter time for a request.
+	const short = 300 * time.Millisecond
+	slow := httptest.NewUnstartedServer(h.srv.Handler())
+	slow.Config.ReadTimeout, slow.Config.WriteTimeout = short, short
+	slow.Start()
+	defer slow.Close()
+	send := func(method, path string, body any) (int, error) {
+		raw, _ := json.Marshal(body)
+		r, w := io.Pipe()
+		go func() {
+			_, _ = w.Write(raw[:len(raw)/2])
+			time.Sleep(3 * short)
+			_, _ = w.Write(raw[len(raw)/2:])
+			_ = w.Close()
+		}()
+		req, _ := http.NewRequest(method, slow.URL+path, r)
+		req.ContentLength = int64(len(raw))
+		req.Header.Set("Authorization", "Bearer "+owner.token)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		defer res.Body.Close()
+		return res.StatusCode, nil
+	}
+	file := map[string]any{"n": "AAAAAAAAAAAAAAAA", "c": strings.Repeat("Y2xvc2Vk", 1000)}
+	if status, err := send("PUT", "/v1/projects/demo/files/"+strings.Repeat("ab", 16), file); status != 200 {
+		t.Fatalf("a file that takes its time: %d %v", status, err)
+	}
+	// Anything else that comes so slowly is given up, also with a session.
+	if status, _ := send("PUT", "/v1/projects/demo/docs/board", map[string]any{"base": 0, "body": owner.sealed("Ym9hcmQ")}); status == 200 {
+		t.Fatal("a document may not take that long")
+	}
+	// Without a session nobody gets more time.
+	owner.token = "none"
+	if status, _ := send("PUT", "/v1/projects/demo/files/"+strings.Repeat("cd", 16), file); status == 200 {
+		t.Fatal("a file from nobody")
+	}
+}
