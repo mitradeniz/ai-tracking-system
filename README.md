@@ -462,7 +462,7 @@ Then connect the computer (step 2) and pair the app as at the end of step 3, wit
 - **Risky things ask for a finger.** Giving a chat a right and letting a device in or out take the computer, or a second key on the phone that wants your fingerprint each time. A message to the manager can be sent with it too, and then counts like one written at the computer.
 - **What the hub does see**: device names, project ids, when and how much is sent, and from which address.
 - **What this does not stop**: a chat with full access runs as you, and could take your computer's keys.
-- **How far to trust it**: **no security expert has reviewed it.** A separate AI chat did, in four rounds in December 2026. What it rated critical or high is closed; one point of medium weight and some small ones are still open, and [written down](SECURITY.md#how-far-to-trust-it).
+- **How far to trust it**: **no security expert has reviewed it.** A separate AI chat did, in four rounds in December 2026. What it rated critical, high or medium is closed; some small points are still open, and [written down](SECURITY.md#how-far-to-trust-it).
 
 More: [docs/cloud/security.md](docs/cloud/security.md) · [the protocol](docs/cloud/protocol.md).
 

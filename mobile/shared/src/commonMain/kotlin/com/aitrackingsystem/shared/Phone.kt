@@ -11,7 +11,8 @@ interface Phone {
     fun retry()
     suspend fun leave(hereOnly: Boolean = false): Boolean
     fun select(project: String?)
-    fun dismissNotice()
+    /** Takes a notice away; null: all of them. */
+    fun dismissNotice(notice: Notice? = null)
 
     /**
      * Writes to the manager, or changes a message it has not answered ("editing": its id). Images are the ones it

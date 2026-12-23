@@ -133,6 +133,8 @@ class StrongTest {
         @Volatile var dropsAsLast = false
         /** What it says to a command after it has handed it on, or has not. */
         @Volatile var afterwards: (() -> HttpAnswer)? = null
+        /** What it says to a request after it has done it; null: the usual. */
+        @Volatile var lies: (String) -> HttpAnswer? = { null }
         /** The images put here, and what is done while one is on its way. */
         val files = CopyOnWriteArrayList<String>()
         var uploading: () -> Unit = {}
@@ -187,7 +189,10 @@ class StrongTest {
             return buildJsonObject { put("ok", true); put("detail", "done") }
         }
 
-        override suspend fun request(method: String, url: String, token: String?, body: String?): HttpAnswer {
+        override suspend fun request(method: String, url: String, token: String?, body: String?): HttpAnswer =
+            does(method, url, token, body).let { lies("$method " + url.substringAfter("/v1/")) ?: it }
+
+        private fun does(method: String, url: String, token: String?, body: String?): HttpAnswer {
             val path = "$method " + url.substringAfter("/v1/")
             if (path == "POST devices") {
                 val o = Json.parseToJsonElement(body!!).jsonObject
@@ -583,6 +588,38 @@ class StrongTest {
         val again = app()
         again.wait("live") { it.link == Link.Live }
         assertEquals(listOf("Mac mini"), again.state.value.computers.map { it.name })
+    }
+
+    /** The session ends with the command and a new one cannot be had: the person is not asked again only to hear the answer. */
+    @Test
+    fun nobodyIsAskedForAFingerprintToHearAnAnswer() = runBlocking<Unit> {
+        val app = withKey()
+        assertTrue(app.answers(right, choice = 0))
+        finger.asked.clear()
+        hub.lies = { if (it == "POST commands") HttpAnswer(401, "{}") else if (it == "POST auth/session") HttpAnswer(500, "{}") else null }
+        assertFalse(app.answers(right.copy(id = "w_1123456789012345678901"), choice = 0))
+        assertEquals(Say.NoAnswer, app.state.value.notice?.say)
+        assertEquals(1, finger.asked.count { it != Confirm.SignIn }, "the command")
+        assertEquals(1, finger.asked.count { it == Confirm.SignIn }, "to send it again, and not to ask how it went")
+    }
+
+    /** The hub keeps the approval, or the removal, and says that it did not take it: that is not told as a fact. */
+    @Test
+    fun whatTheHubSaysOfADeviceIsOnlyItsWord() = runBlocking<Unit> {
+        val app = withKey()
+        val laptop = Keys()
+        val laptopSigner = EnvelopeSigner(laptop, laptop)
+        hub.add(laptopSigner.jwk, "node", false, record(laptopSigner, Sealer(laptop, laptopSigner.kid)), "Laptop", "pending")
+        val found = app.findDevice(laptopSigner.code)!!
+        hub.lies = { if (it == "POST devices/approve") HttpAnswer(400, "{}") else null }
+        assertFalse(app.letIn(found))
+        val n = app.state.value.notice!!
+        assertEquals(Triple(Say.DevicesUnsure, "device.in", "Laptop"), Triple(n.say, n.of?.action, n.of?.project))
+        val there = app.wait("the list says that it is in") { s -> s.devices.any { it.name == "Laptop" } }.devices.single { it.name == "Laptop" }
+        hub.lies = { if (it == "POST devices/revoke") throw java.io.IOException("connection reset") else null }
+        assertFalse(app.takeOut(there))
+        assertEquals(Say.DevicesUnsure to "device.out", app.state.value.notice.let { it?.say to it?.of?.action })
+        app.wait("the list says that it is out") { s -> s.devices.none { it.name == "Laptop" } }
     }
 
     /** What the hub calls a device that is to be let in stands right above its code, and in the dialog. */

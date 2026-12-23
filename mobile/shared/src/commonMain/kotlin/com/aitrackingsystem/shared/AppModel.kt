@@ -1,5 +1,7 @@
 package com.aitrackingsystem.shared
 
+import kotlin.concurrent.Volatile
+import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -14,12 +16,15 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -34,8 +39,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
-import kotlin.concurrent.Volatile
-import kotlin.time.Duration
 
 @Serializable
 data class ManagerRunDoc(
@@ -106,7 +109,8 @@ data class UiState(
     val code: String = "",
     val projects: List<ProjectView> = emptyList(),
     val selected: String? = null,
-    val notice: Notice? = null,
+    /** What the app has to say, the newest last: one for each thing it is about. */
+    val notices: List<Notice> = emptyList(),
     val link: Link = Link.Connecting,
     /** By the hub's last answer; without a connection nothing is known, and nothing said. */
     val clock: Clock = Clock.Right,
@@ -125,6 +129,9 @@ data class UiState(
     val devices: List<DeviceView> = emptyList(),
 ) {
     enum class Stage { Setup, Waiting, Ready }
+
+    /** The newest of them. */
+    val notice: Notice? get() = notices.lastOrNull()
 
     val away: Away?
         get() = when {
@@ -202,18 +209,20 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     private fun computers() = trust.list().map { ComputerView(it.name, deviceCode(it.jwk)) }
 
-    private fun say(say: Say, detail: String? = null) = _state.update { it.copy(notice = Notice(say, detail?.ifBlank { null })) }
+    private fun say(notice: Notice, of: Earlier? = null) = _state.update { it.copy(notices = it.notices.with(notice.copy(of = of))) }
 
-    private fun say(notice: Notice) = say(notice.say, notice.detail)
+    private fun say(say: Say, of: Earlier? = null) = say(Notice(say), of)
 
-    private fun say(e: Exception) = when (e) {
-        is NoticeException -> say(e.say)
-        is HubException -> say(sayOf(e))
-        else -> {
-            unheard()
-            say(Say.Unreachable)
-        }
+    /** What to tell of something that went wrong. */
+    private fun failed(e: Exception): Say = when (e) {
+        is NoticeException -> e.say
+        is HubException -> sayOf(e)
+        else -> Say.Unreachable.also { unheard() }
     }
+
+    /** What the person asks for, as the notices about it name it. */
+    private fun asks(action: String, project: String, task: String? = null) =
+        Earlier(action, _state.value.projects.find { it.id == project }?.name.orEmpty(), task, nowMillis())
 
     /** What is signed with a wrong clock it refuses too. */
     private fun sayOf(e: HubException) = if (e.status in 400..401 && _state.value.clock != Clock.Right) Say.ClockWrong else if (e.status == 429 || e.status >= 500) Say.HubLater else Say.HubRefused
@@ -221,7 +230,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     /** The hub has said when it is (Hub.clock): the person is told when this phone's clock is too far from it, and until it is not. */
     private fun clock(off: Long) {
         val clock = if (off > Protocol.CLOCK_SKEW_MS) Clock.Ahead else if (off < -Protocol.CLOCK_SKEW_MS) Clock.Behind else Clock.Right
-        val was = _state.getAndUpdate { if (it.clock == clock) it else it.copy(clock = clock, notice = it.notice?.takeIf { n -> clock != Clock.Right || n.say != Say.ClockWrong }) }
+        val was = _state.getAndUpdate { if (it.clock == clock) it else it.copy(clock = clock, notices = it.notices.filter { n -> clock != Clock.Right || n.say != Say.ClockWrong }) }
         // What the phone did not believe meanwhile, because it seemed to come from the future, is read again.
         if (was.clock != Clock.Right && clock == Clock.Right && was.link == Link.Live) net.update { it.copy(n = it.n + 1) }
     }
@@ -290,29 +299,41 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         prefs.set("hub", url)
         prefs.set("hubId", hubId)
         prefs.set("name", name)
-        _state.update { it.copy(hubUrl = url, name = name, notice = null) }
-        work?.cancel()
+        _state.update { it.copy(hubUrl = url, name = name, notices = emptyList()) }
+        val before = work
+        before?.cancel()
         work = scope.launch {
+            // Two at once would write in one list of trusted devices.
+            before?.join()
             try {
                 val h = newHub()
                 if (inTurn { h.register(name) }.state != "active") {
-                    _state.update { it.copy(stage = UiState.Stage.Waiting, notice = null) }
+                    pairing { it.copy(stage = UiState.Stage.Waiting, notices = emptyList()) }
                     approved(h, name)
                 }
-                if (trust.addByCode(inTurn { h.devices() }, code, nowMillis()) == null) throw NoticeException(Say.UnknownComputer)
+                val listed = inTurn { h.devices() }
+                currentCoroutineContext().ensureActive()
+                if (trust.addByCode(listed, code, nowMillis()) == null) throw NoticeException(Say.UnknownComputer)
+                pairing { it.copy(notices = emptyList(), computers = computers()) }
                 prefs.set("active", "1")
-                _state.update { it.copy(notice = null, computers = computers()) }
                 connect()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(stage = UiState.Stage.Setup) }
                 // The hub says 403 to a key that was revoked, and to nothing else here.
-                if (e is HubException && e.status == 403) say(Say.Revoked)
+                val why = if (e is HubException && e.status == 403) Say.Revoked
                 // No hub says 404 to these: something else is at that address.
-                else if (e is HubException && e.status == 404) say(Say.Unreachable) else say(e)
+                else if (e is HubException && e.status == 404) Say.Unreachable else failed(e)
+                pairing { it.copy(stage = UiState.Stage.Setup, notices = it.notices.with(Notice(why))) }
             }
         }
+    }
+
+    /** Changes the screen for a pairing, and ends it here when the person has stopped it: what was on its way then changes nothing any more. */
+    private suspend fun pairing(change: (UiState) -> UiState) {
+        val job = currentCoroutineContext().job
+        _state.update { if (job.isActive) change(it) else it }
+        job.ensureActive()
     }
 
     /** The hub takes only so many requests a minute from one address, and the computer at home shares it: this one waits. */
@@ -322,7 +343,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 return ask()
             } catch (e: HubException) {
                 if (e.status != 429) throw e
-                say(Say.HubBusy)
+                pairing { it.copy(notices = it.notices.with(Notice(Say.HubBusy))) }
                 delay(POLL)
             }
         }
@@ -336,24 +357,26 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 return h.signIn()
             } catch (e: HubException) {
                 // Not yet; but the hub answers.
-                _state.update { if (it.notice?.say == Say.Unreachable) it.copy(notice = null) else it }
+                pairing { it.copy(notices = it.notices.filter { n -> n.say != Say.Unreachable }) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                say(e)
+                val why = Notice(failed(e))
+                pairing { it.copy(notices = it.notices.with(why)) }
             }
             // Slower than the hub's limit for one address, which the computer at home shares.
             delay(POLL)
             if (++round % 12 != 0) continue
             try {
                 h.register(name)
-                _state.update { it.copy(notice = null) }
+                pairing { it.copy(notices = emptyList()) }
             } catch (e: HubException) {
                 if (e.status == 403) throw e
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                say(e)
+                val why = Notice(failed(e))
+                pairing { it.copy(notices = it.notices.with(why)) }
             }
         }
     }
@@ -361,7 +384,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     /** Back to typing the codes, instead of waiting for the approval. */
     override fun cancelPairing() {
         work?.cancel()
-        _state.update { it.copy(stage = UiState.Stage.Setup, notice = null) }
+        _state.update { it.copy(stage = UiState.Stage.Setup, notices = emptyList()) }
     }
 
     private fun newHub(): Hub = hubOf(envelopes, sealer).also { hub = it }
@@ -550,7 +573,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     }
 
     private suspend fun refresh(h: Hub) = lock.withLock {
-        val listed = fewer(h.devices(), trust.all().map { it.kid }.toSet() + envelopes.kid + strong?.kid)
+        val listed = fewer(h.devices(), (trust.all().map { it.kid } + envelopes.kid + listOfNotNull(strong?.kid)).toSet())
         trust.sync(listed, nowMillis())
         devices(listed)
         val from = Live(h)
@@ -575,7 +598,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 when {
                     kid == envelopes.kid -> DeviceView(kid, plainName(_state.value.name), code, computer = false, strong = false, own = true)
                     kid == strong?.kid -> DeviceView(kid, plainName(strong?.name.orEmpty()), code, computer = false, strong = true, own = true)
-                    t != null -> DeviceView(kid, plainName(t.name), code, t.computer, strong = t.changesDevices && !t.computer)
+                    t != null -> DeviceView(kid, t.name, code, t.computer, strong = t.changesDevices && !t.computer)
                     else -> DeviceView(kid, "", code, computer = false, strong = false, known = false)
                 }
             }.getOrNull()
@@ -732,9 +755,11 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                     it.complete(r)
                     return
                 }
-                // Late. When the person has asked for something else meanwhile, it would pass for the answer to that.
-                if (jti != latest) return
-                _state.update { it.copy(notice = (if (r.ok) Notice(Say.Done) else refusal(r)).copy(of = command.what)) }
+                // Late. It is told while the person has asked for nothing else, or in place of the notice that nothing is known of it.
+                _state.update { s ->
+                    if (jti != latest && s.notices.none { it.of == command.what }) s
+                    else s.copy(notices = s.notices.with((if (r.ok) Notice(Say.Done) else refusal(r)).copy(of = command.what, late = true)))
+                }
             }
         }
     }
@@ -747,7 +772,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         return sent.keys.toList()
     }
 
-    /** The person asks for something: what was said of the try before is not about this one, and nothing late is said of it now. */
+    /** The person asks for something: they have read what stands there, and nothing late is said now of what they asked before. */
     private fun begin() {
         latest = null
         dismissNotice()
@@ -759,14 +784,14 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     /**
      * Sends a command and waits for the answer; null when it is not known whether it was done: the computer does not answer in time,
-     * also when something went wrong on the way after the command was signed. "task": the one it is about. "quiet": the person did
-     * not ask for it, so nothing is told of an answer that comes late.
+     * also when something went wrong on the way after the command was signed. "what": what the person asked for with it; null: they did
+     * not, so nothing is told of an answer that comes late.
      */
-    private suspend fun ask(project: String, action: String, args: JsonObject, wait: Long = patience, other: TrustedDevice? = null, quiet: Boolean = false, task: String? = null): CommandResult? {
+    private suspend fun ask(project: String, action: String, args: JsonObject, what: Earlier?, wait: Long = patience, other: TrustedDevice? = null): CommandResult? {
         val h = hub ?: return null
         val to = other ?: managerOf(project) ?: throw NoticeException(Say.NoComputer)
         val answer = CompletableDeferred<CommandResult>()
-        val what = Earlier(action, _state.value.projects.find { it.id == project }?.name.orEmpty(), task, nowMillis())
+        val named = what ?: asks(action, project)
         var jti: String? = null
         var most = wait
         try {
@@ -774,11 +799,11 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 h.command(to, project, action, args) { id ->
                     lock.withLock {
                         waiting()
-                        sent[id] = Sent(to.kid, what)
+                        sent[id] = Sent(to.kid, named)
                         asked[id] = answer
                     }
                     jti = id
-                    if (!quiet) latest = id
+                    if (what != null) latest = id
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -792,7 +817,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             withContext(NonCancellable) {
                 lock.withLock {
                     asked.remove(jti)
-                    if (quiet) sent.remove(jti)
+                    if (what == null) sent.remove(jti)
                 }
             }
         }
@@ -805,6 +830,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         val new = attached.count { it is Attached.New }
         if (project in _state.getAndUpdate { if (project in it.writing) it else it.copy(writing = it.writing + (project to Writing(0, new, confirming = finger))) }.writing) return false
         begin()
+        val what = asks(messageAction(editing), project)
         // It goes on when the screen is left or turned.
         return scope.async {
             try {
@@ -815,16 +841,16 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 val r = if (finger) confirmed(h, project, seenText(text), attached, clean, editing) else {
                     val refs = attached.zip(clean).map { (a, bytes) -> imageOf(a, bytes) { b -> h.putFile(project, b).also { wrote(project) { it.copy(sent = it.sent + 1) } } } }
                     wrote(project) { it.copy(asked = true) }
-                    ask(project, messageAction(editing), messageArgs(text, refs, editing))
+                    ask(project, what.action, messageArgs(text, refs, editing), what)
                 }
-                if (r == null) say(Say.MessageUnknown) else if (!r.ok) say(refusal(r))
+                if (r == null) say(Say.MessageUnknown, what) else if (!r.ok) say(refusal(r), what)
                 // It may have ended meanwhile: then the message is read next anyway.
-                if (r?.ok == true && answerFirst) runCatching { ask(project, "manager.stop", buildJsonObject { put("then", "answer") }, wait = 20_000, quiet = true) }
+                if (r?.ok == true && answerFirst) runCatching { ask(project, "manager.stop", buildJsonObject { put("then", "answer") }, null, wait = 20_000) }
                 r?.ok == true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                say(e)
+                say(failed(e), what)
                 false
             } finally {
                 _state.update { it.copy(writing = it.writing - project) }
@@ -871,8 +897,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         val done = { _state.update { it.copy(answered = it.answered + waiting.id).settled() } }
         val option = choice?.let { waiting.choices.getOrNull(it) }
         // Only an option gives the right. With the everyday key the computer refuses it, whatever this phone thinks.
-        val s = strong?.takeIf { waiting.strong && option != null && it.view.value.on } ?: return command(project, waiting.task, "task.answer", args, waiting.id, done)
-        return once(project, waiting.id, done) {
+        val s = strong?.takeIf { waiting.strong && option != null && it.view.value.on } ?: return command(project, waiting.task, "task.answer", args, waiting.id) { done() }
+        return once(project, waiting.id, asks("task.answer", project, waiting.task), { done() }) {
             val to = chatOf(project, waiting.task) ?: managerOf(project) ?: throw NoticeException(Say.NoComputer)
             val view = _state.value.projects.find { it.id == project } ?: throw NoticeException(Say.NoComputer)
             s.ask(to, project, "task.answer", args, view.confirm(waiting, option!!))
@@ -889,31 +915,32 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     override suspend fun later(project: String, task: String, at: Long?) = act(project, task, "task.later", TaskArgs.later(task, at))
 
     private suspend fun act(project: String, task: String, action: String, args: JsonObject, then: Say = Say.Done) =
-        command(project, task, action, args, busyKey(project, task, action)) { say(then) }
+        command(project, task, action, args, busyKey(project, task, action)) { say(then, it) }
 
     override suspend fun stopAll(projects: List<String>): Boolean = scope.async {
         begin()
         val names = _state.value.projects.filter { it.name.isNotEmpty() }.associate { it.id to it.name }
+        val what = asks("stop.all", projects.singleOrNull().orEmpty())
         val failed = projects.map { id ->
             async {
                 try {
                     if (!_state.value.reaches(id)) throw NoticeException(Say.NotSent)
-                    val r = ask(id, "stop.all", JsonObject(emptyMap()))
+                    val r = ask(id, "stop.all", JsonObject(emptyMap()), what.copy(project = names[id].orEmpty()))
                     if (r == null) Notice(Say.NoAnswer, names[id]) else if (r.ok) null else refusal(r).let { it.copy(detail = listOfNotNull(names[id], it.detail).joinToString(": ")) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Notice(if (e is NoticeException) e.say else if (e is HubException) sayOf(e) else Say.Unreachable, names[id])
+                    Notice(failed(e), names[id])
                 }
             }
         }.awaitAll().filterNotNull()
         // One notice for all of them: a "done" must not cover the one that goes on.
-        if (failed.isEmpty()) say(Say.Done) else say(failed[0].say, failed.mapNotNull { it.detail }.joinToString("\n"))
+        if (failed.isEmpty()) say(Say.Done, what) else say(Notice(failed[0].say, failed.mapNotNull { it.detail }.joinToString("\n").ifBlank { null }), what)
         failed.isEmpty()
     }.await()
 
-    private suspend fun command(project: String, task: String, action: String, args: JsonObject, key: String, done: () -> Unit) = once(project, key, done) {
-        ask(project, action, args, other = if (action in CHAT_ACTIONS) chatOf(project, task) else null, task = task)
+    private suspend fun command(project: String, task: String, action: String, args: JsonObject, key: String, done: (Earlier) -> Unit) = once(project, key, asks(action, project, task), done) {
+        ask(project, action, args, it, other = if (action in CHAT_ACTIONS) chatOf(project, task) else null)
     }
 
     /** The computer a task's chat is on, when the board names one: only one this phone believes itself. */
@@ -921,7 +948,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         _state.value.projects.find { it.id == project }?.board?.tasks?.find { it.id == task }?.computer?.let { trust.get(it) ?: throw NoticeException(Say.OtherComputer) }
 
     /** Something done with the strong key itself, or to devices: one at a time. */
-    private suspend fun <T> withStrong(work: suspend (Strong, Hub) -> T): T? {
+    private suspend fun <T> withStrong(what: Earlier, work: suspend (Strong, Hub) -> T): T? {
         val s = strong ?: return null
         if (STRONG_KEY in _state.getAndUpdate { it.copy(busy = it.busy + STRONG_KEY) }.busy) return null
         begin()
@@ -932,7 +959,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                say(e)
+                say(failed(e), what)
                 null
             } finally {
                 _state.update { it.copy(busy = it.busy - STRONG_KEY) }
@@ -940,14 +967,14 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         }.await()
     }
 
-    override suspend fun setUpStrong(name: String): Boolean = withStrong { s, _ ->
+    override suspend fun setUpStrong(name: String): Boolean = withStrong(asks("key.make", "")) { s, _ ->
         s.setUp(name)
         s.view.value.stage == StrongView.Stage.Waiting
     } == true
 
     override suspend fun turnOffStrong(hereOnly: Boolean): Boolean {
         if (hereOnly) return true.also { strong?.forget() }
-        return withStrong { s, h ->
+        return withStrong(asks("key.off", "")) { s, h ->
             val along = goWithStrong()
             // They go here at once, as with takeOut: whatever the hub's list says afterwards.
             s.turnOff(along) { own ->
@@ -962,7 +989,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     /** The devices this phone's fingerprint key let in. */
     private fun goWithStrong() = _state.value.devices.find { it.own && it.strong }?.along.orEmpty()
 
-    override suspend fun findDevice(code: String): Newcomer? = withStrong { _, h ->
+    override suspend fun findDevice(code: String): Newcomer? = withStrong(asks("device.find", "")) { _, h ->
         val typed = parseDeviceCode(code) ?: throw NoticeException(Say.NotACode)
         val d = h.devices().firstOrNull { it.state == "pending" && runCatching { deviceCode(it.jwk) }.getOrNull() == typed } ?: throw NoticeException(Say.NoSuchDevice)
         // As a computer does it: a device whose encryption key is not its own word is not let in.
@@ -970,21 +997,27 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         Newcomer(deviceId(d.jwk), hubName(d.name), d.kind, d.strong, d.jwk, typed)
     }
 
-    override suspend fun letIn(device: Newcomer): Boolean = change(Say.DeviceIn) { it.letIn(device) }
+    override suspend fun letIn(device: Newcomer): Boolean = change(Say.DeviceIn, asks("device.in", "").copy(project = device.name)) { it.letIn(device) }
 
     // Named as this phone knows it now, not as the screen had it.
     override suspend fun takeOut(device: DeviceView): Boolean =
-        change(Say.DeviceOut) {
+        change(Say.DeviceOut, asks("device.out", "").copy(project = device.name)) {
             val out = it.takeOut(_state.value.devices.find { d -> d.kid == device.kid } ?: throw NoticeException(Say.NoSuchDevice))
             lock.withLock { trust.takeOut(device.kid, nowMillis()) }
             // The list is read again after this, but not by a phone that went too: the hub gives it nothing more.
             _state.update { s -> s.copy(devices = s.devices.filter { d -> d.kid !in out }, computers = computers()) }
         }
 
-    private suspend fun change(done: Say, work: suspend (Strong) -> Unit): Boolean = withStrong { s, h ->
-        work(s)
+    private suspend fun change(done: Say, what: Earlier, work: suspend (Strong) -> Unit): Boolean = withStrong(what) { s, h ->
+        try {
+            work(s)
+        } catch (e: NoticeException) {
+            // It may count all the same: the list says so as soon as the hub does.
+            if (e.say == Say.DevicesUnsure) refreshQuietly(h)
+            throw e
+        }
         refreshQuietly(h)
-        say(done)
+        say(done, what)
         true
     } == true
 
@@ -999,19 +1032,19 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     }
 
     /** Runs to its end also when the screen that asked for it is left: what comes back is told all the same. */
-    private suspend fun once(project: String, key: String, done: () -> Unit, work: suspend () -> CommandResult?): Boolean {
+    private suspend fun once(project: String, key: String, what: Earlier, done: (Earlier) -> Unit, work: suspend (Earlier) -> CommandResult?): Boolean {
         if (key in _state.getAndUpdate { it.copy(busy = it.busy + key) }.busy) return false
         begin()
         return scope.async {
             try {
                 if (!_state.value.reaches(project)) throw NoticeException(Say.NotSent)
-                val r = work()
-                if (r == null) say(Say.NoAnswer) else if (r.ok) done() else say(refusal(r))
+                val r = work(what)
+                if (r == null) say(Say.NoAnswer, what) else if (r.ok) done(what) else say(refusal(r), what)
                 r?.ok == true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                say(e)
+                say(failed(e), what)
                 false
             } finally {
                 _state.update { it.copy(busy = it.busy - key) }
@@ -1020,9 +1053,9 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     }
 
     // The conversation shows what these did.
-    override suspend fun unsend(project: String, id: String) = once(project, unsendKey(project, id), {}) { ask(project, "manager.unsend", buildJsonObject { put("id", id) }) }
+    override suspend fun unsend(project: String, id: String) = once(project, unsendKey(project, id), asks("manager.unsend", project), {}) { ask(project, "manager.unsend", buildJsonObject { put("id", id) }, it) }
 
-    override suspend fun stopLook(project: String) = once(project, stopKey(project), {}) { ask(project, "manager.stop", buildJsonObject { put("then", "leave") }) }
+    override suspend fun stopLook(project: String) = once(project, stopKey(project), asks("manager.stop", project), {}) { ask(project, "manager.stop", buildJsonObject { put("then", "leave") }, it) }
 
     override suspend fun image(project: String, id: String): ByteArray? {
         val place = "$project/$id"
@@ -1047,7 +1080,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     private suspend fun fetchImage(project: String, id: String): ByteArray? {
         val h = hub?.takeIf { _state.value.reaches(project) } ?: return null
-        val r = ask(project, "manager.image", buildJsonObject { put("id", id) }, quiet = true)?.takeIf { it.ok } ?: return null
+        val r = ask(project, "manager.image", buildJsonObject { put("id", id) }, null)?.takeIf { it.ok } ?: return null
         return h.takeFile(project, json.decodeFromString<FileRef>(r.detail))
     }
 
@@ -1056,7 +1089,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         while (images.size > 1 && images.values.sumOf { it.size } > IMAGES_KEPT) images.remove(images.keys.first())
     }
 
-    override fun dismissNotice() = _state.update { it.copy(notice = null) }
+    override fun dismissNotice(notice: Notice?) = _state.update { it.copy(notices = if (notice == null) emptyList() else it.notices - notice) }
 
     /** Ends its work (tests; the app keeps it as long as it runs). */
     fun close() = scope.cancel()

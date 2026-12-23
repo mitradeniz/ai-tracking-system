@@ -201,21 +201,23 @@ An Android phone has one key for every day and, when the person sets it up, a se
 - **The choice is the person's, message by message.** *With my fingerprint* is off when the app starts, and then stays as the
   person left it in that project. A message sent with it and changed without it counts as an everyday one again.
 - **What a device is comes from the phone's own list**, from the approvals that a device it trusts has signed, not from the
-  hub's list. A device that is not in it is shown as unknown, with its code only, which is made from its key. (The name of the
-  computer whose code was typed, and that of a new device that is to be let in, is the one the hub gave at that moment. One that looks like a
+  hub's list. A device that is not in it is shown as unknown, with its code only, which is made from its key. (A device's name is
+  one the hub gave, to the phone or to the computer that let the device in. One that looks like a
   device's code is not shown, however it is taken apart. Of any other at most 15 letters and digits are: a code has 16.)
 - **What the person took out on the phone is out there at once**, with those it had let in, also when the hub says that it is
   done and then leaves the signature out of its list. The same goes for the fingerprint key itself: when it is turned off, the
   devices it had let in go here with it. The settings name them before.
-- **A long list of devices has an end for the phone.** It looks at 500 of the hub's list at most, first at those it knows itself ([what that leaves](#what-the-review-left-open)).
+- **A long list of devices has an end for the phone.** It looks at 500 of the hub's list at most, first at those it knows itself, then at
+  the active ones, the newest first, and last at those that are out. The signature of an approval is checked once each time the list is read.
 - **An answer belongs to the command this phone signed.** The phone goes by the id in its own signature, not by the one the hub says
-  back, so an old "done" does not pass for an answer to a new command. The id is noted before the command leaves the phone. An answer that
-  comes after the app has stopped waiting is told only while the person has asked for nothing else, and then with what it is about and when
-  that was asked. Six minutes after a command its id is forgotten.
-  Two commands under way at once are [still open](#what-the-review-left-open).
+  back, so an old "done" does not pass for an answer to a new command. The id is noted before the command leaves the phone. Each notice about a
+  command names it, and stands by itself: "done" for one never takes the place of "not known" or "not done" of another. An answer that
+  comes after the app has stopped waiting is told with the time of the command, and only while the person has asked for nothing else or the notice that nothing is
+  known of it still stands. Six minutes after a command its id is forgotten.
 - **What the hub says about sending is not how it went.** When the hub breaks off or reports a fault, the app waits a little for the
   computer's answer and then says that it is not known. When the hub says that it did not take a command, the app says that this is only the
-  hub's word, and to look before trying again.
+  hub's word, and to look before trying again. The same goes for a device that is let in or taken out: once that is signed, the app says that it is
+  not certain, and to look at the list on a computer. The fingerprint is not asked for only to hear how a command went.
 - **The hub's words are not shown.** When it refuses, the app says so in a sentence of its own. An id that is not one of a project is left
   out, and a project's id is shown only after a board of it was opened.
 - **What a chat asks is never replaced.** The app says the computer's own reasons ("stopped", "usage limit") in the phone's
@@ -291,24 +293,14 @@ A phone has another key besides those it signs with: the one that *opens* what i
 A separate AI chat reviewed the code in four rounds in December 2026. After the last one, on 24 December, nothing that it rated critical or
 high was open. This was, and stays here until it is closed.
 
-Of medium weight:
-
-- **Two commands from the phone under way at once**: its short "done" does not say which of them it is about, so it can be
-  the first one's while the second was not done. Look at the board: a chat that still works is shown there as working.
-
-Small:
+The one point of medium weight, about two commands from the phone under way at once, is closed since, and so are the phone's small ones about
+long lists of devices, approvals, fingerprints and names. These small ones are open:
 
 - **With *Full authority* on**, the holds on words from the phone's everyday key have gaps: they can reach a chat that asks for a right, and
   the manager is not always held back on a task that they name. Who wants to lean on these holds leaves *Full authority* off.
 - **The hub's list of devices has no end.** Devices that were taken out stay in it, and a computer that you let in can make it large. Commands that
   a device had sent before it was taken out are still handed on; the computers refuse them.
 - **The first start of a newer hub on a full disk fails** until there is room; nothing is lost ([before an update](deploy.md#updates)).
-- **With hundreds of devices on the hub**, the phone may not notice a new computer (pair the phone again, with that computer's code), and its settings
-  and the look at the list can take long.
-- **"The hub did not take it", about approving a device**, is only the hub's word. Look at the list of devices on a computer.
-- **The phone may ask for the fingerprint several times** to connect when the hub reports faults. Nothing but a sign-in is signed by that; *Cancel* is safe.
-- **The name of a device that a computer approved** is shown on the phone as the hub gave it to that computer. Take a code only from the
-  screen of the device it belongs to, never from a name.
 - **When Android ends the app altogether**, the notifications that are there already are not covered until it starts again, also when the
   phone was taken out meanwhile.
 - **A project that made room on the hub and is made again** sends no new events to devices that stay connected, until they connect anew. No app

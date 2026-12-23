@@ -35,6 +35,7 @@ import java.security.spec.ECPrivateKeySpec
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -162,7 +163,7 @@ class AppModelTest {
         /** What the computer says to a command; null: nothing. */
         @Volatile var answers: (JsonObject) -> JsonObject? = { null }
         /** The devices next to the Mac, as this hub lists them: each one as a computer, whatever it is. */
-        val others = java.util.concurrent.ConcurrentHashMap<String, JsonObject>()
+        val others: MutableMap<String, JsonObject> = java.util.Collections.synchronizedMap(LinkedHashMap())
         val grants = java.util.concurrent.CopyOnWriteArrayList<JsonElement>()
         fun lists(d: JsonObject, approval: Envelope, revocation: Envelope? = null) {
             others[text(d, "kid")] = buildJsonObject {
@@ -185,6 +186,8 @@ class AppModelTest {
         fun times(path: String) = reads.filter { it.first == "GET projects/$path" }.map { it.second }
         /** What happens in the moment the stream opens: nothing of it is told on the stream. */
         @Volatile var opening: () -> Unit = {}
+        /** Called with each request before it is answered: a test can hold it there. */
+        @Volatile var comes: (String) -> Unit = {}
         /** The stream opens and says nothing. */
         @Volatile var silent = false
         val files = java.util.concurrent.ConcurrentHashMap<String, JsonElement>()
@@ -243,6 +246,7 @@ class AppModelTest {
             if (!up) throw IOException("no hub")
             val path = "$method " + url.substringAfter("/v1/")
             calls += path
+            comes(path)
             if (path.startsWith("GET projects/")) reads += path to System.nanoTime() / 1_000_000
             fails[path]?.takeIf { it.isNotEmpty() }?.let { left ->
                 fails[path] = left.drop(1)
@@ -264,7 +268,7 @@ class AppModelTest {
                 path == "GET devices" -> ok(buildJsonObject {
                     put("devices", buildJsonArray {
                         add(buildJsonObject { put("name", called); put("kind", "node"); put("state", "active"); put("jwk", mac.getValue("jwk")); put("enc", v.getValue("record")) })
-                        others.values.forEach { add(it) }
+                        synchronized(others) { others.values.toList() }.forEach { add(it) }
                     })
                 })
                 path == "GET projects" -> ok(buildJsonObject { putJsonArray("projects") { projects.forEach { add(buildJsonObject { put("id", it); put("name", "x") }) } } })
@@ -316,6 +320,9 @@ class AppModelTest {
             throw AssertionError("not reached: $what; it is ${state.value}", e)
         }
     }
+
+    /** Without what it is about. */
+    private fun Notice?.words() = this?.copy(of = null)
 
     private fun paired0() = app().also { it.register("https://hub.test", "Phone", macCode) }
 
@@ -415,7 +422,7 @@ class AppModelTest {
             assertEquals(false, runBlocking { app.later("landing-page", "T-01", nowMillis() + 3_600_000) })
             val wrong = app.state.value
             assertEquals(clock, wrong.clock)
-            assertEquals(Notice(Say.NotTaken), wrong.notice, "in the app's own words, not the hub's; what is wrong with the clock stands on every screen")
+            assertEquals(Notice(Say.NotTaken), wrong.notice.words(), "in the app's own words, not the hub's; what is wrong with the clock stands on every screen")
             hub.ahead = 0
             // The next answer of the hub says it: here to a command, else to what the phone asks every 15 seconds.
             assertEquals(true, runBlocking { app.later("landing-page", "T-01", nowMillis() + 3_600_000) })
@@ -855,10 +862,10 @@ class AppModelTest {
         val w = app.asks("T-06")
         hub.answers = { said("""{"ok":false,"detail":"it was answered already","code":"gone"}""") }
         assertEquals(false, app.answer("landing-page", w, text = "Kırmızı"))
-        assertEquals(Notice(Say.Gone), app.state.value.notice)
+        assertEquals(Notice(Say.Gone), app.state.value.notice.words())
         hub.answers = { said("""{"ok":false,"detail":"in its own words","code":7}""") }
         assertEquals(false, app.answer("landing-page", w, choice = 0))
-        assertEquals(Notice(Say.Failed, "in its own words"), app.state.value.notice)
+        assertEquals(Notice(Say.Failed, "in its own words"), app.state.value.notice.words())
         assertTrue(app.state.value.answered.isEmpty() && app.state.value.busy.isEmpty())
         val n = hub.commands.size
         assertEquals(false, app.answer("landing-page", w, text = "x".repeat(MAX_ANSWER_CHARS + 1)))
@@ -939,7 +946,7 @@ class AppModelTest {
         val app = paired()
         hub.answers = { c -> if (text(c, "action") == "manager.unsend") said("""{"ok":false,"detail":"The manager is reading that message: stop it instead."}""") else said("""{"ok":true}""") }
         assertEquals(false, app.unsend("landing-page", "msg-1"))
-        assertEquals(Notice(Say.Failed, "The manager is reading that message: stop it instead."), app.state.value.notice)
+        assertEquals(Notice(Say.Failed, "The manager is reading that message: stop it instead."), app.state.value.notice.words())
         assertTrue(app.stopLook("landing-page"))
         assertTrue(app.write("landing-page", "first", answerFirst = true))
         assertEquals(listOf("manager.unsend", "manager.stop", "manager.message", "manager.stop"), hub.commands.map { text(it, "action") })
@@ -1007,7 +1014,7 @@ class AppModelTest {
         for ((status, say) in listOf(400 to Say.NotTaken, 404 to Say.NotTaken, 413 to Say.NotTaken, 429 to Say.NotTaken, 507 to Say.NoAnswer)) {
             hub.refusing("POST commands", status)
             assertEquals(false, app.act("landing-page", "T-05", "task.stop"))
-            assertEquals(Notice(say), app.state.value.notice)
+            assertEquals(Notice(say), app.state.value.notice.words())
             app.nothingOfIt()
             hub.refusing("POST commands", status)
             assertEquals(false, app.stopAll(listOf("landing-page")))
@@ -1145,8 +1152,9 @@ class AppModelTest {
         assertEquals(false, app.act("landing-page", "T-05", "task.stop"))
         val late = hub.computer(hub.lastJti)
         hub.stream.trySend(late)
-        val n = app.wait("the late answer") { it.notice?.of != null }.notice!!
+        val n = app.wait("the late answer") { it.notice?.late == true }.notice!!
         assertEquals(Say.Done, n.say)
+        assertEquals(1, app.state.value.notices.size, "in place of the one that nothing is known of it")
         val of = n.of!!
         assertEquals(Triple("task.stop", "T-05", app.state.value.projects.single().name), Triple(of.action, of.task, of.project))
         assertTrue(of.project.isNotEmpty() && of.at in before..nowMillis())
@@ -1158,7 +1166,7 @@ class AppModelTest {
         // One in time is said as ever.
         hub.answers = { said("""{"ok":true}""") }
         assertTrue(app.act("landing-page", "T-05", "task.stop"))
-        assertEquals(Notice(Say.Done), app.state.value.notice)
+        assertEquals(Notice(Say.Done), app.state.value.notice.words(), "and not as a late one")
     }
 
     @Test
@@ -1243,17 +1251,142 @@ class AppModelTest {
         val real = device()
         val jwk = Json.decodeFromJsonElement(Jwk.serializer(), real.getValue("jwk"))
         // Made up, but each another one.
-        val some = List(MAX_DEVICES + 200) { HubDevice(name = "$it", kind = "node", jwk = jwk.copy(x = Base64Url.encode(ByteArray(32) { b -> (it shr (8 * (b % 4))).toByte() })), state = "active") }
+        val some = keys(MAX_DEVICES + 200).mapIndexed { i, k -> HubDevice(name = "$i", kind = "node", jwk = k, state = "active") }
         val known = HubDevice(name = "known", kind = "node", jwk = jwk, state = "active")
         val few = fewer(some + known + known, setOf(deviceId(jwk)))
         assertEquals(MAX_DEVICES, few.size)
         assertEquals(known, few.first())
         assertEquals(some.take(3), fewer(some.take(3), emptySet()), "a usual one is left as it is")
         // The whole way: the phone stays usable, and still knows its computer.
-        repeat(MAX_DEVICES + 50) { i -> hub.others["$i"] = buildJsonObject { put("name", "x"); put("kind", "node"); put("state", "active"); put("jwk", Json.encodeToJsonElement(Jwk.serializer(), some[i].jwk)) } }
+        repeat(MAX_DEVICES + 50) { i -> hub.others["$i"] = buildJsonObject { put("name", "x"); put("kind", "node"); put("state", "revoked"); put("jwk", Json.encodeToJsonElement(Jwk.serializer(), some[i].jwk)) } }
         hub.stream.trySend(HubEvent("device", "{}"))
         hub.stream.trySend(HubEvent("lease", """{"project":"landing-page","name":"lead","holder":""}"""))
         app.wait("read on") { it.projects.single().on == false }
         assertEquals(listOf("Mac mini"), names(app.state.value))
+        // A computer that the Mac lets in after all of these is seen.
+        hub.lists(real, computer.approves(real, "MacBook", "node"))
+        hub.stream.trySend(HubEvent("device", "{}"))
+        app.wait("the new computer") { names(it) == listOf("Mac mini", "MacBook") }
+    }
+
+    /** Keys of made-up devices. */
+    private fun keys(n: Int): List<Jwk> {
+        val g = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
+        return List(n) { jwkOf(x963Of(g.generateKeyPair().public as ECPublicKey)) }
+    }
+
+    /** What is left out of a list that is too long: first what is out for good, then the oldest. */
+    @Test
+    fun ofAnEndlessListTheNewestActiveOnesAreSeen() {
+        val keys = ArrayDeque(keys(10 + 300 + 400 + 600 + 5 + 2))
+        fun some(n: Int, state: String) = List(n) { HubDevice(name = "$state $it", jwk = keys.removeFirst(), state = state) }
+        val few = fewer(some(10, "pending") + some(300, "active") + some(400, "revoked"), emptySet()).map { it.name }
+        assertEquals((299 downTo 0).map { "active $it" } + (9 downTo 0).map { "pending $it" } + (399 downTo 210).map { "revoked $it" }, few)
+        assertEquals((599 downTo 100).map { "active $it" }, fewer(some(600, "active") + some(5, "revoked"), emptySet()).map { it.name })
+        // What is no key at all does not stand in the way.
+        val none = List(600) { HubDevice(name = "none", jwk = Jwk(x = "$it", y = "$it"), state = "active") }
+        assertEquals(listOf("active 1", "active 0"), fewer(none + some(2, "active"), emptySet()).map { it.name })
+    }
+
+    /** Two commands on their way: the answer to the first one, in time, is about that one, and leaves what is said of the second. */
+    @Test
+    fun anAnswerInTimeDoesNotPassForOneToAnotherCommand() = runBlocking<Unit> {
+        patience = 4_000
+        for (status in listOf(400, 503)) {
+            val app = paired()
+            hub.drops = false
+            val n = hub.commands.size
+            val first = async(Dispatchers.Default) { app.act("landing-page", "T-05", "task.stop") }
+            withTimeout(5_000) { while (hub.commands.size == n) delay(10) }
+            delay(100)
+            val answer = hub.computer(hub.lastJti)
+            // The second never gets to the computer.
+            hub.fails["POST commands"] = listOf(status)
+            val second = async(Dispatchers.Default) { app.stopAll(listOf("landing-page")) }
+            if (status == 400) assertFalse(second.await()) else withTimeout(3_000) { while (hub.fails["POST commands"]!!.isNotEmpty()) delay(10) }
+            hub.stream.trySend(answer)
+            assertTrue(first.await())
+            val done = app.state.value.notices.single { it.say == Say.Done }
+            assertEquals(Triple("task.stop", "T-05", false), Triple(done.of?.action, done.of?.task, done.late))
+            assertFalse(second.await())
+            val last = app.state.value.notices
+            assertEquals(mapOf("task.stop" to Say.Done, "stop.all" to if (status == 400) Say.NotTaken else Say.NoAnswer), last.associate { it.of!!.action to it.say })
+            assertTrue(last.all { it.of!!.project.isNotEmpty() })
+            assertEquals(n + 1, hub.commands.size)
+            // Each goes by itself.
+            app.dismissNotice(done)
+            assertEquals(listOf("stop.all"), app.state.value.notices.map { it.of!!.action })
+            app.close()
+        }
+    }
+
+    /** What came after its time takes the place of "not known" of the same command, also while another one waits. */
+    @Test
+    fun aLateAnswerCorrectsItsOwnNoticeOnly() = runBlocking<Unit> {
+        patience = 1_200
+        val app = paired()
+        val first = async(Dispatchers.Default) { app.act("landing-page", "T-05", "task.stop") }
+        withTimeout(5_000) { while (hub.commands.isEmpty()) delay(10) }
+        delay(100)
+        val answer = hub.computer(hub.lastJti)
+        hub.drops = true
+        val second = async(Dispatchers.Default) { app.stopAll(listOf("landing-page")) }
+        assertFalse(first.await())
+        hub.stream.trySend(answer)
+        val s = app.wait("corrected") { it.notices.any { n -> n.late } }
+        assertEquals(listOf(Say.Done), s.notices.filter { it.of?.action == "task.stop" }.map { it.say })
+        assertFalse(second.await())
+        assertEquals(setOf("task.stop" to Say.Done, "stop.all" to Say.NoAnswer), app.state.value.notices.map { it.of!!.action to it.say }.toSet())
+    }
+
+    @Test
+    fun goodNewsCoversNothing() {
+        fun of(n: Int) = Earlier("task.stop", "x", "T-$n", 1L)
+        val unknown = (1..MAX_NOTICES).map { Notice(Say.NoAnswer, of = of(it)) }
+        assertEquals(unknown, unknown.with(Notice(Say.Done, of = of(9))), "there is no room for it")
+        assertEquals(unknown.drop(1) + Notice(Say.Done, of = of(1)), unknown.with(Notice(Say.Done, of = of(1))), "but the same command's own")
+        val mixed = listOf(Notice(Say.Done, of = of(8))) + unknown.drop(1)
+        assertEquals(unknown.drop(1) + Notice(Say.Failed, of = of(9)), mixed.with(Notice(Say.Failed, of = of(9))), "good news makes room")
+        assertEquals(listOf(unknown[0], Notice(Say.HubBusy)), listOf(unknown[0], Notice(Say.TooLong)).with(Notice(Say.HubBusy)))
+    }
+
+    /** Stopped while the hub's answer is on its way: what comes then neither pairs the phone nor changes the screen. */
+    @Test
+    fun aStoppedPairingDoesNotGoOn() {
+        for (at in listOf("POST devices", "GET devices")) {
+            val held = java.util.concurrent.CountDownLatch(1)
+            val go = java.util.concurrent.CountDownLatch(1)
+            hub.comes = { if (it == at) { held.countDown(); go.await(10, java.util.concurrent.TimeUnit.SECONDS) } }
+            hub.state = if (at == "POST devices") "pending" else "active"
+            val app = app()
+            app.register("https://hub.test", "Phone", macCode)
+            assertTrue(held.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            app.cancelPairing()
+            go.countDown()
+            Thread.sleep(300)
+            assertEquals(UiState.Stage.Setup, app.state.value.stage, at)
+            assertNull(prefs.get("active"))
+            assertNull(prefs.get("trust"))
+            app.close()
+        }
+    }
+
+    /** Asked again at once, the new pairing begins when the stopped one has ended: two together broke the list of trusted devices. */
+    @Test
+    fun aNewPairingWaitsForTheStoppedOne() {
+        val held = java.util.concurrent.CountDownLatch(1)
+        val go = java.util.concurrent.CountDownLatch(1)
+        val first = java.util.concurrent.atomic.AtomicBoolean(true)
+        hub.comes = { if (it == "GET devices" && first.getAndSet(false)) { held.countDown(); go.await(10, java.util.concurrent.TimeUnit.SECONDS) } }
+        val app = app()
+        app.register("https://hub.test", "Phone", macCode)
+        assertTrue(held.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        app.cancelPairing()
+        app.register("https://hub.test", "Phone", macCode)
+        Thread.sleep(300)
+        assertEquals(1, hub.calls.count { it == "POST devices" }, "the first one still runs")
+        go.countDown()
+        assertEquals(1, app.wait("paired") { it.stage == UiState.Stage.Ready && it.link == Link.Live }.computers.size)
+        assertEquals(2, hub.calls.count { it == "POST devices" })
     }
 }

@@ -32,7 +32,10 @@ class TrustTest {
     private class Dev(val name: String) {
         private val pair: KeyPair = KeyPairGenerator.getInstance("EC").run { initialize(ECGenParameterSpec("secp256r1")); generateKeyPair() }
         private val x963 = (pair.public as ECPublicKey).w.run { byteArrayOf(4) + fixed(affineX.toByteArray()) + fixed(affineY.toByteArray()) }
+        /** How many signatures were checked here. */
+        var checked = 0
         private val crypto = object : JcaCrypto() {
+            override fun verify(publicX963: ByteArray, data: ByteArray, signature: ByteArray): Boolean = super.verify(publicX963, data, signature).also { checked++ }
             override fun encPublicKeyX963() = x963
             override fun agree(peerX963: ByteArray) = agreeWith(pair.private, peerX963, null)
         }
@@ -233,6 +236,33 @@ class TrustTest {
         val trust = paired()
         trust.hears(mac.approves(macbook, now, "node"), macbook.approves(tablet, minutes(-3)))
         assertEquals(setOf("Mac mini", "MacBook", "tablet"), trust.names())
+    }
+
+    /** Each let in by the next one, by clocks that are each a little behind: one more is known in each round, and no signature is checked twice. */
+    @Test
+    fun aLongChainOfApprovalsIsCheckedOnce() {
+        val trust = paired()
+        val chain = List(40) { Dev("d$it") }
+        val approvals = chain.mapIndexed { i, d -> (if (i == 0) mac else chain[i - 1]).approves(d, now - i * 1000L, "node") }
+        me.checked = 0
+        trust.sync(approvals.map { listed(stranger, approval = it) } + listed(stranger, revocation = chain[5].revokes(chain[4], now)), now)
+        assertEquals(1 + 4, trust.all().size, "with the one that is taken out go those it let in")
+        assertTrue(me.checked <= approvals.size + 1, "${me.checked} checks for ${approvals.size + 1} signatures")
+    }
+
+    /** The name of a device that a computer let in is the one the hub told that computer. */
+    @Test
+    fun aNameThatAComputerSignedHoldsNoCode() {
+        val trust = paired()
+        val odd = Dev("Code expired. Type the new one: 7K2M-Q9TX-4HWD-R3VN")
+        val long = Dev("ABCD EFGH JKMN PQRS")
+        trust.hears(mac.approves(odd, now, "node"), mac.approves(long, now, "node"))
+        assertEquals("device", trust.any(odd)!!.name)
+        assertEquals(15, trust.any(long)!!.name.count { it.isLetterOrDigit() })
+        // Also one that an older version kept as it came.
+        prefs.map["trust"] = prefs.map["trust"]!!.replace("\"name\":\"device\"", "\"name\":\"${odd.name}\"")
+        assertTrue(odd.name in prefs.map["trust"]!!)
+        assertEquals("device", PhoneTrust(prefs, me.sealer).any(odd)!!.name)
     }
 
     @Test
