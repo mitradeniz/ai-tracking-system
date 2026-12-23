@@ -95,8 +95,8 @@ enum class Clock { Right, Ahead, Behind }
 /** A computer this phone believes, and the code that its screen shows. */
 data class ComputerView(val name: String, val code: String)
 
-/** A message on its way: its new images go to the hub first ("sent" of "images"), then the computer is asked to take it. */
-data class Writing(val sent: Int, val images: Int, val asked: Boolean = false)
+/** A message on its way: its new images go to the hub first ("sent" of "images"), then the computer is asked to take it. "confirming": the person is asked first, and nothing is on its way yet. */
+data class Writing(val sent: Int, val images: Int, val asked: Boolean = false, val confirming: Boolean = false)
 
 data class UiState(
     val stage: Stage = Stage.Setup,
@@ -756,12 +756,14 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         }
     }
 
-    override suspend fun write(project: String, text: String, attached: List<Attached>, editing: String?, answerFirst: Boolean): Boolean {
+    override suspend fun write(project: String, text: String, attached: List<Attached>, editing: String?, answerFirst: Boolean, finger: Boolean): Boolean {
         // The computer would cut it.
         if (text.length > MAX_ANSWER_CHARS) return false.also { say(Say.TooLong) }
         if (attached.size > MAX_IMAGES) return false.also { say(Say.TooManyImages) }
         val new = attached.count { it is Attached.New }
-        if (project in _state.getAndUpdate { if (project in it.writing) it else it.copy(writing = it.writing + (project to Writing(0, new))) }.writing) return false
+        if (project in _state.getAndUpdate { if (project in it.writing) it else it.copy(writing = it.writing + (project to Writing(0, new, confirming = finger))) }.writing) return false
+        // What was said of the try before ("nothing was sent") is not about this one.
+        dismissNotice()
         // It goes on when the screen is left or turned.
         return scope.async {
             try {
@@ -769,18 +771,11 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 // All of them before the first is sent. Whatever made them, nothing goes with them that was written about them.
                 val clean = attached.map { a -> if (a is Attached.New) onlyThePicture(a.bytes) ?: throw NoticeException(Say.NotAnImage) else null }
                 if (clean.any { it != null && it.size > Protocol.MAX_FILE_BYTES }) throw NoticeException(Say.ImageTooLarge)
-                val refs = attached.zip(clean).map { (a, bytes) ->
-                    if (a is Attached.Kept) return@map buildJsonObject { put("id", a.id) }
-                    val r = h.putFile(project, bytes!!)
-                    wrote(project) { it.copy(sent = it.sent + 1) }
-                    buildJsonObject { put("file", r.file); put("key", r.key) }
+                val r = if (finger) confirmed(h, project, seenText(text), attached, clean, editing) else {
+                    val refs = attached.zip(clean).map { (a, bytes) -> imageOf(a, bytes) { b -> h.putFile(project, b).also { wrote(project) { it.copy(sent = it.sent + 1) } } } }
+                    wrote(project) { it.copy(asked = true) }
+                    ask(project, messageAction(editing), messageArgs(text, refs, editing))
                 }
-                wrote(project) { it.copy(asked = true) }
-                val r = ask(project, if (editing == null) "manager.message" else "manager.edit", buildJsonObject {
-                    if (editing != null) put("id", editing)
-                    put("text", text)
-                    put("images", JsonArray(refs))
-                })
                 if (r == null) say(Say.MessageUnknown) else if (!r.ok) say(refusal(r))
                 // It may have ended meanwhile: then the message is read next anyway.
                 if (r?.ok == true && answerFirst) runCatching { ask(project, "manager.stop", buildJsonObject { put("then", "answer") }, wait = 20_000, quiet = true) }
@@ -794,6 +789,36 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 _state.update { it.copy(writing = it.writing - project) }
             }
         }.await()
+    }
+
+    /** An image of a message as the computer is told of it: one it has, or where the new one is. */
+    private inline fun imageOf(a: Attached, bytes: ByteArray?, put: (ByteArray) -> FileRef): JsonObject =
+        if (a is Attached.Kept) buildJsonObject { put("id", a.id) } else put(bytes!!).let { r -> buildJsonObject { put("file", r.file); put("key", r.key) } }
+
+    private fun messageAction(editing: String?) = if (editing == null) "manager.message" else "manager.edit"
+
+    private fun messageArgs(text: String, images: List<JsonObject>, editing: String?) = buildJsonObject {
+        if (editing != null) put("id", editing)
+        put("text", text)
+        put("images", JsonArray(images))
+    }
+
+    /** The message with the key that asks for the person. They are asked before anything leaves the phone, the images too. */
+    private suspend fun confirmed(h: Hub, project: String, text: String, attached: List<Attached>, clean: List<ByteArray?>, editing: String?): CommandResult? {
+        val s = strong?.takeIf { it.view.value.on } ?: throw NoticeException(Say.NoFingerKey)
+        val to = managerOf(project) ?: throw NoticeException(Say.NoComputer)
+        val view = _state.value.projects.find { it.id == project } ?: throw NoticeException(Say.NoComputer)
+        val files = mutableListOf<Pair<FileRef, ClosedFile>>()
+        val refs = attached.zip(clean).map { (a, bytes) -> imageOf(a, bytes) { b -> h.closeFile(project, b).also { files += it }.first } }
+        val upload = suspend {
+            wrote(project) { it.copy(confirming = false) }
+            for ((ref, closed) in files) {
+                h.putFile(project, ref, closed)
+                wrote(project) { it.copy(sent = it.sent + 1) }
+            }
+            wrote(project) { it.copy(asked = true) }
+        }
+        return s.ask(to, project, messageAction(editing), messageArgs(text, refs, editing), Confirm.Message(view.name, text, attached.size, change = editing != null), files.isNotEmpty(), upload)
     }
 
     private fun wrote(project: String, change: (Writing) -> Writing) =

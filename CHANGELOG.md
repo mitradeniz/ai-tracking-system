@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- **Send a message to the manager with your fingerprint** (`mobile/`; Android): turn on *With my fingerprint* above the writing row. The system's dialog shows what is sent, and the message then counts like one written at your computer: with it the manager may also give rights, approve work, change settings and add or remove chats. It works for a change of a message too. If you do not confirm, nothing leaves the phone and your text stays. It needs the fingerprint key (Settings → Fingerprint key); sending without it works as before.
+
 ### Security
 
 - **A message from the phone without your fingerprint cannot get a right through the manager**: it no longer approves or merges work, gives a chat a permission, changes settings, adds or removes chats or drops your standing notes for such a message. It leaves these for you and says in its answer what was not done. Messages written at the computer work as before, and so does everything else you ask from the phone.

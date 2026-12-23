@@ -17,9 +17,10 @@ enum class Room(internal val lines: Int) {
 /**
  * What the person is told beside the fingerprint, in the app's language. "lead" is what decides (the answer and whose chat, the
  * code), each on a line of its own and the first the most, and stands in the dialog in any case; "text" is the rest. "own": only
- * the app's own short words, nothing that came from elsewhere.
+ * the app's own short words, nothing that came from elsewhere. "brief": stands in the dialog in place of "lead" once all was read
+ * on a page, where "text" is what counts: how it begins.
  */
-data class PersonWords(val title: String, val subtitle: String? = null, val lead: String? = null, val text: String? = null, val cancel: String, val own: Boolean = false) {
+data class PersonWords(val title: String, val subtitle: String? = null, val lead: String? = null, val text: String? = null, val cancel: String, val own: Boolean = false, val brief: String? = null) {
     /** What stands under the two lines at the top. */
     fun body(room: Room): String? = listOfNotNull(lead, text).joinToString("\n").ifEmpty { null }?.let { if (room == Room.Line) it.replace("\n", " · ") else it }
 
@@ -38,8 +39,8 @@ data class PersonWords(val title: String, val subtitle: String? = null, val lead
     /** For the dialog after all of it was read on a page. "read" says that, where there is room. What is cut is seen to be cut. */
     fun short(read: String, room: Room) = copy(
         subtitle = subtitle?.let { cut(it, SUBTITLE) },
-        lead = lead?.let { l -> if (room == Room.Line) cut(l.replace("\n", " · "), LINE) else l.lines().joinToString("\n") { cut(it, LINE) } },
-        text = read.takeIf { room == Room.Lines || lead == null },
+        lead = (brief ?: lead)?.let { l -> if (room == Room.Line) cut(l.replace("\n", " · "), LINE) else l.lines().joinToString("\n") { cut(it, LINE) } },
+        text = read.takeIf { room == Room.Lines || (brief ?: lead) == null },
     )
 
     private fun cut(s: String, most: Int): String {

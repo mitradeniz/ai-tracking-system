@@ -202,6 +202,12 @@
     <string name="chat_send">Send</string>
     <string name="chat_sending">Sending…</string>
     <string name="chat_not_now">Not sent now: send it when the connection is back.</string>
+    <string name="chat_finger">With my fingerprint</string>
+    <string name="chat_finger_on">It counts like a message written at your computer: for it the manager may also give rights, approve work and change settings.</string>
+    <string name="chat_finger_make">This needs the fingerprint key. Set it up under Settings → Fingerprint key, or write at your computer.</string>
+    <string name="chat_finger_waiting">Your fingerprint key still waits to be approved on your computer: Settings → Cloud. Until then, write there.</string>
+    <string name="chat_finger_none">This phone cannot ask for a fingerprint to sign it. Write at your computer.</string>
+    <string name="chat_confirming">Waiting for your fingerprint. Nothing has been sent yet.</string>
     <!-- Settings -->
     <string name="set_look">Look</string>
     <string name="set_language">Language</string>
@@ -284,7 +290,7 @@
     <string name="set_devices">Devices on the hub</string>
     <string name="set_remove_strong">Your fingerprint is asked for as well, to remove the fingerprint key. If you do not confirm, that key is still deleted here, and stays in the list on your computer: remove it there.</string>
     <string name="strong_name">%1$s (fingerprint)</string>
-    <string name="strong_text">A second key for what is risky: giving a chat a right, and approving or removing devices. It asks for your fingerprint every time. Answers, messages and stopping work without it, as before.</string>
+    <string name="strong_text">A second key for what is risky: giving a chat a right, and approving or removing devices. It asks for your fingerprint every time. Answers, messages and stopping work without it, as before; a message to the manager can have it when you want.</string>
     <string name="strong_make">Set up the fingerprint key</string>
     <string name="strong_again">Make a new one</string>
     <string name="strong_gone">The fingerprints on this phone changed, so the old key signs nothing any more. Make a new one, and remove the old one on your computer: Settings → Cloud.</string>
@@ -294,7 +300,7 @@
     <string name="strong_waiting">Now approve this key on your computer</string>
     <string name="strong_waiting_text">On your computer, open Settings → Cloud and type this code. It says that this device asks for a fingerprint each time: tick that box and approve again. It is not the code of the phone itself.</string>
     <string name="strong_on">On</string>
-    <string name="strong_on_text">Your fingerprint is asked for each time you give a right, or approve or remove a device. The first time after a while it is asked for twice: once to connect.</string>
+    <string name="strong_on_text">Your fingerprint is asked for each time you give a right, approve or remove a device, or send the manager a message with it. The first time after a while it is asked for twice: once to connect.</string>
     <string name="strong_turn_off">Turn off the fingerprint key</string>
     <string name="strong_turn_off_text">The key is removed from the hub and deleted here. To have one again, approve a new code on your computer.</string>
     <string name="strong_turn_off_yes">Yes, turn it off</string>
@@ -341,7 +347,14 @@
     <string name="finger_unknown">This phone knows only its code.</string>
     <string name="finger_read">You have just read all of it on the page before.</string>
     <string name="finger_turn_off">Turn off the fingerprint key</string>
+    <string name="finger_message">Message to the manager</string>
+    <string name="finger_message_change">Change your message</string>
+    <string name="finger_images">Images: %1$d</string>
+    <string name="finger_only_images">Images: %1$d, no text</string>
+    <string name="finger_begins">“%1$s”</string>
     <string name="say_not_confirmed">Not confirmed, so nothing was sent.</string>
+    <string name="say_no_finger_key">There is no approved fingerprint key on this phone, so nothing was sent.</string>
+    <string name="say_too_slow">The images took too long, so your message was not sent. It is still in the field: try again with a better connection.</string>
     <string name="say_finger_locked">Too many wrong fingerprints. Lock the phone, open it with your PIN, and try again.</string>
     <string name="say_key_gone">The fingerprints on this phone changed, so the key does not work any more. Nothing was sent. Make a new one in the settings.</string>
     <string name="say_key_failed">The phone's key store did not answer, so nothing was sent. Try again.</string>

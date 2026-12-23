@@ -127,11 +127,19 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
     /** The computer that manages the project now, as the hub says; null when none does: it is off, or not connected. */
     suspend fun lead(project: String): String? = text(call("GET", "v1/projects/$project/leases/lead"), "holder")?.ifEmpty { null }
 
-    /** Sends a command signed by this phone and closed for the computer it is for; returns its id. */
-    suspend fun command(to: TrustedDevice, project: String, action: String, args: JsonObject = JsonObject(emptyMap()), what: Confirm? = null): String {
+    /**
+     * Sends a command signed by this phone and closed for the computer it is for; returns its id. "first": done once this is
+     * signed and before it goes. "uploads": that puts images on the hub, so what is signed holds longer.
+     */
+    suspend fun command(to: TrustedDevice, project: String, action: String, args: JsonObject = JsonObject(emptyMap()), what: Confirm? = null, uploads: Boolean = false, first: (suspend () -> Unit)? = null): String {
         val enc = to.enc ?: throw NoticeException(Say.NotReady)
-        val env = signer.envelope("command", to.kid, sealer.commandBody(to.kid, enc, project, action, args), nowMillis(), what)
+        val made = nowMillis()
+        val env = signer.envelope("command", to.kid, sealer.commandBody(to.kid, enc, project, action, args), made, what, uploads)
         if (env.payload.length > Protocol.MAX_PAYLOAD_CHARS) throw NoticeException(Say.TooLong)
+        if (first != null) {
+            first()
+            if (uploads && nowMillis() - made >= Protocol.MAX_VALIDITY_MS) throw NoticeException(Say.TooSlow)
+        }
         return text(call("POST", "v1/commands", wrapped("envelope", env)), "jti") ?: throw HubException(502, "no answer")
     }
 
@@ -139,10 +147,13 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
     suspend fun result(jti: String): JsonObject? = (call("GET", "v1/commands/$jti", again = !signer.strong) as? JsonObject)?.get("result") as? JsonObject
 
     /** Puts an image on the hub, closed; what is returned goes in a command. */
-    suspend fun putFile(project: String, bytes: ByteArray): FileRef {
-        val (ref, closed) = sealer.closeFile(project, bytes)
+    suspend fun putFile(project: String, bytes: ByteArray): FileRef = closeFile(project, bytes).let { (ref, closed) -> ref.also { putFile(project, it, closed) } }
+
+    /** Only closes it: where it will be can be signed before anything leaves the phone. */
+    fun closeFile(project: String, bytes: ByteArray): Pair<FileRef, ClosedFile> = sealer.closeFile(project, bytes)
+
+    suspend fun putFile(project: String, ref: FileRef, closed: ClosedFile) {
         call("PUT", "v1/projects/$project/files/${ref.file}", json.encodeToJsonElement(ClosedFile.serializer(), closed))
-        return ref
     }
 
     /** Takes a file a computer put there for this phone: opened, and gone from the hub. */

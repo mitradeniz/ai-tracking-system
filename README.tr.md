@@ -437,7 +437,7 @@ Sonra 2. ve 3. adımlar yukarıdaki gibi; ikisinde de hub adresi `http://localho
 - **Hub okuyamaz.** Görevlerin, konuşmaların, görsellerin ve komutların onayladığın cihazlar için şifrelenir (P-256, AES-256-GCM).
 - **Hub emir veremez.** Bilgisayarın yalnız güvendiği bir cihazın imzaladığını yapar; bir kez yapar ve beş dakikadan eskisini yapmaz. Güven senin yazdığın koddan gelir, asla hub'dan değil.
 - **Kaybolan telefon** bilgisayardan çıkarılır (**İptal et**). Anahtarı telefondan kopyalanamaz ve sonradan yazılanlar ona kapalıdır.
-- **Riskli işler parmak ister.** Bir sohbete izin vermek ve bir cihazı almak ya da çıkarmak için bilgisayar gerekir ya da telefonda her seferinde parmak izini isteyen ikinci bir anahtar.
+- **Riskli işler parmak ister.** Bir sohbete izin vermek ve bir cihazı almak ya da çıkarmak için bilgisayar gerekir ya da telefonda her seferinde parmak izini isteyen ikinci bir anahtar. Yöneticiye yazdığın mesajı da onunla gönderebilirsin; o zaman bilgisayarda yazılmış gibi sayılır.
 - **Hub'ın gördükleri**: cihaz adları, proje kimlikleri, ne zaman, ne kadar ve hangi adresten gönderildiği.
 - **Bunun engellemediği**: tam erişimli bir sohbet senin adına çalışır ve bilgisayarının anahtarlarını alabilir.
 - **Ne kadar güvenmeli**: ayrı bir yapay zekâ sohbeti Aralık 2026'da kodu inceledi ve yukarıdakilere henüz tam uymayan yerler buldu. Bunlar tek tek kapatılıyor; bitenler [değişiklik günlüğünde](CHANGELOG.md). Kodu bir güvenlik uzmanı incelemedi.

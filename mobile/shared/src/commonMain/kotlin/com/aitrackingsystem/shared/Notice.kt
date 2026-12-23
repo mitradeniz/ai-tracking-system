@@ -61,6 +61,12 @@ enum class Say {
     /** The key that asks for the person: they did not confirm, so nothing was sent. */
     NotConfirmed,
 
+    /** It was to be signed by the key that asks for the person, and there is none that a computer let in. Nothing was sent. */
+    NoFingerKey,
+
+    /** The images took longer than what was signed for them holds: the message was not sent. */
+    TooSlow,
+
     /** Too many wrong fingerprints: the phone takes none for now. */
     FingerLocked,
 
