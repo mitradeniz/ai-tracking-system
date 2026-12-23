@@ -9,7 +9,7 @@ The design keeps the hub, the one part on the internet, from being able to do th
 |--------|---------------|
 | The hub is taken over | It cannot make a computer run anything: commands are signed by the sending device and checked by the computer against keys **it** trusts. It cannot add a key to that list either: a new key is trusted only when the person types, on that computer, the code the new device shows (made from the device's own key, 80 bits, so the hub cannot offer another key for it), or by an approval signed by another computer or a strong key that the computer already trusts. It cannot read tasks, conversations or commands, nor show the phone a false board: content is encrypted for the devices the person approved and signed by the computer that wrote it (the phone takes none from another phone). What it can do: delay or drop messages (a revocation too), hold back news (the phone shows when the board was written), see who, when and how much, and tell two computers that each of them manages a project. |
 | A session token is stolen | It gives the hub's own view: closed content, sizes and times (until it expires, 12 hours, or the device is revoked). It does not allow reading content or sending a command: the hub checks that a command is signed by the session's own device, and the computer checks it again. |
-| A phone or laptop is lost | Revoke it from a computer (or from a phone with a strong key): the hub ends its sessions and streams and takes nothing from it any more, and computers drop its key and every key it approved, at once or when they are next on. What is published from then on is encrypted with a new key that it does not get; what it could read before, it may have kept. Keys on phones live in the Secure Enclave / Android Keystore and are not exportable. |
+| A phone or laptop is lost | Revoke it from a computer (or from a phone with a strong key): the hub ends its sessions and streams and takes nothing from it any more, and computers drop its key and every key it approved, at once or when they are next on. What is published from then on is encrypted with a new key that it does not get; what it could read before, it may have kept. The keys a phone signs with live in the Secure Enclave / Android Keystore and are not exportable. So does the key that opens what is closed for it, but not on Android 12: there it is in the app's own folder, closed with a key from the Keystore ([why, and what that risks](#android-12-the-encryption-key-is-in-the-app)). |
 | A captured envelope is sent again | Each has a unique id and expires within 5 minutes; verifiers remember ids until they expire. A computer writes a command's id down before it runs it, so a restart does not make it run again. An old approval sent again does not bring back a device that was taken out since. |
 | Somebody has the unlocked phone, or its key | They can do what the phone can: read, answer, write, stop. They cannot let a device of their own in, nor take the person's computers out: approving and revoking others takes a computer or a *strong* key. The hub refuses it and writes the try into its audit log; each computer, and each phone for its own list, checks it again, so a hub that was taken over changes nothing about it. The phone can take itself out. |
 | A phone passes for a computer | A device says itself what it is, and the hub could change that. So the person confirms "it is a computer" when they type its code (a box that is never ticked by itself); without that it is not let in. If the hub calls a computer a phone, it is not let in as a computer either. |
@@ -142,11 +142,26 @@ What it does not do:
 - When the phone is taken out and the person does not confirm for the second key, that key is deleted on the phone and
   stays in the list on the hub until it is removed on a computer. Nobody can sign with it.
 
-**Android 12: the encryption key is in the app.** Neither signing key is touched by this. On Android 12 the Keystore loses one of its 15 places
-at each key agreement, for all apps, until a restart. So there the key that *opens* what is closed for the phone lies in the
-app's own folder (never in a backup), closed with a key that stays in the Keystore. The risk: while the app uses it, it is
-in the app's memory, so somebody who controls the running app (a rooted phone, malware with the system's rights) can copy it and read what the
-computers write for this phone until it is taken out. They cannot sign with it. From Android 13 on it does not leave the Keystore.
+### Android 12: the encryption key is in the app
+
+A phone has another key besides those it signs with: the one that *opens* what is closed for the phone.
+
+| | keys it signs with | key that opens |
+| --- | --- | --- |
+| Android 13 and newer | Android Keystore | Android Keystore |
+| Android 12 and 12L | Android Keystore | the app's own folder, closed (AES-256-GCM) with a key that is in the Keystore |
+
+- **Why.** Android 12's Keystore has 15 places for work under way. On phones whose key hardware is older than KeyMint, each use of
+  a key like the one that opens takes a place and never gives it back. When all are gone, no app on the phone can use its keys until
+  a restart. This happened on a real phone. The key that closes the file does not have this fault.
+- **What still holds.** The keys the phone signs with cannot be exported on any version, so nobody can take them away and
+  send commands as this phone. The folder is never in a backup, and a copy of it alone opens nothing.
+- **What is left as a risk.** While the app uses the key, it is in the app's memory. Somebody who controls the running app (a rooted
+  phone, malware with the system's rights) can copy it, and then read elsewhere what is closed for this phone, until the phone is
+  taken out. From Android 13 on they could use the key on the phone, but not take it away.
+- **Pairing once more.** A phone with Android 12 that was paired before this change has a new key that opens, and computers keep the
+  one they noted first: *Remove this phone* in the app, then pair it again. By the code the same goes for a phone that is
+  updated from Android 12 to 13, since its key is then made in the Keystore (not tried).
 
 ## Not done yet
 

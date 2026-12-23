@@ -7,13 +7,18 @@
 > for its CLI, no AI): changing, taking back, stopping, sending again, images from the picker and the camera, a
 > computer that falls silent. Tried on a real phone (Xiaomi, Android 12) against the real hub: pairing, answering a
 > question, a message with an image to the manager (the real Claude Code) and its answer, opening a chat's window and
-> stopping the chat (with a stand-in for its CLI), airplane mode, changing between Wi-Fi and mobile data, notifications while the app is closed and the phone locked. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
+> stopping the chat (with a stand-in for its CLI), airplane mode, changing between Wi-Fi and mobile data, notifications while the app is closed and the phone locked.
+> Also there, followed on the phone and in what the computer recorded, with the computer's screen looked at in the end: a message to the manager that waits in the queue
+> changed and taken back, the message being read changed (it looks again and answers the new one), holding a task back
+> for an hour, leaving a task to the manager, writing to a chat whose task is under way, stopping everything
+> (the manager and the chat were stand-ins, no AI). Not seen on the phone
+> itself: the new words of the message that was being read (the computer shows them). Not tried yet: TalkBack. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
 > off by default (see *Building*).
 
 What it does now:
 
-- **Pairing.** Makes the phone's key (Secure Enclave on iOS, Android Keystore on Android; never
-  exportable), registers on the hub and shows a code made from that key; you type it on your computer
+- **Pairing.** Makes the key the phone signs with (Secure Enclave on iOS, Android Keystore on Android; never
+  exportable) and [the one that opens what is closed for it](#the-phones-keys-on-android-12), registers on the hub and shows a code made from that key; you type it on your computer
   (Settings → Cloud → Approve a device). You type the computer's code on the phone too: so the phone
   knows your computer, and shows only what it, or a computer it approved, wrote.
 - **The eye** in the middle: whether something waits for you, and the ring of all tasks. What waits is below it as
@@ -29,6 +34,8 @@ What it does now:
   sent, and sends nothing. It tries again by itself (after 1 second, then up to 30), when it is opened, and as soon as
   the phone has another network (Wi-Fi, mobile data); what a computer answered meanwhile is asked for then.
   The last board is kept as it came from the hub, closed for this phone's key, and is not in backups.
+- **A board that could not be read** (the hub was busy, the connection broke for a moment) is asked for again by itself,
+  after 1 second, then up to 30, as long as the phone is connected (`shared/…/Unread.kt`).
 - **Removing the phone** (Settings): the phone signs its own `device.revoke`, so the hub and the computers stop
   taking its key; then it deletes its keys, the devices it believes, the hub's address and the last board,
   and starts again with a new code. When the hub cannot be told nothing is removed, unless you choose to delete
@@ -121,7 +128,8 @@ there from Android 13 on. Android 12's Keystore loses one of its 15 places at ea
 key hardware is older than KeyMint); when all are lost, every app on the phone that uses the Keystore stands still until
 the phone is restarted. This happened on a real phone. So on Android 12 that key is in the app's own folder (never in a
 backup), closed with an AES key that stays in the Keystore (`LockedKey.kt`); it is in the app's memory while it is used.
-A phone with Android 12 that was paired before has to be paired once more.
+A phone with Android 12 that was paired before has to be paired once more
+([what that risks, and why](../docs/cloud/security.md#android-12-the-encryption-key-is-in-the-app)).
 
 ## Looks and the eye
 
