@@ -158,6 +158,43 @@ describe("while somebody else has the tracker's port", () => {
     expect(statusOf()).toBe("ready");
   });
 
+  it("passes everything on to the real one that starts at the same port, for nothing", async () => {
+    await start();
+    const tells = commands();
+    const { port } = app;
+    await app.close();
+    let passed = "";
+    let answered = 0;
+    const waiting: net.Socket[] = [];
+    const between = net.createServer((s) => waiting.push(s.on("error", () => undefined).pause()));
+    between.listen(port, "127.0.0.1");
+    await once(between, "listening");
+    ends.push(() => waiting.forEach((s) => s.destroy()));
+    const { permission, tool, report } = tells;
+    const done = Promise.all([permission!, tool!, report!].map(([command, stdin]) => sh(command, stdin)));
+    await expect.poll(() => waiting.length, { timeout: 5000 }).toBe(3);
+    // It gives the port free and keeps the connections it has.
+    between.close();
+    await start(port);
+    expect(app.port).toBe(port);
+    for (const s of waiting) {
+      const to = net.connect(port, "127.0.0.1");
+      s.on("data", (d) => ((passed += d), to.write(d)));
+      to.on("data", (d) => ((passed += d), (answered += 1), s.write(d)));
+      for (const [a, b] of [[s, to], [to, s]] as const) a.on("error", () => undefined).on("close", () => b.destroy());
+      s.resume();
+    }
+    expect((await done).map(({ code, out }) => ({ code, out }))).toEqual([{ code: 0, out: "" }, { code: 0, out: "" }, { code: 1, out: "" }]);
+    // The real one did answer, each of them.
+    expect(answered).toBeGreaterThanOrEqual(3);
+    expect(passed.match(/"proof"/g)).toHaveLength(3);
+    expect(passed).not.toContain(SECRET);
+    expect(statusOf()).toBe("ready");
+    // Without anybody in between they get through.
+    expect((await sh(tells.report![0].replace('"done"', '"started"'))).out).toContain('"ok":true');
+    expect(statusOf()).toBe("in_progress");
+  }, 20_000);
+
   it("says nothing when nobody is there", async () => {
     await start();
     const tells = commands();
@@ -224,15 +261,18 @@ describe("the tracker", () => {
   const connection = () => {
     const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
     ends.push(() => agent.destroy());
-    return (method: string, at: string, body = "", headers: Record<string, string> = {}) =>
+    let from = "";
+    const send = (method: string, at: string, body = "", headers: Record<string, string> = {}) =>
       new Promise<{ status: number; text: string }>((resolve, reject) => {
         const req = http.request({ agent, host: "127.0.0.1", port: app.port, method, path: at, headers: { "content-type": "application/json", ...headers } }, async (res) => {
           let text = "";
           for await (const c of res) text += c;
           resolve({ status: res.statusCode!, text });
         });
+        req.on("socket", (s) => s.once("connect", () => (from = `${s.localAddress}:${s.localPort}`)));
         req.on("error", reject).end(body);
       });
+    return Object.assign(send, { from: () => from });
   };
 
   it("takes the hooks, answers a permission and takes reports from chats that have the key", async () => {
@@ -269,7 +309,7 @@ describe("the tracker", () => {
       const body = JSON.stringify({ project: "demo", task: "T1", agent: "a", status: "started" });
       const { createHash, createHmac } = await import("node:crypto");
       const key = await chatKey();
-      const of = (at: string, text: string) => createHmac("sha256", key).update(["aitrack chats: message", `127.0.0.1:${app.port}`, mine, nonce, "POST", at, createHash("sha256").update(text).digest("hex")].join("\n")).digest("hex");
+      const of = (at: string, text: string, from = send.from()) => createHmac("sha256", key).update(["aitrack chats: message", `127.0.0.1:${app.port}`, from, mine, nonce, "POST", at, createHash("sha256").update(text).digest("hex")].join("\n")).digest("hex");
       return { send, body, of };
     };
     const post = async (send: ReturnType<typeof connection>, at: string, body: string, proof: string) => (await send("POST", at, body, { "x-aitrack-proof": proof })).status;
@@ -282,11 +322,25 @@ describe("the tracker", () => {
       t = await talk();
       expect(await post(t.send, at, body ?? t.body, t.of("/api/report", t.body)), at).toBe(401);
     }
+    // For another connection, by its proof: nothing is taken from it either.
+    t = await talk();
+    expect(await post(t.send, "/api/report", t.body, t.of("/api/report", t.body, "127.0.0.1:1"))).toBe(401);
     // It opens nothing else.
     t = await talk();
     const other = `/api/projects/${app.manager.list()[0]!.key}/events`;
     expect(await post(t.send, other, t.body, t.of(other, t.body))).toBe(401);
     for (const q of ["", "?nonce=", `?nonce=${"0".repeat(63)}`, `?nonce=${"G".repeat(64)}`]) expect((await connection()("GET", `/api/proof/chat${q}`)).status, q).toBe(400);
+  });
+
+  it("proves itself to one connection: another port is another one, and so is the same port of another address", async () => {
+    const { createHmac } = await import("node:crypto");
+    const talk = chatTalk("a".repeat(48));
+    const theirs = "2".repeat(64);
+    for (const [remoteAddress, remotePort] of [["127.0.0.1", 5000], ["127.0.0.1", 5001], ["127.0.0.2", 5000]] as const) {
+      const { nonce, proof } = talk.hello({ remoteAddress, remotePort }, theirs, "127.0.0.1:4000");
+      const wanted = ["aitrack chats: tracker", "127.0.0.1:4000", `${remoteAddress}:${remotePort}`, theirs, nonce].join("\n");
+      expect(proof).toBe(createHmac("sha256", "a".repeat(48)).update(wanted).digest("hex"));
+    }
   });
 
   it("leaves a program that runs also where the one it was started with is gone", async () => {

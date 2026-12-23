@@ -94,9 +94,16 @@ export async function ensureChatKey(dataDir: string): Promise<string> {
 const sha = (data: Buffer | string): string => createHash("sha256").update(data).digest("hex");
 const madeForChats = (key: string, what: string, ...from: string[]): string => made(key, `aitrack chats: ${what}`, ...from);
 
-/** One connection's talk: what each side asked. It is good for one message. */
+/** One end of a connection, as the tracker sees it. */
+interface Connection {
+  remoteAddress?: string;
+  remotePort?: number;
+}
+
+/** One connection's talk: whose it is and what each side asked. It is good for one message. */
 interface Talk {
   address: string;
+  from: string;
   mine: string;
   theirs: string;
 }
@@ -106,22 +113,26 @@ interface Talk {
  * own and is given one with a value of the tracker's; its message carries a proof made from both, the
  * address and the text; and the answer one made from the message's. So nothing is sent before the other
  * side is known, nothing can be sent again, and an answer belongs to one message.
+ *
+ * All of them are for the connection itself, by the address and port it was opened from: a program in
+ * between that passes everything on has a connection of its own to the tracker, from another one.
  */
 export function chatTalk(key: string) {
-  const talks = new WeakMap<object, Talk>();
+  const talks = new WeakMap<Connection, Talk>();
   return {
     /** Shows that this tracker has the key, for the address it listens at: passed on from another port the answer is wrong. */
-    hello(connection: object, nonce: string, address: string): { nonce: string; proof: string } {
+    hello(connection: Connection, nonce: string, address: string): { nonce: string; proof: string } {
       const mine = randomBytes(32).toString("hex");
-      talks.set(connection, { address, mine, theirs: nonce });
-      return { nonce: mine, proof: madeForChats(key, "tracker", address, nonce, mine) };
+      const from = `${connection.remoteAddress}:${connection.remotePort}`;
+      talks.set(connection, { address, from, mine, theirs: nonce });
+      return { nonce: mine, proof: madeForChats(key, "tracker", address, from, nonce, mine) };
     },
     /** Whether this message comes from who asked on this connection and has the key; then the proof for an answer to it. */
-    take(connection: object, given: string, method: string, at: string, body: Buffer): ((status: number, text: string) => string) | null {
+    take(connection: Connection, given: string, method: string, at: string, body: Buffer): ((status: number, text: string) => string) | null {
       const talk = talks.get(connection);
       talks.delete(connection);
       if (!talk) return null;
-      const sent = madeForChats(key, "message", talk.address, talk.theirs, talk.mine, method, at, sha(body));
+      const sent = madeForChats(key, "message", talk.address, talk.from, talk.theirs, talk.mine, method, at, sha(body));
       return tokenMatches(sent, given) ? (status, text) => madeForChats(key, "answer", sent, String(status), sha(text)) : null;
     },
   };

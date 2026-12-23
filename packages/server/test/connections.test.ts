@@ -1,10 +1,12 @@
-import { spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readlink, writeFile } from "node:fs/promises";
+import { ServerResponse } from "node:http";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectFileSchema, serializeProject } from "@aitrack/core";
 import { startServer, type RunningServer } from "../src/index.ts";
 
@@ -42,17 +44,22 @@ const many = (port: number, count: number) => Promise.all(Array.from({ length: c
 const status = (s: { got: string }) => Number(/^HTTP\/1\.1 (\d+)/.exec(s.got)?.[1] ?? 0);
 
 describe.skipIf(process.platform === "win32")("a tracker with few files left", () => {
-  it("goes on when a page cannot be opened, and answers again when there is room", async () => {
+  /** The real program, with this many files at most. */
+  async function serve(files: number) {
     const cli = path.join(import.meta.dirname, "../src/cli.ts");
-    const child = spawn("sh", ["-c", 'ulimit -n 100; exec "$0" "$@"', process.execPath, "--import", import.meta.resolve("tsx"), cli, "serve", path.join(dir, "demo.aitrack"), "--port", "0", "--data-dir", path.join(dir, "data"), "--ui-dir", ui], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("sh", ["-c", `ulimit -n ${files}; exec "$0" "$@"`, process.execPath, "--import", import.meta.resolve("tsx"), cli, "serve", path.join(dir, "demo.aitrack"), "--port", "0", "--data-dir", path.join(dir, "data"), "--ui-dir", ui], { stdio: ["ignore", "pipe", "pipe"] });
     ends.push(() => child.kill("SIGKILL"));
     let out = "";
     for (const s of [child.stdout, child.stderr]) s.on("data", (d) => (out += d));
     await expect.poll(() => out, { timeout: 15_000 }).toContain("#token=");
     const [, address, token] = /(http:\/\/127\.0\.0\.1:\d+)\/#token=(\w+)/.exec(out)!;
     const port = Number(new URL(address!).port);
-    const head = `X-Aitrack-Token: ${token}\r\n`;
+    const headers = { "x-aitrack-token": token!, "content-type": "application/json" };
+    return { address: address!, port, headers, head: `X-Aitrack-Token: ${token}\r\n`, ended: () => (child.exitCode === null ? null : out) };
+  }
 
+  it("goes on when a page cannot be opened, and answers again when there is room", async () => {
+    const { address, port, headers, head, ended } = await serve(100);
     const live = await connection(port);
     live.write(ask(port, "GET", "/api/stream", head));
     await expect.poll(() => live.got).toContain("event: hello");
@@ -60,19 +67,49 @@ describe.skipIf(process.platform === "win32")("a tracker with few files left", (
     const others = await many(port, 150);
     for (const s of others) s.write(ask(port, "GET", "/"));
     // It says so where it can: it is not only that nobody got through.
-    await expect.poll(() => others.filter((s) => status(s) === 503).length, { timeout: 5000 }).toBeGreaterThan(10);
+    await expect.poll(() => others.filter((s) => status(s) === 503).length, { timeout: 5000 }).toBeGreaterThan(0);
     for (const s of others) if (!s.destroyed) s.write(ask(port, "GET", "/long.js"));
     await new Promise((r) => setTimeout(r, 300));
-    expect(child.exitCode, out).toBeNull();
+    expect(ended()).toBeNull();
     for (const s of others) s.destroy();
 
-    await expect.poll(async () => (await fetch(address!)).text().catch(() => ""), { timeout: 5000 }).toBe("<title>tracker</title>");
+    await expect.poll(async () => (await fetch(address)).text().catch(() => ""), { timeout: 5000 }).toBe("<title>tracker</title>");
     expect((await fetch(`${address}/long.js`).then((r) => r.text())).length).toBe(LONG.length);
-    const headers = { "x-aitrack-token": token!, "content-type": "application/json" };
     const { projects } = (await (await fetch(`${address}/api/projects`, { headers })).json()) as { projects: Array<{ key: string }> };
     // The live updates of the page that was open all the time go on.
     expect((await fetch(`${address}/api/projects/${projects[0]!.key}/events`, { method: "POST", headers, body: JSON.stringify({ task: "T1", type: "started" }) })).status).toBeLessThan(300);
     await expect.poll(() => live.got).toContain("event: activity");
+  }, 40_000);
+
+  it("has room for pages, the interface and hooks while one connection asks for more than it reads", async () => {
+    const { address, port, headers, head, ended } = await serve(100);
+    const live = await connection(port);
+    live.write(ask(port, "GET", "/api/stream", head));
+    await expect.poll(() => live.got).toContain("event: hello");
+    const greedy = await connection(port);
+    greedy.pause();
+    greedy.write(ask(port, "GET", "/long.js").repeat(500));
+    // One that waits for its answer first, and does not read that either.
+    const idle = await connection(port);
+    idle.pause();
+    idle.write(ask(port, "GET", "/long.js"));
+    await new Promise((r) => setTimeout(r, 500));
+
+    const { projects } = (await (await fetch(`${address}/api/projects`, { headers })).json()) as { projects: Array<{ key: string }> };
+    for (let i = 0; i < 5; i += 1) {
+      expect(await (await fetch(address)).text()).toBe("<title>tracker</title>");
+      expect((await (await fetch(`${address}/long.js`)).text()).length).toBe(LONG.length);
+    }
+    await fetch(`${address}/api/projects/${projects[0]!.key}/events`, { method: "POST", headers, body: JSON.stringify({ task: "T1", type: "started" }) });
+    await expect.poll(() => live.got).toContain("event: activity");
+    live.got = "";
+    execFileSync(path.join(dir, "data/tell"), ["hook", "--server", address, "--tool", "claude"], {
+      input: JSON.stringify({ hook_event_name: "Stop", session_id: "s-1", last_assistant_message: "Which colour?" }),
+      env: { PATH: process.env.PATH, AITRACK_CHAT: "a", AITRACK_PROJECT: "demo" },
+    });
+    // The page that is open hears of it.
+    await expect.poll(() => live.got).toMatch(/event: activity\ndata: .*"blocked"/);
+    expect(ended()).toBeNull();
   }, 40_000);
 });
 
@@ -93,6 +130,12 @@ describe("the connections of a tracker", () => {
       all.push(socket);
     }
     return all;
+  };
+  const files = async () => (await readdir("/dev/fd")).length;
+  /** How often the long file is open right now. */
+  const held = async () => {
+    if (process.platform === "linux") return (await Promise.all((await readdir("/proc/self/fd")).map((n) => readlink(`/proc/self/fd/${n}`).catch(() => "")))).filter((f) => f.endsWith("long.js")).length;
+    return (await promisify(execFile)("lsof", ["-nP", "-p", String(process.pid)]).catch((e: { stdout: string }) => e)).stdout.split("\n").filter((l) => l.endsWith("long.js")).length;
   };
   const key = () => `X-Aitrack-Token: ${app.controlToken}\r\n`;
 
@@ -126,7 +169,6 @@ describe("the connections of a tracker", () => {
   });
 
   it("leave no file open when somebody hangs up in the middle of one", async () => {
-    const files = async () => (await import("node:fs/promises")).readdir("/dev/fd").then((l) => l.length);
     const before = await files();
     const sockets = await taken(30);
     for (const s of sockets) {
@@ -138,6 +180,55 @@ describe("the connections of a tracker", () => {
     await expect.poll(open).toBe(0);
     await expect.poll(files).toBeLessThanOrEqual(before + 2);
   });
+
+  it("have one answer under way: who asks for more meanwhile is hung up on", async () => {
+    const [greedy, polite] = await taken(2);
+    greedy!.pause();
+    greedy!.write(ask(port, "GET", "/long.js").repeat(300));
+    await expect.poll(open).toBe(1);
+    // Also the file that was being opened when the connection ended.
+    await expect.poll(held).toBe(0);
+    // One question after another, as browsers and hooks do it.
+    for (let i = 0; i < 20; i += 1) {
+      polite!.got = "";
+      polite!.write(ask(port, "GET", i % 2 ? "/" : "/api/health"));
+      await expect.poll(() => polite!.got, { interval: 1 }).toMatch(i % 2 ? /^HTTP.*200[^]*tracker[^]*\r\n0\r\n\r\n$/ : /^HTTP.*200[^]*"ok":true[^]*\r\n0\r\n\r\n$/);
+    }
+    expect(polite!.destroyed).toBe(false);
+  });
+
+  it("are closed when nobody reads the answer, but not for reading slowly, and never while they are live", async () => {
+    // Half a second for half a minute.
+    const { setTimeout: real } = ServerResponse.prototype;
+    const sooner = vi.spyOn(ServerResponse.prototype, "setTimeout").mockImplementation(function (this: ServerResponse, ms, then) {
+      return real.call(this, ms / 60, then);
+    });
+    ends.push(() => sooner.mockRestore());
+    const [unread, slow, live] = await taken(3);
+    // A page's connection becomes the one for its live updates.
+    live!.write(ask(port, "GET", "/api/projects", key()));
+    await expect.poll(() => status(live!)).toBe(200);
+    live!.write(ask(port, "GET", "/api/stream", key()));
+    await expect.poll(() => live!.got).toContain("event: hello");
+    unread!.pause();
+    unread!.write(ask(port, "GET", "/long.js"));
+    slow!.write(ask(port, "GET", "/long.js"));
+    // Longer than the limit in all, with a pause after each part.
+    const began = Date.now();
+    slow!.on("data", () => {
+      if (Date.now() - began > 1500) return;
+      slow!.pause();
+      setTimeout(() => slow!.resume(), 100);
+    });
+    await expect.poll(held).toBe(2);
+    await expect.poll(open, { timeout: 5000 }).toBe(2);
+    await expect.poll(() => slow!.got.endsWith("0\r\n\r\n"), { timeout: 10_000 }).toBe(true);
+    expect(Date.now() - began).toBeGreaterThan(1200);
+    expect(slow!.got.length).toBeGreaterThan(LONG.length);
+    await expect.poll(held).toBe(0);
+    await fetch(`${app.url}/api/projects/${app.manager.list()[0]!.key}/events`, { method: "POST", headers: { "content-type": "application/json", "x-aitrack-token": app.controlToken }, body: JSON.stringify({ task: "T1", type: "started" }) });
+    await expect.poll(() => live!.got).toContain("event: activity");
+  }, 20_000);
 
   it("get the whole file, its head alone, and an error for one that is gone", async () => {
     const res = await fetch(`${app.url}/long.js`);

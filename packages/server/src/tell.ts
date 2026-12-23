@@ -8,8 +8,8 @@ import { writePrivateAtomic } from "./store.ts";
  * What hooks and chats tell the tracker with. The tracker's port can be somebody else's: any user of this
  * computer can take it while no tracker runs, and a Terminal window goes on after the tracker ended. So
  * this program first asks whoever listens for a proof made from the chats' key, and says nothing before
- * it has one. Everything goes over one connection: who has shown the key is who gets the text, also when
- * the tracker ends in between. The key itself is never sent, and an answer counts only with a proof for
+ * it has one. Everything goes over one connection, and the proofs are for that connection: who has shown
+ * the key is who gets the text, also when the tracker ends or starts again in between. The key itself is never sent, and an answer counts only with a proof for
  * this very question. The other side is in control.ts (chatTalk).
  *
  * It lies in the data folder, written at each start, and runs on the program the tracker runs on (the
@@ -39,9 +39,12 @@ async function tellTracker({ server, keyFile, at, text, wait }) {
   // One connection and never a second one: whoever shows the key on it is who gets the text.
   const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
   let socket;
+  // Where it comes from, as the tracker sees it. Somebody in between has another connection to the tracker.
+  let from;
   agent.createConnection = () => {
     if (socket) return new net.Socket().destroy(new Error("the tracker hung up"));
     socket = net.connect({ host: "127.0.0.1", port });
+    socket.once("connect", () => (from = socket.localAddress + ":" + socket.localPort));
     return socket;
   };
   const ask = (method, target, headers, body, max) =>
@@ -74,11 +77,11 @@ async function tellTracker({ server, keyFile, at, text, wait }) {
     } catch {
       // Not a tracker, or one from before this.
     }
-    if (typeof theirs !== "string" || !/^[a-f0-9]{64}$/.test(theirs) || !same(mac(key, "tracker", [address, mine, theirs]), proof)) {
+    if (typeof theirs !== "string" || !/^[a-f0-9]{64}$/.test(theirs) || !same(mac(key, "tracker", [address, from, mine, theirs]), proof)) {
       throw new Error("what listens at " + address + " did not show that it is your tracker");
     }
     const body = Buffer.from(text, "utf8");
-    const sent = mac(key, "message", [address, mine, theirs, "POST", at, createHash("sha256").update(body).digest("hex")]);
+    const sent = mac(key, "message", [address, from, mine, theirs, "POST", at, createHash("sha256").update(body).digest("hex")]);
     const answer = await ask("POST", at, { "content-type": "application/json", "content-length": body.length, "x-aitrack-proof": sent }, body, 1024 * 1024);
     if (!same(mac(key, "answer", [sent, answer.status, createHash("sha256").update(answer.text).digest("hex")]), answer.proof)) {
       throw new Error("the answer is not your tracker's");

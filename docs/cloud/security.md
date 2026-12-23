@@ -293,15 +293,11 @@ high was open. This was, and stays here until it is closed.
 
 Of medium weight:
 
-- **The tracker, on a computer where others have an account**: another account can keep it from answering for as long as it goes on with it.
-  The app, reports and commands from the phone fail meanwhile, stopping too. It reads and runs nothing by that ([the tracker's side](../../SECURITY.md#threat-model)).
 - **Two commands from the phone under way at once**: its short "done" does not say which of them it is about, so it can be
   the first one's while the second was not done. Look at the board: a chat that still works is shown there as working.
 
 Small:
 
-- **When the tracker starts again** at a port that another program had, that program may read the text of a hook or report that was just under
-  way. It cannot change it or allow a step.
 - **With *Full authority* on**, the holds on words from the phone's everyday key have gaps: they can reach a chat that asks for a right, and
   the manager is not always held back on a task that they name. Who wants to lean on these holds leaves *Full authority* off.
 - **The hub's list of devices has no end.** Devices that were taken out stay in it, and a computer that you let in can make it large. Commands that

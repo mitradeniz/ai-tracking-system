@@ -25,6 +25,8 @@ const MAX_BODY = 1024 * 1024;
  * file of the process, which may have a million on a Mac and has other uses for them.
  */
 const MAX_CONNECTIONS = 200;
+/** How long an answer waits for somebody who reads nothing of it. Reading slowly is fine; the live updates have no end. */
+const UNREAD_MS = 30_000;
 /** How the manager is told who may add and remove chats. */
 const CHATS_SHOWN = { never: "only the person", asked: "the manager when the person asks", auto: "the manager, also on its own when the work needs it" } as const;
 
@@ -121,6 +123,7 @@ const proofs = new WeakMap<ServerResponse, (status: number, text: string) => str
 function send(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   const text = typeof body === "string" ? body : JSON.stringify(body);
   const proof = proofs.get(res)?.(status, text);
+  res.setTimeout(UNREAD_MS);
   res.writeHead(status, {
     ...(proof && { "x-aitrack-proof": proof }),
     "content-type": typeof body === "string" ? "text/plain; charset=utf-8" : "application/json; charset=utf-8",
@@ -220,9 +223,18 @@ async function sendFile(ctx: Ctx, file: string, headers: Record<string, string>)
     if (code === "EMFILE" || code === "ENFILE") throw new HttpError(503, "The tracker has too many files open. Try again in a moment.");
     throw e;
   }
-  ctx.res.writeHead(200, { ...headers, ...SECURITY_HEADERS });
-  // Closes the file, however it ends. An answer that has begun can only be cut off.
-  await pipeline(handle.createReadStream(), ctx.res).catch(() => ctx.res.destroy());
+  try {
+    ctx.res.setTimeout(UNREAD_MS);
+    ctx.res.writeHead(200, { ...headers, ...SECURITY_HEADERS });
+    await pipeline(handle.createReadStream(), ctx.res);
+  } catch {
+    // An answer that has begun can only be cut off.
+    ctx.res.destroy();
+  } finally {
+    // The stream closes it, but not when the other side was gone before it began: Node ends the whole
+    // process for a file that nobody closed.
+    await handle.close().catch(() => undefined);
+  }
 }
 
 async function serveStatic(ctx: Ctx, uiDir: string): Promise<void> {
@@ -1010,7 +1022,20 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     out.destroy();
   };
 
+  /**
+   * Connections with an answer under way. Browsers, the hooks and the reporter ask for one thing at a time
+   * on each; whoever asks for more would have a file open for every answer, so that connection ends.
+   */
+  const answering = new WeakSet<Socket>();
+
   const server = createServer((req, res) => {
+    const { socket } = req;
+    if (answering.has(socket)) {
+      socket.destroy();
+      return;
+    }
+    answering.add(socket);
+    res.once("close", () => answering.delete(socket));
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : 0;
     void (async () => {
