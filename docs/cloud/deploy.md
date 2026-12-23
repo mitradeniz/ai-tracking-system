@@ -109,6 +109,11 @@ The hub goes on and answers what it cannot save with an error; the computers sen
 is room. Nothing has to be repaired. A device that you take out meanwhile stays on the hub's list: the app says so,
 and your computers do nothing for it all the same. Take it out again when there is room.
 
+Its own data does not fill the disk: events and documents take 1 GB at most, images that wait 256 MB, and the oldest
+make room ([the limits](protocol.md#what-the-hub-keeps)). They are read from the disk, not kept in memory. Data from
+an older hub opens as it is; what is over a limit goes with the next thing that is written there. Once events were
+dropped, an older hub does not open that data any more: to go back, take the copy from before the update.
+
 ## Trying it on one computer
 
 No server and no domain: the hub runs on your computer, and only that computer can reach it. In the repository's folder:

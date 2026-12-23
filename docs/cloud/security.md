@@ -8,7 +8,7 @@ The design keeps the hub, the one part on the internet, from being able to do th
 | threat | what stops it |
 |--------|---------------|
 | The hub is taken over | It cannot make a computer run anything: commands are signed by the sending device and checked by the computer against keys **it** trusts. It cannot add a key to that list either: a new key is trusted only when the person types, on that computer, the code the new device shows (made from the device's own key, 80 bits, so the hub cannot offer another key for it), or by an approval signed by another computer or a strong key that the computer already trusts. It cannot read tasks, conversations or commands, nor show the phone a false board: content is encrypted for the devices the person approved and signed by the computer that wrote it (the phone takes none from another phone). What it can do: delay or drop messages (a revocation too), hold back news (the phone shows when the board was written), see who, when and how much, tell two computers that each of them manages a project, and give a wrong time: the computer then warns of its own clock on the screen, and no check goes by the hub's time. |
-| A session token is stolen | It gives the hub's own view: closed content, sizes and times (until it expires, 12 hours, or the device is revoked; an open stream ends with it). It does not allow reading content or sending a command: the hub checks that a command is signed by the session's own device, and the computer checks it again. |
+| A session token is stolen | It gives the hub's own view: closed content, sizes and times (until it expires, 12 hours, or the device is revoked; an open stream ends with it). It does not allow reading content or sending a command: the hub checks that a command is signed by the session's own device, and the computer checks it again. Nor does it allow putting something in the place of a document: the hub checks the signature of documents and events too, and takes no revision again that it still has. Readers leave out one that is older than what they saw. |
 | A phone or laptop is lost | Revoke it from a computer (or from a phone with a strong key): the hub ends its sessions, its streams and what it has begun, and takes nothing from it any more; with it go the devices it let in, and those they let in. Only the device you revoke it from stays, whoever let that in. Computers drop its key and every key it approved, at once or when they are next on. What is published from then on is encrypted with a new key that it does not get; what it could read before, it may have kept. The keys a phone signs with live in the Secure Enclave / Android Keystore and are not exportable. So does the key that opens what is closed for it, but not on Android 12: there it is in the app's own folder, closed with a key from the Keystore ([why, and what that risks](#android-12-the-encryption-key-is-in-the-app)). |
 | A captured envelope is sent again | Each has a unique id and expires within 5 minutes; verifiers remember ids until they expire. A computer writes a command's id down before it runs it, so a restart does not make it run again. An old approval sent again does not bring back a device that was taken out since. |
 | Somebody has the unlocked phone, or its key | They can do what the phone can: read, answer, write, stop. They cannot let a device of their own in, nor take the person's computers out: approving and revoking others takes a computer or a *strong* key. The hub refuses it and writes the try into its audit log; each computer, and each phone for its own list, checks it again, so a hub that was taken over changes nothing about it. The phone can take itself out. |
@@ -100,16 +100,22 @@ own control token is a file of the same user. With a Developer ID certificate th
 - Runs as a static binary on a distroless, non-root image with a read-only root file system and no
   capabilities, behind Caddy (HTTPS). Only Caddy's ports are open to everyone. The way in to
   manage the server (SSH) is never left open to the internet; [Running the hub](deploy.md) says how to restrict it.
-- Data in plain files under one folder (0700/0600): events and document revisions are only appended, a
-  line whole or not at all (also when the disk is full);
+- Data in plain files under one folder (0700/0600): events and document revisions are appended, a
+  line whole or not at all (also when the disk is full), and read from there: memory holds only where they are;
   devices and projects are written whole and renamed into place. An audit log records sign-ins,
   approvals, revocations and commands (who, what, from where), never a token or the setup code. What
   somebody does who is not signed in (registers, is refused) has a log of its own (`audit-open.jsonl`), so that it
   pushes nothing out of the other. Each log keeps its last 4 to 8 MB, in two files.
 - Limits: request size (16 KB without a session, else 1 MB, events 4 MB, documents 8 MB), 500 events per request, 128 KB per event,
   images 8 MB, a day at most and 200 at a time,
-  rate limits per address (open endpoints) and per device, 200 waiting commands per device,
+  rate limits per address (open endpoints) and per device, 200 waiting commands from one device to another,
+  what a device may have open, waiting or on its way at a time,
   security headers (CSP `default-src 'none'`, `nosniff`, `DENY` framing, `no-store`, HSTS behind TLS).
+- **What it keeps has an end**, per project and in all, and the oldest makes room
+  ([the numbers](protocol.md#what-the-hub-keeps)). A device that is in can still push out old copies and use up room
+  until it is taken out; it cannot use up the server, and the last revision of a document stays.
+- **Only a computer manages a project and writes its documents.** A phone does not get the lead, nor does its asking
+  count as another computer that waits. Which device is a computer is what the one that let it in signed.
 
 ## The phone's two keys
 

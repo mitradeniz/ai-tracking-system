@@ -187,8 +187,8 @@ func TestWhatARevokedDeviceHasBegunIsNotDone(t *testing.T) {
 	h.call("PUT", "/v1/projects/p", owner.token, map[string]any{"name": "p"})
 	command := node.sign(envelope.TypeCmd, owner.kid, node.box(), time.Minute)
 	finish := map[string]func() int{
-		"document": node.begun(t, "PUT", "/v1/projects/p/docs/board", map[string]any{"base": 0, "body": node.sealed("eA")}),
-		"event":    node.begun(t, "POST", "/v1/projects/p/events", map[string]any{"events": []any{map[string]any{"oid": "1", "event": node.sealed("eA")}}}),
+		"document": node.begun(t, "PUT", "/v1/projects/p/docs/board", map[string]any{"base": 0, "body": node.sealed("p", "doc:board", "eA")}),
+		"event":    node.begun(t, "POST", "/v1/projects/p/events", map[string]any{"events": []any{map[string]any{"oid": "1", "event": node.sealed("p", "event:1", "eA")}}}),
 		"lease":    node.begun(t, "POST", "/v1/projects/p/leases/lead", map[string]any{"ttlMs": 60000}),
 		"command":  node.begun(t, "POST", "/v1/commands", map[string]any{"envelope": command}),
 		"project":  node.begun(t, "PUT", "/v1/projects/q", map[string]any{"name": "q"}),
@@ -245,7 +245,7 @@ func TestAStreamThatIsBehindEndsWithItsDevice(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		events := []any{}
 		for j := 0; j < 30; j++ {
-			events = append(events, map[string]any{"oid": fmt.Sprint(i, "-", j), "event": owner.sealed(big)})
+			events = append(events, map[string]any{"oid": fmt.Sprint(i, "-", j), "event": owner.sealed("p", "event:"+fmt.Sprint(i, "-", j), big)})
 		}
 		if status, out := h.call("POST", "/v1/projects/p/events", owner.token, map[string]any{"events": events}); status != 200 {
 			t.Fatalf("events: %d %v", status, out)
@@ -294,12 +294,12 @@ func TestAStreamEndsWithItsSession(t *testing.T) {
 		t.Fatalf("sign out: %d", status)
 	}
 	first.ended(t)
-	h.call("PUT", "/v1/projects/p/docs/board", owner.token, map[string]any{"base": 0, "body": owner.sealed("eA")})
+	h.call("PUT", "/v1/projects/p/docs/board", owner.token, map[string]any{"base": 0, "body": owner.sealed("p", "doc:board", "eA")})
 	second.next(t, "doc")
 	// Expired: it gets nothing that comes after that.
 	h.clock.add(sessionTTL + time.Second)
 	owner.login()
-	if status, _ := h.call("PUT", "/v1/projects/p/docs/board", owner.token, map[string]any{"base": 1, "body": owner.sealed("eB")}); status != 200 {
+	if status, _ := h.call("PUT", "/v1/projects/p/docs/board", owner.token, map[string]any{"base": 1, "body": owner.sealed("p", "doc:board", "eB")}); status != 200 {
 		t.Fatalf("document: %d", status)
 	}
 	timeout := time.After(5 * time.Second)
