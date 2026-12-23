@@ -106,6 +106,7 @@ private fun headline(state: UiState, ring: List<RingPart>, you: Int): Pair<Strin
         state.away == Away.Refused -> stringResource(Res.string.away_title) to stringResource(Res.string.away_refused)
         state.link == Link.Connecting -> stringResource(Res.string.home_connecting) to stringResource(Res.string.home_connecting_hint)
         state.projects.isEmpty() -> stringResource(Res.string.home_no_projects) to stringResource(Res.string.home_no_projects_hint)
+        state.projects.all { it.board == null } -> stringResource(Res.string.home_no_board) to stringResource(Res.string.home_no_board_hint)
         you > 0 -> pluralStringResource(Res.plurals.eye_you, you, you) to if (watched) stringResource(Res.string.home_rest) else manager
         known -> stringResource(Res.string.eye_nothing) to manager
         else -> (if (running > 0) pluralStringResource(Res.plurals.home_running, running, running) else stringResource(Res.string.home_none_running)) to stringResource(Res.string.home_unknown)

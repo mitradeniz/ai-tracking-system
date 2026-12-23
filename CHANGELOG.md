@@ -24,11 +24,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- The phone app (in progress) has the desktop app's icon, and starts in the look of the eye of Ra.
 - Cloud (in progress): **only a computer, or a phone whose key asks for your fingerprint or face, can add and remove devices.** Somebody with your unlocked phone cannot let their own device in or throw your computer out. A phone can still take itself out, and a lost phone is removed on any of your computers. The phone app checks the same for its own list of computers. When you approve a second computer in Settings → Cloud, tick *That device is a computer*: the app does not take the device's word for it. Computers paired before are confirmed once in the same place; the list says which ones.
 - *Needs you* follows one rule for the desktop app and the phone (`packages/core/src/needs.ts`). What the desktop app lists and counts stays the same.
 
 ### Fixed
 
+- The phone app (in progress) gave up pairing with "too many requests" when the computer in the same home had used up the hub's limit for that network. It says so, waits and goes on by itself, and asks the hub half as often while it waits for your approval. Until the first board comes it says that the board is on its way.
 - The phone app (in progress) could go on trusting a device that was removed while the phone was connecting, and took another phone you had approved for a computer: it was in the list of computers, and a board it wrote was shown.
 - Cloud (in progress): a computer could go on trusting a device that had been removed, when the removal came while it was connecting, while the hub was busy, or at the same moment as another change to its list.
 - **An option written by a chat could pick an answer in its Terminal window.** With the app's own mark in a question's title, option or answer, pressing a harmless-looking option while the window asked for a permission could choose *Yes* there. A text never picks anything in a window now: you and the manager pick only on the card the app wrote itself for what the window asks at that moment.

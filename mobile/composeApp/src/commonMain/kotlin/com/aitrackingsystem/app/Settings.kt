@@ -9,7 +9,7 @@ import com.aitrackingsystem.shared.Prefs
 /** What the person chose for this phone; kept with the app's other small settings. */
 @Stable
 class Settings(private val prefs: Prefs) {
-    var look by mutableStateOf(Look.entries.find { it.name == prefs.get("look") } ?: Look.Holo)
+    var look by mutableStateOf(Look.entries.find { it.name == prefs.get("look") } ?: Look.Ra)
         private set
 
     /** "tr" or "en"; null: the phone's language. */

@@ -85,7 +85,7 @@ is written in the code. The shared code has no texts: it says what happened (`No
 
 `composeApp/…/Look.kt` has the three looks (green, Ra, liquid glass): colors, corners and font, in one place.
 `LookTheme(look) { … }` gives them to what is inside, Material's parts included; a screen takes its colors from
-`Look.current.colors` and never writes one itself. The app starts with the green one; the settings change it.
+`Look.current.colors` and never writes one itself. The app starts with Ra; the settings change it.
 JetBrains Mono 2.304 and Inter 4.1 (SIL Open Font License, in `composeResources/files/licenses`, which goes
 into the app) and the texts (English and Turkish) are in `composeApp/src/commonMain/composeResources`.
 

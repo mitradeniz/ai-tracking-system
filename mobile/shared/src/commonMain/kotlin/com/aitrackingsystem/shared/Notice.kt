@@ -22,6 +22,9 @@ enum class Say {
     Revoked,
     Unreachable,
 
+    /** Too many requests from this network, the computer's too: it is tried again by itself. */
+    HubBusy,
+
     /** The hub refused; "detail": its words. */
     HubRefused,
 

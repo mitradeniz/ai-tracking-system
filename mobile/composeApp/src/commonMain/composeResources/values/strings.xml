@@ -53,6 +53,8 @@
         <item quantity="other">%1$d tasks are running</item>
     </plurals>
     <string name="home_none_running">No task is running</string>
+    <string name="home_no_board">The board is on its way</string>
+    <string name="home_no_board_hint">Your computer has not sent it to this phone yet. If it takes longer than a minute, close the app on your computer and open it again.</string>
     <string name="home_unknown">This computer does not say yet what waits for you</string>
     <string name="home_no_projects">No projects yet</string>
     <string name="home_no_projects_hint">The projects that are open on your computer come here.</string>
@@ -215,6 +217,7 @@
     <string name="say_unknown_computer">No computer on the hub has that code. Check it on your computer's own screen. If it is the same there, do not use this hub.</string>
     <string name="say_revoked">The hub does not take this phone any more: it was removed.</string>
     <string name="say_unreachable">The hub cannot be reached. Check the address and the internet.</string>
+    <string name="say_hub_busy">The hub has too many requests from your network right now. Leave it as it is: the app tries again by itself.</string>
     <string name="say_hub_refused">The hub did not take it.</string>
     <string name="say_not_sent">Not sent: there is no connection to your computer.</string>
     <string name="say_no_computer">No computer has this project yet.</string>

@@ -226,6 +226,7 @@ private fun noticeText(say: Say) = when (say) {
     Say.UnknownComputer -> Res.string.say_unknown_computer
     Say.Revoked -> Res.string.say_revoked
     Say.Unreachable -> Res.string.say_unreachable
+    Say.HubBusy -> Res.string.say_hub_busy
     Say.HubRefused -> Res.string.say_hub_refused
     Say.NotSent -> Res.string.say_not_sent
     Say.NoComputer -> Res.string.say_no_computer
