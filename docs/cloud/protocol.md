@@ -11,6 +11,11 @@ non-extractable keys in a browser, Secure Enclave on iOS, Android Keystore; on a
 Keychain (the desktop app) or a 0600 file, `~/.aitrack/cloud/device.json` (Linux, `aitrack` without the
 app). See [where a computer keeps its keys](security.md#where-a-computer-keeps-its-keys).
 
+A phone's *strong* key is a device of its own: another `kid`, registered with `strong: true` and approved with its own
+code. Its `enc` record may name the same encryption key as the phone's everyday key. It signs in for itself (the
+hub takes a command, an approval or a revocation only in a session of the key that signed it) and, without a stream, asks for its
+results with `GET /commands/{jti}`. See [the phone's two keys](security.md#the-phones-two-keys).
+
 A device's **id** (`kid`) is `d_` followed by the first 22 base64url characters of SHA-256 over the
 uncompressed public point (`0x04 ‖ x ‖ y`). Public keys travel as JWK: `{"kty":"EC","crv":"P-256","x":…,"y":…}`.
 
@@ -307,7 +312,7 @@ each), so "2 tasks wait for you" counts tasks, not entries.
 | `note?` | what the manager wrote to the person about it (1000 characters) |
 | `choices?` | `[{label, recommended?, act?}]`, at most 5, in the chat's order. `act: "approve"` is the app's own option (finished work is good), which the phone says in its own language |
 | `text?` | `true`: an answer in words is taken |
-| `strong?` | `true`: picking an option needs a strong key. Until the phone has one, it says that this is answered at the computer |
+| `strong?` | `true`: picking an option needs a strong key. A phone without one says how to get it, or that this is answered at the computer |
 | `need?` | for `approval`: the sort of right, `command`, `network`, `folder` or `computer-use` |
 
 It can be answered when the task's `can` has `task.answer`. Otherwise the phone shows the question and no

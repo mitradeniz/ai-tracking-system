@@ -36,6 +36,7 @@ import com.aitrackingsystem.shared.Away
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.RingPart
+import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.UiState
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
@@ -82,18 +83,22 @@ fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (()
             Small(stringResource(Res.string.set_code_check))
         }
     }
+    state.strong?.let {
+        Section(stringResource(Res.string.set_strong)) { StrongPanel(it, state, model) }
+        Section(stringResource(Res.string.set_devices)) { DevicesPanel(state, model) }
+    }
     Section(stringResource(Res.string.set_this_phone)) {
         Panel(gap = 2) {
             Text(state.name, color = Look.current.colors.strong)
             Code(state.code, 15.sp)
         }
-        if (onLeft != null) Remove(model, onLeft)
+        if (onLeft != null) Remove(model, state.strong?.stage == StrongView.Stage.On, onLeft)
     }
 }
 
 /** Takes the phone out, asked twice; on this phone alone only when the hub could not be told. */
 @Composable
-private fun Remove(model: Phone, onLeft: () -> Unit) {
+private fun Remove(model: Phone, strong: Boolean, onLeft: () -> Unit) {
     var asking by rememberSaveable { mutableStateOf(false) }
     var untold by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -102,6 +107,7 @@ private fun Remove(model: Phone, onLeft: () -> Unit) {
     if (!asking) return LineButton(stringResource(Res.string.set_remove), Modifier.fillMaxWidth(), ink = bad) { asking = true }
     Panel(edge = bad) {
         Text(stringResource(if (untold) Res.string.set_remove_untold else Res.string.set_remove_text), color = Look.current.colors.strong)
+        if (strong) Small(stringResource(Res.string.set_remove_strong))
         LineButton(stringResource(if (untold) Res.string.set_remove_here else Res.string.set_remove_yes), Modifier.fillMaxWidth(), enabled = !busy, ink = bad) {
             busy = true
             scope.launch {

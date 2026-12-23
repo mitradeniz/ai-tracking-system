@@ -16,10 +16,12 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
+import com.aitrackingsystem.shared.Biometry
 import com.aitrackingsystem.shared.BoardTask
 import com.aitrackingsystem.shared.Choice
 import com.aitrackingsystem.shared.Need
 import com.aitrackingsystem.shared.ProjectView
+import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.Waiting
 import com.aitrackingsystem.shared.WaitingKind
@@ -149,7 +151,9 @@ private fun Choices(view: ProjectView, w: Waiting, task: BoardTask?, state: UiSt
     if (w.id in state.answered) return Small(stringResource(Res.string.answer_taken), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = c.strong)
     val label = @Composable { x: Choice -> if (x.approve) stringResource(Res.string.choice_approve) else x.label }
     val answers = task?.can("task.answer") == true
-    if (w.choices.isNotEmpty() && answers && !w.strong) {
+    // What gives a right is offered here only with the key the computers take it from.
+    val finger = w.strong && state.strong?.on == true
+    if (w.choices.isNotEmpty() && answers && (!w.strong || finger)) {
         val recommended = stringResource(Res.string.choice_recommended)
         val button = @Composable { i: Int, m: Modifier ->
             val x = w.choices[i]
@@ -160,12 +164,17 @@ private fun Choices(view: ProjectView, w: Waiting, task: BoardTask?, state: UiSt
         // In the chat's order. Side by side only when they are short.
         if (w.choices.all { label(it).length <= 14 } && w.choices.size > 1) Pairs(w.choices.size, button)
         else Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) { w.choices.indices.forEach { button(it, Modifier.fillMaxWidth()) } }
-        if (w.id in state.busy) Small(stringResource(Res.string.chat_sending))
+        if (w.id in state.busy) Small(stringResource(Res.string.chat_sending)) else if (finger) Small(stringResource(Res.string.choice_finger))
         return
     }
     for (x in w.choices) Text("• " + if (x.recommended) stringResource(Res.string.choice_marked, label(x)) else label(x), color = c.strong)
     val hint = when {
-        w.strong -> Res.string.choice_strong
+        w.strong -> when {
+            !answers || w.choices.isEmpty() -> Res.string.choice_strong
+            state.strong?.able == Biometry.Ready -> if (state.strong?.stage == StrongView.Stage.Waiting) Res.string.choice_strong_waiting else Res.string.choice_strong_make
+            state.strong != null -> Res.string.choice_strong_none
+            else -> Res.string.choice_strong
+        }
         w.choices.isNotEmpty() && task?.can("task.reply") == true -> Res.string.choice_write
         w.choices.isNotEmpty() || (!answers && task?.can("task.reply") != true && w.kind != WaitingKind.SignIn) -> Res.string.choice_computer
         else -> null

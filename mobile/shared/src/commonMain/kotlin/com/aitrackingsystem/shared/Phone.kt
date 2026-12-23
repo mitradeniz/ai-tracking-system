@@ -47,6 +47,22 @@ interface Phone {
     /** Holds a task back until a time (epoch ms); null lets it go. */
     suspend fun later(project: String, task: String, at: Long?): Boolean
 
+    /**
+     * Makes the key that asks for the person at each signature, and registers it under this name. A computer lets it in with
+     * the code in UiState.strong. False: it was not made.
+     */
+    suspend fun setUpStrong(name: String): Boolean
+
+    /** Takes that key out and deletes it. "hereOnly": without telling the hub. */
+    suspend fun turnOffStrong(hereOnly: Boolean = false): Boolean
+
+    /** The device that waits with this code; null: there is none (the notice says why). */
+    suspend fun findDevice(code: String): Newcomer?
+
+    /** Lets a device in, or takes one out: signed by the person. */
+    suspend fun letIn(device: Newcomer): Boolean
+    suspend fun takeOut(device: DeviceView): Boolean
+
     /** Stops everything in these projects. One that did not stop is named, whatever the others answered. */
     suspend fun stopAll(projects: List<String>): Boolean
 }
@@ -54,6 +70,9 @@ interface Phone {
 /** The names in UiState.busy of what is done with the manager's conversation. */
 fun unsendKey(project: String, id: String) = "$project/unsend/$id"
 fun stopKey(project: String) = "$project/stop"
+
+/** The name in UiState.busy of what is done with the phone's strong key itself, or with it to devices. */
+const val STRONG_KEY = "strong"
 
 /** The name in UiState.busy of a command on its way. */
 fun busyKey(project: String, task: String, action: String) = "$project/$task/$action"

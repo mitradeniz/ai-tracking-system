@@ -22,6 +22,7 @@ import com.aitrackingsystem.shared.AndroidPrefs
 import com.aitrackingsystem.shared.AppModel
 import com.aitrackingsystem.shared.FolderPrefs
 import com.aitrackingsystem.shared.KeystoreCrypto
+import com.aitrackingsystem.shared.KeystorePersonKey
 import com.aitrackingsystem.shared.KeystoreSigner
 import com.aitrackingsystem.shared.forgetKeystoreKeys
 import com.aitrackingsystem.shared.UiState
@@ -63,7 +64,7 @@ class TrackerApp : Application() {
 
     private val keys by lazy { FolderPrefs(File(noBackupFilesDir, "keys")) }
 
-    private fun newModel() = AppModel(KeystoreSigner(), KeystoreCrypto(keys), prefs, cache = FolderPrefs(File(noBackupFilesDir, "last")), awake = { if (settings.alerts && !visible) lock.acquire(it) }).also { m ->
+    private fun newModel() = AppModel(KeystoreSigner(), KeystoreCrypto(keys), prefs, cache = FolderPrefs(File(noBackupFilesDir, "last")), person = KeystorePersonKey(this) { personWords(it, settings) }, awake = { if (settings.alerts && !visible) lock.acquire(it) }).also { m ->
         m.network(networks.activeNetwork?.toString())
         m.foreground(visible)
         stages?.cancel()

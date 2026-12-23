@@ -2,6 +2,7 @@
 
 Newest first. Plan and decisions: docs/cloud/README.md; the person's plan notes are outside the repo.
 
+- **A key that asks for a fingerprint, on Android** (`mobile/`: `Person.kt`, `Strong.kt`, `KeystorePersonKey.kt`, [how](security.md#the-phones-two-keys)): a second key in the Keystore that signs nothing without a fingerprint for that very signature and ends when the phone's fingerprints change. It is a device of its own on the hub, approved with its own code and the box for it, so no protocol changed and the computers and the hub enforce the rule they already had. With it the phone answers what gives a chat a right, and approves and removes devices; everyday work asks for nothing. A phone without such a sensor says what cannot be done there. Tests: `StrongTest.kt` (a hub and a computer with the real ones' rules), and the refusals in `cloud-trust.test.ts`, `cloud-tasks.test.ts`, `cloud.test.ts` and `server_test.go`.
 - **Notifications on Android while the app is closed** (`mobile/`, [how](../../mobile/README.md#notifications)): a foreground service of the type `specialUse` keeps the app's own connection to the hub, no outside service. Each question is told once and goes when it is settled anywhere; no details on the lock screen; quiet hours. On the real phone (Xiaomi, Android 12, locked, app closed, on the charger) 18 of 18 came within 1.7 to 2.3 seconds; forced deep sleep, a lost network and hub and a restart were tried on an Android 15 emulator. The battery use of a night is not measured yet.
 - **Android 12's Keystore fills up with key agreements** (`LockedKey.kt`, `Platform.android.kt`, [why](../../mobile/README.md#the-phones-keys-on-android-12)): found on the real phone, where no app could use its keys until a restart. On Android 12 the encryption key is now with the app, closed with a key from the Keystore; the signing key, and Android 13 and newer, are as before. Tried on that phone: 18 new starts of the app, each opening a new question, and no "busy" from the Keystore, which has 15 places.
 - **The logo is a black flag with the Eye of Ra**, chosen by the person among twelve: `apps/desktop/build/icon.svg` and `icon.png`, `icon.icns` for the Mac (made with `iconutil`; its 16 and 32 pixels are drawn from `packages/ui/public/favicon.svg`, where the eye is plain), and the Android app's adaptive icon with its one-color version (`mobile/androidApp/src/main/res/drawable/ic_launcher_*.xml`). The eye inside the app and the pictures of the README stay as they are.
@@ -58,6 +59,6 @@ Newest first. Plan and decisions: docs/cloud/README.md; the person's plan notes 
 ## Next
 
 - The battery use of the phone's connection over a night, off the charger.
-- The phone: strong keys on Android.
+- `access.set` on the computer (it refuses it as not done yet); then the phone can offer it with the fingerprint key.
 - 0.4.0: pull other computers' events into this computer's board; plans as hub documents.
 - Passkeys on aitrackingsystem.com; separate macOS user for chats.

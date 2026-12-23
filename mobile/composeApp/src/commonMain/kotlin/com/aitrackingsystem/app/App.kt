@@ -219,7 +219,7 @@ private fun RowScope.Tab(icon: ImageVector, text: String, chosen: Boolean, onCli
 /** What the app has to say; good news goes by itself. */
 @Composable
 private fun NoticeBar(notice: Notice, dismiss: () -> Unit) {
-    val good = notice.say == Say.Done || notice.say == Say.Sent || notice.say == Say.Shown
+    val good = notice.say == Say.Done || notice.say == Say.Sent || notice.say == Say.Shown || notice.say == Say.DeviceIn || notice.say == Say.DeviceOut
     if (good) LaunchedEffect(notice) {
         delay(4000)
         dismiss()
@@ -259,6 +259,14 @@ private fun noticeText(say: Say) = when (say) {
     Say.Elsewhere -> Res.string.say_elsewhere
     Say.Refused -> Res.string.say_refused
     Say.Strong -> Res.string.say_strong
+    Say.NotConfirmed -> Res.string.say_not_confirmed
+    Say.FingerLocked -> Res.string.say_finger_locked
+    Say.KeyGone -> Res.string.say_key_gone
+    Say.KeyFailed -> Res.string.say_key_failed
+    Say.KeyTakenOut -> Res.string.say_key_taken_out
+    Say.NoSuchDevice -> Res.string.say_no_such_device
+    Say.DeviceIn -> Res.string.say_device_in
+    Say.DeviceOut -> Res.string.say_device_out
     Say.Invalid -> Res.string.say_invalid
     Say.Failed -> Res.string.say_failed
 }

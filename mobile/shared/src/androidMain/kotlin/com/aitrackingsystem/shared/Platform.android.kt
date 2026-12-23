@@ -31,13 +31,13 @@ private const val LOCK_KEY = "aitrack-device-enc-lock"
  */
 fun forgetKeystoreKeys(kept: Prefs) {
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-    for (alias in listOf(SIGNING_KEY, SEALING_KEY, LOCK_KEY)) store.deleteEntry(alias)
+    for (alias in listOf(SIGNING_KEY, SEALING_KEY, LOCK_KEY, KeystorePersonKey.ALIAS)) store.deleteEntry(alias)
     LockedKey.forget(kept)
 }
 
 /**
  * The phone's key in the Android Keystore (hardware-backed where the phone has it). Not exportable.
- * Strong keys (biometrics on every use) need a BiometricPrompt around sign(): next step.
+ * It asks nobody: the key for what is risky is another one (KeystorePersonKey.kt).
  */
 class KeystoreSigner(private val alias: String = SIGNING_KEY) : DeviceSigner {
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

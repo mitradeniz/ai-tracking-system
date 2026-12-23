@@ -1,7 +1,5 @@
 package com.aitrackingsystem.shared
 
-import kotlinx.serialization.json.JsonPrimitive
-
 /** Something to tell the person. The screens say it in the phone's language; "detail" is somebody else's words. */
 data class Notice(val say: Say, val detail: String? = null)
 
@@ -57,6 +55,28 @@ enum class Say {
     /** Why the computer did not do it, as its result says. */
     Gone, Busy, Elsewhere, Refused, Strong, Invalid,
 
+    /** The key that asks for the person: they did not confirm, so nothing was sent. */
+    NotConfirmed,
+
+    /** Too many wrong fingerprints: the phone takes none for now. */
+    FingerLocked,
+
+    /** The phone's fingerprints changed since the key was made: it is of no use any more. */
+    KeyGone,
+
+    /** The phone's key store did not do it. */
+    KeyFailed,
+
+    /** The hub let the device in, or took it out; computers follow when they hear of it. */
+    DeviceIn,
+    DeviceOut,
+
+    /** A computer took the key out. */
+    KeyTakenOut,
+
+    /** No device that waits on the hub has the code that was typed. */
+    NoSuchDevice,
+
     /** It came to the computer too late (it was asleep), and was not done. */
     Expired,
 
@@ -74,7 +94,7 @@ enum class Say {
 }
 
 /** Why a command was not done: in the phone's language when the computer named a reason this version knows, else in its words. */
-fun refusal(r: CommandResult): Notice = when ((r.code as? JsonPrimitive)?.takeIf { it.isString }?.content) {
+fun refusal(r: CommandResult): Notice = when (codeOf(r)) {
     "gone" -> Notice(Say.Gone)
     "busy" -> Notice(Say.Busy)
     "elsewhere" -> Notice(Say.Elsewhere)

@@ -1,0 +1,417 @@
+package com.aitrackingsystem.shared
+
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The phone's second key against a hub and a computer that keep the real ones' rules: a session belongs to one key, a
+ * command is signed by the key of its session, and what is risky is taken only from a key noted as strong.
+ */
+class StrongTest {
+    private fun pair(): KeyPair = KeyPairGenerator.getInstance("EC").run { initialize(ECGenParameterSpec("secp256r1")); generateKeyPair() }
+    private fun signed(by: KeyPair, data: ByteArray): ByteArray = Signature.getInstance("SHA256withECDSA").run { initSign(by.private); update(data); sign() }
+
+    private inner class Keys(val sign: KeyPair = pair(), val enc: KeyPair = pair()) : JcaCrypto(), DeviceSigner {
+        override val requiresPerson = false
+        override fun publicKeyX963() = x963Of(sign.public as ECPublicKey)
+        override fun sign(data: ByteArray) = signed(sign, data)
+        override fun encPublicKeyX963() = x963Of(enc.public as ECPublicKey)
+        override fun agree(peerX963: ByteArray) = agreeWith(enc.private, peerX963, null)
+    }
+
+    /** The key that asks: "asked" is what the person was shown, "answer" what they did. */
+    private inner class Finger : PersonKey {
+        var biometry = Biometry.Ready
+        var pair: KeyPair? = null
+        val asked = CopyOnWriteArrayList<Confirm>()
+        var answer: (Confirm) -> Unit = {}
+        override fun able() = biometry
+        override fun publicKeyX963() = pair?.let { x963Of(it.public as ECPublicKey) }
+        override fun make() { pair = pair() }
+        override suspend fun sign(data: ByteArray, what: Confirm): ByteArray {
+            asked += what
+            answer(what)
+            return signed(pair ?: throw KeyGone(), data)
+        }
+        override fun forget() { pair = null }
+    }
+
+    private class MapPrefs : Prefs {
+        val map = ConcurrentHashMap<String, String>()
+        override fun get(key: String) = map[key]
+        override fun set(key: String, value: String?) { if (value == null) map.remove(key) else map[key] = value }
+    }
+
+    private class Device(val jwk: Jwk, val kind: String, val strong: Boolean, val enc: JsonElement, val name: String, @Volatile var state: String)
+
+    private val mac = Keys()
+    private val macSigner = EnvelopeSigner(mac, mac)
+    private val macSealer = Sealer(mac, macSigner.kid)
+    private fun record(s: EnvelopeSigner, k: Sealer) = Json.encodeToJsonElement(Envelope.serializer(), s.record("device.enc", buildJsonObject { put("enc", Json.encodeToJsonElement(Jwk.serializer(), k.enc)) }, nowMillis()))
+
+    private val contentId = Base64Url.encode(mac.random(12))
+    private val contentKey = mac.random(32)
+
+    /** The Mac's content key, given to the phone. */
+    private fun grant(): JsonElement {
+        val to = EnvelopeSigner(phone, phone).kid
+        val eph = mac.ephemeral(phone.encPublicKeyX963())
+        val epk = jwkOf(eph.publicX963)
+        val info = listOf("aitrack-grant-v1", "landing-page\n$contentId", macSigner.kid, to, epk.x, epk.y).joinToString("\n")
+        val n = mac.random(12)
+        val box = Box(epk, Base64Url.encode(n), Base64Url.encode(mac.aesGcmSeal(Hkdf.key(eph.shared, info), n, info.encodeToByteArray(), contentKey)))
+        return Json.encodeToJsonElement(Envelope.serializer(), macSigner.record("key.grant", buildJsonObject {
+            put("project", "landing-page"); put("key", contentId); put("to", to); put("box", Json.encodeToJsonElement(Box.serializer(), box))
+        }, nowMillis()))
+    }
+
+    /** The Mac's board: closed and signed by it. */
+    private fun board(): JsonObject {
+        val body = Json.parseToJsonElement("""{"v":1,"waiting":[],"tasks":[{"id":"T-05","title":"x","status":"blocked","can":["task.answer","task.reply"]}]}""")
+        val n = Base64Url.encode(mac.random(12))
+        val header = listOf("aitrack-seal-v1", "landing-page", "doc:board", macSigner.kid, contentId, n).joinToString("\n")
+        val plain = buildJsonObject { put("at", nowMillis()); put("seq", 1); put("body", body) }.toString().encodeToByteArray()
+        val c = Base64Url.encode(mac.aesGcmSeal(contentKey, Base64Url.decode(n), header.encodeToByteArray(), plain))
+        return buildJsonObject { put("v", 1); put("kid", macSigner.kid); put("key", contentId); put("n", n); put("c", c); put("sig", signatureText(mac.sign("$header\n$c".encodeToByteArray()))) }
+    }
+
+    private val hub = object : Transport {
+        val devices = ConcurrentHashMap<String, Device>()
+        val stream = Channel<HubEvent>(Channel.UNLIMITED)
+        private val results = ConcurrentHashMap<String, JsonObject>()
+        /** Which key signed each command, and what the computer did. */
+        val commands = CopyOnWriteArrayList<Pair<String, JsonObject>>()
+        val done = CopyOnWriteArrayList<JsonObject>()
+        /** The keys the computer noted as strong when the person let them in there. */
+        val notedStrong = CopyOnWriteArrayList<String>()
+
+        fun add(jwk: Jwk, kind: String, strong: Boolean, enc: JsonElement, name: String, state: String) { devices[deviceId(jwk)] = Device(jwk, kind, strong, enc, name, state) }
+        fun approveAtComputer(code: String) {
+            val d = devices.values.single { deviceCode(it.jwk) == code }
+            d.state = "active"
+            if (d.strong) notedStrong += deviceId(d.jwk)
+            stream.trySend(HubEvent("device", "{}"))
+        }
+
+        private fun ok(o: JsonObject) = HttpAnswer(200, o.toString())
+        private fun no(status: Int, why: String) = HttpAnswer(status, """{"error":"$why"}""")
+        private fun text(o: JsonObject, name: String) = o.getValue(name).jsonPrimitive.content
+
+        /** The envelope in a request, its signer active and its signature right, and what it says. */
+        private fun opened(body: String?): Triple<Envelope, Device, JsonObject>? {
+            val e = Json.decodeFromJsonElement(Envelope.serializer(), Json.parseToJsonElement(body!!).jsonObject.getValue("envelope"))
+            val d = devices[e.kid]?.takeIf { it.state == "active" } ?: return null
+            if (!macSealer.envelopeSignedBy(e, d.jwk)) return null
+            val p = Json.parseToJsonElement(Base64Url.decode(e.payload).decodeToString()).jsonObject
+            assertTrue(p.getValue("exp").jsonPrimitive.content.toLong() > nowMillis())
+            return Triple(e, d, p)
+        }
+
+        /** packages/server/src/cloud/node.ts and tasks.ts: from the note, not from what the command says. */
+        private fun computerDoes(from: String, command: JsonObject): JsonObject {
+            val answersARight = text(command, "action") == "task.answer" && command.getValue("args").jsonObject["choice"] != null
+            if (answersARight && from !in notedStrong) return buildJsonObject { put("ok", false); put("code", "strong"); put("detail", "this gives the chat a right") }
+            done += command
+            return buildJsonObject { put("ok", true); put("detail", "done") }
+        }
+
+        override suspend fun request(method: String, url: String, token: String?, body: String?): HttpAnswer {
+            val path = "$method " + url.substringAfter("/v1/")
+            if (path == "POST devices") {
+                val o = Json.parseToJsonElement(body!!).jsonObject
+                val jwk = Json.decodeFromJsonElement(Jwk.serializer(), o.getValue("jwk"))
+                val strong = o["strong"]?.jsonPrimitive?.booleanOrNull == true
+                if (macSealer.encKeyOf(Json.decodeFromJsonElement(Envelope.serializer(), o.getValue("enc")), jwk, nowMillis()) == null) return no(400, "enc")
+                if (devices[deviceId(jwk)]?.state == "revoked") return no(403, "revoked")
+                if (!devices.containsKey(deviceId(jwk))) add(jwk, "app", strong, o.getValue("enc"), text(o, "name"), "pending")
+                return ok(buildJsonObject { put("kid", deviceId(jwk)); put("state", devices.getValue(deviceId(jwk)).state) })
+            }
+            if (path == "POST auth/challenge") {
+                val kid = text(Json.parseToJsonElement(body!!).jsonObject, "kid")
+                return if (devices[kid]?.state == "active") ok(buildJsonObject { put("challenge", "c-$kid") }) else no(403, "not active")
+            }
+            if (path == "POST auth/session") {
+                val (e, _, p) = opened(body) ?: return no(401, "signature")
+                assertEquals("auth", text(p, "typ"))
+                return ok(buildJsonObject { put("token", e.kid) })
+            }
+            val me = token?.takeIf { devices[it]?.state == "active" } ?: return no(401, "sign in")
+            if (path.startsWith("POST ")) {
+                val (e, signer, p) = opened(body) ?: return no(400, "signature")
+                if (e.kid != me) return no(403, "sign with this device's own key")
+                val b = p.getValue("body").jsonObject
+                val changes = signer.kind == "node" || signer.strong
+                when (path) {
+                    "POST commands" -> {
+                        val box = Json.decodeFromJsonElement(Box.serializer(), b.getValue("box"))
+                        val command = macSealer.unbox("command", me, box)!!.jsonObject
+                        commands += me to command
+                        val jti = text(p, "jti")
+                        val enc = macSealer.encKeyOf(Json.decodeFromJsonElement(Envelope.serializer(), signer.enc), signer.jwk, nowMillis())!!
+                        val back = macSealer.box("result:$jti", me, enc, computerDoes(me, command))
+                        val record = macSigner.record("result", buildJsonObject { put("cmd", jti); put("box", Json.encodeToJsonElement(Box.serializer(), back)) }, nowMillis())
+                        val said = buildJsonObject { put("jti", jti); put("record", Json.encodeToJsonElement(Envelope.serializer(), record)) }
+                        results[jti] = said
+                        // Only the stream of the key that asked hears it; the second key has none.
+                        if (!signer.strong) stream.trySend(HubEvent("result", said.toString()))
+                        return ok(buildJsonObject { put("jti", jti) })
+                    }
+                    "POST devices/approve" -> {
+                        if (!changes) return no(403, "needs a computer or a strong key")
+                        val d = b.getValue("device").jsonObject
+                        val waits = devices.getValue(text(d, "kid"))
+                        if (waits.kind != text(d, "kind") || waits.strong != (d["strong"]?.jsonPrimitive?.booleanOrNull == true)) return no(409, "strength")
+                        waits.state = "active"
+                    }
+                    "POST devices/revoke" -> {
+                        if (!changes && text(b, "kid") != me) return no(403, "needs a computer or a strong key")
+                        devices.getValue(text(b, "kid")).state = "revoked"
+                    }
+                    else -> return no(404, path)
+                }
+                return ok(buildJsonObject { put("ok", true) })
+            }
+            return when {
+                path == "GET devices" -> ok(buildJsonObject {
+                    put("devices", buildJsonArray {
+                        for (d in devices.values) add(buildJsonObject {
+                            put("name", d.name); put("kind", d.kind); put("state", d.state); put("strong", d.strong)
+                            put("jwk", Json.encodeToJsonElement(Jwk.serializer(), d.jwk)); put("enc", d.enc)
+                        })
+                    })
+                })
+                path == "GET projects" -> ok(Json.parseToJsonElement("""{"projects":[{"id":"landing-page","name":"x"}]}""").jsonObject)
+                path == "GET projects/landing-page/keys" -> ok(buildJsonObject { put("grants", buildJsonArray { add(grant()) }) })
+                path == "GET projects/landing-page/docs/board" -> ok(buildJsonObject { put("rev", 1); put("body", board()) })
+                path == "GET projects/landing-page/leases/lead" -> ok(buildJsonObject { put("holder", macSigner.kid) })
+                path.startsWith("GET commands/") -> ok(buildJsonObject { results[path.substringAfterLast('/')]?.let { put("result", it) } })
+                else -> no(404, path)
+            }
+        }
+
+        override suspend fun events(url: String, token: String, onEvent: suspend (HubEvent) -> Unit) {
+            onEvent(HubEvent("hello", "{}"))
+            for (e in stream) onEvent(e)
+        }
+    }
+
+    private val phone = Keys()
+    private val finger = Finger()
+    private val prefs = MapPrefs()
+    private val models = mutableListOf<AppModel>()
+    private fun app() = AppModel(phone, phone, prefs, hub, patience = 5_000, person = finger).also { models += it }
+
+    @AfterTest
+    fun end() = models.forEach { it.close() }
+
+    private fun AppModel.wait(what: String, check: (UiState) -> Boolean): UiState = runBlocking {
+        try {
+            withTimeout(15_000) { state.first(check) }
+        } catch (e: Exception) {
+            throw AssertionError("not reached: $what; it is ${state.value}", e)
+        }
+    }
+
+    private fun paired(): AppModel {
+        hub.add(macSigner.jwk, "node", false, record(macSigner, macSealer), "Mac mini", "active")
+        return app().also {
+            hub.add(EnvelopeSigner(phone, phone).jwk, "app", false, record(EnvelopeSigner(phone, phone), Sealer(phone, EnvelopeSigner(phone, phone).kid)), "Phone", "active")
+            it.register("https://hub.test", "Phone", macSigner.code)
+            it.wait("live") { s -> s.link == Link.Live && s.devices.size == 2 }
+        }
+    }
+
+    private fun withKey(): AppModel = paired().also { app ->
+        assertTrue(runBlocking { app.setUpStrong("Phone (fingerprint)") })
+        hub.let { h -> runBlocking { withTimeout(5_000) { while (h.devices.size < 3) delay(20) } } }
+        hub.approveAtComputer(app.state.value.strong!!.code)
+        app.wait("the key is on") { it.strong?.on == true }
+        finger.asked.clear()
+    }
+
+    private val right = Waiting(id = "w_0123456789012345678901", task = "T-05", kind = WaitingKind.Approval, agent = "claude-a", since = 0, question = "May it?", detail = "npm publish", choices = listOf(Choice("Yes", false, false), Choice("No", false, false)), text = true, strong = true, need = Need.Command)
+
+    private suspend fun AppModel.answers(w: Waiting, choice: Int? = null, text: String? = null) = answer("landing-page", w, choice, text)
+
+    @Test
+    fun aSecondKeyIsLetInWithItsOwnCode() {
+        val app = paired()
+        assertEquals(StrongView(StrongView.Stage.Off, Biometry.Ready), app.state.value.strong)
+        assertTrue(runBlocking { app.setUpStrong("Phone (fingerprint)") })
+        assertEquals(listOf<Confirm>(Confirm.SetUp), finger.asked.toList(), "asked once, to make it")
+        val waiting = app.wait("registered") { it.strong?.stage == StrongView.Stage.Waiting && hub.devices.size == 3 }.strong!!
+        assertNotEquals(app.state.value.code, waiting.code)
+        val listed = hub.devices.values.single { deviceCode(it.jwk) == waiting.code }
+        assertTrue(listed.strong && listed.kind == "app" && listed.state == "pending" && listed.name == "Phone (fingerprint)")
+        hub.approveAtComputer(waiting.code)
+        val s = app.wait("on") { it.strong?.on == true && it.devices.size == 3 }
+        assertEquals(1, finger.asked.size, "waiting for the computer asks for no finger")
+        assertEquals(setOf("Phone", "Phone (fingerprint)"), s.devices.filter { it.own }.map { it.name }.toSet())
+        // It is on after the app started anew, too.
+        app.close()
+        assertTrue(app().state.value.let { app -> StrongView.Stage.On == Strong(finger, phone, prefs, 1) { _, _ -> error("no hub") }.view.value.stage && app.stage == UiState.Stage.Ready })
+    }
+
+    @Test
+    fun withoutAFingerNothingIsMade() {
+        finger.answer = { throw NoticeException(Say.NotConfirmed) }
+        val app = paired()
+        assertFalse(runBlocking { app.setUpStrong("x") })
+        assertEquals(Say.NotConfirmed, app.wait("told") { it.notice != null }.notice!!.say)
+        assertEquals(StrongView.Stage.Off, app.state.value.strong!!.stage)
+        assertNull(finger.pair)
+        assertEquals(2, hub.devices.size)
+        for (b in listOf(Biometry.None, Biometry.NotSetUp)) {
+            finger.biometry = b
+            assertFalse(runBlocking { app.setUpStrong("x") })
+            app.wait("says what the phone cannot do") { it.strong?.able == b }
+        }
+        assertEquals(1, finger.asked.size, "a phone that cannot is not asked")
+    }
+
+    @Test
+    fun aRightNeedsTheFingerAndTheComputerRefusesTheOtherKey() = runBlocking {
+        val app = paired()
+        app.wait("the Mac's board") { it.projects.singleOrNull()?.board != null }
+        // Without the second key it goes with the everyday one, and the computer refuses it.
+        assertFalse(app.answers(right, choice = 0))
+        assertEquals(Say.Strong, app.wait("refused") { it.notice != null }.notice!!.say)
+        assertEquals(EnvelopeSigner(phone, phone).kid, hub.commands.single().first)
+        assertTrue(hub.done.isEmpty())
+        // Words give no right.
+        app.dismissNotice()
+        assertTrue(app.answers(right, text = "use another package"))
+        assertEquals(1, hub.done.size)
+        assertTrue(finger.asked.isEmpty())
+    }
+
+    @Test
+    fun aRightIsGivenWithTheFingerOnly() = runBlocking {
+        val app = withKey()
+        app.wait("the Mac's board") { it.projects.singleOrNull()?.board != null }
+        val strong = deviceId(PersonSigner(finger, phone).jwk)
+        // Not confirmed: nothing leaves the phone.
+        finger.answer = { if (it is Confirm.Answer) throw NoticeException(Say.NotConfirmed) }
+        assertFalse(app.answers(right, choice = 0))
+        assertEquals(Say.NotConfirmed, app.wait("told") { it.notice != null }.notice!!.say)
+        assertTrue(hub.commands.isEmpty())
+        assertTrue(app.state.value.busy.isEmpty())
+        finger.answer = {}
+        finger.asked.clear()
+        assertTrue(app.answers(right, choice = 0))
+        assertEquals(listOf<Confirm>(Confirm.Answer("T-05", "May it?", "npm publish", "Yes")), finger.asked.toList(), "signed in already: asked once, with what is shown")
+        assertEquals(strong, hub.commands.single().first)
+        // Each one asks again.
+        assertTrue(app.answers(right.copy(id = "w_0123456789012345678902"), choice = 1))
+        assertEquals("No", (finger.asked.last() as Confirm.Answer).option)
+        assertEquals(2, finger.asked.size)
+        // What is done every day does not.
+        assertTrue(app.reply("landing-page", "T-05", "go on"))
+        assertTrue(app.answers(right.copy(strong = false), text = "yes"))
+        assertEquals(2, finger.asked.size)
+        assertEquals(EnvelopeSigner(phone, phone).kid, hub.commands.last().first)
+    }
+
+    @Test
+    fun devicesComeAndGoWithTheFinger() = runBlocking {
+        val app = withKey()
+        val pad = Keys()
+        val padSigner = EnvelopeSigner(pad, pad)
+        hub.add(padSigner.jwk, "app", false, record(padSigner, Sealer(pad, padSigner.kid)), "Pad\u202E", "pending")
+        assertNull(app.findDevice("1234"))
+        assertEquals(Say.NotACode, app.state.value.notice!!.say)
+        assertNull(app.findDevice("ZZZZ-ZZZZ-ZZZZ-ZZZZ"))
+        assertEquals(Say.NoSuchDevice, app.state.value.notice!!.say)
+        val found = assertNotNull(app.findDevice(padSigner.code.lowercase()))
+        assertEquals("Pad" to false, found.name to found.computer)
+        assertTrue(finger.asked.isEmpty(), "looking asks nobody")
+        assertTrue(app.letIn(found))
+        assertEquals(listOf(Confirm.SignIn, Confirm.LetIn("Pad", padSigner.code, false)), finger.asked.toList())
+        val shown = app.wait("it is listed") { s -> s.devices.any { it.kid == padSigner.kid } }.devices.single { it.kid == padSigner.kid }
+        finger.answer = { throw NoticeException(Say.NotConfirmed) }
+        assertFalse(app.takeOut(shown))
+        assertEquals("active", hub.devices.getValue(padSigner.kid).state)
+        finger.answer = {}
+        assertTrue(app.takeOut(shown))
+        app.wait("it is out") { s -> s.devices.none { it.kid == padSigner.kid } }
+        assertEquals("revoked", hub.devices.getValue(padSigner.kid).state)
+        // A device whose encryption key is signed by somebody else is not offered.
+        val odd = Keys()
+        hub.add(EnvelopeSigner(odd, odd).jwk, "app", false, record(padSigner, Sealer(pad, padSigner.kid)), "Odd", "pending")
+        assertNull(app.findDevice(EnvelopeSigner(odd, odd).code))
+    }
+
+    @Test
+    fun aKeyThatEndedSaysSo() = runBlocking {
+        val app = withKey()
+        app.wait("the Mac's board") { it.projects.singleOrNull()?.board != null }
+        finger.answer = { throw KeyGone() }
+        assertFalse(app.answers(right, choice = 0))
+        val s = app.wait("gone") { it.strong?.stage == StrongView.Stage.Gone }
+        assertEquals(Say.KeyGone, s.notice!!.say)
+        assertNull(finger.pair)
+        assertTrue(hub.commands.isEmpty())
+        // A new one, with a new code.
+        finger.answer = {}
+        assertTrue(app.setUpStrong("Phone (fingerprint)"))
+        assertEquals(StrongView.Stage.Waiting, app.wait("a new one") { it.strong?.stage == StrongView.Stage.Waiting }.strong!!.stage)
+    }
+
+    @Test
+    fun aKeyThatAComputerTookOutIsForgotten() {
+        val app = withKey()
+        hub.devices.getValue(deviceId(PersonSigner(finger, phone).jwk)).state = "revoked"
+        hub.stream.trySend(HubEvent("device", "{}"))
+        val s = app.wait("off") { it.strong?.stage == StrongView.Stage.Off }
+        assertNull(finger.pair)
+        app.wait("told") { it.notice?.say == Say.KeyTakenOut }
+        assertEquals(UiState.Stage.Ready, s.stage, "the phone itself stays")
+    }
+
+    @Test
+    fun turnsOffAndLeavesWithBothKeys() = runBlocking {
+        val app = withKey()
+        val first = deviceId(PersonSigner(finger, phone).jwk)
+        assertTrue(app.turnOffStrong())
+        assertEquals("revoked", hub.devices.getValue(first).state)
+        assertNull(finger.pair)
+        assertTrue(app.setUpStrong("again"))
+        val second = deviceId(PersonSigner(finger, phone).jwk)
+        withTimeout(70_000) { while (!hub.devices.containsKey(second)) delay(20) }
+        hub.approveAtComputer(app.state.value.strong!!.code)
+        app.wait("on") { it.strong?.on == true }
+        // The person does not confirm: the phone leaves all the same, and the key is no more.
+        finger.answer = { throw NoticeException(Say.NotConfirmed) }
+        assertTrue(app.leave(hereOnly = false))
+        assertEquals("revoked", hub.devices.getValue(EnvelopeSigner(phone, phone).kid).state)
+        assertNull(finger.pair)
+        assertTrue(prefs.map.keys.none { it.startsWith("strong") })
+    }
+}
