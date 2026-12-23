@@ -83,7 +83,7 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
     suspend fun lead(project: String): String? = text(call("GET", "v1/projects/$project/leases/lead"), "holder")?.ifEmpty { null }
 
     /** Sends a command signed by this phone and closed for the computer it is for; returns its id. */
-    suspend fun command(to: TrustedComputer, project: String, action: String, args: JsonObject = JsonObject(emptyMap())): String {
+    suspend fun command(to: TrustedDevice, project: String, action: String, args: JsonObject = JsonObject(emptyMap())): String {
         val enc = to.enc ?: throw NoticeException(Say.NotReady)
         val env = signer.sign("command", to.kid, sealer.commandBody(to.kid, enc, project, action, args), nowMillis())
         if (env.payload.length > Protocol.MAX_PAYLOAD_CHARS) throw NoticeException(Say.TooLong)
@@ -110,7 +110,17 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
     /** The stream of the hub's events; returns when the connection ends. */
     suspend fun stream(onEvent: suspend (HubEvent) -> Unit) {
         if (token == null) signIn()
-        transport.events(baseUrl.trimEnd('/') + "/v1/stream", token!!, onEvent)
+        var opened = false
+        try {
+            transport.events(baseUrl.trimEnd('/') + "/v1/stream", token!!) { e ->
+                opened = true
+                onEvent(e)
+            }
+        } catch (e: Exception) {
+            // The hub may not know the session any more (it started anew): the next try signs in.
+            if (!opened) token = null
+            throw e
+        }
         // It may have ended because the session did.
         token = null
     }

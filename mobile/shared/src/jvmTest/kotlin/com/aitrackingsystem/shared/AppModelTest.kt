@@ -24,8 +24,11 @@ import java.io.IOException
 import java.math.BigInteger
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
+import java.security.KeyPairGenerator
 import java.security.PrivateKey
 import java.security.Signature
+import java.security.interfaces.ECPrivateKey
+import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
 import java.security.spec.ECPrivateKeySpec
@@ -64,10 +67,26 @@ class AppModelTest {
         override fun agree(peerX963: ByteArray) = agreeWith(private(text(of, "encD")), peerX963, null)
     }
 
-    /** The computer's side: opens commands, answers them, and writes boards. */
-    private inner class Computer {
-        private val crypto = Crypto(mac)
-        private val signer = EnvelopeSigner(Signer(mac), crypto)
+    /** Another device, with keys of its own; "contentKey" is the one it closes its boards with. */
+    private fun device(): JsonObject {
+        fun fixed(n: BigInteger) = n.toByteArray().let { b -> if (b.size > 32) b.copyOfRange(b.size - 32, b.size) else ByteArray(32 - b.size) + b }
+        fun pair() = KeyPairGenerator.getInstance("EC").run { initialize(ECGenParameterSpec("secp256r1")); generateKeyPair() }.let { p ->
+            val w = (p.public as ECPublicKey).w
+            jwkOf(byteArrayOf(4) + fixed(w.affineX) + fixed(w.affineY)) to Base64Url.encode(fixed((p.private as ECPrivateKey).s))
+        }
+        val (jwk, d) = pair()
+        val (enc, encD) = pair()
+        return buildJsonObject {
+            put("kid", deviceId(jwk)); put("jwk", Json.encodeToJsonElement(Jwk.serializer(), jwk)); put("d", d)
+            put("enc", Json.encodeToJsonElement(Jwk.serializer(), enc)); put("encD", encD)
+            put("contentKey", buildJsonObject { put("id", Base64Url.encode(Crypto().random(12))); put("key", Base64Url.encode(Crypto().random(32))) })
+        }
+    }
+
+    /** A device's side (the Mac's): opens commands, answers them, writes boards, and approves and revokes devices. */
+    private inner class Computer(private val of: JsonObject = mac) {
+        private val crypto = Crypto(of)
+        private val signer = EnvelopeSigner(Signer(of), crypto)
         private val sealer = Sealer(crypto, signer.kid)
         private var seq = 100L
 
@@ -96,13 +115,34 @@ class AppModelTest {
             return buildJsonObject { put("ok", true); put("detail", Json.encodeToString(FileRef.serializer(), ref)) }
         }
 
+        private val contentKey = (of["contentKey"] ?: v.getValue("contentKey")).jsonObject
+
+        /** Its content key, given to the phone. */
+        fun grant(): JsonElement {
+            val id = text(contentKey, "id")
+            val eph = crypto.ephemeral(point(phone, "enc"))
+            val epk = jwkOf(eph.publicX963)
+            val info = listOf("aitrack-grant-v1", "landing-page\n$id", signer.kid, text(phone, "kid"), epk.x, epk.y).joinToString("\n")
+            val n = crypto.random(12)
+            val box = Box(epk, Base64Url.encode(n), Base64Url.encode(crypto.aesGcmSeal(Hkdf.key(eph.shared, info), n, info.encodeToByteArray(), Base64Url.decode(text(contentKey, "key")))))
+            return Json.encodeToJsonElement(Envelope.serializer(), signer.record("key.grant", buildJsonObject {
+                put("project", "landing-page"); put("key", id); put("to", text(phone, "kid")); put("box", Json.encodeToJsonElement(Box.serializer(), box))
+            }, nowMillis()))
+        }
+
+        fun approves(d: JsonObject, name: String, kind: String, strong: Boolean = false, at: Long = nowMillis()) = signer.sign("device.trust", "*", buildJsonObject {
+            put("device", buildJsonObject { put("kid", d.getValue("kid")); put("name", name); put("kind", kind); put("jwk", d.getValue("jwk")); put("strong", strong) })
+        }, at)
+
+        fun revokes(d: JsonObject) = signer.sign("device.revoke", "*", buildJsonObject { put("kid", d.getValue("kid")) }, nowMillis())
+
         fun board(body: JsonElement): JsonObject {
-            val key = v.getValue("contentKey").jsonObject
+            val key = contentKey
             val n = Base64Url.encode(crypto.random(12))
             val header = listOf("aitrack-seal-v1", "landing-page", "doc:board", signer.kid, text(key, "id"), n).joinToString("\n")
             val plain = buildJsonObject { put("at", nowMillis()); put("seq", seq++); put("body", body) }.toString().encodeToByteArray()
             val c = Base64Url.encode(crypto.aesGcmSeal(Base64Url.decode(text(key, "key")), Base64Url.decode(n), header.encodeToByteArray(), plain))
-            val sig = EcdsaSignature.derToRaw(Signer(mac).sign("$header\n$c".encodeToByteArray()))
+            val sig = EcdsaSignature.derToRaw(Signer(of).sign("$header\n$c".encodeToByteArray()))
             return buildJsonObject { put("v", 1); put("kid", signer.kid); put("key", text(key, "id")); put("n", n); put("c", c); put("sig", Base64Url.encode(sig)) }
         }
     }
@@ -121,6 +161,22 @@ class AppModelTest {
         @Volatile var board: JsonElement = v.getValue("doc")
         /** What the computer says to a command; null: nothing. */
         @Volatile var answers: (JsonObject) -> JsonObject? = { null }
+        /** The devices next to the Mac, as this hub lists them: each one as a computer, whatever it is. */
+        val others = java.util.concurrent.ConcurrentHashMap<String, JsonObject>()
+        val grants = java.util.concurrent.CopyOnWriteArrayList<JsonElement>()
+        fun lists(d: JsonObject, approval: Envelope, revocation: Envelope? = null) {
+            others[text(d, "kid")] = buildJsonObject {
+                put("name", "a computer"); put("kind", "node"); put("state", "active"); put("jwk", d.getValue("jwk"))
+                put("approval", Json.encodeToJsonElement(Envelope.serializer(), approval))
+                if (revocation != null) put("revocation", Json.encodeToJsonElement(Envelope.serializer(), revocation))
+            }
+        }
+        /** How often it still says "too many requests" instead of the list. */
+        val busy = java.util.concurrent.atomic.AtomicInteger()
+        /** What happens in the moment the stream opens: nothing of it is told on the stream. */
+        @Volatile var opening: () -> Unit = {}
+        /** The stream opens and says nothing. */
+        @Volatile var silent = false
         val files = java.util.concurrent.ConcurrentHashMap<String, JsonElement>()
         val commands = java.util.concurrent.CopyOnWriteArrayList<JsonObject>()
 
@@ -161,14 +217,16 @@ class AppModelTest {
                 path == "POST auth/challenge" -> ok(buildJsonObject { put("challenge", "c") })
                 path == "POST auth/session" -> ok(buildJsonObject { put("token", "t") })
                 path == "POST devices/revoke" -> ok(buildJsonObject { put("state", "revoked") }).also { state = "revoked" }
+                path == "GET devices" && busy.getAndUpdate { maxOf(0, it - 1) } > 0 -> HttpAnswer(429, """{"error":"too many requests"}""")
                 path == "GET devices" -> ok(buildJsonObject {
                     put("devices", buildJsonArray {
                         add(buildJsonObject { put("name", "Mac mini"); put("kind", "node"); put("state", "active"); put("jwk", mac.getValue("jwk")); put("enc", v.getValue("record")) })
+                        others.values.forEach { add(it) }
                     })
                 })
                 path == "GET projects" -> ok(Json.parseToJsonElement("""{"projects":[{"id":"landing-page","name":"x"}]}"""))
                 path == "GET projects/landing-page/docs/board" -> ok(buildJsonObject { put("rev", 1); put("body", board) })
-                path == "GET projects/landing-page/keys" -> ok(buildJsonObject { putJsonArray("grants") { add(v.getValue("grant")) } })
+                path == "GET projects/landing-page/keys" -> ok(buildJsonObject { putJsonArray("grants") { add(v.getValue("grant")); grants.forEach { add(it) } } })
                 path == "GET projects/landing-page/leases/lead" -> ok(buildJsonObject { if (holder.isNotEmpty()) put("holder", holder) })
                 path.startsWith("PUT projects/landing-page/files/") -> ok(buildJsonObject { put("ok", true) }).also { files[path.substringAfterLast('/')] = Json.parseToJsonElement(body!!) }
                 path.startsWith("GET projects/landing-page/files/") -> files[path.substringAfterLast('/')]?.let(::ok) ?: HttpAnswer(404, """{"error":"not found"}""")
@@ -185,7 +243,9 @@ class AppModelTest {
         }
 
         override suspend fun events(url: String, token: String, onEvent: suspend (HubEvent) -> Unit) {
-            onEvent(HubEvent("hello", "{}"))
+            if (!up) throw IOException("no hub")
+            opening()
+            if (!silent) onEvent(HubEvent("hello", "{}"))
             for (e in stream) onEvent(e)
         }
     }
@@ -196,7 +256,8 @@ class AppModelTest {
     private val cache = MapPrefs()
     private val models = mutableListOf<AppModel>()
     private var patience = 90_000L
-    private fun app() = AppModel(Signer(), Crypto(), prefs, hub, cache, patience).also { models += it }
+    private var opening = 20_000L
+    private fun app() = AppModel(Signer(), Crypto(), prefs, hub, cache, patience, opening).also { models += it }
 
     @AfterTest
     fun end() = models.forEach { it.close() }
@@ -376,6 +437,116 @@ class AppModelTest {
         app.wait("waiting for approval") { it.stage == UiState.Stage.Waiting }
         hub.state = "active"
         app.wait("approved") { it.stage == UiState.Stage.Ready }
+    }
+
+    private fun names(s: UiState) = s.computers.map { it.name }
+    private fun boardOf(task: String) = said("""{"v":1,"tasks":[{"id":"$task","title":"$task","status":"todo"}],"waiting":[]}""")
+    private fun firstTask(s: UiState) = s.projects.single().board?.tasks?.firstOrNull()?.id
+
+    @Test
+    fun missesNoRevocationWhileItConnects() {
+        val macbook = device()
+        val approval = computer.approves(macbook, "MacBook", "node", at = nowMillis() - 1000)
+        hub.lists(macbook, approval)
+        paired().also { assertEquals(listOf("Mac mini", "MacBook"), names(it.state.value)) }.close()
+        // Taken out as the stream opens: the hub tells it to those whose stream is open already, and to no other.
+        hub.opening = { hub.lists(macbook, approval, computer.revokes(macbook)) }
+        val s = app().wait("live") { it.link == Link.Live }
+        assertEquals(listOf("Mac mini"), names(s))
+    }
+
+    @Test
+    fun asksForTheDevicesUntilItGetsThem() {
+        val macbook = device()
+        val approval = computer.approves(macbook, "MacBook", "node", at = nowMillis() - 1000)
+        hub.lists(macbook, approval)
+        paired().close()
+        // While it connects: without the list it is not live.
+        hub.lists(macbook, approval, computer.revokes(macbook))
+        hub.busy.set(2)
+        val app = app()
+        app.wait("not live without the list") { it.link == Link.Lost && names(it).size == 2 }
+        assertEquals(listOf("Mac mini"), names(app.wait("live") { it.link == Link.Live }))
+        assertEquals(0, hub.busy.get())
+        // And when the hub says once, on the stream, that one was taken out.
+        val laptop = device()
+        val approved = computer.approves(laptop, "laptop", "node", at = nowMillis() - 1000)
+        hub.lists(laptop, approved)
+        hub.stream.trySend(HubEvent("device", "{}"))
+        app.wait("let in") { names(it) == listOf("Mac mini", "laptop") }
+        hub.busy.set(2)
+        hub.lists(laptop, approved, computer.revokes(laptop))
+        hub.stream.trySend(HubEvent("device", "{}"))
+        app.wait("taken out") { names(it) == listOf("Mac mini") && it.link == Link.Live }
+    }
+
+    @Test
+    fun aHubThatOpensTheStreamAndSaysNothingIsNotLive() {
+        paired().close()
+        opening = 300
+        hub.silent = true
+        val app = app()
+        app.wait("lost") { it.away == Away.Hub }
+        hub.silent = false
+        app.wait("live") { it.link == Link.Live }
+    }
+
+    /** Another phone, approved by the Mac, in a hub that calls it a computer. "strong": its key asks for the person. */
+    private fun another(kind: String, strong: Boolean = false): Pair<JsonObject, Computer> = device().let { d ->
+        hub.lists(d, computer.approves(d, "the other", kind, strong, nowMillis() - 1000))
+        val its = Computer(d)
+        hub.grants += its.grant()
+        d to its
+    }
+
+    @Test
+    fun takesNoBoardFromAnotherPhone() {
+        for (strong in listOf(false, true)) {
+            prefs.map.clear(); cache.map.clear(); hub.others.clear(); hub.grants.clear()
+            hub.board = v.getValue("doc")
+            val (_, other) = another("app", strong)
+            val app = paired()
+            assertEquals(listOf("Mac mini"), names(app.state.value))
+            hub.board = other.board(boardOf("T-99"))
+            hub.stream.trySend(HubEvent("doc", """{"project":"landing-page","name":"board"}"""))
+            // The word after it on the stream is heard, so the board was looked at.
+            hub.stream.trySend(HubEvent("lease", """{"project":"landing-page","name":"lead","holder":""}"""))
+            val s = app.wait("the word after it") { it.projects.single().on == false }
+            assertEquals("T-01" to text(mac, "kid"), firstTask(s) to s.projects.single().computer, "strong: $strong")
+            // Nor one that was kept when it still counted as a computer.
+            app.close()
+            cache.set("doc/landing-page/board", other.board(boardOf("T-99")).toString())
+            hub.down()
+            assertNull(firstTask(app().wait("the kept one") { it.away == Away.Hub && it.projects.isNotEmpty() }))
+            hub.up = true
+        }
+    }
+
+    @Test
+    fun takesABoardFromASecondComputer() {
+        val (d, second) = another("node")
+        val app = paired()
+        assertEquals(listOf("Mac mini", "the other"), names(app.state.value))
+        hub.board = second.board(boardOf("T-99"))
+        hub.stream.trySend(HubEvent("doc", """{"project":"landing-page","name":"board"}"""))
+        assertEquals(text(d, "kid"), app.wait("its board") { firstTask(it) == "T-99" }.projects.single().computer)
+    }
+
+    @Test
+    fun aPhoneWithAStrongKeyStillTakesAComputerOut() {
+        val macbook = device()
+        val approval = computer.approves(macbook, "MacBook", "node", at = nowMillis() - 900)
+        val (_, strong) = another("app", strong = true)
+        hub.lists(macbook, approval)
+        val app = paired()
+        assertEquals(setOf("Mac mini", "MacBook"), names(app.state.value).toSet())
+        hub.lists(macbook, approval, strong.revokes(macbook))
+        hub.stream.trySend(HubEvent("device", "{}"))
+        app.wait("taken out") { names(it) == listOf("Mac mini") }
+        val laptop = device()
+        hub.lists(laptop, strong.approves(laptop, "laptop", "node"))
+        hub.stream.trySend(HubEvent("device", "{}"))
+        app.wait("let in") { names(it).toSet() == setOf("Mac mini", "laptop") }
     }
 
     private val example = Json.parseToJsonElement(File(generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "protocol/vectors/phone.json").exists() }, "protocol/vectors/phone.json").readText()).jsonObject

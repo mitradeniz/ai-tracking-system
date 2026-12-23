@@ -1,6 +1,7 @@
 package com.aitrackingsystem.shared
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -80,7 +81,15 @@ class TrustTest {
 
     private fun PhoneTrust.hears(vararg envelopes: Envelope) = sync(envelopes.map { if (Json.parseToJsonElement(Base64Url.decode(it.payload).decodeToString()).jsonObject["typ"] == JsonPrimitive("device.trust")) listed(stranger, approval = it) else listed(stranger, revocation = it) }, now)
 
-    private fun PhoneTrust.names() = list().map { it.name }.toSet()
+    /** Every device in the list. */
+    private fun PhoneTrust.names() = all().map { it.name }.toSet()
+
+    /** The ones that count as a computer: the only ones this phone takes boards, keys and answers from. */
+    private fun PhoneTrust.computers() = list().map { it.name }.toSet().also { names ->
+        for (d in all()) assertEquals(d.name in names, get(d.kid) != null && jwkOf(d.kid) == d.jwk, d.name)
+    }
+
+    private fun PhoneTrust.any(d: Dev) = all().find { it.kid == d.kid }
 
     @Test
     fun anOrdinaryPhoneLetsNobodyInAndTakesNobodyOut() {
@@ -105,6 +114,7 @@ class TrustTest {
         // The second one was approved as a computer: what it signs counts too, also after the app started again.
         trust.hears(mac.approves(macbook, now - 900, "node"))
         val later = PhoneTrust(prefs, me.sealer)
+        assertEquals(setOf("Mac mini", "MacBook"), later.computers())
         later.hears(macbook.approves(tablet, now - 800))
         assertEquals(setOf("Mac mini", "MacBook", "tablet"), later.names())
         later.hears(macbook.revokes(tablet, now - 700))
@@ -120,8 +130,9 @@ class TrustTest {
         trust.hears(mac.approves(tablet, now - 900, "app", strong = true))
         trust.hears(tablet.approves(macbook, now - 800, "node"))
         assertEquals(setOf("Mac mini", "MacBook", "tablet"), trust.names())
+        assertEquals(setOf("Mac mini", "MacBook"), trust.computers(), "it may change devices, and is no computer")
         trust.hears(tablet.revokes(mac, now - 700))
-        assertNull(trust.get(mac.kid))
+        assertNull(trust.any(mac))
     }
 
     @Test
@@ -131,9 +142,10 @@ class TrustTest {
             prefs.map.clear()
             val trust = paired()
             trust.sync(listOf(listed(mac), listed(tablet, approval)), now)
-            assertNotNull(trust.get(tablet.kid), "approval $i")
+            assertNotNull(trust.any(tablet), "approval $i")
             trust.hears(tablet.approves(stranger, now - 800, "node"), tablet.revokes(mac, now - 700))
             assertEquals(setOf("Mac mini", "tablet"), trust.names(), "approval $i")
+            assertEquals(setOf("Mac mini"), trust.computers(), "approval $i")
         }
     }
 
@@ -155,9 +167,9 @@ class TrustTest {
         assertEquals(setOf("Mac mini"), trust.names())
         // Its old approval does not bring it back; a new one by the computer does.
         trust.hears(mac.approves(tablet, now - 900))
-        assertNull(trust.get(tablet.kid))
+        assertNull(trust.any(tablet))
         trust.hears(mac.approves(tablet, now - 600))
-        assertNotNull(trust.get(tablet.kid))
+        assertNotNull(trust.any(tablet))
     }
 
     @Test
@@ -177,17 +189,37 @@ class TrustTest {
         assertEquals(setOf("Mac mini"), off.names())
     }
 
+    /** The list as an app from before these were noted wrote it. */
+    private fun older(vararg without: String): PhoneTrust {
+        val saved = Json.parseToJsonElement(prefs.map.getValue("trust")!!).jsonObject
+        prefs.map["trust"] = JsonObject(saved + ("computers" to JsonArray(saved.getValue("computers").jsonArray.map { JsonObject(it.jsonObject - without.toSet()) }))).toString()
+        return PhoneTrust(prefs, me.sealer)
+    }
+
     @Test
     fun anOlderListKeepsTheTypedComputersWordOnly() {
         paired().hears(mac.approves(macbook, now - 900, "node"))
-        // As it was written before this was noted: nothing says which of them may change devices.
-        val saved = Json.parseToJsonElement(prefs.map.getValue("trust")!!).jsonObject
-        val before = JsonObject(saved + ("computers" to kotlinx.serialization.json.JsonArray(saved.getValue("computers").jsonArray.map { JsonObject(it.jsonObject - "changesDevices") })))
-        prefs.map["trust"] = before.toString()
-        val trust = PhoneTrust(prefs, me.sealer)
+        val trust = older("changesDevices", "computer")
         trust.hears(macbook.approves(stranger, now - 800), macbook.revokes(mac, now - 790))
         assertEquals(setOf("Mac mini", "MacBook"), trust.names())
         trust.hears(mac.approves(tablet, now - 700), mac.revokes(macbook, now - 690))
         assertEquals(setOf("Mac mini", "tablet"), trust.names())
+    }
+
+    @Test
+    fun anOlderListLearnsWhatIsAComputerFromTheApprovalThatBroughtIt() {
+        val brought = arrayOf(mac.approves(macbook, now - 900, "node"), mac.approves(tablet, now - 890, "app", strong = true))
+        paired().hears(*brought)
+        for (without in listOf(arrayOf("computer"), arrayOf("changesDevices", "computer"))) {
+            val trust = older(*without)
+            assertEquals(setOf("Mac mini"), trust.computers(), "until the hub's list is read, only the typed one")
+            // The hub's word does not do it, nor another approval than the one it came by.
+            trust.sync(listOf(listed(mac), listed(macbook), listed(tablet)), now)
+            trust.hears(tablet.approves(macbook, now - 900, "node"), mac.approves(tablet, now - 500, "node"))
+            assertEquals(setOf("Mac mini"), trust.computers())
+            trust.hears(*brought)
+            assertEquals(setOf("Mac mini", "MacBook"), trust.computers())
+            assertEquals(setOf("Mac mini", "MacBook"), PhoneTrust(prefs, me.sealer).computers(), "kept")
+        }
     }
 }
