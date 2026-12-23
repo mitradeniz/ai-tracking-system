@@ -66,10 +66,13 @@ func (s *Store) SweepFiles(now time.Time) {
 	s.sweepFiles(now)
 }
 
-// PutFile keeps a closed file; an id is used once.
-func (s *Store) PutFile(project, id string, body []byte, now time.Time) error {
+// PutFile keeps a closed file of an active device; an id is used once.
+func (s *Store) PutFile(project, id, by string, body []byte, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.active(by) {
+		return errInactive
+	}
 	if _, ok := s.projects[project]; !ok {
 		return errNotFound
 	}
@@ -131,19 +134,24 @@ func (s *Server) fileOf(w http.ResponseWriter, r *http.Request) (string, string,
 }
 
 // slowly gives a request of a signed-in device the time a file may take.
-func slowly(w http.ResponseWriter) {
-	rc := http.NewResponseController(w)
+func (s *Server) slowly(r *http.Request) {
+	q := requestOf(r)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if q.ended {
+		return
+	}
 	until := time.Now().Add(fileTime)
-	_ = rc.SetReadDeadline(until)
-	_ = rc.SetWriteDeadline(until.Add(10 * time.Second)) // for the answer
+	_ = q.rc.SetReadDeadline(until)
+	_ = q.rc.SetWriteDeadline(until.Add(10 * time.Second)) // for the answer
 }
 
-func (s *Server) putFile(w http.ResponseWriter, r *http.Request, _ string) {
+func (s *Server) putFile(w http.ResponseWriter, r *http.Request, kid string) {
 	project, id, ok := s.fileOf(w, r)
 	if !ok {
 		return
 	}
-	slowly(w)
+	s.slowly(r)
 	var body json.RawMessage
 	if !readBody(w, r, maxFileBody, &body) {
 		return
@@ -153,7 +161,9 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request, _ string) {
 		fail(w, http.StatusBadRequest, "the file must be closed by the sender")
 		return
 	}
-	switch err := s.store.PutFile(project, id, raw, s.now()); {
+	switch err := s.store.PutFile(project, id, kid, raw, s.now()); {
+	case errors.Is(err, errInactive):
+		fail(w, http.StatusUnauthorized, err.Error())
 	case errors.Is(err, errNotFound):
 		fail(w, http.StatusNotFound, "unknown project")
 	case errors.Is(err, ErrConflict):
@@ -172,7 +182,7 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request, _ string) {
 	if !ok {
 		return
 	}
-	slowly(w)
+	s.slowly(r)
 	raw, err := s.store.File(project, id, s.now())
 	if err != nil {
 		fail(w, http.StatusNotFound, "no such file")

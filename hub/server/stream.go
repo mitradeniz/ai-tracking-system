@@ -24,22 +24,23 @@ type event struct {
 }
 
 type subscriber struct {
-	kid      string
+	q        *request
 	projects map[string]bool // nil: every project
 	ch       chan event
-	once     sync.Once
-	done     chan struct{}
 }
 
-func (sub *subscriber) close() { sub.once.Do(func() { close(sub.done) }) }
-
 // offer queues an event; a subscriber that cannot keep up is dropped (it comes back with its cursors).
-func (sub *subscriber) offer(e event) {
+// False when it is over (s.mu held).
+func (sub *subscriber) offer(e event) bool {
+	if sub.q.ended {
+		return false
+	}
 	select {
-	case <-sub.done:
 	case sub.ch <- e:
+		return true
 	default:
-		sub.close()
+		sub.q.end()
+		return false
 	}
 }
 
@@ -64,29 +65,30 @@ func (s *Server) broadcast(project string, e event) {
 func (s *Server) to(kid string, e event) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	subs := s.streams[kid]
-	for sub := range subs {
-		sub.offer(e)
+	sent := false
+	for sub := range s.streams[kid] {
+		sent = sub.offer(e) || sent
 	}
-	return len(subs) > 0
+	return sent
 }
 
 // Online tells whether a device has a stream open now.
 func (s *Server) Online(kid string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.streams[kid]) > 0
+	for sub := range s.streams[kid] {
+		if !sub.q.ended {
+			return true
+		}
+	}
+	return false
 }
 
 // stream: GET /v1/stream?projects=a,b&after=a:12,b:40. Events after each cursor are sent first,
 // then what comes; a project without a cursor gets only what comes. Without "projects", every
 // project. Commands waiting for this device come first.
 func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
-	rc := http.NewResponseController(w)
-	if err := rc.SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		fail(w, http.StatusInternalServerError, "cannot stream")
-		return
-	}
+	q := requestOf(r)
 	var projects map[string]bool
 	if list := strings.TrimSpace(r.URL.Query().Get("projects")); list != "" {
 		projects = map[string]bool{}
@@ -104,7 +106,22 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 			cursors[id] = n
 		}
 	}
-	sub := &subscriber{kid: kid, projects: projects, ch: make(chan event, streamBuffer), done: make(chan struct{})}
+	sub := &subscriber{q: q, projects: projects, ch: make(chan event, streamBuffer)}
+	s.mu.Lock()
+	ended := q.ended
+	var err error
+	if !ended {
+		err = q.rc.SetWriteDeadline(time.Time{})
+	}
+	s.mu.Unlock()
+	if ended {
+		fail(w, http.StatusUnauthorized, "session expired")
+		return
+	}
+	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+		fail(w, http.StatusInternalServerError, "cannot stream")
+		return
+	}
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
 	h.Set("Connection", "keep-alive")
@@ -120,7 +137,6 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 	s.streams[kid][sub] = struct{}{}
 	s.mu.Unlock()
 	defer func() {
-		sub.close()
 		s.mu.Lock()
 		delete(s.streams[kid], sub)
 		if len(s.streams[kid]) == 0 {
@@ -129,7 +145,19 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 		s.mu.Unlock()
 	}()
 
+	// The session's end is the stream's too: the device signs in again and comes back with its cursors.
+	over := time.NewTimer(q.exp.Sub(s.now()))
+	defer over.Stop()
 	write := func(e event) bool {
+		// Looked at each time: a stream that is far behind has more to send when it ends.
+		select {
+		case <-q.done:
+			return false
+		default:
+		}
+		if s.now().After(q.exp) {
+			return false
+		}
 		raw, err := json.Marshal(e.data)
 		if err != nil {
 			return true
@@ -137,7 +165,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.name, raw); err != nil {
 			return false
 		}
-		return rc.Flush() == nil
+		return q.rc.Flush() == nil
 	}
 	if !write(event{name: "hello", data: map[string]any{"kid": kid, "hub": s.cfg.HubID, "at": s.now().UnixMilli()}}) {
 		return
@@ -173,10 +201,12 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 		select {
 		case <-r.Context().Done():
 			return
-		case <-sub.done:
+		case <-q.done:
+			return
+		case <-over.C:
 			return
 		case <-ping.C:
-			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil || rc.Flush() != nil {
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil || q.rc.Flush() != nil {
 				return
 			}
 		case e := <-sub.ch:
@@ -223,6 +253,11 @@ func (s *Server) postCommand(w http.ResponseWriter, r *http.Request, kid string)
 	}
 	now := s.now()
 	s.mu.Lock()
+	if requestOf(r).ended {
+		s.mu.Unlock()
+		fail(w, http.StatusUnauthorized, "session expired")
+		return
+	}
 	s.dropOldCommands(now)
 	queued := 0
 	for _, c := range s.commands {
@@ -420,6 +455,11 @@ func (s *Server) takeLease(w http.ResponseWriter, r *http.Request, kid string) {
 	now := s.now()
 	key := id + "/" + name
 	s.mu.Lock()
+	if requestOf(r).ended {
+		s.mu.Unlock()
+		fail(w, http.StatusUnauthorized, "session expired")
+		return
+	}
 	l := s.leases[key]
 	if l == nil {
 		l = &Lease{Project: id, Name: name}
