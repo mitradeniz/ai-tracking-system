@@ -110,6 +110,15 @@ ends it after 6 hours a day and does not let it start when the phone does. `remo
 one device to another. `specialUse` is for what no other type covers, has no time limit and may start with the phone; its
 drawback is a review by Google's store, where this app does not go.
 
+## The phone's keys on Android 12
+
+The key the phone signs with is in the Android Keystore on every phone. The one that opens what was closed for the phone is
+there from Android 13 on. Android 12's Keystore loses one of its 15 places at each use of such a key (on phones whose
+key hardware is older than KeyMint); when all are lost, every app on the phone that uses the Keystore stands still until
+the phone is restarted. This happened on a real phone. So on Android 12 that key is in the app's own folder (never in a
+backup), closed with an AES key that stays in the Keystore (`LockedKey.kt`); it is in the app's memory while it is used.
+A phone with Android 12 that was paired before has to be paired once more.
+
 ## Looks and the eye
 
 `composeApp/…/Look.kt` has the three looks (green, Ra, liquid glass): colors, corners and font, in one place.

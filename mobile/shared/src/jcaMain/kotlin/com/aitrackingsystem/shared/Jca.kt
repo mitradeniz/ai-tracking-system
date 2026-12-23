@@ -60,12 +60,7 @@ abstract class JcaCrypto : DeviceCrypto {
         return a.generateSecret()
     }
 
-    protected fun x963(key: ECPublicKey): ByteArray = byteArrayOf(4) + fixed(key.w.affineX) + fixed(key.w.affineY)
-
-    private fun fixed(n: BigInteger): ByteArray {
-        val b = n.toByteArray().dropWhile { it == 0.toByte() }.toByteArray()
-        return ByteArray(32 - b.size) + b
-    }
+    protected fun x963(key: ECPublicKey): ByteArray = x963Of(key)
 
     private fun publicKey(x963: ByteArray): ECPublicKey {
         require(x963.size == 65 && x963[0] == 4.toByte()) { "not an uncompressed P-256 point" }
@@ -100,4 +95,13 @@ abstract class JcaCrypto : DeviceCrypto {
             getParameterSpec(ECParameterSpec::class.java)
         }
     }
+}
+
+/** A P-256 public key as an uncompressed point: 4, x, y. */
+internal fun x963Of(key: ECPublicKey): ByteArray {
+    fun fixed(n: BigInteger): ByteArray {
+        val b = n.toByteArray().dropWhile { it == 0.toByte() }.toByteArray()
+        return ByteArray(32 - b.size) + b
+    }
+    return byteArrayOf(4) + fixed(key.w.affineX) + fixed(key.w.affineY)
 }

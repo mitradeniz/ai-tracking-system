@@ -61,7 +61,9 @@ class TrackerApp : Application() {
     private val scope = MainScope()
     private var stages: Job? = null
 
-    private fun newModel() = AppModel(KeystoreSigner(), KeystoreCrypto(), prefs, cache = FolderPrefs(File(noBackupFilesDir, "last")), awake = { if (settings.alerts && !visible) lock.acquire(it) }).also { m ->
+    private val keys by lazy { FolderPrefs(File(noBackupFilesDir, "keys")) }
+
+    private fun newModel() = AppModel(KeystoreSigner(), KeystoreCrypto(keys), prefs, cache = FolderPrefs(File(noBackupFilesDir, "last")), awake = { if (settings.alerts && !visible) lock.acquire(it) }).also { m ->
         m.network(networks.activeNetwork?.toString())
         m.foreground(visible)
         stages?.cancel()
@@ -128,7 +130,7 @@ class TrackerApp : Application() {
 
     /** The phone was taken out: new keys, and so a new code. */
     fun startAnew() {
-        forgetKeystoreKeys()
+        forgetKeystoreKeys(keys)
         now.value = newModel() to Drafts(drafts.number + 1)
     }
 }
