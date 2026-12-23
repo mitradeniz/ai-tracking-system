@@ -10,6 +10,8 @@ import { cloudCommand } from "../src/cloud/cli.ts";
 import { clockOff, CloudNode, deviceKey, HubClient, NodeFiles, readEvents, type NodeActions } from "../src/cloud/node.ts";
 import { go, noTasks, startHub, until, type TestHub } from "./hub.ts";
 
+const newLine = () => ({ dead: false, left: false });
+
 /** Collects garbage, as Node does by itself some time. */
 async function collect() {
   setFlagsFromString("--expose-gc");
@@ -55,7 +57,7 @@ describe.skipIf(!go)("what did not reach the hub", () => {
     // "line": the connection of the stream there is now; dead, it brings nothing more, and nobody is told.
     // "left": the node let go of it. "deaf": fetch does not hear that a request is called off.
     // "hubAhead": how far the time in the hub's answers is ahead of the real one (ms).
-    const way = { closed, asked: [] as string[], refused: [] as string[], line: { dead: false, left: false }, deaf: false, hubAhead: 0 };
+    const way = { closed, asked: [] as string[], refused: [] as string[], line: newLine(), deaf: false, hubAhead: 0 };
     const over: typeof fetch = async (input, init) => {
       const at = `${init?.method ?? "GET"} ${new URL(String(input)).pathname.slice("/v1/".length)}`;
       way.asked.push(at);
@@ -69,14 +71,23 @@ describe.skipIf(!go)("what did not reach the hub", () => {
       const headers = new Headers(res.headers);
       headers.set("date", new Date(Date.parse(headers.get("date")!) + way.hubAhead).toUTCString());
       if (at !== "GET stream" || !res.body) return new Response(res.body, { status: res.status, headers });
-      const line = (way.line = { dead: false, left: false });
+      const line = (way.line = newLine());
       const pass = new TransformStream<Uint8Array, Uint8Array>({ transform: (piece, on) => (line.dead ? undefined : on.enqueue(piece)), cancel: () => void (line.left = true) });
       return new Response(res.body.pipeThrough(pass), { status: res.status, headers });
     };
     const alarms: Array<{ ring: () => void; ms: number }> = [];
+    const set: Array<() => void> = [];
+    /** The next time it starts to wait for this long; ask before what leads to it. */
+    const nextAlarm = async (ms: number) => {
+      for (;;) {
+        await new Promise<void>((r) => set.push(r));
+        if (alarms.at(-1)?.ms === ms) return;
+      }
+    };
     const alarm = (ring: () => void, ms: number) => {
       const one = { ring, ms };
       alarms.push(one);
+      for (const tell of set.splice(0)) tell();
       return () => void (alarms.includes(one) && alarms.splice(alarms.indexOf(one), 1));
     };
     const waiting: Array<{ work: () => Promise<void>; ms: number }> = [];
@@ -131,7 +142,7 @@ describe.skipIf(!go)("what did not reach the hub", () => {
     const event = (project: string, id: string) => writeFile(path.join(data, "events", `p-${project}.jsonl`), `${JSON.stringify({ id, type: "note" })}\n`, { flag: "a" });
     const events = async (project: string) => (await boss.call<{ last: number }>("GET", `v1/projects/${project}/events`).catch(() => ({ last: 0 }))).last;
     const admin = new CloudAdmin(data, { node: () => node, restart: async () => undefined }, files);
-    return { data, files, key, node, actions, admin, way, alarms, waiting, waits, send, tick, changes, ran, logs, rev, event, events };
+    return { data, files, key, node, actions, admin, way, alarms, nextAlarm, waiting, waits, send, tick, changes, ran, logs, rev, event, events };
   }
 
   /** A phone that waits for approval and knows the computer by its code. */
@@ -767,19 +778,34 @@ describe.skipIf(!go)("what did not reach the hub", () => {
     });
 
     it.each([10 * MIN, -10 * MIN])("is told also when the hub does not let the computer in for it, and it is back once it is right (%i)", { timeout: 30_000 }, async (off) => {
-      const mac = await computer(`refused ${off > 0}`, []);
+      const mac = await computer(`refused ${off > 0}`, [], undefined, true);
+      /** Does this, until the node waits for so long: 60 s once it reads the stream, less before it tries again. */
+      const then = async (ms: number, what: () => unknown) => {
+        const waits = mac.nextAlarm(ms);
+        await what();
+        await waits;
+      };
+      const ring = () => mac.alarms.splice(0)[0]!.ring();
       try {
         setClock(off);
         // The hub was started anew: the session is over.
         (mac.node.session as unknown as { token: string | null }).token = null;
-        mac.node.wake();
-        await until(() => mac.node.status().problem === "clock");
+        await then(1000, () => mac.node.wake());
         const view = await mac.admin.view();
         expect(view).toMatchObject({ problem: "clock", status: { connected: false, problem: "clock" } });
         expect(Math.abs(view.clockOff! - off)).toBeLessThan(3000);
+        // As long as it is wrong each try ends the same way, after a longer wait.
+        for (const ms of [2000, 4000]) {
+          await then(ms, ring);
+          expect(mac.node.status()).toMatchObject({ connected: false, problem: "clock" });
+        }
         vi.restoreAllMocks();
-        await until(async () => (await mac.admin.view()).clockOff === undefined);
-        await until(() => mac.node.status().connected);
+        // The first answer that shows it right ends the wait: no alarm rings for it.
+        await then(60_000, () => mac.node.session.devices());
+        expect(mac.node.status()).toMatchObject({ connected: true });
+        expect(mac.node.status().problem).toBeUndefined();
+        const after = await mac.admin.view();
+        expect([after.clockOff, after.problem]).toEqual([undefined, undefined]);
       } finally {
         mac.node.stop();
       }
