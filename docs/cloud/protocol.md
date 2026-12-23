@@ -203,6 +203,12 @@ English): `gone`, `busy`, `elsewhere`, `refused` (this computer does not take it
 that asks for the person), `invalid` (a command or arguments it does not know). An unknown code, or none:
 the phone shows `detail`.
 
+A result that does not reach the hub is sent again by itself, like all else ([below](#http-api-prefix-v1)), never the
+command: until the hub has it, says that it does not know the command or has an answer (`404`, `409`) or refuses it in
+another way that waiting does not change, and at most until a minute after the command's `exp`, as clocks differ. For
+whom it is closed is looked up at each try: a device taken out since it asked gets nothing. After a new connection the
+hub sends every command again that has no result; one that was taken before is not run and not answered a second time.
+
 **No result.** A command lives for a minute, and the hub forgets it then. A phone without a result by that time
 does not know whether it was done (the computer may be off, or its answer got lost): it says so, keeps what
 the person wrote, and shows the next board. Sending `task.answer` again is safe.

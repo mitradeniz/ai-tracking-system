@@ -1,11 +1,11 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { PublicJwk } from "@aitrack/core";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { peekPayload, type Envelope, type PublicJwk } from "@aitrack/core";
 import { CloudAdmin } from "../src/cloud/admin.ts";
 import { cloudCommand } from "../src/cloud/cli.ts";
-import { CloudNode, deviceKey, HubClient, NodeFiles, type NodeActions } from "../src/cloud/node.ts";
+import { CloudNode, deviceKey, HubClient, NodeFiles, readEvents, type NodeActions } from "../src/cloud/node.ts";
 import { go, noTasks, startHub, until, type TestHub } from "./hub.ts";
 
 // Against the real Go hub, over a way to it that a test can close. No test waits for a time to pass: the
@@ -23,8 +23,8 @@ describe.skipIf(!go)("what did not reach the hub", () => {
   }, 120_000);
   afterAll(() => hub?.stop());
 
-  /** What stands in for the hub's answer: a status, or a connection that breaks. */
-  type Closed = number | "down" | null;
+  /** What stands in for the hub's answer: a status, or a connection that breaks: before the hub has it, or after. */
+  type Closed = number | "down" | "lost" | null;
 
   /** One more computer of the person's, running, with these projects; each has a board that says how often it changed. */
   async function computer(name: string, projects: string[], closed: (at: string) => Closed = () => null) {
@@ -43,7 +43,8 @@ describe.skipIf(!go)("what did not reach the hub", () => {
       way.asked.push(at);
       const how = way.closed(at);
       if (how !== null) way.refused.push(at);
-      if (how === "down") throw new TypeError("fetch failed");
+      if (how === "lost") await fetch(input, init);
+      if (how === "down" || how === "lost") throw new TypeError("fetch failed");
       if (how !== null) return new Response(JSON.stringify({ error: how === 429 ? "too many requests" : "no" }), { status: how });
       return fetch(input, init);
     };
@@ -57,10 +58,13 @@ describe.skipIf(!go)("what did not reach the hub", () => {
     };
 
     const changes = { n: 1 };
+    /** The messages to the manager that came as commands, each time one is carried out. */
+    const ran: string[] = [];
     const none = async () => "ok";
     const actions: NodeActions = {
       projects: () => projects.map((id) => ({ key: `p-${id}`, hubId: id, name: id })),
-      run: none, tasks: noTasks, handBack: none, stopRuns: none, stopLook: none, message: none, editMessage: none, unsend: none, addImage: none, readImage: async () => new Uint8Array(),
+      run: none, tasks: noTasks, handBack: none, stopRuns: none, stopLook: none, editMessage: none, unsend: none, addImage: none, readImage: async () => new Uint8Array(),
+      message: async (_key, text) => (ran.push(text), `read: ${text}`),
       board: () => ({ v: 1, n: changes.n }),
       manager: () => ({ v: 1, n: changes.n }),
     };
@@ -96,7 +100,7 @@ describe.skipIf(!go)("what did not reach the hub", () => {
     const event = (project: string, id: string) => writeFile(path.join(data, "events", `p-${project}.jsonl`), `${JSON.stringify({ id, type: "note" })}\n`, { flag: "a" });
     const events = async (project: string) => (await boss.call<{ last: number }>("GET", `v1/projects/${project}/events`).catch(() => ({ last: 0 }))).last;
     const admin = new CloudAdmin(data, { node: () => node, restart: async () => undefined }, files);
-    return { data, files, key, node, admin, way, waiting, waits, send, tick, changes, logs, rev, event, events };
+    return { data, files, key, node, actions, admin, way, waiting, waits, send, tick, changes, ran, logs, rev, event, events };
   }
 
   /** A phone that waits for approval and knows the computer by its code. */
@@ -220,7 +224,10 @@ describe.skipIf(!go)("what did not reach the hub", () => {
 
   it("is not sent any more once the app is closed", { timeout: 30_000 }, async () => {
     const mac = await computer("closes", ["closes"]);
-    mac.way.closed = (at) => (at.startsWith("PUT ") ? 429 : null);
+    const mi = await writer("Closes", mac, "closes");
+    mac.way.closed = (at) => (at.startsWith("PUT ") || RESULT.test(at) ? 429 : null);
+    await mi.say("Bye");
+    await until(() => mac.way.refused.some((at) => RESULT.test(at)));
     mac.changes.n = 2;
     await mac.send();
     const [last] = mac.waiting;
@@ -324,6 +331,204 @@ describe.skipIf(!go)("what did not reach the hub", () => {
         await mac.tick();
         return (await mi.board("late")) === 1;
       });
+    } finally {
+      mac.node.stop();
+    }
+  });
+
+  const RESULT = /^POST commands\/[^/]+\/result$/;
+  /** A phone this computer let in, which sends it messages for the manager and reads the answers. */
+  async function writer(name: string, mac: Awaited<ReturnType<typeof computer>>, project: string) {
+    const p = await phone(name, mac);
+    await mac.admin.approve(p.code);
+    await mac.send();
+    const say = async (text: string) => (await p.client.command({ kid: mac.key.kid, enc: mac.key.enc }, project, "manager.message", { text })).jti;
+    return { ...p, say, answer: (jti: string) => p.client.result(jti, mac.key) };
+  }
+
+  it.each<[string, Closed]>([
+    ["the hub has too many requests", 429],
+    ["whatever stands before the hub answers for it", 503],
+    ["the connection breaks", "down"],
+  ])("an answer to a command reaches the phone, and the command runs once: %s", { timeout: 30_000 }, async (why, how) => {
+    const project = `answers-${why.length}`;
+    const mac = await computer(project, [project]);
+    try {
+      const mi = await writer(`Asks ${why.length}`, mac, project);
+      mac.way.refused.length = 0;
+      mac.way.closed = (at) => (RESULT.test(at) ? how : null);
+      const jti = await mi.say("Hello");
+      await until(() => mac.way.refused.length > 0);
+      expect(await mi.answer(jti)).toBeNull();
+      // Once at each try, by the one timer that a board that waits has too.
+      mac.way.closed = (at) => (RESULT.test(at) || at.endsWith("/docs/board") ? how : null);
+      mac.changes.n = 2;
+      await mac.send();
+      for (let i = 0; i < 3; i += 1) {
+        expect(mac.waiting).toHaveLength(1);
+        mac.way.refused.length = 0;
+        await mac.tick();
+        expect(mac.way.refused.filter((at) => RESULT.test(at))).toEqual([`POST commands/${jti}/result`]);
+      }
+      // A change to the trusted devices starts everything anew; the answer is not forgotten.
+      await mac.node.trustChanged();
+      mac.way.closed = (at) => (at.endsWith("/docs/board") ? how : null);
+      await mac.tick();
+      expect(await mi.answer(jti)).toEqual({ ok: true, detail: "read: Hello" });
+      expect(mac.ran).toEqual(["Hello"]);
+      // It is there: the board alone goes again.
+      mac.way.asked.length = 0;
+      await mac.tick();
+      expect([mac.waiting.length, mac.way.asked.filter((at) => RESULT.test(at))]).toEqual([1, []]);
+      mac.way.closed = () => null;
+      await mac.tick();
+      expect(mac.waiting).toEqual([]);
+    } finally {
+      mac.node.stop();
+    }
+  });
+
+  it("an answer that a broken connection kept back goes after the next one, and not a refusal in its place", { timeout: 30_000 }, async () => {
+    const mac = await computer("breaks", ["breaks"]);
+    try {
+      const mi = await writer("Breaks", mac, "breaks");
+      const streams = () => mac.way.asked.filter((at) => at === "GET stream").length;
+      const before = streams();
+      mac.way.refused.length = 0;
+      mac.way.closed = (at) => (RESULT.test(at) ? "down" : null);
+      const jti = await mi.say("Once");
+      await until(() => mac.way.refused.length > 0);
+      // The stream ends as well, and the timer runs out before there is a new one.
+      (mac.node as unknown as { abort: AbortController }).abort.abort();
+      await until(() => !mac.node.status().connected);
+      await Promise.all(mac.waiting.splice(0).map((w) => w.work()));
+      mac.way.closed = () => null;
+      // The hub sends every command again that it has no answer to.
+      await until(async () => streams() > before && (await mi.answer(jti)) !== null);
+      expect(await mi.answer(jti)).toEqual({ ok: true, detail: "read: Once" });
+      expect(mac.ran).toEqual(["Once"]);
+      // So it does when the answer still cannot be sent then: the command counts as taken, and is not answered anew.
+      mac.way.closed = (at) => (RESULT.test(at) ? 429 : null);
+      const second = await mi.say("Twice");
+      await until(() => mac.way.refused.length > 1);
+      await mac.node.handle("command", JSON.stringify({ envelope: await sentTo(mac, second) }));
+      mac.way.closed = () => null;
+      await mac.tick();
+      expect(await mi.answer(second)).toEqual({ ok: true, detail: "read: Twice" });
+      expect(mac.ran).toEqual(["Once", "Twice"]);
+    } finally {
+      mac.node.stop();
+    }
+  });
+
+  it("a command that comes again after the app was started anew gets no refusal for an answer", { timeout: 30_000 }, async () => {
+    const mac = await computer("anew", ["anew"]);
+    const mi = await writer("Anew", mac, "anew");
+    mac.way.closed = (at) => (RESULT.test(at) ? "down" : null);
+    const before = await mi.say("Before");
+    await until(() => mac.waiting.length === 1);
+    mac.node.stop();
+    // The answer is gone with the app; what it took is written down.
+    const next = new CloudNode(mac.files, path.join(mac.data, "events"), mac.actions);
+    await next.start();
+    try {
+      await until(async () => (await readFile(mac.files.log, "utf8")).includes("refused: replayed"));
+      // One after the other: with this answer the first command has been seen to.
+      const after = await mi.say("After");
+      await until(async () => (await mi.answer(after)) !== null);
+      expect(await mi.answer(after)).toEqual({ ok: true, detail: "read: After" });
+      // "Nobody knows", as the phone says after its time, and not "refused".
+      expect(await mi.answer(before)).toBeNull();
+      expect(mac.ran).toEqual(["Before", "After"]);
+    } finally {
+      next.stop();
+    }
+  });
+
+  /** A command as the hub gives it to a computer that connects. */
+  async function sentTo(mac: Awaited<ReturnType<typeof computer>>, jti: string): Promise<unknown> {
+    const abort = new AbortController();
+    try {
+      for await (const e of readEvents(await new HubClient({ hub: hub.url, hubId: "hub.test", name: "Again" }, mac.key).stream("", abort.signal))) {
+        const { envelope } = JSON.parse(e.data) as { envelope?: { payload: string } };
+        if (e.name === "command" && envelope && peekPayload(envelope as Envelope)?.jti === jti) return envelope;
+      }
+      throw new Error("the hub does not have it");
+    } finally {
+      abort.abort();
+    }
+  }
+
+  it("an answer that the hub does not want is not sent again, and one whose command is over neither", { timeout: 30_000 }, async () => {
+    const mac = await computer("ends", ["ends"]);
+    const tries = () => mac.way.asked.filter((at) => RESULT.test(at)).length;
+    try {
+      const mi = await writer("Ends", mac, "ends");
+      for (const how of [404, 409, 400, 403, 413] as const) {
+        mac.way.asked.length = 0;
+        mac.way.closed = (at) => (RESULT.test(at) ? how : null);
+        await mi.say(`No ${how}`);
+        await until(() => tries() > 0);
+        await mac.send();
+        expect([how, tries(), mac.waiting]).toEqual([how, 1, []]);
+      }
+      // The hub had it, and only its word got lost: it says so at the second try, and that is the end.
+      mac.way.asked.length = 0;
+      mac.way.closed = (at) => (RESULT.test(at) ? "lost" : null);
+      const jti = await mi.say("Lost word");
+      await until(() => mac.waiting.length === 1);
+      expect(await mi.answer(jti)).toEqual({ ok: true, detail: "read: Lost word" });
+      mac.way.closed = () => null;
+      await mac.tick();
+      expect([tries(), mac.waiting]).toEqual([2, []]);
+
+      // The command is valid for a minute. The clocks may differ by one more; after that there is nobody to tell.
+      mac.way.asked.length = 0;
+      mac.way.closed = (at) => (RESULT.test(at) ? 429 : null);
+      const sent = Date.now();
+      await mi.say("Too late");
+      await until(() => mac.waiting.length === 1);
+      const at = async (ms: number) => {
+        vi.useFakeTimers({ toFake: ["Date"], now: ms });
+        await mac.tick().finally(() => vi.useRealTimers());
+      };
+      await at(sent + 110_000);
+      expect([tries(), mac.waiting.length]).toEqual([2, 1]);
+      await at(sent + 130_000);
+      expect([tries(), mac.waiting]).toEqual([2, []]);
+      expect(mac.ran).toHaveLength(7);
+    } finally {
+      mac.node.stop();
+    }
+  });
+
+  it("an answer goes to nobody who was taken out meanwhile, and none is kept for a key this computer does not know", { timeout: 30_000 }, async () => {
+    const mac = await computer("closed", ["closed"]);
+    const tries = () => mac.way.asked.filter((at) => RESULT.test(at)).length;
+    try {
+      const mi = await writer("Taken out", mac, "closed");
+      mac.way.closed = (at) => (RESULT.test(at) ? 429 : null);
+      const jti = await mi.say("Secret");
+      await until(() => mac.waiting.length === 1);
+      // Taken out in Terminal: another process, of which the running app has heard nothing yet. The hub still counts it as a device.
+      await cloudCommand(["untrust", mi.key.kid, "--data-dir", mac.data]);
+      mac.way.closed = () => null;
+      mac.way.asked.length = 0;
+      await mac.tick();
+      expect([tries(), mac.waiting]).toEqual([0, []]);
+      expect((await mi.client.call<{ state: string }>("GET", `v1/commands/${jti}`)).state).toBe("delivered");
+
+      // A refusal is told, as it says nothing of what is here; but only once, as a hub could make up any number of these.
+      const told = await mi.say("Not any more");
+      await until(async () => (await mi.answer(told)) !== null);
+      expect(await mi.answer(told)).toMatchObject({ ok: false, code: "refused" });
+      mac.way.asked.length = 0;
+      mac.way.closed = (at) => (RESULT.test(at) ? 429 : null);
+      await mi.say("Nor this");
+      await until(() => tries() > 0);
+      await mac.send();
+      expect([tries(), mac.waiting]).toEqual([1, []]);
+      expect(mac.ran).toEqual(["Secret"]);
     } finally {
       mac.node.stop();
     }
