@@ -2576,7 +2576,7 @@ describe("Terminal runs (computer use)", () => {
     for (const p of sleepers.splice(0)) p.kill("SIGKILL");
     for (const e of echoes.splice(0)) clearInterval(e);
   });
-  async function fakeRelay(file: string, options: { deaf?: boolean } = {}): Promise<{ ctl: string; typed: () => Promise<string>; show: (screen: string) => Promise<void>; pid: number }> {
+  async function fakeRelay(file: string, options: { deaf?: true | number } = {}): Promise<{ ctl: string; typed: () => Promise<string>; show: (screen: string) => Promise<void>; pid: number }> {
     const ctl = file.replace(/\.command$/, "");
     const sleeper = spawn("sleep", ["60"], { stdio: "ignore" });
     sleepers.push(sleeper);
@@ -2585,9 +2585,10 @@ describe("Terminal runs (computer use)", () => {
     await writeFile(`${ctl}.in`, "");
     await writeFile(`${ctl}.screen`, "");
     // Like Claude Code's menus: arrow keys move the cursor, which is drawn again on the option it is on
-    // (unless the menu does not take keys yet).
-    if (!options.deaf) {
+    // (unless the menu does not take keys: never, or not the first times).
+    if (options.deaf !== true) {
       let seen = 0;
+      let lost = options.deaf ?? 0;
       echoes.push(
         setInterval(() => {
           try {
@@ -2597,6 +2598,8 @@ describe("Terminal runs (computer use)", () => {
             seen = keys.length;
             const moves = (fresh.match(/\x1b\[B/g)?.length ?? 0) - (fresh.match(/\x1b\[A/g)?.length ?? 0);
             if (!moves) return;
+            // Lost: Claude Code draws its menu again as it was.
+            if (lost-- > 0) return void writeFileSync(`${ctl}.screen`, readFileSync(`${ctl}.screen`, "utf8") + dialogs.addDirCursor357!);
             const q = readQuestion(screenText(readFileSync(`${ctl}.screen`, "utf8")));
             if (!q) return;
             const at = Math.max(0, Math.min(q.options.length - 1, q.selected + moves));
@@ -3373,10 +3376,12 @@ describe("Terminal runs (computer use)", () => {
     await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
     // A menu that does not take keys yet: the cursor stays on "No, exit".
     const relay = await fakeRelay(opened[0]!.file, { deaf: true });
+    running.runs.terminals.busyMenuMs = 3000;
     await relay.show(dialogs.trust!.replace("{{DIR}}", dir));
-    await waitFor("T3", "blocked", 10000);
-    // Down was tried twice, Enter never: the question is left on the task for a person.
-    expect(await relay.typed()).toBe("\x1b[B\x1b[B");
+    await waitFor("T3", "blocked", 14000);
+    // Down was typed once (it drew nothing since: a busy Claude Code may still take it), Enter never: the
+    // question is left on the task for a person.
+    expect(await relay.typed()).toBe("\x1b[B");
     const t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
     expect(t3.issues.some((i: { title: string }) => i.title.startsWith(WINDOW_ASKS))).toBe(true);
   });
@@ -4287,9 +4292,9 @@ describe("Terminal runs (computer use)", () => {
     expect(existsSync(path.join(term, "r-gone.json"))).toBe(false);
     // Only folders it was given are trusted for it.
     const w = windows.of("k", "b")!;
-    expect(windows.answersItself(w, { kind: "addDir", text: "?", folder: "/w/docs", options: ["No, exit", "Yes, add it"], selected: 0, signature: "x" })).toBe(true);
-    expect(windows.answersItself(w, { kind: "addDir", text: "?", folder: "/etc", options: ["No, exit", "Yes, add it"], selected: 0, signature: "y" })).toBe(false);
-    expect(windows.answersItself(w, { kind: "bypass", text: "?", options: ["No, exit", "Yes, I accept"], selected: 0, signature: "z" })).toBe(false);
+    expect(windows.answersItself(w, { kind: "addDir", text: "?", folder: "/w/docs", options: ["No, exit", "Yes, add it"], selected: 0, cursor: true, signature: "x" })).toBe(true);
+    expect(windows.answersItself(w, { kind: "addDir", text: "?", folder: "/etc", options: ["No, exit", "Yes, add it"], selected: 0, cursor: true, signature: "y" })).toBe(false);
+    expect(windows.answersItself(w, { kind: "bypass", text: "?", options: ["No, exit", "Yes, I accept"], selected: 0, cursor: true, signature: "z" })).toBe(false);
     await rm(term, { recursive: true, force: true });
   });
 
@@ -4357,6 +4362,84 @@ describe("Terminal runs (computer use)", () => {
     expect(sameFolder("/private/tmp/x", "/tmp/x")).toBe(true);
     expect(sameFolder("~/code", "/Users/me/code", "/Users/me")).toBe(true);
     expect(sameFolder("/tmp/x", "/tmp/y")).toBe(false);
+    expect(sameFolder("/tmp/x y", "/tmp/xy")).toBe(false);
+  });
+
+  it("reads the trust question of Claude Code 2.1.357, and the whole folder where its path wraps", () => {
+    const q = (raw: string) => readQuestion(screenText(raw));
+    const at = "/private/tmp/example/people/someone/projects/recorded/h";
+    expect(q(dialogs.trust357!.replace("{{DIR}}", "/Users/me/app"))).toMatchObject({ kind: "trust", text: "Trust this folder?", folder: "/Users/me/app", options: ["No, exit", "Yes, I trust this folder"], selected: 0, cursor: true });
+    expect(q(dialogs.trustRepository357!.replace("{{DIR}}", "/Users/me/app"))).toMatchObject({ kind: "trust", folder: "/Users/me/app", options: ["No, exit", "Yes, I trust this repository"] });
+    const long = Array.from({ length: 5 }, (_, i) => `averylongfoldername0${i}_without_any_space_in_it`).join("/");
+    const spaces = "a folder with spaces and a rather long name so that it has to wrap on a narrow window";
+    expect(q(dialogs.trustLong357!)).toMatchObject({ kind: "trust", folder: `${at}/long/${long}` });
+    expect(q(dialogs.trustWrapped357!)).toMatchObject({ kind: "trust", folder: `${at}/${spaces}` });
+    expect(q(dialogs.addDirWrapped357!)).toMatchObject({ kind: "addDir", folder: `${at}/${spaces}`, cursor: true });
+    // Its menu is there before its cursor: until then it takes no keys.
+    expect(q(dialogs.addDir357!)).toMatchObject({ kind: "addDir", options: ["No, start without it", "Yes, add it"], cursor: false });
+    expect(q(dialogs.addDir357! + dialogs.addDirCursor357!)).toMatchObject({ kind: "addDir", selected: 0, cursor: true });
+    // No path, one cut short, or words that only look like the question: not answered for the person.
+    for (const shown of ["this folder", "/Users/me/…/app", ""]) expect(q(dialogs.trust357!.replace("{{DIR}}", shown))?.folder).toBeUndefined();
+    expect(q(dialogs.trust357!.replace("Trust this folder?", "Delete it? Trust this folder?").replace("{{DIR}}", "/a"))).toMatchObject({ kind: "other" });
+  });
+
+  it("says yes to the new trust question for the chat's own folder only", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    await relay.show(dialogs.trust357!.replace("{{DIR}}", dir));
+    await until(async () => (await relay.typed()).includes("\r"));
+    expect(await relay.typed()).toBe("\x1b[B\r");
+    // The repository around it was not given to the chat: the person's.
+    await relay.show(dialogs.trustRepository357!.replace("{{DIR}}", path.dirname(dir)));
+    await waitFor("T3", "blocked", 8000);
+    expect(await relay.typed()).toBe("\x1b[B\r");
+    const t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    expect(t3.issues.find((i: { title: string }) => i.title.startsWith(WINDOW_ASKS)).choices.map((c: { label: string }) => c.label)).toEqual(["No, exit", "Yes, I trust this repository"]);
+  });
+
+  it("types nothing into a menu that has not drawn its cursor yet, and tries once more when the keys were lost", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file, { deaf: 1 });
+    await relay.show(dialogs.addDir357!.replace("{{OTHER}}", dir));
+    await new Promise((r) => setTimeout(r, 3500));
+    expect(await relay.typed()).toBe("");
+    await relay.show(dialogs.addDirCursor357!);
+    await until(async () => (await relay.typed()).includes("\r"), 10_000);
+    expect(await relay.typed()).toBe("\x1b[B\x1b[B\r");
+    expect(await statusOf("T3")).not.toBe("blocked");
+  });
+
+  it("does not type again into a window that has drawn nothing since, and confirms once the cursor has moved", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file, { deaf: true });
+    await relay.show(dialogs.trust357!.replace("{{DIR}}", dir));
+    await until(async () => (await relay.typed()).length > 0);
+    // Busy for longer than a pick waits: nothing more is typed, and nobody is asked.
+    await new Promise((r) => setTimeout(r, 7000));
+    expect(await relay.typed()).toBe("\x1b[B");
+    expect(await statusOf("T3")).not.toBe("blocked");
+    // It goes on and takes the key it was given.
+    await relay.show("\r\x1b[4A   No, exit\r\r\n ❯ \x1b[4GYes, I trust this folder\x1b[2G");
+    await until(async () => (await relay.typed()).includes("\r"), 8000);
+    expect(await relay.typed()).toBe("\x1b[B\r");
+  });
+
+  it("does not confirm when the cursor went past the option and back to the first", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file, { deaf: true });
+    await relay.show(dialogs.trust357!.replace("{{DIR}}", dir));
+    await until(async () => (await relay.typed()).includes("\x1b[B"));
+    await relay.show("\r\x1b[4A   No, exit\r\r\n ❯ \x1b[4GYes, I trust this folder\x1b[2G\r\x1b[1A ❯ \x1b[4GNo, exit\r\r\n   Yes, I trust this folder\x1b[2G");
+    await waitFor("T3", "blocked", 14_000);
+    expect(await relay.typed()).toBe("\x1b[B\x1b[B");
   });
 
   it.skipIf(!["/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3"].some((p) => existsSync(p)))(

@@ -1897,10 +1897,12 @@ export class RunManager extends EventEmitter {
           }
         }
       }
+      const own = this.terminals.answersItself(w, q) && (w.answered.get(q.signature) ?? 0) < 2;
+      if (own && this.terminals.notYet(w, q)) continue;
       w.question = q;
       // A question about its own folders that comes back is answered once more (the keys may have
       // been lost); one that comes back again is left to the person or the manager.
-      if (this.terminals.answersItself(w, q) && (w.answered.get(q.signature) ?? 0) < 2) {
+      if (own) {
         const yes = q.options.findIndex((o) => /^yes/i.test(o));
         if (yes >= 0) {
           try {
@@ -1909,6 +1911,11 @@ export class RunManager extends EventEmitter {
             continue;
           } catch (e) {
             this.note(w, `⚠ Could not answer its question in the window: ${(e as Error).message}`);
+            if ((w.answered.get(q.signature) ?? 0) < 2) {
+              // Looked at anew, with the cursor where it is by then.
+              w.question = undefined;
+              continue;
+            }
           }
         }
       }
