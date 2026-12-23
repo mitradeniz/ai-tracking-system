@@ -9,8 +9,9 @@ import { writePrivateAtomic } from "./store.ts";
  * computer can take it while no tracker runs, and a Terminal window goes on after the tracker ended. So
  * this program first asks whoever listens for a proof made from the chats' key, and says nothing before
  * it has one. Everything goes over one connection, and the proofs are for that connection: who has shown
- * the key is who gets the text, also when the tracker ends or starts again in between. The key itself is never sent, and an answer counts only with a proof for
- * this very question. The other side is in control.ts (chatTalk).
+ * the key is who gets the text, also when the tracker ends or starts again in between. The key itself is
+ * never sent, and an answer counts only with a proof for this very question. The other side is in
+ * control.ts (chatTalk).
  *
  * It lies in the data folder, written at each start, and runs on the program the tracker runs on (the
  * desktop app is one that can run a script as Node does), so it needs nothing installed.

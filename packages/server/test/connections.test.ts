@@ -213,12 +213,13 @@ describe("the connections of a tracker", () => {
     unread!.pause();
     unread!.write(ask(port, "GET", "/long.js"));
     slow!.write(ask(port, "GET", "/long.js"));
-    // Longer than the limit in all, with a pause after each part.
+    // Longer than the limit in all, with a pause after each part. Not a long one: Linux tells the other side of
+    // new room only when there is a good deal of it, and that has to be within the half second.
     const began = Date.now();
     slow!.on("data", () => {
       if (Date.now() - began > 1500) return;
       slow!.pause();
-      setTimeout(() => slow!.resume(), 100);
+      setTimeout(() => slow!.resume(), 20);
     });
     await expect.poll(held).toBe(2);
     await expect.poll(open, { timeout: 5000 }).toBe(2);
