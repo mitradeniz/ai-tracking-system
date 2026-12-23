@@ -422,6 +422,24 @@ func (s *Store) CountActive() int {
 	return n
 }
 
+// ChangesDevices: whether it may approve and revoke others. A computer may, and a key that asks for the
+// person each time it signs; a phone with another key may not, as whoever holds the phone could sign
+// with it. Kind and Strong are what the approving device signed (the setup code vouches for the first).
+// Computers check the same for themselves (trust.ts): this keeps the registry from going ahead of them.
+func (d Device) ChangesDevices() bool { return d.Kind == "node" || d.Strong }
+
+// LastToChange: no other active device could approve or revoke any more without this one.
+func (s *Store) LastToChange(kid string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, d := range s.devices {
+		if d.Kid != kid && d.State == Active && d.ChangesDevices() {
+			return false
+		}
+	}
+	return true
+}
+
 // PutDevice saves a device (whole file rewritten).
 func (s *Store) PutDevice(d Device) error {
 	s.mu.Lock()

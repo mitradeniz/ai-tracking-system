@@ -13,12 +13,14 @@ export const CLOUD_HELP = `aitrack cloud — this computer and the cloud hub
       with the code it shows.
   aitrack cloud status                    Hub, this computer's id and code, the keys it trusts.
   aitrack cloud devices                   Devices on the hub.
-  aitrack cloud approve <code> [--strong]
+  aitrack cloud approve <code> [--strong] [--computer]
       Approve a waiting device and trust it on this computer. Type the code from that device's own
       screen: it is made from the device's key, so nobody in between can put another key in its place.
-  aitrack cloud trust <code> [--strong]
+  aitrack cloud trust <code> [--strong] [--computer]
       Trust an active device for commands on this computer (the code is on that device's screen).
   --strong: the device's key asks for you (Face ID, fingerprint) each time it signs.
+  --computer: it is another computer of yours. Only computers and strong keys may approve and
+      revoke devices for the others; say it only when the code is on a computer's screen.
   aitrack cloud untrust <kid>             Stop taking its commands here.
   aitrack cloud revoke <kid>              Revoke a device on the hub (and here).
   aitrack cloud lead first | backup | never
@@ -46,6 +48,7 @@ export async function cloudCommand(args: string[]): Promise<void> {
   const [sub, ...rest] = args;
   const admin = new CloudAdmin(arg(rest, "--data-dir") ?? defaultDataDir());
   const strong = rest.includes("--strong");
+  const computer = rest.includes("--computer");
   switch (sub) {
     case "init": {
       const hub = arg(rest, "--hub");
@@ -68,7 +71,7 @@ export async function cloudCommand(args: string[]): Promise<void> {
       out(`Its keys: ${v.keys === "keychain" ? "in this Mac's Keychain" : "in a file only this user can read"}`);
       const trusted = (v.devices ?? []).filter((d) => d.trusted);
       out(`Trusted devices (${trusted.length}):`);
-      for (const d of trusted) out(`  ${d.kid}  ${d.trusted!.name}${d.trusted!.strong ? "  [strong]" : ""}  by ${d.trusted!.by}`);
+      for (const d of trusted) out(`  ${d.kid}  ${d.trusted!.name}${d.trusted!.strong ? "  [strong]" : ""}${d.trusted!.computer ? "  [computer]" : ""}  by ${d.trusted!.by}`);
       return;
     }
     case "devices": {
@@ -82,12 +85,12 @@ export async function cloudCommand(args: string[]): Promise<void> {
       return;
     }
     case "approve": {
-      const d = await admin.approve(typedCode(rest), strong);
+      const d = await admin.approve(typedCode(rest), strong, computer);
       out(`Approved and trusted here: ${d.name} (${d.kid})`);
       return;
     }
     case "trust": {
-      const d = await admin.trustActive(typedCode(rest), strong);
+      const d = await admin.trustActive(typedCode(rest), strong, computer);
       out(`Trusted here: ${d.name} (${d.kid})`);
       return;
     }

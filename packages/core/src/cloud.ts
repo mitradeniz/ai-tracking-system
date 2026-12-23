@@ -91,6 +91,11 @@ export const COMMAND_ACTIONS = {
 } as const;
 export type CommandAction = keyof typeof COMMAND_ACTIONS;
 
+/**
+ * An approval. "kind" and "strong" are the word of the person who typed the device's code, not only the
+ * device's own: whoever signs "node" or "strong" asked them first. A verifier takes it only from a
+ * computer or a strong key, and from the approved device only if it is one of these itself.
+ */
 export interface DeviceTrustBody {
   device: { kid: string; name: string; kind: DeviceKind; jwk: PublicJwk; strong?: boolean };
 }

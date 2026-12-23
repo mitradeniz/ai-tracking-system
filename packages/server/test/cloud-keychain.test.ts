@@ -464,7 +464,7 @@ describe.skipIf(process.platform !== "darwin")("with a real Keychain, made for t
       const admin = new CloudAdmin(data);
       const me = await admin.connect({ hub: hub.url, name: "Mac", hubId: "hub.test", setupCode: hub.setupCode });
       const phone = await hub.phone("Phone");
-      await phone.client.register();
+      await phone.client.register(undefined, "app");
       await admin.approve(phone.code);
       await phone.trust.addLocal((await deviceKey(admin.files)).jwk, "Mac");
       app = await open();

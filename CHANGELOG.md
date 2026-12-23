@@ -23,10 +23,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- Cloud (in progress): **only a computer, or a phone whose key asks for your fingerprint or face, can add and remove devices.** Somebody with your unlocked phone cannot let their own device in or throw your computer out. A phone can still take itself out, and a lost phone is removed on any of your computers. A second computer is added with `aitrack cloud approve <code> --computer`: you say that it is one, the app does not take the device's word for it. Computers paired before confirm each other once with `aitrack cloud trust <code> --computer`.
 - *Needs you* follows one rule for the desktop app and the phone (`packages/core/src/needs.ts`). What the desktop app lists and counts stays the same.
 
 ### Fixed
 
+- Cloud (in progress): a computer could go on trusting a device that had been removed, when the removal came while it was connecting, while the hub was busy, or at the same moment as another change to its list.
 - Cloud (in progress): the documents no longer plan an outside service for the phone's notifications (it stays connected to your hub instead), and say the same about SSH: never open to the internet, `docs/cloud/deploy.md` shows how to restrict it.
 - Cloud (in progress): **Settings → Cloud signed in to the hub again every 5 seconds** while it was open, and used up the hub's limit for your network within a minute; the list of devices then stayed empty. It now uses the session the computer has already. When the hub is off or asks to wait, the screen says so and keeps the last list, with its time.
 - Cloud (in progress): **setting up the hub from a Lightsail launch script**. Lightsail runs what you paste with `sh`, where `deploy/server-setup.sh` stopped at its first line (`Illegal option -o pipefail`). `docs/cloud/deploy.md` now gives a few lines to paste that fetch the script and run it with bash; started with `sh`, the script says so.

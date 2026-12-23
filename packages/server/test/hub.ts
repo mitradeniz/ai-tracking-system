@@ -93,14 +93,14 @@ export async function startCounter(hub: string) {
   };
 }
 
-/** Builds the hub into a folder and starts it there. "openLimit" 0: the hub's own limit, as it runs for real. */
+/** Builds the hub into a folder and starts it there. "openLimit" (for a device's requests too) 0: the hub's own limits, as it runs for real. */
 export async function startHub(dir: string, openLimit = 1000) {
   const bin = path.join(dir, "aitrack-hub");
   const data = path.join(dir, "hub");
   execFileSync("go", ["build", "-o", bin, "."], { cwd: path.join(repo, "hub"), stdio: "inherit" });
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
-  const hub = spawn(bin, ["-addr", `127.0.0.1:${port}`, "-data", data, "-id", "hub.test", "-open-limit", String(openLimit)], { stdio: "ignore" });
+  const hub = spawn(bin, ["-addr", `127.0.0.1:${port}`, "-data", data, "-id", "hub.test", "-open-limit", String(openLimit), "-device-limit", String(openLimit)], { stdio: "ignore" });
   await until(async () => (await fetch(`${url}/v1/health`).catch(() => null))?.ok === true, 15000);
   const disk = async (at = data): Promise<string> => {
     let out = "";
