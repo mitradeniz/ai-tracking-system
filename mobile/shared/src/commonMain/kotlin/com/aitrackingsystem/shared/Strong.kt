@@ -50,11 +50,25 @@ data class Newcomer(val kid: String, val name: String, val kind: String, val str
 /** Something that could be read as a device's code: four times four, together or apart, with a digit in it. */
 private val LIKE_A_CODE = Regex("(?<![0-9A-Za-z])(?=[^0-9]*[0-9])[0-9A-Za-z]{4}(?:[^0-9A-Za-z]*[0-9A-Za-z]{4}){3}(?![0-9A-Za-z])")
 
+/** The same however it is taken apart: what is left of a name when only letters and digits are looked at. */
+private val CODE_IN_A_ROW = Regex("(?=[A-Z]*[0-9])[0-9A-HJKMNP-TV-Z]{16}")
+
+/** One less than a code has: a name with no more letters and digits than this holds none, whatever stands between them. */
+private const val NAME_SIGNS = 15
+
 /**
- * A device's name when only the hub says it, as for the computer whose code was typed. It is shorter, and one that holds what
- * looks like a code is not repeated: the person is asked for codes, and must not find another one in a name.
+ * A device's name when only the hub says it: the computer whose code was typed, and a new device that is to be let in. The person
+ * is asked for codes, and must not find another one in a name: one that looks like a code is not repeated, and of any other only as
+ * much is shown as cannot be one.
  */
-internal fun hubName(s: String): String = plainName(s).take(40).trim().let { if (it.isEmpty() || LIKE_A_CODE.containsMatchIn(it)) "device" else it }
+internal fun hubName(s: String): String {
+    val name = plainName(s)
+    if (LIKE_A_CODE.containsMatchIn(name) || CODE_IN_A_ROW.containsMatchIn(name.filter { it.isLetterOrDigit() })) return "device"
+    var signs = 0
+    // Whatever is no usual blank or mark counts: it may look like a letter.
+    val end = name.indexOfFirst { !it.isWhitespace() && it !in " .,:;'\"!?()[]_-+&/\u2019" && ++signs > NAME_SIGNS }
+    return (if (end < 0) name.take(40) else name.take(minOf(end, 40)).trimEnd() + "…").trim().ifEmpty { "device" }
+}
 
 /** What one device sent as its name, without what could move a cursor or hide text. */
 internal fun plainName(s: String): String = s.let(::seenText).replace(Regex("\\s+"), " ").take(80).ifEmpty { "device" }
@@ -171,9 +185,20 @@ class Strong(
 
     /** Sends a command signed by the person and waits for the answer; null: whether it was done is not known. "uploads", "first": as in Hub.command. */
     suspend fun ask(to: TrustedDevice, project: String, action: String, args: JsonObject, what: Confirm, uploads: Boolean = false, first: (suspend () -> Unit)? = null): CommandResult? = signing(what) { h ->
-        val jti = h.command(to, project, action, args, what, uploads, first)
+        var id: String? = null
+        var wait = patience
+        try {
+            h.command(to, project, action, args, what, uploads, first) { id = it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (id == null) throw e
+            if (saysNotTaken(e)) throw NoticeException(Say.NotTaken)
+            wait = minOf(wait, UNSURE_MS)
+        }
+        val jti = id!!
         // Its answer goes to the key that asked, which has no stream of its own.
-        withTimeoutOrNull(patience) {
+        withTimeoutOrNull(wait) {
             while (true) {
                 delay(LOOK_AGAIN)
                 val said = try {
@@ -200,9 +225,11 @@ class Strong(
     /** Returns all that went. */
     suspend fun takeOut(device: DeviceView): Set<String> = device.confirm().let { what -> signing(what) { it.revoke(device.kid, what) } }
 
-    /** Takes itself out on the hub, and forgets the key. "along": the devices that go with it. */
-    suspend fun turnOff(along: List<DeviceView>) {
+    /** Takes itself out on the hub, and forgets the key. "along": the devices that go with it. "out": done with its id in between. */
+    suspend fun turnOff(along: List<DeviceView>, out: suspend (kid: String) -> Unit = {}) {
+        val own = kid
         signing(Confirm.TurnOff(along)) { it.revokeSelf(Confirm.TurnOff(along)) }
+        own?.let { out(it) }
         forget()
     }
 

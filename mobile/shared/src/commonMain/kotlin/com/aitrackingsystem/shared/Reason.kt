@@ -13,7 +13,7 @@ sealed interface Reason {
     data class Own(val text: String) : Reason
 
     companion object {
-        /** The names of packages/server/src/runners/providers.ts: with any other the words stay as they came. */
+        /** The names of packages/core/src/limit.ts (CLI_NAMES): with any other the words stay as they came. */
         internal val clis = setOf("Codex CLI", "Claude Code", "GitHub Copilot CLI", "Antigravity CLI", "Gemini CLI", "Cursor CLI", "DeepSeek CLI", "Custom command")
         private val limit = Regex("Usage limit: (.+) · until (\\S+)")
         private val stopped = setOf("Stopped from the tracker.", "Stopped from the tracker. Reply to continue or send it again.")

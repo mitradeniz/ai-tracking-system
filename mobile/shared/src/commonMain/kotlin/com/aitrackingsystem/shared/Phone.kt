@@ -13,9 +13,6 @@ interface Phone {
     fun select(project: String?)
     fun dismissNotice()
 
-    /** Sends a command to the computer that manages the project; what it answers is shown. */
-    fun send(project: String, action: String, args: Map<String, String> = emptyMap())
-
     /**
      * Writes to the manager, or changes a message it has not answered ("editing": its id). Images are the ones it
      * had, by their id, and new ones. True when the computer took it; UiState.writing says how far it is.

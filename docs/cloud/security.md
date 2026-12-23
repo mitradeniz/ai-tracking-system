@@ -190,7 +190,8 @@ An Android phone has one key for every day and, when the person sets it up, a se
 - **What is signed is said** in the system's dialog: the project, the chat, the sort of right, the answer and the command;
   or the device's name and code, what it is, and whether it is strong, for a computer too. What the dialog may have no room for
   is shown whole on a page of the app first (on Android 12 it has one line for all of that and cuts the rest, so there a command is
-  always read on the page). The time of what is signed starts after that.
+  always read on the page). Letters are counted as wide as Android's own font has them; a text with a script that was not measured is
+  always read on the page. The time of what is signed starts after that.
 - **A message to the manager is signed as it was shown.** Characters that nobody sees (control characters, turned writing
   directions, tag letters, empty letters, signs for a look or a joint that change nothing) are taken out before the message is shown
   and signed, and every other blank is a plain space. What a chat asks is cleaned in the same way where the phone reads the board. A long one is read whole on the page; the
@@ -201,12 +202,19 @@ An Android phone has one key for every day and, when the person sets it up, a se
   person left it in that project. A message sent with it and changed without it counts as an everyday one again.
 - **What a device is comes from the phone's own list**, from the approvals that a device it trusts has signed, not from the
   hub's list. A device that is not in it is shown as unknown, with its code only, which is made from its key. (The name of the
-  computer whose code was typed is the one the hub gave at that moment. It is cut at 40 characters, and one that holds something
-  like a device's code is not shown.)
+  computer whose code was typed, and that of a new device that is to be let in, is the one the hub gave at that moment. One that looks like a
+  device's code is not shown, however it is taken apart. Of any other at most 15 letters and digits are: a code has 16.)
 - **What the person took out on the phone is out there at once**, with those it had let in, also when the hub says that it is
-  done and then leaves the signature out of its list.
+  done and then leaves the signature out of its list. The same goes for the fingerprint key itself: when it is turned off, the
+  devices it had let in go here with it. The settings name them before.
+- **A long list of devices does not hold the phone up.** It looks at 500 of the hub's list at most, first at those it knows itself.
 - **An answer belongs to the command this phone signed.** The phone goes by the id in its own signature, not by the one the hub says
-  back, so an old "done" does not pass for an answer to a new command.
+  back, so an old "done" does not pass for an answer to a new command. The id is noted before the command leaves the phone. An answer that
+  comes after the app has stopped waiting is told only while the person has asked for nothing else, and then with what it is about and when
+  that was asked. Six minutes after a command its id is forgotten.
+- **What the hub says about sending is not how it went.** When the hub breaks off or reports a fault, the app waits a little for the
+  computer's answer and then says that it is not known. When the hub says that it did not take a command, the app says that this is only the
+  hub's word, and to look before trying again.
 - **The hub's words are not shown.** When it refuses, the app says so in a sentence of its own. An id that is not one of a project is left
   out, and a project's id is shown only after a board of it was opened.
 - **What a chat asks is never replaced.** The app says the computer's own reasons ("stopped", "usage limit") in the phone's

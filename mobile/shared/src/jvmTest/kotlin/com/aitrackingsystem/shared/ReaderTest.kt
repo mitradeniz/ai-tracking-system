@@ -55,6 +55,24 @@ class ReaderTest {
         assertFalse(alone.copy(text = "\t".repeat(60) + "x").fits(1f, lines))
     }
 
+    /** Letters that are wider than they were counted, and scripts nobody measured, do not push the end of a text out of the dialog. */
+    @Test
+    fun wideLettersAreCountedOrReadOnThePage() {
+        val alone = words.copy(lead = null)
+        // Burmese, Malayalam, Arabic (one character is a sentence), cuneiform, an old Cyrillic letter, a letter with a mark of its own.
+        for (c in listOf("\u102A", "\u0D10", "\uFDFD", "\u0628", "\uD808\uDC31", "\u052A", "e\u0301", "\u01C4", "\u2167")) {
+            for (room in Room.entries) assertFalse(alone.copy(text = "x ${c}; rm -r build").fits(1f, room), c)
+            assertFalse(alone.copy(title = c, text = "x").fits(1f, lines))
+            assertFalse(alone.copy(subtitle = c, text = "x").fits(1f, lines))
+        }
+        // As wide as Android's own font has them, in "n": 40 fit into a row.
+        for ((c, wide) in listOf("W" to 1.62, "m" to 1.6, "@" to 1.63, "\u0152" to 1.73, "\u0429" to 1.83, "\u039C" to 1.58, "\u7740" to 1.82, "\u011E" to 1.24)) {
+            assertFalse(alone.copy(text = c.repeat((40 / wide).toInt() + 1)).fits(1f, line), "$c: one more than a row holds")
+            assertTrue(alone.copy(text = c.repeat(12)).fits(1f, line), c)
+        }
+        for (s in listOf("Şu komutu çalıştırayım mı?", "Можно?", "Ναι;", "よろしいですか", "Ça va, “Zoë” – 3 €… \uD83D\uDC4D\uD83C\uDFFD")) assertTrue(alone.copy(text = s).fits(1f, lines), s)
+    }
+
     @Test
     fun whereTheDialogHasOneLineACommandIsReadFirst() {
         assertFalse(words.fits(1f, line), "Android 12 would show the answer and not the command")
