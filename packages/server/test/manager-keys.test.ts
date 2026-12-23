@@ -436,6 +436,8 @@ describe("what a message to the manager may ask for, by its key", () => {
     const changed = send(strong, "manager.edit", { id, text: "at once 6" });
     await until(() => stopped.size === 1, 5000, 5);
     hold = undefined;
+    // The look that reads the new text may have started already, held like the one before it.
+    go();
     expect(await changed).toMatchObject({ ok: true });
     all = await looks(4);
     expect([all[2]!.replaced, did(all[3]!), all[3]!.everyday]).toEqual([true, ["settings:true"], undefined]);
@@ -446,6 +448,7 @@ describe("what a message to the manager may ask for, by its key", () => {
     const other = send(everyday, "manager.edit", { id: app.supervisor.state(key).log[0]!.messages![0]!.id, text: "at once 8" });
     await until(() => stopped.size === 2, 5000, 5);
     hold = undefined;
+    go();
     expect(await other).toMatchObject({ ok: true });
     all = await looks(6);
     expect([all[4]!.replaced, all[4]!.actions, did(all[5]!), all[5]!.everyday]).toEqual([true, [], ["settings:false"], true]);
