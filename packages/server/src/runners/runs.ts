@@ -652,7 +652,7 @@ export class RunManager extends EventEmitter {
           // What it watches, and until when (HH:MM).
           ...(w.watchUntil && w.watchUntil > Date.now() && { watching: `${w.watchWhat ?? "what it started"} (until ${new Date(w.watchUntil).toTimeString().slice(0, 5)})` }),
         })),
-      hooks: hookSnippets(this.manager.serverUrl),
+      hooks: hookSnippets(this.manager.serverUrl, this.manager.reportKeyFile),
       ...(!this.lead(key).here && { lead: this.lead(key) }),
     };
   }
@@ -1166,7 +1166,7 @@ export class RunManager extends EventEmitter {
     // Saving mode: what other chats already checked, so this one does not check it again.
     const facts = settings.saving === true ? this.store.facts(key) : [];
     if (facts.length) parts.push(factsBlock(facts));
-    parts.push(renderTaskPrompt(project, taskId, { serverUrl: this.manager.serverUrl, agentId: agent }));
+    parts.push(renderTaskPrompt(project, taskId, { serverUrl: this.manager.serverUrl, reportKeyFile: this.manager.reportKeyFile, agentId: agent }));
     // The chat stopped this task until other tasks were done; they are, so it picks up where it stopped.
     if (view.resumes?.length) {
       const done = view.resumes.map((id) => {
@@ -1279,7 +1279,7 @@ export class RunManager extends EventEmitter {
     // unaware of the other (two copies of the chat, both working on the same branch). A message goes
     // into the open window; one for another conversation ends it first.
     const liveWindow = terminal ? await this.windowFor(key, agent, resume, kind) : undefined;
-    const interactive = terminal ? { interactive: true, settings: trackerHookSettings(this.manager.serverUrl) } : {};
+    const interactive = terminal ? { interactive: true, settings: trackerHookSettings(this.manager.serverUrl, this.manager.reportKeyFile) } : {};
     let invocation: Invocation;
     const newSessionId = randomUUID();
     // The plan's repository, when the chat works elsewhere: the plan and its docs live there.
@@ -1399,6 +1399,7 @@ export class RunManager extends EventEmitter {
       FORCE_COLOR: "0",
       TERM: process.env.TERM && process.env.TERM !== "dumb" ? process.env.TERM : "xterm-256color",
       AITRACK_SERVER: this.manager.serverUrl,
+      ...(this.manager.reportKeyFile && { AITRACK_KEY_FILE: this.manager.reportKeyFile }),
       AITRACK_PROJECT: ctxProject,
       AITRACK_CHAT: agent,
       AITRACK_TASK: task,
@@ -1568,7 +1569,7 @@ export class RunManager extends EventEmitter {
           args: invocation.args,
           promptFile,
           path: input.path,
-          env: { AITRACK_SERVER: this.manager.serverUrl, AITRACK_PROJECT: input.project, AITRACK_CHAT: run.agent, AITRACK_TASK: run.task },
+          env: { AITRACK_SERVER: this.manager.serverUrl, ...(this.manager.reportKeyFile && { AITRACK_KEY_FILE: this.manager.reportKeyFile }), AITRACK_PROJECT: input.project, AITRACK_CHAT: run.agent, AITRACK_TASK: run.task },
           title: `${run.agent} · task ${run.task}`,
           pidFile: run.pidFile,
           relay: { script: relay, ctl: this.terminals.ctl(run.id) },

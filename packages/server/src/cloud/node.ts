@@ -101,7 +101,8 @@ export const DEFAULT_POLICY: Policy = {
 
 /**
  * This computer's policy as its file says now. No file: the default. A file that cannot be read as
- * a policy (a comma too many) allows nothing but a ping: a mistake in it never allows more.
+ * a policy (a comma too many, a field this version does not know) allows nothing but a ping: a mistake
+ * in it, or a file that is something else, never allows more.
  */
 export async function readPolicy(file: string): Promise<Policy> {
   let text: string;
@@ -113,7 +114,8 @@ export async function readPolicy(file: string): Promise<Policy> {
   try {
     const p = JSON.parse(text) as Partial<Policy> | null;
     const list = (v: unknown) => v === undefined || (Array.isArray(v) && v.every((x) => typeof x === "string"));
-    if (p && typeof p === "object" && !Array.isArray(p) && list(p.allow) && list(p.projects)) return { allow: FIRST_ACTIONS, ...p };
+    const known = (o: object) => Object.keys(o).every((k) => k === "allow" || k === "projects");
+    if (p && typeof p === "object" && !Array.isArray(p) && known(p) && list(p.allow) && list(p.projects)) return { allow: FIRST_ACTIONS, ...p };
   } catch {
     // Not JSON.
   }

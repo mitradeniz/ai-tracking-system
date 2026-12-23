@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 import { authoringPrompt, parsePlan, readGeneratedProject, ReportSchema, type AuthoringInput, type IntegrationPlan } from "@aitrack/core";
+import type { CallerCheck } from "./callers.ts";
 import { tokenMatches } from "./control.ts";
 import { HttpError, type ProjectManager } from "./manager.ts";
 import { detectProviders } from "./runners/env.ts";
@@ -48,8 +49,12 @@ export interface HttpOptions {
   runs?: RunManager;
   /** Writes project plans with an installed AI CLI. */
   generator?: ProjectGenerator;
-  /** Required in the X-Aitrack-Token header by the endpoints that start programs. */
+  /** Required in the X-Aitrack-Token header by every endpoint that changes something. */
   controlToken?: string;
+  /** Opens the endpoints for reports and hooks, and no others. */
+  reportKey?: string;
+  /** Whether a connection without a key comes from a program of this user (reports and hooks from before the key). */
+  ownCaller?: CallerCheck;
   /** The manager that stands in for the person while they are away. */
   supervisor?: Supervisor;
   /** This computer and the cloud hub: setting it up, and which devices it trusts. */
@@ -218,10 +223,17 @@ function stream(ctx: Ctx, manager: ProjectManager, runs?: RunManager, supervisor
 
 type Handler = (ctx: Ctx, params: string[]) => Promise<void> | void;
 
+/**
+ * Who may call an endpoint. "app": who has the control token. "chat": reports and hooks, also with the
+ * report key. "anyone": whoever reaches the port.
+ */
+type Who = "app" | "chat" | "anyone";
+
 export function createHttpServer(manager: ProjectManager, options: HttpOptions = {}): Server {
-  const routes: { method: string; pattern: RegExp; handler: Handler }[] = [];
-  const route = (method: string, pattern: string, handler: Handler) =>
-    routes.push({ method, pattern: new RegExp(`^${pattern.replace(/:\w+/g, "([^/]+)")}$`), handler });
+  const routes: { method: string; pattern: RegExp; handler: Handler; who: Who }[] = [];
+  // Anything but reading needs the control token, unless it says otherwise here.
+  const route = (method: string, pattern: string, handler: Handler, who: Who = method === "GET" ? "anyone" : "app") =>
+    routes.push({ method, pattern: new RegExp(`^${pattern.replace(/:\w+/g, "([^/]+)")}$`), handler, who });
 
   route("GET", "/api/health", (ctx) => send(ctx.res, 200, { ok: true, name: "ai-tracking-system", version: VERSION, serverUrl: manager.serverUrl }));
   route("GET", "/api/projects", (ctx) => send(ctx.res, 200, { projects: manager.list() }));
@@ -389,11 +401,8 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
         },
         helpsWith: list(body.helpsWith),
     });
-    // A chat just added starts the way the person set new chats to start, when they did (from the
-    // app, which holds the control token: a template may give full access).
-    const given = ctx.req.headers["x-aitrack-token"];
-    const fromApp = Boolean(options.controlToken) && tokenMatches(options.controlToken!, typeof given === "string" ? given : undefined);
-    if (isNew && fromApp && options.runs && runs().store.templateFor(key!)) await runs().startNewChat(key!, agent.id, text(agent.tool));
+    // A chat just added starts the way the person set new chats to start, when they did.
+    if (isNew && options.runs && runs().store.templateFor(key!)) await runs().startNewChat(key!, agent.id, text(agent.tool));
     send(ctx.res, 200, saved);
   });
   route("POST", "/api/projects/:key/agents/:agent/remove", async (ctx, [key, agent]) => {
@@ -428,7 +437,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
       throw new HttpError(400, parsed.error.issues.map((i) => `${i.path.join(".") || "report"}: ${i.message}`).join("; "));
     }
     send(ctx.res, 201, { ok: true, ...(await manager.recordReport(parsed.data, "http")) });
-  });
+  }, "chat");
   route("GET", "/api/stream", (ctx) => stream(ctx, manager, options.runs, options.supervisor));
 
   // ---- agent runners ----
@@ -436,12 +445,22 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     if (!options.runs) throw new HttpError(404, "Agent runners are not available in this server.");
     return options.runs;
   };
-  /** Endpoints that start programs need the control token. */
-  const control = (ctx: Ctx): void => {
+  const opens = (ctx: Ctx, key: string | undefined): boolean => {
     const given = ctx.req.headers["x-aitrack-token"];
-    if (!options.controlToken || !tokenMatches(options.controlToken, typeof given === "string" ? given : undefined)) {
+    return Boolean(key) && tokenMatches(key!, typeof given === "string" ? given : undefined);
+  };
+  /** Changing something needs the control token; so does reading what is only the person's. */
+  const control = (ctx: Ctx): void => {
+    if (!opens(ctx, options.controlToken)) {
       throw new HttpError(401, "This action needs the app's control token. Open the tracker from the desktop app or from the link printed by `aitrack serve`.");
     }
+  };
+  /** Reports and hooks: the report key, the control token, or a program of this user that has no key yet. */
+  const chat = async (ctx: Ctx): Promise<void> => {
+    if (opens(ctx, options.reportKey) || opens(ctx, options.controlToken)) return;
+    const from = ctx.req.socket.remotePort;
+    if (from && options.ownCaller && (await options.ownCaller(from, ctx.port)) && !ctx.req.socket.destroyed) return;
+    throw new HttpError(401, "Reports and hooks need the tracker's report key (the file report-key in its data folder: curl -H @<file>).");
   };
   const generator = () => {
     if (!options.generator) throw new HttpError(404, "Not available.");
@@ -527,7 +546,6 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     });
   });
   route("POST", "/api/authoring/generate", async (ctx) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     const provider = String(body.provider ?? "") as GeneratorProvider;
     if (!GENERATOR_PROVIDERS.includes(provider)) throw new HttpError(400, `Unknown CLI "${provider}".`);
@@ -547,7 +565,6 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   });
   route("GET", "/api/authoring/generate/:id", (ctx, [id]) => send(ctx.res, 200, generator().get(decodeURIComponent(id!))));
   route("POST", "/api/authoring/generate/:id/stop", async (ctx, [id]) => {
-    control(ctx);
     send(ctx.res, 200, generator().stop(decodeURIComponent(id!)));
   });
   // What is in a folder the wizard is about to use.
@@ -572,7 +589,6 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     return options.supervisor;
   };
   route("POST", "/api/projects/:key/manager", async (ctx, [key]) => {
-    control(ctx);
     const before = runs().store.project(key!).manager;
     const state = await supervisor().setSettings(key!, await readJson(ctx.req));
     const after = state.settings;
@@ -590,7 +606,6 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   });
   // A CLI waits for its usage limit: go on now (the person knows it is over).
   route("POST", "/api/projects/:key/limits/retry", async (ctx, [key]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     if (typeof body.agent !== "string") throw new HttpError(400, '"agent" is required.');
     await runs().retryLimit(key!, body.agent);
@@ -598,25 +613,21 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   });
   // The person writes to the manager: it looks at once with the message and answers.
   route("POST", "/api/projects/:key/manager/message", async (ctx, [key]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     send(ctx.res, 202, await supervisor().message(key!, typeof body.text === "string" ? body.text : "", { images: ids(body.images) }));
   });
   // Change a message that waits, or that it is reading (the look starts over with the new text).
   route("POST", "/api/projects/:key/manager/message/edit", async (ctx, [key]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     send(ctx.res, 202, await supervisor().editMessage(key!, String(body.id ?? ""), typeof body.text === "string" ? body.text : "", ids(body.images)));
   });
   // Take back a message it has not read yet.
   route("POST", "/api/projects/:key/manager/message/unsend", async (ctx, [key]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     send(ctx.res, 200, supervisor().unsend(key!, String(body.id ?? "")));
   });
   // An image for a message: its bytes as the body. Read back only with the control token too.
   route("POST", "/api/projects/:key/manager/images", async (ctx, [key]) => {
-    control(ctx);
     if (!/^(image\/|application\/octet-stream)/i.test(String(ctx.req.headers["content-type"] ?? ""))) throw new HttpError(415, "Send the image itself as the body.");
     send(ctx.res, 201, await supervisor().addImage(key!, await readBytes(ctx.req, MAX_IMAGE_BYTES)));
   });
@@ -628,7 +639,6 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   });
   // "Have the manager check" a task that may be finished or stuck while its status says otherwise.
   route("POST", "/api/projects/:key/manager/check", async (ctx, [key]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     const task = typeof body.task === "string" ? body.task.trim() : "";
     if (!task) throw new HttpError(400, '"task" is required.');
@@ -636,7 +646,6 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   });
   // Stops the manager's look going on (while it thinks); then "leave" things as they are, look "again", or "answer" what the person wrote.
   route("POST", "/api/projects/:key/manager/stop", async (ctx, [key]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     const then = body.then === undefined ? "leave" : body.then;
     if (then !== "leave" && then !== "again" && then !== "answer") throw new HttpError(400, '"then" is "leave", "again" or "answer".');
@@ -644,7 +653,6 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   });
   // "Optimize for tokens and speed": saving mode on, and the manager goes over the whole project once.
   route("POST", "/api/projects/:key/manager/optimize", async (ctx, [key]) => {
-    control(ctx);
     send(ctx.res, 202, await supervisor().optimize(key!));
   });
   // The person looked over what the manager approved (some tasks, or all of them).
@@ -655,19 +663,16 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   });
   // What the manager keeps across its looks: the person adds a rule, or removes what no longer holds.
   route("POST", "/api/projects/:key/manager/notes", async (ctx, [key]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     send(ctx.res, 200, supervisor().addNote(key!, typeof body.text === "string" ? body.text.slice(0, 2000) : ""));
   });
   route("POST", "/api/projects/:key/manager/notes/remove", async (ctx, [key]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     const texts = body.all === true ? "all" : Array.isArray(body.texts) ? body.texts.filter((x: unknown): x is string => typeof x === "string") : null;
     if (!texts) throw new HttpError(400, '"texts" or "all" is required.');
     send(ctx.res, 200, supervisor().removeNotes(key!, texts));
   });
   route("POST", "/api/projects/:key/manager/run", async (ctx, [key]) => {
-    control(ctx);
     const run = supervisor().run(key!, "manual");
     // The answer comes back when the run has started; it is followed on the stream.
     await Promise.race([run, new Promise((r) => setTimeout(r, 300))]);
@@ -693,7 +698,6 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     send(ctx.res, 201, await manager.setProposalStates(key!, ids.map((id) => ({ id, state }))));
   });
   route("POST", "/api/projects/:key/proposals/integrate", async (ctx, [key]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     const provider = String(body.provider ?? "") as GeneratorProvider;
     if (!GENERATOR_PROVIDERS.includes(provider)) throw new HttpError(400, `Unknown CLI "${provider}".`);
@@ -735,11 +739,9 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   });
   // Creates the project's code folder (settings.repoPath) as an empty git repository.
   route("POST", "/api/projects/:key/code-folder", async (ctx, [key]) => {
-    control(ctx);
     send(ctx.res, 200, await runs().createCodeFolder(key!));
   });
   route("POST", "/api/projects/:key/runners", async (ctx, [key]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     const before = runs().store.project(key!);
     const saved = await runs().saveProject(key!, {
@@ -760,7 +762,6 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   });
   // Facts chats reported that are wrong or out of date: by their text, or all of them.
   route("POST", "/api/projects/:key/facts/remove", async (ctx, [key]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     const texts = body.all === true ? "all" : Array.isArray(body.texts) ? body.texts.filter((x: unknown): x is string => typeof x === "string") : null;
     if (!texts) throw new HttpError(400, '"texts" or "all" is required.');
@@ -768,25 +769,21 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   });
   // Brings a chat's Terminal window to the front (macOS), with its tab chosen.
   route("POST", "/api/projects/:key/agents/:agent/window/show", async (ctx, [key, agent]) => {
-    control(ctx);
     send(ctx.res, 200, await runs().showWindow(key!, decodeURIComponent(agent!)));
   });
   // The person picks an option of the question a chat's Terminal window asks, on the app's card for it.
   route("POST", "/api/projects/:key/agents/:agent/window/answer", async (ctx, [key, agent]) => {
-    control(ctx);
     const { task, issue, title, option } = await readJson(ctx.req);
     if (typeof task !== "string" || typeof title !== "string" || typeof issue !== "number" || typeof option !== "number") throw new HttpError(400, '"task", "issue", "title" and "option" are required.');
     send(ctx.res, 201, (await runs().pickOnCard(key!, decodeURIComponent(agent!), { task, issue, title }, option, "person")) ?? { answered: true });
   });
   // Ends a chat's Terminal window (its session; the conversation can be resumed).
   route("POST", "/api/projects/:key/agents/:agent/window/close", async (ctx, [key, agent]) => {
-    control(ctx);
     manager.context(key!);
     send(ctx.res, 200, { closed: await runs().closeWindow(key!, decodeURIComponent(agent!), { byPerson: true }) });
   });
   // Tasks put first for automatic dispatch, in order (an empty list clears it).
   route("POST", "/api/projects/:key/first-up", async (ctx, [key]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     if (!Array.isArray(body.tasks)) throw new HttpError(400, '"tasks" is required.');
     const tasks = body.tasks.filter((x: unknown): x is string => typeof x === "string").slice(0, 30);
@@ -794,7 +791,6 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   });
   // A task held back until a time ("we look at it tomorrow at 10"), or (at: null) let go.
   route("POST", "/api/projects/:key/later", async (ctx, [key]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     if (typeof body.task !== "string" || !body.task) throw new HttpError(400, '"task" is required.');
     if (body.at !== null && typeof body.at !== "string") throw new HttpError(400, '"at" (a date and time, or null) is required.');
@@ -802,7 +798,6 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   });
   // How new chats start: a template of run settings, for this project or for all projects (null clears it).
   route("POST", "/api/projects/:key/newchat", async (ctx, [key]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     const scope = body.scope === "all" ? "all" : "project";
     if (body.runner !== null && (!body.runner || typeof body.runner !== "object")) throw new HttpError(400, '"runner" (or null) is required.');
@@ -810,13 +805,11 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   });
   // A chat of a new project starts from the template for new chats, or with its CLI.
   route("POST", "/api/projects/:key/runners/:agent/start", async (ctx, [key, agent]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     const saved = await runs().startNewChat(key!, decodeURIComponent(agent!), typeof body.tool === "string" ? body.tool : undefined);
     send(ctx.res, 200, saved ?? runs().store.chat(key!, decodeURIComponent(agent!)));
   });
   route("POST", "/api/projects/:key/runners/:agent", async (ctx, [key, agent]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     const id = decodeURIComponent(agent!);
     const before = runs().store.chat(key!, id);
@@ -833,7 +826,6 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     send(ctx.res, 200, saved);
   });
   route("POST", "/api/projects/:key/tasks/:task/run", async (ctx, [key, task]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     const agent = typeof body.agent === "string" && body.agent ? body.agent : undefined;
     const extra = typeof body.extra === "string" ? body.extra.slice(0, 20000) : undefined;
@@ -841,24 +833,20 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   });
   // The person works on a task with its chat themselves (yours: true), or hands it back to the manager.
   route("POST", "/api/projects/:key/tasks/:task/person", async (ctx, [key, task]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     if (typeof body.yours !== "boolean") throw new HttpError(400, '"yours" (true or false) is required.');
     send(ctx.res, 200, await runs().setWithPerson(key!, decodeURIComponent(task!), body.yours));
   });
   route("POST", "/api/projects/:key/agents/:agent/reply", async (ctx, [key, agent]) => {
-    control(ctx);
     const body = await readJson(ctx.req);
     const task = typeof body.task === "string" && body.task ? body.task : undefined;
     // The person writes to the chat: its task is theirs until they hand it back.
     send(ctx.res, 201, await runs().reply(key!, decodeURIComponent(agent!), String(body.text ?? ""), task, { person: true }));
   });
   route("POST", "/api/projects/:key/runs/stop", async (ctx, [key]) => {
-    control(ctx);
     send(ctx.res, 200, await runs().stopAll(key!));
   });
   route("POST", "/api/runs/:id/stop", async (ctx, [id]) => {
-    control(ctx);
     send(ctx.res, 200, runs().stop(decodeURIComponent(id!)) ?? { stopped: true });
   });
   // --- the cloud hub: every one of these needs the control token, also to look -----------------------
@@ -926,7 +914,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
       return;
     }
     send(ctx.res, 200, await options.runs.hook(signal));
-  });
+  }, "chat");
 
   // Claude Code is about to ask for a permission in a Terminal window the tracker opened: the answer
   // under the manager's full authority, or nothing (the prompt shows as usual).
@@ -938,7 +926,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     };
     const ask = readPermissionAsk(body, { chat: header("x-aitrack-chat"), project: header("x-aitrack-project") });
     send(ctx.res, 200, ask && options.runs ? await options.runs.permission(ask) : {});
-  });
+  }, "chat");
 
   const server = createServer((req, res) => {
     const address = server.address();
@@ -952,6 +940,8 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
           for (const r of routes) {
             const m = r.method === method ? r.pattern.exec(ctx.url.pathname) : null;
             if (m) {
+              if (r.who === "app") control(ctx);
+              else if (r.who === "chat") await chat(ctx);
               await r.handler(ctx, m.slice(1));
               return;
             }
