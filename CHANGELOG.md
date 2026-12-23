@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Security
 
+- **A device you take out on a computer cannot open anything that computer publishes afterwards, also when the hub does not tell the truth.** The computer now writes down by itself which devices it gave its content key to, before the key goes out, and no longer goes by what the hub says. After the update each project gets a new content key once; your devices receive it by themselves.
 - **A message from the phone without your fingerprint cannot get a right through the manager**: it no longer approves or merges work, gives a chat a permission, changes settings, adds or removes chats or drops your standing notes for such a message. It leaves these for you and says in its answer what was not done. Messages written at the computer work as before, and so does everything else you ask from the phone.
 - **The hub keeps no more than it has room for**: events and documents are read from the disk, not kept in memory, and have limits per project and in all; the oldest make room, the last revision of a document stays ([the numbers](docs/cloud/protocol.md#what-the-hub-keeps)). Data from before opens as it is.
 - **No device can use up the hub's room for waiting images alone**: each has a share of its own (50 images, 64 MB) within the limit for all (200 and 256 MB), so the others' images still go through. Images that wait during the update can still be taken.

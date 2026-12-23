@@ -864,7 +864,8 @@ export class CloudNode {
   private lastSeq = 0;
   private publishing = false;
   private publishAgain = false;
-  private keyWork = new Map<string, Promise<ContentKey>>();
+  /** What is being done about a project's content key: one thing after the other. */
+  private keyWork = new Map<string, Promise<unknown>>();
   /** Called with a local project's key when this computer starts or stops managing it. */
   onLead: (key: string) => void = () => undefined;
 
@@ -1055,21 +1056,32 @@ export class CloudNode {
     return this.trust.list().map((t) => t.kid).sort().join();
   }
 
-  /** This computer's key for a project, given to every device it trusts. One at a time per project. */
+  private inTurn<T>(hubId: string, work: () => Promise<T>): Promise<T> {
+    const before = this.keyWork.get(hubId) ?? Promise.resolve();
+    const next = before.catch(() => undefined).then(work);
+    this.keyWork.set(hubId, next);
+    return next;
+  }
+
+  /** This computer's key for a project, given to every device it trusts. */
   private contentKey(hubId: string): Promise<ContentKey> {
-    const before = this.keyWork.get(hubId) ?? Promise.resolve(null);
-    const next = before.catch(() => null).then(async () => {
-      await this.trust.load();
-      const trusted = this.trust.list();
-      const { key, missing } = await this.keys.mine(hubId, new Set(trusted.map((t) => t.kid)));
-      const active = new Set(this.devices.filter((d) => d.state === "active").map((d) => d.kid));
-      const ready = trusted.filter((t) => t.enc && active.has(t.kid) && missing.includes(t.kid));
-      if (ready.length && !this.held.has(`${hubId}/keys`)) {
+    return this.inTurn(hubId, async () => {
+      // Once more after each sending: the hub can take its time, and a device may be taken out meanwhile.
+      for (;;) {
+        await this.trust.load();
+        const trusted = this.trust.list();
+        const { key, missing } = await this.keys.mine(hubId, new Set(trusted.map((t) => t.kid)));
+        const active = new Set(this.devices.filter((d) => d.state === "active").map((d) => d.kid));
+        const ready = trusted.filter((t) => t.enc && active.has(t.kid) && missing.includes(t.kid));
+        if (!ready.length || this.stopped || this.held.has(`${hubId}/keys`)) return key;
         const me = this.client.key;
+        const to = ready.map((t) => t.kid);
         const grants = await Promise.all(ready.map((t) => grantKey(me.sign, me.kid, hubId, key, { kid: t.kid, enc: t.enc! })));
+        // Before they go: a hub that takes them can say it did not, or nothing at all.
+        await this.keys.giving(hubId, key.id, to);
         try {
           await this.client.call("POST", `v1/projects/${hubId}/keys`, { grants });
-          await this.keys.given(hubId, key.id, [...(await this.keys.givenTo(hubId)), ...ready.map((t) => t.kid)]);
+          await this.keys.kept(hubId, key.id, to, false);
         } catch (e) {
           // One of them was revoked meanwhile, or the hub is busy: the content is closed for them all the
           // same, and the key goes again.
@@ -1077,10 +1089,7 @@ export class CloudNode {
           this.again(`${hubId}/keys`, e);
         }
       }
-      return key;
     });
-    this.keyWork.set(hubId, next);
-    return next;
   }
 
   private async seal(hubId: string, slot: string, seq: number, body: unknown): Promise<unknown> {
@@ -1093,11 +1102,15 @@ export class CloudNode {
     return sealContent(me.sign, me.kid, w.key, hubId, slot, { at: Date.now(), seq, body });
   }
 
-  /** The hub may have lost grants (restored from a backup): what it does not have is given again. */
-  private async checkGiven(hubId: string): Promise<void> {
-    const { key } = await this.keys.mine(hubId, new Set(this.trust.list().map((t) => t.kid)));
-    const { given } = await this.client.call<{ given?: Array<{ to: string; key: string }> }>("GET", `v1/projects/${hubId}/keys?given=1`);
-    await this.keys.given(hubId, key.id, (given ?? []).filter((g) => g.key === key.id).map((g) => g.to));
+  /** The hub may have lost grants (restored from a backup): what it does not have is given again. Who had the key stays as it is written here. */
+  private checkGiven(hubId: string): Promise<void> {
+    return this.inTurn(hubId, async () => {
+      await this.trust.load();
+      const { key } = await this.keys.mine(hubId, new Set(this.trust.list().map((t) => t.kid)));
+      const { given } = await this.client.call<{ given?: Array<{ to?: unknown; key?: unknown } | null> }>("GET", `v1/projects/${hubId}/keys?given=1`);
+      const by = (given ?? []).flatMap((g) => (g?.key === key.id && typeof g.to === "string" ? [g.to] : []));
+      await this.keys.kept(hubId, key.id, by, true);
+    });
   }
 
   // --- sending -----------------------------------------------------------------------------------
@@ -1286,6 +1299,8 @@ export class CloudNode {
   async trustChanged(): Promise<void> {
     if (!this.client) return;
     this.held.clear();
+    // Not after the list is there: the hub can take its time with it, and events are closed meanwhile.
+    this.warm.clear();
     await this.attempt(DEVICES, () => this.lookAtDevices());
     await this.publishAll();
   }

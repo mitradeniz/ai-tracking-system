@@ -111,7 +111,9 @@ writer's name. `seq` grows with each content a device writes to a place: an olde
 place is refused by a reader that saw the newer one, and `at` is shown to the person.
 
 Each device has its own content key per project. It gives it to every device it trusts (`key.grant`
-records, kept by the hub) and makes a new one when one of them is no longer trusted.
+records, kept by the hub) and makes a new one when one of them is no longer trusted. Whom it gave the key
+it writes down itself, before the grant goes out; the hub's list (`?given=1`) only says which grants to send
+again ([why](security.md#who-has-a-content-key)).
 
 Test vectors for records, boxes, content and files: `protocol/vectors/seal.json`.
 
