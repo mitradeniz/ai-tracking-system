@@ -2577,7 +2577,7 @@ describe("Terminal runs (computer use)", () => {
     expect(script).toContain(`'--session-id' '${res.json.sessionId}'`);
     expect(script).toContain("'--permission-mode' 'bypassPermissions'");
     expect(script).toContain("'--settings'");
-    expect(script).toContain("X-Aitrack-Project");
+    expect(script).toContain("export AITRACK_PROJECT='demo'");
     expect(script).toContain("unset AITRACK_RUN");
     expect(script).toContain("export AITRACK_CHAT='b'");
     // The prompt is kept apart, for this user only, and tells the chat a person is there.
@@ -4737,7 +4737,7 @@ describe("Terminal runs (computer use)", () => {
 
   it("builds Claude Code's interactive command line: options only, the hooks last", () => {
     const runner = { ...DEFAULT_RUNNER, provider: "claude" as const, access: "edit" as const, model: "opus", extraDirs: "/Users/me/docs" };
-    const settings = trackerHookSettings("http://127.0.0.1:4317");
+    const settings = trackerHookSettings("http://127.0.0.1:4317", { tell: "/data/tell", keyFile: "/data/chat-key" });
     const inv = buildInvocation({ runner, prompt: "TASK T1", cwd: "/repo", newSessionId: "s-1", addDirs: ["/Users/me/docs"], interactive: true, settings });
     expect(inv.interactive).toBe(true);
     expect(inv.stdin).toBeUndefined();
@@ -4750,9 +4750,9 @@ describe("Terminal runs (computer use)", () => {
     expect(resumed.args.slice(0, 2)).toEqual(["--resume", "s-1"]);
     const hooks = JSON.parse(settings).hooks;
     expect(Object.keys(hooks)).toEqual(["UserPromptSubmit", "Stop", "Notification", "PostToolUse", "PermissionRequest"]);
-    expect(hooks.Stop[0].hooks[0].command).toContain("http://127.0.0.1:4317/api/hook?tool=claude");
+    expect(hooks.Stop[0].hooks[0].command).toBe("'/data/tell' hook --tool claude --server 'http://127.0.0.1:4317' --key-file '/data/chat-key' >/dev/null 2>&1 || true");
     // A permission prompt is asked to the tracker first, and its answer is the hook's output.
-    expect(hooks.PermissionRequest[0].hooks[0].command).toContain("http://127.0.0.1:4317/api/hook/permission?tool=claude");
+    expect(hooks.PermissionRequest[0].hooks[0].command).toContain("'/data/tell' permission --tool claude --server 'http://127.0.0.1:4317'");
     expect(hooks.PermissionRequest[0].hooks[0].command).not.toMatch(/[^2]>\/dev\/null/);
     // Not a Terminal run: the background command line as before.
     expect(buildInvocation({ runner, prompt: "x", cwd: "/repo", newSessionId: "s-3" }).args.slice(0, 1)).toEqual(["-p"]);

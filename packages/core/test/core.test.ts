@@ -219,11 +219,12 @@ describe("board", () => {
 
 describe("prompts", () => {
   it("renders task prompts with reporting instructions", () => {
-    const text = renderTaskPrompt(project(), "T1", { serverUrl: "http://127.0.0.1:4317/" });
+    const text = renderTaskPrompt(project(), "T1", { serverUrl: "http://127.0.0.1:4317/", reportCommand: "'/data/tell' report" });
     expect(text).toContain("TASK T1 — One");
     expect(text).toContain("Chat: Agent A (a)");
     expect(text).toContain("Do step one.");
-    expect(text).toContain('curl -s -X POST http://127.0.0.1:4317/api/report');
+    expect(text).toContain(`\n'/data/tell' report '{"project":`);
+    expect(renderTaskPrompt(project(), "T1", { serverUrl: "http://x" })).toContain(`\naitrack-report report '{"project":`);
     expect(text).toContain('"task":"T1"');
     expect(text).toContain(".aitrack/inbox/T1-<status>-<unix-ms>.json");
     expect(text).not.toMatch(/\{\{/);
