@@ -203,6 +203,12 @@ English): `gone`, `busy`, `elsewhere`, `refused` (this computer does not take it
 that asks for the person), `invalid` (a command or arguments it does not know). An unknown code, or none:
 the phone shows `detail`.
 
+A result that does not reach the hub is sent again by itself, like all else ([below](#http-api-prefix-v1)), never the
+command: until the hub has it, says that it does not know the command or has an answer (`404`, `409`) or refuses it in
+another way that waiting does not change, and at most until a minute after the command's `exp`, as clocks differ. For
+whom it is closed is looked up at each try: a device taken out since it asked gets nothing. After a new connection the
+hub sends every command again that has no result; one that was taken before is not run and not answered a second time.
+
 **No result.** A command lives for a minute, and the hub forgets it then. A phone without a result by that time
 does not know whether it was done (the computer may be off, or its answer got lost): it says so, keeps what
 the person wrote, and shows the next board. Sending `task.answer` again is safe.
@@ -349,7 +355,15 @@ when something waits for the person.
 Sign-in gives a session token (12 hours); send it as `Authorization: Bearer <token>`. Keep one session and
 use it for everything: signing in takes two requests of the few an address may make without a session (10 at
 once, 30 a minute, shared by all behind the same address), and a device's 21st session ends its oldest. Sign in
-again only after a `401`; after a `429` wait.
+again only after a `401`; after a `429` wait. A computer that is refused a session asks for none for 5 seconds,
+whoever in the app wants one.
+
+What a computer could not send (a board, the manager's state, events, a key, or its look at the device list) goes
+again by itself, after a `429`, an error of the hub or a broken connection: after 1 second, then twice as long each
+time, up to 30 seconds, by one timer for all of it. Each project and document fails on its own and holds no other up.
+What failed waits for that timer, also when it changes meanwhile; a change to the trusted devices goes at once. After a
+new connection everything that is not there goes again. Whom a key goes to is worked out anew at each try, so a
+device taken out meanwhile gets none.
 
 | method and path | who | what |
 |-----------------|-----|------|
