@@ -10,11 +10,35 @@ suspend fun personWords(what: Confirm, settings: Settings): PersonWords {
     useLanguage(settings.language)
     val cancel = getString(Res.string.cancel)
     return when (what) {
-        Confirm.SetUp -> PersonWords(getString(Res.string.finger_set_up), null, getString(Res.string.finger_set_up_text), cancel)
-        Confirm.SignIn -> PersonWords(getString(Res.string.finger_sign_in), null, getString(Res.string.finger_sign_in_text), cancel)
-        is Confirm.Answer -> PersonWords(getString(Res.string.finger_answer, what.task, what.option ?: getString(Res.string.choice_approve)), what.question, what.detail, cancel)
-        is Confirm.LetIn -> PersonWords(getString(if (what.computer) Res.string.finger_let_in_computer else Res.string.finger_let_in, what.name), what.code, null, cancel)
-        is Confirm.TakeOut -> PersonWords(getString(Res.string.finger_take_out, what.name), what.code, null, cancel)
-        Confirm.TurnOff -> PersonWords(getString(Res.string.finger_turn_off), null, null, cancel)
+        Confirm.SetUp -> PersonWords(getString(Res.string.finger_set_up), text = getString(Res.string.finger_set_up_text), cancel = cancel, own = true)
+        Confirm.SignIn -> PersonWords(getString(Res.string.finger_sign_in), text = getString(Res.string.finger_sign_in_text), cancel = cancel, own = true)
+        is Confirm.Answer -> PersonWords(
+            getString(what.need?.let(::needWords) ?: Res.string.finger_right),
+            what.project,
+            // One line each, whatever stands in the chat's option.
+            getString(Res.string.finger_answer, (what.option ?: getString(Res.string.choice_approve)).replace('\n', ' ')) + "\n" + listOfNotNull(what.chat, what.task).joinToString(" · "),
+            listOfNotNull(what.question?.let { q -> reasonWords(q).let { (r, args) -> if (r == null) q else getString(r, *args.toTypedArray()) } }, what.detail).joinToString("\n").ifEmpty { null },
+            cancel,
+        )
+        is Confirm.LetIn -> PersonWords(
+            getString(if (what.computer) Res.string.finger_let_in_computer else Res.string.finger_let_in), what.name, what.code,
+            listOfNotNull(
+                getString(Res.string.finger_may_computer).takeIf { what.computer },
+                getString(Res.string.finger_may_strong).takeIf { what.strong },
+                getString(Res.string.finger_may_phone).takeIf { !what.computer && !what.strong },
+            ).joinToString("\n"),
+            cancel,
+        )
+        is Confirm.TakeOut -> PersonWords(
+            getString(if (what.name == null) Res.string.finger_take_out_unknown else if (what.computer) Res.string.finger_take_out_computer else Res.string.finger_take_out),
+            what.name, what.code, if (what.name == null) getString(Res.string.finger_unknown) else null, cancel,
+        )
+        Confirm.TurnOff -> PersonWords(getString(Res.string.finger_turn_off), cancel = cancel, own = true)
     }
+}
+
+/** In the dialog, when all of it was on a page before. */
+suspend fun wasRead(settings: Settings): String {
+    useLanguage(settings.language)
+    return getString(Res.string.finger_read)
 }

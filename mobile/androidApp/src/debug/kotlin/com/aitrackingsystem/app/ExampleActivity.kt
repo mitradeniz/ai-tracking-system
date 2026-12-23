@@ -13,18 +13,24 @@ import com.aitrackingsystem.shared.Attached
 import com.aitrackingsystem.shared.Biometry
 import com.aitrackingsystem.shared.BoardDoc
 import com.aitrackingsystem.shared.Clock
+import com.aitrackingsystem.shared.Confirm
 import com.aitrackingsystem.shared.DeviceView
 import com.aitrackingsystem.shared.Jwk
+import com.aitrackingsystem.shared.KeyGone
+import com.aitrackingsystem.shared.KeystorePersonKey
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.ManagerDoc
 import com.aitrackingsystem.shared.ManagerLiveDoc
 import com.aitrackingsystem.shared.ManagerRunDoc
 import com.aitrackingsystem.shared.Newcomer
 import com.aitrackingsystem.shared.Notice
+import com.aitrackingsystem.shared.NoticeException
+import com.aitrackingsystem.shared.PersonKey
 import com.aitrackingsystem.shared.PersonMessage
 import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.Prefs
 import com.aitrackingsystem.shared.ProjectView
+import com.aitrackingsystem.shared.Reader
 import com.aitrackingsystem.shared.STRONG_KEY
 import com.aitrackingsystem.shared.Say
 import com.aitrackingsystem.shared.StrongView
@@ -32,6 +38,7 @@ import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.Waiting
 import com.aitrackingsystem.shared.Writing
 import com.aitrackingsystem.shared.busyKey
+import com.aitrackingsystem.shared.confirm
 import com.aitrackingsystem.shared.epochMs
 import com.aitrackingsystem.shared.readBoard
 import com.aitrackingsystem.shared.stopKey
@@ -57,13 +64,18 @@ class ExampleActivity : ComponentActivity() {
             override fun get(key: String) = if (key == "look") Look.entries.find { it.name.equals(asked("look"), ignoreCase = true) }?.name else asked(key)
             override fun set(key: String, value: String?) = Unit
         })
-        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"))
+        val reader = Reader()
+        // The system's real dialog, with a key of the example's own that nobody trusts.
+        val finger = KeystorePersonKey(this, reader, { wasRead(settings) }, "aitrack-example-person") { personWords(it, settings) }
+        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"), asked("long") != null, finger)
         val drafts = Drafts()
         // --es alerts all|missing: with the notifications' part, everything in place or not.
         val alerts = asked("alerts")?.let { ExampleAlerts(settings, it == "all") }
-        setContent { App(phone, settings, drafts, alerts = alerts) }
+        setContent { App(phone, settings, drafts, alerts = alerts, reader = reader) }
     }
 }
+
+private const val LONG = "npm install --save-dev fake-clock@11.2.0 vite-tsconfig-paths@5.1.4 --registry https://registry.example --ignore-scripts --no-audit --no-fund && npm run build -- --mode staging && npm test -- --run --reporter=verbose tests/countdown && git push origin main --follow-tags"
 
 private class ExampleAlerts(private val settings: Settings, all: Boolean) : Alerts {
     override var allowed by mutableStateOf(all)
@@ -75,15 +87,18 @@ private class ExampleAlerts(private val settings: Settings, all: Boolean) : Aler
     override fun openMaker() = Unit
 }
 
-/** "strong": none|notsetup|off|waiting|on|gone, the key that asks for a fingerprint. "clock": ahead|behind, the phone's is wrong. */
-private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?) : Phone {
+/**
+ * "strong": none|notsetup|off|waiting|on|doubt|gone, the key that asks for a fingerprint. "clock": ahead|behind, the phone's is wrong.
+ * "long": the permission is for a command, and the devices have names, that the system's dialog has no room for.
+ */
+private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?, private val long: Boolean, private val finger: PersonKey) : Phone {
     override val state: MutableStateFlow<UiState>
 
     init {
         val now = System.currentTimeMillis()
         // The example is of a day in the past: moved so that its last change was four minutes ago.
         val iso = Regex("\\d{4}-\\d\\d-\\d\\dT[0-9:.]+(Z|[+-]\\d\\d:\\d\\d)")
-        val example = Json.parseToJsonElement(vectors).jsonObject.getValue(which)
+        val example = Json.parseToJsonElement(vectors).jsonObject.getValue(which).let { b -> if (long) Json.parseToJsonElement(b.toString().replace("npm install --save-dev fake-clock", LONG)) else b }
         val written = readBoard(example)!!
         val last = (written.tasks.mapNotNull { t -> t.at?.let(::epochMs) } + written.waiting.orEmpty().map { it.since }).maxOrNull() ?: now
         val moved = iso.replace(example.toString()) { Instant.fromEpochMilliseconds(epochMs(it.value)!! - last + now - 4 * 60_000).toString() }
@@ -104,7 +119,21 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
         return true
     }
 
+    private suspend fun confirmed(what: Confirm): Boolean = try {
+        if (finger.publicKeyX963() == null) finger.make()
+        finger.show(what)
+        finger.sign(byteArrayOf(1), what)
+        true
+    } catch (e: NoticeException) {
+        state.update { it.copy(notice = Notice(e.say)) }
+        false
+    } catch (e: KeyGone) {
+        finger.forget()
+        false
+    }
+
     override suspend fun answer(project: String, waiting: Waiting, choice: Int?, text: String?): Boolean {
+        if (waiting.strong && choice != null && !confirmed(state.value.projects.first { it.id == project }.confirm(waiting, waiting.choices[choice]))) return false
         play(waiting.id, null) { it.copy(answered = it.answered + waiting.id) }
         delay(1500)
         state.update { s -> s.copy(projects = s.projects.map { p -> p.copy(board = p.board?.let { b -> b.copy(waiting = b.waiting?.filter { it.id != waiting.id }, tasks = b.tasks.map { if (it.id == waiting.task) it.copy(status = "in_progress", shown = null, reason = null) else it }) }) }) }
@@ -170,19 +199,20 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
         ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     }
 
-    private val others get() = listOf(DeviceView("a", "Mac mini", "7K2M-Q9TX-4HWD-R3VN", computer = true, strong = false), DeviceView("b", "Tablet", "M4XE-81ZP-C6QF-2YKB", computer = false, strong = false))
+    private val others get() = listOf(DeviceView("a", "Mac mini", "7K2M-Q9TX-4HWD-R3VN", computer = true, strong = false), DeviceView("b", if (long) "Tablet of the meeting room on the second floor" else "Tablet", "M4XE-81ZP-C6QF-2YKB", computer = false, strong = false), DeviceView("d", "", "PX5T-0VJ2-N8GA-KE4W", computer = false, strong = false, known = false))
 
     private fun strongOf(name: String) = StrongView(
-        StrongView.Stage.entries.find { it.name.equals(name, ignoreCase = true) } ?: StrongView.Stage.Off,
+        StrongView.Stage.entries.find { it.name.equals(name, ignoreCase = true) } ?: if (name == "doubt") StrongView.Stage.On else StrongView.Stage.Off,
         when (name) { "none" -> Biometry.None; "notsetup" -> Biometry.NotSetUp; else -> Biometry.Ready },
-        if (name == "on" || name == "waiting") "3FHA-W7NC-90RT-XE5J" else "",
+        if (name in setOf("on", "waiting", "doubt")) "3FHA-W7NC-90RT-XE5J" else "",
+        doubt = name == "doubt",
     )
 
     override suspend fun setUpStrong(name: String) = play(STRONG_KEY, null) { it.copy(strong = strongOf("waiting")) }
     override suspend fun turnOffStrong(hereOnly: Boolean) = play(STRONG_KEY, null) { it.copy(strong = strongOf("off")) }
-    override suspend fun findDevice(code: String): Newcomer? = Newcomer("c", "MacBook", if (code.startsWith("1")) "node" else "app", false, Jwk(x = "", y = ""), "9DQS-V2JK-7MXA-T8WE").also { play(STRONG_KEY, null) }
-    override suspend fun letIn(device: Newcomer) = play(STRONG_KEY, Say.DeviceIn) { it.copy(devices = it.devices + DeviceView(device.kid, device.name, device.code, device.computer, device.strong)) }
-    override suspend fun takeOut(device: DeviceView) = play(STRONG_KEY, Say.DeviceOut) { it.copy(devices = it.devices - device) }
+    override suspend fun findDevice(code: String): Newcomer? = Newcomer("c", "MacBook", if (code.startsWith("1") || code.startsWith("2")) "node" else "app", code.startsWith("2") || code.startsWith("3"), Jwk(x = "", y = ""), "9DQS-V2JK-7MXA-T8WE").also { play(STRONG_KEY, null) }
+    override suspend fun letIn(device: Newcomer) = confirmed(device.confirm()) && play(STRONG_KEY, Say.DeviceIn) { it.copy(devices = it.devices + DeviceView(device.kid, device.name, device.code, device.computer, device.strong)) }
+    override suspend fun takeOut(device: DeviceView) = confirmed(device.confirm()) && play(STRONG_KEY, Say.DeviceOut) { it.copy(devices = it.devices - device) }
 
     override suspend fun leave(hereOnly: Boolean) = false
     override fun register(url: String, name: String, computerCode: String) = Unit

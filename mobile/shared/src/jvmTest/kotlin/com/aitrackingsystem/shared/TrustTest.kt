@@ -15,8 +15,10 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * Who may let a device in or take one out, on the phone's own list. The hub here is one that was taken over:
@@ -133,6 +135,25 @@ class TrustTest {
         assertEquals(setOf("Mac mini", "MacBook"), trust.computers(), "it may change devices, and is no computer")
         trust.hears(tablet.revokes(mac, now - 700))
         assertNull(trust.any(mac))
+    }
+
+    @Test
+    fun onlyASignedWordTakesAKeyOut() {
+        val trust = paired()
+        trust.hears(mac.approves(macbook, now - 900, "node"), macbook.approves(tablet, now - 800))
+        // The hub's list says so, or an ordinary phone does.
+        trust.sync(listOf(listed(macbook).copy(state = "revoked"), listed(tablet).copy(state = "revoked")), now)
+        trust.hears(tablet.revokes(macbook, now - 700))
+        assertFalse(trust.tookOut(macbook.kid) || trust.tookOut(tablet.kid) || trust.tookOut(stranger.kid))
+        // With the computer goes what it let in; it stays so after a new start.
+        trust.hears(mac.revokes(macbook, now - 600))
+        for (t in listOf(trust, PhoneTrust(prefs, me.sealer))) {
+            assertTrue(t.tookOut(macbook.kid) && t.tookOut(tablet.kid))
+            assertFalse(t.tookOut(mac.kid) || t.tookOut(stranger.kid))
+        }
+        // One this phone never knew: the word of who may say it is enough.
+        trust.hears(mac.revokes(stranger, now - 500))
+        assertTrue(trust.tookOut(stranger.kid))
     }
 
     @Test

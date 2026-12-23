@@ -20,12 +20,14 @@ import com.aitrackingsystem.shared.Biometry
 import com.aitrackingsystem.shared.BoardTask
 import com.aitrackingsystem.shared.Choice
 import com.aitrackingsystem.shared.Need
+import com.aitrackingsystem.shared.Part
 import com.aitrackingsystem.shared.ProjectView
 import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.Waiting
 import com.aitrackingsystem.shared.WaitingKind
 import com.aitrackingsystem.shared.busyKey
+import com.aitrackingsystem.shared.parts
 import org.jetbrains.compose.resources.stringResource
 
 /** What waits for the person, on the eye's screen: answered here, or a step away from its task. */
@@ -46,9 +48,7 @@ fun WaitingCard(view: ProjectView, waiting: Waiting, state: UiState, desk: Desk)
         }
         // Without the chat's own words the card says at least what the work is.
         if (waiting.question == null) task?.let { Text(it.title, color = c.strong, fontSize = 16.sp) }
-        Question(waiting)
-        // What a permission is for is read before it is answered, here too.
-        if (waiting.kind == WaitingKind.Approval) waiting.detail?.let { Text(it, fontSize = 14.sp) }
+        Said(waiting)
         Choices(view, waiting, task, state, desk)
         Row(Modifier.fillMaxWidth(), if (task?.can("task.handBack") == true) Arrangement.SpaceBetween else Arrangement.End) {
             if (task?.can("task.handBack") == true) PlainButton(stringResource(Res.string.task_hand_back), enabled = free(view, waiting, "task.handBack", state)) { desk.act(view.id, waiting.task, "task.handBack") }
@@ -84,26 +84,7 @@ private fun SignInCard(view: ProjectView, waiting: Waiting, task: BoardTask?, pr
 /** On the task's own screen: with everything the chat and the manager wrote about it. */
 @Composable
 fun WaitingPanel(view: ProjectView, waiting: Waiting, task: BoardTask, state: UiState, desk: Desk) = Panel(edge = Look.current.colors.warn) {
-    waiting.need?.let {
-        Small(
-            stringResource(
-                when (it) {
-                    Need.Command -> Res.string.need_command
-                    Need.Network -> Res.string.need_network
-                    Need.Folder -> Res.string.need_folder
-                    Need.ComputerUse -> Res.string.need_computer_use
-                },
-            ),
-        )
-    }
-    Question(waiting)
-    waiting.detail?.let { Text(it, fontSize = 14.sp) }
-    waiting.note?.let {
-        Column {
-            Small(stringResource(Res.string.manager_note))
-            Text(it, fontSize = 14.sp)
-        }
-    }
+    Said(waiting)
     Choices(view, waiting, task, state, desk)
     // Words go to exactly this question; without that they go to the chat, below on the screen.
     if (waiting.text && task.can("task.answer") && !task.can("task.reply") && waiting.id !in state.answered) {
@@ -115,6 +96,29 @@ fun WaitingPanel(view: ProjectView, waiting: Waiting, task: BoardTask, state: Ui
 private fun asker(view: ProjectView, w: Waiting): String {
     val who = view.board?.chat(w.agent) ?: stringResource(Res.string.ask_someone)
     return stringResource(askWords(w.kind), who)
+}
+
+/** Everything to read before it is answered. */
+@Composable
+private fun Said(w: Waiting) {
+    for (part in w.parts()) when (part) {
+        Part.Need -> w.need?.let { Small(stringResource(needWords(it))) }
+        Part.Question -> Question(w)
+        Part.Detail -> w.detail?.let { Text(it, fontSize = 14.sp) }
+        Part.Note -> w.note?.let {
+            Column {
+                Small(stringResource(Res.string.manager_note))
+                Text(it, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+fun needWords(need: Need) = when (need) {
+    Need.Command -> Res.string.need_command
+    Need.Network -> Res.string.need_network
+    Need.Folder -> Res.string.need_folder
+    Need.ComputerUse -> Res.string.need_computer_use
 }
 
 fun askWords(kind: WaitingKind) = when (kind) {

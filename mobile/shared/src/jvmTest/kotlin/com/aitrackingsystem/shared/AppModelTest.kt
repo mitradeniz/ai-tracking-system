@@ -203,6 +203,8 @@ class AppModelTest {
             stream.trySend(HubEvent("doc", """{"project":"landing-page","name":"board"}"""))
         }
         val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        /** The last answer: as the real hub it still has it for a phone whose stream ended just as the answer came. */
+        @Volatile private var kept: HubEvent? = null
         @Volatile var stream = Channel<HubEvent>(Channel.UNLIMITED)
 
         fun down() {
@@ -262,10 +264,10 @@ class AppModelTest {
                     val (jti, command) = computer.open(Json.decodeFromJsonElement(Envelope.serializer(), Json.parseToJsonElement(body!!).jsonObject.getValue("envelope")))
                     commands += command
                     lastJti = jti
-                    answers(command)?.let { stream.trySend(computer.result(jti, it)) }
+                    kept = answers(command)?.let { computer.result(jti, it) }?.also { stream.trySend(it) }
                     ok(buildJsonObject { put("jti", jti) })
                 }
-                path == "GET commands/$lastJti" -> ok(buildJsonObject { missed?.let { put("result", Json.parseToJsonElement(it.data)) } })
+                path == "GET commands/$lastJti" -> ok(buildJsonObject { (missed ?: kept)?.let { put("result", Json.parseToJsonElement(it.data)) } })
                 else -> HttpAnswer(404, """{"error":"not found"}""")
             }
         }
