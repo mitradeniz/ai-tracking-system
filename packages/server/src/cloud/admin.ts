@@ -53,6 +53,8 @@ export interface CloudView {
   error?: string;
   problem?: HubProblem | KeyProblem;
   listedAt?: string;
+  /** This computer's clock is wrong by the hub's: by so many milliseconds (more than 0: ahead). Commands are refused then. */
+  clockOff?: number;
 }
 
 /** The hub's devices as this process saw them last, and why there is no newer list. */
@@ -63,7 +65,7 @@ interface Seen {
   turn: number;
   devices: HubDevice[];
   at?: string;
-  /** The last look failed; the hub is not asked again before "until". */
+  /** The last look failed; the hub is not asked again before "until" (performance.now: also when the clock is set meanwhile). */
   failed?: { error: string; problem?: HubProblem; until: number; connected: boolean };
 }
 
@@ -117,7 +119,7 @@ export class CloudAdmin {
     const seen = this.seen;
     const connected = this.app?.node()?.status().connected === true;
     // Waited for, unless the node has found the hub again.
-    if (seen.failed && Date.now() < seen.failed.until && (seen.failed.connected || !connected)) return seen;
+    if (seen.failed && performance.now() < seen.failed.until && (seen.failed.connected || !connected)) return seen;
     const turn = (this.turn += 1);
     const changes = this.changes;
     const newest = () => changes === this.changes && turn > seen.turn;
@@ -127,7 +129,7 @@ export class CloudAdmin {
     } catch (e) {
       const { message, cause } = e as Error;
       const problem = hubProblem(cause);
-      if (newest()) seen.failed = { error: message, ...(problem && { problem }), until: Date.now() + this.times.pause, connected };
+      if (newest()) seen.failed = { error: message, ...(problem && { problem }), until: performance.now() + this.times.pause, connected };
     }
     return seen;
   }
@@ -231,6 +233,9 @@ export class CloudAdmin {
       listed = devices;
       if (at) view.listedAt = at;
       if (failed) Object.assign(view, { error: failed.error, ...(failed.problem && { problem: failed.problem }) });
+      // Not from a hub that is out of reach: the clock may have been set since it answered.
+      const off = view.problem === "unreachable" ? undefined : this.session(config, key).wrongClock;
+      if (off !== undefined) view.clockOff = off;
     }
     const node = this.app?.node();
     if (node) view.status = node.status();

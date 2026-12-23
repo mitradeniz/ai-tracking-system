@@ -22,8 +22,10 @@ globalThis.Date = class extends Real {
 const { startServer } = await import("../../packages/server/src/index.ts");
 const app = await startServer({ port: 0, dataDir: data, projects: [project], keychain: false, managerDelayMs: 200 });
 app.manager.on("warning", (e: unknown) => console.log(`${new Date().toISOString()} ${(e as Error)?.message ?? e}`));
-process.on("message", (m: { off?: number }) => {
+process.on("message", (m: { off?: number; woke?: true }) => {
   if (m.off !== undefined) clock.off = m.off;
+  // What the app's window does when macOS says that the computer woke up (apps/desktop/src/main.ts).
+  if (m.woke) app.cloud?.wake();
 });
 process.on("disconnect", () => process.exit(0));
 process.on("SIGTERM", () => void app.close().then(() => process.exit(0)));

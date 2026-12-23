@@ -34,6 +34,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Cloud (in progress): **the computer takes commands again right after it woke up.** When its connection had died in its sleep it did not notice for five minutes, while the phone showed it as on. Now it connects again at once, and in any case after a minute without a word from the hub.
+- Cloud (in progress): **a wrong clock is named.** When this computer's clock is off by more than a minute, commands from the phone are refused; Settings → Cloud now says so, by how much and what to do, and the warning goes away once the clock is right. The checks are as strict as before.
 - The phone app (in progress) would have shown nothing new, without saying why, after the phone was updated from Android 12 to 13. It goes on with the key it has; nothing has to be paired again.
 - Cloud (in progress): **the hub starts again after its disk was full.** Half a line could stay in its files, and it then refused to start. What it cannot save it now leaves out whole, and the computers send it again. Large images over a slow network have two minutes instead of one.
 - The phone app (in progress) could go on showing an old board when the hub was busy or the connection broke at the moment a new one came, until something else changed. It asks for it again by itself, with a wait that grows from 1 to 30 seconds.

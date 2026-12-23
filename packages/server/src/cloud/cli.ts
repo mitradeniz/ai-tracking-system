@@ -67,6 +67,7 @@ export async function cloudCommand(args: string[]): Promise<void> {
         return;
       }
       out(`Hub: ${v.hub}${v.enabled ? "" : " — off"}${v.error ? ` — ${v.error}` : ""}`);
+      if (v.clockOff !== undefined) out(`This computer's clock is ${Math.round(Math.abs(v.clockOff) / 60_000)} min ${v.clockOff > 0 ? "ahead of" : "behind"} the hub's: commands are refused until it is right. Let the system set the date and time automatically.`);
       if (v.kid) out(`This computer: ${v.kid} (${v.name}), code ${v.code}`);
       out(`Its keys: ${v.keys === "keychain" ? "in this Mac's Keychain" : "in a file only this user can read"}`);
       const trusted = (v.devices ?? []).filter((d) => d.trusted);

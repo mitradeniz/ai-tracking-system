@@ -316,8 +316,8 @@ export interface DeviceSays {
   computer: boolean;
 }
 
-/** Why the hub gave nothing: it cannot be reached, it asks to wait, or it has not let this computer in. */
-export type HubProblem = "unreachable" | "busy" | "waiting";
+/** Why the hub gave nothing: it cannot be reached, it asks to wait, it has not let this computer in, or the clocks do not agree. */
+export type HubProblem = "unreachable" | "busy" | "waiting" | "clock";
 /** Why this computer's own key cannot be read. */
 export type KeyProblem = "key-locked" | "key-missing" | "key-damaged" | "key-failed";
 
@@ -341,6 +341,8 @@ export interface CloudView {
   error?: string;
   problem?: HubProblem | KeyProblem;
   listedAt?: string;
+  /** This computer's clock is wrong by the hub's: by so many milliseconds (more than 0: ahead). */
+  clockOff?: number;
 }
 
 export interface ModelChoice {

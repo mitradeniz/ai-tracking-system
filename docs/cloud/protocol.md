@@ -403,7 +403,8 @@ device taken out meanwhile gets none.
 ## Stream
 
 `GET /v1/stream` stays open (a comment every 25 seconds). Events after each cursor come first, then
-what happens; commands waiting for the device come right after `hello`.
+what happens; commands waiting for the device come right after `hello`. A device that hears nothing for a minute
+takes the connection for dead and makes a new one.
 
 | event | data |
 |-------|------|
