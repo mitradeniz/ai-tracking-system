@@ -38,5 +38,11 @@
     "tsx": "4.23.15",
     "typescript": "5.9.3",
     "vitest": "5.1.0"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.1",
+    "minimatch@^9.0.3": "^11.0.8",
+    "minimatch@^10.2.5": "^11.0.8",
+    "tar": "^8.0.2"
   }
 }
