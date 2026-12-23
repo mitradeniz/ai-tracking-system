@@ -334,7 +334,8 @@ export interface CloudView {
   /** Where this computer's keys are. */
   keys?: "keychain" | "file";
   lead?: LeadRole;
-  status?: { connected: boolean; error?: string; problem?: HubProblem };
+  /** "sameId": projects here that would be one project on the hub, so none of them is on it. */
+  status?: { connected: boolean; error?: string; problem?: HubProblem; sameId?: string[] };
   devices?: CloudDevice[];
   /**
    * This computer's key could not be read ("problem" is one of the key's; there is no "code" then), or the

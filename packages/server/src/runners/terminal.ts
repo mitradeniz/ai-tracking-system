@@ -35,6 +35,8 @@ export function terminalAppName(value: string | undefined): string {
  * one of its commands, ":q" quits), and which signs do changes with its versions.
  */
 const STARTS_AS_WORDS = /^[\p{L}\p{N}\p{Extended_Pictographic}"'`“”„‘’«([*•–—-]/u;
+/** A letter nobody sees (U+3164, say) is no word to begin with. */
+const UNSEEN = /^\p{Default_Ignorable_Code_Point}/u;
 /** Words that end the session when they are the whole message. */
 const ENDS_SESSION = /^(?:exit|quit)$/i;
 /** Put in front of a message that Claude Code would not take for words. */
@@ -46,7 +48,7 @@ const withoutKeys = (text: string) =>
     .replace(/\r\n?/g, "\n")
     .replace(/(?![\n\t])\p{Cc}/gu, "")
     .trim();
-const led = (words: string) => (!words || (STARTS_AS_WORDS.test(words) && !ENDS_SESSION.test(words)) ? words : LEAD + words);
+const led = (words: string) => (!words || (STARTS_AS_WORDS.test(words) && !UNSEEN.test(words) && !ENDS_SESSION.test(words)) ? words : LEAD + words);
 
 /** A text as a message that Claude Code reads, and does not take for a command. */
 export function asMessage(text: string): string {
@@ -67,9 +69,11 @@ export function asRemoteMessage(text: string): string {
  * would be read as an option, so it gets a space in front.
  */
 export function promptArgument(prompt: string): string {
-  const text = asMessage(prompt);
-  return text.startsWith("-") ? ` ${text}` : text;
+  return asArgument(asMessage(prompt));
 }
+
+/** A text as one argument of a command line that is not read as an option. */
+export const asArgument = (text: string): string => (text.startsWith("-") ? ` ${text}` : text);
 
 export interface TerminalScript {
   /** Folder the session works in. */

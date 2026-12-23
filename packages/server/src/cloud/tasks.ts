@@ -17,7 +17,7 @@ import {
   type TaskView,
 } from "@aitrack/core";
 import { HttpError, type ProjectManager } from "../manager.ts";
-import type { RunManager } from "../runners/runs.ts";
+import type { PersonKey, RunManager } from "../runners/runs.ts";
 import { asRemoteMessage } from "../runners/terminal.ts";
 import { atWorkOn, canStart, chatBusy, inWindow, takesReply, waitingNow, type BoardState } from "./board.ts";
 
@@ -32,14 +32,17 @@ export class Refusal extends Error {
 }
 
 export interface TaskActions {
-  /** Writes to the task's chat as the person. */
-  reply(key: string, task: string, text: string): Promise<string>;
-  /** Answers what waits for the person. "strong": the key asked for the person when it signed. */
+  /**
+   * Writes to the task's chat as the person. "strong", here and below: the key asked for the person when it
+   * signed. Without it the words are marked so for the manager, and answer no question about a right.
+   */
+  reply(key: string, task: string, text: string, strong: boolean): Promise<string>;
+  /** Answers what waits for the person. */
   answer(key: string, args: TaskCommandArgs<"task.answer">, strong: boolean): Promise<string>;
   /** Brings the Terminal window of the task's chat to the front. */
   show(key: string, task: string): Promise<string>;
   /** Holds the task back until a time, or lets it go. */
-  later(key: string, args: TaskCommandArgs<"task.later">): Promise<string>;
+  later(key: string, args: TaskCommandArgs<"task.later">, strong: boolean): Promise<string>;
   /** Stops the chat of this task, and no other. */
   stop(key: string, task: string): Promise<string>;
 }
@@ -79,14 +82,30 @@ export function taskActions({ manager, runs, state }: App): TaskActions {
     return words;
   };
 
-  /** To the chat, as from the desktop app: it goes on with the text, or a failed task starts again with it. */
-  const deliver = async (key: string, view: TaskView, words: string): Promise<void> => {
+  /**
+   * A chat that asks for a right in the background goes on with a "yes" in any words, about any of its tasks.
+   * So while it asks, words need the key its options need. (Refused steps stay refused whatever is written, and
+   * a Terminal window that asks takes no words.)
+   */
+  const mayWrite = (key: string, agent: string, strong: boolean) => {
+    if (strong) return;
+    const now = state(key);
+    const asks = waitingNow(now).some(({ entry, from }) => entry.strong && (from.from === "issue" || from.from === "reason") && entry.agent === agent);
+    if (asks) throw new Refusal("strong", `${agent} asks for a right: answer it at the computer, or with a key that asks for the person (Face ID, fingerprint)`);
+  };
+  const personKey = (strong: boolean) => (strong ? "strong" : "everyday") as PersonKey;
+
+  /**
+   * To the chat, as from the desktop app: it goes on with the text, or a failed task starts again with it.
+   * "option": the words are one the chat gave.
+   */
+  const deliver = async (key: string, view: TaskView, words: string, person: PersonKey, option = false): Promise<void> => {
     const agent = chatOf(view);
     const text = plain(words);
     const { runners } = state(key);
     const again = view.status === "failed" && !takesReply(runners, view) && canStart(runners, view);
     if (!again) free(key, agent);
-    const run = again ? await runs.start(key, view.task.id, undefined, { extra: text }) : await runs.reply(key, agent, text, view.task.id, { person: true });
+    const run = again ? await runs.start(key, view.task.id, undefined, { extra: text, person }) : await runs.reply(key, agent, text, view.task.id, { person, ...(option && { option }) });
     // It did not take it (its window, say): the question stays open.
     if (run.state === "failed") throw new Error(run.error ?? `${agent} did not take it`);
   };
@@ -121,20 +140,21 @@ export function taskActions({ manager, runs, state }: App): TaskActions {
         });
         return `picked in the window of ${agent}`;
       }
-      await deliver(key, view, choiceMessage(from.issue.title, option, language));
+      await deliver(key, view, choiceMessage(from.issue.title, option, language), personKey(strong), true);
       await close();
       return `sent to ${agent}`;
     }
 
     const text = args.text ?? "";
     if (!entry.text) throw new Refusal("refused", "this is not answered in words: answer it at the computer");
+    mayWrite(key, agent, strong);
     // "How is it going?" is no answer, and "go on with the manager" leaves the question to it.
     const answers = !asksStatus(text) && !handsToManager(text);
     // Named when the chat asks other things too (not by words of its own that would hand the task back).
     const title = from.from === "issue" ? from.issue.title : from.from === "reason" ? from.reason.replace(/^Needs you: /, "") : "";
     const named = title && !handsToManager(title);
     const others = now.some((w) => w !== item && w.entry.task === args.task && w.entry.text);
-    await deliver(key, view, answers && others && named ? wordsMessage(title, text, language) : text);
+    await deliver(key, view, answers && others && named ? wordsMessage(title, text, language) : text, personKey(strong));
     if (answers) await close();
     return `sent to ${agent}`;
   };
@@ -148,13 +168,14 @@ export function taskActions({ manager, runs, state }: App): TaskActions {
   };
 
   return {
-    reply: (key, task, text) =>
+    reply: (key, task, text, strong) =>
       inTurn(async () => {
         const view = viewOf(key, task);
         const agent = chatOf(view);
         const words = plain(text);
         free(key, agent);
-        await runs.reply(key, agent, words, task, { person: true });
+        mayWrite(key, agent, strong);
+        await runs.reply(key, agent, words, task, { person: personKey(strong) });
         return `sent to ${agent}`;
       }),
     answer: (key, args, strong) => inTurn(() => answer(key, args, strong)),
@@ -167,10 +188,10 @@ export function taskActions({ manager, runs, state }: App): TaskActions {
       });
       return `the window of ${agent} is in front`;
     },
-    later: async (key, { task, at, note }) => {
+    later: async (key, { task, at, note }, strong) => {
       const view = viewOf(key, task);
       if (at !== null && (view.status === "done" || view.status === "review")) throw new Refusal("gone", `${task} is finished`);
-      await runs.holdUntil(key, task, at, "person", note).catch((e) => {
+      await runs.holdUntil(key, task, at, strong ? "person" : "phone", note).catch((e) => {
         throw coded(e, { 400: "invalid", 404: "gone", 409: "busy" });
       });
       return at === null ? `${task} is not held back any more` : `${task} is held back until ${new Date(at).toISOString()}`;

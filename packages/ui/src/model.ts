@@ -1,5 +1,5 @@
 import type { Agent, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
-import { modelLabel, parseLimitReason, problemsOfTask, shownAs, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
+import { modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
 import type { ChatRunner, CloudView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
@@ -188,7 +188,8 @@ export function cloudNotes(view: CloudView, t: T, lang: string): { state?: strin
     // Said above it, with how much and what to do (clockNote).
     problem === "clock" && view.clockOff !== undefined ? undefined : problem ? t(`cloud_problem_${problem}` as Key) : error && localError(error, t);
   const online = view.status?.connected === true;
-  const state = online ? undefined : view.status?.error ? say(view.status.problem, view.status.error) : say(view.problem, view.error);
+  const same = view.status?.sameId;
+  const state = online ? same && t("cloud_sameId", { names: same.join(", ") }) : view.status?.error ? say(view.status.problem, view.status.error) : say(view.problem, view.error);
   if (!view.error) return { ...(state && { state }) };
   const why = say(view.problem, view.error);
   const old = view.listedAt ? t("cloud_listOld", { time: formatTime(view.listedAt, lang) }) : t("cloud_listNone");
@@ -243,8 +244,8 @@ export function localMessage(message: string, t: T): string {
   if (m) return t("msg_watching", { what: m[1]!, text: "" });
   m = /^It goes on after watching ([\s\S]*)\.$/.exec(message);
   if (m) return t("msg_watchOver", { what: m[1]! });
-  m = /^Reply sent: ([\s\S]*)$/.exec(message);
-  if (m) return t("run_msg_reply", { text: m[1]! });
+  const reply = replyWords(message);
+  if (reply !== undefined) return t(message.startsWith(PHONE_REPLY) ? "run_msg_replyPhone" : "run_msg_reply", { text: reply });
   m = /^Runner: (.+?) did not find the conversation to continue \(([^)]*)\); the task started again in a new conversation\.$/.exec(message);
   if (m) return t("msg_runner_sessionGone", { cli: m[1]!, id: m[2]! });
   m = /^With you: you wrote to its chat yourself, so the manager leaves this task to you until you hand it back \((in its Terminal window|from the app)\)\.$/.exec(message);

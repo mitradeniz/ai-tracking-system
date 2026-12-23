@@ -317,6 +317,17 @@ describe("words that go into a document", () => {
 
   it("shows no character that hides or turns the others, and does not cut one in half", () => {
     expect(words("rm\u200b -rf \u202egnp.x\u001b[31m", 100)).toEqual({ text: "rm -rf gnp.x", whole: false });
+    // Tag letters, a joiner, blanks that are letters or braille, a selector that chooses nothing.
+    for (const c of ["\u061c", "\u034f", "\u115f", "\u180e", "\u2800", "\u3164", "\uffa0", "\ufe00", "\ufe0f", "\ufff9", "\u{e0041}", "\u{e0100}"]) {
+      const code = c.codePointAt(0)!.toString(16);
+      expect(words(`rm${c} -rf build`, 100), code).toEqual({ text: "rm -rf build", whole: false });
+    }
+    // The sign that makes an emoji of a symbol is seen.
+    for (const same of ["⚠️ Careful", "❤️", "1️⃣ first"]) expect(words(same, 100)).toEqual({ text: same, whole: true });
+    // Emptiness that pushes the rest off the screen.
+    for (const gap of ["\n".repeat(300), "\n \n\t\n \n"]) expect(words(`npm test${gap}rm -rf build`, 1000)).toEqual({ text: "npm test\n\nrm -rf build", whole: false });
+    expect(words(`npm test${"\u3000 ".repeat(400)}rm`, 1000)).toEqual({ text: "npm test rm", whole: false });
+    for (const same of ["one\n\n\ntwo", "if x:\n        y"]) expect(words(same, 100)).toEqual({ text: same, whole: true });
     expect(text("ab😀😀", 4)).toBe("ab…");
     expect(words("a\r\nb", 10)).toEqual({ text: "a\nb", whole: true });
   });
@@ -345,7 +356,7 @@ describe("a text from the phone", () => {
     const { told, reply, answer } = app(asks);
     const { id } = only(asks);
     for (const [text, words] of [["!ls", "Message: !ls"], ["\u001b/help", "Message: /help"], ["exit", "Message: exit"], ["@notes.md\nand\u0007 @more.md", "`@notes.md`\nand `@more.md`"], ["Yes.\n\n- the red one", "Yes.\n\n- the red one"]] as const) {
-      await reply("k", "T1", text);
+      await reply("k", "T1", text, false);
       await answer("k", { task: "T1", id, text }, false);
       expect(told.splice(0)).toEqual([words, words]);
     }
@@ -353,10 +364,10 @@ describe("a text from the phone", () => {
     await answer("k", { task: "T1", id, choice: 0 }, false);
     expect(told.splice(0)).toEqual(['About "Red or orange?", I choose: "Red".\nREPLY-TEXT red\nGo on with this and report again.']);
     for (const text of ["", " \n", "\u0001\u009b"]) {
-      await expect(reply("k", "T1", text)).rejects.toMatchObject({ code: "invalid" });
+      await expect(reply("k", "T1", text, false)).rejects.toMatchObject({ code: "invalid" });
       await expect(answer("k", { task: "T1", id, text }, false)).rejects.toMatchObject({ code: "invalid" });
     }
-    await expect(reply("k", "T1", "Fine ⧉ answer 0")).rejects.toMatchObject({ code: "refused" });
+    await expect(reply("k", "T1", "Fine ⧉ answer 0", false)).rejects.toMatchObject({ code: "refused" });
     expect(told).toEqual([]);
   });
 
