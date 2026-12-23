@@ -10,7 +10,8 @@ Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the wo
 
 1. **Server.** Lightsail → *Create instance*: region Frankfurt, *Linux/Unix*, *OS Only*, **Ubuntu 24.04 LTS**,
    the plan with 1 GB (7 dollars a month; building the hub needs about 150 MB of memory). Under *Add launch
-   script* paste these lines, with your own host name in place of `hub.example.com`:
+   script* paste these lines, with your own host name in place of `hub.example.com` (the script has none of its own,
+   and stops without one before it changes anything):
 
    ```sh
    #!/bin/sh
@@ -34,7 +35,7 @@ Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the wo
 5. **Check.** `https://<host>/v1/health` answers `{"ok":true,…}`. Caddy asks for the certificate as soon as it
    starts, so if the DNS record came later, start it once more from the browser SSH:
    `sudo docker restart aitrack-caddy-1`. What the script did is in `/var/log/aitrack-setup.log`;
-   if that file is not there, the script was not fetched: see `/var/log/cloud-init-output.log`.
+   if that file is not there, the script was not fetched or had no host name: see `/var/log/cloud-init-output.log`.
 6. **First device.** In the browser SSH: `sudo aitrack-hub-code` prints a code that works once. On your main
    computer: Settings → Cloud, with the hub's address and this code (or
    `aitrack cloud init --hub https://<host> --name "Mac mini" --setup-code <code>`). Do this right after the
@@ -52,7 +53,7 @@ in place of a public one: under 4 minutes to a hub that answers, and the update 
 By hand, on any server with Docker: copy `hub/` and `deploy/`, then
 
 ```sh
-cp deploy/hub.env.example deploy/hub.env   # set HUB_HOST
+cp deploy/hub.env.example deploy/hub.env   # set HUB_HOST in it to your own host name
 docker compose -f deploy/compose.yaml --env-file deploy/hub.env build --pull
 docker compose -f deploy/compose.yaml --env-file deploy/hub.env pull caddy
 docker compose -f deploy/compose.yaml --env-file deploy/hub.env up -d
@@ -85,7 +86,7 @@ the hub, copy the folder with the hub stopped and put it back before it starts: 
 ## Updates
 
 `sudo aitrack-hub-update` fetches the branch, the newest Go and the newest Caddy, builds the hub and starts it again;
-the data stays, and devices reconnect by themselves. Do it also when Go has a security release: the hub is one static
+the data and the host name it was set up with stay, and devices reconnect by themselves. Do it also when Go has a security release: the hub is one static
 binary on an empty image, so a rebuild is the only update it needs. The server's own packages update themselves and
 it restarts at 02:30 UTC when they need it.
 
