@@ -743,10 +743,10 @@ func TestKeysAreGivenToActiveDevicesAndGoneWithThem(t *testing.T) {
 		t.Fatal("grants are kept")
 	}
 	h.call("POST", "/v1/devices/revoke", node.token, map[string]any{"envelope": node.sign(envelope.TypeRevoke, "*", map[string]any{"kid": owner.kid}, time.Minute)})
-	_, given = h.call("GET", "/v1/projects/demo/keys?given=1", node.token, nil)
-	if list := given["given"].([]any); len(list) != 0 {
-		t.Fatalf("a revoked device's keys: %v", given)
-	}
+	h.until("a revoked device's keys are gone", func() bool {
+		_, given = h.call("GET", "/v1/projects/demo/keys?given=1", node.token, nil)
+		return len(given["given"].([]any)) == 0
+	})
 }
 
 func TestRegisteringNeedsTheDevicesOwnEncryptionKey(t *testing.T) {

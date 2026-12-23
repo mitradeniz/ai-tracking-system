@@ -184,9 +184,10 @@ const (
 
 // Store holds the hub's data in memory and on disk.
 //
-// Three locks, taken only in this order: mu, keysMu, devicesMu. What a device sends is written to the disk under
-// the first two. The devices have one of their own, so that taking a device out waits for nothing that it, or
-// anybody else, has the hub write.
+// Four locks, taken only in this order: keysTurn, mu, keysMu, devicesMu. Events and documents are written to the
+// disk under mu, keys under keysTurn: nobody who only reads them, or writes something else, waits for that. The
+// devices have one of their own, so that taking a device out waits for nothing that it, or anybody else, has the
+// hub write.
 type Store struct {
 	dir string
 	max quota
@@ -196,8 +197,11 @@ type Store struct {
 	events   map[string]*eventLog
 	docs     map[string]map[string]*docLog
 
-	keysMu sync.RWMutex
-	grants map[string][]Grant // by project
+	// keysTurn: one change of the keys after another, each with its write. The grants change only under both locks,
+	// so either of them is enough to read them.
+	keysTurn sync.Mutex
+	keysMu   sync.RWMutex
+	grants   map[string][]Grant // by project
 
 	devicesMu sync.RWMutex
 	devices   map[string]*Device
@@ -211,7 +215,7 @@ var ErrConflict = errors.New("conflict")
 
 // OpenStore reads what is in dir (creating it).
 func OpenStore(dir string) (*Store, error) {
-	for _, d := range []string{dir, filepath.Join(dir, "events"), filepath.Join(dir, "docs")} {
+	for _, d := range []string{dir, filepath.Join(dir, "events"), filepath.Join(dir, "docs"), filepath.Join(dir, "keys")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
@@ -224,17 +228,22 @@ func OpenStore(dir string) (*Store, error) {
 	if err := readJSON(filepath.Join(dir, "projects.json"), &s.projects); err != nil {
 		return nil, err
 	}
-	if err := readJSON(filepath.Join(dir, "keys.json"), &s.grants); err != nil {
-		return nil, err
-	}
 	for id := range s.projects {
 		if !projectPattern.MatchString(id) {
 			return nil, fmt.Errorf("projects.json: bad id %q", id)
 		}
+	}
+	if err := s.splitKeys(); err != nil {
+		return nil, fmt.Errorf("keys.json: %w", err)
+	}
+	for id := range s.projects {
 		if err := s.loadEvents(id); err != nil {
 			return nil, err
 		}
 		if err := s.loadDocs(id); err != nil {
+			return nil, err
+		}
+		if err := s.loadGrants(id); err != nil {
 			return nil, err
 		}
 	}
@@ -828,6 +837,8 @@ func (s *Store) HasProject(id string) bool {
 
 // PutProject creates a project, or renames it.
 func (s *Store) PutProject(id, name, by string, now int64) (Project, bool, error) {
+	s.keysTurn.Lock() // one that makes room takes its keys along: none of them is on its way to the disk
+	defer s.keysTurn.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.active(by) {
@@ -865,6 +876,10 @@ func (s *Store) PutProject(id, name, by string, now int64) (Project, bool, error
 		s.forget(id)
 		return Project{}, false, err
 	}
+	if err := s.loadGrants(id); err != nil {
+		s.forget(id)
+		return Project{}, false, err
+	}
 	p := &Project{ID: id, Name: name, CreatedAt: now, CreatedBy: by}
 	s.projects[id] = p
 	if err := writeJSON(filepath.Join(s.dir, "projects.json"), s.projects); err != nil {
@@ -876,10 +891,9 @@ func (s *Store) PutProject(id, name, by string, now int64) (Project, bool, error
 }
 
 // dropDeadProject removes a project that only devices which were taken out made and wrote in: nobody takes anything
-// from there any more. Of several the one with the least in it. False: there is none. The caller holds the lock.
+// from there any more. Of several the one with the least in it. False: there is none. The caller holds the lock, and
+// has its turn with the keys.
 func (s *Store) dropDeadProject() (bool, error) {
-	s.keysMu.Lock()
-	defer s.keysMu.Unlock()
 	dead, least := "", int64(0)
 	for id, p := range s.projects {
 		if s.active(p.CreatedBy) || s.inUse(id) {
@@ -902,14 +916,12 @@ func (s *Store) dropDeadProject() (bool, error) {
 	_ = os.Remove(s.eventsPath(dead))
 	_ = os.RemoveAll(filepath.Join(s.dir, "docs", dead))
 	_ = os.RemoveAll(filepath.Join(s.dir, "files", dead))
-	if _, had := s.grants[dead]; had {
-		_ = s.saveGrants(dead, nil) // what stays on a full disk is of no use to anybody
-	}
+	_ = s.writeGrants(dead, nil)
 	return true, nil
 }
 
 // inUse: whether a device that is in has something in a project: an event, a revision, or a key it gave. The caller
-// holds the project's lock and the keys'.
+// holds the project's lock, and has its turn with the keys.
 func (s *Store) inUse(id string) bool {
 	in := map[string]bool{} // each device is looked up once
 	active := func(kid string) bool {
@@ -940,7 +952,8 @@ func (s *Store) inUse(id string) bool {
 	return false
 }
 
-// forget closes the files of a project that is not there any more, or was not made after all.
+// forget closes the files of a project that is not there any more, or was not made after all. The caller has its
+// turn with the keys.
 func (s *Store) forget(id string) {
 	if l, ok := s.events[id]; ok {
 		l.file.close()
@@ -950,6 +963,7 @@ func (s *Store) forget(id string) {
 	}
 	delete(s.events, id)
 	delete(s.docs, id)
+	s.setGrants(id, nil)
 }
 
 // --- events --------------------------------------------------------------------------------
@@ -1178,13 +1192,90 @@ const keepGrants = 50
 // A device's grants in all projects together: past that its oldest go.
 const maxGrantsOf = 4000
 
-// PutGrants saves grants; one for the same devices and key replaces the older one.
-func (s *Store) PutGrants(id string, grants []Grant) error {
-	s.mu.RLock() // the project stays while they are saved
-	defer s.mu.RUnlock()
+func (s *Store) grantsPath(id string) string { return filepath.Join(s.dir, "keys", id+".json") }
+
+// splitKeys gives each project its own file for the keys that an older hub kept in one for all. What that one says
+// counts more than what is there: a crash came before it was gone, or an older hub ran here once more.
+func (s *Store) splitKeys() error {
+	file, all := filepath.Join(s.dir, "keys.json"), map[string][]Grant{}
+	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err := readJSON(file, &all); err != nil {
+		return err
+	}
+	for id := range s.projects {
+		if list := all[id]; len(list) > 0 {
+			if err := s.writeGrants(id, list); err != nil {
+				return err
+			}
+		}
+	}
+	// In this order also after a power cut: the new files are there, then the old one is gone for good.
+	if err := syncFolder(filepath.Join(s.dir, "keys")); err != nil {
+		return err
+	}
+	if err := os.Remove(file); err != nil {
+		return err
+	}
+	return syncFolder(s.dir)
+}
+
+func syncFolder(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return syncFile(d)
+}
+
+// loadGrants reads a project's keys. Those given to a device that is out are left out: a crash came before they were
+// dropped.
+func (s *Store) loadGrants(id string) error {
+	var list, kept []Grant
+	if err := readJSON(s.grantsPath(id), &list); err != nil {
+		return fmt.Errorf("keys/%s.json: %w", id, err)
+	}
+	for _, g := range list {
+		if s.active(g.To) {
+			kept = append(kept, g)
+		}
+	}
+	if len(kept) != len(list) {
+		_ = s.writeGrants(id, kept) // or at the next start
+	}
+	s.setGrants(id, kept)
+	return nil
+}
+
+// writeGrants writes a project's keys, whole and renamed into place. The caller has its turn with the keys.
+func (s *Store) writeGrants(id string, list []Grant) error {
+	if len(list) > 0 {
+		return writeJSON(s.grantsPath(id), list)
+	}
+	if err := os.Remove(s.grantsPath(id)); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// setGrants puts a project's keys into memory. The caller has its turn with the keys.
+func (s *Store) setGrants(id string, list []Grant) {
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
-	if _, ok := s.projects[id]; !ok {
+	if len(list) > 0 {
+		s.grants[id] = list
+	} else {
+		delete(s.grants, id)
+	}
+}
+
+// PutGrants saves grants; one for the same devices and key replaces the older one.
+func (s *Store) PutGrants(id string, grants []Grant) error {
+	s.keysTurn.Lock()
+	defer s.keysTurn.Unlock()
+	if !s.HasProject(id) { // it stays while they are saved: one that makes room does it in its own turn
 		return errNotFound
 	}
 	list := append([]Grant{}, s.grants[id]...)
@@ -1220,7 +1311,11 @@ func (s *Store) PutGrants(id string, grants []Grant) error {
 	if err != nil {
 		return err
 	}
-	return s.saveGrants(id, list)
+	if err := s.writeGrants(id, list); err != nil {
+		return err
+	}
+	s.setGrants(id, list)
+	return nil
 }
 
 // fewerGrants drops a device's oldest grants of this project while it has too many in all, but not the
@@ -1258,24 +1353,6 @@ func (s *Store) fewerGrants(id string, list []Grant, from string, added int) ([]
 	return kept, nil
 }
 
-func (s *Store) saveGrants(id string, list []Grant) error {
-	before, had := s.grants[id]
-	if len(list) > 0 {
-		s.grants[id] = list
-	} else {
-		delete(s.grants, id)
-	}
-	if err := writeJSON(filepath.Join(s.dir, "keys.json"), s.grants); err != nil {
-		if had {
-			s.grants[id] = before
-		} else {
-			delete(s.grants, id)
-		}
-		return err
-	}
-	return nil
-}
-
 // Grants of a project that pass, oldest first.
 func (s *Store) Grants(id string, want func(Grant) bool) ([]Grant, error) {
 	s.mu.RLock()
@@ -1294,14 +1371,17 @@ func (s *Store) Grants(id string, want func(Grant) bool) ([]Grant, error) {
 	return out, nil
 }
 
-// DropGrantsTo forgets the keys given to these devices. Like taking them out, it waits for no project.
+// DropGrantsTo forgets the keys given to these devices: in memory in all projects at once, then each file that had
+// one is written once, with the turn given on in between. It may take its time, so nobody should wait for it; what a
+// crash or a full disk leaves in a file is left out at the next start (loadGrants).
 func (s *Store) DropGrantsTo(kids ...string) error {
 	gone := map[string]bool{}
 	for _, kid := range kids {
 		gone[kid] = true
 	}
+	var changed []string
+	s.keysTurn.Lock()
 	s.keysMu.Lock()
-	defer s.keysMu.Unlock()
 	for id, list := range s.grants {
 		kept := []Grant{}
 		for _, g := range list {
@@ -1309,13 +1389,26 @@ func (s *Store) DropGrantsTo(kids ...string) error {
 				kept = append(kept, g)
 			}
 		}
-		if len(kept) != len(list) {
-			if err := s.saveGrants(id, kept); err != nil {
-				return err
-			}
+		if len(kept) == len(list) {
+			continue
+		}
+		changed = append(changed, id)
+		if s.grants[id] = kept; len(kept) == 0 {
+			delete(s.grants, id)
 		}
 	}
-	return nil
+	s.keysMu.Unlock()
+	s.keysTurn.Unlock()
+	var failed error
+	for _, id := range changed {
+		s.keysTurn.Lock()
+		err := s.writeGrants(id, s.grants[id])
+		s.keysTurn.Unlock()
+		if failed == nil {
+			failed = err
+		}
+	}
+	return failed
 }
 
 // --- audit ---------------------------------------------------------------------------------
