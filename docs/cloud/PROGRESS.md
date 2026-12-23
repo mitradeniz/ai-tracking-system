@@ -2,6 +2,7 @@
 
 Newest first. Plan and decisions: docs/cloud/README.md; the person's plan notes are outside the repo.
 
+- **The test of the manager sending tasks does not race with automatic dispatch** (`packages/server/test/runners.test.ts`): switching the manager on switches automatic dispatch on, by design, and that sometimes sent the task first. The test now leaves the sending to the manager.
 - **No package with an open GitHub alert is left in `package-lock.json`** (`cross-spawn`, `tar`, `minimatch`; all came with `electron-builder`, none is in the app). Its stable version still asks for the old major versions, so `overrides` in `package.json` picks the fixed ones; they can go once `electron-builder` 27 is out. The packaged app is the same, byte for byte.
 - **The test of a task that waits for another one does not depend on timing** (`packages/server/test/runners.test.ts`): it looked at the plan as soon as the task was blocked, a moment before the dependency is written there. The app was right: the wait counts from the report itself, so the task is not sent again in between.
 - **The documents follow the decisions.** Notifications on Android use no outside service: the phone stays connected to the hub and shows them itself. Several computers on one board come in 0.4.0. How SSH is closed is in `deploy.md` only; `security.md` says the rule.

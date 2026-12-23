@@ -878,6 +878,9 @@ describe("agent runners", () => {
         reply: "sent",
       });
       await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "claude", binary: FAKE, fullAuthority: true });
+      // Switching the manager on switches automatic dispatch on too: it would send T1 to a by itself,
+      // sometimes before the manager gets to it. Here only the manager sends.
+      await call("POST", `/api/projects/${key}/runners`, { autoDispatch: false });
       await call("POST", `/api/projects/${key}/manager/message`, { text: "send them" });
       let state = await managerState();
       for (let i = 0; i < 250 && !(state.log.length && state.log[0].state === "done"); i += 1) {
