@@ -573,10 +573,18 @@ export function menuKeys(from: number, to: number): string {
   return move;
 }
 
-/** A message typed as a paste (so line breaks do not send it early), then Enter. All text goes into a window through here. */
+/**
+ * A message typed as a paste (so line breaks do not send it early), then Enter. All text goes into a window
+ * through here. The space at its end is not part of what Claude Code reads: without it, Enter after a message
+ * that ends in "@/a/path" picks from the list of files Claude Code opens there, and after a "\" it starts a new
+ * line; the message would stay in the window and go out with the next one.
+ */
 export function pasteKeys(text: string): { paste: string; enter: string } {
-  return { paste: `\x1b[200~${asMessage(text)}\x1b[201~`, enter: "\r" };
+  return { paste: `\x1b[200~${asMessage(text)} \x1b[201~`, enter: "\r" };
 }
+
+/** Keys of Claude Code's input line: puts its text aside (and back, when it is empty), takes back the last change. */
+export const LINE_KEYS = { aside: "\x13", undo: "\x1f", erase: "\x7f" };
 
 /** The same folder, as Claude Code shows it and as the tracker knows it. */
 export function sameFolder(shown: string, known: string, home = homedir()): boolean {
@@ -664,5 +672,34 @@ export async function ttyOfProcess(pid: number, run: typeof runProgram = runProg
     return /^ttys?\d+$|^tty[\w.]+$/.test(name) && name !== "??" ? `/dev/${name}` : null;
   } catch {
     return null;
+  }
+}
+
+export interface WindowSize {
+  rows: number;
+  cols: number;
+}
+
+/** The size of the window on a tty (macOS), or null. */
+export async function ttySize(tty: string, run: typeof runProgram = runProgram): Promise<WindowSize | null> {
+  try {
+    const [rows, cols] = (await run("stty", ["-f", tty, "size"], 5000)).trim().split(" ").map(Number);
+    return rows && cols && rows > 1 && cols > 1 ? { rows, cols } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Makes the session on a tty draw its whole screen again, without a key: its window has one row more for a
+ * moment, as if somebody had resized it. (Not one less: Claude Code would leave the last row as it was.)
+ */
+export async function redrawTty(tty: string, size: WindowSize, holdMs: number, run: typeof runProgram = runProgram): Promise<void> {
+  const rows = (n: number) => run("stty", ["-f", tty, "rows", String(n)], 5000);
+  try {
+    await rows(size.rows + 1);
+    await new Promise((r) => setTimeout(r, holdMs));
+  } finally {
+    await rows(size.rows);
   }
 }
