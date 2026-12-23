@@ -208,7 +208,7 @@ npm run desktop                                   # build and start the desktop 
 npm run serve -- examples/landing-page.aitrack    # same UI in a browser, at the link it prints
 ```
 
-`serve` prints a link with the control token: open that one in the browser. A page without it shows no project.
+`serve` prints a link with the control token, a new one each time it starts: open that one in the browser. A page without it shows no project.
 
 </details>
 
@@ -604,7 +604,7 @@ schema/ examples/ scripts/ docs/
 | The plan | Your `.aitrack` file, in your repository |
 | Task status (event log) | `~/.aitrack/events/` |
 | Run settings, run output, the manager's log | `~/.aitrack/runners.json`, `~/.aitrack/runs/`, `~/.aitrack/manager/` |
-| Control token; the key for reports and hooks | `~/.aitrack/control-token`; `~/.aitrack/report-key` |
+| The app's key (each start's control token is made from it); the key for reports and hooks | `~/.aitrack/app-key`; `~/.aitrack/report-key` |
 | The hub's address, the devices you trust | `~/.aitrack/cloud/`, only when you connect a hub; on a Mac the keys are in the Keychain |
 | Layouts, appearance, saved prompts | Inside the app, on this computer |
 

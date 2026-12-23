@@ -14,7 +14,7 @@ const FOLDERS = ["events", "manager", "runs", "cloud"];
 /** Made by the app too, for what is not its own: the example project, Electron's data (which sees to its files itself). */
 const FOLDERS_ALONE = ["example", "electron"];
 /** The app's own files beside them, and what an interrupted write left of one ("<name>.….tmp"). */
-const FILES = ["registry.json", "runners.json", "models.json", "limits.json", "control-token", "report-key", "install.json", "update-status.json", "update.log"];
+const FILES = ["registry.json", "runners.json", "models.json", "limits.json", "app-key", "control-token", "report-key", "install.json", "update-status.json", "update.log"];
 
 /**
  * Takes the rights of others off what versions before this one wrote. Only what is the app's own: the
