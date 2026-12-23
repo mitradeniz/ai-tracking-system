@@ -1,7 +1,10 @@
-import { createReadStream, existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { open, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { authoringPrompt, parsePlan, readGeneratedProject, ReportSchema, type AuthoringInput, type IntegrationPlan } from "@aitrack/core";
 import type { CallerCheck } from "./callers.ts";
 import { chatTalk, NONCE, tokenMatches, type TrackerRun } from "./control.ts";
@@ -17,6 +20,11 @@ import { MAX_IMAGE_BYTES } from "./runners/images.ts";
 
 export const VERSION = "0.3.0";
 const MAX_BODY = 1024 * 1024;
+/**
+ * Connections at a time. A page has up to seven, a hook or a report one for a moment; and every one is an open
+ * file of the process, which may have a million on a Mac and has other uses for them.
+ */
+const MAX_CONNECTIONS = 200;
 /** How the manager is told who may add and remove chats. */
 const CHATS_SHOWN = { never: "only the person", asked: "the manager when the person asks", auto: "the manager, also on its own when the work needs it" } as const;
 
@@ -198,7 +206,26 @@ function checkRequest(ctx: Ctx): void {
   }
 }
 
-function serveStatic(ctx: Ctx, uiDir: string): void {
+/**
+ * Sends a file. It is opened before the answer begins: when that fails (too many files are open, say) the
+ * request gets an error, and nothing else ends for it. Whoever hangs up in the middle leaves no file open.
+ */
+async function sendFile(ctx: Ctx, file: string, headers: Record<string, string>): Promise<void> {
+  let handle: FileHandle;
+  try {
+    handle = await open(file, "r");
+  } catch (e) {
+    const { code } = e as NodeJS.ErrnoException;
+    if (code === "ENOENT") throw new HttpError(404, "Not found");
+    if (code === "EMFILE" || code === "ENFILE") throw new HttpError(503, "The tracker has too many files open. Try again in a moment.");
+    throw e;
+  }
+  ctx.res.writeHead(200, { ...headers, ...SECURITY_HEADERS });
+  // Closes the file, however it ends. An answer that has begun can only be cut off.
+  await pipeline(handle.createReadStream(), ctx.res).catch(() => ctx.res.destroy());
+}
+
+async function serveStatic(ctx: Ctx, uiDir: string): Promise<void> {
   const rel = decodeURIComponent(ctx.url.pathname).replace(/^\/+/, "");
   let file = path.resolve(uiDir, rel || "index.html");
   if (!file.startsWith(path.resolve(uiDir) + path.sep) && file !== path.resolve(uiDir)) {
@@ -210,13 +237,11 @@ function serveStatic(ctx: Ctx, uiDir: string): void {
     return;
   }
   const ext = path.extname(file);
-  ctx.res.writeHead(200, {
+  await sendFile(ctx, file, {
     "content-type": MIME[ext] ?? "application/octet-stream",
     "cache-control": file.endsWith("index.html") ? "no-store" : "public, max-age=31536000, immutable",
     "content-security-policy": CSP,
-    ...SECURITY_HEADERS,
   });
-  createReadStream(file).pipe(ctx.res);
 }
 
 function stream(ctx: Ctx, manager: ProjectManager, runs?: RunManager, supervisor?: Supervisor): void {
@@ -680,10 +705,9 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     if (!/^(image\/|application\/octet-stream)/i.test(String(ctx.req.headers["content-type"] ?? ""))) throw new HttpError(415, "Send the image itself as the body.");
     send(ctx.res, 201, await supervisor().addImage(key!, await readBytes(ctx.req, MAX_IMAGE_BYTES)));
   });
-  route("GET", "/api/projects/:key/manager/images/:id", (ctx, [key, id]) => {
+  route("GET", "/api/projects/:key/manager/images/:id", async (ctx, [key, id]) => {
     const image = supervisor().image(key!, decodeURIComponent(id!));
-    ctx.res.writeHead(200, { "content-type": image.type, "cache-control": "private, max-age=86400", ...SECURITY_HEADERS });
-    createReadStream(image.path).on("error", () => ctx.res.destroy()).pipe(ctx.res);
+    await sendFile(ctx, image.path, { "content-type": image.type, "cache-control": "private, max-age=86400" });
   });
   // "Have the manager check" a task that may be finished or stuck while its status says otherwise.
   route("POST", "/api/projects/:key/manager/check", async (ctx, [key]) => {
@@ -972,6 +996,20 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     send(ctx.res, 200, ask && options.runs ? await options.runs.permission(ask) : {});
   }, "chat");
 
+  // Everybody on this computer can connect, and nobody may take all the room. When it is full, the oldest
+  // connection that never showed a key goes, not the new one: the app's pages, their live updates and the
+  // chats' hooks go on however many others hold on to theirs.
+  /** Open connections, the oldest first, and whether a request with a key came over it. */
+  const connections = new Map<Socket, boolean>();
+  const makeRoom = (socket: Socket): void => {
+    connections.set(socket, false);
+    socket.once("close", () => connections.delete(socket));
+    if (connections.size <= MAX_CONNECTIONS) return;
+    const out = [...connections].find(([, known]) => !known)![0];
+    connections.delete(out);
+    out.destroy();
+  };
+
   const server = createServer((req, res) => {
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : 0;
@@ -986,6 +1024,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
             if (m) {
               if (r.who === "app") control(ctx);
               else if (r.who === "chat") await chat(ctx);
+              if (r.who !== "anyone" && connections.has(req.socket)) connections.set(req.socket, true);
               await r.handler(ctx, m.slice(1));
               return;
             }
@@ -997,7 +1036,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
           send(res, 200, "AI Tracking System server is running.");
           return;
         }
-        serveStatic(ctx, options.uiDir);
+        await serveStatic(ctx, options.uiDir);
       } catch (e) {
         // URIError: a name in the address with a "%" that stands for nothing.
         const status = e instanceof HttpError ? e.status : e instanceof URIError ? 400 : 500;
@@ -1007,5 +1046,6 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
       }
     })();
   });
+  server.on("connection", makeRoom);
   return server;
 }
