@@ -1,6 +1,6 @@
 {
   "name": "@aitrack/desktop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Desktop app of AI Tracking System (Electron).",
   "productName": "AI Tracking System",
@@ -11,8 +11,8 @@
     "dist": "electron-builder --config electron-builder.yml"
   },
   "devDependencies": {
-    "@aitrack/core": "0.2.0",
-    "@aitrack/server": "0.2.0",
+    "@aitrack/core": "0.3.0",
+    "@aitrack/server": "0.3.0",
     "electron": "45.8.2",
     "electron-builder": "26.18.0"
   },
