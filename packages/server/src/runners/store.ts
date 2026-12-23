@@ -124,6 +124,8 @@ export interface ProjectRunners {
    * them alone until the person hands them back.
    */
   withPerson?: Record<string, WithPerson>;
+  /** Tasks whose newest words from the person came from a phone without their fingerprint, and when (ISO time). */
+  phoneWords?: Record<string, string>;
   /**
    * When a task that runs in a Terminal window is finished (in review or done) and the window's turn
    * is over, the tracker ends the window's session, so the chat's next task opens a window of its own.
@@ -159,6 +161,8 @@ export interface Later {
   at: string;
   by: "person" | "manager";
   note?: string;
+  /** Said on a phone without the person's fingerprint. */
+  everyday?: boolean;
 }
 
 /** A task the person works on with its chat: which chat, and since when. */
@@ -389,7 +393,7 @@ function normalizeProject(input: unknown): ProjectRunners {
       for (const [task, v] of Object.entries(o.later && typeof o.later === "object" ? (o.later as Record<string, unknown>) : {})) {
         const e = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
         if (typeof e.at !== "string" || Number.isNaN(Date.parse(e.at))) continue;
-        later[task] = { at: e.at, by: e.by === "manager" ? "manager" : "person", ...(typeof e.note === "string" && e.note.trim() && { note: e.note.slice(0, 300) }) };
+        later[task] = { at: e.at, by: e.by === "manager" ? "manager" : "person", ...(typeof e.note === "string" && e.note.trim() && { note: e.note.slice(0, 300) }), ...(e.everyday === true && { everyday: true }) };
       }
       return Object.keys(later).length ? { later } : {};
     })(),
@@ -401,6 +405,11 @@ function normalizeProject(input: unknown): ProjectRunners {
         withPerson[task] = { agent: e.agent, since: e.since };
       }
       return Object.keys(withPerson).length ? { withPerson } : {};
+    })(),
+    ...(() => {
+      const all = o.phoneWords && typeof o.phoneWords === "object" ? Object.entries(o.phoneWords as Record<string, unknown>) : [];
+      // One whose time cannot be read still came from a phone.
+      return all.length ? { phoneWords: Object.fromEntries(all.map(([task, at]) => [task, typeof at === "string" ? at : ""])) } : {};
     })(),
     ...(() => {
       try {
@@ -613,6 +622,25 @@ export class RunnerStore {
     else delete p.withPerson;
     await this.save();
     return true;
+  }
+
+  /** Tasks whose newest words from the person came from a phone without their fingerprint. */
+  phoneWords(key: string): Record<string, string> {
+    return { ...(this.data.projects[key]?.phoneWords ?? {}) };
+  }
+
+  /** Notes that they did (when), or (null) that the person has said something since that counts in full. */
+  async setPhoneWords(key: string, tasks: string[], at: string | null): Promise<void> {
+    const p = this.entry(key);
+    const all = { ...(p.phoneWords ?? {}) };
+    if (at === null && !tasks.some((t) => t in all)) return;
+    for (const task of tasks) {
+      if (at === null) delete all[task];
+      else all[task] = at;
+    }
+    if (Object.keys(all).length) p.phoneWords = all;
+    else delete p.phoneWords;
+    await this.save();
   }
 
   async setFirstUp(key: string, ids: string[]): Promise<string[]> {

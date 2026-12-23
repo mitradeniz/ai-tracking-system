@@ -12,7 +12,8 @@ import { go, noTasks, repo, startHub, until, type TestHub } from "./hub.ts";
 // What the board hides (docs/cloud/protocol.md, "What never goes in"), looked for in all that leaves this
 // computer for its devices. Made here, so that no scanner takes this file for a leak.
 const SECRETS = { password: "hunter2hunter2", value: "eu-west-value-1", token: `ghp_${"a1B2".repeat(8)}`, folder: "/Users/someone/clients", fix: "FIX-PROMPT", reply: "REPLY-TEXT" };
-const TELLING = `password: ${SECRETS.password}, AWS_KEY=${SECRETS.value}, ${SECRETS.token} in ${SECRETS.folder}/plan.txt`;
+// With a character that nobody sees in it.
+const TELLING = `password: ${SECRETS.password}, AWS_KEY=${SECRETS.value}, ${SECRETS.token} in\u3164 ${SECRETS.folder}/plan.txt`;
 const CLEANED = `password: ${HIDDEN}, AWS_KEY=${HIDDEN}, ${HIDDEN} in plan.txt`;
 const leaks = (value: unknown) => Object.entries(SECRETS).flatMap(([name, s]) => (JSON.stringify(value).includes(s) ? [name] : []));
 

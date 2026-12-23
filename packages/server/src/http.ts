@@ -835,7 +835,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     const body = await readJson(ctx.req);
     const agent = typeof body.agent === "string" && body.agent ? body.agent : undefined;
     const extra = typeof body.extra === "string" ? body.extra.slice(0, 20000) : undefined;
-    send(ctx.res, 201, await runs().start(key!, decodeURIComponent(task!), agent, { extra }));
+    send(ctx.res, 201, await runs().start(key!, decodeURIComponent(task!), agent, { extra, person: "strong" }));
   });
   // The person works on a task with its chat themselves (yours: true), or hands it back to the manager.
   route("POST", "/api/projects/:key/tasks/:task/person", async (ctx, [key, task]) => {
@@ -847,7 +847,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     const body = await readJson(ctx.req);
     const task = typeof body.task === "string" && body.task ? body.task : undefined;
     // The person writes to the chat: its task is theirs until they hand it back.
-    send(ctx.res, 201, await runs().reply(key!, decodeURIComponent(agent!), String(body.text ?? ""), task, { person: true }));
+    send(ctx.res, 201, await runs().reply(key!, decodeURIComponent(agent!), String(body.text ?? ""), task, { person: "strong" }));
   });
   route("POST", "/api/projects/:key/runs/stop", async (ctx, [key]) => {
     send(ctx.res, 200, await runs().stopAll(key!));

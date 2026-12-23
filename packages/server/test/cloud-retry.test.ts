@@ -264,6 +264,28 @@ describe.skipIf(!go)("what did not reach the hub", () => {
     }
   });
 
+  it("two projects with one id send nothing, say so, and hold up no other", { timeout: 30_000 }, async () => {
+    const mac = await computer("copies", ["copied", "copied", "single"]);
+    try {
+      await mac.event("copied", "ev-1");
+      await mac.event("single", "ev-1");
+      await mac.send();
+      expect([await mac.events("copied"), await mac.rev("copied"), await mac.rev("copied", "manager")]).toEqual([0, 0, 0]);
+      expect(await mac.events("single")).toBe(1);
+      expect(await mac.rev("single")).toBeGreaterThan(0);
+      expect(mac.node.status()).toMatchObject({ connected: true, sameId: ["copied", "copied"] });
+      expect(mac.logs.filter((l) => /same id/.test(l))).toHaveLength(1);
+      // Once one of them is gone, the other goes to the hub.
+      mac.actions.projects = () => ["copied", "single"].map((id) => ({ key: `p-${id}`, hubId: id, name: id }));
+      await mac.send();
+      expect(await mac.events("copied")).toBe(1);
+      expect(await mac.rev("copied")).toBeGreaterThan(0);
+      expect(mac.node.status().sameId).toBeUndefined();
+    } finally {
+      mac.node.stop();
+    }
+  });
+
   it("is not sent any more once the app is closed", { timeout: 30_000 }, async () => {
     const mac = await computer("closes", ["closes"]);
     const mi = await writer("Closes", mac, "closes");

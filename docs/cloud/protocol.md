@@ -158,7 +158,7 @@ The envelope's `body` is `{"box": …}`; in the box:
 |--------|------|------|
 | `ping` | | low |
 | `task.run` | `task` | low |
-| `task.reply` | `task`, `text` | low |
+| `task.reply` | `task`, `text` | low; **high** while its chat asks for a right |
 | `task.handBack` | `task` | low |
 | `task.answer` | `task`, `id`, and either `choice` or `text`: answers what waits for the person | low; **high** when what waits is marked `strong` |
 | `task.show` | `task`: brings the Terminal window of its chat to the front, on its computer | low |
@@ -225,6 +225,11 @@ answers `elsewhere` and does nothing.
   Finished work is approved, and an option of a window picked, also then.
 - What waits with `strong` gives a chat a right it does not have. Picking an option there needs a *strong* key,
   like `access.set`; the computer decides that from the question, never from the command.
+- While a chat asks for a right in the background, words to it need a *strong* key too (`strong`): in `task.reply`, and in
+  `task.answer` to any of its questions. It would go on with a "yes" in any words. Refused steps do not count here: they stay
+  refused whatever is written.
+- Words and notes (`task.reply`, `task.answer` with `text`, `task.later`) from a key that is not *strong* are kept with that
+  mark on the computer ([what it is for](security.md#the-phones-two-keys)). Nothing of it is on the wire.
 - Only a question that the app itself read in a Terminal window picks an option in that window. Text never
   does, whoever wrote it: a text with the app's own mark for such a pick (`⧉ answer <n>`) is refused, also in
   `task.reply`. The desktop app and the manager pick on such a card only, too.

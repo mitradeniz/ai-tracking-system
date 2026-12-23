@@ -6,7 +6,7 @@ import { addDevice, Connected, newDevice, NoKey, revokeDevice, SureNewDevice, Su
 import { useNow } from "../src/components/Info.tsx";
 import { splitReport } from "../src/components/Markdown.tsx";
 import { tasksWithPerson } from "../src/components/PersonControl.tsx";
-import { asksWhileWatching, computeBoard, lastQuestion, ProjectFileSchema, serializeBoard, WINDOW_ASKS, type TaskIssue, type TaskSnapshot, type TrackEvent } from "@aitrack/core";
+import { asksWhileWatching, computeBoard, lastQuestion, PHONE_REPLY, ProjectFileSchema, serializeBoard, WINDOW_ASKS, type TaskIssue, type TaskSnapshot, type TrackEvent } from "@aitrack/core";
 import { waitingNow, type BoardState } from "../../server/src/cloud/board.ts";
 import { ApiError, type CloudDevice, type CloudView, type RunSummary } from "../src/api.ts";
 import { I18nContext, translator, type Lang } from "../src/i18n.ts";
@@ -58,6 +58,17 @@ describe("the cloud screen when the hub gives nothing", () => {
     expect(old.list).toMatch(/^Bu liste .+ tarihli; kendiliğinden yeniden denenecek\.$/);
     expect(cloudNotes(off, tr, "tr").list).toBe("Hub'daki liste henüz okunamadı: yalnız burada güvenilen cihazlar görünüyor.");
     expect(cloudNotes({ ...connected, status: { connected: false } }, tr, "tr")).toEqual({});
+  });
+
+  it("names the projects that cannot go to the hub because they have one id", () => {
+    const view = { ...connected, status: { connected: true, sameId: ["Demo", "Demo copy"] }, listedAt };
+    expect(cloudNotes(view, tr, "tr").state).toMatch(/kimliği aynı.*Demo, Demo copy/);
+    expect(cloudNotes(view, translator("en"), "en").state).toMatch(/same id.*Demo, Demo copy/);
+  });
+
+  it("says in a task's history when a reply came from the phone without the fingerprint", () => {
+    expect(localMessage(`${PHONE_REPLY}Red`, tr)).toBe("Yanıtın, telefondan parmak izi olmadan: Red");
+    expect(localMessage("Reply sent: Red", tr)).toBe("Yanıtın: Red");
   });
 
   it("says with the list what only the list met", () => {
