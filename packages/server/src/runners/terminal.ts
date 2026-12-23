@@ -404,8 +404,10 @@ export interface WindowQuestion {
   /** permission: the command it asks to run, as shown in its box. */
   command?: string;
   options: string[];
-  /** The option the cursor is on. */
+  /** The option the cursor is on (the first while none is drawn). */
   selected: number;
+  /** Its cursor is drawn: until then (half a second, longer while Claude Code is busy) the menu takes no keys. */
+  cursor: boolean;
   /** Same question, same text (the cursor aside). */
   signature: string;
 }
@@ -450,32 +452,31 @@ export function readQuestion(text: string): WindowQuestion | null {
   const options = block.map((l) => l.replace(POINTER, "").replace(/^\d+\.\s*/, "").trim());
   let selected = block.findIndex((l) => POINTER.test(l));
   // What was drawn after the menu (the pointer, and moving it, redraws only the options).
+  const packed = (s: string) => s.replace(/\s+/g, "");
   for (const l of lines.slice(end + 1)) {
     if (!POINTER.test(l)) continue;
-    const k = options.indexOf(l.replace(POINTER, "").replace(/^\d+\.\s*/, "").trim());
+    const shown = packed(l.replace(POINTER, "").replace(/^\d+\.\s*/, ""));
+    const k = options.findIndex((o) => packed(o) === shown);
     if (k >= 0) selected = k;
   }
   if (selected < 0 && !options.some((o) => /^(yes|no)\b/i.test(o))) return null;
   // The question: the text above the options, back to the line under the menu's top rule.
   const above: string[] = [];
-  for (let j = i; j >= 0 && above.length < 14; j -= 1) {
-    if (/^[─━╌┄┈-]{8,}$/.test(lines[j]!)) break;
-    if (lines[j]) above.unshift(lines[j]!);
+  // Where its first line is, and how wide the window is (the rule goes from side to side).
+  let top = i;
+  let width = 0;
+  for (let j = i; j >= 0 && above.length < 24; j -= 1) {
+    if (/^[─━╌┄┈-]{8,}$/.test(lines[j]!)) {
+      width = lines[j]!.length;
+      break;
+    }
+    if (!lines[j]) continue;
+    above.unshift(lines[j]!);
+    top = j;
   }
   above.push(...lead);
   const all = above.join("\n");
-  const folderAfter = (label: RegExp) => {
-    const at = above.findIndex((l) => label.test(l));
-    if (at < 0) return undefined;
-    const parts: string[] = [];
-    for (const l of above.slice(at + 1)) {
-      if (!l.startsWith("/") && !parts.length) break;
-      if (parts.length && !/^[^\s]+$/.test(l)) break;
-      parts.push(l);
-      if (!/^\S+$/.test(l)) break;
-    }
-    return parts.join("") || undefined;
-  };
+  const title = above[0] ?? "";
   let kind: WindowQuestion["kind"] = "other";
   let folder: string | undefined;
   let command: string | undefined;
@@ -483,10 +484,14 @@ export function readQuestion(text: string): WindowQuestion | null {
   else if (/bypass permissions mode/i.test(all)) kind = "bypass";
   else if (/adding a new directory/i.test(all)) {
     kind = "addDir";
-    folder = folderAfter(/adding a new directory/i);
+    if (/^adding a new directory/i.test(title)) folder = folderUnder(lines, top, width);
   } else if (/accessing workspace/i.test(all) && /trust/i.test(all)) {
     kind = "trust";
-    folder = folderAfter(/accessing workspace/i);
+    if (/^accessing workspace/i.test(title)) folder = folderUnder(lines, top, width);
+  } else if (/^trust this (?:folder|repository)\?$/i.test(title) && options.some((o) => /^yes, i trust this/i.test(o))) {
+    // Claude Code 2.1.357. In a git repository it asks about the whole repository, also from a folder or a worktree of it.
+    kind = "trust";
+    folder = folderUnder(lines, top, width);
   } else if (/do you want to (?:proceed|make this edit|create|allow)/i.test(all)) {
     // A permission prompt: the command it asks to run is in the box under "Run shell command".
     kind = "permission";
@@ -516,8 +521,28 @@ export function readQuestion(text: string): WindowQuestion | null {
     ...(command && { command }),
     options,
     selected: Math.max(0, selected),
+    cursor: selected >= 0,
     signature: `${kind}|${folder ?? ""}|${textLine}|${options.join("|")}`,
   };
+}
+
+/**
+ * The folder a question asks about: the lines under its title, up to the next empty one. A long path
+ * goes on in the next line, broken at a space or, where a name fills the line, in its middle; some
+ * screens mark such lines with "│". Undefined when it is no whole path: the question is the person's then.
+ */
+function folderUnder(lines: string[], title: number, width: number): string | undefined {
+  let at = title + 1;
+  while (at < lines.length && !lines[at]) at += 1;
+  let folder = "";
+  let full = false;
+  for (; at < lines.length && lines[at]; at += 1) {
+    const barred = lines[at]!.startsWith("│");
+    const part = lines[at]!.replace(/^│\s*/, "");
+    folder += folder && !full ? ` ${part}` : part;
+    full = part.length >= width - (barred ? 4 : 2);
+  }
+  return /^(?:\/|~\/|~$)/.test(folder) && !folder.includes("…") ? folder : undefined;
 }
 
 /**
@@ -555,7 +580,7 @@ export function pasteKeys(text: string): { paste: string; enter: string } {
 
 /** The same folder, as Claude Code shows it and as the tracker knows it. */
 export function sameFolder(shown: string, known: string, home = homedir()): boolean {
-  const norm = (p: string) => p.replace(/\s+/g, "").replace(/^~(?=\/|$)/, home.replace(/\s+/g, "")).replace(/\/+$/, "");
+  const norm = (p: string) => p.replace(/^~(?=\/|$)/, home).replace(/\s+/g, " ").trim().replace(/\/+$/, "");
   const a = norm(shown);
   const b = norm(known);
   return a === b || (a.startsWith("/private/") && a.slice(8) === b) || (b.startsWith("/private/") && b.slice(8) === a);

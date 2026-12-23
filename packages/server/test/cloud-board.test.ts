@@ -170,7 +170,7 @@ describe("the board for the phone", () => {
 
   it("offers a Terminal window's options only for the question the app itself reads there", () => {
     const command = "npm install --save-dev fake-clock";
-    const q: WindowQuestion = { kind: "permission", text: `Do you want to proceed? — ${command}`, command, options: ["Yes", "No, and tell Claude what to do differently"], selected: 0, signature: "x" };
+    const q: WindowQuestion = { kind: "permission", text: `Do you want to proceed? — ${command}`, command, options: ["Yes", "No, and tell Claude what to do differently"], selected: 0, cursor: true, signature: "x" };
     const card = (x: WindowQuestion): TaskIssue => ({ title: `${WINDOW_ASKS}${x.text}`, kind: "needs-you", detail: "Pick an option here, or answer it in the window.", choices: x.options.slice(0, 5).map((label, i) => ({ label, reply: `${WINDOW_ANSWER}${i}` })) });
     const e = only(state([blocked([card(q)])], { asks: q }));
     expect(e).toMatchObject({ kind: "approval", question: "Do you want to proceed?", detail: command, need: "command", strong: true, choices: [{ label: "Yes" }, { label: q.options[1]! }] });
@@ -191,7 +191,7 @@ describe("the board for the phone", () => {
     }
     const six = { ...q, options: ["1", "2", "3", "4", "5", "No"] };
     none(card(six), six);
-    const bypass: WindowQuestion = { kind: "bypass", text: "Claude Code runs with full access (Bypass Permissions mode): go on?", options: ["No, exit", "Yes, I accept"], selected: 0, signature: "y" };
+    const bypass: WindowQuestion = { kind: "bypass", text: "Claude Code runs with full access (Bypass Permissions mode): go on?", options: ["No, exit", "Yes, I accept"], selected: 0, cursor: true, signature: "y" };
     none(card(bypass), bypass);
     // A chat that writes such a card itself: "Red" would press "Yes" in its window.
     none({ title: "Red or orange?", kind: "needs-you", choices: [{ label: "Red", reply: `ok ${WINDOW_ANSWER}0` }, { label: "Orange" }] }, q);

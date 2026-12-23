@@ -56,6 +56,8 @@ export interface LiveWindow extends WindowMeta {
    * only a menu drawn anew is asked again.
    */
   sinceAnswer?: string;
+  /** How big its screen file was when keys were typed that Claude Code has drawn nothing for: it takes them once it goes on. */
+  keysAt?: number;
   /** The end of what it showed, and how far the screen file was read. */
   tail: string;
   offset: number;
@@ -98,8 +100,8 @@ export interface LiveWindow extends WindowMeta {
 const TAIL = 30_000;
 /** How long the screen must stay still before a menu on it counts as a question. */
 export const QUIET_MS = 1_200;
-/** How long a menu has to show its cursor on the option picked, before it is confirmed. */
-const CURSOR_MS = 2_000;
+/** How long a menu has to show its cursor, and then to move it to the option picked, before that is confirmed. */
+const CURSOR_MS = 4_000;
 /** How long writing into a window may wait for its relay to take what it was given. */
 export const TYPE_WAIT_MS = 20_000;
 /**
@@ -127,6 +129,16 @@ const STARTING_MS = 60_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Whether something comes true within a time (looked at several times a second). */
+async function holds(check: () => boolean, waitMs: number): Promise<boolean> {
+  const until = Date.now() + waitMs;
+  while (!check()) {
+    if (Date.now() >= until) return false;
+    await sleep(80);
+  }
+  return true;
+}
+
 /** Whether what a window drew has Claude Code's spinner turning in it, not only a finished turn's line. */
 export function spinning(raw: string): boolean {
   if (!SPINNER.test(raw)) return false;
@@ -137,6 +149,8 @@ export class TerminalWindows {
   private live = new Map<string, LiveWindow>();
   /** When a window whose session ran last ended (Terminal may still be closing it for a moment). */
   goneAt = 0;
+  /** How long a menu that takes no keys is given (Claude Code is busy, say with loading a long conversation), before a person is asked. */
+  busyMenuMs = 30_000;
 
   constructor(readonly dir: string) {}
 
@@ -483,39 +497,14 @@ export class TerminalWindows {
     await this.type(w, keys.enter);
   }
 
-  /** Picks an option of the question the window asks. */
-  async answer(w: LiveWindow, option: number): Promise<void> {
-    const q = w.question;
-    if (!q) throw new Error("It asks nothing in its window now.");
-    if (option < 0 || option >= q.options.length) throw new Error("No such option.");
-    const move = menuKeys(q.selected, option);
-    if (move) {
-      // Enter only once the cursor is on the option: keys typed before the menu takes them are lost,
-      // and Enter on the first option ("No, exit") would end the session.
-      const target = q.options[option]!;
-      let from = this.screenSize(w);
-      await this.type(w, move);
-      let drawn = await this.drawnSince(w, from, target, CURSOR_MS);
-      if (drawn === "nothing") {
-        // Nothing drawn at all: the keys were lost; once more.
-        from = this.screenSize(w);
-        await this.type(w, move);
-        drawn = await this.drawnSince(w, from, target, CURSOR_MS);
-      }
-      if (drawn !== "there") {
-        // Counted as a try: the same question is tried once more at most, then left to a person.
-        w.answered.set(q.signature, (w.answered.get(q.signature) ?? 0) + 1);
-        throw new Error(`the cursor did not move to "${target}" in its window, so it was not confirmed`);
-      }
-      await sleep(150);
-    }
-    await this.type(w, "\r");
-    w.answered.set(q.signature, (w.answered.get(q.signature) ?? 0) + 1);
-    w.sinceAnswer = "";
-    w.question = undefined;
-    w.carded = false;
-    // What it shows next is read fresh.
-    w.changedAt = Date.now();
+  /** Whether its menu takes no keys now: its cursor is not drawn yet, or keys typed before still wait for a busy Claude Code. */
+  private deaf(w: LiveWindow, q: WindowQuestion): boolean {
+    return !q.cursor || (w.keysAt !== undefined && w.keysAt === this.screenSize(w));
+  }
+
+  /** Whether to look again a little later before answering: its menu takes no keys now, for not too long yet. */
+  notYet(w: LiveWindow, q: WindowQuestion): boolean {
+    return this.deaf(w, q) && Date.now() - w.changedAt < this.busyMenuMs;
   }
 
   /** How much its screen file holds. */
@@ -527,34 +516,46 @@ export class TerminalWindows {
     }
   }
 
-  /**
-   * Waits for the menu to show its cursor on an option after keys were typed: "there" when it does,
-   * "other" when it drew something else, "nothing" when it drew nothing at all.
-   */
-  private async drawnSince(w: LiveWindow, from: number, option: string, waitMs: number): Promise<"there" | "other" | "nothing"> {
-    const want = option.replace(/\s+/g, "").toLowerCase();
-    const until = Date.now() + waitMs;
-    let drew = false;
-    while (Date.now() < until) {
-      await sleep(80);
+  /** Picks an option of the question the window asks. */
+  async answer(w: LiveWindow, option: number): Promise<void> {
+    const q = w.question;
+    if (!q) throw new Error("It asks nothing in its window now.");
+    if (option < 0 || option >= q.options.length) throw new Error("No such option.");
+    // Where the cursor is now, not when the question was read.
+    const cursor = () => {
+      const now = this.shown(w);
+      return now?.signature === q.signature && now.cursor ? now.selected : undefined;
+    };
+    const failed = (why: string) => {
+      // Counted as a try: the same question is tried once more at most, then left to a person.
+      w.answered.set(q.signature, (w.answered.get(q.signature) ?? 0) + 1);
+      return new Error(why);
+    };
+    // Keys typed before the menu has drawn its cursor are lost.
+    if (!(await holds(() => cursor() !== undefined, CURSOR_MS))) throw failed("its menu shows no cursor yet, so it takes no keys");
+    // Those typed before still wait: more of them would move the cursor too far.
+    if (w.keysAt !== undefined && w.keysAt === this.screenSize(w)) throw failed("Claude Code is busy and takes no keys now");
+    w.keysAt = undefined;
+    const move = menuKeys(cursor() ?? q.selected, option);
+    if (move) {
+      // Enter only once the cursor is on the option: Enter on the first one ("No, exit") would end the
+      // session. The keys are typed once: a busy Claude Code takes them later, and a second time would
+      // move the cursor on, from the last option back to the first.
       const size = this.screenSize(w);
-      if (size <= from) continue;
-      drew = true;
-      const buf = Buffer.alloc(Math.min(size - from, 20_000));
-      try {
-        const fd = openSync(this.file(w.run, "screen"), "r");
-        try {
-          readSync(fd, buf, 0, buf.length, size - buf.length);
-        } finally {
-          closeSync(fd);
-        }
-      } catch {
-        continue;
-      }
-      const lines = screenText(buf.toString("utf8")).split("\n");
-      if (lines.some((l) => /^❯/.test(l) && l.replace(/^❯/, "").replace(/\s+/g, "").toLowerCase().startsWith(want.slice(0, 24)))) return "there";
+      await this.type(w, move);
+      const there = () => cursor() === option;
+      const moved = await holds(there, CURSOR_MS);
+      if (moved) await sleep(150);
+      if (this.screenSize(w) === size) w.keysAt = size;
+      if (!moved || !there()) throw failed(`the cursor did not move to "${q.options[option]!}" in its window, so it was not confirmed`);
     }
-    return drew ? "other" : "nothing";
+    await this.type(w, "\r");
+    w.answered.set(q.signature, (w.answered.get(q.signature) ?? 0) + 1);
+    w.sinceAnswer = "";
+    w.question = undefined;
+    w.carded = false;
+    // What it shows next is read fresh.
+    w.changedAt = Date.now();
   }
 
   /**
