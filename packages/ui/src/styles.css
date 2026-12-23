@@ -4063,6 +4063,13 @@ details.advanced[open] {
   line-height: 1.5;
 }
 
+/* In place of the whole app, on a page without the tracker's key */
+.locked-page {
+  display: flex;
+  height: 100vh;
+  padding: 24px;
+}
+
 .row.center {
   justify-content: center;
 }

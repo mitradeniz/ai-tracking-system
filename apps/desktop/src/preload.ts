@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 
 // The UI is a plain web app served by the local tracker. These are the only native helpers it
 // gets: file and folder dialogs, "show in folder", moving a project file to the Trash, the
-// floating window, updates and the control token that lets it start agents. Everything else goes
+// floating window, updates and the control token, without which the tracker answers nothing. Everything else goes
 // through the HTTP API.
 const test = process.argv.includes("--aitrack-test");
 

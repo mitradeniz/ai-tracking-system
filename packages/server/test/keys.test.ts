@@ -11,7 +11,7 @@ import { normalizeHook } from "../src/runners/hooks.ts";
 import { buildInvocation, DEFAULT_RUNNER, OutputParser } from "../src/runners/providers.ts";
 import { normalizeRunner, RunnerStore } from "../src/runners/store.ts";
 
-// Who may change something through the tracker's port, which every user of the computer can reach.
+// Who may read or change something through the tracker's port, which every user of the computer can reach.
 
 const REPORTER = path.join(import.meta.dirname, "../../reporter/bin/aitrack-report.mjs");
 const project = ProjectFileSchema.parse({
@@ -53,13 +53,14 @@ const sh = (command: string, env: Record<string, string> = {}, stdin = "") =>
     child.stdin!.end(stdin);
   });
 
-/** Every endpoint that is not for reading, from the source: one that is added later is tried too. */
-async function changing(): Promise<Array<{ method: string; at: string }>> {
+/** Every endpoint, from the source: one that is added later is tried too. */
+async function endpoints(): Promise<Array<{ method: string; at: string }>> {
   const source = await readFile(path.join(import.meta.dirname, "../src/http.ts"), "utf8");
   return [...source.matchAll(/\broute\(\s*"(\w+)",\s*"([^"]+)"/g)]
-    .map((m) => ({ method: m[1]!, at: m[2]!.replace(":key", key).replace(":task", "T1").replace(":agent", "a").replace(/:\w+/g, "x") }))
-    .filter((r) => r.method !== "GET");
+    .map((m) => ({ method: m[1]!, at: m[2]!.replace(":key", key).replace(":task", "T1").replace(":agent", "a").replace(/:\w+/g, "x") }));
 }
+/** Those that change something. */
+const changing = async () => (await endpoints()).filter((r) => r.method !== "GET");
 const FOR_CHATS = ["/api/report", "/api/hook", "/api/hook/permission"];
 
 describe("changing something", () => {
@@ -94,10 +95,74 @@ describe("changing something", () => {
   });
 });
 
+describe("reading", () => {
+  /** The status alone: the live events never end. */
+  const get = async (at: string, headers: Record<string, string> = {}) => {
+    const stop = new AbortController();
+    const res = await fetch(`${app.url}${at}`, { headers, signal: stop.signal });
+    const { status } = res;
+    stop.abort();
+    return status;
+  };
+
+  it("needs the app's key at every endpoint but the health check, also for this user's programs", async () => {
+    await start(true);
+    const all = (await endpoints()).filter((r) => r.method === "GET").map((r) => r.at);
+    expect(all).toEqual(expect.arrayContaining(["/api/projects", "/api/stream", "/api/runs/x/log", `/api/projects/${key}`, `/api/projects/${key}/export`]));
+    const chats = await reportKey();
+    const open: string[] = [];
+    for (const at of all) {
+      const without = await get(at);
+      if (without === 200) open.push(at);
+      else {
+        expect(without, `${at} without a key`).toBe(401);
+        expect(await get(at, { "x-aitrack-token": "0".repeat(48) }), `${at} with a wrong key`).toBe(401);
+        expect(await get(at, { "x-aitrack-token": chats }), `${at} with the chats' key`).toBe(401);
+        // Not in the address either, where it would end up in histories and logs.
+        expect(await get(`${at}?token=${app.controlToken}`), `${at} with the key in the address`).toBe(401);
+      }
+      if (at !== "/api/providers") expect(await get(at, { "x-aitrack-token": app.controlToken }), `${at} with the app's key`).not.toBe(401);
+    }
+    expect(open).toEqual(["/api/health"]);
+  });
+
+  it("tells nothing about the projects without a key", async () => {
+    await start(false);
+    const health = await call("GET", "/api/health");
+    expect(Object.keys(JSON.parse(health.text)).sort()).toEqual(["name", "ok", "serverUrl", "version"]);
+    const refused = await call("GET", `/api/projects/${key}`);
+    expect(JSON.parse(refused.text)).toEqual({ error: expect.stringContaining("control token") });
+  });
+
+  it("leaves the interface's own files open", async () => {
+    const uiDir = path.join(dir, "ui");
+    await mkdir(uiDir, { recursive: true });
+    await writeFile(path.join(uiDir, "index.html"), "<title>tracker</title>");
+    app = await startServer({ port: 0, dataDir: data, uiDir, watch: false, cloud: false });
+    expect(await call("GET", "/")).toEqual({ status: 200, text: "<title>tracker</title>" });
+    expect((await call("GET", "/api/projects")).status).toBe(401);
+  });
+
+  it("gives the live events to who has the key", async () => {
+    await start(false);
+    const res = await fetch(`${app.url}/api/stream`, { headers: { "x-aitrack-token": app.controlToken } });
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const reader = res.body!.getReader();
+    let text = "";
+    const until = async (what: string) => {
+      while (!text.includes(what)) text += new TextDecoder().decode((await reader.read()).value);
+    };
+    await until("event: hello");
+    await call("POST", `/api/projects/${key}/events`, app.controlToken, { task: "T1", type: "started" });
+    await until("event: activity");
+    await reader.cancel();
+  });
+});
+
 describe("reports and hooks", () => {
   it("come with the key: the command in the prompt, the hooks, aitrack-report", async () => {
     await start(false);
-    const prompt = JSON.parse((await call("GET", `/api/projects/${key}/tasks/T1/prompt`)).text).text as string;
+    const prompt = JSON.parse((await call("GET", `/api/projects/${key}/tasks/T1/prompt`, app.controlToken)).text).text as string;
     // Neither a prompt nor a hook tells the key itself.
     expect(prompt).not.toContain(await reportKey());
     const command = /^curl .*$/m.exec(prompt)![0].replace('"done"', '"started"');
@@ -141,6 +206,7 @@ describe("reports and hooks", () => {
     expect(statusOf()).toBe("blocked");
     // That is all it opens.
     expect((await call("POST", `/api/projects/${key}/events`, undefined, { task: "T1", type: "done" })).status).toBe(401);
+    expect((await call("GET", `/api/projects/${key}`)).status).toBe(401);
     expect(statusOf()).toBe("blocked");
   });
 

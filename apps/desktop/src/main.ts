@@ -17,7 +17,7 @@ import {
   type Rectangle,
 } from "electron";
 import { ensureControlToken, startServer, type RunningServer } from "@aitrack/server";
-import { type Edition, EditionError, editionOf, firstProject, separateEnv, TEST_FLAG } from "./edition.ts";
+import { type Edition, EditionError, editionOf, firstProject, separateEnv, takesKey, TEST_FLAG } from "./edition.ts";
 import { checkForUpdates, findRepo, readProgress, startUpdate } from "./updater.ts";
 
 const edition = chooseEdition();
@@ -69,16 +69,10 @@ function projectFilesFromArgv(argv: string[]): string[] {
   return argv.filter((a) => /\.(aitrack|json)$/i.test(a) && existsSync(a)).map((a) => path.resolve(a));
 }
 
-/** Reuses a tracker already running on the preferred port (for example `aitrack serve`). */
+/** Reuses a tracker already running on the preferred port (for example `aitrack serve`), when it is the one of this data folder. */
 async function findRunningTracker(): Promise<string | null> {
   const url = `http://127.0.0.1:${edition.port}`;
-  try {
-    const res = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(800) });
-    const body = (await res.json()) as { name?: string };
-    return res.ok && body.name === "ai-tracking-system" ? url : null;
-  } catch {
-    return null;
-  }
+  return (await takesKey(url, controlToken)) ? url : null;
 }
 
 async function addProjectFile(filePath: string): Promise<void> {
@@ -103,7 +97,7 @@ async function addProjectFile(filePath: string): Promise<void> {
   win?.focus();
 }
 
-/** The tracker's control token: every change needs it. */
+/** The tracker's control token: it answers nothing without it. */
 async function controlToken(): Promise<string> {
   return running?.controlToken ?? ensureControlToken(edition.dataDir);
 }
@@ -383,11 +377,14 @@ function registerIpc(): void {
   ipcMain.handle("aitrack:trash-project", async (event, key: unknown) => {
     if (!isOwnFrame(event) || typeof key !== "string" || !baseUrl) return { ok: false, error: "forbidden" };
     try {
-      const list = (await (await fetch(`${baseUrl}/api/projects`)).json()) as { projects?: Array<{ key: string; filePath: string }> };
+      const headers = { "x-aitrack-token": await controlToken() };
+      const listed = await fetch(`${baseUrl}/api/projects`, { headers });
+      if (!listed.ok) return { ok: false, error: `The projects could not be read (${listed.status}).` };
+      const list = (await listed.json()) as { projects?: Array<{ key: string; filePath: string }> };
       const project = list.projects?.find((p) => p.key === key);
       if (!project) return { ok: false, error: "Unknown project." };
       if (!project.filePath.endsWith(".aitrack")) return { ok: false, error: "Only .aitrack files are moved to the Trash." };
-      const res = await fetch(`${baseUrl}/api/projects/${encodeURIComponent(key)}`, { method: "DELETE", headers: { "x-aitrack-token": await controlToken() } });
+      const res = await fetch(`${baseUrl}/api/projects/${encodeURIComponent(key)}`, { method: "DELETE", headers });
       if (!res.ok) return { ok: false, error: `The project could not be removed (${res.status}).` };
       if (existsSync(project.filePath)) await shell.trashItem(project.filePath);
       return { ok: true };
@@ -410,7 +407,7 @@ function registerIpc(): void {
   // The test version has no updates: installing one replaces the installed app.
   if (!edition.test) registerUpdates();
 
-  // Changing anything needs the tracker's control token; only the app's own windows get it.
+  // The tracker answers only to its control token; only the app's own windows get it.
   ipcMain.handle("aitrack:control-token", async (event) => {
     if (!isOwnFrame(event)) return null;
     try {

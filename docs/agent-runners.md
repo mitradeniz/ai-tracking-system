@@ -140,7 +140,7 @@ When a CLI says the plan's usage limit is used up (Claude Code's 5-hour or weekl
 3. from the plan: 5 hours after the first run of the CLI's current window (Claude Code, Codex), midnight Pacific time for Gemini's daily quota, the 1st of the month for Copilot's premium requests, the date in the message for Cursor's billing cycle ("resets on Dec 1"); a weekly limit or a Cursor cycle without a date is looked at again a day later;
 4. a bare rate limit (429) waits 2 minutes; if it comes back at once, it is treated as the plan's limit. DeepSeek's API has no plan windows: its limits wait 2 minutes, then 15 if they come back at once. An empty DeepSeek balance is an error, not a limit.
 
-At that time each parked task goes on with its chat — the same conversation when there is one — and automatic dispatch resumes. Limits and windows survive a restart of the app (`~/.aitrack/limits.json`). While a chat waits for its limit, the desktop app keeps the computer from going to sleep on its own; the clock is read again every minute, so after a sleep (a closed lid) the chats go on as soon as the computer wakes. The header shows *⏳ Claude Code limit · 15:00* while one lasts, with where the time comes from; clicking it goes on now (when you know the limit is over). A manager whose own CLI hits its limit looks again when it resets. `POST /api/projects/:key/limits/retry` 🔑 with `{agent}` does the same as the click.
+At that time each parked task goes on with its chat — the same conversation when there is one — and automatic dispatch resumes. Limits and windows survive a restart of the app (`~/.aitrack/limits.json`). While a chat waits for its limit, the desktop app keeps the computer from going to sleep on its own; the clock is read again every minute, so after a sleep (a closed lid) the chats go on as soon as the computer wakes. The header shows *⏳ Claude Code limit · 15:00* while one lasts, with where the time comes from; clicking it goes on now (when you know the limit is over). A manager whose own CLI hits its limit looks again when it resets. `POST /api/projects/:key/limits/retry` with `{agent}` does the same as the click.
 
 **A chat that waits for a command it left in the background** (a long CI gate, say) prints nothing until the command ends, sometimes for an hour. Its log shows the command with **⏳ … in the background**, so the silence that follows reads as waiting, not as a run that hung.
 
@@ -292,7 +292,7 @@ For a Terminal window the tracker opened, the hook finds the task by the window'
 ## Security
 
 - Run settings are kept in `~/.aitrack/runners.json` (readable only by you), **never in the project file**: a shared or downloaded `.aitrack` file cannot make your computer run anything.
-- Everything that changes something (tasks, the plan, prompts, exports, run settings, starting and stopping) needs a **control token** (`~/.aitrack/control-token`) on top of the loopback-only and same-origin checks. The desktop app hands it to its own windows; `aitrack serve` prints a link with it (`http://127.0.0.1:4317/#token=…`) for a browser. Other users on the same computer and web pages can change nothing. A page opened without the token only shows the projects.
+- Everything, reading (projects, run output, live updates) as much as changing, needs a **control token** (`~/.aitrack/control-token`) on top of the loopback-only and same-origin checks. The desktop app hands it to its own windows; `aitrack serve` prints a link with it (`http://127.0.0.1:4317/#token=…`) for a browser. Other users on the same computer and web pages can read and change nothing through the tracker's port. A page opened without the token shows no project and says what to do.
 - Hooks and reports have a key of their own (`~/.aitrack/report-key`) that opens nothing else. They only change task status; they cannot start programs.
 - Agents run as you, in the folder you chose, with the access you chose. Output is shown as text and kept in `~/.aitrack/runs/<run>.log`.
 - Using these CLIs is subject to each provider's terms and your plan's limits. Tasks that need a person (payments, identity checks, legal acceptance) should stay with a chat that is run by hand; tasks that need computer use go to a Claude Code chat that opens in a Terminal window.
@@ -303,28 +303,28 @@ For a Terminal window the tracker opened, the hook finds the task by the window'
 | --- | --- |
 | `GET /api/providers` | installed CLIs, paths, versions, models and effort levels (Claude Code: aliases with `latest` and what they open `now`, versions with `pinned`) |
 | `GET /api/projects/:key/runners` | run settings, recent runs, hook snippets |
-| `POST /api/projects/:key/runners` 🔑 | `{autoDispatch, maxConcurrent, saving, extraDirs}` |
-| `POST /api/projects/:key/facts/remove` 🔑 | `{texts: [...]}` or `{all: true}` — what chats checked (`facts`, with `GET …/runners`) |
-| `POST /api/projects/:key/code-folder` 🔑 | create the project's code folder (`settings.repoPath`) as an empty git repository when it does not exist |
-| `POST /api/projects/:key/runners/:chat` 🔑 | `{runner: {provider, workdir, access, session, sessionId, unattended, network, allowedTools, extraArgs, binary, command, model, effort}}` |
-| `POST /api/projects/:key/tasks/:task/run` 🔑 | `{agent?}` — send the task |
-| `POST /api/projects/:key/agents/:chat/reply` 🔑 | `{text, task?}` — continue the chat's session |
-| `POST /api/runs/:id/stop` 🔑 | stop a run |
-| `POST /api/projects/:key/runs/stop` 🔑 | stop every run of the project and switch its automatic dispatch off |
+| `POST /api/projects/:key/runners` | `{autoDispatch, maxConcurrent, saving, extraDirs}` |
+| `POST /api/projects/:key/facts/remove` | `{texts: [...]}` or `{all: true}` — what chats checked (`facts`, with `GET …/runners`) |
+| `POST /api/projects/:key/code-folder` | create the project's code folder (`settings.repoPath`) as an empty git repository when it does not exist |
+| `POST /api/projects/:key/runners/:chat` | `{runner: {provider, workdir, access, session, sessionId, unattended, network, allowedTools, extraArgs, binary, command, model, effort}}` |
+| `POST /api/projects/:key/tasks/:task/run` | `{agent?}` — send the task |
+| `POST /api/projects/:key/agents/:chat/reply` | `{text, task?}` — continue the chat's session |
+| `POST /api/runs/:id/stop` | stop a run |
+| `POST /api/projects/:key/runs/stop` | stop every run of the project and switch its automatic dispatch off |
 | `GET /api/runs/:id/log?after=n` | output lines |
 | `POST /api/hook?tool=claude\|codex\|…` · `POST /api/report` | hook payloads and reports: with the report key or the control token |
-| `POST /api/authoring/generate` 🔑 | `{provider: claude\|codex\|gemini\|copilot, cwd, input, model?}` — write a project plan with that CLI, read-only in `cwd` |
-| `GET /api/authoring/generate/:id` · `POST …/:id/stop` 🔑 | progress and answer of a plan being written; stop it |
-| `POST /api/projects/:key/manager` 🔑 | `{enabled, provider, model, effort, binary, resumeStopped, approveDone, fullAuto, mergeGreen, fullAuthority}` — the manager; its state, log and approvals come with `GET …/runners` as `manager` |
+| `POST /api/authoring/generate` | `{provider: claude\|codex\|gemini\|copilot, cwd, input, model?}` — write a project plan with that CLI, read-only in `cwd` |
+| `GET /api/authoring/generate/:id` · `POST …/:id/stop` | progress and answer of a plan being written; stop it |
+| `POST /api/projects/:key/manager` | `{enabled, provider, model, effort, binary, resumeStopped, approveDone, fullAuto, mergeGreen, fullAuthority}` — the manager; its state, log and approvals come with `GET …/runners` as `manager` |
 | `POST /api/projects/:key/manager/approvals/seen` | `{tasks?}` — mark the manager's approvals of these tasks (or all) as looked at |
-| `POST /api/projects/:key/manager/message` 🔑 | `{text, images?}` — write to the manager; it looks at once with the message (after the look going on, if any) and answers in its log (`message`, `messages`, `reply`). What waits is in the state's `queued` |
-| `POST /api/projects/:key/manager/message/edit` 🔑 | `{id, text, images}` — change a message it has not answered: one that waits, or the one it is reading (its look starts over; the stopped one is marked `replaced`) |
-| `POST /api/projects/:key/manager/message/unsend` 🔑 | `{id}` — take back a message it has not read yet |
-| `POST /api/projects/:key/manager/images` 🔑 | the image itself as the body — keeps it for a message, answers `{id}` |
-| `GET /api/projects/:key/manager/images/:id` 🔑 | an image of a message |
-| `POST /api/projects/:key/manager/run` 🔑 | let the manager look once, now (409 when nothing waits for a decision) |
-| `POST /api/projects/:key/proposals/integrate` 🔑 | `{provider, model?}` — fold proposed tasks and notes into the plan with that CLI; see [reporting](agent-reporting.md#work-left-for-later-followups) |
+| `POST /api/projects/:key/manager/message` | `{text, images?}` — write to the manager; it looks at once with the message (after the look going on, if any) and answers in its log (`message`, `messages`, `reply`). What waits is in the state's `queued` |
+| `POST /api/projects/:key/manager/message/edit` | `{id, text, images}` — change a message it has not answered: one that waits, or the one it is reading (its look starts over; the stopped one is marked `replaced`) |
+| `POST /api/projects/:key/manager/message/unsend` | `{id}` — take back a message it has not read yet |
+| `POST /api/projects/:key/manager/images` | the image itself as the body — keeps it for a message, answers `{id}` |
+| `GET /api/projects/:key/manager/images/:id` | an image of a message |
+| `POST /api/projects/:key/manager/run` | let the manager look once, now (409 when nothing waits for a decision) |
+| `POST /api/projects/:key/proposals/integrate` | `{provider, model?}` — fold proposed tasks and notes into the plan with that CLI; see [reporting](agent-reporting.md#work-left-for-later-followups) |
 
-🔑 needs the control token in the `X-Aitrack-Token` header, as does every other `POST` and `DELETE` but hooks and reports. Live updates arrive on `GET /api/stream` as `run`, `runlog` and `runners` events.
+Every endpoint needs the control token in the `X-Aitrack-Token` header (`curl -H` would show it to every user of the computer: give curl a file, `-H @<file>`). The exceptions are hooks and reports, which also take the report key, and `GET /api/health`, which is open. Live updates arrive on `GET /api/stream` (server-sent events; a browser's `EventSource` cannot send the header, so read it with `fetch`) as `run`, `runlog` and `runners` events.
 
 Platforms: tested on macOS and Linux. On Windows, set the program path to the CLI's `.exe`; `.cmd` launchers are not supported.

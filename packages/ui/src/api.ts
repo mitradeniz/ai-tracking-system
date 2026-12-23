@@ -528,7 +528,7 @@ export interface DesktopBridge {
     progress(): Promise<UpdateProgress | null>;
     onOpen(callback: () => void): () => void;
   };
-  /** The tracker's control token, needed to start agents. */
+  /** The tracker's control token: it answers nothing without it. */
   controlToken?(): Promise<string | null>;
   /** Whether this window is in front (focused and visible); called when it changes. */
   onActive?(callback: (active: boolean) => void): () => void;
@@ -547,7 +547,7 @@ export const desktop: DesktopBridge | undefined = typeof window !== "undefined" 
 let tokenPromise: Promise<string | null> | null = null;
 
 /**
- * The control token lets this window start agents. The desktop app hands it over; in a browser it
+ * The tracker answers only to its control token. The desktop app hands it over; in a browser it
  * comes from the link printed by `aitrack serve` (#token=...) and is remembered on this computer.
  */
 export function controlToken(): Promise<string | null> {
@@ -579,6 +579,18 @@ export function controlToken(): Promise<string | null> {
   return tokenPromise;
 }
 
+/** The tracker refused the key: the next request asks for it anew (another tab may have opened the link since). */
+export function forgetToken(): void {
+  tokenPromise = null;
+}
+
+// The link opened in a tab that shows the tracker already changes only what follows the #, which loads nothing.
+if (typeof window !== "undefined") {
+  window.addEventListener("hashchange", () => {
+    if (/(?:^|[#&])token=/.test(location.hash)) location.reload();
+  });
+}
+
 /** An error answer from the tracker, with its HTTP status (0 when the tracker could not be reached). */
 export class ApiError extends Error {
   constructor(
@@ -606,6 +618,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
     data = text;
   }
   if (!res.ok) {
+    if (res.status === 401) forgetToken();
     const message = data && typeof data === "object" && "error" in data ? String((data as { error: unknown }).error) : res.statusText;
     throw new ApiError(message, res.status);
   }
@@ -676,7 +689,14 @@ export const api = {
     request<ProjectSummary>("POST", `/api/projects/${enc(key)}/agents`, { agent, helpsWith }),
   removeAgent: (key: string, agent: string, reassignTo?: string) =>
     request<ProjectSummary>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/remove`, { reassignTo }),
-  exportUrl: (key: string, includeState: boolean) => `/api/projects/${enc(key)}/export${includeState ? "?state=1" : ""}`,
+  /** The project's file, to save in the browser: fetched, as a link cannot carry the app's key. */
+  exportFile: async (key: string, includeState: boolean): Promise<{ name: string; file: Blob }> => {
+    const token = await controlToken();
+    const res = await fetch(`/api/projects/${enc(key)}/export${includeState ? "?state=1" : ""}`, { headers: { ...(token && { "x-aitrack-token": token }) } });
+    if (!res.ok) throw new ApiError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? res.statusText, res.status);
+    const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "project.aitrack";
+    return { name, file: await res.blob() };
+  },
   // Agent runners
   control: () => request<{ ok: true }>("GET", "/api/control").then(() => true, () => false),
   providers: (refresh = false) =>
@@ -768,6 +788,16 @@ export const api = {
   runLog: (id: string, after = 0) =>
     request<{ lines: string[]; next: number; run: RunSummary }>("GET", `/api/runs/${enc(id)}/log?after=${after}`),
 };
+
+/** Hands a file to the browser's downloads. */
+export function saveFile(name: string, file: Blob): void {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = name;
+  link.click();
+  // The browser reads it after the click.
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
 
 export async function copyText(text: string): Promise<void> {
   try {
