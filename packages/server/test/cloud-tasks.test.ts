@@ -23,7 +23,7 @@ import { waitingNow } from "../src/cloud/board.ts";
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { deviceKey, HubClient, NodeFiles } from "../src/cloud/node.ts";
 import { Refusal, taskActions } from "../src/cloud/tasks.ts";
-import { startServer, type RunningServer } from "../src/index.ts";
+import { startServer, type GenerateJob, type RunningServer } from "../src/index.ts";
 import { HttpError } from "../src/manager.ts";
 import { go, repo, startHub, until, type TestHub } from "./hub.ts";
 
@@ -338,6 +338,60 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     expect(await send("task.stop", { task: "T-06" })).toMatchObject({ ok: false, code: "refused" });
     await rm(files.policy);
     for (const task of ["T-04", "T-06"]) expect(await send("task.stop", { task })).toMatchObject({ ok: true });
+    for (const s of spies) s.mockRestore();
+  });
+
+  it("manager.message: a right, a setting, a chat and an approval only from a strong key, whoever changed the message last", { timeout: 60_000 }, async () => {
+    // The manager's CLI: it does whatever it was asked, and says so.
+    const job = (state: GenerateJob["state"], more: object = {}) => ({ id: "look", provider: "claude", state, startedAt: new Date().toISOString(), activity: [], tools: 0, ...more }) as GenerateJob;
+    const wants = { actions: [{ type: "approve", task: "T-09" }, { type: "settings", atOnce: 5 }, { type: "addChat", name: "Yardımcı" }], reply: "Yapıyorum." };
+    let go = () => {};
+    let hold: Promise<void> | undefined;
+    const spies = [
+      vi.spyOn(app.generator, "startPrompt").mockImplementation(async () => job("running")),
+      vi.spyOn(app.generator, "get").mockImplementation(() => job("running")),
+      vi.spyOn(app.generator, "wait").mockImplementation(async () => (await hold, job("done", { answer: JSON.stringify(wants) }))),
+    ];
+    const settings = () => app.runs.state(key).settings;
+    const chats = () => app.manager.context(key).project.agents.length;
+    const looks = () => app.supervisor.state(key).log;
+    const ended = (n: number) => until(() => looks().length === n && looks().every((r) => r.state !== "running"));
+    await report("T-09", "claude-a", { status: "done", summary: "Bitti." });
+    const before = [settings().maxConcurrent, chats()];
+    const text = "T-09'u onayla, aynı anda beş sohbet çalışsın, bir sohbet ekle";
+
+    expect(await send("manager.message", { text }, stranger)).toMatchObject({ ok: false, code: "refused" });
+    expect(looks()).toEqual([]);
+    // It says that its key is strong; this computer knows better.
+    expect(await sendTwice("manager.message", { text, strong: true })).toMatchObject({ ok: true });
+    await ended(1);
+    expect(looks()[0]!.actions.map((a) => [a.type, a.ok])).toEqual([["approve", false], ["settings", false], ["addChat", false]]);
+    expect([view("T-09").status, settings().maxConcurrent, chats()]).toEqual(["review", ...before]);
+    // The phone reads what was not done, and has the task as something that waits for the person.
+    const told = "Yapıyorum.\n\nYapılmadı, çünkü mesaj telefondan parmak izi olmadan geldi: T-09: işi onaylamak; ayarları değiştirmek; sohbet eklemek. Bunu bilgisayarda ya da parmak izi isteyen anahtarla yapabilirsin.";
+    type Doc = { log: Array<{ reply?: string }>; left: Array<{ task: string }> };
+    let doc: Doc | undefined;
+    await until(async () => (doc = (await phone.reader.doc(PROJECT, "manager").catch(() => null))?.body as Doc | undefined)?.log[0]?.reply === told, 10_000, 200);
+    expect(doc!.left.map((l) => l.task)).toEqual(["T-09"]);
+
+    // Written with a fingerprint and changed without one while it waits: it counts as the last one.
+    hold = new Promise((r) => (go = r));
+    expect(await send("manager.message", { text: "Merhaba" }, strong)).toMatchObject({ ok: true });
+    expect(await send("manager.message", { text: "Bir dakika" }, strong)).toMatchObject({ ok: true });
+    const id = app.supervisor.state(key).queued![0]!.id;
+    expect(await send("manager.edit", { id, text }, phone)).toMatchObject({ ok: true });
+    wants.actions = [{ type: "settings", atOnce: 4 }];
+    go();
+    await ended(3);
+    expect(looks().map((r) => [r.message, r.actions[0]!.ok])).toEqual([[text, false], ["Merhaba", true], [text, false]]);
+    expect(settings().maxConcurrent).toBe(4);
+
+    wants.actions = [{ type: "approve", task: "T-09" }, { type: "settings", atOnce: 5 }, { type: "addChat", name: "Yardımcı" }];
+    expect(await sendTwice("manager.message", { text }, strong)).toMatchObject({ ok: true });
+    await ended(4);
+    expect(looks()[0]!.actions.map((a) => [a.type, a.ok])).toEqual([["approve", true], ["settings", true], ["addChat", true]]);
+    expect(looks()[0]!.reply).toBe("Yapıyorum.");
+    expect([view("T-09").status, settings().maxConcurrent, chats()]).toEqual(["done", 5, before[1]! + 1]);
     for (const s of spies) s.mockRestore();
   });
 });
