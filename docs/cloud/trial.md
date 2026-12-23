@@ -1,7 +1,7 @@
 # The trial: a phone, a hub and a computer when things go wrong
 
 ```sh
-npx tsx scripts/trial/run.ts                 # everything, about 6 minutes
+npx tsx scripts/trial/run.ts                 # everything, about 3 minutes
 npx tsx scripts/trial/run.ts image hub-disk  # only these
 npx tsx scripts/trial/run.ts --list          # what there is
 ```
