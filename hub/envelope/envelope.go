@@ -81,6 +81,10 @@ func (j JWK) point() ([]byte, error) {
 	if j.Kty != "EC" || j.Crv != "P-256" {
 		return nil, errors.New("not a P-256 key")
 	}
+	// Exactly as long as 32 bytes are: the decoder passes over line breaks, however many there are.
+	if len(j.X) != 43 || len(j.Y) != 43 {
+		return nil, errors.New("bad x or y")
+	}
 	x, err := b64url.DecodeString(j.X)
 	if err != nil || len(x) != 32 {
 		return nil, errors.New("bad x")
@@ -111,6 +115,9 @@ func (j JWK) PublicKey() (*ecdsa.PublicKey, error) {
 	}
 	return &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(p[1:33]), Y: new(big.Int).SetBytes(p[33:])}, nil
 }
+
+// IsDeviceID tells whether this has the form of a device's id.
+func IsDeviceID(s string) bool { return kidPattern.MatchString(s) }
 
 // DeviceID is "d_" and 22 base64url characters of SHA-256 over the uncompressed point.
 func DeviceID(j JWK) (string, error) {
