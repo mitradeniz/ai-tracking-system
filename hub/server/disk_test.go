@@ -94,12 +94,9 @@ func TestAFullDiskLeavesNoHalfLines(t *testing.T) {
 			t.Fatalf("events that were not saved: %d", status)
 		}
 	})
-	if n := wholeLines(t, events); n != 2 {
-		t.Fatalf("%d events are saved, not 2", n)
-	}
-	// The one that was saved is told now: sent again it is not new.
-	if got := stream.next(t, "event"); got["oid"] != "e2" {
-		t.Fatalf("told: %v", got)
+	// All of a request or nothing of it.
+	if n := wholeLines(t, events); n != 1 {
+		t.Fatalf("%d events are saved, not 1", n)
 	}
 	room(t, size(t, board)+20, func() {
 		if status, _ := put(1); status != 500 {
@@ -111,8 +108,13 @@ func TestAFullDiskLeavesNoHalfLines(t *testing.T) {
 	}
 
 	// With room again everything goes on, and each thing is there once.
-	if status, out := post("e2", "e3"); status != 200 || out["accepted"].(float64) != 1 || out["last"].(float64) != 3 {
+	if status, out := post("e2", "e3"); status != 200 || out["accepted"].(float64) != 2 || out["last"].(float64) != 3 {
 		t.Fatalf("events again: %d %v", status, out)
+	}
+	for _, oid := range []string{"e2", "e3"} {
+		if got := stream.next(t, "event"); got["oid"] != oid {
+			t.Fatalf("told: %v, not %s", got, oid)
+		}
 	}
 	if status, out := put(1); status != 200 || out["rev"].(float64) != 2 {
 		t.Fatalf("doc again: %d %v", status, out)

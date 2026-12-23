@@ -329,7 +329,8 @@ The manager and automatic dispatch of a project run on the device that holds its
 30 seconds, renewed every 10. A device stops 5 seconds before its lease runs out, by the wall clock and
 by a clock that never goes back. Without the hub, a computer goes on only when no other device asked for
 the lease in the last day (the hub names them as `seekers`). Only the lead publishes the project's
-documents; events come from the computer they happened on.
+documents; events come from the computer they happened on. The hub writes down who holds a lease: after a restart
+the holder has it for its 30 seconds once more, so that no other computer gets it while the first still counts on it.
 
 ## Documents a computer publishes
 
@@ -457,15 +458,15 @@ device taken out meanwhile gets none.
 | method and path | who | what |
 |-----------------|-----|------|
 | `GET /health` | anyone | `{ok, hub, version}` |
-| `POST /devices` | anyone (rate limited) | register `{name, kind: node\|app\|browser, jwk, enc, strong?, setupCode?}` (`enc`: its `device.enc` record). With the setup code (first device only, a computer or a strong key; 409 for others, and the code stays valid): active owner. Otherwise pending until `pairUntil` (10 minutes); 429 when 5 from this address wait, or 20 in all. The body of this and the two below: at most 16 KB |
+| `POST /devices` | anyone (rate limited) | register `{name, kind: node\|app\|browser, jwk, enc, strong?, setupCode?}` (`enc`: its `device.enc` record). With the setup code (first device only, a computer or a strong key; 409 for others, and the code stays valid): active owner. Otherwise pending until `pairUntil` (10 minutes); 429 when 5 from this address wait, or 20 in all; where a device of this hub is signed in from, only the 5 count. A network of IPv6 (/48) is one address. The body of this and the two below: at most 16 KB |
 | `POST /auth/challenge` | active device | `{kid}` → `{challenge}` (1 minute) |
 | `POST /auth/session` | active device | `{envelope}` of type `auth` for the hub's id with `{challenge}` → `{token, exp}` |
 | `DELETE /auth/session` | session | sign out: its streams end too |
 | `GET /devices` | session | the registry, with each approval and revocation envelope and who approved it (`approvedBy`, the hub's word) |
 | `POST /devices/approve` | session | `{envelope}` of type `device.trust` signed by the session's device; must match the key, kind and strength that registered. 403 unless the signer is a computer or has a strong key |
-| `POST /devices/revoke` | session | `{envelope}` of type `device.revoke`. 403 unless the signer is a computer, has a strong key or names itself; 409 when no active device, or none that may approve others, would be left. → `{kid, state, revoked: [ids]}`: those it let in go with it, each with a `device` event of its own that carries this envelope |
-| `GET /projects`, `PUT /projects/{id}` | session | list; create or rename `{name}` (`id`: `[a-z0-9][a-z0-9-]{0,63}`, the plan's `project.id`); `507` past 200 projects, or 100 made by this device |
-| `POST /projects/{id}/events` | session | `{events: [{oid, event}]}` (≤ 500, each ≤ 128 KB, closed and signed by the sender for `event:<oid>` of this project: anything else is refused); numbered in arrival order; the same `oid` from the same device is kept once, as long as it is there |
+| `POST /devices/revoke` | session | `{envelope}` of type `device.revoke`. 403 unless the signer is a computer, has a strong key or names itself; 409 when no active device, or none that may approve others, would be left. → `{kid, state, revoked: [ids]}`: those it let in go with it, each with a `device` event of its own that carries this envelope. For a device that is out already nobody goes (`revoked: []`): the others are told, and the hub keeps this envelope only when it has none for that device, or one whose signer was taken out since |
+| `GET /projects`, `PUT /projects/{id}` | session | list; create or rename `{name}` (`id`: `[a-z0-9][a-z0-9-]{0,63}`, the plan's `project.id`); `507` past 200 projects ([some make room](#what-the-hub-keeps)), or 100 made by this device |
+| `POST /projects/{id}/events` | session | `{events: [{oid, event}]}` (≤ 500, each ≤ 128 KB, closed and signed by the sender for `event:<oid>` of this project: anything else is refused); numbered in arrival order and saved together, all or none; the same `oid` from the same device is kept once, as long as it is there. `429` past 6,000 events of a device at once, or 3,000 a minute: the rest later |
 | `GET /projects/{id}/events?after=&limit=` | session | `{events: [{seq, at, origin, oid, event}], last}`: about 2 MB at a time, ask again until `last`. `seq` grows, with gaps where [older ones were dropped](#what-the-hub-keeps) |
 | `GET /projects/{id}/docs/{name}` (`?rev=`) | session | `{rev, at, by, body}` |
 | `PUT /projects/{id}/docs/{name}` | session of a computer | `{base, body}`: a new revision on top of `base`, closed and signed by the sender for `doc:<name>` of this project (`400` otherwise, and for the content of a revision the hub still has; `403` for a device that is no computer); `409 {rev}` if another came first; `507` when it does not fit |
@@ -473,7 +474,7 @@ device taken out meanwhile gets none.
 | `PUT/GET/DELETE /projects/{id}/files/{file}` | session | a closed file `{n, c}` (≤ 8 MB, kept for a day, an id used once; `507` when 50 files or 64 MB of this device wait, or 200 files or 256 MB in all). It may take two minutes on its way, any other request one |
 | `POST /projects/{id}/keys` | session | `{grants}`: `key.grant` records signed by the session's device, each for an active device and at most 4 KB |
 | `GET /projects/{id}/keys` (`?given=1`) | session | the grants for this device; or which key it gave to whom |
-| `GET/POST/DELETE /projects/{id}/leases/lead` | session; `POST`: of a computer | the lead lease, the only one: `POST {ttlMs ≤ 60000}` takes or renews, `403` for a device that is no computer; `409` with the holder; `epoch` goes up when the holder changes; `seekers`: other computers that asked in the last minute (`GET ?seek=1` counts as asking) |
+| `GET/POST/DELETE /projects/{id}/leases/lead` | session; `POST`: of a computer | the lead lease, the only one: `POST {ttlMs ≤ 60000}` takes or renews, `403` for a device that is no computer; `409` with the holder; `epoch` goes up when the holder changes, also over a restart of the hub; `seekers`: other computers that asked in the last minute (`GET ?seek=1` counts as asking) |
 | `POST /commands` | session | `{envelope}` signed by the session's device for an active device; queued until it expires; `429` when 200 to that device, or 16 MB in all, wait |
 | `GET /commands/{jti}` | sender or target | `waiting`, `delivered`, `done` with its result |
 | `POST /commands/{jti}/result` | target | `{record}`: a `result` record, once |
@@ -485,6 +486,7 @@ Copies, up to a limit: the computers have the events, and write the documents an
 
 | what | at most |
 |------|---------|
+| projects | 200, and 100 made by one device. When all places are taken, a project makes room in which only devices that were taken out have anything (made it, wrote an event or a revision, gave a key), the one with the least in it first |
 | events of a project | 64 MB and 50,000; past that the oldest go, first of the device that wrote the most |
 | documents of a project | 16, with 32 MB of revisions; past that the older revisions go, never the last one of a document. Of all but `plan`, 10 to 100 revisions in any case |
 | all projects together | 1 GB and 400,000 events; the project that takes the most gives first |
