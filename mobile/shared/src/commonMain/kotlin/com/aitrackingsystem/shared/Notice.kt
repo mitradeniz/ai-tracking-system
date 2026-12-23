@@ -22,6 +22,9 @@ enum class Say {
     Revoked,
     Unreachable,
 
+    /** Too many requests from this network, the computer's too: it is tried again by itself. */
+    HubBusy,
+
     /** The hub refused; "detail": its words. */
     HubRefused,
 
@@ -59,6 +62,9 @@ enum class Say {
 
     /** The chat got what was written. */
     Sent,
+
+    /** The chat's window is in front, on the computer. */
+    Shown,
 
     /** The computer did it. */
     Done,

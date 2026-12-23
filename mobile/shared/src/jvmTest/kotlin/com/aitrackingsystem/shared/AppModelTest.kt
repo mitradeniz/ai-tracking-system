@@ -173,6 +173,8 @@ class AppModelTest {
         }
         /** How often it still says "too many requests" instead of the list. */
         val busy = java.util.concurrent.atomic.AtomicInteger()
+        /** The same for a registration. */
+        val busyRegistering = java.util.concurrent.atomic.AtomicInteger()
         /** What happens in the moment the stream opens: nothing of it is told on the stream. */
         @Volatile var opening: () -> Unit = {}
         /** The stream opens and says nothing. */
@@ -210,6 +212,7 @@ class AppModelTest {
             if (path == "POST devices/revoke") revocation = Json.decodeFromJsonElement(Envelope.serializer(), Json.parseToJsonElement(body!!).jsonObject.getValue("envelope"))
             return when {
                 state == "revoked" && path in setOf("POST devices", "POST auth/challenge", "POST devices/revoke") -> HttpAnswer(403, """{"error":"this key was revoked: make a new one"}""")
+                path == "POST devices" && busyRegistering.getAndUpdate { maxOf(0, it - 1) } > 0 -> HttpAnswer(429, """{"error":"too many requests"}""")
                 path == "POST devices" -> ok(buildJsonObject { put("kid", text(phone, "kid")); put("state", state) })
                 // Its sessions ended with it.
                 state == "revoked" -> HttpAnswer(401, """{"error":"sign in"}""")
@@ -422,6 +425,19 @@ class AppModelTest {
         hub.down()
         assertTrue(again.leave(hereOnly = true))
         assertTrue(prefs.map.isEmpty() && cache.map.isEmpty())
+    }
+
+    @Test
+    fun waitsItsTurnWhenTheHubHasTooManyRequests() {
+        // The computer at home shares the address the hub counts by.
+        hub.busyRegistering.set(1)
+        hub.busy.set(1)
+        val app = app()
+        app.register("https://hub.test", "Phone", macCode)
+        app.wait("told so") { it.notice?.say == Say.HubBusy }
+        val s = app.wait("paired, without being asked again") { it.link == Link.Live }
+        assertNull(s.notice)
+        assertEquals(0, hub.busyRegistering.get() + hub.busy.get())
     }
 
     @Test

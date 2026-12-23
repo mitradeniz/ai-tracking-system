@@ -228,11 +228,11 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         work = scope.launch {
             try {
                 val h = newHub()
-                if (h.register(name).state != "active") {
-                    _state.update { it.copy(stage = UiState.Stage.Waiting) }
+                if (inTurn { h.register(name) }.state != "active") {
+                    _state.update { it.copy(stage = UiState.Stage.Waiting, notice = null) }
                     approved(h, name)
                 }
-                if (trust.addByCode(h.devices(), code, nowMillis()) == null) throw NoticeException(Say.UnknownComputer)
+                if (trust.addByCode(inTurn { h.devices() }, code, nowMillis()) == null) throw NoticeException(Say.UnknownComputer)
                 prefs.set("active", "1")
                 _state.update { it.copy(notice = null, computers = computers()) }
                 connect()
@@ -246,20 +246,36 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         }
     }
 
-    /** Waits until a computer approves the phone: then signing in works. A registration waits ten minutes. */
+    /** The hub takes only so many requests a minute from one address, and the computer at home shares it: this one waits. */
+    private suspend fun <T> inTurn(ask: suspend () -> T): T {
+        while (true) {
+            try {
+                return ask()
+            } catch (e: HubException) {
+                if (e.status != 429) throw e
+                say(Say.HubBusy)
+                delay(POLL)
+            }
+        }
+    }
+
+    /** Waits until a computer approves the phone: then signing in works. A registration waits ten minutes: it is renewed each minute. */
     private suspend fun approved(h: Hub, name: String) {
+        var round = 0
         while (true) {
             try {
                 return h.signIn()
             } catch (e: HubException) {
-                // Not yet.
+                // Not yet; but the hub answers.
+                _state.update { if (it.notice?.say == Say.Unreachable) it.copy(notice = null) else it }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 say(Say.Unreachable)
             }
             // Slower than the hub's limit for one address, which the computer at home shares.
-            delay(5000)
+            delay(POLL)
+            if (++round % 12 != 0) continue
             try {
                 h.register(name)
                 _state.update { it.copy(notice = null) }
@@ -626,7 +642,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         }
     }
 
-    override suspend fun act(project: String, task: String, action: String) = act(project, task, action, TaskArgs.of(task))
+    override suspend fun act(project: String, task: String, action: String) = act(project, task, action, TaskArgs.of(task), if (action == "task.show") Say.Shown else Say.Done)
 
     override suspend fun reply(project: String, task: String, text: String): Boolean {
         if (text.length > MAX_REPLY_CHARS) return false.also { say(Say.TooLong) }
@@ -752,6 +768,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     private companion object {
         const val FIRST_WAIT = 1_000L
+        const val POLL = 5_000L
         const val LONGEST_WAIT = 30_000L
         const val COMPUTER_CHECK = 15_000L
         /** How often the hub writes at least (docs/cloud/protocol.md). */

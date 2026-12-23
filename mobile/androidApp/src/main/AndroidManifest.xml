@@ -12,6 +12,7 @@
     <application
         android:name=".TrackerApp"
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
         android:label="AI Tracking System"
         android:usesCleartextTraffic="false"
         android:theme="@style/Theme.Tracker">

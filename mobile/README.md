@@ -5,9 +5,9 @@
 > the computer going away and coming back, both languages, the three looks, type twice as large, what waits for
 > the person coming and going, approving finished work, holding a task back, stopping everything; the chat with the manager (with a stand-in
 > for its CLI, no AI): changing, taking back, stopping, sending again, images from the picker and the camera, a
-> computer that falls silent. An answer to a
-> running chat, opening its window and stopping it are tried with example data and in the tests only. Not tried on
-> a real phone. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
+> computer that falls silent. Tried on a real phone (Xiaomi, Android 12) against the real hub: pairing, answering a
+> question, a message with an image to the manager (the real Claude Code) and its answer, opening a chat's window and
+> stopping the chat (with a stand-in for its CLI), airplane mode, changing between Wi-Fi and mobile data. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
 > off by default (see *Building*).
 
 What it does now:
@@ -85,7 +85,7 @@ is written in the code. The shared code has no texts: it says what happened (`No
 
 `composeApp/…/Look.kt` has the three looks (green, Ra, liquid glass): colors, corners and font, in one place.
 `LookTheme(look) { … }` gives them to what is inside, Material's parts included; a screen takes its colors from
-`Look.current.colors` and never writes one itself. The app starts with the green one; the settings change it.
+`Look.current.colors` and never writes one itself. The app starts with Ra; the settings change it.
 JetBrains Mono 2.304 and Inter 4.1 (SIL Open Font License, in `composeResources/files/licenses`, which goes
 into the app) and the texts (English and Turkish) are in `composeApp/src/commonMain/composeResources`.
 
@@ -128,13 +128,15 @@ charge), and a hub with https (docs/cloud/deploy.md).
 3. **Build and install** (from `mobile/`; `adb` is in the Android SDK's `platform-tools`):
 
    ```sh
-   ./gradlew :composeApp:assembleDebug
+   ./gradlew :androidApp:assembleDebug
    adb -s <the phone's name> install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
    ```
 
 4. **Pair.** Open *AI Tracking System* on the phone and set the hub's address under *Hub address and this phone's
    name*. Type the computer's code (on the computer: Settings → Cloud), then type the phone's code on the computer,
-   under *Approve a device*. Type each code from the screen of the device it belongs to. The eye opens.
+   under *Approve a device*. Type each code from the screen of the device it belongs to. The eye opens. Once the
+   computer shows *Revoke* next to the phone, it is approved: do not press it. When the phone says that the hub has
+   too many requests, wait: it goes on by itself (the phone and the computer at home share the hub's limit).
 5. The cable can go. Turn USB debugging off again if you do not need it.
 
 An update is step 3 again: the phone stays paired. Install it from the same computer: a debug build is signed with a key

@@ -29,7 +29,7 @@ import org.jetbrains.compose.resources.Font
 
 /** The three looks, as in the desktop app. Everything they differ in is in this file. */
 enum class Look(val colors: LookColors, val mono: Boolean, val radius: Dp, val buttonRadius: Dp) {
-    /** Green on black; the one the app starts with. */
+    /** Green on black. */
     Holo(
         LookColors(
             dark = true,
@@ -43,7 +43,7 @@ enum class Look(val colors: LookColors, val mono: Boolean, val radius: Dp, val b
         mono = true, radius = 10.dp, buttonRadius = 8.dp,
     ),
 
-    /** The eye of Ra: white on black. */
+    /** The eye of Ra: white on black; the one the app starts with. */
     Ra(
         LookColors(
             dark = true,
@@ -117,7 +117,7 @@ data class LookColors(
     val discEdge: Color = Color(0xFFFFFFFF).copy(alpha = 0.5f),
 )
 
-private val LocalLook = staticCompositionLocalOf { Look.Holo }
+private val LocalLook = staticCompositionLocalOf { Look.Ra }
 
 /** JetBrains Mono: the green look's font, and the one of codes in every look. */
 @Composable

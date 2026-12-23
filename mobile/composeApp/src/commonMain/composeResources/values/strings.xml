@@ -53,6 +53,8 @@
         <item quantity="other">%1$d tasks are running</item>
     </plurals>
     <string name="home_none_running">No task is running</string>
+    <string name="home_no_board">The board is on its way</string>
+    <string name="home_no_board_hint">Your computer has not sent it to this phone yet. If it takes longer than a minute, close the app on your computer and open it again.</string>
     <string name="home_unknown">This computer does not say yet what waits for you</string>
     <string name="home_no_projects">No projects yet</string>
     <string name="home_no_projects_hint">The projects that are open on your computer come here.</string>
@@ -119,6 +121,10 @@
     <string name="task_run_again">Start it again</string>
     <string name="task_last">What the chat wrote last</string>
     <string name="task_write">Write to the chat</string>
+    <string name="reason_stopped">The chat was stopped. Write to it to go on, or send the task again.</string>
+    <string name="reason_closed">It stopped when the app on the computer closed. Write to it to go on, or send the task again.</string>
+    <string name="reason_reply">The chat waits for your reply.</string>
+    <string name="reason_limit">%1$s reached its usage limit. It goes on by itself: %2$s.</string>
     <string name="task_reason">Why</string>
     <string name="task_waits_for">It waits for</string>
     <string name="task_held">Held back until</string>
@@ -215,6 +221,7 @@
     <string name="say_unknown_computer">No computer on the hub has that code. Check it on your computer's own screen. If it is the same there, do not use this hub.</string>
     <string name="say_revoked">The hub does not take this phone any more: it was removed.</string>
     <string name="say_unreachable">The hub cannot be reached. Check the address and the internet.</string>
+    <string name="say_hub_busy">The hub has too many requests from your network right now. Leave it as it is: the app tries again by itself.</string>
     <string name="say_hub_refused">The hub did not take it.</string>
     <string name="say_not_sent">Not sent: there is no connection to your computer.</string>
     <string name="say_no_computer">No computer has this project yet.</string>
@@ -226,6 +233,7 @@
     <string name="say_not_an_image">This image cannot be read, so it was not attached.</string>
     <string name="say_message_unknown">The computer has not answered, so it is not known whether your message arrived. What you wrote is still in the field: look at the conversation before you send it again.</string>
     <string name="say_no_answer">The computer has not answered, so it is not known whether it was done. Look at the board.</string>
+    <string name="say_shown">The chat's window is in front on your computer.</string>
     <string name="say_done">The computer did it.</string>
     <string name="say_sent">The chat got it.</string>
     <string name="say_gone">That is settled already.</string>

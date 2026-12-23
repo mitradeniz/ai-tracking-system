@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Inside the part that every shape shows (a circle of 66 of the 108). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="0.092" android:scaleY="0.092" android:translateX="6.9" android:translateY="5.7">
+        <path
+            android:pathData="M318,360 L512,690 M706,360 L512,690 M318,360 L706,360"
+            android:strokeColor="#6A6A6A"
+            android:strokeWidth="26" />
+        <path
+            android:pathData="M234,360 a84,84 0 1,0 168,0 a84,84 0 1,0 -168,0 Z M428,690 a84,84 0 1,0 168,0 a84,84 0 1,0 -168,0 Z"
+            android:fillColor="#F4F4F2" />
+        <path
+            android:pathData="M622,360 a84,84 0 1,0 168,0 a84,84 0 1,0 -168,0 Z"
+            android:fillColor="#8A8A88" />
+        <path
+            android:pathData="M282,362 l24,26 l48,-56"
+            android:strokeColor="#0A0A0A"
+            android:strokeWidth="28"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>
