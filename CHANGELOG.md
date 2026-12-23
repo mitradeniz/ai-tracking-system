@@ -20,6 +20,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - **Characters nobody sees, and long gaps, count as hidden** in what a chat asks the phone: such a question is shown without options, to be answered at the computer. Ordinary emoji are fine.
 - **Two projects with the same id are not mixed up on the phone**: neither goes to the hub, and Settings → Cloud names them. Give one another `id` in its project file.
 - **A message that starts with `-` reaches Copilot, Antigravity, Gemini, Cursor and custom commands as words**, not as an option of the program.
+- **A device that does not read what the hub sends it can no longer fill the hub's memory.** Events and commands are read when they are sent, not kept waiting for each connection; one that nobody reads for a minute ends; and uploads count with the memory they really take ([the numbers](docs/cloud/protocol.md#what-the-hub-keeps)). A slow phone now gets everything without being cut off. The hub on a server has it after `sudo aitrack-hub-update`.
 - **The hub keeps no more than it has room for**: events and documents are read from the disk, not kept in memory, and have limits per project and in all; the oldest make room, the last revision of a document stays ([the numbers](docs/cloud/protocol.md#what-the-hub-keeps)). Data from before opens as it is.
 - **No device can use up the hub's room for waiting images alone**: each has a share of its own (50 images, 64 MB) within the limit for all (200 and 256 MB), so the others' images still go through. Images that wait during the update can still be taken.
 - **Reading needs the app's key too**, not only changing: projects, tasks, run output and the live updates are no longer open to other users of the same computer. The desktop app has the key by itself. In a browser, open the link that `aitrack serve` prints; a page without the key shows no project and says what to do. Reports, hooks and `aitrack-report` go on working as they are. If you read the local addresses with a script of your own, send the token from the link that `aitrack serve` prints (what follows `#token=`) in the `X-Aitrack-Token` header; it is a new one each time the tracker starts.
@@ -29,6 +30,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- **Before you take a device out, you read which others go with it.** The hub also takes out the devices that were approved through it. Settings → Cloud, the phone's settings and its fingerprint dialog now name them, and say when the phone you hold is one of them. The list is up to date right after it. When the hub refuses because nobody would be left who can approve devices, the app says what to do.
 - The README's pictures of the board, still and moving, show the new logo and the interface of today.
 - The sample texts where you write to the manager name tasks and chats of the example project.
 

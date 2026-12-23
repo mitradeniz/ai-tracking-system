@@ -23,26 +23,50 @@ type event struct {
 	data any
 }
 
+// message is an event as it is sent.
+type message struct {
+	name string
+	data []byte
+}
+
+func (m message) size() int { return len(m.data) + 100 }
+
+// subscriber is a stream. Whoever does not read it may not fill the hub's memory: of events and commands, which
+// the hub has anyway, it only knows how far it is, and what is small waits up to maxWaiting.
 type subscriber struct {
 	q        *request
 	projects map[string]bool // nil: every project
-	ch       chan event
-	at       int64 // the later it opened the larger
+	at       int64           // the later it opened the larger
+	wake     chan struct{}   // there is something new for it
+
+	// s.mu:
+	waiting []message
+	going   int             // the size of the message that is being sent
+	command int64           // the last command it was sent
+	behind  map[string]bool // projects that may have events it was not sent
 }
 
-// offer queues an event; a subscriber that cannot keep up is dropped (it comes back with its cursors).
-// False when it is over (s.mu held).
-func (sub *subscriber) offer(e event) bool {
+func (sub *subscriber) rouse() {
+	select {
+	case sub.wake <- struct{}{}:
+	default:
+	}
+}
+
+// offer lets a message wait; a subscriber that cannot keep up is dropped (it comes back and asks for what it
+// needs). False when it is over (s.mu held).
+func (sub *subscriber) offer(m message) bool {
 	if sub.q.ended {
 		return false
 	}
-	select {
-	case sub.ch <- e:
-		return true
-	default:
+	if sub.q.held+int64(m.size()) > streamHeld+maxWaiting {
 		sub.q.end()
 		return false
 	}
+	sub.q.held += int64(m.size())
+	sub.waiting = append(sub.waiting, m)
+	sub.rouse()
+	return true
 }
 
 func (sub *subscriber) wants(project string) bool {
@@ -63,28 +87,158 @@ func (s *Server) endOldStreams(kid string) {
 	}
 }
 
+func (s *Server) message(e event) (message, bool) {
+	raw, err := json.Marshal(e.data)
+	if err != nil {
+		s.log.Printf("could not tell of a %s: %v", e.name, err)
+	}
+	return message{e.name, raw}, err == nil
+}
+
 // broadcast sends to every stream that follows the project ("" for all).
 func (s *Server) broadcast(project string, e event) {
+	m, ok := s.message(e)
+	if !ok {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, subs := range s.streams {
 		for sub := range subs {
 			if sub.wants(project) {
-				sub.offer(e)
+				sub.offer(m)
 			}
 		}
 	}
 }
 
-// to sends to the streams of one device; false if it has none.
-func (s *Server) to(kid string, e event) bool {
+// to sends to the streams of one device.
+func (s *Server) to(kid string, e event) {
+	m, ok := s.message(e)
+	if !ok {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sent := false
 	for sub := range s.streams[kid] {
-		sent = sub.offer(e) || sent
+		sub.offer(m)
 	}
-	return sent
+}
+
+// moreEvents tells the streams that follow the project that it has new events.
+func (s *Server) moreEvents(project string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, subs := range s.streams {
+		for sub := range subs {
+			if sub.wants(project) {
+				sub.behind[project] = true
+				sub.rouse()
+			}
+		}
+	}
+}
+
+// moreCommands tells a device's streams that there is a command for it; false if it has none (s.mu held).
+func (s *Server) moreCommands(kid string) bool {
+	told := false
+	for sub := range s.streams[kid] {
+		if !sub.q.ended {
+			sub.rouse()
+			told = true
+		}
+	}
+	return told
+}
+
+// next takes what a stream is sent next besides events; the one before is sent.
+func (s *Server) next(sub *subscriber) (message, bool) {
+	s.mu.Lock()
+	sub.q.held -= int64(sub.going)
+	sub.going = 0
+	if len(sub.waiting) > 0 {
+		m := sub.waiting[0]
+		sub.waiting[0] = message{} // the list goes on, its content does not
+		sub.waiting = sub.waiting[1:]
+		sub.going = m.size()
+		s.mu.Unlock()
+		return m, true
+	}
+	sub.waiting = nil
+	c := s.commandFor(sub.q.kid, sub.command)
+	if c == nil {
+		s.mu.Unlock()
+		return message{}, false
+	}
+	sub.command = c.nth
+	c.sent = true
+	env := c.env
+	s.mu.Unlock()
+	return s.message(event{name: "command", data: map[string]any{"envelope": env}})
+}
+
+// nextBehind takes a project that may have events for a stream; "" when there is none.
+func (s *Server) nextBehind(sub *subscriber) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id := range sub.behind {
+		delete(sub.behind, id)
+		return id
+	}
+	return ""
+}
+
+// streamWriter writes to a stream piece by piece. Each has its own time: a slow reader takes as long as it
+// needs, and one that does not read at all holds nothing for long.
+type streamWriter struct {
+	s *Server
+	q *request
+	w http.ResponseWriter
+}
+
+var errOver = errors.New("the stream is over")
+
+// more gives the next piece its time. Looked at each time: a stream that is far behind has more to send when
+// it ends.
+func (sw streamWriter) more() error {
+	sw.s.mu.Lock()
+	defer sw.s.mu.Unlock()
+	if sw.q.ended || sw.s.now().After(sw.q.exp) {
+		return errOver
+	}
+	if err := sw.q.rc.SetWriteDeadline(time.Now().Add(sw.s.stall)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return err
+	}
+	return nil
+}
+
+func (sw streamWriter) Write(p []byte) (int, error) {
+	done := 0
+	for done < len(p) {
+		if err := sw.more(); err != nil {
+			return done, err
+		}
+		n, err := sw.w.Write(p[done:min(done+streamPiece, len(p))])
+		done += n
+		if err != nil {
+			return done, err
+		}
+	}
+	return done, nil
+}
+
+// send writes one message, or only a comment when it has no name; false when the stream is over.
+func (sw streamWriter) send(m message) bool {
+	parts := [][]byte{[]byte("event: " + m.name + "\ndata: "), m.data, []byte("\n\n")}
+	if m.name == "" {
+		parts = [][]byte{[]byte(": ping\n\n")}
+	}
+	for _, part := range parts {
+		if _, err := sw.Write(part); err != nil {
+			return false
+		}
+	}
+	return sw.more() == nil && sw.q.rc.Flush() == nil
 }
 
 // Online tells whether a device has a stream open now.
@@ -99,9 +253,9 @@ func (s *Server) Online(kid string) bool {
 	return false
 }
 
-// stream: GET /v1/stream?projects=a,b&after=a:12,b:40. Events after each cursor are sent first,
-// then what comes; a project without a cursor gets only what comes. Without "projects", every
-// project. Commands waiting for this device come first.
+// stream: GET /v1/stream?projects=a,b&after=a:12,b:40. Events after each cursor, then what comes; a project
+// without a cursor gets only what comes. Without "projects", every project. What waits for this device, its
+// commands too, does not wait for the events before it.
 func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 	q := requestOf(r)
 	var projects map[string]bool
@@ -121,19 +275,20 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 			cursors[id] = n
 		}
 	}
-	sub := &subscriber{q: q, projects: projects, ch: make(chan event, streamBuffer)}
-	s.mu.Lock()
-	ended := q.ended
-	var err error
-	if !ended {
-		err = q.rc.SetWriteDeadline(time.Time{})
+	sub := &subscriber{q: q, projects: projects, wake: make(chan struct{}, 1), behind: map[string]bool{}}
+	out := streamWriter{s, q, w}
+	// Where it begins in each project: at the cursor, or with what comes from now on.
+	sent := s.store.LastEvents()
+	for id, after := range cursors {
+		if last, ok := sent[id]; ok && after < last {
+			sent[id] = after
+		}
 	}
-	s.mu.Unlock()
-	if ended {
+	switch err := out.more(); {
+	case errors.Is(err, errOver):
 		fail(w, http.StatusUnauthorized, "session expired")
 		return
-	}
-	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+	case err != nil:
 		fail(w, http.StatusInternalServerError, "cannot stream")
 		return
 	}
@@ -144,14 +299,13 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	// Register first, then replay: an event that arrives meanwhile may come twice (by seq the
-	// client keeps the first), never not at all.
 	s.mu.Lock()
 	if s.streams[kid] == nil {
 		s.streams[kid] = map[*subscriber]struct{}{}
 	}
 	s.opened++
 	sub.at = s.opened
+	q.held += streamHeld
 	s.endOldStreams(kid)
 	s.streams[kid][sub] = struct{}{}
 	s.mu.Unlock()
@@ -163,60 +317,47 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 		}
 		s.mu.Unlock()
 	}()
+	// It is told of new events from here on. Each project is looked at once: what came meanwhile is there.
+	now := s.store.LastEvents()
+	s.mu.Lock()
+	for id := range now {
+		if sub.wants(id) {
+			sub.behind[id] = true
+		}
+	}
+	s.mu.Unlock()
 
+	hello, _ := s.message(event{name: "hello", data: map[string]any{"kid": kid, "hub": s.cfg.HubID, "at": s.now().UnixMilli()}})
+	if !out.send(hello) {
+		return
+	}
 	// The session's end is the stream's too: the device signs in again and comes back with its cursors.
 	over := time.NewTimer(q.exp.Sub(s.now()))
 	defer over.Stop()
-	write := func(e event) bool {
-		// Looked at each time: a stream that is far behind has more to send when it ends.
-		select {
-		case <-q.done:
-			return false
-		default:
-		}
-		if s.now().After(q.exp) {
-			return false
-		}
-		raw, err := json.Marshal(e.data)
-		if err != nil {
-			return true
-		}
-		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.name, raw); err != nil {
-			return false
-		}
-		return q.rc.Flush() == nil
-	}
-	if !write(event{name: "hello", data: map[string]any{"kid": kid, "hub": s.cfg.HubID, "at": s.now().UnixMilli()}}) {
-		return
-	}
-	for id, after := range cursors {
-		if !sub.wants(id) {
-			continue
-		}
-		for {
-			recs, last, err := s.store.EventsAfter(id, after, 1000)
-			if err != nil {
-				break
-			}
-			for _, rec := range recs {
-				if !write(event{name: "event", data: map[string]any{"project": id, "seq": rec.Seq, "at": rec.At, "origin": rec.Origin, "oid": rec.Oid, "event": rec.Event}}) {
-					return
-				}
-				after = rec.Seq
-			}
-			if after >= last || len(recs) == 0 {
-				break
-			}
-		}
-	}
-	for _, c := range s.waitingFor(kid) {
-		if !write(event{name: "command", data: map[string]any{"envelope": c}}) {
-			return
-		}
-	}
 	ping := time.NewTicker(keepAlive)
 	defer ping.Stop()
 	for {
+		m, some := s.next(sub)
+		if some && !out.send(m) {
+			return
+		}
+		// In turn with some events: neither holds the other up on a slow connection.
+		if id := s.nextBehind(sub); id != "" {
+			last, ok := s.sendEvents(out, id, sent[id])
+			if !ok {
+				return
+			}
+			if last > sent[id] {
+				sent[id] = last
+				s.mu.Lock()
+				sub.behind[id] = true
+				s.mu.Unlock()
+			}
+			continue
+		}
+		if some {
+			continue
+		}
 		select {
 		case <-r.Context().Done():
 			return
@@ -225,15 +366,33 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 		case <-over.C:
 			return
 		case <-ping.C:
-			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil || q.rc.Flush() != nil {
+			if !out.send(message{}) {
 				return
 			}
-		case e := <-sub.ch:
-			if !write(e) {
-				return
-			}
+		case <-sub.wake:
 		}
 	}
+}
+
+// sendEvents sends a project's next events after a number, read from the disk for it, and tells the last one's.
+// False when the stream is over; so it is when they cannot be read, or the device would never know of a gap.
+func (s *Server) sendEvents(out streamWriter, id string, after int64) (int64, bool) {
+	recs, _, err := s.store.eventsAfter(id, after, maxEventsBatch, streamPage)
+	if errors.Is(err, errNotFound) {
+		return after, true
+	}
+	if err != nil {
+		s.log.Printf("could not read the events of %s for a stream: %v", id, err)
+		return after, false
+	}
+	for _, rec := range recs {
+		m, ok := s.message(event{name: "event", data: map[string]any{"project": id, "seq": rec.Seq, "at": rec.At, "origin": rec.Origin, "oid": rec.Oid, "event": rec.Event}})
+		if ok && !out.send(m) {
+			return after, false
+		}
+		after = rec.Seq
+	}
+	return after, true
 }
 
 // --- commands ------------------------------------------------------------------------------
@@ -289,32 +448,26 @@ func (s *Server) postCommand(w http.ResponseWriter, r *http.Request, kid string)
 		fail(w, http.StatusTooManyRequests, "too many commands wait for that device")
 		return
 	}
-	c := &command{jti: p.Jti, from: kid, to: p.Aud, exp: p.Exp, env: req.Envelope, size: size}
+	s.posted++
+	c := &command{jti: p.Jti, nth: s.posted, from: kid, to: p.Aud, exp: p.Exp, env: req.Envelope, size: size}
 	s.commands[p.Jti] = c
+	c.sent = s.moreCommands(p.Aud)
 	s.mu.Unlock()
-	if s.to(p.Aud, event{name: "command", data: map[string]any{"envelope": req.Envelope}}) {
-		s.mu.Lock()
-		c.sent = true
-		s.mu.Unlock()
-	}
 	s.audit(r, kid, "sent a command", map[string]any{"to": p.Aud, "jti": p.Jti})
 	send(w, http.StatusAccepted, map[string]any{"jti": p.Jti, "delivered": s.Online(p.Aud)})
 }
 
-// waitingFor: commands for a device that it has no result for and that are still valid.
-func (s *Server) waitingFor(kid string) []envelope.Envelope {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := s.now()
-	s.dropOldCommands(now)
-	var out []envelope.Envelope
+// commandFor: the next command for a device that it has no result for and that is still valid; nil when there
+// is none (s.mu held).
+func (s *Server) commandFor(kid string, after int64) *command {
+	s.dropOldCommands(s.now())
+	var next *command
 	for _, c := range s.commands {
-		if c.to == kid && c.result == nil && c.exp >= now.UnixMilli() {
-			out = append(out, c.env)
-			c.sent = true
+		if c.to == kid && c.result == nil && c.nth > after && (next == nil || c.nth < next.nth) {
+			next = c
 		}
 	}
-	return out
+	return next
 }
 
 // dropOldCommands forgets expired commands with no result, and results kept long enough (s.mu held).

@@ -569,7 +569,15 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 }
             }.getOrNull()
         }
-        _state.update { it.copy(devices = shown) }
+        // Who goes with whom, when the key that asks for the person takes one out: that key signs it.
+        val by = strong?.kid.orEmpty()
+        val from = listed.mapNotNull { d -> runCatching { deviceId(d.jwk) to d.approvedBy }.getOrNull() }.toMap()
+        val all = shown.map { d ->
+            val out = goesWith(d.kid, by, from) + d.kid
+            val along = shown.filter { it.kid in out && it.kid != d.kid }
+            d.copy(along = along, stranded = along.any { it.own } && shown.none { it.kid !in out && it.kid != by && (it.computer || it.strong) })
+        }
+        _state.update { it.copy(devices = all) }
     }
 
     /** While a computer has not let the second key in: it stays registered, and the hub's list is looked at now and then. */
@@ -906,11 +914,14 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     override suspend fun turnOffStrong(hereOnly: Boolean): Boolean {
         if (hereOnly) return true.also { strong?.forget() }
         return withStrong { s, h ->
-            s.turnOff()
+            s.turnOff(goWithStrong())
             refreshQuietly(h)
             true
         } == true
     }
+
+    /** The devices this phone's fingerprint key let in. */
+    private fun goWithStrong() = _state.value.devices.find { it.own && it.strong }?.along.orEmpty()
 
     override suspend fun findDevice(code: String): Newcomer? = withStrong { _, h ->
         val typed = parseDeviceCode(code) ?: throw NoticeException(Say.NotACode)
@@ -924,7 +935,11 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     // Named as this phone knows it now, not as the screen had it.
     override suspend fun takeOut(device: DeviceView): Boolean =
-        change(Say.DeviceOut) { it.takeOut(_state.value.devices.find { d -> d.kid == device.kid } ?: throw NoticeException(Say.NoSuchDevice)) }
+        change(Say.DeviceOut) {
+            val out = it.takeOut(_state.value.devices.find { d -> d.kid == device.kid } ?: throw NoticeException(Say.NoSuchDevice))
+            // The list is read again after this, but not by a phone that went too: the hub gives it nothing more.
+            _state.update { s -> s.copy(devices = s.devices.filter { d -> d.kid !in out }) }
+        }
 
     private suspend fun change(done: Say, work: suspend (Strong) -> Unit): Boolean = withStrong { s, h ->
         work(s)
@@ -1025,7 +1040,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             // The other key has its own place on the hub. When the person does not confirm, it stays listed there, but it is
             // deleted here with everything else, and nobody can sign with it any more.
             try {
-                if (strong?.view?.value?.on == true) strong.turnOff()
+                if (strong?.view?.value?.on == true) strong.turnOff(goWithStrong())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

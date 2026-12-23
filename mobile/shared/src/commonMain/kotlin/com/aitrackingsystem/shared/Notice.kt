@@ -26,6 +26,9 @@ enum class Say {
     /** The hub refused; "detail": its words. */
     HubRefused,
 
+    /** The hub took no device out: none that can approve others would be left. */
+    NobodyLeft,
+
     /** The hub refused, because this phone's clock is wrong: UiState.clock says how. */
     ClockWrong,
 

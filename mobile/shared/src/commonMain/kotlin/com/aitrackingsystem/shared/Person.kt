@@ -37,10 +37,10 @@ sealed interface Confirm {
     data class LetIn(val name: String, val code: String, val computer: Boolean, val strong: Boolean) : Confirm
 
     /** "name" null: no device this phone trusts has vouched for it, so nothing is known of it but its code. */
-    data class TakeOut(val name: String?, val code: String, val computer: Boolean) : Confirm
+    data class TakeOut(val name: String?, val code: String, val computer: Boolean, val along: List<DeviceView> = emptyList(), val stranded: Boolean = false) : Confirm
 
-    /** The key takes itself out. */
-    data object TurnOff : Confirm
+    /** The key takes itself out, and with it the devices it let in. */
+    data class TurnOff(val along: List<DeviceView> = emptyList()) : Confirm
 }
 
 /** What the person confirms with an answer, made from what the board says. */
@@ -64,7 +64,7 @@ fun seenText(s: String): String = buildString {
 
 fun Newcomer.confirm() = Confirm.LetIn(name, code, computer, strong)
 
-fun DeviceView.confirm() = Confirm.TakeOut(name.takeIf { known }, code, computer)
+fun DeviceView.confirm() = Confirm.TakeOut(name.takeIf { known }, code, computer, along, stranded)
 
 /** The key does not work any more: the phone's fingerprints or faces have changed since it was made. */
 class KeyGone : Exception("the key is not usable any more")

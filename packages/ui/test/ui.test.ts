@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createElement, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { addDevice, Connected, newDevice, NoKey, SureNewDevice } from "../src/components/Cloud.tsx";
+import { addDevice, Connected, newDevice, NoKey, revokeDevice, SureNewDevice, SureOut } from "../src/components/Cloud.tsx";
 import { useNow } from "../src/components/Info.tsx";
 import { splitReport } from "../src/components/Markdown.tsx";
 import { tasksWithPerson } from "../src/components/PersonControl.tsx";
@@ -821,6 +821,29 @@ describe("live timers", () => {
       expect(seen).toEqual(["closed 00:02", "open 00:21"]);
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("revoking a device on the cloud screen", () => {
+  const pad: CloudDevice = { kid: "d_pad", name: "hub's name", kind: "app", state: "active", trusted: { name: "Pad", by: "you" } };
+  const asks = (what: "untrust" | "revoke", along: string[], lang: Lang) =>
+    renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(SureOut, { what, along, busy: false, onYes: () => undefined, onNo: () => undefined })));
+
+  it("names those that go with it, and stays short when it goes alone", () => {
+    expect(asks("revoke", ["Laptop", "Watch"], "en")).toContain("Devices approved through it are revoked with it: Laptop, Watch.");
+    expect(asks("revoke", ["Laptop", "Watch"], "tr")).toContain("Onun üzerinden onaylanan cihazlar da birlikte iptal edilir: Laptop, Watch.");
+    for (const html of [asks("revoke", [], "tr"), asks("untrust", ["Laptop"], "tr")]) expect(html).not.toContain("birlikte");
+    expect(asks("revoke", [], "tr")).toContain("Bütün bilgisayarlarda iptal edilsin mi?");
+  });
+
+  it("says what came of it: done, not reached, or refused and what to do", async () => {
+    const t = translator("tr");
+    const with_ = (r: { hub: boolean; error?: string }) => revokeDevice({ cloudRevoke: async () => r }, pad, t);
+    expect(await with_({ hub: true })).toBe("Pad iptal edildi.");
+    expect(await with_({ hub: false, error: "The hub cannot be reached: fetch failed" })).toContain("hub'a ulaşılamadı");
+    for (const said of ["no device that can approve others would be left: approve another computer first, or revoke this one from there", "the last active device cannot be revoked"]) {
+      await expect(with_({ hub: false, error: `The hub: ${said}` })).rejects.toThrow(/Pad cihazına güvenmiyor ama cihaz hub'da duruyor.*Önce başka bir bilgisayar onayla, sonra yeniden dene\.$/);
     }
   });
 });

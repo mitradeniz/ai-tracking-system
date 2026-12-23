@@ -19,7 +19,20 @@ data class HubDevice(
     val approval: Envelope? = null,
     val revocation: Envelope? = null,
     val strong: Boolean = false,
+    /** The id of the device that let it in, as the hub has it. Only for saying who goes with whom: nothing is trusted by it. */
+    val approvedBy: String? = null,
 )
+
+/**
+ * The devices that the hub takes out together with "kid" when "by" signs that: those it let in, and those let in by them, also
+ * through one that is out already. "by" stays, and so do those it let in. "approvedBy": who let each device of the hub's list in.
+ * The hub's own rule (Revoke in hub/server/store.go), said before the person confirms; protocol/vectors/revoke.json holds for both.
+ */
+fun goesWith(kid: String, by: String, approvedBy: Map<String, String?>): Set<String> {
+    val out = mutableSetOf(kid)
+    do { val more = approvedBy.filter { (k, from) -> k !in out && k != by && from != null && from in out }.keys } while (out.addAll(more))
+    return out - kid
+}
 
 /** "via" of a computer whose code the person typed on this phone; else it is the id of the device that approved it. */
 private const val TYPED = "typed"

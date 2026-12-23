@@ -6,6 +6,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -66,13 +67,24 @@ const (
 	maxEventsBatch  = 500
 	maxLeaseTTL     = 60 * time.Second
 	resultKeep      = 10 * time.Minute
-	streamBuffer    = 512
 	keepAlive       = 25 * time.Second
 	maxCommandQueue = 200      // from one device to another
 	maxCommandBytes = 16 << 20 // of a device's commands and their results
 	maxStreams      = 8        // of a device: the oldest ends for a new one
-	// maxHeld is how much a device's requests may hold in memory at a time: what it sends and what it is sent.
-	maxHeld = 32 << 20
+	// maxHeld is how much a device's requests and streams may hold in memory at a time: what it sends and what
+	// it is sent.
+	maxHeld = 64 << 20
+	// copies: how often the hub has a body in its memory at once while it reads, checks and saves it, or an answer
+	// while it writes it.
+	copies = 4
+	// A stream holds this much itself, for the events it sends just now, and what waits for it, up to maxWaiting.
+	streamHeld = 512 << 10
+	maxWaiting = 1 << 20
+	streamPage = 64 << 10 // of events read at once for a stream, or one that is larger
+	// A stream ends when a piece of it is not taken in this time. The devices take a silent connection for dead
+	// after a minute too.
+	streamPiece = 16 << 10
+	streamStall = time.Minute
 	// endGrace is how long an answer or a stream that is ended may still take to say so.
 	endGrace = 2 * time.Second
 )
@@ -144,13 +156,14 @@ func (s *Server) endRequests(own *request, match func(*request) bool) {
 	}
 }
 
-// holds counts what a request keeps in memory until it is answered. Too much for its device: it is refused,
-// and the device asks again. One alone always passes.
+// holds counts what a request keeps in memory until it is answered: so many bytes, as often as they are there.
+// Too much for its device: it is refused, and the device asks again. One alone always passes.
 func (s *Server) holds(w http.ResponseWriter, r *http.Request, n int) bool {
 	own, ok := r.Context().Value(requestKey{}).(*request)
 	if !ok {
 		return true // of who is not signed in: small, and few
 	}
+	n *= copies
 	s.mu.Lock()
 	var others int64
 	for q := range s.requests {
@@ -176,6 +189,7 @@ type challenge struct {
 
 type command struct {
 	jti      string
+	nth      int64 // the later it came the larger
 	from     string
 	to       string
 	exp      int64
@@ -229,6 +243,8 @@ type Server struct {
 	leases     map[string]*Lease
 	streams    map[string]map[*subscriber]struct{}
 	opened     int64 // streams so far
+	posted     int64 // commands so far
+	stall      time.Duration
 	limits     *limiter
 }
 
@@ -253,7 +269,7 @@ func New(cfg Config) (*Server, error) {
 		sessions:    map[string]session{}, requests: map[*request]struct{}{}, challenges: map[string]challenge{},
 		authSeen: envelope.NewNonceCache(100_000), cmdSeen: envelope.NewNonceCache(100_000),
 		commands: map[string]*command{}, leases: map[string]*Lease{}, streams: map[string]map[*subscriber]struct{}{},
-		limits: newLimiter(),
+		limits: newLimiter(), stall: streamStall,
 	}
 	store.SweepFiles(s.now())
 	if store.CountActive() == 0 {
@@ -418,7 +434,7 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, max int64, int
 		gos = a.ResponseWriter
 	}
 	r.Body = http.MaxBytesReader(gos, r.Body, max)
-	raw, err := io.ReadAll(r.Body)
+	raw, err := readAll(r.Body, min(r.ContentLength, max+1))
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
@@ -433,6 +449,17 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, max int64, int
 		return false
 	}
 	return true
+}
+
+// readAll is io.ReadAll for a body that says how long it is (more than 0): read into its place, not into ever
+// larger ones.
+func readAll(body io.Reader, size int64) ([]byte, error) {
+	if size <= 0 {
+		return io.ReadAll(body)
+	}
+	raw := make([]byte, size)
+	n, err := io.ReadFull(body, raw)
+	return raw[:n], err
 }
 
 func send(w http.ResponseWriter, status int, value any) {
@@ -937,7 +964,7 @@ func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) 
 	}
 	jwk, _ := s.store.ActiveKey(kid)
 	for _, e := range req.Events {
-		raw := []byte(strings.TrimSpace(string(e.Event)))
+		raw := bytes.TrimSpace(e.Event)
 		if e.Oid == "" || len(e.Oid) > 128 || len(raw) > maxEventBytes || !envelope.VerifySealed(raw, kid, jwk, id, "event:"+e.Oid) {
 			fail(w, http.StatusBadRequest, "each event needs an oid (up to 128 characters) and content closed and signed by this device for it (up to 128 KB)")
 			return
@@ -953,8 +980,8 @@ func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) 
 		return
 	}
 	// Those saved before one failed too: when the device sends them all again, they are not new any more.
-	for _, rec := range added {
-		s.broadcast(id, event{name: "event", data: map[string]any{"project": id, "seq": rec.Seq, "at": rec.At, "origin": rec.Origin, "oid": rec.Oid, "event": rec.Event}})
+	if len(added) > 0 {
+		s.moreEvents(id)
 	}
 	if errors.Is(err, ErrFull) {
 		fail(w, http.StatusInsufficientStorage, "no room for more events")
@@ -1057,7 +1084,7 @@ func (s *Server) putDoc(w http.ResponseWriter, r *http.Request, kid string) {
 	if !s.readBody(w, r, maxDocBody, &req) {
 		return
 	}
-	body := []byte(strings.TrimSpace(string(req.Body)))
+	body := bytes.TrimSpace(req.Body)
 	// With its key, not only with a session: what is there stays until the device itself signed the next.
 	if jwk, _ := s.store.ActiveKey(kid); !envelope.VerifySealed(body, kid, jwk, id, "doc:"+name) {
 		fail(w, http.StatusBadRequest, `"body" must be content closed and signed by this device for this document`)

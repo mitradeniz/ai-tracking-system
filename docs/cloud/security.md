@@ -133,11 +133,15 @@ own key is a file of the same user. With a Developer ID certificate this is wort
 - Limits: request size (16 KB without a session, else 1 MB, events 4 MB, documents 8 MB), 500 events per request, 128 KB per event,
   images 8 MB, a day at most and 200 at a time,
   rate limits per address (open endpoints) and per device, 200 waiting commands from one device to another,
-  what a device may have open, waiting or on its way at a time,
+  what a device may have open, waiting or on its way at a time, counted as the memory it takes,
   security headers (CSP `default-src 'none'`, `nosniff`, `DENY` framing, `no-store`, HSTS behind TLS).
 - **What it keeps has an end**, per project and in all, and the oldest makes room
   ([the numbers](protocol.md#what-the-hub-keeps)). A device that is in can still push out old copies and use up room
   until it is taken out; it cannot use up the server, and the last revision of a document stays.
+- **Whoever does not read does not fill its memory.** Events and commands are read when they are sent, what else waits
+  for a stream has a limit, and a stream that is not read for a minute ends. A device can hold about 64 MB with its streams and
+  requests and 16 MB with its commands, whatever it does. That is for each device: whoever may let others in can bring
+  more of them.
 - **Only a computer manages a project and writes its documents.** A phone does not get the lead, nor does its asking
   count as another computer that waits. Which device is a computer is what the one that let it in signed.
 
@@ -244,6 +248,9 @@ A phone has another key besides those it signs with: the one that *opens* what i
 - **Passkeys** for signing in from a browser on the final domain (`aitrackingsystem.com`).
 - **Strong keys on an iPhone**: the iOS part has a key for it that has never been compiled. On Android they work,
   see [the phone's two keys](#the-phones-two-keys).
+- **The hub's word about who let whom in is only shown.** The apps name the devices that go with one by the hub's own list
+  (`approvedBy`). A hub that lies there can hide a name from the person; whom the computers stop trusting they go on deciding by the signed
+  approvals.
 - **When the only computer is lost** and no phone has a strong key, nobody can let a new computer in: start the hub
   with an empty data folder (it makes a new setup code) and pair the devices again. What the hub had were copies.
 - **A separate macOS user** for chats, and a computer-side limit on folders and access.

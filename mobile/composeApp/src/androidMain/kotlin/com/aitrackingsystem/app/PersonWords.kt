@@ -2,6 +2,7 @@ package com.aitrackingsystem.app
 
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.Confirm
+import com.aitrackingsystem.shared.DeviceView
 import com.aitrackingsystem.shared.PersonWords
 import org.jetbrains.compose.resources.getString
 
@@ -39,10 +40,19 @@ suspend fun personWords(what: Confirm, settings: Settings): PersonWords {
         )
         is Confirm.TakeOut -> PersonWords(
             getString(if (what.name == null) Res.string.finger_take_out_unknown else if (what.computer) Res.string.finger_take_out_computer else Res.string.finger_take_out),
-            what.name, what.code, if (what.name == null) getString(Res.string.finger_unknown) else null, cancel,
+            what.name, what.code, (listOfNotNull(if (what.name == null) getString(Res.string.finger_unknown) else null) + along(what.along, what.stranded)).joinToString("\n").ifEmpty { null }, cancel,
         )
-        Confirm.TurnOff -> PersonWords(getString(Res.string.finger_turn_off), cancel = cancel, own = true)
+        is Confirm.TurnOff -> PersonWords(getString(Res.string.finger_turn_off), text = along(what.along).joinToString("\n").ifEmpty { null }, cancel = cancel, own = what.along.isEmpty())
     }
+}
+
+/** As alongText, for the dialog. */
+private suspend fun along(devices: List<DeviceView>, stranded: Boolean = false): List<String> {
+    val names = devices.filter { !it.own }.map { if (it.known) it.name else getString(Res.string.device_unknown_code, it.code) }
+    return listOfNotNull(
+        if (names.isEmpty()) null else getString(Res.string.device_along, names.joinToString(", ")),
+        if (devices.none { it.own }) null else getString(if (stranded) Res.string.device_along_stranded else Res.string.device_along_own),
+    )
 }
 
 /** In the dialog, when all of it was on a page before. */

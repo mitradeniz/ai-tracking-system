@@ -34,9 +34,13 @@ data class StrongView(val stage: Stage, val able: Biometry, val code: String = "
 /**
  * A device the hub lets in. The code is made from its key. Its name and what it is come from this phone's own list, where a
  * device that this phone trusts has signed them. "known" false: it is not in that list, and the hub's word for it is not repeated.
- * "own": one of this phone's two keys.
+ * "own": one of this phone's two keys. "along": the devices that go with it when this phone's fingerprint key takes it out, as they
+ * were let in through it; the phone itself can be one of them. "stranded": then nobody would be left to let the phone in again.
  */
-data class DeviceView(val kid: String, val name: String, val code: String, val computer: Boolean, val strong: Boolean, val own: Boolean = false, val known: Boolean = true)
+data class DeviceView(
+    val kid: String, val name: String, val code: String, val computer: Boolean, val strong: Boolean, val own: Boolean = false, val known: Boolean = true,
+    val along: List<DeviceView> = emptyList(), val stranded: Boolean = false,
+)
 
 /** A device that waits to be let in, found by the code the person read on its screen. */
 data class Newcomer(val kid: String, val name: String, val kind: String, val strong: Boolean, val jwk: Jwk, val code: String) {
@@ -184,11 +188,12 @@ class Strong(
 
     suspend fun letIn(device: Newcomer) = device.confirm().let { what -> signing(what) { it.approve(device, what) } }
 
-    suspend fun takeOut(device: DeviceView) = device.confirm().let { what -> signing(what) { it.revoke(device.kid, what) } }
+    /** Returns all that went. */
+    suspend fun takeOut(device: DeviceView): Set<String> = device.confirm().let { what -> signing(what) { it.revoke(device.kid, what) } }
 
-    /** Takes itself out on the hub, and forgets the key. */
-    suspend fun turnOff() {
-        signing(Confirm.TurnOff) { it.revokeSelf() }
+    /** Takes itself out on the hub, and forgets the key. "along": the devices that go with it. */
+    suspend fun turnOff(along: List<DeviceView>) {
+        signing(Confirm.TurnOff(along)) { it.revokeSelf(Confirm.TurnOff(along)) }
         forget()
     }
 

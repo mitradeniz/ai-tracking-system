@@ -308,6 +308,8 @@ export interface CloudDevice {
   /** "unconfirmed": paired as a computer before the person was asked whether it is one. */
   trusted?: { name: string; strong?: boolean; computer?: boolean; unconfirmed?: boolean; by: string };
   strong?: boolean;
+  /** The ids of the devices that go with it when it is revoked here. */
+  with?: string[];
 }
 
 /** What the person says about a device they let in; the device's own word does not count. */

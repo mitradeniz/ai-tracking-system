@@ -260,6 +260,7 @@ private fun noticeText(say: Say) = when (say) {
     Say.Unreachable -> Res.string.say_unreachable
     Say.HubBusy -> Res.string.say_hub_busy
     Say.HubRefused -> Res.string.say_hub_refused
+    Say.NobodyLeft -> Res.string.say_nobody_left
     Say.ClockWrong -> Res.string.say_clock
     Say.NotSent -> Res.string.say_not_sent
     Say.NoComputer -> Res.string.say_no_computer
