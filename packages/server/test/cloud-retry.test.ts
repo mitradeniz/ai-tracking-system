@@ -1,12 +1,24 @@
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { boxJson, newPayload, peekPayload, signEnvelope, type Envelope, type PublicJwk } from "@aitrack/core";
 import { CloudAdmin } from "../src/cloud/admin.ts";
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { clockOff, CloudNode, deviceKey, HubClient, NodeFiles, readEvents, type NodeActions } from "../src/cloud/node.ts";
 import { go, noTasks, startHub, until, type TestHub } from "./hub.ts";
+
+/** Collects garbage, as Node does by itself some time. */
+async function collect() {
+  setFlagsFromString("--expose-gc");
+  const gc = runInNewContext("gc") as () => void;
+  for (let i = 0; i < 3; i += 1) {
+    gc();
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
 
 // Against the real Go hub, over a way to it that a test can close. No test waits for a time to pass: the
 // node's timer is the test's own, which runs what waits when the test says so.
@@ -41,8 +53,9 @@ describe.skipIf(!go)("what did not reach the hub", () => {
     await boss.approve({ kid: key.kid, name, kind: "node", jwk: key.jwk });
 
     // "line": the connection of the stream there is now; dead, it brings nothing more, and nobody is told.
+    // "left": the node let go of it. "deaf": fetch does not hear that a request is called off.
     // "hubAhead": how far the time in the hub's answers is ahead of the real one (ms).
-    const way = { closed, asked: [] as string[], refused: [] as string[], line: { dead: false }, hubAhead: 0 };
+    const way = { closed, asked: [] as string[], refused: [] as string[], line: { dead: false, left: false }, deaf: false, hubAhead: 0 };
     const over: typeof fetch = async (input, init) => {
       const at = `${init?.method ?? "GET"} ${new URL(String(input)).pathname.slice("/v1/".length)}`;
       way.asked.push(at);
@@ -52,12 +65,12 @@ describe.skipIf(!go)("what did not reach the hub", () => {
       if (how === "down" || how === "lost") throw new TypeError("fetch failed");
       if (how === "silent") return new Promise((_, failed) => init!.signal!.addEventListener("abort", () => failed(init!.signal!.reason)));
       if (how !== null) return new Response(JSON.stringify({ error: how === 429 ? "too many requests" : "no" }), { status: how });
-      const res = await fetch(input, init);
+      const res = await fetch(input, way.deaf ? { ...init, signal: null } : init);
       const headers = new Headers(res.headers);
       headers.set("date", new Date(Date.parse(headers.get("date")!) + way.hubAhead).toUTCString());
       if (at !== "GET stream" || !res.body) return new Response(res.body, { status: res.status, headers });
-      const line = (way.line = { dead: false });
-      const pass = new TransformStream<Uint8Array, Uint8Array>({ transform: (piece, on) => (line.dead ? undefined : on.enqueue(piece)) });
+      const line = (way.line = { dead: false, left: false });
+      const pass = new TransformStream<Uint8Array, Uint8Array>({ transform: (piece, on) => (line.dead ? undefined : on.enqueue(piece)), cancel: () => void (line.left = true) });
       return new Response(res.body.pipeThrough(pass), { status: res.status, headers });
     };
     const alarms: Array<{ ring: () => void; ms: number }> = [];
@@ -650,6 +663,37 @@ describe.skipIf(!go)("what did not reach the hub", () => {
         expect(await mi.answer(during)).toEqual({ ok: true, detail: "read: During the sleep" });
         expect(mac.ran).toEqual(["Before the sleep", "During the sleep"]);
         expect(mac.way.asked.filter((at) => at === "GET stream")).toHaveLength(2);
+      } finally {
+        mac.node.stop();
+      }
+    });
+
+    // Node 22 forgets the signal of a request once it collects garbage (nodejs/undici#4627): woken up, or
+    // after a minute of silence, the node went on reading from a connection that brought nothing more.
+    it.each(["fetch does not hear of it", "garbage was collected since it was opened"])("is given up also when %s", { timeout: 30_000 }, async (why) => {
+      const garbage = why.startsWith("garbage");
+      const mac = await computer(garbage ? "garbage" : "deaf", [], undefined, true);
+      const opened = () => mac.way.asked.filter((at) => at === "GET stream").length;
+      /** A connection that is open, and what became of its signal. */
+      const open = async (n: number) => {
+        await until(() => opened() === n && mac.node.status().connected).catch(() => expect(`${opened()} opened`).toBe(`${n} opened`));
+        await waits(mac, 60_000);
+        if (garbage) await collect();
+        return mac.way.line;
+      };
+      try {
+        mac.way.deaf = !garbage;
+        // The first one was opened before that.
+        if (!garbage) mac.node.wake();
+        const n = garbage ? 1 : 2;
+        const slept = await open(n);
+        mac.node.wake();
+        const silent = await open(n + 1);
+        await ring(mac, 60_000);
+        await ring(mac, 1000);
+        await open(n + 2);
+        // Nor does the hub go on sending into the old ones.
+        if (!garbage) expect([slept.left, silent.left, mac.way.line.left]).toEqual([true, true, false]);
       } finally {
         mac.node.stop();
       }
