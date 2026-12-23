@@ -22,6 +22,8 @@ services:
       # Behind Caddy only: the client's address comes from X-Forwarded-For, and HTTPS is on.
       AITRACK_HUB_TRUST_PROXY: "1"
       AITRACK_HUB_HSTS: "1"
+      # Near this Go clears its memory more often, instead of running into mem_limit below.
+      GOMEMLIMIT: 400MiB
     volumes:
       - hub-data:/data
     read_only: true

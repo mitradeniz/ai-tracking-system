@@ -637,7 +637,8 @@ export class CommandRunner {
     if (!policy.allow.includes(cmd.action)) return { ...base, ok: false, code: "refused", detail: `refused: ${cmd.action} is not allowed on this computer` };
     if (policy.projects?.length && !policy.projects.includes(cmd.project)) return { ...base, ok: false, code: "refused", detail: "refused: this computer does not take commands for that project" };
     if (cmd.action === "ping") return { ...base, ok: true, detail: "pong" };
-    const local = this.actions.projects().find((p) => p.hubId === cmd.project);
+    const [local, ...others] = this.actions.projects().filter((p) => p.hubId === cmd.project);
+    if (others.length) return { ...base, ok: false, code: "refused", detail: "refused: this computer has more than one project with that id" };
     if (!local) return { ...base, ok: false, code: "elsewhere", detail: "this computer does not have that project" };
     // The manager of a project is on one computer at a time, and it hands the tasks out: this one may not be
     // it any more. (Stopping is done by whoever is asked.)
@@ -658,13 +659,13 @@ export class CommandRunner {
         case "task.run":
           return { ...base, ok: true, detail: await this.actions.run(local.key, arg("task")) };
         case "task.reply":
-          return { ...base, ok: true, detail: await this.actions.tasks.reply(local.key, arg("task"), arg("text").slice(0, 20_000)) };
+          return { ...base, ok: true, detail: await this.actions.tasks.reply(local.key, arg("task"), arg("text").slice(0, 20_000), strong()) };
         case "task.answer":
           return { ...base, ok: true, detail: await this.actions.tasks.answer(local.key, given("task.answer"), strong()) };
         case "task.show":
           return { ...base, ok: true, detail: await this.actions.tasks.show(local.key, given("task.show").task) };
         case "task.later":
-          return { ...base, ok: true, detail: await this.actions.tasks.later(local.key, given("task.later")) };
+          return { ...base, ok: true, detail: await this.actions.tasks.later(local.key, given("task.later"), strong()) };
         case "task.stop":
           return { ...base, ok: true, detail: await this.actions.tasks.stop(local.key, given("task.stop").task) };
         case "task.handBack":
@@ -790,6 +791,8 @@ export interface CloudStatus {
   /** Why it is not connected, when it is not. */
   error?: string;
   problem?: HubProblem;
+  /** Names of projects here that have one id on the hub: nothing goes there for them. */
+  sameId?: string[];
 }
 
 /**
@@ -880,6 +883,8 @@ export class CloudNode {
   private lastError: string | undefined;
   private lastProblem: HubProblem | undefined;
   /** Why the trust list cannot be read, as it was said last. */
+  /** The projects with one id, as they were last said. */
+  private sameSaid = "";
   private listBroken?: string;
   /** Projects the hub knows (it is told once per start). */
   private told = new Set<string>();
@@ -954,13 +959,30 @@ export class CloudNode {
   }
 
   status(): CloudStatus {
+    const { same } = this.projects();
     return {
       hub: this.config.hub,
       name: this.config.name,
       kid: this.client.key.kid,
       connected: this.connected,
       ...(!this.connected && this.lastError && { error: this.lastError, ...(this.lastProblem && { problem: this.lastProblem }) }),
+      ...(same.length && { sameId: same.map((p) => p.name) }),
     };
+  }
+
+  /**
+   * The projects that go to the hub. Not those that share an id there (a copied plan, or ids the hub writes
+   * alike): they would write over each other, and a command could not say which one it means.
+   */
+  private projects(): { own: ReturnType<NodeActions["projects"]>; same: ReturnType<NodeActions["projects"]> } {
+    const all = this.actions.projects();
+    const count = new Map<string, number>();
+    for (const p of all) count.set(p.hubId, (count.get(p.hubId) ?? 0) + 1);
+    const same = all.filter((p) => count.get(p.hubId)! > 1);
+    const names = same.map((p) => p.name).join(", ");
+    if (names !== this.sameSaid && names) this.log(`cloud: these projects have the same id, so none of them goes to the hub: ${names}`);
+    this.sameSaid = names;
+    return { own: all.filter((p) => count.get(p.hubId) === 1), same };
   }
 
   /** Its session with the hub, for what else this app asks there (admin.ts). */
@@ -1048,7 +1070,7 @@ export class CloudNode {
     this.retrying = null;
     if (!this.connected) return;
     const list = this.held.has(DEVICES);
-    const keys = this.actions.projects().filter((p) => this.held.has(`${p.hubId}/keys`));
+    const keys = this.projects().own.filter((p) => this.held.has(`${p.hubId}/keys`));
     this.held.clear();
     if (list) await this.attempt(DEVICES, () => this.lookAtDevices());
     // Before all else: somebody waits for them, and not for long.
@@ -1153,7 +1175,7 @@ export class CloudNode {
     try {
       do {
         this.pushAgain = false;
-        for (const p of this.actions.projects()) {
+        for (const p of this.projects().own) {
           await this.attempt(`${p.hubId}/events`, async () => {
             await this.tell(p.hubId);
             await this.pusher.push(p.key, p.hubId);
@@ -1176,7 +1198,7 @@ export class CloudNode {
     try {
       do {
         this.publishAgain = false;
-        for (const p of this.actions.projects()) {
+        for (const p of this.projects().own) {
           if (!this.lead.leads(p.hubId)) continue;
           await this.attempt(`${p.hubId}/board`, async () => {
             await this.tell(p.hubId);

@@ -1994,6 +1994,13 @@ describe("provider adapters", () => {
     expect(cursor.sessionId).toBeUndefined();
     const ask = buildInvocation({ runner: { ...base, provider: "cursor", access: "readonly", model: "auto" }, prompt: "P", cwd: "/w", newSessionId: "u" });
     expect(ask.args).toEqual(["-p", "--output-format", "stream-json", "--trust", "--workspace", "/w", "--mode", "ask", "P"]);
+    // A text that begins with "-" is still the prompt, and no option of the CLI.
+    for (const provider of ["copilot", "antigravity", "gemini", "cursor", "custom"] as const) {
+      const args = (prompt: string) => buildInvocation({ runner: { ...base, provider, access: "edit", command: "my-ai --ask {{prompt}}" }, prompt, cwd: "/w", newSessionId: "u" }).args;
+      const at = args("P").indexOf("P");
+      expect(at, provider).toBeGreaterThan(-1);
+      for (const text of ["--sandbox=disabled", "-x", "- one\n- two"]) expect(args(text), provider).toEqual(args("P").with(at, ` ${text}`));
+    }
     expect(() => buildInvocation({ runner: { ...base, provider: "manual" }, prompt: "P", cwd: "/w", newSessionId: "u" })).toThrow();
   });
 
@@ -4562,6 +4569,8 @@ describe("Terminal runs (computer use)", () => {
     // Words stay as they are; at any other sign a message is led in, so that nothing is a command.
     for (const words of ["Yes", "ığdır'a", "3 files", '"Red", please', "“Red”", "(b)", "- one\n- two", "`npm test`", "👍", "日本語", "exit the loop", "one\n!two\n/three", "a@b.com and @c"]) expect(asMessage(words)).toBe(words);
     for (const start of ["!", "/", "#", "@", "&", ":q", "?", "\\", "~", "$", "！", "／", "\u200b!"]) expect(asMessage(`${start}x`)).toBe(`Message: ${start}x`);
+    // A letter nobody sees is no word to begin with.
+    for (const c of ["\u3164", "\u115f", "\uffa0"]) expect(asMessage(`${c}/x`)).toBe(`Message: ${c}/x`);
     for (const word of ["exit", "Quit", " exit\n"]) expect(asMessage(word)).toBe(`Message: ${word.trim()}`);
     const keys = Array.from({ length: 0xa0 }, (_, i) => i).filter((i) => i < 0x20 || i > 0x7e);
     for (const k of keys) {
