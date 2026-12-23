@@ -2,6 +2,7 @@
 
 Newest first. Plan and decisions: docs/cloud/README.md; the person's plan notes are outside the repo.
 
+- **The documents follow the decisions.** Notifications on Android use no outside service: the phone stays connected to the hub and shows them itself. Several computers on one board come in 0.4.0. How SSH is closed is in `deploy.md` only; `security.md` says the rule.
 - **The launch script for a new server works as written.** Lightsail puts what is pasted into a script of its own that runs with `sh` (dash on Ubuntu), so the setup script stopped at `set -o pipefail`. `deploy.md` gives a few lines for `sh` that fetch it and run it with bash.
 - **The tests of the runners pass on a Mac too** (`packages/server/test/runners.test.ts`): two compared the temporary folder's link with its real path, the others counted on something being over already, or on a program starting in time. They had found three faults of the app: closing a Terminal window that had just opened could be taken for not closed (`windows.ts`), a program about to start when the app closed started anyway (`generate.ts`, `runs.ts`), and automatic dispatch could send a task the manager had just added before the manager did (`runs.ts`).
 - **A Mac keeps its keys in the Keychain** (`packages/server/src/cloud/keychain.ts`, `device-key.ts`, [what it protects from and what not](security.md#where-a-computer-keeps-its-keys)): the desktop app moves them out of `device.json` by itself, with the system's `security`; `keys.json` is closed with a key from the same item. Linux and `aitrack` without the app keep the file; `aitrack cloud …` reads what the app moved. A computer whose key cannot be read makes no new one, and leaves projects to the other computer that wants them. Tried with a Keychain made for the test: an old installation on the real hub stays the same device, and the move was killed at many moments without losing a key. Not tried: a locked login Keychain (macOS asks the person then).
@@ -39,7 +40,7 @@ Newest first. Plan and decisions: docs/cloud/README.md; the person's plan notes 
 ## Next
 
 - The desktop app takes *Needs you* from `packages/core/src/needs.ts` instead of its own copy (`packages/ui/src/waiting.ts`), and with it that an answer in words closes the question.
-- The phone: strong keys on Android; notifications.
-- Pull other computers' events into this computer's board; plans as hub documents.
-- Notifications: ntfy / UnifiedPush now, APNs once there is an Apple Developer account.
+- Notifications on Android, part of the phone's first release: no outside service, the phone stays connected to the hub and shows them itself.
+- The phone: strong keys on Android.
+- 0.4.0: pull other computers' events into this computer's board; plans as hub documents.
 - Passkeys on aitrackingsystem.com; separate macOS user for chats.

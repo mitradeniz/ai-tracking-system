@@ -56,8 +56,8 @@ What it does now:
 - Everything is a command signed by the phone, closed for that computer and checked by it (docs/cloud/protocol.md).
 - Live updates over the hub's stream while the app is open.
 
-Not yet: strong keys (Face ID / fingerprint on every signature) on Android, notifications (ntfy /
-UnifiedPush first, APNs once there is an Apple Developer account).
+Not yet: strong keys (Face ID / fingerprint on every signature) on Android; notifications. On
+Android these need no outside service: the app stays connected to the hub in the background and shows them itself.
 
 ## Layout
 

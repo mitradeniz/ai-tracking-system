@@ -77,8 +77,8 @@ own control token is a file of the same user. With a Developer ID certificate th
 
 - Go standard library only: no third-party code on the internet-facing part. Tests and `govulncheck` run locally: `npm run test:hub`, `npm run audit:hub` (no CI runners).
 - Runs as a static binary on a distroless, non-root image with a read-only root file system and no
-  capabilities, behind Caddy (HTTPS). Only Caddy's ports are open; SSH is reached through a private
-  network (Tailscale), not the internet.
+  capabilities, behind Caddy (HTTPS). Only Caddy's ports are open to everyone. The way in to
+  manage the server (SSH) is never left open to the internet; [Running the hub](deploy.md) says how to restrict it.
 - Data in plain files under one folder (0700/0600): events and document revisions are only appended;
   devices and projects are written whole and renamed into place. An audit log records sign-ins,
   approvals, revocations and commands (who, what, from where), never a token or the setup code.
