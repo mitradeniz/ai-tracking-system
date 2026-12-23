@@ -103,7 +103,7 @@ Looked for known holes, licenses that do not fit, and packages nobody looks afte
 | tools for building it (Gradle) | 119 | 8 in 6 packages inside Google's Android plugin 9.4.1 (guava, commons-lang3, two of Bouncy Castle, jose4j, jdom2) | Apache-2.0, BSD, MIT, EDL, MPL-1.1; JNA (LGPL or Apache-2.0, as one likes) |
 
 - **Go**: one of the five (GO-2026-6859, fixed in 1.27.4) lets anybody stop a hub that serves HTTP/1. A hub must be
-  built with Go 1.27.5 or newer: `golang:1.27-alpine`, which `hub/Dockerfile` builds with, is that since 2026-12-17.
+  built with Go 1.27.5 or newer: `golang:1.27-alpine`, which `hub/Dockerfile` builds with, is that since 2026-12-17, and a build with an older one stops.
   A hub that was built before has to be built again.
 - **`plist` and `semver`** read our own files while the Mac app is packed, on our own computer; they are not in the
   app. There is no version of `electron-builder` without them yet. `npm audit fix --force` would go back to an older

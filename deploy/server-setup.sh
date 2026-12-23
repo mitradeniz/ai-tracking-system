@@ -65,7 +65,11 @@ CONF
 chmod 755 /usr/local/bin/aitrack-hub-code /usr/local/bin/aitrack-hub-update
 
 compose() { docker compose -f "$DIR/deploy/compose.yaml" --env-file "$DIR/deploy/hub.env" "$@"; }
-compose up -d --build --remove-orphans
+# The newest Go and the newest Caddy, not the ones this server fetched last time. When that or the build fails, the
+# script ends here, and the hub that runs goes on.
+compose build --pull hub
+compose pull caddy
+compose up -d --remove-orphans
 docker image prune -f >/dev/null
 
 for _ in $(seq 30); do
