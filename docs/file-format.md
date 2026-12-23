@@ -108,6 +108,7 @@ The **session prompt** of a chat is the bodies of its `bootstrapPrompts`, in ord
 | `{{instructions}}` | `task.instructions`. |
 | `{{report}}` | The rendered report template (dispatch template only). |
 | `{{serverUrl}}` | Base URL of the local tracker, e.g. `http://127.0.0.1:4317`. |
+| `{{reportKey}}` | For a `curl` command that reports: the option that reads the [report key](agent-reporting.md#1-http) from its file, with a space before it (`curl … {{serverUrl}}/api/report{{reportKey}} …`). |
 | `{{inboxDir}}` | `settings.inboxDir`. |
 
 ## State snapshot

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendFile, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { EventSchema, type TrackEvent } from "@aitrack/core";
@@ -49,6 +49,23 @@ export async function sweepTempFiles(dirs: string[], olderThanMs = 3_600_000): P
     }
   }
   return removed;
+}
+
+/**
+ * Whether a file is, or would be written, inside a folder. Told by the folders themselves, not by their
+ * names: a link, or other capitals on a Mac's disk, lead to the same place.
+ */
+export async function insideFolder(folder: string, file: string): Promise<boolean> {
+  const same = (a: { dev: number; ino: number }, b: { dev: number; ino: number }) => a.dev === b.dev && a.ino === b.ino;
+  const home = await stat(folder).catch(() => null);
+  if (!home) return false;
+  let at = path.dirname(path.resolve(file));
+  // Folders that are not there yet are made inside the first one that is.
+  while (!(await stat(at).catch(() => null)) && path.dirname(at) !== at) at = path.dirname(at);
+  for (at = await realpath(at); ; at = path.dirname(at)) {
+    if (same(await stat(at), home)) return true;
+    if (path.dirname(at) === at) return false;
+  }
 }
 
 /** The write going on for each file, so the next one waits for it. */

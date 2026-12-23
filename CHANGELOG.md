@@ -27,6 +27,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- **Every change needs the app's key** (the control token), not only starting agents: adding tasks, saving the plan or prompts, exports. The desktop app has it by itself; in a browser, open the link that `aitrack serve` prints, as a page without it only shows the projects. Chats report with a second key that opens nothing but reports and hooks (`~/.aitrack/report-key`); the hooks you pasted and the report commands your chats have go on working. An export can no longer be written into the app's own data folder, and a cloud `policy.json` with a field the app does not know allows nothing but a ping.
 - The desktop app runs on **Electron 45.8.2** (it was 45.3.1), with the security fixes of the Chromium in it.
 - **A new logo**, in the black and white of the eye of Ra: the Eye of Ra and under it *.ai*, whose a is the circled A, sprayed by hand. The desktop app, the browser tab and the phone app (in progress) have it; in small sizes, and in the phone's notifications, the circled A stands alone and the eye is its bar.
 - The phone app (in progress) has the desktop app's icon, and starts in the look of the eye of Ra.

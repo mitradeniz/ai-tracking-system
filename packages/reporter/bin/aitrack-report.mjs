@@ -4,12 +4,13 @@
 // repository inbox, and always prints a fenced block that can be pasted into the app.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 
 const HELP = `Usage:
   aitrack-report --task <id> --status <started|progress|blocked|review|done|failed> [options]
-  aitrack-report hook [--tool claude|codex|<name>] [--server <url>] [json]
+  aitrack-report hook [--tool claude|codex|<name>] [--server <url>] [--key-file <file>] [json]
 
 The "hook" form forwards a Claude Code hook (JSON on stdin) or a Codex notify payload (JSON as the
 last argument) to the tracker, so sessions opened by hand update their task's status. It never fails
@@ -28,6 +29,8 @@ Options:
                        the task comes back to this chat when they are done
   --server <url>       default: $AITRACK_SERVER or http://127.0.0.1:4317
   --inbox <dir>        fallback directory, default: <repo root>/.aitrack/inbox
+  --key-file <file>    the tracker's report key, default: $AITRACK_KEY_FILE or report-key in its data
+                       folder ($AITRACK_DATA_DIR or ~/.aitrack); sent only to this computer
   --no-http            skip the HTTP call and write the inbox file directly
 `;
 
@@ -58,6 +61,19 @@ function repoRoot() {
   }
 }
 
+/** The tracker's report key as a header. It goes to a tracker on this computer and nowhere else. */
+function keyHeader(server, file) {
+  try {
+    if (!["127.0.0.1", "localhost", "[::1]"].includes(new URL(server).hostname)) return {};
+    const from = file ?? process.env.AITRACK_KEY_FILE ?? path.join(process.env.AITRACK_DATA_DIR ?? path.join(homedir(), ".aitrack"), "report-key");
+    const key = /^X-Aitrack-Token: ([a-f0-9]+)$/m.exec(readFileSync(from, "utf8"))?.[1];
+    return key ? { "x-aitrack-token": key } : {};
+  } catch {
+    // An older tracker has none.
+    return {};
+  }
+}
+
 async function readStdin() {
   if (process.stdin.isTTY) return "";
   const chunks = [];
@@ -68,16 +84,18 @@ async function readStdin() {
 async function hook(argv) {
   let tool;
   let server = process.env.AITRACK_SERVER ?? "http://127.0.0.1:4317";
+  let keyFile;
   let payload;
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === "--tool") tool = argv[++i];
     else if (argv[i] === "--server") server = argv[++i] ?? server;
+    else if (argv[i] === "--key-file") keyFile = argv[++i];
     else if (argv[i].trim().startsWith("{")) payload = argv[i];
   }
   try {
     payload ??= await readStdin();
     if (!payload.trim()) return;
-    const headers = { "content-type": "application/json" };
+    const headers = { "content-type": "application/json", ...keyHeader(server, keyFile) };
     if (process.env.AITRACK_CHAT) headers["x-aitrack-chat"] = process.env.AITRACK_CHAT;
     if (process.env.AITRACK_RUN) headers["x-aitrack-run"] = process.env.AITRACK_RUN;
     if (process.env.AITRACK_PROJECT) headers["x-aitrack-project"] = process.env.AITRACK_PROJECT;
@@ -137,7 +155,7 @@ async function main() {
     try {
       const res = await fetch(`${server}/api/report`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...keyHeader(server, args["key-file"]) },
         body: JSON.stringify(report),
         signal: AbortSignal.timeout(4000),
       });

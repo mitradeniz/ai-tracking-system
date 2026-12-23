@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { isSessionId } from "./hooks.ts";
 
 /**
  * Adapters for the AI coding CLIs that can run a task without a human typing it in.
@@ -397,6 +398,7 @@ function fill(template: string, vars: Record<string, string>): string {
 
 export function buildInvocation(input: BuildInput): Invocation {
   const { runner, prompt, cwd, resume, newSessionId } = input;
+  if (resume !== undefined && !isSessionId(resume)) throw new Error("The id of the conversation to continue is not one. Start a new conversation for this chat.");
   const addDirs = (input.addDirs ?? []).filter((d) => d && d !== cwd);
   const extra = runner.extraArgs ? splitArgs(runner.extraArgs) : [];
   const model = runner.model?.trim();
@@ -965,7 +967,7 @@ export class OutputParser {
       return line.trim() ? [{ kind: "activity", text: line }] : [];
     }
     if (!o || typeof o !== "object") return [];
-    const events =
+    const read =
       this.format === "codex"
         ? parseCodex(o as Record<string, unknown>)
         : this.format === "claude"
@@ -977,6 +979,7 @@ export class OutputParser {
               : this.format === "agy"
                 ? parseAgy(o as Record<string, unknown>)
                 : parseGemini(o as Record<string, unknown>);
+    const events = read.filter((e) => e.kind !== "session" || isSessionId(e.id));
     for (const e of events) {
       if (e.kind === "session") this.sessionId = e.id;
       if (e.kind === "mode") this.mode = e.mode;

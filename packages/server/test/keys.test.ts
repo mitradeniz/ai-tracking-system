@@ -1,0 +1,251 @@
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ProjectFileSchema, serializeProject } from "@aitrack/core";
+import { lsofClients, ownCallers, procClients } from "../src/callers.ts";
+import { startServer, type RunningServer } from "../src/index.ts";
+import { readPolicy } from "../src/cloud/node.ts";
+import { normalizeHook } from "../src/runners/hooks.ts";
+import { buildInvocation, DEFAULT_RUNNER, OutputParser } from "../src/runners/providers.ts";
+import { normalizeRunner, RunnerStore } from "../src/runners/store.ts";
+
+// Who may change something through the tracker's port, which every user of the computer can reach.
+
+const REPORTER = path.join(import.meta.dirname, "../../reporter/bin/aitrack-report.mjs");
+const project = ProjectFileSchema.parse({
+  format: "aitrack",
+  version: 1,
+  project: { id: "demo", name: "Demo" },
+  agents: [{ id: "a", name: "Agent A", tool: "claude" }],
+  prompts: { p: { body: "Do it." } },
+  tasks: [{ id: "T1", title: "One", agent: "a", prompts: ["p"] }],
+});
+
+let dir: string;
+let data: string;
+let app: RunningServer;
+let key: string;
+/** What the system says of a caller without a key; undefined: it is asked. */
+const start = async (own?: boolean) => {
+  app = await startServer({ port: 0, dataDir: data, projects: [path.join(dir, "demo.aitrack")], watch: false, cloud: false, ...(own !== undefined && { ownCaller: async () => own }) });
+  key = app.manager.list()[0]!.key;
+};
+
+beforeEach(async () => {
+  // A folder name that a shell would take apart.
+  dir = await mkdtemp(path.join(tmpdir(), "aitrack keys' $x "));
+  data = path.join(dir, "data");
+  await writeFile(path.join(dir, "demo.aitrack"), serializeProject(project));
+});
+afterEach(() => app?.close());
+
+const call = async (method: string, at: string, token?: string, body: unknown = {}) => {
+  const res = await fetch(`${app.url}${at}`, { method, headers: { "content-type": "application/json", ...(token && { "x-aitrack-token": token }) }, ...(method !== "GET" && { body: JSON.stringify(body) }) });
+  return { status: res.status, text: await res.text() };
+};
+const reportKey = async () => (await readFile(path.join(data, "report-key"), "utf8")).trim().replace("X-Aitrack-Token: ", "");
+const statusOf = (task = "T1") => app.manager.context(key).board.byId.get(task)?.status;
+const sh = (command: string, env: Record<string, string> = {}, stdin = "") =>
+  new Promise<string>((resolve) => {
+    const child = execFile("sh", ["-c", command], { env: { PATH: process.env.PATH, ...env } }, (_e, out) => resolve(out));
+    child.stdin!.end(stdin);
+  });
+
+/** Every endpoint that is not for reading, from the source: one that is added later is tried too. */
+async function changing(): Promise<Array<{ method: string; at: string }>> {
+  const source = await readFile(path.join(import.meta.dirname, "../src/http.ts"), "utf8");
+  return [...source.matchAll(/\broute\(\s*"(\w+)",\s*"([^"]+)"/g)]
+    .map((m) => ({ method: m[1]!, at: m[2]!.replace(":key", key).replace(":task", "T1").replace(":agent", "a").replace(/:\w+/g, "x") }))
+    .filter((r) => r.method !== "GET");
+}
+const FOR_CHATS = ["/api/report", "/api/hook", "/api/hook/permission"];
+
+describe("changing something", () => {
+  it("needs a key at every endpoint, and the chats' key opens only reports and hooks", async () => {
+    await start(false);
+    const before = await readFile(path.join(dir, "demo.aitrack"), "utf8");
+    const all = await changing();
+    expect(all.length).toBeGreaterThan(60);
+    expect(all.map((r) => r.at)).toEqual(expect.arrayContaining([...FOR_CHATS, `/api/projects/${key}/tasks`, `/api/projects/${key}/plan`, `/api/projects/${key}/prompts`, `/api/projects/${key}/info`, `/api/projects/${key}/events`, `/api/projects/${key}/export`]));
+    const chats = await reportKey();
+    expect(chats).not.toBe(app.controlToken);
+    for (const { method, at } of all) {
+      expect((await call(method, at)).status, `${method} ${at} without a key`).toBe(401);
+      expect((await call(method, at, "0".repeat(48))).status, `${method} ${at} with a wrong key`).toBe(401);
+      const status = (await call(method, at, chats)).status;
+      if (FOR_CHATS.includes(at)) expect(status, `${at} with the chats' key`).not.toBe(401);
+      else expect(status, `${method} ${at} with the chats' key`).toBe(401);
+    }
+    expect(await readFile(path.join(dir, "demo.aitrack"), "utf8")).toBe(before);
+    expect(app.manager.detail(key).events).toEqual([]);
+    // The app's own key opens them.
+    expect((await call("POST", `/api/projects/${key}/info`, app.controlToken, { name: "Demo two" })).status).toBe(200);
+  });
+
+  it("keeps both keys in files only this user can read, and keeps them over a restart", async () => {
+    await start();
+    const [control, chats] = [app.controlToken, await reportKey()];
+    for (const f of ["control-token", "report-key"]) expect((await stat(path.join(data, f))).mode & 0o777, f).toBe(0o600);
+    await app.close();
+    await start();
+    expect([app.controlToken, await reportKey()]).toEqual([control, chats]);
+  });
+});
+
+describe("reports and hooks", () => {
+  it("come with the key: the command in the prompt, the hooks, aitrack-report", async () => {
+    await start(false);
+    const prompt = JSON.parse((await call("GET", `/api/projects/${key}/tasks/T1/prompt`)).text).text as string;
+    // Neither a prompt nor a hook tells the key itself.
+    expect(prompt).not.toContain(await reportKey());
+    const command = /^curl .*$/m.exec(prompt)![0].replace('"done"', '"started"');
+    expect(await sh(command)).toContain('"ok":true');
+    expect(statusOf()).toBe("in_progress");
+
+    const { trackerHookSettings, hookSnippets } = await import("../src/runners/hooks.ts");
+    const stop = JSON.stringify({ hook_event_name: "Stop", session_id: "s-1", last_assistant_message: "Which colour?" });
+    const inWindow = JSON.parse(trackerHookSettings(app.url, app.manager.reportKeyFile)).hooks.Stop[0].hooks[0].command as string;
+    await sh(inWindow, { AITRACK_CHAT: "a", AITRACK_PROJECT: "demo" }, stop);
+    expect(statusOf()).toBe("blocked");
+
+    const pasted = JSON.parse(hookSnippets(app.url, app.manager.reportKeyFile).claude).hooks.UserPromptSubmit[0].hooks[0].command as string;
+    const turn = JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "s-1", prompt: "Red" });
+    await sh(pasted, { AITRACK_CHAT: "a" }, turn);
+    expect(statusOf()).toBe("in_progress");
+    const notify = JSON.parse(`[${/\[(.*)\]/.exec(hookSnippets(app.url, app.manager.reportKeyFile).codex)![1]}]`) as string[];
+    await new Promise((r) => execFile(notify[0]!, [...notify.slice(1), JSON.stringify({ type: "agent-turn-complete", "thread-id": "c-1", "last-assistant-message": "Which size?" })], { env: { PATH: process.env.PATH, AITRACK_CHAT: "a" } }, r));
+    expect(statusOf()).toBe("blocked");
+    await sh(pasted, { AITRACK_CHAT: "a" }, turn);
+    // Pasted from another tracker's settings: the session's own tracker and its key are used.
+    const elsewhere = JSON.parse(hookSnippets("http://127.0.0.1:9", "/nowhere/report-key").claude).hooks.Stop[0].hooks[0].command as string;
+    await sh(elsewhere, { AITRACK_CHAT: "a", AITRACK_SERVER: app.url, AITRACK_KEY_FILE: app.manager.reportKeyFile! }, JSON.stringify({ hook_event_name: "Stop", session_id: "s-2", last_assistant_message: "And the size?" }));
+    expect(statusOf()).toBe("blocked");
+
+    const node = `'${process.execPath}' '${REPORTER}'`;
+    const env = { AITRACK_SERVER: app.url, AITRACK_DATA_DIR: data };
+    expect(await sh(`${node} --project demo --task T1 --agent a --status progress --summary Working`, env)).toContain("Reported T1");
+    expect(statusOf()).toBe("in_progress");
+    await sh(`${node} hook --tool claude`, { ...env, AITRACK_CHAT: "a" }, JSON.stringify({ hook_event_name: "Stop", session_id: "s-3", last_assistant_message: "Which font?" }));
+    expect(statusOf()).toBe("blocked");
+  });
+
+  it("from before the key go on working for this user's programs", async () => {
+    await start();
+    // As the version before gave them out, word for word.
+    expect(await sh(`curl -s -X POST ${app.url}/api/report -H "Content-Type: application/json" -d '{"project":"demo","task":"T1","agent":"a","status":"started"}'`)).toContain('"ok":true');
+    expect(statusOf()).toBe("in_progress");
+    const old = `curl -s -m 3 -X POST "\${AITRACK_SERVER:-http://127.0.0.1:9}/api/hook?tool=claude" -H 'Content-Type: application/json' -H "X-Aitrack-Chat: \${AITRACK_CHAT:-}" -H "X-Aitrack-Run: \${AITRACK_RUN:-}" --data-binary @- >/dev/null 2>&1 || true`;
+    await sh(old, { AITRACK_SERVER: app.url, AITRACK_CHAT: "a" }, JSON.stringify({ hook_event_name: "Stop", session_id: "s-1", last_assistant_message: "Which colour?" }));
+    expect(statusOf()).toBe("blocked");
+    // That is all it opens.
+    expect((await call("POST", `/api/projects/${key}/events`, undefined, { task: "T1", type: "done" })).status).toBe(401);
+    expect(statusOf()).toBe("blocked");
+  });
+
+  it("without a key are refused when the connection is not this user's", async () => {
+    await start(false);
+    const body = { project: "demo", task: "T1", agent: "a", status: "started" };
+    expect((await call("POST", "/api/report", undefined, body)).status).toBe(401);
+    expect(app.manager.detail(key).events).toEqual([]);
+    expect((await call("POST", "/api/report", await reportKey(), body)).status).toBe(201);
+  });
+});
+
+describe("whose connection it is", () => {
+  it("is read from what the system lists", () => {
+    // The server's own end of a connection names the same ports the other way round.
+    expect([...lsofClients("p10\nf14\nn127.0.0.1:4317->127.0.0.1:60001\np11\nf5\nn127.0.0.1:60002->127.0.0.1:4317\nn127.0.0.1:60003->127.0.0.1:43170\n", 4317)]).toEqual([60002]);
+    const row = (local: string, remote: string, uid: number) => `   0: ${local} ${remote} 01 00000000:00000000 00:00000000 00000000 ${String(uid).padStart(5)}        0 12345 1`;
+    const table = ["  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode", row("0100007F:EA61", "0100007F:10DD", 501), row("0100007F:EA62", "0100007F:10DD", 502), row("0100007F:10DD", "0100007F:EA62", 501), row("0100007F:EA63", "0200007F:10DD", 501)].join("\n");
+    expect([...procClients(table, 4317, 501)]).toEqual([0xea61]);
+  });
+
+  it("is looked up once for all who ask at a time, never with a look that began before they asked", async () => {
+    let looks = 0;
+    const open: number[] = [];
+    const own = ownCallers(async () => {
+      looks += 1;
+      const seen = new Set(open);
+      await new Promise((r) => setTimeout(r, 30));
+      return seen;
+    });
+    open.push(1);
+    const first = own(1, 4317);
+    await new Promise((r) => setTimeout(r, 10));
+    open.push(2, 3);
+    expect(await Promise.all([first, own(2, 4317), own(3, 4317), own(4, 4317)])).toEqual([true, true, true, false]);
+    expect(looks).toBe(2);
+    // When the system does not say, it is a no, and the next one is looked up again.
+    let fails = true;
+    const shaky = ownCallers(async () => {
+      if (fails) throw new Error("no");
+      return new Set([1]);
+    });
+    expect(await shaky(1, 4317)).toBe(false);
+    fails = false;
+    expect(await shaky(1, 4317)).toBe(true);
+  });
+});
+
+describe("the data folder", () => {
+  it("is not a place to export to, by whatever name", async () => {
+    await start();
+    const cloud = path.join(data, "cloud");
+    await mkdir(cloud, { recursive: true });
+    const policy = path.join(cloud, "policy.json");
+    await writeFile(policy, '{"allow": ["ping"]}');
+    await symlink(cloud, path.join(dir, "link"));
+    const to = (filePath: string) => call("POST", `/api/projects/${key}/export`, app.controlToken, { filePath });
+    const names = [policy, path.join(data, "new.json"), path.join(data, "not", "there", "yet.json"), path.join(dir, "link", "policy.json"), path.join(dir, "x", "..", "data", "cloud", "policy.json")];
+    // A Mac's disk takes other capitals for the same folder.
+    if (await stat(path.join(dir, "DATA")).catch(() => null)) names.push(path.join(dir, "DATA", "Cloud", "policy.json"));
+    for (const n of names) expect((await to(n)).status, n).toBe(400);
+    expect(await readFile(policy, "utf8")).toBe('{"allow": ["ping"]}');
+    for (const n of ["copy.json", "data-copy/copy.aitrack"]) expect((await to(path.join(dir, n))).status, n).toBe(200);
+  });
+
+  it("allows nothing but a ping with a policy that has a field it does not know", async () => {
+    const file = path.join(dir, "policy.json");
+    await writeFile(file, serializeProject(project));
+    expect(await readPolicy(file)).toEqual({ allow: ["ping"] });
+    for (const text of ['{"allow": ["task.run"], "project": ["demo"]}', '{"alow": ["ping"]}', '{"allow": ["task.run"], "version": 2}']) {
+      await writeFile(file, text);
+      expect(await readPolicy(file), text).toEqual({ allow: ["ping"] });
+    }
+    await writeFile(file, '{"allow": ["task.run"], "projects": ["demo"]}');
+    expect(await readPolicy(file)).toEqual({ allow: ["task.run"], projects: ["demo"] });
+  });
+});
+
+describe("a conversation's id", () => {
+  const bad = ["-c", "--dangerously-skip-permissions", "-", "a b", "a\nb"];
+  it("does not begin like an option, wherever it comes from", () => {
+    for (const id of bad) {
+      expect(normalizeHook({ hook_event_name: "Stop", session_id: id })?.sessionId, id).toBeUndefined();
+      expect(normalizeHook({ type: "agent-turn-complete", "thread-id": id })?.sessionId, id).toBeUndefined();
+      expect(normalizeHook({ event: "stop", sessionId: id })?.sessionId, id).toBeUndefined();
+      expect(() => normalizeRunner({ provider: "claude", sessionId: id }), id).toThrow(/session id/);
+      expect(() => buildInvocation({ runner: { ...DEFAULT_RUNNER, provider: "claude" }, prompt: "x", cwd: dir, resume: id, newSessionId: "n" }), id).toThrow(/conversation/);
+      const parser = new OutputParser("codex");
+      parser.feed(JSON.stringify({ type: "thread.started", thread_id: id }));
+      expect(parser.sessionId, id).toBeNull();
+    }
+    const good = "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+    expect(normalizeHook({ hook_event_name: "Stop", session_id: good })?.sessionId).toBe(good);
+    expect(normalizeRunner({ provider: "claude", sessionId: good }).sessionId).toBe(good);
+  });
+
+  it("that was kept by an older version is forgotten, and the chat's settings stay", async () => {
+    await mkdir(data, { recursive: true });
+    await writeFile(path.join(data, "runners.json"), JSON.stringify({ version: 1, projects: { k: { chats: { a: { provider: "claude", access: "readonly", model: "opus", sessionId: "--x" } }, taskSessions: { a: { T1: "-c", T2: "s-2" } } } } }));
+    const store = new RunnerStore(data);
+    await store.load();
+    expect(store.chat("k", "a")).toMatchObject({ provider: "claude", access: "readonly", model: "opus" });
+    expect(store.chat("k", "a").sessionId).toBeUndefined();
+    expect([store.taskSession("k", "a", "T1"), store.taskSession("k", "a", "T2")]).toEqual([undefined, "s-2"]);
+    await store.setSession("k", "a", "-c");
+    expect(store.chat("k", "a").sessionId).toBeUndefined();
+  });
+});

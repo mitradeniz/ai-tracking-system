@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { Server } from "node:http";
-import { ensureControlToken } from "./control.ts";
+import { ownCallers, type CallerCheck } from "./callers.ts";
+import { ensureControlToken, ensureReportKey, reportKeyFile } from "./control.ts";
 import { createHttpServer } from "./http.ts";
 import { ProjectManager } from "./manager.ts";
 import type { DetectedProvider } from "./runners/env.ts";
@@ -36,6 +37,8 @@ export interface StartOptions {
   watch?: boolean;
   /** Token for the endpoints that start programs; read from or created in the data folder by default. */
   controlToken?: string;
+  /** Whether a report or hook without a key comes from a program of this user (default: what the system says). */
+  ownCaller?: CallerCheck;
   /** How long the manager waits after a change before it looks (tests use a short wait). */
   managerDelayMs?: number;
   /** Waits before the manager tries again after a failed run. */
@@ -94,6 +97,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   await manager.init();
   for (const p of options.projects ?? []) await manager.addProject(p);
   const controlToken = options.controlToken ?? (await ensureControlToken(dataDir));
+  const reportKey = await ensureReportKey(dataDir);
+  manager.reportKeyFile = reportKeyFile(dataDir);
   const runs = new RunManager(manager, new RunnerStore(dataDir), dataDir);
 
   const generator = new ProjectGenerator();
@@ -109,7 +114,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const admin = { node: (): CloudNode | null => null, restart: async (): Promise<void> => undefined };
   const cloudFiles = new NodeFiles(path.join(dataDir, "cloud"), options.keychain);
   const cloudAdmin = options.cloud === false ? undefined : new CloudAdmin(dataDir, { node: () => admin.node(), restart: () => admin.restart() }, cloudFiles);
-  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, supervisor, cloud: cloudAdmin });
+  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, reportKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin });
   const preferred = options.port ?? 4317;
   let port = -1;
   let lastError: unknown;

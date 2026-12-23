@@ -4,6 +4,8 @@
  * a one-line curl that forwards its input.
  */
 
+import { shq } from "./terminal.ts";
+
 /** prompt: a turn starts; stop: it ends; attention: it waits for the person; tool: it used a tool (it works). */
 export type HookEvent = "prompt" | "stop" | "attention" | "tool" | "start" | "end";
 
@@ -66,6 +68,14 @@ export function watchOf(name: string | undefined, input: unknown): HookSignal["w
   return undefined;
 }
 
+/**
+ * Whether a text can be a conversation's id. It is given to the CLIs as an argument, so it never begins
+ * like an option.
+ */
+export const isSessionId = (v: string): boolean => /^[\w.:][\w.:-]{0,199}$/.test(v);
+
+const session = (v: unknown): string | undefined => (typeof v === "string" && isSessionId(v) ? v : undefined);
+
 const text = (v: unknown, max = 20000): string | undefined =>
   typeof v === "string" && v.trim() ? v.slice(0, max) : undefined;
 
@@ -96,7 +106,7 @@ export function normalizeHook(
       ...base,
       tool: hints.tool ?? "claude",
       event,
-      sessionId: text(body.session_id, 200),
+      sessionId: session(body.session_id),
       cwd: text(body.cwd, 2000),
       message: event === "attention" ? text(body.message) : event === "stop" ? text(body.last_assistant_message) : event === "prompt" ? text(body.prompt) : undefined,
       ...(event === "attention" && text(body.notification_type, 60) && { notice: text(body.notification_type, 60) }),
@@ -113,7 +123,7 @@ export function normalizeHook(
       ...base,
       tool: hints.tool ?? "codex",
       event,
-      sessionId: text(body["thread-id"], 200),
+      sessionId: session(body["thread-id"]),
       cwd: text(body.cwd, 2000),
       message: text(body["last-assistant-message"]) ?? text(body.message),
     };
@@ -124,7 +134,7 @@ export function normalizeHook(
       ...base,
       tool: hints.tool ?? text(body.tool, 40) ?? "other",
       event: body.event as HookEvent,
-      sessionId: text(body.sessionId, 200),
+      sessionId: session(body.sessionId),
       cwd: text(body.cwd, 2000),
       message: text(body.message),
     };
@@ -135,17 +145,21 @@ export function normalizeHook(
 /**
  * Snippets the settings dialog shows, ready to paste. They stay in the person's own settings and run
  * in every session, also in one that another tracker on this computer opened (the test version): a
- * session a tracker opened names its address in AITRACK_SERVER, and that one is told.
+ * session a tracker opened names its address in AITRACK_SERVER, and that one is told, with the key in
+ * AITRACK_KEY_FILE. The key itself is never in a snippet: curl reads it from its file.
  */
-export function hookSnippets(serverUrl: string): { claude: string; codex: string; generic: string } {
+export function hookSnippets(serverUrl: string, keyFile?: string): { claude: string; codex: string; generic: string } {
   const to = `"\${AITRACK_SERVER:-${serverUrl}}/api/hook`;
-  const headers = `-H 'Content-Type: application/json' -H "X-Aitrack-Chat: \${AITRACK_CHAT:-}" -H "X-Aitrack-Run: \${AITRACK_RUN:-}"`;
-  const claudeCmd = `curl -s -m 3 -X POST ${to}?tool=claude" ${headers} --data-binary @- >/dev/null 2>&1 || true`;
+  // The path in a variable of its own: quotes inside "${…:-…}" mean something else in each shell.
+  const file = keyFile ? `K=${shq(keyFile)}; ` : "";
+  const key = keyFile ? ` -H "@\${AITRACK_KEY_FILE:-$K}"` : "";
+  const headers = `-H 'Content-Type: application/json'${key} -H "X-Aitrack-Chat: \${AITRACK_CHAT:-}" -H "X-Aitrack-Run: \${AITRACK_RUN:-}"`;
+  const claudeCmd = `${file}curl -s -m 3 -X POST ${to}?tool=claude" ${headers} --data-binary @- >/dev/null 2>&1 || true`;
   const entry = [{ hooks: [{ type: "command", command: claudeCmd }] }];
   const claude = JSON.stringify({ hooks: { UserPromptSubmit: entry, Stop: entry, Notification: entry, PostToolUse: entry } }, null, 2);
-  const codexScript = `curl -s -m 3 -X POST ${to}?tool=codex" ${headers} -d "$1" >/dev/null 2>&1 || true`;
+  const codexScript = `${file}curl -s -m 3 -X POST ${to}?tool=codex" ${headers} -d "$1" >/dev/null 2>&1 || true`;
   const codex = `notify = ["sh", "-c", ${JSON.stringify(codexScript)}, "aitrack"]`;
-  const generic = `curl -s -X POST ${to}?tool=mytool" -H 'Content-Type: application/json' -d '{"event":"stop","sessionId":"...","cwd":"'"$PWD"'","message":"..."}'`;
+  const generic = `${file}curl -s -X POST ${to}?tool=mytool" -H 'Content-Type: application/json'${key} -d '{"event":"stop","sessionId":"...","cwd":"'"$PWD"'","message":"..."}'`;
   return { claude, codex, generic };
 }
 
@@ -155,8 +169,9 @@ export function hookSnippets(serverUrl: string): { claude: string; codex: string
  * several projects is not mixed up. Hooks the person added themselves may fire as well; the tracker
  * takes the same signal only once.
  */
-export function trackerHookSettings(serverUrl: string): string {
-  const headers = `-H 'Content-Type: application/json' -H "X-Aitrack-Chat: \${AITRACK_CHAT:-}" -H "X-Aitrack-Project: \${AITRACK_PROJECT:-}"`;
+export function trackerHookSettings(serverUrl: string, keyFile?: string): string {
+  const key = keyFile ? ` -H ${shq(`@${keyFile}`)}` : "";
+  const headers = `-H 'Content-Type: application/json'${key} -H "X-Aitrack-Chat: \${AITRACK_CHAT:-}" -H "X-Aitrack-Project: \${AITRACK_PROJECT:-}"`;
   const command = `curl -s -m 3 -X POST '${serverUrl}/api/hook?tool=claude' ${headers} --data-binary @- >/dev/null 2>&1 || true`;
   const entry = [{ hooks: [{ type: "command", command }] }];
   // PermissionRequest: before Claude Code shows a permission prompt, the tracker may answer it under
@@ -184,5 +199,5 @@ export function readPermissionAsk(body: Record<string, unknown>, hints: { chat?:
   const toolName = text(body.tool_name, 120);
   if (!toolName) return null;
   const input = body.tool_input && typeof body.tool_input === "object" && !Array.isArray(body.tool_input) ? (body.tool_input as Record<string, unknown>) : {};
-  return { toolName, input, sessionId: text(body.session_id, 200), cwd: text(body.cwd, 2000), chat: text(hints.chat, 80), project: text(hints.project, 80) };
+  return { toolName, input, sessionId: session(body.session_id), cwd: text(body.cwd, 2000), chat: text(hints.chat, 80), project: text(hints.project, 80) };
 }

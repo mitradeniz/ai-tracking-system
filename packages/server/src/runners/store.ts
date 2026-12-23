@@ -1,6 +1,7 @@
 import { chmod, readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "../store.ts";
+import { isSessionId } from "./hooks.ts";
 import { DEFAULT_RUNNER, PROVIDERS, readLocks, type Access, type ChatRunner, type SessionMode } from "./providers.ts";
 
 /**
@@ -258,7 +259,7 @@ export function normalizeRunner(input: unknown, base: ChatRunner = DEFAULT_RUNNE
   const session: SessionMode = o.session === "keep" || o.session === "perTask" ? o.session : base.session;
   const pick = (key: keyof ChatRunner, max?: number) => (key in o ? str(o[key], max) : (base[key] as string | undefined));
   const sessionId = pick("sessionId", 200);
-  if (sessionId && !/^[\w.:-]+$/.test(sessionId)) throw new Error("A session id may contain letters, digits, '.', ':', '_' and '-'.");
+  if (sessionId && !isSessionId(sessionId)) throw new Error("A session id may contain letters, digits, '.', ':', '_' and '-', and does not begin with '-'.");
   const workdir = pick("workdir", 1000);
   if (workdir && !path.isAbsolute(workdir)) throw new Error("The working folder must be an absolute path.");
   const model = pick("model", 200);
@@ -320,7 +321,9 @@ function normalizeProject(input: unknown): ProjectRunners {
   const raw = (o.chats && typeof o.chats === "object" ? o.chats : {}) as Record<string, unknown>;
   for (const [id, cfg] of Object.entries(raw)) {
     try {
-      chats[id] = normalizeRunner(cfg);
+      // An id that is none (an older version took it from a hook) is forgotten; the chat stays.
+      const kept = (cfg as Record<string, unknown> | null)?.sessionId;
+      chats[id] = normalizeRunner(typeof kept === "string" && kept.trim() && !isSessionId(kept.trim()) ? { ...(cfg as object), sessionId: undefined } : cfg);
     } catch {
       try {
         // Keep the chat's runner; drop a model or effort written by an older version that the CLI would refuse.
@@ -348,7 +351,7 @@ function normalizeProject(input: unknown): ProjectRunners {
   const promptSeen = strings(o.promptSeen);
   const taskSessions: Record<string, Record<string, string>> = {};
   for (const [agent, v] of Object.entries(o.taskSessions && typeof o.taskSessions === "object" ? (o.taskSessions as Record<string, unknown>) : {})) {
-    const map = strings(v);
+    const map = Object.fromEntries(Object.entries(strings(v)).filter(([, id]) => isSessionId(id)));
     if (Object.keys(map).length) taskSessions[agent] = map;
   }
   const sessionUsage: Record<string, SessionUsage> = {};
@@ -675,7 +678,7 @@ export class RunnerStore {
 
   async setSession(key: string, agentId: string, sessionId: string | undefined): Promise<void> {
     const current = this.chat(key, agentId);
-    if (current.sessionId === sessionId) return;
+    if (current.sessionId === sessionId || (sessionId !== undefined && !isSessionId(sessionId))) return;
     const { sessionProvider: _old, ...rest } = current;
     await this.setChat(key, agentId, {
       ...rest,

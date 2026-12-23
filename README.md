@@ -307,7 +307,7 @@ Click a lane's **⚙ by hand** badge once, pick a CLI, and **Send** gives it the
 | **Your own sessions** | A one-line hook for Claude Code and Codex moves the board while you work in a session you opened yourself. |
 
 > [!IMPORTANT]
-> The CLIs run on your machine with **your own sign-in and plan**. Run settings stay in `~/.aitrack/runners.json`, never in the project file; starting an agent needs the app's control token, so a shared `.aitrack` file or a web page cannot start anything.
+> The CLIs run on your machine with **your own sign-in and plan**. Run settings stay in `~/.aitrack/runners.json`, never in the project file; starting an agent, like every change, needs the app's control token, so a shared `.aitrack` file or a web page cannot start anything.
 
 Everything else: **[docs/agent-runners.md](docs/agent-runners.md)**.
 
@@ -476,11 +476,11 @@ schema/ examples/ docs/
 | The plan | Your `.aitrack` file, in your repository |
 | Task status (event log) | `~/.aitrack/events/` |
 | Run settings, run output, the manager's log | `~/.aitrack/runners.json`, `~/.aitrack/runs/`, `~/.aitrack/manager/` |
-| Control token | `~/.aitrack/control-token` |
+| Control token; the key for reports and hooks | `~/.aitrack/control-token`; `~/.aitrack/report-key` |
 | Layouts, appearance, saved prompts | Inside the app, on this computer |
 
 - The tracker listens on **127.0.0.1 only**, refuses foreign `Host` headers and cross-origin writes. It sends nothing anywhere; update checks talk only to GitHub through `git`.
-- Starting agents needs the **control token**; run settings never go into project files.
+- Starting agents and every other change need the **control token**; reports and hooks have a key of their own that opens nothing else. Run settings never go into project files.
 - Reports are data: they change task status and are shown as text, never executed.
 - Never put secrets in `.aitrack` files or reports — the file is meant to be committed.
 

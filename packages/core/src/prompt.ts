@@ -3,6 +3,8 @@ import type { ProjectFile, Task } from "./schema.ts";
 export interface RenderContext {
   /** Base URL of the local server, e.g. http://127.0.0.1:4317 */
   serverUrl: string;
+  /** The file with the key for reports, as a header (`curl -H @<file>`). */
+  reportKeyFile?: string;
   /** Agent the prompt is for; defaults to the task owner. */
   agentId?: string;
 }
@@ -24,9 +26,9 @@ This task is tracked in AI Tracking System. Report your status at these moments:
 - when you give up: status "failed" with a "reason"
 
 1) Preferred, an HTTP call to the local tracker:
-curl -s -X POST {{serverUrl}}/api/report -H "Content-Type: application/json" -d '{"project":"{{project.id}}","task":"{{task.id}}","agent":"{{agent.id}}","status":"done","summary":"<what changed>","pr":"<url or branch>","verify":"<how to verify>"}'
+curl -s -X POST {{serverUrl}}/api/report{{reportKey}} -H "Content-Type: application/json" -d '{"project":"{{project.id}}","task":"{{task.id}}","agent":"{{agent.id}}","status":"done","summary":"<what changed>","pr":"<url or branch>","verify":"<how to verify>"}'
 
-2) If that request fails (no network or sandbox), write the same JSON object to a new file
+2) If that request fails (no network, a sandbox, or no such key file), write the same JSON object to a new file
 {{inboxDir}}/{{task.id}}-<status>-<unix-ms>.json at the repository root. Do not commit it.
 
 3) Always end your final message with the same JSON in a fenced block, so it can be pasted into the tracker:
@@ -92,6 +94,7 @@ export function taskVariables(project: ProjectFile, task: Task, ctx: RenderConte
     prompts: promptBodies.join(SEPARATOR),
     instructions: task.instructions ? `${promptBodies.length ? SEPARATOR : ""}${task.instructions.trim()}` : "",
     serverUrl: ctx.serverUrl.replace(/\/+$/, ""),
+    reportKey: ctx.reportKeyFile ? ` -H '@${ctx.reportKeyFile.replace(/'/g, "'\\''")}'` : "",
     inboxDir: project.settings.inboxDir,
   };
 }

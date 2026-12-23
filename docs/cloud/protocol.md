@@ -162,7 +162,8 @@ A computer runs a command only if it is signed by a key **it** trusts (`~/.aitra
 is for it, is valid, was not seen before, and its own policy allows it (`~/.aitrack/cloud/policy.json`,
 default, without that file: every low action). A file that leaves `allow` out, because it only names
 `projects`, stands for the commands there were before the task screen: whoever wrote one narrowed what this
-computer takes, so newer commands are taken only when the file names them. The outcome goes back to the sender and into the computer's own log
+computer takes, so newer commands are taken only when the file names them. A file that has any field but `allow` and
+`projects`, or cannot be read, allows nothing but `ping`. The outcome goes back to the sender and into the computer's own log
 (`~/.aitrack/cloud/commands.jsonl`).
 
 ### The task screen
