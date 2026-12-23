@@ -500,20 +500,27 @@ func TestADeviceKeepsLittleInTheHubsMemory(t *testing.T) {
 			t.Fatal("another device's stream ended")
 		}
 	}
-	// Large requests at the same time.
+	// Large requests at the same time. What is left is enough for a short answer.
 	h.call("PUT", "/v1/projects/p", owner.token, map[string]any{"name": "p"})
+	left := maxHeld - h.held(node)
 	h.srv.mu.Lock()
-	q := &request{session: session{kid: node.kid}, held: maxHeld - 1000}
+	q := &request{session: session{kid: node.kid}, held: left - 100_000}
 	h.srv.requests[q] = struct{}{}
 	h.srv.mu.Unlock()
 	body := func(d *device) map[string]any {
-		return map[string]any{"base": 0, "body": d.sealed("p", "doc:board", strings.Repeat("eHh4", 1000))}
+		return map[string]any{"base": 0, "body": d.sealed("p", "doc:board", strings.Repeat("eHh4", 10_000))}
 	}
 	if status, _ := h.call("PUT", "/v1/projects/p/docs/board", node.token, body(node)); status != http.StatusTooManyRequests {
 		t.Fatalf("too much at once: %d", status)
 	}
 	if status, _ := h.call("GET", "/v1/devices", node.token, nil); status != 200 {
 		t.Fatalf("a small request: %d", status)
+	}
+	h.srv.mu.Lock()
+	q.held = left - 1000
+	h.srv.mu.Unlock()
+	if status, _ := h.call("GET", "/v1/devices", node.token, nil); status != http.StatusTooManyRequests {
+		t.Fatalf("a list with nothing left: %d", status)
 	}
 	if status, _ := h.call("PUT", "/v1/projects/p/docs/board", owner.token, body(owner)); status != 200 {
 		t.Fatalf("another device: %d", status)
