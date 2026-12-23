@@ -18,29 +18,51 @@ data class Asked(val view: ProjectView, val waiting: Waiting) {
  * the phone started anew in between ("prefs" keeps which), and no more when it is settled, wherever that was.
  */
 class Told(private val prefs: Prefs) {
-    /** "new": not told yet. "open": all that wait now. "settled": the keys of those that wait no more. */
-    data class Change(val new: List<Asked>, val open: List<Asked>, val settled: Set<String>)
+    /**
+     * "new": not told yet. "open": all that wait, by the last boards. "settled": the keys of those that wait no more.
+     * "certain": the boards came over a living connection; else they are the kept ones, and nothing is new or settled.
+     * "out": this phone is not one of the hub's (any more), and nothing it was told is for it.
+     */
+    data class Change(val new: List<Asked> = emptyList(), val open: List<Asked> = emptyList(), val settled: Set<String> = emptySet(), val certain: Boolean = true, val out: Boolean = false) {
+        /**
+         * What becomes of the notifications that are there now ("there": their keys). "hidden": anybody can read them,
+         * so each one is written without details, also without a connection and when no board knows it.
+         * "restore": those that still wait come back.
+         */
+        fun notices(there: Set<String>, hidden: Boolean, restore: Boolean = false): Notices {
+            if (out) return Notices(there, emptyList(), emptySet())
+            val write = open.filter { it.key in there || it in new || restore && certain }
+            return Notices(settled, write, if (hidden) there - settled - write.mapTo(mutableSetOf()) { it.key } else emptySet())
+        }
+    }
+
+    /** By their keys: "remove" goes, "write" is there and says what the board says, "cover" says no details any more. */
+    data class Notices(val remove: Set<String>, val write: List<Asked>, val cover: Set<String>)
 
     private var known: Set<String> = prefs.get(TOLD)?.let { runCatching { Json.decodeFromString<Set<String>>(it) }.getOrNull() }.orEmpty()
 
-    /**
-     * Null while nothing certain is known: only a board that came over a living connection counts, not the kept
-     * one. "looking": the person has the app in front of them, and so needs no telling.
-     */
-    fun next(state: UiState, looking: Boolean): Change? {
-        if (state.stage != UiState.Stage.Ready || state.link != Link.Live) return null
-        val open = state.projects.flatMap { p -> p.board?.waiting.orEmpty().filter { it.id !in state.answered }.map { Asked(p, it) } }.sortedBy { it.waiting.since }
-        val keys = open.mapTo(mutableSetOf()) { it.key }
-        // A board that cannot be read, or does not tell what waits, settles nothing.
-        val silent = state.projects.filter { it.board?.waiting == null }.map { "${it.id}/" }
-        val settled = known.filterTo(mutableSetOf()) { k -> k !in keys && silent.none { k.startsWith(it) } }
-        val new = if (looking) emptyList() else open.filter { it.key !in known }
-        val now = known - settled + keys
-        if (now != known) {
-            known = now
-            prefs.set(TOLD, Json.encodeToString(now))
+    /** "looking": the person has the app in front of them, and so needs no telling. */
+    fun next(state: UiState, looking: Boolean): Change {
+        if (state.stage != UiState.Stage.Ready || state.link == Link.Refused) {
+            // Let in again, the phone is told anew: the notifications are gone.
+            know(emptySet())
+            return Change(out = true)
         }
+        val open = state.projects.flatMap { p -> p.board?.waiting.orEmpty().filter { it.id !in state.answered }.map { Asked(p, it) } }.sortedBy { it.waiting.since }
+        if (state.link != Link.Live) return Change(open = open, certain = false)
+        val keys = open.mapTo(mutableSetOf()) { it.key }
+        // Only a board that tells what waits settles something: not one that cannot be read, nor a project that the hub does not name.
+        val heard = state.projects.filter { it.board?.waiting != null }.map { "${it.id}/" }
+        val settled = known.filterTo(mutableSetOf()) { k -> k !in keys && heard.any { k.startsWith(it) } }
+        val new = if (looking) emptyList() else open.filter { it.key !in known }
+        know(known - settled + keys)
         return Change(new, open, settled)
+    }
+
+    private fun know(now: Set<String>) {
+        if (now == known) return
+        known = now
+        prefs.set(TOLD, Json.encodeToString(now))
     }
 
     companion object {

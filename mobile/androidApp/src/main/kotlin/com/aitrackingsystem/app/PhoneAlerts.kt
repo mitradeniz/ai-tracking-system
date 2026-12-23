@@ -37,7 +37,6 @@ class PhoneAlerts(private val activity: ComponentActivity, private val app: Trac
 
     override fun turn(on: Boolean) {
         app.settings.alerts(on)
-        if (!on) app.bell.clear()
         look()
         if (on) if (!allowed) allow() else if (!unrestricted) unrestrict()
     }

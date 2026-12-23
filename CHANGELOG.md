@@ -35,6 +35,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The phone app (in progress): notifications say no details on the lock screen also while there is no connection, all of them go when the phone is taken out, and one of a project that the hub does not name for a moment is no longer taken away.
 - **A chat that starts working in its Terminal window shows it right away**, in the app and on the phone. When nothing else about its task changed, such as when you answered in the window, it could go on showing as idle, without a way to stop it, until something else happened. The same goes for a window that stopped working without saying so.
 - Cloud (in progress): **the computer takes commands again right after it woke up.** When its connection had died in its sleep it did not notice for five minutes, while the phone showed it as on. Now it connects again at once, and in any case after a minute without a word from the hub.
 - Cloud (in progress): **a wrong clock is named.** When this computer's clock is off by more than a minute, commands from the phone are refused; Settings → Cloud now says so, by how much and what to do, and the warning goes away once the clock is right. The checks are as strict as before.

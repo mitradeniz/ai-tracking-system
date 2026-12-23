@@ -30,6 +30,9 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
     private val written = mutableMapOf<String, Words>()
     private var grouped = 0
 
+    /** Whose turn it is to write notifications; null: nobody's. One that is still at it when all are cleared writes no more. */
+    private var turn: Any? = null
+
     /** Made again each time: their names are in the app's language, which may have changed. What the person set for them stays. */
     private suspend fun channels() {
         useLanguage(settings.language)
@@ -60,30 +63,47 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
 
     /**
      * Tells what waits, for as long as it runs. "locked": the lock screen is there, or comes next; what is on it says no
-     * details, whatever the phone's own settings are. "again": the phone (or the app) started anew, which took the
-     * notifications away: what was told already comes back without a sound.
+     * details, whatever the phone's own settings are, and whether there is a connection or not. "again": the phone (or the
+     * app) started anew, which took the notifications away: what was told already comes back without a sound.
      */
     suspend fun follow(model: AppModel, looking: () -> Boolean, locked: StateFlow<Boolean>, again: Boolean) {
         val told = Told(prefs)
+        val mine = Any()
+        synchronized(this) { turn = mine }
         var restore = again
         combine(model.state, locked, ::Pair).collect { (state, hidden) ->
-            val c = told.next(state, looking()) ?: return@collect
+            val c = told.next(state, looking())
             // One that the person has swiped away is not written again.
-            val there = manager.activeNotifications.filter { it.id == ID }.associate { it.tag to it.notification.channelId }
+            val there = manager.activeNotifications.filter { it.id == ID }.associate { it.tag to it.notification }
             val several = state.projects.size > 1
-            for (key in c.settled) {
+            val n = c.notices(there.keys, hidden, restore)
+            for (key in n.remove) mine.does {
                 manager.cancel(key, ID)
                 written.remove(key)
             }
-            val shown = (there.keys - c.settled).toMutableSet()
-            for (a in c.open) {
-                val channel = if (a in c.new) (if (settings.quiet?.holds(minuteOfDay()) == true) SILENT else LOUD) else there[a.key] ?: if (restore) SILENT else continue
-                val words = words(a, hidden, several)
-                if (written.put(a.key, words) != words || a.key !in there) manager.notify(a.key, ID, notification(a, words, channel))
-                shown += a.key
+            // First what must not be read by anybody.
+            for (key in n.cover) {
+                val old = there.getValue(key)
+                mine.write(key, Words(getString(Res.string.notice_hidden), null, null), true) { notification(it, old.channelId, old.`when`, old.contentIntent) }
             }
-            together(shown.size)
-            restore = false
+            for (a in n.write) {
+                val channel = if (a in c.new) (if (settings.quiet?.holds(minuteOfDay()) == true) SILENT else LOUD) else there[a.key]?.channelId ?: SILENT
+                mine.write(a.key, words(a, hidden, several), a.key in there) { notification(it, channel, a.waiting.since, open(Opening(a.view.id, a.waiting.task))) }
+            }
+            mine.together((there.keys - n.remove + n.write.map { it.key }).size)
+            if (c.certain) restore = false
+        }
+    }
+
+    private inline fun Any.does(work: () -> Unit) = synchronized(this@Bell) { if (turn === this) work() }
+
+    /** Written only when it says something else than before, or is not there. */
+    private suspend fun Any.write(key: String, words: Words, there: Boolean, made: suspend (Words) -> Notification) {
+        if (there && synchronized(this@Bell) { written[key] } == words) return
+        val n = made(words)
+        does {
+            written[key] = words
+            manager.notify(key, ID, n)
         }
     }
 
@@ -91,20 +111,25 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
      * More than one are put together, by the app: else the system does it in its own way, and a tap on what it makes
      * takes them all away. This one says no details and makes no sound.
      */
-    private suspend fun together(count: Int) {
-        if (count == grouped) return
-        grouped = count
-        if (count < 2) return manager.cancel(GROUP_ID)
+    private suspend fun Any.together(count: Int) {
+        if (synchronized(this@Bell) { grouped } == count) return
+        if (count < 2) return does {
+            grouped = count
+            manager.cancel(GROUP_ID)
+        }
         useLanguage(settings.language)
-        manager.notify(
-            GROUP_ID,
-            Notification.Builder(context, LOUD).setSmallIcon(icon).setContentTitle(getPluralString(Res.plurals.eye_you, count, count))
-                .setGroup(LOUD).setGroupSummary(true).setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN).setOnlyAlertOnce(true)
-                .setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(open(null)).build(),
-        )
+        val n = Notification.Builder(context, LOUD).setSmallIcon(icon).setContentTitle(getPluralString(Res.plurals.eye_you, count, count))
+            .setGroup(LOUD).setGroupSummary(true).setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN).setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(open(null)).build()
+        does {
+            grouped = count
+            manager.notify(GROUP_ID, n)
+        }
     }
 
-    fun clear() {
+    /** Takes all away, and ends "follow"'s turn: without it nobody would hide them, or take them back. */
+    fun clear() = synchronized(this) {
+        turn = null
         for (n in manager.activeNotifications) if (n.id == ID) manager.cancel(n.tag, ID)
         manager.cancel(GROUP_ID)
         written.clear()
@@ -121,18 +146,18 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
         return Words("${w.task} · ${getString(askWords(w.kind), who)}", text?.take(MAX_TEXT), a.view.name.takeIf { several })
     }
 
-    private suspend fun notification(a: Asked, words: Words, channel: String): Notification {
+    private suspend fun notification(words: Words, channel: String, since: Long, tap: PendingIntent): Notification {
         fun made(w: Words) = Notification.Builder(context, channel)
             .setSmallIcon(icon)
             .setContentTitle(w.title).setContentText(w.text).setSubText(w.project)
             .setStyle(w.text?.let { Notification.BigTextStyle().bigText(it) })
-            .setWhen(a.waiting.since).setShowWhen(true)
+            .setWhen(since).setShowWhen(true)
             .setCategory(Notification.CATEGORY_REMINDER)
             .setGroup(LOUD).setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
         return made(words)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(made(Words(getString(Res.string.notice_hidden), null, null)).build())
-            .setContentIntent(open(Opening(a.view.id, a.waiting.task)))
+            .setContentIntent(tap)
             .setAutoCancel(true).setOnlyAlertOnce(true)
             .build()
     }
