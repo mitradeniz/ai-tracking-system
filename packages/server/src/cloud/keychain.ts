@@ -65,19 +65,20 @@ function run(args: string[], input?: string): Promise<{ code: number | null; out
       p.kill("SIGKILL");
       reject(new KeychainError("The Keychain did not answer: it may be locked and wait for its password.", "key-locked"));
     }, WAIT_MS);
-    p.stdout.on("data", (d: Buffer) => (out += d.toString("utf8")));
-    p.stderr.on("data", (d: Buffer) => (err += d.toString("utf8")));
-    p.stdin.on("error", () => undefined);
+    // First: when it cannot be started because no file is left, there is nothing to read from or write to.
     p.on("error", (e) => {
       clearTimeout(timer);
       reject(new KeychainError(`The Keychain cannot be used: ${e.message}`));
     });
+    p.stdout?.on("data", (d: Buffer) => (out += d.toString("utf8")));
+    p.stderr?.on("data", (d: Buffer) => (err += d.toString("utf8")));
+    p.stdin?.on("error", () => undefined);
     p.on("close", (code) => {
       clearTimeout(timer);
       if (code === 0 || code === NOT_FOUND || code === EXISTS) resolve({ code, out });
       else reject(new KeychainError(`The Keychain refused (${code}): ${err.replace(/\s+/g, " ").trim().slice(0, 200) || "no reason given"}`, LOCKED.includes(code ?? -1) ? "key-locked" : undefined));
     });
-    p.stdin.end(input ?? "");
+    p.stdin?.end(input ?? "");
   });
 }
 

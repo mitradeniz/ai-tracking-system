@@ -462,7 +462,7 @@ Sonra bilgisayarı bağla (2. adım) ve uygulamayı 3. adımın sonundaki gibi e
 - **Riskli işler parmak ister.** Bir sohbete izin vermek ve bir cihazı almak ya da çıkarmak için bilgisayar gerekir ya da telefonda her seferinde parmak izini isteyen ikinci bir anahtar. Yöneticiye yazdığın mesajı da onunla gönderebilirsin; o zaman bilgisayarda yazılmış gibi sayılır.
 - **Hub'ın gördükleri**: cihaz adları, proje kimlikleri, ne zaman, ne kadar ve hangi adresten gönderildiği.
 - **Bunun engellemediği**: tam erişimli bir sohbet senin adına çalışır ve bilgisayarının anahtarlarını alabilir.
-- **Ne kadar güvenmeli**: **kodu bir güvenlik uzmanı incelemedi.** Ayrı bir yapay zekâ sohbeti Aralık 2026'da dört turda inceledi. Kritik ya da yüksek önemde bulduklarının hepsi kapatıldı; orta önemde iki nokta ve birkaç küçüğü hâlâ açık, [burada yazılı](SECURITY.md#how-far-to-trust-it) (İngilizce).
+- **Ne kadar güvenmeli**: **kodu bir güvenlik uzmanı incelemedi.** Ayrı bir yapay zekâ sohbeti Aralık 2026'da dört turda inceledi. Kritik ya da yüksek önemde bulduklarının hepsi kapatıldı; orta önemde bir nokta ve birkaç küçüğü hâlâ açık, [burada yazılı](SECURITY.md#how-far-to-trust-it) (İngilizce).
 
 Daha fazlası (İngilizce): [docs/cloud/security.md](docs/cloud/security.md) · [protokol](docs/cloud/protocol.md).
 

@@ -527,6 +527,20 @@ describe("the content keys' file", () => {
   });
 });
 
+it.skipIf(process.platform !== "darwin")("is an error, and not the end of the app, when no file is left to start `security` with", async () => {
+  // In a program of its own, with few files. Nothing starts there, and the file it names is no Keychain.
+  const script = path.join(dir, "full.mjs");
+  const contents = `import { openSync, writeSync } from "node:fs";
+    import { openKeychain } from ${JSON.stringify(path.join(repo, "packages/server/src/cloud/keychain.ts"))};
+    const store = openKeychain(${JSON.stringify(script)});
+    try { for (;;) openSync("/dev/null", "r"); } catch (e) { writeSync(1, e.code + " "); }
+    for (const ask of [() => store.read("d_x"), () => store.write("d_x", "s")]) await ask().then(() => writeSync(1, "done "), (e) => writeSync(1, e.constructor.name + ": " + e.message + " "));
+    writeSync(1, "goes on");`;
+  await build({ stdin: { contents, resolveDir: repo, loader: "ts" }, outfile: script, bundle: true, platform: "node", format: "esm", logLevel: "silent" });
+  const out = execFileSync("/bin/sh", ["-c", 'ulimit -n 60; exec "$0" "$1"', process.execPath, script], { stdio: ["ignore", "pipe", "pipe"] }).toString();
+  expect(out).toMatch(/^EMFILE (KeychainError: The Keychain cannot be used: spawn \S+ EMFILE ){2}goes on$/);
+});
+
 describe.skipIf(process.platform !== "darwin")("with a real Keychain, made for the test", () => {
   let home: string;
   let keychain: string;
