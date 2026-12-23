@@ -557,28 +557,49 @@ export class TerminalWindows {
     return drew ? "other" : "nothing";
   }
 
-  /** Ends the session in the window (the relay passes it on to Claude Code), and waits a little for it. */
+  /**
+   * Ends the session in the window (the relay passes it on to Claude Code), and waits a little for it.
+   * One that is still opening has no process yet: its launcher is taken away, so Terminal starts nothing
+   * any more, and where it had begun already the session ends as soon as it is there.
+   */
   async close(w: LiveWindow, waitMs = 8000): Promise<boolean> {
     w.closing = true;
-    let pid = 0;
-    try {
-      pid = Number(readFileSync(this.file(w.run, "pid"), "utf8").trim());
-    } catch {
-      pid = 0;
-    }
-    if (Number.isInteger(pid) && pid > 1) {
+    let told = false;
+    const tell = () => {
+      if (told) return;
+      let pid = 0;
+      try {
+        pid = Number(readFileSync(this.file(w.run, "pid"), "utf8").trim());
+      } catch {
+        return;
+      }
+      // Written half: read again.
+      if (!Number.isInteger(pid) || pid <= 1) return;
+      told = true;
       try {
         process.kill(pid, "SIGTERM");
       } catch {
         // Gone already.
       }
+    };
+    const unopened = this.neverStarted(w);
+    if (unopened) {
+      try {
+        unlinkSync(this.file(w.run, "command"));
+      } catch {
+        // It started just now.
+      }
     }
+    tell();
     // The watch over the windows may see it end first and forget it, with its files: without its process
     // id it would then look like a window that is still opening.
     const open = () => this.live.get(w.run) === w && this.alive(w);
     const until = Date.now() + waitMs;
-    while (Date.now() < until && open()) await sleep(200);
-    const gone = !open();
+    while (Date.now() < until && open()) {
+      await sleep(200);
+      tell();
+    }
+    const gone = !open() || (unopened && !told);
     if (gone) this.drop(w);
     else w.closing = undefined;
     return gone;

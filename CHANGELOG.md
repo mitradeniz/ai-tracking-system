@@ -9,6 +9,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - **The hub keeps no more than it has room for**: events and documents are read from the disk, not kept in memory, and have limits per project and in all; the oldest make room, the last revision of a document stays ([the numbers](docs/cloud/protocol.md#what-the-hub-keeps)). Data from before opens as it is.
 - **The hub checks who signed a document or an event** before it takes it, gives a project's lead only to a computer, and takes documents only from computers. Asking for a document that is not there leaves nothing behind.
 
+### Fixed
+
+- **Stop works right after a task is sent**: pressed before the chat's program had started, it was lost and the chat worked on. Now the program does not start, or its Terminal window ends as soon as it is there. "Stop everything" also keeps back what was about to start.
+
 ## [0.3.0] - 2026-12-23
 
 **The phone.** An Android app shows what waits for you, takes your answer and talks to the manager, over a hub: a small server of your own that passes on what it cannot read. It is optional; without a hub the app works as before. How to set it up, and what was tried and what was not: [README](README.md#-on-your-phone). The hub and the phone app are new in this version: the fixes that name them were made on the way to it.
