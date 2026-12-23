@@ -35,6 +35,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Cloud (in progress): **taking out one device could keep another from connecting.** When the hub ended a device's connection behind a proxy, another device could be given the same line, and its connection ended at once, again and again. The line now closes with the device it belonged to.
 - The phone app (in progress): notifications say no details on the lock screen also while there is no connection, all of them go when the phone is taken out, and one of a project that the hub does not name for a moment is no longer taken away. When one of two questions was settled, the other's notification went with it; it stays now.
 - Cloud (in progress): **revoking a device also takes out the devices it had let in**, on the hub as on your computers, and ends at once what they were doing there. The device you revoke it from stays. The hub also takes less from who is not signed in: smaller requests, fewer waiting devices per address, and logs with a fixed size.
 - **A chat that starts working in its Terminal window shows it right away**, in the app and on the phone. When nothing else about its task changed, such as when you answered in the window, it could go on showing as idle, without a way to stop it, until something else happened. The same goes for a window that stopped working without saying so.
