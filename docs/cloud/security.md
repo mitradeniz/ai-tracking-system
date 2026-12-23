@@ -99,7 +99,8 @@ own control token is a file of the same user. With a Developer ID certificate th
 - Runs as a static binary on a distroless, non-root image with a read-only root file system and no
   capabilities, behind Caddy (HTTPS). Only Caddy's ports are open to everyone. The way in to
   manage the server (SSH) is never left open to the internet; [Running the hub](deploy.md) says how to restrict it.
-- Data in plain files under one folder (0700/0600): events and document revisions are only appended;
+- Data in plain files under one folder (0700/0600): events and document revisions are only appended, a
+  line whole or not at all (also when the disk is full);
   devices and projects are written whole and renamed into place. An audit log records sign-ins,
   approvals, revocations and commands (who, what, from where), never a token or the setup code.
 - Limits: request size (1 MB, events 4 MB, documents 8 MB), 500 events per request, 64 KB per event,
@@ -160,5 +161,6 @@ computers write for this phone until it is taken out. They cannot sign with it. 
   with an empty data folder (it makes a new setup code) and pair the devices again. What the hub had were copies.
 - **A separate macOS user** for chats, and a computer-side limit on folders and access.
 - **Pinning base images by digest** in `hub/Dockerfile` and `deploy/compose.yaml`.
+- **What the trial left open** ([the trial](trial.md#what-it-found-2026-12-23)), with the audit of all packages.
 
 Report a vulnerability: see `SECURITY.md`.

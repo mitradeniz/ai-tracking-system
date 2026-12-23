@@ -386,7 +386,7 @@ device taken out meanwhile gets none.
 | `GET /projects/{id}/docs/{name}` (`?rev=`) | session | `{rev, at, by, body}` |
 | `PUT /projects/{id}/docs/{name}` | session | `{base, body}`: a new revision on top of `base`, closed by the sender; `409 {rev}` if another came first |
 | `GET /projects/{id}/docs/{name}/history` | session | revisions, newest first, without bodies |
-| `PUT/GET/DELETE /projects/{id}/files/{file}` | session | a closed file `{n, c}` (≤ 8 MB, kept for a day, an id used once; `507` when 200 files or 256 MB wait) |
+| `PUT/GET/DELETE /projects/{id}/files/{file}` | session | a closed file `{n, c}` (≤ 8 MB, kept for a day, an id used once; `507` when 200 files or 256 MB wait). It may take two minutes on its way, any other request one |
 | `POST /projects/{id}/keys` | session | `{grants}`: `key.grant` records signed by the session's device, each for an active device |
 | `GET /projects/{id}/keys` (`?given=1`) | session | the grants for this device; or which key it gave to whom |
 | `GET/POST/DELETE /projects/{id}/leases/{name}` | session | the lead lease: `POST {ttlMs ≤ 60000}` takes or renews; `409` with the holder; `epoch` goes up when the holder changes; `seekers`: other devices that asked in the last minute (`GET ?seek=1` counts as asking) |
