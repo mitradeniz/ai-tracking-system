@@ -81,6 +81,16 @@ reconnect by themselves. Do it also when Go has a security release: the hub is o
 image, so a rebuild is the only update it needs. The server's own packages update themselves and it restarts
 at 02:30 UTC when they need it.
 
+The hub needs Go 1.27.5 or newer: older ones have holes that it reaches ([the audit](trial.md#the-packages-2026-12-23)).
+A hub built before 2026-12-17 has to be built again, with `docker pull golang:1.27-alpine` first to be certain of
+the new one.
+
+## When the disk is full
+
+The hub goes on and answers what it cannot save with an error; the computers send it again by themselves when there
+is room. Nothing has to be repaired. A device that you take out meanwhile stays on the hub's list: the app says so,
+and your computers do nothing for it all the same. Take it out again when there is room.
+
 ## Trying it on one computer
 
 ```sh
