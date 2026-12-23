@@ -336,6 +336,28 @@ describe("agent runners", () => {
     expect(t3.issues[0].fix).toContain("npm test");
   });
 
+  it("tells the app which questions were answered in words, with the cloud off", async () => {
+    process.env.FAKE_FORMAT = "claude";
+    process.env.FAKE_SCENARIO = "ask";
+    const colour = { title: "Red or orange?", kind: "needs-you" as const, choices: [{ label: "Red" }, { label: "Orange" }] };
+    const asks = () => running.manager.recordReport({ project: "demo", task: "T3", agent: "b", status: "blocked", reason: "Red or orange?", issues: [colour] } as never, "http", key);
+    const task = async () => (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    await setRunner("b", { provider: "claude" });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    await waitFor("T3", "blocked");
+    await asks();
+    expect(await task()).toMatchObject({ status: "blocked", issues: [colour] });
+    expect(await task()).not.toHaveProperty("answered");
+    // The answer goes to the chat, and the question is closed while the chat still works on it.
+    process.env.FAKE_SCENARIO = "sleep";
+    expect((await call("POST", `/api/projects/${key}/agents/b/reply`, { task: "T3", text: "Red, please" })).status).toBeLessThan(300);
+    await waitFor("T3", "in_progress");
+    expect(await task()).toMatchObject({ issues: [colour], answered: [0] });
+    // It asks again: open again.
+    await asks();
+    expect(await task()).not.toHaveProperty("answered");
+  });
+
   it("parks a task the chat stopped until another one is done, writes the wait into the plan, and sends the task back by itself", async () => {
     process.env.FAKE_FORMAT = "claude";
     process.env.FAKE_SCENARIO = "wait";

@@ -4,10 +4,11 @@ import { describe, expect, it } from "vitest";
 import { addDevice, Connected } from "../src/components/Cloud.tsx";
 import { splitReport } from "../src/components/Markdown.tsx";
 import { tasksWithPerson } from "../src/components/PersonControl.tsx";
-import { asksWhileWatching, lastQuestion, WINDOW_ASKS, type TaskSnapshot } from "@aitrack/core";
+import { asksWhileWatching, computeBoard, lastQuestion, ProjectFileSchema, serializeBoard, WINDOW_ASKS, type TaskIssue, type TaskSnapshot, type TrackEvent } from "@aitrack/core";
+import { waitingNow, type BoardState } from "../../server/src/cloud/board.ts";
 import { ApiError, type CloudDevice, type RunSummary } from "../src/api.ts";
 import { I18nContext, translator, type Lang } from "../src/i18n.ts";
-import { askedIn, askedOfManager, atWork, cardNote, cloudNotes, localError, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
+import { askedIn, askedOfManager, atWork, buildModel, cardNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy } from "../src/problemActions.ts";
 import { needsYou, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
@@ -490,6 +491,51 @@ describe("refused steps and decisions", () => {
     const snaps = [{ id: "T1", agent: "a", status: "blocked", reasons: [], issues: [{ title: "Red or orange?", kind: "needs-you", choices: [{ label: "Red" }] }] }] as unknown as TaskSnapshot[];
     const model = { task: new Map([["T1", { id: "T1", title: "One", agent: "a" }]]), snap: new Map([["T1", snaps[0]]]), runners: { runs: [], settings: { chats: {}, withPerson: { T1: { agent: "a", since: "x" } } } } } as unknown as Model;
     expect(waitingForYou(model, [], { enabled: true }, t).map((w) => [w.task, w.message, w.problems])).toEqual([["T1", t("withYou_wait"), []]]);
+  });
+
+  it("closes a question answered in words, opens it when it is asked again, and keeps a permission: the same as the phone", () => {
+    const tr = translator("tr");
+    const project = ProjectFileSchema.parse({ format: "aitrack", version: 1, project: { id: "p", name: "Example" }, agents: [{ id: "a", name: "A" }], tasks: [{ id: "T1", title: "One", agent: "a" }] });
+    const colour: TaskIssue = { title: "Red or orange?", kind: "needs-you", choices: [{ label: "Red" }, { label: "Orange" }] };
+    const shape: TaskIssue = { title: "Round or square?", kind: "needs-you" };
+    const install: TaskIssue = { title: "npm ci is not allowed", kind: "needs-you", permission: { kind: "command", value: "npm ci" } };
+    const broken: TaskIssue = { title: "2 tests are red", kind: "error" };
+    type Ev = Partial<TrackEvent> & { type: TrackEvent["type"] };
+    const asks = (issues: TaskIssue[]): Ev => ({ type: "blocked", reason: "Needs you", issues });
+    const watches = (issues: TaskIssue[]): Ev => ({ type: "started", source: "agent" as never, message: "Watching: the build.", issues });
+    const says = (text: string): Ev => ({ type: "started", message: `Reply sent: ${text}` });
+    const open = (events: Ev[], manager: object = { settings: { enabled: false }, log: [], left: [] }) => {
+      const all = events.map((e, i) => ({ id: `e${i}`, ts: new Date(Date.UTC(2026, 0, 15, 9, i)).toISOString(), task: "T1", agent: "a", source: "runner", ...e })) as TrackEvent[];
+      const board = computeBoard(project, all);
+      const runners = { settings: { chats: { a: { provider: "claude", sessionId: "s1" } } }, runs: [], windows: [], manager };
+      const phone = waitingNow({ project, board, runners, manager } as unknown as BoardState);
+      // The log the app gets is cut in a long project: what is closed does not depend on it.
+      const model = buildModel({ key: "k", project, board: serializeBoard(board), events: [], issues: [] } as never, runners as never)!;
+      const marked = needsYou(model, tr);
+      expect([...marked.keys()], "the phone and the desktop app agree").toEqual([...new Set(phone.map((w) => w.entry.task))]);
+      const snap = model.snap.get("T1")!;
+      const eye = waitingForYou(model, (manager as { log: never[] }).log, (manager as { settings: object }).settings, tr, (manager as { left: never[] }).left);
+      return { model, snap, why: marked.get("T1"), eye: eye.length, asked: phone.map((w) => w.entry.question), problems: problemsOf(model, snap, tr).map((p) => p.title), closed: closedIssuesOf(model, snap).map((c) => [c.title, c.state]) };
+    };
+
+    for (const ask of [asks, watches]) {
+      expect(open([ask([colour])])).toMatchObject({ asked: ["Red or orange?"], problems: ["Red or orange?"], closed: [], eye: 0 });
+      // Answered in words: off the list and the count, and among the closed ones of the task.
+      expect(open([ask([colour, broken]), says("Red, please")])).toMatchObject({ why: undefined, asked: [], problems: ["2 tests are red"], closed: [["Red or orange?", "answered"]] });
+      // "How is it going?" answers nothing, and an answer that names another question leaves this one.
+      expect(open([ask([colour]), says("ne durumda?")]).asked).toEqual(["Red or orange?"]);
+      expect(open([ask([colour, shape]), says(`"Round or square?" konusunda cevabım: yuvarlak`), { type: "note", issues: [colour, { ...shape, state: "resolved" }] }])).toMatchObject({ asked: ["Red or orange?"], closed: [["Round or square?", "resolved"]] });
+      // Asked again: open again.
+      expect(open([ask([colour]), says("Which red?"), ask([colour])])).toMatchObject({ asked: ["Red or orange?"], problems: ["Red or orange?"], closed: [] });
+      // A permission is closed by giving it, not by talking about it.
+      const spoken = [ask([colour, install]), says("Go on")];
+      expect(open(spoken)).toMatchObject({ why: "npm ci is not allowed", asked: ["npm ci is not allowed"], problems: ["npm ci is not allowed"] });
+      expect(open([...spoken, { type: "note", issues: [colour, { ...install, state: "resolved" }] }])).toMatchObject({ why: undefined, asked: [] });
+    }
+    // With a manager that left it to the person: the eye's count too.
+    const left = { settings: { enabled: true, fullAuthority: true }, log: [], left: [{ task: "T1", message: "Karar senin." }] };
+    expect(open([watches([colour])], left)).toMatchObject({ why: "Karar senin.", eye: 1 });
+    expect(open([watches([colour]), says("Red")], left)).toMatchObject({ why: undefined, eye: 0 });
   });
 
   it("reads what a chat asked as the core does", () => {

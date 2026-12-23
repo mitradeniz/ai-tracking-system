@@ -29,6 +29,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - Cloud (in progress): a computer could go on trusting a device that had been removed, when the removal came while it was connecting, while the hub was busy, or at the same moment as another change to its list.
+- **A question you answered in your own words stayed under *Needs you*** in the desktop app until the chat's next report. It now closes at once, in the list, the count and on the task (there it is under the closed problems, *Answered*), and comes back when the chat asks again. A permission stays until you give it.
 - Building the app from source no longer installs versions of `cross-spawn`, `tar` and `minimatch` with known security problems. They are used only to package the app and were never part of it.
 - Cloud (in progress): the documents no longer plan an outside service for the phone's notifications (it stays connected to your hub instead), and say the same about SSH: never open to the internet, `docs/cloud/deploy.md` shows how to restrict it.
 - Cloud (in progress): **Settings → Cloud signed in to the hub again every 5 seconds** while it was open, and used up the hub's limit for your network within a minute; the list of devices then stayed empty. It now uses the session the computer has already. When the hub is off or asks to wait, the screen says so and keeps the last list, with its time.

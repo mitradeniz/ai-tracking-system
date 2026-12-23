@@ -203,7 +203,7 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
   const canMessage = Boolean(msgRunner) && hasSession && !running && !sendable;
   const canRunFix = Boolean(chosenRunner) && (s === "ready" || s === "failed");
   const problems = problemsOf(model, snap, t);
-  const closed = closedIssuesOf(snap);
+  const closed = closedIssuesOf(model, snap);
   const notes = notesOf(snap);
   const leftForLater = (model.detail.board?.proposals ?? []).filter((p) => p.from === task.id && p.state === "open");
   const proposal = (id: string, add: boolean) => {
@@ -593,13 +593,15 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
                   <summary className="small muted">{t("problems_closed", { n: closed.length })}</summary>
                   {closed.map((c) => (
                     <div className="closed-problem" key={`${c.index}-${c.title}`}>
-                      <span className={`pill closed-${c.state}`}>{t(`problem_state_${c.state!}` as Key)}</span>
+                      <span className={`pill closed-${c.state}`}>{t(`problem_state_${c.state}` as Key)}</span>
                       <span className="grow ellipsis" title={c.detail ?? c.title}>
                         {c.title.startsWith(REFUSED) ? t("issue_permission", { tool: c.title.slice(REFUSED.length) }) : c.title}
                       </span>
-                      <button className="btn small ghost" onClick={() => setIssue({ index: c.index, title: c.title }, "open")}>
-                        {t("problem_reopen")}
-                      </button>
+                      {c.state !== "answered" && (
+                        <button className="btn small ghost" onClick={() => setIssue({ index: c.index, title: c.title }, "open")}>
+                          {t("problem_reopen")}
+                        </button>
+                      )}
                     </div>
                   ))}
                 </details>
