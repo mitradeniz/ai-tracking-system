@@ -74,7 +74,8 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
         combine(model.state, locked, ::Pair).collect { (state, hidden) ->
             val c = told.next(state, looking())
             // One that the person has swiped away is not written again.
-            val there = manager.activeNotifications.filter { it.id == ID }.associate { it.tag to it.notification }
+            val all = manager.activeNotifications
+            val there = all.filter { it.id == ID }.associate { it.tag to it.notification }
             val several = state.projects.size > 1
             val n = c.notices(there.keys, hidden, restore)
             for (key in n.remove) mine.does {
@@ -90,7 +91,7 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
                 val channel = if (a in c.new) (if (settings.quiet?.holds(minuteOfDay()) == true) SILENT else LOUD) else there[a.key]?.channelId ?: SILENT
                 mine.write(a.key, words(a, hidden, several), a.key in there) { notification(it, channel, a.waiting.since, open(Opening(a.view.id, a.waiting.task))) }
             }
-            mine.together((there.keys - n.remove + n.write.map { it.key }).size)
+            mine.together((there.keys - n.remove + n.write.map { it.key }).size, all.any { it.id == GROUP_ID })
             if (c.certain) restore = false
         }
     }
@@ -109,14 +110,12 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
 
     /**
      * More than one are put together, by the app: else the system does it in its own way, and a tap on what it makes
-     * takes them all away. This one says no details and makes no sound.
+     * takes them all away. This one says no details and makes no sound. It goes with the last one only: Android takes away
+     * with it all that are still under it. "there": it is there now.
      */
-    private suspend fun Any.together(count: Int) {
-        if (synchronized(this@Bell) { grouped } == count) return
-        if (count < 2) return does {
-            grouped = count
-            manager.cancel(GROUP_ID)
-        }
+    private suspend fun Any.together(count: Int, there: Boolean) {
+        if (count == 0) return if (there) does { manager.cancel(GROUP_ID) } else Unit
+        if (if (there) synchronized(this@Bell) { grouped } == count else count == 1) return
         useLanguage(settings.language)
         val n = Notification.Builder(context, LOUD).setSmallIcon(icon).setContentTitle(getPluralString(Res.plurals.eye_you, count, count))
             .setGroup(LOUD).setGroupSummary(true).setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN).setOnlyAlertOnce(true)
