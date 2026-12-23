@@ -305,10 +305,13 @@ export interface CloudDevice {
   kind: "node" | "app" | "browser";
   state: string;
   me?: boolean;
-  /** "unconfirmed": paired as a computer before the person was asked whether it is one. */
-  trusted?: { name: string; strong?: boolean; computer?: boolean; unconfirmed?: boolean; by: string };
+  /**
+   * "unconfirmed": paired as a computer before the person was asked whether it is one. "with": the ids of
+   * the devices that are no longer trusted here either when the person stops trusting it.
+   */
+  trusted?: { name: string; strong?: boolean; computer?: boolean; unconfirmed?: boolean; by: string; with?: string[] };
   strong?: boolean;
-  /** The ids of the devices that go with it when it is revoked here. */
+  /** The ids of the devices that go with it when it is revoked here, by the hub's list. */
   with?: string[];
 }
 

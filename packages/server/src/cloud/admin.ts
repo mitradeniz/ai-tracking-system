@@ -27,11 +27,13 @@ export interface DeviceView {
   me?: boolean;
   /**
    * Trusted here, under this name. "computer": the person said that it is one, so it may change devices.
-   * "unconfirmed": paired as one before that was asked, so it may not until they say it.
+   * "unconfirmed": paired as one before that was asked, so it may not until they say it. "with": the ids of
+   * the devices that are no longer trusted here either when the person stops trusting it. By this
+   * computer's own list, which decides that; the hub has no say in it.
    */
-  trusted?: { name: string; strong?: boolean; computer?: boolean; unconfirmed?: boolean; by: string };
+  trusted?: { name: string; strong?: boolean; computer?: boolean; unconfirmed?: boolean; by: string; with?: string[] };
   strong?: boolean;
-  /** The ids of the devices that go with it when this computer takes it out: they were let in through it. */
+  /** The ids of the devices that go with it when this computer revokes it on the hub: they were let in through it. */
   with?: string[];
 }
 
@@ -242,7 +244,8 @@ export class CloudAdmin {
     const nameOf = (kid: string) => trust.get(kid)?.name ?? kid;
     const trustedAs = (kid: string) => {
       const t = trust.get(kid);
-      return t && { trusted: { name: t.name, ...(t.strong && { strong: true }), ...(t.kind === "node" && (t.changesDevices ? { computer: true } : { unconfirmed: true })), by: t.via === "local" ? "you" : nameOf(t.via) } };
+      const goes = trust.goWith(kid);
+      return t && { trusted: { name: t.name, ...(t.strong && { strong: true }), ...(t.kind === "node" && (t.changesDevices ? { computer: true } : { unconfirmed: true })), by: t.via === "local" ? "you" : nameOf(t.via), ...(goes.length > 0 && { with: goes }) } };
     };
     let listed: HubDevice[] = [];
     if (view.enabled && !(key instanceof Error)) {

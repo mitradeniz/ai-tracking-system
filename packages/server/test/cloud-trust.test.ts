@@ -1107,6 +1107,52 @@ describe("who goes with a device that is taken out (protocol/vectors/revoke.json
   });
 });
 
+describe("who stops being trusted with a device that the person takes out here", () => {
+  it("is said by this computer's own list, and is who it is then, whatever the hub says about who let whom in", { timeout: 30_000 }, async () => {
+    const names = ["Laptop", "Finger", "Pad", "Other", "Studio", "Watch"] as const;
+    const [laptop, finger, pad, other, studio, watch] = await Promise.all(names.map(device)) as [Device, Device, Device, Device, Device, Device];
+    const nameOf = (kid: string) => names[[laptop, finger, pad, other, studio, watch].findIndex((d) => d.kid === kid)]!;
+    const key = (d: Device, via: string, more: object = {}) => ({ kid: d.kid, jwk: d.jwk, name: nameOf(d.kid), kind: "app", via, addedAt: "2026-12-01T10:00:00.000Z", ...more });
+    const file = path.join(dir, "cloud", "trust.json");
+    // The laptop let the finger's key in, and that one the pad. The other phone's code was typed here.
+    // The later ones stand first: the order of the list says nothing.
+    const list = JSON.stringify({ keys: [key(pad, finger.kid), key(finger, laptop.kid, { strong: true, changesDevices: true }), key(laptop, "local", { kind: "node", changesDevices: true }), key(other, "local"), key(studio, "local", { kind: "node", changesDevices: true }), key(watch, studio.kid)], gone: {} });
+    const goes = { Laptop: ["Finger", "Pad"], Finger: ["Pad"], Pad: [], Other: [], Studio: ["Watch"], Watch: [] };
+
+    const me = (await new CloudAdmin(dir).view()).kid!;
+    const hubSays = (approvedBy: (d: Device) => string | undefined, state = "active") => [laptop, finger, pad, other, studio, watch].map((d) => row(d, { state, approvedBy: approvedBy(d) }));
+    const looks: [string, unknown[]][] = [
+      ["the hub names somebody else", hubSays((d) => (d === laptop ? me : laptop.kid))],
+      ["the hub names nobody", hubSays(() => undefined)],
+      ["the hub has them as revoked", hubSays(() => undefined, "revoked")],
+      ["the hub lists none of them", []],
+    ];
+    for (const [what, said] of looks) {
+      devices = said;
+      await writeFile(file, list);
+      const view = await new CloudAdmin(dir).view();
+      const shown = Object.fromEntries(view.devices!.filter((d) => d.trusted).map((d) => [nameOf(d.kid), (d.trusted!.with ?? []).map(nameOf).sort()]));
+      expect(shown, what).toEqual(goes);
+      // Alone, there is nothing to say.
+      expect(view.devices!.find((d) => d.kid === pad.kid)!.trusted, what).not.toHaveProperty("with");
+    }
+    // What revoking takes along stays the hub's to say.
+    devices = looks[0]![1];
+    expect((await new CloudAdmin(dir).view()).devices!.find((d) => d.kid === laptop.kid)!.with!.map(nameOf).sort()).toEqual(["Finger", "Other", "Pad", "Studio", "Watch"]);
+
+    // Then each of them is taken out: the names were those of who is gone.
+    for (const d of [laptop, finger, pad, other, studio, watch]) {
+      await writeFile(file, list);
+      const admin = new CloudAdmin(dir);
+      const said = (await admin.view()).devices!.find((x) => x.kid === d.kid)!.trusted!.with ?? [];
+      expect(await admin.untrust(d.kid)).toBe(true);
+      const left = (await trusted()).map((k) => k.kid);
+      const out = [laptop, finger, pad, other, studio, watch].map((x) => x.kid).filter((kid) => !left.includes(kid));
+      expect(out.map(nameOf).sort(), nameOf(d.kid)).toEqual([d.kid, ...said].map(nameOf).sort());
+    }
+  });
+});
+
 describe("who is left, by clocks that are not right (protocol/vectors/trust-order.json, the hub and the phone read the same file)", async () => {
   type Step = { by: string; lets?: string; takes?: string; at: number };
   type Case = { what: string; typed: string[]; said: Step[]; trusted: string[] };

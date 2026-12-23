@@ -277,6 +277,11 @@ export class TrustStore {
     throw new Error(`the device is still in ${this.file}: another program writes it back. Quit the app and open it again, then take the device out once more`);
   }
 
+  /** The others that are no longer trusted here either when the person takes this one out (remove), said before they confirm. */
+  goWith(kid: string): string[] {
+    return [...this.with(kid)].filter((k) => k !== kid);
+  }
+
   /** A key and every key it brought in, also through others. */
   private with(kid: string): Set<string> {
     const out = new Set([kid]);
