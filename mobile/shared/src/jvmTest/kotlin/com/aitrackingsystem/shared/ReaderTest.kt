@@ -36,6 +36,25 @@ class ReaderTest {
         assertTrue(words.copy(own = true).fits(2f, line))
     }
 
+    /** A word that has no room any more goes to the next row whole: long words take more rows than their letters. */
+    @Test
+    fun rowsAreCountedWordByWord() {
+        val word = "n".repeat(21)
+        val alone = words.copy(lead = null)
+        assertTrue(alone.copy(text = List(6) { word }.joinToString(" ")).fits(1f, lines))
+        for (n in 7..12) assertFalse(alone.copy(text = List(n) { word }.joinToString(" ")).fits(1f, lines), "$n long words")
+        assertTrue(alone.copy(text = "n".repeat(240)).fits(1f, lines))
+        assertFalse(alone.copy(text = "n".repeat(241)).fits(1f, lines))
+        // Whatever starts a new line on a screen counts as one.
+        for (c in "\n\r\u000B\u000C\u0085\u2028\u2029") {
+            assertTrue(alone.copy(text = List(6) { "a" }.joinToString("$c")).fits(1f, lines))
+            assertFalse(alone.copy(text = List(7) { "a" }.joinToString("$c")).fits(1f, lines), "U+${c.code.toString(16)}")
+            assertFalse(alone.copy(text = "a", subtitle = "a${c}b").fits(1f, lines))
+        }
+        assertFalse(alone.copy(text = " ".repeat(500) + "x").fits(1f, lines))
+        assertFalse(alone.copy(text = "\t".repeat(60) + "x").fits(1f, lines))
+    }
+
     @Test
     fun whereTheDialogHasOneLineACommandIsReadFirst() {
         assertFalse(words.fits(1f, line), "Android 12 would show the answer and not the command")

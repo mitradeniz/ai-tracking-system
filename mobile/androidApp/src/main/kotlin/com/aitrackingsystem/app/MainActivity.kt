@@ -108,6 +108,7 @@ class TrackerApp : Application() {
                 startForegroundService(service)
             } catch (e: IllegalStateException) {
                 // Not from the background, unless the person let the app keep its connection: when it is opened, then.
+                scope.launch { bell.coverAll(ending = false) }
             }
         } else {
             stopService(service)

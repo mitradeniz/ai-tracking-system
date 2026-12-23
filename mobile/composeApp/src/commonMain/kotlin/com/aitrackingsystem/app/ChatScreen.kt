@@ -91,7 +91,7 @@ fun ChatScreen(view: ProjectView?, state: UiState, model: Phone, drafts: Drafts)
             Eye(state.ring().ifEmpty { listOf(RingPart.Wait) }, if (state.away != null) EyeMood.Closed else if (m?.running == true) EyeMood.Busy else EyeMood.Watching, 72.dp, gaze = EyeGaze.Down, spoken = false)
             Column(Modifier.weight(1f)) {
                 Title(stringResource(Res.string.nav_manager), 19.sp)
-                view?.let { Small(it.name) }
+                view?.let { Small(it.shownName()) }
                 Small(
                     stringResource(
                         when {

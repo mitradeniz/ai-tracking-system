@@ -141,7 +141,7 @@ fun readBoard(value: JsonElement): BoardDoc? {
 private fun readTask(e: JsonElement): BoardTask? {
     val t = json.decodeFromJsonElement<BoardTask>(e)
     if (!taskId.matches(t.id) || (t.at != null && epochMs(t.at) == null) || (t.later != null && epochMs(t.later.at) == null)) return null
-    return t.copy(can = t.can?.intersect(TASK_ACTIONS))
+    return t.copy(can = t.can?.intersect(TASK_ACTIONS), reason = seen(t.reason))
 }
 
 @Serializable
@@ -163,6 +163,9 @@ private class WaitingWire(
 @Serializable
 private class ChoiceWire(val label: String, val recommended: Boolean = false, val act: JsonElement? = null)
 
+/** What a chat wrote, without what nobody sees in it: the card, the notification and the page before the fingerprint show the same. */
+private fun seen(text: String?): String? = text?.let(::seenText)?.ifEmpty { null }
+
 private fun readWaiting(e: JsonElement): Waiting? {
     val w = json.decodeFromJsonElement<WaitingWire>(e)
     if (!waitingId.matches(w.id) || !taskId.matches(w.task)) return null
@@ -178,12 +181,12 @@ private fun readWaiting(e: JsonElement): Waiting? {
         },
         agent = w.agent,
         since = epochMs(w.since) ?: return null,
-        question = w.question,
-        detail = w.detail,
-        note = w.note,
+        question = seen(w.question),
+        detail = seen(w.detail),
+        note = seen(w.note),
         // All of them or none: one left out would move the others up.
         choices = w.choices?.let { runCatching { json.decodeFromJsonElement<List<ChoiceWire>>(it) }.getOrNull() }
-            ?.takeIf { all -> all.none { it.label.isEmpty() } }?.map { Choice(it.label, it.recommended, word(it.act) == "approve") }.orEmpty(),
+            ?.map { Choice(seenText(it.label), it.recommended, word(it.act) == "approve") }?.takeIf { all -> all.none { it.label.isEmpty() } }.orEmpty(),
         text = w.text,
         strong = w.strong,
         need = when (word(w.need)) {

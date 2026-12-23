@@ -47,20 +47,50 @@ sealed interface Confirm {
 fun ProjectView.confirm(w: Waiting, option: Choice) =
     Confirm.Answer(name, board?.chat(w.agent) ?: w.agent, w.task, w.need, w.question, w.detail, option.label.takeUnless { option.approve })
 
+/** Where a screen starts a new line, besides "\n". */
+private const val BREAKS = "\u000B\u000C\r\u0085\u2028\u2029"
+
+/** Letters of Unicode that a screen shows nothing for, and that are not of the category "format". */
+private val BLANK = listOf('\u034F'..'\u034F', '\u115F'..'\u1160', '\u17B4'..'\u17B5', '\u180B'..'\u180F', '\u2060'..'\u206F', '\u3164'..'\u3164', '\uFE00'..'\uFE0F', '\uFFA0'..'\uFFA0', '\uFFF0'..'\uFFF8')
+
+/** The same for those that take two chars: signs of shorthand and of music, tags and more variation selectors. */
+private val BLANK_FAR = listOf(0x1BCA0..0x1BCA3, 0x1D173..0x1D17A, 0xE0000..0xE0FFF)
+
+/** Text or emoji: said only after a sign that has both looks. */
+private fun choosesLook(before: Char?, next: Char?): Boolean = before != null &&
+    (before.isLowSurrogate() || before.category == CharCategory.OTHER_SYMBOL || before.category == CharCategory.MATH_SYMBOL || before in "\u203C\u2049\u3030\u303D" || next == '\u20E3' && before in "0123456789#*")
+
 /**
  * A text without what cannot be seen in it. Pasted words can carry such characters, turn what stands beside them around, or say
- * something to an AI that no person reads. What is signed is what was shown, so they go before both. The joiners stay: emoji and
- * some scripts are written with them.
+ * something to an AI that no person reads. What is signed is what was shown, so they go before both. Emoji and some scripts are
+ * written with joiners and with a sign for their look: those stay where they do something. Every blank is a plain space, and
+ * whatever starts a new line is a new line.
  */
 fun seenText(s: String): String = buildString {
     var i = 0
     while (i < s.length) {
         val c = s[i++]
-        // U+E0000 to U+E03FF: tags and more variation selectors. Two chars each.
-        if (c == '\uDB40') { if (i < s.length && s[i].isLowSurrogate()) i++ }
-        else if (c == '\n' || c == '\t' || c == '\u200C' || c == '\u200D' || !(c.isISOControl() || c.category == CharCategory.FORMAT)) append(c)
+        val next = s.getOrNull(i)
+        when {
+            c.isHighSurrogate() -> if (next?.isLowSurrogate() == true) {
+                i++
+                val code = 0x10000 + ((c.code - 0xD800) shl 10) + (next.code - 0xDC00)
+                if (BLANK_FAR.none { code in it }) append(c).append(next)
+            }
+            c.isLowSurrogate() -> {}
+            c == '\n' || c == '\t' -> append(c)
+            c in BREAKS -> if (c != '\r' || next != '\n') append('\n')
+            c == '\u200C' || c == '\u200D' -> if (lastOrNull()?.let { it.code > 0x2FF && it != '\u200C' && it != '\u200D' } == true) append(c)
+            c == '\uFE0E' || c == '\uFE0F' -> if (choosesLook(lastOrNull(), next)) append(c)
+            c.isISOControl() || c.category == CharCategory.FORMAT || BLANK.any { c in it } -> {}
+            c.category == CharCategory.SPACE_SEPARATOR || c == '\u2800' -> append(' ')
+            else -> append(c)
+        }
     }
 }.trim()
+
+/** The lines a screen makes of it by itself. */
+internal fun linesOf(s: String): List<String> = s.replace("\r\n", "\n").split('\n', *BREAKS.toCharArray())
 
 fun Newcomer.confirm() = Confirm.LetIn(name, code, computer, strong)
 

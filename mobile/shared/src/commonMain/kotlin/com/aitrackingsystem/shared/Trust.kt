@@ -77,7 +77,7 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
             val s = runCatching { json.decodeFromString(SavedTrust.serializer(), text) }.getOrNull()
             if (s == null) broken = true
             else {
-                trusted = s.devices.associateBy { it.kid }.toMutableMap()
+                trusted = s.devices.map { it.copy(name = if (it.via == TYPED) hubName(it.name) else plainName(it.name)) }.associateBy { it.kid }.toMutableMap()
                 gone = s.gone.toMutableMap()
                 since = s.since
             }
@@ -111,7 +111,7 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
         val d = devices.firstOrNull { it.state == "active" && it.kind == "node" && runCatching { deviceCode(it.jwk) }.getOrNull() == code } ?: return null
         val kid = deviceId(d.jwk)
         if (kid == sealer.kid) return null
-        val c = TrustedDevice(kid, d.jwk, sealer.encKeyOf(d.enc, d.jwk, now), d.name, TYPED, now)
+        val c = TrustedDevice(kid, d.jwk, sealer.encKeyOf(d.enc, d.jwk, now), hubName(d.name), TYPED, now)
         if (broken) {
             prefs.set("trust.old", prefs.get("trust"))
             since = now
@@ -163,7 +163,7 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
                     return false
                 }
                 if (kid in gone || since?.let { iat <= it + CLOCKS_MS } == true) return false
-                trusted[kid] = TrustedDevice(kid, jwk, null, d.text("name") ?: "device", e.kid, iat, changesDevices = computer || d.isTrue("strong"), computer = computer)
+                trusted[kid] = TrustedDevice(kid, jwk, null, plainName(d.text("name").orEmpty()), e.kid, iat, changesDevices = computer || d.isTrue("strong"), computer = computer)
                 return true
             }
             "device.revoke" -> {
@@ -176,6 +176,15 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
             }
         }
         return false
+    }
+
+    /**
+     * The person took it out on this phone, with the key that asks for them. It counts here from that moment, also when the hub
+     * says that it is done and then leaves the signature out of its list.
+     */
+    fun takeOut(kid: String, now: Long) {
+        drop(kid, now)
+        save()
     }
 
     /** Takes a device out, with those it brought in. */

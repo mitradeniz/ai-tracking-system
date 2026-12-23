@@ -175,7 +175,8 @@ An Android phone has one key for every day and, when the person sets it up, a se
   is shown whole on a page of the app first (on Android 12 it has one line for all of that and cuts the rest, so there a command is
   always read on the page). The time of what is signed starts after that.
 - **A message to the manager is signed as it was shown.** Characters that nobody sees (control characters, turned writing
-  directions, tag letters) are taken out before the message is shown and signed. A long one is read whole on the page; the
+  directions, tag letters, empty letters, signs for a look or a joint that change nothing) are taken out before the message is shown
+  and signed, and every other blank is a plain space. What a chat asks is cleaned in the same way where the phone reads the board. A long one is read whole on the page; the
   dialog then says how it begins. Images are said by their number; they are the ones above the message.
   They leave the phone only after the finger, and the signature names each one with its key, so they cannot be exchanged on the way. A
   message with images is signed for 5 minutes and not for 2, as they go first; one that takes longer is not sent.
@@ -183,7 +184,16 @@ An Android phone has one key for every day and, when the person sets it up, a se
   person left it in that project. A message sent with it and changed without it counts as an everyday one again.
 - **What a device is comes from the phone's own list**, from the approvals that a device it trusts has signed, not from the
   hub's list. A device that is not in it is shown as unknown, with its code only, which is made from its key. (The name of the
-  computer whose code was typed is the one the hub gave at that moment.)
+  computer whose code was typed is the one the hub gave at that moment. It is cut at 40 characters, and one that holds something
+  like a device's code is not shown.)
+- **What the person took out on the phone is out there at once**, with those it had let in, also when the hub says that it is
+  done and then leaves the signature out of its list.
+- **An answer belongs to the command this phone signed.** The phone goes by the id in its own signature, not by the one the hub says
+  back, so an old "done" does not pass for an answer to a new command.
+- **The hub's words are not shown.** When it refuses, the app says so in a sentence of its own. An id that is not one of a project is left
+  out, and a project's id is shown only after a board of it was opened.
+- **What a chat asks is never replaced.** The app says the computer's own reasons ("stopped", "usage limit") in the phone's
+  language only when the text is exactly one of them.
 - **The hub's word alone deletes no key.** The phone deletes its fingerprint key when it has the signature of a device that may
   take it out. When the hub only says so, the key stays, the settings say it, and the person can delete it there.
 - **No other app draws over this one** while it is open (`setHideOverlayWindows`): not over a code, nor over what is approved.

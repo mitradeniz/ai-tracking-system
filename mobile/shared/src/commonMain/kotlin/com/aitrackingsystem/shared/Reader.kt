@@ -3,7 +3,6 @@ package com.aitrackingsystem.shared
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlin.math.ceil
 
 /** How much stands under the two lines at the top of the system's dialog. */
 enum class Room(internal val lines: Int) {
@@ -31,9 +30,9 @@ data class PersonWords(val title: String, val subtitle: String? = null, val lead
     fun fits(scale: Float, room: Room): Boolean {
         if (own) return true
         val s = scale.coerceAtLeast(1f)
-        val lines = body(room).orEmpty().split('\n').sumOf { ceil(width(it) * s / LINE).toInt().coerceAtLeast(1) }
+        val lines = linesOf(body(room).orEmpty()).sumOf { rows(it, s) }
         return width(title) * s <= TITLE && width(subtitle.orEmpty()) * s <= SUBTITLE && (if (room == Room.Line) lines == 1 else lines * s <= room.lines) &&
-            listOfNotNull(title, subtitle).none { '\n' in it }
+            listOfNotNull(title, subtitle).all { linesOf(it).size == 1 }
     }
 
     /** For the dialog after all of it was read on a page. "read" says that, where there is room. What is cut is seen to be cut. */
@@ -56,6 +55,25 @@ data class PersonWords(val title: String, val subtitle: String? = null, val lead
         const val TITLE = 25
         const val SUBTITLE = 36
         const val LINE = 40
+
+        /** How many rows one line takes: a word that has no room any more goes to the next row whole, and one longer than a row is broken. */
+        fun rows(line: String, scale: Float): Int {
+            var rows = 1
+            var at = 0f
+            for ((n, word) in line.replace("\t", " ".repeat(8)).split(' ').withIndex()) {
+                val space = if (n == 0) 0f else width(" ") * scale
+                val w = width(word) * scale
+                if (at > 0 && at + space + w > LINE) {
+                    rows++
+                    at = w
+                } else at += space + w
+                while (at > LINE) {
+                    rows++
+                    at -= LINE
+                }
+            }
+            return rows
+        }
 
         /** In letters like "n": some are narrower, capitals are wider, and those of some scripts take twice as much. */
         fun width(s: String): Float = s.fold(0f) { w, c -> w + if (c.code >= 0x1100) 2.2f else if (c in "mwMW@%") 1.5f else if (c in " .,:;'|!iıljtfrI-·") 0.6f else if (c.isUpperCase()) 1.3f else 1f }

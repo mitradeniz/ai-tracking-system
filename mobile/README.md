@@ -116,13 +116,16 @@ app keeps its own connection to your hub and shows the notifications itself.
 - **On the lock screen** it says "Something waits for you" and nothing else, whatever the phone's own setting for lock
   screens is: the app rewrites its notifications when the screen goes off, and gives the details back when the phone is
   unlocked (`Bell.kt`). It needs no connection for that; what it has no board for says no details until there is one again.
-- **When the phone is taken out**, here or on a computer, and when you turn notifications off, all of them go.
+- **When you take the phone out in the app**, and when you turn notifications off, all of them go. When it was taken out on a
+  computer the phone only hears that the hub refuses it, which nobody has signed: the notifications that are there stay and say no
+  details any more, also on an unlocked phone. If the hub lets the phone in again they are not told a second time.
 - **What keeps it connected** (`Watcher.kt`): a foreground service; Android shows a silent line for it. It has no
   connection of its own, it only keeps the app and its model running. When the connection ends it is tried again after 1
   second, then more and more rarely, up to 5 minutes (30 seconds while the app is open), and at once when the phone has another
   network. While the phone sleeps the app's own waits stand still, so an alarm wakes it about every 5 minutes (Android
   makes that 9 in deep sleep) to look whether the hub has gone silent (`AppModel.tick`). The processor is
-  kept awake only for as long as something is read or tried.
+  kept awake only for as long as something is read or tried, and for what the hub sends no longer than half an hour at a time;
+  that fills again half as fast as time goes by (`WakeBudget.kt`). After that news may wait for the next alarm.
 - **What it asks the phone for**: to show notifications (Android 13 and newer ask), and to be left out of battery
   optimization: in deep sleep Android cuts the network of all other apps, also of those with such a service. On Xiaomi phones
   also turn *Autostart* on (the settings have a button for it; the app cannot see whether it is on).

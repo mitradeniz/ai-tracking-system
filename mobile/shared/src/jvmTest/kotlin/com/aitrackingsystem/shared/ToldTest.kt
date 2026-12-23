@@ -80,7 +80,7 @@ class ToldTest {
     fun takesAllAwayWhenThePhoneIsTakenOut() {
         val there = setOf("p/a", "q/old")
         val full = state("p" to board(ask("a")))
-        for (out in listOf(full.copy(link = Link.Refused), full.copy(stage = UiState.Stage.Setup), full.copy(stage = UiState.Stage.Waiting), UiState())) {
+        for (out in listOf(full.copy(stage = UiState.Stage.Setup), full.copy(stage = UiState.Stage.Waiting), UiState())) {
             val told = Told(prefs)
             told.next(full, false)
             val c = told.next(out, false)
@@ -89,6 +89,27 @@ class ToldTest {
             // Let in again, it is told again.
             assertEquals(listOf("p/a"), told.next(full, false).new())
         }
+    }
+
+    /** The hub refuses the phone, which nobody signed: details go, nothing else, and it is not told again afterwards. */
+    @Test
+    fun theHubsRefusalAloneTakesNothingAway() {
+        val told = Told(prefs)
+        val full = state("p" to board(ask("a"), ask("b")))
+        val there = setOf("p/a", "p/b", "q/old")
+        assertEquals(2, told.next(full, false).new.size)
+        repeat(3) {
+            val c = told.next(full.copy(link = Link.Refused), false)
+            assertTrue(c.refused && !c.out && c.new.isEmpty() && c.settled.isEmpty())
+            for (hidden in listOf(true, false)) c.notices(there, hidden, restore = true).let { n ->
+                assertEquals(emptySet(), n.remove)
+                assertEquals(there, n.write().toSet() + n.cover, "each one is written without details")
+            }
+            assertEquals(emptyList(), told.next(full, false).new(), "let in again it does not ring again")
+        }
+        // Also when the app started anew in between.
+        assertEquals(emptyList(), Told(prefs).next(full, false).new())
+        assertEquals(setOf("p/a"), Told(prefs).next(state("p" to board(ask("b"))), false).settled)
     }
 
     @Test
