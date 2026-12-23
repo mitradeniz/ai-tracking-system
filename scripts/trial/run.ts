@@ -128,5 +128,6 @@ const missing = results.filter((r) => r.state === "not run").length;
 const open = results.reduce((n, r) => n + r.open.length, 0);
 console.log(`\n${results.length - failed - missing} of ${chosen.length} passed${missing ? `, ${missing} could not be played here` : ""}${open ? `; ${open} known ${open > 1 ? "things are" : "thing is"} still open` : ""}.`);
 if (failed || keep) console.log(`Everyone's logs: ${dir}`);
-else await rm(dir, { recursive: true, force: true });
+// Something the computer started may still be writing in its home as it ends.
+else await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 process.exit(failed ? 1 : 0);
