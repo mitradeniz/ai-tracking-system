@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { asksOfTask, lastQuestion, limitReason, managerReviews, needsPerson, shownAs, WINDOW_ASKS, type PersonView, type TaskIssue, type TaskSnapshot } from "../src/index.ts";
+import { asksOfTask, lastQuestion, limitReason, managerReviews, needsPerson, shownAs, WINDOW_ASKS, type ManagerRights, type PersonView, type TaskIssue, type TaskSnapshot } from "../src/index.ts";
 
 // The desktop app's own rule, loaded by path: this package does not depend on it. Goes when the app uses needs.ts.
 const uiFile = (f: string) => new URL(`../../ui/src/${f}`, import.meta.url).href;
-const ui = (await import(/* @vite-ignore */ uiFile("waiting.ts"))) as { needsYou(model: unknown, t: unknown): Map<string, string> };
+const ui = (await import(/* @vite-ignore */ uiFile("waiting.ts"))) as {
+  needsYou(model: unknown, t: unknown): Map<string, string>;
+  waitingForYou(model: unknown, log: unknown, settings: unknown, t: unknown, left: unknown): Array<{ task?: string; message?: string; problems: unknown[] }>;
+};
 const uiModel = (await import(/* @vite-ignore */ uiFile("model.ts"))) as {
-  problemsOf(model: unknown, s: TaskSnapshot, t: unknown): Array<{ kind: string; permission?: { kind: string }; steps?: unknown[]; choices?: unknown[]; issues?: Array<{ index: number }> }>;
+  problemsOf(model: unknown, s: TaskSnapshot, t: unknown): Array<{ kind: string; title: string; permission?: { kind: string }; steps?: unknown[]; choices?: unknown[]; issues?: Array<{ index: number }> }>;
   shownStatus(s: TaskSnapshot, forYou: Map<string, string>): string;
   askedIn(text: string): string;
 };
@@ -93,6 +96,107 @@ describe("what only the person can move on", () => {
     expect(seen).toBeGreaterThan(5000);
     expect(yours).toBeGreaterThan(1000);
     for (const m of MANAGERS) expect(managerReviews(m?.settings)).toBe(uiApi.managerReviews(m?.settings));
+  });
+
+  /** One project as the app shows it: several tasks, the manager, and what each task asks. */
+  const board = (tasks: Array<Partial<TaskSnapshot> & { id: string }>, extra: Partial<PersonView> = {}): PersonView => ({
+    tasks: tasks.map((x) => snap(x)),
+    planned: new Map(tasks.map((x) => [x.id, "a"])),
+    runs: [],
+    chats: { a: { provider: "claude" } },
+    ...extra,
+  });
+  const asModel = (v: PersonView) => ({
+    task: new Map(v.tasks.map((s) => [s.id, { id: s.id, title: s.id, agent: v.planned.get(s.id) }])),
+    snap: new Map(v.tasks.map((s) => [s.id, s])),
+    runners: { runs: v.runs, settings: { chats: v.chats, ...(v.withPerson && { withPerson: v.withPerson }) }, ...(v.manager && { manager: v.manager }) },
+  });
+  /** Today's desktop code: the ids it marks, in its order. */
+  const marked = (v: PersonView) => [...ui.needsYou(asModel(v), t).keys()];
+  /** Today's desktop code: what the eye lists, with how many of a task's problems it shows there. */
+  const listed = (v: PersonView) => ui.waitingForYou(asModel(v), v.manager!.log, v.manager!.settings, t, v.manager!.left).map((w) => [w.task ?? null, w.message ?? null, w.problems.length]);
+  const manager = (settings: Partial<ManagerRights> = {}, log: string[][] = [], left: Array<{ task: string; message: string }> = []): PersonView["manager"] => ({
+    settings: { ...rights, ...settings },
+    log: log.map((forYou) => ({ forYou })),
+    left,
+  });
+
+  const decision = { id: "D", status: "blocked", reason: "Red or orange?", issues: [ask] } as const;
+  const permission = { id: "P", status: "blocked", reason: "npm ci is not allowed", issues: [ISSUES[6]![0]!] } as const;
+  const signIn = { id: "S", status: "failed", reason: "Not logged in. Please run codex login.", issues: [] } as const;
+  const review = { id: "R", status: "review", issues: [] } as const;
+  const failed = { id: "F", status: "failed", reason: "Tests are red", issues: [{ title: "2 tests are red", kind: "error" }] } as const;
+  const all = [decision, permission, signIn, review, failed] as unknown as Array<Partial<TaskSnapshot> & { id: string }>;
+  const signInRun = [{ task: "S", state: "failed", provider: "codex", error: signIn.reason }];
+
+  it("without a manager: a decision, a permission, a sign-in, a review and a failure are all the person's", () => {
+    expect(marked(board(all, { runs: signInRun }))).toEqual(["D", "P", "S", "R", "F"]);
+    expect(marked(board(all, { runs: signInRun, manager: manager({ enabled: false }) }))).toEqual(["D", "P", "S", "R", "F"]);
+  });
+
+  it("with a manager: only the permission it may not give, and the review the person kept", () => {
+    expect(marked(board(all, { runs: signInRun, manager: manager() }))).toEqual(["P", "R"]);
+    expect(marked(board(all, { runs: signInRun, manager: manager({ fullAuto: true }) }))).toEqual(["P"]);
+    expect(marked(board(all, { runs: signInRun, manager: manager({ fullAuto: true, review: false }) }))).toEqual(["P", "R"]);
+    expect(marked(board(all, { runs: signInRun, manager: manager({ fullAuthority: true }) }))).toEqual([]);
+  });
+
+  it("with a manager: what it left for the person comes first, in the order it wrote it, with all the task asks", () => {
+    const v = board(all, { runs: signInRun, manager: manager({ fullAuto: true }, [["S: Sign in yourself.", "Buy the domain.", "X9: no such task", "Buy the domain."], ["D: Your colours.", "S: older words", "An older note"]], [{ task: "F", message: "Look at the tests." }, { task: "D", message: "even older" }]) });
+    expect(marked(v)).toEqual(["S", "D", "F", "P"]);
+    expect(listed(v)).toEqual([
+      ["S", "Sign in yourself.", 1],
+      ["D", "Your colours.", 1],
+      ["F", "Look at the tests.", 0],
+      ["P", null, 1],
+      [null, "Buy the domain.", 0],
+      [null, "X9: no such task", 0],
+    ]);
+  });
+
+  it("leaves out what goes on by itself or is over, and a message about it", () => {
+    const tasks = [
+      { id: "W", status: "blocked", reason: "Needs T2", reasons: [{ kind: "waiting_for", tasks: ["T2"] }] },
+      { id: "L", status: "blocked", reason: limitReason("Codex", Date.parse("2026-01-15T12:00:00Z")) },
+      { id: "O", status: "done", issues: [ask] },
+      { id: "G", status: "in_progress", lastMessage: "Watching: the gate" },
+      { id: "Q", status: "in_progress", lastMessage: "Watching: the gate", issues: [ask] },
+    ] as Array<Partial<TaskSnapshot> & { id: string }>;
+    expect(marked(board(tasks))).toEqual(["Q"]);
+    expect(marked(board(tasks, { manager: manager() }))).toEqual([]);
+    expect(marked(board(tasks, { manager: manager({}, [["O: done already", "G: works", "Q: Your choice."]]) }))).toEqual(["Q"]);
+  });
+
+  it("marks Claude Code's full access warning, after the rest, but the eye does not list it", () => {
+    const v = board([{ id: "B", issues: ISSUES[9]! }, permission as never], { manager: manager({ fullAuto: true }) });
+    expect(marked(v)).toEqual(["P", "B"]);
+    expect(listed(v)).toEqual([["P", null, 1]]);
+    expect(marked({ ...v, manager: undefined })).toEqual(["B", "P"]);
+  });
+
+  it("gives a task the person talks about with its chat to them, whatever the manager may do", () => {
+    const v = board([{ ...review }, { ...decision, agent: "b" }] as never, { withPerson: { R: { agent: "a" }, D: { agent: "a" } }, manager: manager({ fullAuthority: true }) });
+    expect(marked(v)).toEqual(["R"]);
+    expect(listed(v)).toEqual([["R", "withYou_review", 0]]);
+  });
+
+  /** Today's desktop code: a task's problems, each with its kind, the first problem it stands for, and its permission. */
+  const problems = (s: Partial<TaskSnapshot>, runs: PersonView["runs"] = []) =>
+    uiModel.problemsOf(asModel(board([{ id: "T1", ...s }], { runs })), snap(s), t).map((p) => [p.kind, p.title, p.permission?.kind ?? null]);
+
+  it("knows every problem of a task, also those that are not the person's", () => {
+    const run = (error: string, provider = "claude") => [{ task: "T1", state: "failed", provider, error }];
+    expect(problems({ status: "failed", reason: "Not logged in", issues: [] }, run("Not logged in"))).toEqual([["needs-you", "issue_signIn", null]]);
+    expect(problems({ status: "failed", reason: "No conversation found", issues: [] }, run("No conversation found"))).toEqual([["needs-you", "issue_sessionGone", null]]);
+    expect(problems({ status: "failed", reason: "auto mode is not available", issues: [] }, run("auto mode is not available"))).toEqual([["warning", "issue_autoMode", null]]);
+    expect(problems({ status: "failed", reason: "auto mode is not available", issues: [] }, run("auto mode is not available", "codex"))).toEqual([["error", "issue_runFailed", null]]);
+    expect(problems({ status: "failed", reason: "Not logged in", issues: [] })).toEqual([["error", "issue_failed", null]]);
+    // A failure that a problem tells already is not said twice.
+    expect(problems({ status: "failed", reason: "2 are red", issues: [{ title: "Tests", detail: "2 are red" }] })).toEqual([["error", "Tests", null]]);
+    expect(problems({ status: "blocked", reason: "Which colour?", issues: [{ title: "Tests", kind: "error" }, { title: "A note", kind: "warning" }] })).toEqual([
+      ["needs-you", "issue_blocked", null],
+      ["error", "Tests", null],
+    ]);
   });
 
   it("closes a question that was answered in words, and keeps a permission until it is given", () => {
