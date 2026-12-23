@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { PRIVATE_DIR } from "./private.ts";
 
 /** Reads a key from a file only this user can read, or makes a new one. The file is `before` + the key. */
 async function ensureKey(file: string, before = ""): Promise<string> {
@@ -15,7 +16,7 @@ async function ensureKey(file: string, before = ""): Promise<string> {
     // Created below.
   }
   const key = randomBytes(24).toString("hex");
-  await mkdir(path.dirname(file), { recursive: true });
+  await mkdir(path.dirname(file), { recursive: true, mode: PRIVATE_DIR });
   await writeFile(file, `${before}${key}\n`, { encoding: "utf8", mode: 0o600 });
   await chmod(file, 0o600).catch(() => undefined);
   return key;

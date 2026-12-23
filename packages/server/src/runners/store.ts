@@ -1,6 +1,6 @@
-import { chmod, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { writeFileAtomic } from "../store.ts";
+import { writePrivateAtomic } from "../store.ts";
 import { isSessionId } from "./hooks.ts";
 import { DEFAULT_RUNNER, PROVIDERS, readLocks, type Access, type ChatRunner, type SessionMode } from "./providers.ts";
 
@@ -688,7 +688,6 @@ export class RunnerStore {
   }
 
   private async save(): Promise<void> {
-    await writeFileAtomic(this.file, JSON.stringify(this.data, null, 2) + "\n");
-    await chmod(this.file, 0o600).catch(() => undefined);
+    await writePrivateAtomic(this.file, JSON.stringify(this.data, null, 2) + "\n");
   }
 }

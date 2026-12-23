@@ -21,11 +21,11 @@ STATUS_FILE="$DATA_DIR/update-status.json"
 
 # Progress for the app: {"state","message","at","from","to"}.
 status() {
-  mkdir -p "$DATA_DIR"
+  (umask 077 && mkdir -p "$DATA_DIR")
   local msg="${2//\\/\\\\}"
   msg="${msg//\"/\\\"}"
-  printf '{"state":"%s","message":"%s","at":"%s","from":"%s","to":"%s"}\n' \
-    "$1" "$msg" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${AITRACK_FROM:-}" "${AITRACK_TO:-}" >"$STATUS_FILE"
+  (umask 077 && printf '{"state":"%s","message":"%s","at":"%s","from":"%s","to":"%s"}\n' \
+    "$1" "$msg" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${AITRACK_FROM:-}" "${AITRACK_TO:-}" >"$STATUS_FILE")
 }
 bold() {
   printf '\n\033[1m%s\033[0m\n' "$1"
@@ -97,9 +97,9 @@ if [ "${AITRACK_TARGET:-app}" = "dmg" ]; then
     { sleep 2; hdiutil create -volname "$APP_NAME" -srcfolder "$stage" -ov -format UDZO "$dmg" >/dev/null; }
   rm -rf "$stage" apps/desktop/release
   # The app will be in /Applications once it is dragged there; updates are built from this clone.
-  mkdir -p "$DATA_DIR"
-  printf '{"repo":"%s","app":"%s","commit":"%s","installedAt":"%s"}\n' \
-    "$PWD" "/Applications/$APP_NAME.app" "$commit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$DATA_DIR/install.json"
+  (umask 077 && mkdir -p "$DATA_DIR")
+  (umask 077 && printf '{"repo":"%s","app":"%s","commit":"%s","installedAt":"%s"}\n' \
+    "$PWD" "/Applications/$APP_NAME.app" "$commit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$DATA_DIR/install.json")
   AITRACK_TO="${AITRACK_TO:-$commit}"
   status "done" "Disk image $commit"
   trap - ERR
@@ -133,9 +133,9 @@ xattr -dr com.apple.quarantine "$target" >/dev/null 2>&1 || true
 rm -rf apps/desktop/release
 
 commit="$(git rev-parse --short HEAD 2>/dev/null || echo "")"
-mkdir -p "$DATA_DIR"
-printf '{"repo":"%s","app":"%s","commit":"%s","installedAt":"%s"}\n' \
-  "$PWD" "$target" "$commit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$DATA_DIR/install.json"
+(umask 077 && mkdir -p "$DATA_DIR")
+(umask 077 && printf '{"repo":"%s","app":"%s","commit":"%s","installedAt":"%s"}\n' \
+  "$PWD" "$target" "$commit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$DATA_DIR/install.json")
 AITRACK_TO="${AITRACK_TO:-$commit}"
 status "done" "Installed $commit"
 

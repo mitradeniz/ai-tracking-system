@@ -120,7 +120,7 @@ export function terminalScript(s: TerminalScript): string {
     `[ -n "$ANTHROPIC_API_KEY" ] && echo ${shq("Note: ANTHROPIC_API_KEY is set. Computer use needs a Pro or Max login through claude.ai, not an API key.")}`,
     "echo",
     // exec keeps this process id: it is the session's while the window is open.
-    ...(s.pidFile ? [`echo $$ > ${shq(s.pidFile)}`] : []),
+    ...(s.pidFile ? [`(umask 077; echo $$ > ${shq(s.pidFile)})`] : []),
     ...(s.relay ? relayLines(s.relay, s.binary, s.args) : []),
     `exec ${shq(s.binary)} "$PROMPT" ${s.args.map(shq).join(" ")}`,
     "",
@@ -211,6 +211,9 @@ def close_window():
     except Exception:
         pass
 
+def private(name, flags):
+    return os.open(name, flags, 0o600)
+
 def main():
     ctl = sys.argv[1]
     argv = sys.argv[sys.argv.index("--") + 1:]
@@ -230,7 +233,7 @@ def main():
     # Writing to Claude Code never blocks the relay: what it does not take yet waits in "pending", and
     # the relay keeps reading the tracker's pipe and drawing the screen meanwhile.
     fcntl.fcntl(master, fcntl.F_SETFL, fcntl.fcntl(master, fcntl.F_GETFL) | os.O_NONBLOCK)
-    with open(ctl + ".relay", "w") as f:
+    with open(ctl + ".relay", "w", opener=private) as f:
         f.write(str(os.getpid()))
     tty_in = os.isatty(0)
 
@@ -257,7 +260,7 @@ def main():
         tty.setraw(0)
     typed = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
     keep = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
-    screen = open(ctl + ".screen", "ab", buffering=0)
+    screen = open(ctl + ".screen", "ab", buffering=0, opener=private)
     sources = [master, typed] + ([0] if tty_in else [])
     pending = b""
     try:
@@ -316,7 +319,7 @@ def main():
             code = os.WEXITSTATUS(status) if os.WIFEXITED(status) else 1
         except OSError:
             pass
-        with open(ctl + ".exit", "w") as f:
+        with open(ctl + ".exit", "w", opener=private) as f:
             f.write(str(code))
         for name in (fifo, ctl + ".relay"):
             try:

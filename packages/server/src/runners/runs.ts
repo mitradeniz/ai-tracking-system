@@ -565,7 +565,7 @@ export class RunManager extends EventEmitter {
 
   async init(): Promise<void> {
     await this.store.load();
-    await mkdir(this.runsDir, { recursive: true });
+    await mkdir(this.runsDir, { recursive: true, mode: 0o700 });
     this.models.load();
     // Terminal windows that stayed open while the app was closed: the tracker knows them again, so a
     // message goes to them instead of opening a second window on the same conversation.

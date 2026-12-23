@@ -35,7 +35,7 @@ function chooseEdition(): Edition {
   try {
     const chosen = editionOf(process.argv, process.env);
     if (chosen.userData) {
-      mkdirSync(chosen.userData, { recursive: true });
+      mkdirSync(chosen.userData, { recursive: true, mode: 0o700 });
       app.setName(chosen.name);
       app.setPath("userData", chosen.userData);
       app.setPath("sessionData", chosen.userData);
