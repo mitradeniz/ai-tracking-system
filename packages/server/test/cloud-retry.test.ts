@@ -710,6 +710,21 @@ describe.skipIf(!go)("what did not reach the hub", () => {
       }
     });
 
+    it("a request whose time is up ends too, and an answer that comes after all is closed", async () => {
+      const up = new AbortController();
+      const time = vi.spyOn(AbortSignal, "timeout").mockReturnValue(up.signal);
+      try {
+        let answer!: (res: Response) => void;
+        const client = new HubClient({ hub: hub.url, hubId: "hub.test", name: "Late" }, await deviceKey(new NodeFiles(path.join(dir, "late"))), () => new Promise((r) => (answer = r)));
+        const asked = client.call("GET", "v1/health", undefined, false);
+        up.abort(new DOMException("the time is up", "TimeoutError"));
+        await expect(asked).rejects.toMatchObject({ name: "TimeoutError" });
+        await new Promise<void>((closed) => answer(new Response(new ReadableStream({ cancel: () => closed() }))));
+      } finally {
+        time.mockRestore();
+      }
+    });
+
     it("waking up it goes on soon when its network is not there yet", { timeout: 30_000 }, async () => {
       const mac = await computer("network", ["network"], undefined, true);
       const tries = () => mac.way.asked.filter((at) => at === "GET stream").length;
