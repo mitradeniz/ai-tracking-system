@@ -1511,7 +1511,7 @@ export class Supervisor extends EventEmitter {
             // Claude Code's own question in the chat's Terminal window: the option is picked there.
             if (issue.title.startsWith(WINDOW_ASKS)) {
               try {
-                await this.runs.answerWindow(key, item.agent, Number(a.choice), "manager");
+                await this.runs.pickOnCard(key, item.agent, { task, issue: Number(a.issue), title: issue.title }, Number(a.choice), "manager");
               } catch (e) {
                 // Answered in the window before the manager looked: nothing left to pick.
                 if (/no longer asks/.test((e as Error).message)) {

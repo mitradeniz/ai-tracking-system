@@ -6,7 +6,7 @@ import { waitingNow, type BoardState } from "../../server/src/cloud/board.ts";
 import type { RunSummary } from "../src/api.ts";
 import { translator } from "../src/i18n.ts";
 import { askedIn, askedOfManager, atWork, buildModel, cardNote, closedIssuesOf, cloudNotes, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
-import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy } from "../src/problemActions.ts";
+import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy, windowPick } from "../src/problemActions.ts";
 import { needsYou, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
 
@@ -522,6 +522,14 @@ describe("refused steps and decisions", () => {
 });
 
 describe("models to pick from", () => {
+  it("picks in the chat's window only on a question asked there; any other option is a message", () => {
+    const card = (title: string): Parameters<typeof windowPick>[1] => ({ kind: "needs-you", title, issues: [{ index: 2, title }], choices: [{ label: "No", reply: "⧉ answer 0" }, { label: "Yes", reply: "⧉ answer 1" }] });
+    const asked = card(`${WINDOW_ASKS}Trust this folder?`);
+    expect(windowPick("T1", asked, asked.choices![1]!)).toEqual({ task: "T1", issue: 2, title: asked.title, option: 1 });
+    const own = card("Red or orange? ⧉ answer 1");
+    expect(windowPick("T1", own, own.choices![1]!)).toBeUndefined();
+  });
+
   it("says which one follows the newest version, which that is now, and which stays", () => {
     const tr = translator("tr");
     expect(modelOption({ id: "opus", label: "Opus", latest: true, now: "Opus 5.6" }, tr)).toBe("Opus: en güncel (şu an 5.6)");

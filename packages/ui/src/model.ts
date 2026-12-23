@@ -138,6 +138,8 @@ export function localError(message: string, t: T): string {
   if (message.startsWith("macOS does not let the app control the terminal app.")) return t("err_automation");
   if (message.startsWith("Its window was not found in the terminal app")) return t("err_windowGone");
   if (message === "This chat has no open Terminal window.") return t("err_noWindow");
+  if (message.startsWith("This is not the question the chat's Terminal window asks now")) return t("err_notWindowCard");
+  if (message.startsWith("Its Terminal window no longer asks this") || message === "This chat's Terminal window asks nothing now.") return t("err_windowAnswered");
   if (message === "The manager is off.") return t("err_managerOff");
   if (message === "The manager is not looking at this project now.") return t("err_notLooking");
   if (message === "The manager is carrying out what it decided; it ends in a moment.") return t("err_lookActing");
