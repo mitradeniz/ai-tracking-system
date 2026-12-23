@@ -266,11 +266,13 @@ export class TrustStore {
     for (let tries = 0; tries < 5; tries += 1) {
       const out = await this.change(() => {
         had ||= this.keys.has(kid);
-        return this.broken === undefined ? [kid, ...this.drop(kid, Date.now())] : [];
+        return this.broken === undefined ? [kid, ...this.drop(kid, Date.now())] : null;
       });
+      // It cannot be read: nobody is trusted, and it stays as it is.
+      if (!out && !tries) return false;
       if (settle) await sleep(settle);
       await this.load();
-      if (this.broken !== undefined || out.every((k) => !this.keys.has(k) && this.gone.has(k))) return had;
+      if (out?.every((k) => !this.keys.has(k) && this.gone.has(k))) return had;
     }
     throw new Error(`the device is still in ${this.file}: another program writes it back. Quit the app and open it again, then take the device out once more`);
   }

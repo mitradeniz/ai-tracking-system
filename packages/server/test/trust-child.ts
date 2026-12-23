@@ -2,7 +2,7 @@
  * Another process that changes a trust list, for cloud-trust-processes.test.ts:
  *   trust-child.ts <what> <file or data folder> [ids or keys]
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { deviceId, exportPublicJwk, generateDeviceKey } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { locked } from "../src/cloud/lock.ts";
@@ -40,7 +40,8 @@ switch (what) {
     const [times, every] = rest.map(Number) as [number, number];
     for (let i = 0; i < times; i += 1) {
       await new Promise((r) => setTimeout(r, every));
-      writeFileSync(at, text);
+      writeFileSync(`${at}.older.tmp`, text);
+      renameSync(`${at}.older.tmp`, at);
     }
     break;
   }

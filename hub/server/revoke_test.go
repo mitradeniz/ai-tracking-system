@@ -150,6 +150,25 @@ func TestASecondRevocationChangesNothing(t *testing.T) {
 	}
 }
 
+// The one that signs stays, though the device that let it in went with another. Naming that one later takes nobody else.
+func TestADeviceThatWentWithAnotherTakesNobodyWithItLater(t *testing.T) {
+	h := newHub(t, t.TempDir(), nil)
+	first, second := pair(t, h)
+	third := h.joins(second, "node")
+	fourth := h.joins(third, "node")
+	if status, out := third.revoke(first.kid); status != 200 || h.state(second.kid) != Revoked {
+		t.Fatalf("revoke: %d %v", status, out)
+	}
+	if status, out := fourth.revoke(second.kid); status != 200 {
+		t.Fatalf("one that went with another: %d %v", status, out)
+	}
+	for _, d := range []*device{third, fourth} {
+		if got := h.state(d.kid); got != Active {
+			t.Fatalf("%s: %s", d.kid, got)
+		}
+	}
+}
+
 func TestOneDeviceThatCanLetOthersInAlwaysStays(t *testing.T) {
 	h := newHub(t, t.TempDir(), nil)
 	owner, node := pair(t, h)

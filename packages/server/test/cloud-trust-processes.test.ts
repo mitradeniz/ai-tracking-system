@@ -107,6 +107,12 @@ describe("two processes with one trust list", () => {
     await writeFile(file(), old);
     expect(await gone).toBe(true);
     expect(await kids()).toEqual([mac.kid]);
+    // Not even when what is there afterwards cannot be read: that says nothing about who is out.
+    await writeFile(file(), old);
+    const unread = admin.untrust(laptop.kid);
+    await until(async () => !(await kids()).includes(laptop.kid), 8000, 5);
+    await writeFile(file(), "{");
+    await expect(unread).rejects.toMatchObject({ status: 503 });
     // Again and again: never "No longer trusted here.".
     await writeFile(file(), old);
     const older = other("older", file(), "2000", "5");
