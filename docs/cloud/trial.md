@@ -94,6 +94,9 @@ Looked for known holes, licenses that do not fit, and packages nobody looks afte
 - **`plist` and `semver`** read our own files while the Mac app is packed, on our own computer; they are not in the
   app. There is no version of `electron-builder` without them yet. `npm audit fix --force` would go back to an older
   one: do not.
+- **GitHub's own list** shows 24 for this repository (one critical): it looks at `main`, where `tar`, `cross-spawn` and
+  `minimatch` are older. All three are only there for building and testing, and on the `cloud` branch they are newer
+  than the holes: the list empties when `cloud` goes to `main`.
 - **Nobody looks after** `boolean`, `glob` 7, `inflight` and `rimraf` 2 any more; they too are only there for
   `electron-builder`. Everything we chose ourselves had a release in the last five months.
 - **Electron** 45.3.1 has no known hole in the audit's list, but 45.8.2 is out, and Chromium's fixes come with it.
