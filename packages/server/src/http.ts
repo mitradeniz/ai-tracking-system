@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from "node:path";
 import { authoringPrompt, parsePlan, readGeneratedProject, ReportSchema, type AuthoringInput, type IntegrationPlan } from "@aitrack/core";
 import type { CallerCheck } from "./callers.ts";
-import { tokenMatches } from "./control.ts";
+import { NONCE, tokenMatches, type TrackerRun } from "./control.ts";
 import { HttpError, type ProjectManager } from "./manager.ts";
 import { detectProviders } from "./runners/env.ts";
 import { normalizeHook, readPermissionAsk } from "./runners/hooks.ts";
@@ -49,8 +49,10 @@ export interface HttpOptions {
   runs?: RunManager;
   /** Writes project plans with an installed AI CLI. */
   generator?: ProjectGenerator;
-  /** Required in the X-Aitrack-Token header by every endpoint that changes something. */
+  /** Required in the X-Aitrack-Token header by every endpoint that does not say otherwise. */
   controlToken?: string;
+  /** Shows that this tracker has the app's key, before the app gives it a token. */
+  prove?: TrackerRun["prove"];
   /** Opens the endpoints for reports and hooks, and no others. */
   reportKey?: string;
   /** Whether a connection without a key comes from a program of this user (reports and hooks from before the key). */
@@ -237,6 +239,13 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
 
   // Open: how the desktop app finds a tracker that runs already. It tells nothing about the projects.
   route("GET", "/api/health", (ctx) => send(ctx.res, 200, { ok: true, name: "ai-tracking-system", version: VERSION, serverUrl: manager.serverUrl }), "anyone");
+  // The app asks this before it uses a tracker that runs already. The address is where this one listens, not what the request says.
+  route("GET", "/api/proof", (ctx) => {
+    const nonce = ctx.url.searchParams.get("nonce") ?? "";
+    if (!options.prove) throw new HttpError(404, "Not found");
+    if (!NONCE.test(nonce)) throw new HttpError(400, '"nonce" must be 64 hexadecimal digits.');
+    send(ctx.res, 200, options.prove(nonce, `127.0.0.1:${ctx.port}`));
+  }, "anyone");
   route("GET", "/api/projects", (ctx) => send(ctx.res, 200, { projects: manager.list() }));
   route("POST", "/api/projects", async (ctx) => {
     const body = await readJson(ctx.req);
@@ -452,7 +461,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   };
   const control = (ctx: Ctx): void => {
     if (!opens(ctx, options.controlToken)) {
-      throw new HttpError(401, "The tracker answers only to the app's control token. Open the tracker from the desktop app or from the link printed by `aitrack serve`.");
+      throw new HttpError(401, "The tracker answers only to the app's control token. Open the tracker from the desktop app or from the link printed by `aitrack serve` (a new one each time it starts).");
     }
   };
   /** Reports and hooks: the report key, the control token, or a program of this user that has no key yet. */

@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "@aitrack/server";
-import { EditionError, editionOf, firstProject, separateEnv, takesKey, TEST_FLAG } from "../src/edition.ts";
+import { EditionError, editionOf, firstProject, isAt, separateEnv, TEST_FLAG } from "../src/edition.ts";
 
 const EXAMPLE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../examples/landing-page.aitrack");
 const TEST = ["electron", ".", TEST_FLAG];
@@ -17,17 +17,13 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
-describe("a tracker that runs already", () => {
-  it("is used when it answers to the app's own key, and only then", async () => {
-    const other = await startServer({ port: 0, dataDir: path.join(home, "data"), watch: false, cloud: false });
-    try {
-      expect(await takesKey(other.url, async () => other.controlToken)).toBe(true);
-      // Another data folder's, or another user's: the app starts its own.
-      expect(await takesKey(other.url, async () => "0".repeat(48))).toBe(false);
-    } finally {
-      await other.close();
-    }
-    expect(await takesKey(other.url, async () => other.controlToken)).toBe(false);
+describe("what is the tracker's own page", () => {
+  it("goes by the whole address, not by how it begins", () => {
+    const at = "http://127.0.0.1:4317";
+    for (const url of [at, `${at}/`, `${at}/?mini=1`, `${at}/#token=x`]) expect(isAt(url, at), url).toBe(true);
+    for (const url of [`${at}0/`, `${at}@evil.example/`, `${at}.evil.example/`, "https://127.0.0.1:4317/", "http://localhost:4317/", "file:///x", "about:blank", ""]) expect(isAt(url, at), url).toBe(false);
+    // Before there is one, nothing is.
+    for (const url of ["", "about:blank", `${at}/`]) expect(isAt(url, ""), url).toBe(false);
   });
 });
 

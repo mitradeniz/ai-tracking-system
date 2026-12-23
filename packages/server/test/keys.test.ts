@@ -1,11 +1,13 @@
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ProjectFileSchema, serializeProject } from "@aitrack/core";
 import { lsofClients, ownCallers, procClients } from "../src/callers.ts";
-import { startServer, type RunningServer } from "../src/index.ts";
+import { ensureAppKey, provenToken, startServer, type RunningServer } from "../src/index.ts";
 import { readPolicy } from "../src/cloud/node.ts";
 import { normalizeHook } from "../src/runners/hooks.ts";
 import { buildInvocation, DEFAULT_RUNNER, OutputParser } from "../src/runners/providers.ts";
@@ -87,11 +89,88 @@ describe("changing something", () => {
 
   it("keeps both keys in files only this user can read, and keeps them over a restart", async () => {
     await start();
-    const [control, chats] = [app.controlToken, await reportKey()];
-    for (const f of ["control-token", "report-key"]) expect((await stat(path.join(data, f))).mode & 0o777, f).toBe(0o600);
+    const keys = async () => [await readFile(path.join(data, "app-key"), "utf8"), await reportKey()];
+    const before = await keys();
+    for (const f of ["app-key", "report-key"]) expect((await stat(path.join(data, f))).mode & 0o777, f).toBe(0o600);
     await app.close();
     await start();
-    expect([app.controlToken, await reportKey()]).toEqual([control, chats]);
+    expect(await keys()).toEqual(before);
+  });
+});
+
+describe("who has the tracker's port", () => {
+  /** A program that is not the tracker, and everything that was sent to it. */
+  async function other(answer: (at: string) => Promise<[number, string]> | [number, string]) {
+    const got: string[] = [];
+    const server = createServer(async (req, res) => {
+      got.push(`${req.method} ${req.url} ${JSON.stringify(req.rawHeaders)}`);
+      const [status, body] = await answer(req.url!);
+      res.writeHead(status, { "content-type": "application/json", ...(status === 302 && { location: body }) }).end(body);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, got, close: () => new Promise((r) => server.close(r)) };
+  }
+
+  it("has to show the key first, and is sent none", async () => {
+    await start();
+    const secret = await ensureAppKey(data);
+    const health = JSON.stringify({ ok: true, name: "ai-tracking-system" });
+    const nobody = { run: "0".repeat(32), proof: "0".repeat(64) };
+    for (const [what, answer] of Object.entries<Parameters<typeof other>[0]>({
+      "says it is the tracker": () => [200, health],
+      "refuses": () => [401, "{}"],
+      "makes a proof up": () => [200, JSON.stringify(nobody)],
+      "gives back what it was asked": (at) => [200, JSON.stringify({ ...nobody, proof: at.split("nonce=")[1] })],
+      "answers with something else": () => [200, "null"],
+      // The app's own tracker may run at another port, and it answers everybody.
+      "asks the real one": async (at) => [200, await (await fetch(app.url + at)).text()],
+      "sends the question on to the real one": (at) => [302, app.url + at],
+    })) {
+      const it = await other(answer);
+      expect(await provenToken(it.url, secret), what).toBeNull();
+      expect(it.got, what).toHaveLength(1);
+      expect(it.got[0], what).toMatch(/^GET \/api\/proof\?nonce=[a-f0-9]{64} /);
+      for (const s of [secret, app.controlToken, await reportKey()]) expect(it.got[0], what).not.toContain(s);
+      await it.close();
+    }
+  });
+
+  it("is given the token when it is the tracker of this data folder", async () => {
+    await start();
+    const token = await provenToken(app.url, await ensureAppKey(data));
+    expect(token).toBe(app.controlToken);
+    expect((await call("GET", "/api/projects", token!)).status).toBe(200);
+    expect(await provenToken(app.url, await ensureAppKey(path.join(dir, "another")))).toBeNull();
+    await app.close();
+    expect(await provenToken(app.url, await ensureAppKey(data))).toBeNull();
+  });
+
+  it("gets nothing that opens the next tracker: a token ends with its own", async () => {
+    await start();
+    const before = app.controlToken;
+    await app.close();
+    await start();
+    expect(app.controlToken).not.toBe(before);
+    expect((await call("GET", "/api/projects", before)).status).toBe(401);
+    // Nor does the key itself, which has no business in a request.
+    expect((await call("GET", "/api/projects", await ensureAppKey(data))).status).toBe(401);
+  });
+
+  it("makes a new key once for a data folder whose key was sent about", async () => {
+    await mkdir(data, { recursive: true });
+    const old = "a".repeat(48);
+    await writeFile(path.join(data, "control-token"), `${old}\n`);
+    await start();
+    expect((await call("GET", "/api/projects", old)).status).toBe(401);
+    await expect(stat(path.join(data, "control-token"))).rejects.toThrow("ENOENT");
+    const made = await ensureAppKey(data);
+    expect(made).not.toBe(old);
+    expect(await ensureAppKey(data)).toBe(made);
+  });
+
+  it("proves nothing for a question of another form", async () => {
+    await start();
+    for (const q of ["", "?nonce=", `?nonce=${"0".repeat(63)}`, `?nonce=${"0".repeat(64)}%0A`, `?nonce=${"G".repeat(64)}`]) expect((await call("GET", `/api/proof${q}`)).status, q).toBe(400);
   });
 });
 
@@ -113,7 +192,8 @@ describe("reading", () => {
     const open: string[] = [];
     for (const at of all) {
       const without = await get(at);
-      if (without === 200) open.push(at);
+      // Refused for what is asked, not for who asks.
+      if (without === 200 || without === 400) open.push(at);
       else {
         expect(without, `${at} without a key`).toBe(401);
         expect(await get(at, { "x-aitrack-token": "0".repeat(48) }), `${at} with a wrong key`).toBe(401);
@@ -123,7 +203,7 @@ describe("reading", () => {
       }
       if (at !== "/api/providers") expect(await get(at, { "x-aitrack-token": app.controlToken }), `${at} with the app's key`).not.toBe(401);
     }
-    expect(open).toEqual(["/api/health"]);
+    expect(open).toEqual(["/api/health", "/api/proof"]);
   });
 
   it("tells nothing about the projects without a key", async () => {

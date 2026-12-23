@@ -16,8 +16,8 @@ import {
   type MenuItemConstructorOptions,
   type Rectangle,
 } from "electron";
-import { ensureControlToken, startServer, type RunningServer } from "@aitrack/server";
-import { type Edition, EditionError, editionOf, firstProject, separateEnv, takesKey, TEST_FLAG } from "./edition.ts";
+import { ensureAppKey, provenToken, startServer, type RunningServer } from "@aitrack/server";
+import { type Edition, EditionError, editionOf, firstProject, isAt, separateEnv, TEST_FLAG } from "./edition.ts";
 import { checkForUpdates, findRepo, readProgress, startUpdate } from "./updater.ts";
 
 const edition = chooseEdition();
@@ -72,7 +72,7 @@ function projectFilesFromArgv(argv: string[]): string[] {
 /** Reuses a tracker already running on the preferred port (for example `aitrack serve`), when it is the one of this data folder. */
 async function findRunningTracker(): Promise<string | null> {
   const url = `http://127.0.0.1:${edition.port}`;
-  return (await takesKey(url, controlToken)) ? url : null;
+  return (await tokenAt(url)) ? url : null;
 }
 
 async function addProjectFile(filePath: string): Promise<void> {
@@ -97,24 +97,40 @@ async function addProjectFile(filePath: string): Promise<void> {
   win?.focus();
 }
 
-/** The tracker's control token: it answers nothing without it. */
+/** The control token of the tracker at this address; null when it does not show that it is this app's. */
+const tokenAt = async (url: string): Promise<string | null> => provenToken(url, await ensureAppKey(edition.dataDir));
+
+/**
+ * The tracker's control token: it answers nothing without it. A tracker that is not this app's own process
+ * (`aitrack serve`) is asked each time who it is: it may have ended, and somebody else may have its port.
+ */
 async function controlToken(): Promise<string> {
-  return running?.controlToken ?? ensureControlToken(edition.dataDir);
+  const token = running?.controlToken ?? (await tokenAt(baseUrl));
+  if (!token) throw new Error("The tracker this window belongs to has ended. Close the app and open it again.");
+  return token;
+}
+
+/** The windows run no page and no script of a program that took the port of a tracker which is not this app's own process. */
+function guardPages(): void {
+  session.defaultSession.webRequest.onBeforeRequest((details, answer) => {
+    const runs = ["mainFrame", "subFrame", "script"].includes(details.resourceType) && isAt(details.url, baseUrl);
+    if (!runs) return answer({});
+    void tokenAt(baseUrl).then((token) => answer({ cancel: !token }), () => answer({ cancel: true }));
+  });
 }
 
 function isOwnFrame(event: IpcMainInvokeEvent): boolean {
-  const url = event.senderFrame?.url ?? "";
-  return Boolean(baseUrl) && (url === baseUrl || url.startsWith(`${baseUrl}/`));
+  return isAt(event.senderFrame?.url ?? "", baseUrl);
 }
 
 /** Keeps a window inside the tracker: other links open in the default browser. */
 function guardNavigation(w: BrowserWindow): void {
   w.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url) && !url.startsWith(baseUrl)) void shell.openExternal(url);
+    if (/^https?:\/\//.test(url) && !isAt(url, baseUrl)) void shell.openExternal(url);
     return { action: "deny" };
   });
   w.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith(baseUrl)) {
+    if (!isAt(url, baseUrl)) {
       event.preventDefault();
       if (/^https?:\/\//.test(url)) void shell.openExternal(url);
     }
@@ -707,6 +723,7 @@ if (!gotLock) {
     const existing = edition.test ? null : await findRunningTracker();
     if (existing) {
       baseUrl = existing;
+      guardPages();
     } else {
       try {
         const example = edition.test ? firstProject(edition.dataDir, path.join(sourceDir, "examples", "landing-page.aitrack")) : null;

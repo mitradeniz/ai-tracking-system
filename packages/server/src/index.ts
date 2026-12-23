@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import { ownCallers, type CallerCheck } from "./callers.ts";
-import { ensureControlToken, ensureReportKey, reportKeyFile } from "./control.ts";
+import { ensureAppKey, ensureReportKey, newRun, reportKeyFile } from "./control.ts";
 import { createHttpServer } from "./http.ts";
 import { ProjectManager } from "./manager.ts";
 import { closeDataFolder } from "./private.ts";
@@ -21,7 +21,7 @@ export { HttpError, ProjectManager } from "./manager.ts";
 export type { ProjectDetail, ProjectSummary, ReportResult } from "./manager.ts";
 export type { AgentSnapshot, BoardSnapshot, TaskSnapshot } from "@aitrack/core";
 export { defaultDataDir, Store } from "./store.ts";
-export { ensureControlToken } from "./control.ts";
+export { ensureAppKey, provenToken } from "./control.ts";
 export { RunManager } from "./runners/runs.ts";
 export { ProjectGenerator, type GenerateJob } from "./runners/generate.ts";
 export type { RunSummary, RunnerState } from "./runners/runs.ts";
@@ -36,7 +36,7 @@ export interface StartOptions {
   /** Project files to open on start. */
   projects?: string[];
   watch?: boolean;
-  /** Token for every endpoint but reports, hooks and /api/health; read from or created in the data folder by default. */
+  /** Token for every endpoint but reports, hooks and the open ones; by default a new one, made from the key in the data folder. */
   controlToken?: string;
   /** Whether a report or hook without a key comes from a program of this user (default: what the system says). */
   ownCaller?: CallerCheck;
@@ -68,6 +68,7 @@ export interface RunningServer {
   generator: ProjectGenerator;
   supervisor: Supervisor;
   server: Server;
+  /** What requests carry, until this server ends. */
   controlToken: string;
   /** The UI address with the control token, for opening in a browser. */
   controlUrl: string;
@@ -100,7 +101,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const manager = new ProjectManager(new Store(dataDir));
   await manager.init();
   for (const p of options.projects ?? []) await manager.addProject(p);
-  const controlToken = options.controlToken ?? (await ensureControlToken(dataDir));
+  const run = options.controlToken ? undefined : newRun(await ensureAppKey(dataDir));
+  const controlToken = options.controlToken ?? run!.token;
   const reportKey = await ensureReportKey(dataDir);
   manager.reportKeyFile = reportKeyFile(dataDir);
   const runs = new RunManager(manager, new RunnerStore(dataDir), dataDir);
@@ -118,7 +120,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const admin = { node: (): CloudNode | null => null, restart: async (): Promise<void> => undefined };
   const cloudFiles = new NodeFiles(path.join(dataDir, "cloud"), options.keychain);
   const cloudAdmin = options.cloud === false ? undefined : new CloudAdmin(dataDir, { node: () => admin.node(), restart: () => admin.restart() }, cloudFiles);
-  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, reportKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin });
+  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, prove: run?.prove, reportKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin });
   const preferred = options.port ?? 4317;
   let port = -1;
   let lastError: unknown;

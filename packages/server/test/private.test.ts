@@ -80,7 +80,7 @@ describe("a new data folder", () => {
     await post(`/api/projects/${key}/manager/notes`, { text: "Red buttons" });
     await post(`/api/projects/${key}/tasks/T1/run`, {});
     new ModelsSeen(path.join(data, "models.json")).saw("claude-opus-5-5", Date.now());
-    const want = ["registry.json", "runners.json", "control-token", "report-key", "models.json", `events/${key}.jsonl`, "runs/active.json"];
+    const want = ["registry.json", "runners.json", "app-key", "report-key", "models.json", `events/${key}.jsonl`, "runs/active.json"];
     await vi.waitFor(() => {
       for (const f of want) expect(existsSync(path.join(data, f)), f).toBe(true);
       expect(app!.runs.activeTotal()).toBe(0);
