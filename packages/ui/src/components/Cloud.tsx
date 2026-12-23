@@ -320,7 +320,7 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
       {others.length === 0 && (!view.error || view.listedAt) && <p className="small muted">{t("cloud_noDevices")}</p>}
       <ul className="cloud-devices">
         {others.map((d) => (
-          <DeviceRow key={d.kid} device={d} along={namesOf(others, d.with)} signs={signs} busy={busy} act={act} />
+          <DeviceRow key={d.kid} device={d} others={others} signs={signs} busy={busy} act={act} />
         ))}
       </ul>
 
@@ -343,7 +343,12 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
 }
 
 const nameOf = (d: CloudDevice) => d.trusted?.name ?? d.name;
-const namesOf = (devices: CloudDevice[], kids: string[] = []) => devices.filter((d) => kids.includes(d.kid)).map(nameOf);
+
+/** The names of those that go with a device: by this computer's own list when it stops trusting it, by the hub's when it revokes it. */
+export function goAlong(what: "untrust" | "revoke", d: CloudDevice, others: CloudDevice[]): string[] {
+  const kids = (what === "revoke" ? d.with : d.trusted?.with) ?? [];
+  return others.filter((o) => kids.includes(o.kid)).map(nameOf);
+}
 
 /** Revokes a device. Returns what to tell the person; an error when the hub was asked and did not do it. */
 export async function revokeDevice(calls: Pick<typeof api, "cloudRevoke">, d: CloudDevice, t: T): Promise<string> {
@@ -361,7 +366,7 @@ export function SureOut({ what, along, busy, onYes, onNo }: { what: "untrust" | 
     <span className="cloud-sure">
       <span className="small grow">
         {t(what === "revoke" ? "cloud_sureRevoke" : "cloud_sureUntrust")}
-        {what === "revoke" && along.length > 0 && <strong className="block">{t("cloud_revokeWith", { names: along.join(", ") })}</strong>}
+        {along.length > 0 && <strong className="block">{t(what === "revoke" ? "cloud_revokeWith" : "cloud_untrustWith", { names: along.join(", ") })}</strong>}
       </span>
       <button className="btn tiny danger" disabled={busy} onClick={onYes}>
         {t("cloud_yes")}
@@ -373,7 +378,7 @@ export function SureOut({ what, along, busy, onYes, onNo }: { what: "untrust" | 
   );
 }
 
-function DeviceRow({ device: d, along, signs, busy, act }: { device: CloudDevice; along: string[]; signs: boolean; busy: boolean; act: Act }) {
+function DeviceRow({ device: d, others, signs, busy, act }: { device: CloudDevice; others: CloudDevice[]; signs: boolean; busy: boolean; act: Act }) {
   const { t } = useI18n();
   // Taking a device out asks once more, in place.
   const [sure, setSure] = useState<"untrust" | "revoke" | null>(null);
@@ -395,7 +400,7 @@ function DeviceRow({ device: d, along, signs, busy, act }: { device: CloudDevice
       {sure ? (
         <SureOut
           what={sure}
-          along={along}
+          along={goAlong(sure, d, others)}
           busy={busy}
           onNo={() => setSure(null)}
           onYes={() =>

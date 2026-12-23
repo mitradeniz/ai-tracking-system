@@ -281,7 +281,7 @@ A phone has another key besides those it signs with: the one that *opens* what i
   see [the phone's two keys](#the-phones-two-keys).
 - **The hub's word about who let whom in is only shown.** The apps name the devices that go with one by the hub's own list
   (`approvedBy`). A hub that lies there can hide a name from the person; whom the computers stop trusting they go on deciding by the signed
-  approvals.
+  approvals. *Stop trusting* on a computer names them by that computer's own list, the one that decides it.
 - **When the only computer is lost** and no phone has a strong key, nobody can let a new computer in: start the hub
   with an empty data folder (it makes a new setup code) and pair the devices again. What the hub had were copies.
 - **A separate macOS user** for chats, and a computer-side limit on folders and access.

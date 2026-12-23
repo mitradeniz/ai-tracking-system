@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createElement, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { addDevice, Connected, newDevice, NoKey, SettingsBroken, revokeDevice, SureNewDevice, SureOut } from "../src/components/Cloud.tsx";
+import { addDevice, Connected, goAlong, newDevice, NoKey, SettingsBroken, revokeDevice, SureNewDevice, SureOut } from "../src/components/Cloud.tsx";
 import { useNow } from "../src/components/Info.tsx";
 import { splitReport } from "../src/components/Markdown.tsx";
 import { tasksWithPerson } from "../src/components/PersonControl.tsx";
@@ -879,7 +879,7 @@ describe("live timers", () => {
   });
 });
 
-describe("revoking a device on the cloud screen", () => {
+describe("taking a device out on the cloud screen", () => {
   const pad: CloudDevice = { kid: "d_pad", name: "hub's name", kind: "app", state: "active", trusted: { name: "Pad", by: "you" } };
   const asks = (what: "untrust" | "revoke", along: string[], lang: Lang) =>
     renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(SureOut, { what, along, busy: false, onYes: () => undefined, onNo: () => undefined })));
@@ -887,8 +887,22 @@ describe("revoking a device on the cloud screen", () => {
   it("names those that go with it, and stays short when it goes alone", () => {
     expect(asks("revoke", ["Laptop", "Watch"], "en")).toContain("Devices approved through it are revoked with it: Laptop, Watch.");
     expect(asks("revoke", ["Laptop", "Watch"], "tr")).toContain("Onun üzerinden onaylanan cihazlar da birlikte iptal edilir: Laptop, Watch.");
-    for (const html of [asks("revoke", [], "tr"), asks("untrust", ["Laptop"], "tr")]) expect(html).not.toContain("birlikte");
-    expect(asks("revoke", [], "tr")).toContain("Bütün bilgisayarlarda iptal edilsin mi?");
+    expect(asks("revoke", [], "tr")).toContain('<span class="small grow">Bütün bilgisayarlarda iptal edilsin mi?</span>');
+  });
+
+  it("names those that are no longer trusted here either, and stays short when it is only one", () => {
+    expect(asks("untrust", ["Laptop", "Watch"], "en")).toMatch(/Stop trusting it here\?<strong[^>]*>Devices approved through it are no longer trusted here either: Laptop, Watch\.<\/strong>/);
+    expect(asks("untrust", ["Laptop", "Watch"], "tr")).toMatch(/Burada güven kaldırılsın mı\?<strong[^>]*>Onun üzerinden onaylanan cihazların güveni de burada birlikte kaldırılır: Laptop, Watch\.<\/strong>/);
+    expect(asks("untrust", [], "en")).toContain('<span class="small grow">Stop trusting it here?</span>');
+    expect(asks("untrust", [], "tr")).toContain('<span class="small grow">Burada güven kaldırılsın mı?</span>');
+  });
+
+  it("takes the names from this computer's list for trust, and from the hub's for revoking", () => {
+    const laptop: CloudDevice = { kid: "d_laptop", name: "Laptop", kind: "node", state: "active", with: ["d_watch"], trusted: { name: "Laptop", by: "you", with: ["d_pad", "d_old"] } };
+    const others: CloudDevice[] = [laptop, pad, { kid: "d_watch", name: "Watch", kind: "app", state: "active" }, { kid: "d_old", name: "Old phone", kind: "app", state: "unlisted", trusted: { name: "Old phone", by: "Laptop" } }];
+    expect(goAlong("untrust", laptop, others)).toEqual(["Pad", "Old phone"]);
+    expect(goAlong("revoke", laptop, others)).toEqual(["Watch"]);
+    for (const what of ["untrust", "revoke"] as const) expect(goAlong(what, pad, others)).toEqual([]);
   });
 
   it("says what came of it: done, not reached, or refused and what to do", async () => {
