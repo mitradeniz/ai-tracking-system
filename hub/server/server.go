@@ -6,6 +6,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -53,7 +54,9 @@ const (
 	challengeTTL    = time.Minute
 	pairTTL         = 10 * time.Minute
 	maxPending      = 20
+	maxPendingFrom  = 5 // per address: a person's own devices, with a key or two made anew
 	maxSessions     = 20
+	maxOpenBody     = 16 << 10 // of who is not signed in
 	maxBody         = 1 << 20
 	maxEventsBody   = 4 << 20
 	maxDocBody      = 8 << 20
@@ -65,11 +68,48 @@ const (
 	streamBuffer    = 512
 	keepAlive       = 25 * time.Second
 	maxCommandQueue = 200
+	// endGrace is how long an answer or a stream that is ended may still take to say so.
+	endGrace = 2 * time.Second
 )
 
 type session struct {
 	kid string
 	exp time.Time
+}
+
+// request is one that a signed-in device makes now: it ends with its session, or when the device is revoked.
+type request struct {
+	session
+	key  string // of its session
+	rc   *http.ResponseController
+	done chan struct{}
+	// ended: nothing may be done for it any more (s.mu).
+	ended bool
+}
+
+// end cuts it off, also while it is still being sent or read (s.mu held).
+func (q *request) end() {
+	if q.ended {
+		return
+	}
+	q.ended = true
+	close(q.done)
+	_ = q.rc.SetReadDeadline(time.Now())
+	_ = q.rc.SetWriteDeadline(time.Now().Add(endGrace))
+}
+
+type requestKey struct{}
+
+// requestOf: every handler behind "authed" has one.
+func requestOf(r *http.Request) *request { return r.Context().Value(requestKey{}).(*request) }
+
+// endRequests ends those that match, but not "own", the one that asks for it: it still gets its answer (s.mu held).
+func (s *Server) endRequests(own *request, match func(*request) bool) {
+	for q := range s.requests {
+		if q != own && match(q) {
+			q.end()
+		}
+	}
 }
 
 type challenge struct {
@@ -116,9 +156,14 @@ type Server struct {
 	log   *log.Logger
 	now   func() time.Time
 
+	// registering: one device after another, so that the setup code makes one owner, and the counts are right.
+	registering sync.Mutex
+	pendingFrom map[string]string // the address each waiting device registered from
+
 	mu         sync.Mutex
 	setupCode  string
 	sessions   map[string]session // by SHA-256 of the token
+	requests   map[*request]struct{}
 	challenges map[string]challenge
 	authSeen   *envelope.NonceCache
 	cmdSeen    *envelope.NonceCache
@@ -145,7 +190,8 @@ func New(cfg Config) (*Server, error) {
 	}
 	s := &Server{
 		cfg: cfg, store: store, log: cfg.Logger, now: cfg.Now,
-		sessions: map[string]session{}, challenges: map[string]challenge{},
+		pendingFrom: map[string]string{},
+		sessions:    map[string]session{}, requests: map[*request]struct{}{}, challenges: map[string]challenge{},
 		authSeen: envelope.NewNonceCache(100_000), cmdSeen: envelope.NewNonceCache(100_000),
 		commands: map[string]*command{}, leases: map[string]*Lease{}, streams: map[string]map[*subscriber]struct{}{},
 		limits: newLimiter(),
@@ -266,11 +312,23 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, string)) http
 			delete(s.sessions, key)
 			found = false
 		}
+		q := &request{session: sess, key: key, rc: http.NewResponseController(w), done: make(chan struct{})}
+		if found {
+			s.requests[q] = struct{}{}
+		}
 		s.mu.Unlock()
 		if !found {
 			fail(w, http.StatusUnauthorized, "session expired")
 			return
 		}
+		// Gone from the list before the connection serves another request.
+		defer func() {
+			s.mu.Lock()
+			delete(s.requests, q)
+			s.mu.Unlock()
+		}()
+		r = r.WithContext(context.WithValue(r.Context(), requestKey{}, q))
+		// Listed first, looked at then: a device revoked in between is noticed here, or its request ended there.
 		if _, active := s.store.ActiveKey(sess.kid); !active {
 			fail(w, http.StatusUnauthorized, "device not active")
 			return
@@ -337,15 +395,34 @@ func newSetupCode() string {
 	return string(b)
 }
 
-func (s *Server) audit(r *http.Request, kid, action string, extra map[string]any) {
+// The longest text an audit entry holds in one field.
+const maxAuditText = 200
+
+func (s *Server) entry(r *http.Request, kid, action string, extra map[string]any) map[string]any {
 	entry := map[string]any{"at": s.now().UnixMilli(), "action": action, "ip": s.clientIP(r)}
-	if kid != "" {
+	// Not checked yet when a sign-in is refused: only what can be a device's id is written down.
+	if envelope.IsDeviceID(kid) {
 		entry["kid"] = kid
 	}
 	for k, v := range extra {
 		entry[k] = v
 	}
-	s.store.Audit(entry)
+	for k, v := range entry {
+		if text, ok := v.(string); ok && len(text) > maxAuditText {
+			entry[k] = strings.ToValidUTF8(text[:maxAuditText], "") + "…"
+		}
+	}
+	return entry
+}
+
+// audit: what a device of this hub did.
+func (s *Server) audit(r *http.Request, kid, action string, extra map[string]any) {
+	s.store.Audit(s.entry(r, kid, action, extra))
+}
+
+// auditOpening: what anybody can do, as often as the limits let them.
+func (s *Server) auditOpening(r *http.Request, kid, action string, extra map[string]any) {
+	s.store.AuditOpening(s.entry(r, kid, action, extra))
 }
 
 // --- health --------------------------------------------------------------------------------
@@ -372,7 +449,7 @@ var kinds = map[string]bool{"node": true, "app": true, "browser": true}
 // owner and active at once; otherwise it waits until an active device approves it.
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	var req registerRequest
-	if !readBody(w, r, maxBody, &req) {
+	if !readBody(w, r, maxOpenBody, &req) {
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
@@ -393,6 +470,8 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "enc is not this device's signed encryption key")
 		return
 	}
+	s.registering.Lock()
+	defer s.registering.Unlock()
 	s.store.DropExpiredPending(now.UnixMilli())
 	if d, ok := s.store.Device(kid); ok {
 		switch d.State {
@@ -410,7 +489,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if req.SetupCode != "" {
 		if setup == "" || subtle.ConstantTimeCompare([]byte(req.SetupCode), []byte(setup)) != 1 {
-			s.audit(r, kid, "setup code refused", nil)
+			s.auditOpening(r, kid, "setup code refused", nil)
 			fail(w, http.StatusForbidden, "wrong or used setup code")
 			return
 		}
@@ -432,13 +511,19 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		send(w, http.StatusCreated, map[string]any{"kid": kid, "state": Active})
 		return
 	}
-	pending := 0
+	pending, from := 0, map[string]string{}
+	here, ip := 0, s.clientIP(r)
 	for _, d := range s.store.Devices() {
 		if d.State == Pending {
 			pending++
+			from[d.Kid] = s.pendingFrom[d.Kid]
+			if from[d.Kid] == ip {
+				here++
+			}
 		}
 	}
-	if pending >= maxPending {
+	s.pendingFrom = from
+	if pending >= maxPending || here >= maxPendingFrom {
 		fail(w, http.StatusTooManyRequests, "too many devices wait for approval")
 		return
 	}
@@ -447,7 +532,8 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, "could not save")
 		return
 	}
-	s.audit(r, kid, "registered, waits for approval", map[string]any{"name": req.Name, "kind": req.Kind})
+	s.pendingFrom[kid] = ip
+	s.auditOpening(r, kid, "registered, waits for approval", map[string]any{"name": req.Name, "kind": req.Kind})
 	send(w, http.StatusAccepted, map[string]any{"kid": kid, "state": Pending, "pairUntil": d.PairUntil})
 }
 
@@ -455,7 +541,7 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Kid string `json:"kid"`
 	}
-	if !readBody(w, r, maxBody, &req) {
+	if !readBody(w, r, maxOpenBody, &req) {
 		return
 	}
 	if _, ok := s.store.ActiveKey(req.Kid); !ok {
@@ -480,12 +566,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Envelope envelope.Envelope `json:"envelope"`
 	}
-	if !readBody(w, r, maxBody, &req) {
+	if !readBody(w, r, maxOpenBody, &req) {
 		return
 	}
 	p, err := envelope.Verify(req.Envelope, s.store.ActiveKey, envelope.Options{Aud: s.cfg.HubID, Types: []string{envelope.TypeAuth}, Now: s.now(), Seen: s.authSeen})
 	if err != nil {
-		s.audit(r, req.Envelope.Kid, "sign-in refused", map[string]any{"why": err.Error()})
+		s.auditOpening(r, req.Envelope.Kid, "sign-in refused", map[string]any{"why": err.Error()})
 		fail(w, http.StatusUnauthorized, err.Error())
 		return
 	}
@@ -515,6 +601,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	send(w, http.StatusOK, map[string]any{"token": token, "exp": exp.UnixMilli(), "kid": c.kid})
 }
 
+// endSession ends a session with its streams and what else goes on in it (s.mu held).
+func (s *Server) endSession(key string, own *request) {
+	delete(s.sessions, key)
+	s.endRequests(own, func(q *request) bool { return q.key == key })
+}
+
 // trimSessions keeps a device's newest sessions (s.mu held).
 func (s *Server) trimSessions(kid string) {
 	type entry struct {
@@ -534,16 +626,15 @@ func (s *Server) trimSessions(kid string) {
 				oldest = i
 			}
 		}
-		delete(s.sessions, mine[oldest].key)
+		s.endSession(mine[oldest].key, nil)
 		mine = append(mine[:oldest], mine[oldest+1:]...)
 	}
 }
 
-func (s *Server) logout(w http.ResponseWriter, r *http.Request, kid string) {
-	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	sum := sha256.Sum256([]byte(token))
+func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ string) {
+	q := requestOf(r)
 	s.mu.Lock()
-	delete(s.sessions, string(sum[:]))
+	s.endSession(q.key, q)
 	s.mu.Unlock()
 	send(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -599,7 +690,7 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, kid string) {
 		return
 	}
 	now := s.now().UnixMilli()
-	d, err := s.store.UpdateDevice(body.Device.Kid, func(d *Device) error {
+	d, err := s.store.UpdateDevice(body.Device.Kid, kid, func(d *Device) error {
 		if d.State != Pending {
 			return errors.New("not waiting for approval")
 		}
@@ -625,6 +716,8 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, kid string) {
 		status := http.StatusConflict
 		if errors.Is(err, errNotFound) {
 			status = http.StatusNotFound
+		} else if errors.Is(err, errInactive) {
+			status = http.StatusUnauthorized
 		}
 		fail(w, status, err.Error())
 		return
@@ -634,8 +727,8 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, kid string) {
 	send(w, http.StatusOK, map[string]any{"device": d})
 }
 
-// revoke: an active device signs a device.revoke envelope; about itself it always may. The last device that
-// can approve others cannot be revoked, nor the last active one.
+// revoke: an active device signs a device.revoke envelope; about itself it always may. With the device go those
+// it let in. The last device that can approve others cannot be revoked, nor the last active one.
 func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 	var req struct {
 		Envelope envelope.Envelope `json:"envelope"`
@@ -655,54 +748,53 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 	var body struct {
 		Kid string `json:"kid"`
 	}
-	_ = json.Unmarshal(p.Body, &body)
+	if err := json.Unmarshal(p.Body, &body); err != nil {
+		fail(w, http.StatusBadRequest, "malformed revocation")
+		return
+	}
 	if body.Kid != kid && !s.mayChange(w, r, kid, "revocation") {
 		return
 	}
-	target, ok := s.store.Device(body.Kid)
-	if !ok {
+	taken, err := s.store.Revoke(body.Kid, kid, req.Envelope, s.now().UnixMilli())
+	switch {
+	case errors.Is(err, errNotFound):
 		fail(w, http.StatusNotFound, "unknown device")
 		return
-	}
-	if target.State == Active && s.store.CountActive() <= 1 {
-		fail(w, http.StatusConflict, "the last active device cannot be revoked")
+	case errors.Is(err, errInactive):
+		fail(w, http.StatusUnauthorized, err.Error())
 		return
-	}
-	if target.State == Active && target.ChangesDevices() && s.store.LastToChange(target.Kid) {
-		fail(w, http.StatusConflict, "the last device that can approve others cannot be revoked: approve another computer first")
+	case errors.Is(err, errLastActive), errors.Is(err, errLastToChange):
+		fail(w, http.StatusConflict, err.Error())
 		return
-	}
-	now := s.now().UnixMilli()
-	_, err = s.store.UpdateDevice(body.Kid, func(d *Device) error {
-		d.State = Revoked
-		d.RevokedAt = now
-		env := req.Envelope
-		d.Revocation = &env
-		return nil
-	})
-	if err != nil {
+	case err != nil:
 		fail(w, http.StatusInternalServerError, "could not save")
 		return
 	}
-	// Its sessions and streams end now.
+	// Their sessions and streams end now, and what they have begun.
+	gone := map[string]bool{body.Kid: true}
+	for _, k := range taken {
+		gone[k] = true
+	}
 	s.mu.Lock()
 	for k, v := range s.sessions {
-		if v.kid == body.Kid {
+		if gone[v.kid] {
 			delete(s.sessions, k)
 		}
 	}
-	for sub := range s.streams[body.Kid] {
-		sub.close()
-	}
-	delete(s.streams, body.Kid)
+	s.endRequests(requestOf(r), func(q *request) bool { return gone[q.kid] })
 	s.mu.Unlock()
-	// Keys given to it are of no more use to anybody; the others make new ones when they see this.
-	if err := s.store.DropGrantsTo(body.Kid); err != nil {
+	// Keys given to them are of no more use to anybody; the others make new ones when they see this.
+	if err := s.store.DropGrantsTo(taken...); err != nil {
 		s.log.Printf("could not drop the keys given to a revoked device: %v", err)
 	}
 	s.audit(r, kid, "revoked a device", map[string]any{"device": body.Kid})
-	s.broadcast("", event{name: "device", data: map[string]any{"kid": body.Kid, "state": Revoked, "envelope": req.Envelope}})
-	send(w, http.StatusOK, map[string]any{"kid": body.Kid, "state": Revoked})
+	for k := range gone {
+		if k != body.Kid {
+			s.audit(r, kid, "revoked with the device that let it in", map[string]any{"device": k, "with": body.Kid})
+		}
+		s.broadcast("", event{name: "device", data: map[string]any{"kid": k, "state": Revoked, "envelope": req.Envelope}})
+	}
+	send(w, http.StatusOK, map[string]any{"kid": body.Kid, "state": Revoked, "revoked": taken})
 }
 
 // --- projects, events, documents -----------------------------------------------------------
@@ -737,6 +829,10 @@ func (s *Server) putProject(w http.ResponseWriter, r *http.Request, kid string) 
 		return
 	}
 	p, created, err := s.store.PutProject(id, name, kid, s.now().UnixMilli())
+	if errors.Is(err, errInactive) {
+		fail(w, http.StatusUnauthorized, err.Error())
+		return
+	}
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "could not save")
 		return
@@ -772,6 +868,10 @@ func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) 
 		}
 	}
 	added, last, err := s.store.AppendEvents(id, kid, req.Events, s.now().UnixMilli())
+	if errors.Is(err, errInactive) {
+		fail(w, http.StatusUnauthorized, err.Error())
+		return
+	}
 	if errors.Is(err, errNotFound) {
 		fail(w, http.StatusNotFound, "unknown project")
 		return
@@ -868,6 +968,9 @@ func (s *Server) putDoc(w http.ResponseWriter, r *http.Request, kid string) {
 	case errors.Is(err, ErrConflict):
 		send(w, http.StatusConflict, map[string]any{"error": "changed since that revision", "rev": rev.Rev})
 		return
+	case errors.Is(err, errInactive):
+		fail(w, http.StatusUnauthorized, err.Error())
+		return
 	case errors.Is(err, errNotFound):
 		fail(w, http.StatusNotFound, "unknown project")
 		return
@@ -923,6 +1026,10 @@ func (s *Server) postKeys(w http.ResponseWriter, r *http.Request, kid string) {
 	if err := s.store.PutGrants(id, grants); err != nil {
 		if errors.Is(err, errNotFound) {
 			fail(w, http.StatusNotFound, "unknown project")
+			return
+		}
+		if errors.Is(err, errInactive) {
+			fail(w, http.StatusUnauthorized, err.Error())
 			return
 		}
 		fail(w, http.StatusInternalServerError, "could not save")

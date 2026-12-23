@@ -35,6 +35,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Cloud (in progress): **revoking a device also takes out the devices it had let in**, on the hub as on your computers, and ends at once what they were doing there. The device you revoke it from stays. The hub also takes less from who is not signed in: smaller requests, fewer waiting devices per address, and logs with a fixed size.
 - **A chat that starts working in its Terminal window shows it right away**, in the app and on the phone. When nothing else about its task changed, such as when you answered in the window, it could go on showing as idle, without a way to stop it, until something else happened. The same goes for a window that stopped working without saying so.
 - Cloud (in progress): **the computer takes commands again right after it woke up.** When its connection had died in its sleep it did not notice for five minutes, while the phone showed it as on. Now it connects again at once, and in any case after a minute without a word from the hub.
 - Cloud (in progress): **a wrong clock is named.** When this computer's clock is off by more than a minute, commands from the phone are refused; Settings → Cloud now says so, by how much and what to do, and the warning goes away once the clock is right. The checks are as strict as before.
