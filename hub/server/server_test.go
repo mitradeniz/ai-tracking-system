@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -807,15 +806,6 @@ func TestFilesAreClosedKeptForADayAndTakenOnce(t *testing.T) {
 	h.srv.Store().SweepFiles(h.clock.now())
 	if left, _ := os.ReadDir(filepath.Join(dir, "files", "demo")); len(left) != 0 {
 		t.Fatalf("left on disk: %v", left)
-	}
-	// Not without end.
-	for i := 0; i < maxFiles; i++ {
-		if status, _ := h.call("PUT", fmt.Sprintf("/v1/projects/demo/files/%032x", i), owner.token, closed); status != 200 {
-			t.Fatalf("put %d: %d", i, status)
-		}
-	}
-	if status, _ := h.call("PUT", at, owner.token, closed); status != 507 {
-		t.Fatalf("over the limit: %d", status)
 	}
 }
 

@@ -578,3 +578,140 @@ func TestTheHubGoesOnFromWhatItKept(t *testing.T) {
 		}
 	}
 }
+
+func fileID(i int) string { return fmt.Sprintf("%032x", i) }
+
+func TestADeviceHasItsShareOfTheFilesThatWait(t *testing.T) {
+	h := newHub(t, t.TempDir(), nil)
+	owner, node := pair(t, h)
+	h.call("PUT", "/v1/projects/p", owner.token, map[string]any{"name": "p"})
+	h.call("PUT", "/v1/projects/q", owner.token, map[string]any{"name": "q"})
+	put := func(d *device, project string, i int) int {
+		status, _ := h.call("PUT", "/v1/projects/"+project+"/files/"+fileID(i), d.token, map[string]any{"n": "AAAAAAAAAAAAAAAA", "c": "Y2xvc2Vk"})
+		return status
+	}
+	share := defaultQuota.filesOf
+	if share >= defaultQuota.files || defaultQuota.fileBytesOf >= defaultQuota.fileBytes || defaultQuota.fileBytesOf < 6*maxFileBody {
+		t.Fatal("a share is less than all, and holds a message of six images")
+	}
+	// Over all projects.
+	for i := 0; i < share; i++ {
+		if status := put(owner, []string{"p", "q"}[i%2], i); status != 200 {
+			t.Fatalf("put %d: %d", i, status)
+		}
+	}
+	full := func(when string) {
+		t.Helper()
+		for _, project := range []string{"p", "q"} {
+			if status := put(owner, project, 1000); status != 507 {
+				t.Fatalf("%s, one more in %s: %d", when, project, status)
+			}
+		}
+	}
+	full("with its share used up")
+	if status := put(node, "p", 2000); status != 200 {
+		t.Fatalf("another device: %d", status)
+	}
+	h = h.restart(owner, node)
+	full("after a restart")
+	if status := put(node, "p", 2001); status != 200 {
+		t.Fatalf("another device after a restart: %d", status)
+	}
+	// An id is used once, whoever comes with it.
+	if status := put(node, "p", 0); status != 409 {
+		t.Fatalf("over another device's: %d", status)
+	}
+	// One that is taken gives its place back, to the one who sent it.
+	h.call("DELETE", "/v1/projects/p/files/"+fileID(0), node.token, nil)
+	if status := put(owner, "q", 3000); status != 200 {
+		t.Fatalf("after one was taken: %d", status)
+	}
+	full("with that place used too")
+	// So does a day.
+	h.clock.add(25 * time.Hour)
+	owner.login()
+	if status := put(owner, "p", 4000); status != 200 {
+		t.Fatalf("after a day: %d", status)
+	}
+}
+
+func TestFilesHaveALimitInBytesOfADeviceAndOfAll(t *testing.T) {
+	dir, now := t.TempDir(), time.Unix(1_800_000_000, 0)
+	max := defaultQuota
+	max.files, max.filesOf, max.fileBytes, max.fileBytesOf = 5, 4, 1000, 600
+	s := storeWith(t, dir, max)
+	project(t, s, "p", "a")
+	put := func(by string, i, n int) error { return s.PutFile("p", fileID(i), by, text(n), now) }
+	want := func(what string, got, want error) {
+		t.Helper()
+		if !errors.Is(got, want) || (want == ErrFull && errors.Is(got, errShare)) {
+			t.Fatalf("%s: %v, not %v", what, got, want)
+		}
+	}
+	// A text has two quotes around it.
+	want("to its last byte", put("a", 1, 598), nil)
+	want("a byte over its share", put("a", 2, 1), errShare)
+	s.Close()
+	s = storeWith(t, dir, max)
+	want("a byte over its share after a restart", put("a", 2, 1), errShare)
+	want("another device, up to all", put("b", 3, 398), nil)
+	want("a byte over all", put("b", 4, 1), ErrFull)
+	s.DropFile("p", fileID(1))
+	for i := 5; i < 8; i++ {
+		want("small ones", put("b", i, 1), nil)
+	}
+	want("more files than its share", put("b", 8, 1), errShare)
+	want("the last of all", put("a", 9, 1), nil)
+	want("more files than all", put("a", 10, 1), ErrFull)
+}
+
+// Files that waited when devices had no share: their names do not say whose they are.
+func TestFilesFromBeforeAreTakenAndCountForAll(t *testing.T) {
+	dir, now := t.TempDir(), time.Now()
+	max := defaultQuota
+	max.files, max.filesOf = 4, 2
+	s := storeWith(t, dir, max)
+	project(t, s, "p", "a")
+	s.Close()
+	if err := os.MkdirAll(filepath.Join(dir, "files", "p"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := func(i int) string { return filepath.Join(dir, "files", "p", fileID(i)+".json") }
+	for i := 1; i <= 3; i++ {
+		if err := os.WriteFile(old(i), []byte(fmt.Sprintf(`{"n":"AAAAAAAAAAAAAAAA","c":"b2xk%d"}`, i)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(old(3), now, now.Add(-25*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	s = storeWith(t, dir, max)
+	if raw, err := s.File("p", fileID(1), now); err != nil || string(raw) != `{"n":"AAAAAAAAAAAAAAAA","c":"b2xk1"}` {
+		t.Fatalf("one from before: %s %v", raw, err)
+	}
+	if _, err := s.File("p", fileID(3), now); !errors.Is(err, errNotFound) {
+		t.Fatalf("one past its day: %v", err)
+	}
+	if err := s.PutFile("p", fileID(1), "a", text(5), now); !errors.Is(err, ErrConflict) {
+		t.Fatalf("over one from before: %v", err)
+	}
+	// They take nothing of a device's share, but their place in all.
+	for i := 11; i <= 12; i++ {
+		if err := s.PutFile("p", fileID(i), "a", text(5), now); err != nil {
+			t.Fatalf("beside them: %v", err)
+		}
+	}
+	if err := s.PutFile("p", fileID(13), "b", text(5), now); !errors.Is(err, ErrFull) || errors.Is(err, errShare) {
+		t.Fatalf("over all: %v", err)
+	}
+	if _, err := os.Stat(old(3)); !os.IsNotExist(err) {
+		t.Fatalf("one past its day is still on the disk: %v", err)
+	}
+	s.DropFile("p", fileID(1))
+	if _, err := os.Stat(old(1)); !os.IsNotExist(err) {
+		t.Fatalf("one that was taken is still on the disk: %v", err)
+	}
+	if err := s.PutFile("p", fileID(13), "b", text(5), now); err != nil {
+		t.Fatalf("in its place: %v", err)
+	}
+}

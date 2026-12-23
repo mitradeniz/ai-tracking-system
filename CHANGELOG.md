@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - **A message from the phone without your fingerprint cannot get a right through the manager**: it no longer approves or merges work, gives a chat a permission, changes settings, adds or removes chats or drops your standing notes for such a message. It leaves these for you and says in its answer what was not done. Messages written at the computer work as before, and so does everything else you ask from the phone.
 - **The hub keeps no more than it has room for**: events and documents are read from the disk, not kept in memory, and have limits per project and in all; the oldest make room, the last revision of a document stays ([the numbers](docs/cloud/protocol.md#what-the-hub-keeps)). Data from before opens as it is.
+- **No device can use up the hub's room for waiting images alone**: each has a share of its own (50 images, 64 MB) within the limit for all (200 and 256 MB), so the others' images still go through. Images that wait during the update can still be taken.
 - **Reading needs the app's key too**, not only changing: projects, tasks, run output and the live updates are no longer open to other users of the same computer. The desktop app has the key by itself. In a browser, open the link that `aitrack serve` prints; a page without the key shows no project and says what to do. Reports, hooks and `aitrack-report` go on working as they are. If you read the local addresses with a script of your own, send the key from `~/.aitrack/control-token` in the `X-Aitrack-Token` header.
 - **The app's data folder is closed to other users of the computer**: the list of projects, the event logs and everything else the app keeps in `~/.aitrack` can be opened by you alone. What is there already is closed the next time the app starts; you do nothing. Your `.aitrack` files keep the rights you gave them, now also when the app changes them (one that only you could read became readable for others before).
 - The desktop app joins a tracker that runs already only when it is the one of its own data folder; beside another one it starts its own.
@@ -19,7 +20,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
-- The README's moving pictures show the new logo and the interface of today.
+- The README's pictures of the board, still and moving, show the new logo and the interface of today.
+- The sample texts where you write to the manager name tasks and chats of the example project.
 
 ### Fixed
 
@@ -29,6 +31,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - **A Terminal chat is not left waiting at a folder question while Claude Code is busy**: the app waits until the menu takes keys, does not press a key twice, and confirms only while the cursor is on the answer. A folder whose path wraps in a narrow window is read whole.
 - **A chat's program that is done within milliseconds is no longer shown at work for ever**: its end could come before the app listened for it, most of all on a busy computer.
 - **Stop works right after a task is sent**: pressed before the chat's program had started, it was lost and the chat worked on. Now the program does not start, or its Terminal window ends as soon as it is there. "Stop everything" also keeps back what was about to start.
+- **Customizing the screen: the chats button of a panel no longer covers the panel's other tools.** The arrows that move the panel, its width and its height can be clicked again.
+- **The manager's eye shows the right times as soon as it opens**; for its first second they were those of when the eye appeared. The same goes for every other running time in the app.
 
 ## [0.3.0] - 2026-12-23
 
