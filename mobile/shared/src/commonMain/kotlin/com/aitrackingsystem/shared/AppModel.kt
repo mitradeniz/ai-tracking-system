@@ -35,6 +35,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
 import kotlin.concurrent.Volatile
+import kotlin.time.Duration
 
 @Serializable
 data class ManagerRunDoc(
@@ -152,6 +153,9 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     private val newest: MutableMap<String, Long> =
         prefs.get("newest")?.let { runCatching { json.decodeFromString<Map<String, Long>>(it) }.getOrNull() }.orEmpty().toMutableMap()
     private val lock = Mutex()
+    /** Boards the hub could not give when they were asked for; used under the lock. */
+    private val unread = Unread()
+    private val unreadMore = Channel<Unit>(Channel.CONFLATED)
     private var hub: Hub? = null
     private var work: Job? = null
     private var connection: Job? = null
@@ -386,8 +390,11 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     private suspend fun follow(h: Hub) {
         var live = false
         var problem: Exception? = null
+        // All is read anew at the stream's first word.
+        lock.withLock { unread.clear() }
         try {
             coroutineScope {
+                val reading = launch { readAgain(h) }
                 val silent = launch {
                     delay(opening)
                     throw SilentHub()
@@ -413,6 +420,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                     awake.stay(AFTER)
                 }
                 silent.cancel()
+                reading.cancel()
             }
         } catch (e: CancellationException) {
             throw e
@@ -421,6 +429,36 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             // Whether the hub is gone, the next try says.
         }
         if (!live) throw SilentHub()
+    }
+
+    /** As long as the stream is there: what could not be read is asked for again, without a word of the hub about it. */
+    private suspend fun readAgain(h: Hub) {
+        while (true) {
+            val (place, wait) = lock.withLock { unread.next() } ?: run {
+                unreadMore.receive()
+                null
+            } ?: continue
+            if (wait > Duration.ZERO) {
+                // As between two tries to connect: for a long one the phone may sleep.
+                awake.stay(if (wait.inWholeMilliseconds <= SHORT_WAIT) wait.inWholeMilliseconds + AFTER else AFTER)
+                // Another one may be due before it.
+                withTimeoutOrNull(wait) { unreadMore.receive() }
+                continue
+            }
+            awake.stay(CONNECTING)
+            // Unless it was read meanwhile, because the hub told of a change.
+            lock.withLock { if (unread.next()?.let { it.first == place && it.second == Duration.ZERO } == true) show(h, place.project, listOf(place.name)) }
+            awake.stay(AFTER)
+        }
+    }
+
+    /** Reads a project's documents and shows them; under the lock. */
+    private suspend fun show(h: Hub, project: String, names: List<String> = DOCS) {
+        val known = _state.value.projects.any { it.id == project }
+        if (!known) _state.update { it.copy(projects = it.projects + ProjectView(project, project)) }
+        val fresh = load(Live(h), _state.value.projects.first { it.id == project }, names)
+        // Whether its computer is on may have changed meanwhile, outside the lock.
+        _state.update { s -> s.copy(projects = s.projects.map { if (it.id == project) fresh.copy(on = it.on) else it }).settled() }
     }
 
     /** Does it, and gives it up when the network is another one. */
@@ -535,6 +573,9 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
         /** The document opened: it may be kept. */
         fun opened(project: String, name: String, body: JsonElement) {}
+
+        /** How asking for it ended; null: well, also when there is nothing, or nothing this phone can open yet. */
+        fun asked(project: String, name: String, problem: Exception?) {}
     }
 
     private inner class Live(private val h: Hub) : Source {
@@ -542,6 +583,12 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         override suspend fun grants(project: String) = h.grants(project).also { cache?.set("grants/$project", json.encodeToString(it)) }
         override fun opened(project: String, name: String, body: JsonElement) {
             cache?.set("doc/$project/$name", body.toString())
+        }
+        override fun asked(project: String, name: String, problem: Exception?) {
+            val place = Unread.Place(project, name)
+            if (problem == null || !passes(problem)) return unread.settled(place)
+            unread.failed(place)
+            unreadMore.trySend(Unit)
         }
     }
 
@@ -572,9 +619,26 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         return c
     }
 
-    private suspend fun load(from: Source, view: ProjectView): ProjectView {
-        val board = runCatching { read(from, view.id, "board") }.getOrNull()
-        val manager = runCatching { read(from, view.id, "manager") }.getOrNull()
+    /**
+     * Whether asking again may help: the hub was busy, had a problem of its own, or was not reached. A document it does
+     * not have, and the key to one, come with a word on the stream; asking for them again would bring nothing.
+     */
+    private fun passes(e: Exception) = if (e is HubException) e.status == 429 || e.status >= 500 else e !is IllegalArgumentException && e !is NoSuchElementException
+
+    /** null: not there, not readable, or not from a computer this phone believes. One that fails stops no other. */
+    private suspend fun tryRead(from: Source, project: String, name: String): Content? =
+        try {
+            read(from, project, name).also { from.asked(project, name, null) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            from.asked(project, name, e)
+            null
+        }
+
+    private suspend fun load(from: Source, view: ProjectView, names: List<String> = DOCS): ProjectView {
+        val board = if ("board" in names) tryRead(from, view.id, "board") else null
+        val manager = if ("manager" in names) tryRead(from, view.id, "manager") else null
         val doc = board?.let { readBoard(it.body) }
         return view.copy(
             name = doc?.project?.name?.ifBlank { null } ?: view.name,
@@ -597,12 +661,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         when (e.name) {
             "device" -> refresh(h)
             "doc", "key" -> lock.withLock {
-                val project = text(data, "project") ?: return
-                val known = _state.value.projects.any { it.id == project }
-                if (!known) _state.update { it.copy(projects = it.projects + ProjectView(project, project)) }
-                val fresh = load(Live(h), _state.value.projects.first { it.id == project })
-                // Whether its computer is on may have changed meanwhile, outside the lock.
-                _state.update { s -> s.copy(projects = s.projects.map { if (it.id == project) fresh.copy(on = it.on) else it }).settled() }
+                show(h, text(data, "project") ?: return)
             }
             // The first word of each stream.
             "hello" -> if (lock.withLock { sent.isNotEmpty() }) scope.launch { missedResults(h) }
@@ -921,6 +980,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     }
 
     private companion object {
+        val DOCS = listOf("board", "manager")
         const val FIRST_WAIT = 1_000L
         const val POLL = 5_000L
         const val LONGEST_WAIT = 30_000L

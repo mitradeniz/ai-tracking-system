@@ -175,6 +175,13 @@ class AppModelTest {
         val busy = java.util.concurrent.atomic.AtomicInteger()
         /** The same for a registration. */
         val busyRegistering = java.util.concurrent.atomic.AtomicInteger()
+        /** What a read says instead of the document, one after the other; null: the connection breaks. */
+        val fails = java.util.concurrent.ConcurrentHashMap<String, List<Int?>>()
+        fun failing(path: String, vararg how: Int?) { fails["GET projects/$path"] = how.toList() }
+        @Volatile var projects = listOf("landing-page")
+        /** When each document or key list was asked for. */
+        val reads = java.util.concurrent.CopyOnWriteArrayList<Pair<String, Long>>()
+        fun times(path: String) = reads.filter { it.first == "GET projects/$path" }.map { it.second }
         /** What happens in the moment the stream opens: nothing of it is told on the stream. */
         @Volatile var opening: () -> Unit = {}
         /** The stream opens and says nothing. */
@@ -209,6 +216,12 @@ class AppModelTest {
             if (!up) throw IOException("no hub")
             val path = "$method " + url.substringAfter("/v1/")
             calls += path
+            if (path.startsWith("GET projects/")) reads += path to System.nanoTime() / 1_000_000
+            fails[path]?.takeIf { it.isNotEmpty() }?.let { left ->
+                fails[path] = left.drop(1)
+                val status = left.first() ?: throw IOException("connection reset")
+                return HttpAnswer(status, """{"error":"not now"}""")
+            }
             if (path == "POST devices/revoke") revocation = Json.decodeFromJsonElement(Envelope.serializer(), Json.parseToJsonElement(body!!).jsonObject.getValue("envelope"))
             return when {
                 state == "revoked" && path in setOf("POST devices", "POST auth/challenge", "POST devices/revoke") -> HttpAnswer(403, """{"error":"this key was revoked: make a new one"}""")
@@ -227,7 +240,7 @@ class AppModelTest {
                         others.values.forEach { add(it) }
                     })
                 })
-                path == "GET projects" -> ok(Json.parseToJsonElement("""{"projects":[{"id":"landing-page","name":"x"}]}"""))
+                path == "GET projects" -> ok(buildJsonObject { putJsonArray("projects") { projects.forEach { add(buildJsonObject { put("id", it); put("name", "x") }) } } })
                 path == "GET projects/landing-page/docs/board" -> ok(buildJsonObject { put("rev", 1); put("body", board) })
                 path == "GET projects/landing-page/keys" -> ok(buildJsonObject { putJsonArray("grants") { add(v.getValue("grant")); grants.forEach { add(it) } } })
                 path == "GET projects/landing-page/leases/lead" -> ok(buildJsonObject { if (holder.isNotEmpty()) put("holder", holder) })
@@ -253,6 +266,7 @@ class AppModelTest {
         }
     }
 
+    private val BOARD = "landing-page/docs/board"
     private val computer = Computer()
     private val hub = FakeHub()
     private val prefs = MapPrefs()
@@ -356,6 +370,105 @@ class AppModelTest {
         other.tick()
         runBlocking { withTimeout(10_000) { while (signs() == then) delay(20) } }
         other.wait("live again") { it.link == Link.Live }
+    }
+
+    private fun first(s: UiState) = s.projects.find { it.id == "landing-page" }?.board?.tasks?.firstOrNull()?.id
+
+    @Test
+    fun readsABoardAgainThatCouldNotBeRead() {
+        // The hub is busy, the connection breaks, the hub has a problem of its own: and nothing else happens on the board.
+        for ((task, how) in mapOf("T-91" to arrayOf<Int?>(429, 429), "T-92" to arrayOf<Int?>(null), "T-93" to arrayOf<Int?>(502))) {
+            val app = paired()
+            val (before, manager) = hub.times(BOARD).size to hub.times("landing-page/docs/manager").size
+            hub.failing(BOARD, *how)
+            hub.publish(boardOf(task))
+            app.wait("the board after ${how.toList()}") { first(it) == task }
+            val asked = hub.times(BOARD).drop(before)
+            assertEquals(how.size + 1, asked.size)
+            val waits = asked.zipWithNext { a, b -> b - a }
+            waits.forEachIndexed { i, ms -> assertTrue(ms in (1_000L shl i) - 50..(1_000L shl i) + 900, "waits longer each time: $waits") }
+            // Read: not asked for again, nor was what the hub does not have.
+            Thread.sleep(1_300)
+            assertEquals(before + how.size + 1, hub.times(BOARD).size)
+            assertEquals(manager + 1, hub.times("landing-page/docs/manager").size, "only what could not be read goes again")
+            assertEquals(null, app.state.value.notice)
+            app.close()
+        }
+    }
+
+    @Test
+    fun readsTheKeysAgainWhenTheHubWasBusy() {
+        hub.failing("landing-page/keys", 429)
+        val app = paired()
+        assertEquals("T-01", first(app.state.value))
+        assertEquals(2, hub.times("landing-page/keys").size)
+    }
+
+    @Test
+    fun aBoardWithoutItsKeyWaitsForTheKey() {
+        val (_, second) = another("node")
+        val its = hub.grants.toList()
+        hub.grants.clear()
+        val app = paired()
+        val before = hub.times(BOARD).size to hub.times("landing-page/keys").size
+        hub.board = second.board(boardOf("T-77"))
+        hub.stream.trySend(HubEvent("doc", """{"project":"landing-page","name":"board"}"""))
+        Thread.sleep(2_500)
+        assertEquals("T-01", first(app.state.value))
+        assertEquals(before.first + 1 to before.second + 1, hub.times(BOARD).size to hub.times("landing-page/keys").size, "the hub is not asked for a key it does not have")
+        hub.grants += its
+        hub.stream.trySend(HubEvent("key", """{"project":"landing-page"}"""))
+        app.wait("its key came") { first(it) == "T-77" }
+    }
+
+    @Test
+    fun oneProjectThatCannotBeReadHoldsUpNoOther() {
+        hub.projects = listOf("stuck", "landing-page")
+        hub.failing("stuck/docs/board", *Array(20) { 429 })
+        hub.failing(BOARD, 429)
+        val app = app()
+        app.register("https://hub.test", "Phone", macCode)
+        val from = System.nanoTime()
+        app.wait("the other one's board") { first(it) == "T-01" }
+        assertTrue(System.nanoTime() - from < 4_000_000_000)
+        Thread.sleep(2_200)
+        // Each has a wait of its own.
+        hub.failing(BOARD, 429)
+        val n = hub.times(BOARD).size
+        hub.publish(boardOf("T-55"))
+        app.wait("again after one second") { first(it) == "T-55" }
+        val (a, b) = hub.times(BOARD).drop(n)
+        assertTrue(b - a < 1_900, "${b - a}")
+        assertTrue(hub.times("stuck/docs/board").size >= 3)
+    }
+
+    @Test
+    fun asksForNoBoardWithoutAConnection() {
+        fun stuck() = paired().also {
+            hub.failing(BOARD, *Array(50) { 429 })
+            val n = hub.times(BOARD).size
+            hub.publish(boardOf("T-66"))
+            runBlocking { withTimeout(5_000) { while (hub.times(BOARD).size < n + 2) delay(20) } }
+        }
+        fun quiet(why: String) {
+            // One may be on its way.
+            Thread.sleep(200)
+            val n = hub.times(BOARD).size
+            Thread.sleep(3_000)
+            assertEquals(n, hub.times(BOARD).size, why)
+        }
+        // The hub answers still, but its stream has ended and no new one begins.
+        val app = stuck()
+        hub.silent = true
+        hub.stream.close(IOException("gone"))
+        hub.stream = Channel(Channel.UNLIMITED)
+        quiet("the stream ended")
+        app.close()
+        hub.silent = false
+        hub.fails.clear()
+        val closed = stuck()
+        closed.close()
+        quiet("the app ended")
     }
 
     @Test
