@@ -9,6 +9,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - **The hub keeps no more than it has room for**: events and documents are read from the disk, not kept in memory, and have limits per project and in all; the oldest make room, the last revision of a document stays ([the numbers](docs/cloud/protocol.md#what-the-hub-keeps)). Data from before opens as it is.
 - **The hub checks who signed a document or an event** before it takes it, gives a project's lead only to a computer, and takes documents only from computers. Asking for a document that is not there leaves nothing behind.
 
+### Changed
+
+- The README's moving pictures show the new logo and the interface of today.
+
 ### Fixed
 
 - **Claude Code's new "Trust this folder?" question** (2.1.357) is answered in a chat's Terminal window as the old one was: yes for the folders the chat was given, any other folder is yours to answer. In a git repository Claude Code asks about the whole repository; for a chat that works in a part or a worktree of it, that is yours too.
