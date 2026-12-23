@@ -6,7 +6,7 @@ standard library only (`hub/`); the rest is TypeScript (`packages/core/src/cloud
 
 ## Keys and device ids
 
-Every device has an ECDSA P-256 key pair. The private key never leaves the device: WebCrypto
+Every device has an ECDSA P-256 key pair to sign with. The private key never leaves the device: WebCrypto
 non-extractable keys in a browser, Secure Enclave on iOS, Android Keystore; on a computer the Mac's
 Keychain (the desktop app) or a 0600 file, `~/.aitrack/cloud/device.json` (Linux, `aitrack` without the
 app). See [where a computer keeps its keys](security.md#where-a-computer-keeps-its-keys).
@@ -22,6 +22,10 @@ uncompressed public point (`0x04 ‖ x ‖ y`). Public keys travel as JWK: `{"kt
 Every device has a second P-256 key pair, for encryption (ECDH). Its public key is stated in a record
 (below) signed with the first: `device.enc`, body `{enc: <JWK>}`. A device sends it when it registers;
 whoever encrypts to a device takes the key only from a record that the device's own signing key signed.
+A computer keeps the first one it notes for a device: a device whose encryption key changes is paired again.
+The private key is kept where the first one is, with one exception: on Android 12 it is in the app's own folder, closed
+with AES-256-GCM by a key in the Android Keystore, and in the app's memory while it is used
+([why](security.md#android-12-the-encryption-key-is-in-the-app)). The signing key is in the Keystore on every version.
 
 A device's **code** is what a person types to approve it: the first 80 bits of the same hash in
 Crockford's base32, in fours (`ZB67-5247-BFSA-60HD`). Each device works it out from its own key and

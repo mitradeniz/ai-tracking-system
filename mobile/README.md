@@ -17,8 +17,8 @@
 
 What it does now:
 
-- **Pairing.** Makes the phone's key (Secure Enclave on iOS, Android Keystore on Android; never
-  exportable), registers on the hub and shows a code made from that key; you type it on your computer
+- **Pairing.** Makes the key the phone signs with (Secure Enclave on iOS, Android Keystore on Android; never
+  exportable) and [the one that opens what is closed for it](#the-phones-keys-on-android-12), registers on the hub and shows a code made from that key; you type it on your computer
   (Settings → Cloud → Approve a device). You type the computer's code on the phone too: so the phone
   knows your computer, and shows only what it, or a computer it approved, wrote.
 - **The eye** in the middle: whether something waits for you, and the ring of all tasks. What waits is below it as
@@ -128,7 +128,8 @@ there from Android 13 on. Android 12's Keystore loses one of its 15 places at ea
 key hardware is older than KeyMint); when all are lost, every app on the phone that uses the Keystore stands still until
 the phone is restarted. This happened on a real phone. So on Android 12 that key is in the app's own folder (never in a
 backup), closed with an AES key that stays in the Keystore (`LockedKey.kt`); it is in the app's memory while it is used.
-A phone with Android 12 that was paired before has to be paired once more.
+A phone with Android 12 that was paired before has to be paired once more
+([what that risks, and why](../docs/cloud/security.md#android-12-the-encryption-key-is-in-the-app)).
 
 ## Looks and the eye
 
