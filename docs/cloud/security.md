@@ -128,7 +128,7 @@ own key is a file of the same user. With a Developer ID certificate this is wort
   line whole or not at all (also when the disk is full), and read from there: memory holds only where they are. The
   events of a request are one write, and what a crash leaves of the last write is dropped at the start. Damage in
   anything before it is not passed over: the hub does not start, and says in which file;
-  devices and projects are written whole and renamed into place. An audit log records sign-ins,
+  devices, projects and the keys of each project are written whole and renamed into place. An audit log records sign-ins,
   approvals, revocations and commands (who, what, from where), never a token or the setup code. What
   somebody does who is not signed in (registers, is refused) has a log of its own (`audit-open.jsonl`), so that it
   pushes nothing out of the other. Each log keeps its last 4 to 8 MB, in two files. Of what a device can do over and
@@ -146,13 +146,18 @@ own key is a file of the same user. With a Developer ID certificate this is wort
   until it is taken out; it cannot use up the server, and the last revision of a document stays.
 - **Taking a device out waits for nothing the hub writes.** The list of devices has a lock of its own, so a device
   that keeps the hub busy is out as soon as the list is saved, and of what it still has waiting nothing is done. What
-  is on its way to the disk at that very moment, one write at most, may get there. A device taken out a second time
-  takes nobody along.
+  is on its way to the disk at that very moment, one write at most, may get there. The other devices hear of it, and
+  the person has the answer, before the keys that were given to it are dropped; what a crash leaves of those is left out
+  when the hub starts. A device taken out a second time takes nobody along.
+- **Saving keys holds up only keys**, and the making of a project. Each project has a file of its own for them, so
+  that a device with as many keys as it may give has no more written for one than what that project has. Events, documents,
+  leases and whoever reads wait for none of it.
 - **Whoever does not read does not fill its memory.** Events and commands are read when they are sent, what else waits
   for a stream has a limit, and a stream that is not read for a minute ends. A device can hold about 64 MB with its streams and
   requests and 16 MB with its commands, whatever it does. A request counts four times its size, or the size of its
   answer, and takes about that also when it is refused: tests measure it with the largest requests, well-formed ones
   and others. Only the content of one signed record, 64 KB at most, can take about 2 MB for the moment it is read.
+  The keys it gave, 4,000 with up to 4 KB each, stay in memory as long as the hub keeps them.
   That is for each device: whoever may let others in can bring more of them.
 - **Only a computer manages a project and writes its documents.** A phone does not get the lead, nor does its asking
   count as another computer that waits. Which device is a computer is what the one that let it in signed.

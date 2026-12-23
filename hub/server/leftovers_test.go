@@ -112,7 +112,7 @@ func TestProjectsOfDevicesThatAreOutMakeRoom(t *testing.T) {
 		t.Fatal(err)
 	}
 	add(t, s, "both", "b", "1", 5)
-	for _, g := range []struct{ project, from, to string }{{"keys", "b", "a"}, {"full", "a", "b"}} {
+	for _, g := range []struct{ project, from, to string }{{"keys", "b", "b"}, {"full", "a", "b"}} {
 		if err := s.PutGrants(g.project, []Grant{{From: g.from, To: g.to, Key: "k"}}); err != nil {
 			t.Fatal(err)
 		}
@@ -144,11 +144,12 @@ func TestProjectsOfDevicesThatAreOutMakeRoom(t *testing.T) {
 		t.Fatalf("two more: %v", err)
 	}
 	has("both", "keys", "one", "own", "two")
-	for _, gone := range []string{"events/full.jsonl", "docs/full", "files/full", "events/empty.jsonl"} {
+	for _, gone := range []string{"events/full.jsonl", "docs/full", "files/full", "keys/full.json", "events/empty.jsonl"} {
 		if _, err := os.Stat(filepath.Join(dir, gone)); !os.IsNotExist(err) {
 			t.Errorf("%s is still there: %v", gone, err)
 		}
 	}
+	keysAgree(t, s)
 	// Where a device that is in wrote something, or gave a key, nothing goes.
 	if err := create("three", "b"); !errors.Is(err, ErrFull) {
 		t.Fatalf("those in use stay: %v", err)

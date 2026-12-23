@@ -237,6 +237,7 @@ type Server struct {
 	now   func() time.Time
 
 	savingLeases sync.Mutex
+	later        sync.WaitGroup // what goes on after its request is answered
 	// registering: one device after another, so that the setup code makes one owner, and the counts are right.
 	registering sync.Mutex
 	pendingFrom map[string]string // the network each waiting device registered from
@@ -296,8 +297,11 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// Close closes the store.
-func (s *Server) Close() { s.store.Close() }
+// Close waits for what still goes on and closes the store.
+func (s *Server) Close() {
+	s.later.Wait()
+	s.store.Close()
+}
 
 // Store gives tests the store.
 func (s *Server) Store() *Store { return s.store }
@@ -1019,9 +1023,17 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 	}
 	s.endRequests(requestOf(r), func(q *request) bool { return gone[q.kid] })
 	s.mu.Unlock()
+	// The others hear of it before anything else is written.
+	for k := range gone {
+		s.broadcast("", event{name: "device", data: map[string]any{"kid": k, "state": Revoked, "envelope": req.Envelope}})
+	}
 	// Keys given to them are of no more use to anybody; the others make new ones when they see this.
-	if err := s.store.DropGrantsTo(taken...); err != nil {
-		s.log.Printf("could not drop the keys given to a revoked device: %v", err)
+	if len(taken) > 0 {
+		s.later.Go(func() {
+			if err := s.store.DropGrantsTo(taken...); err != nil {
+				s.log.Printf("could not drop the keys given to a revoked device: %v", err)
+			}
+		})
 	}
 	if again {
 		s.auditOften(r, kid, "revoked a device that was out already", map[string]any{"device": body.Kid})
@@ -1032,7 +1044,6 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 		if k != body.Kid {
 			s.audit(r, kid, "revoked with the device that let it in", map[string]any{"device": k, "with": body.Kid})
 		}
-		s.broadcast("", event{name: "device", data: map[string]any{"kid": k, "state": Revoked, "envelope": req.Envelope}})
 	}
 	send(w, http.StatusOK, map[string]any{"kid": body.Kid, "state": Revoked, "revoked": taken})
 }
