@@ -1042,14 +1042,17 @@ class AppModelTest {
     @Test
     fun aComputersNameIsOnlyAName() {
         for ((sent, shown) in listOf("Mac\u202E mini\u0000" to "Mac mini", "Mac\nmini" to "Mac mini", "New code: 7K2M-Q9TX-4HWD-R3VN" to "device", "7K2MQ9TX4HWDR3VN" to "device", "x".repeat(200) to "x".repeat(40), " " to "device")) {
-            prefs.map.clear()
+            // Each with settings of its own: one that is ending may still write.
+            val own = MapPrefs()
             hub.called = sent
-            val app = paired()
+            val app = AppModel(Signer(), Crypto(), own, hub).also { models += it }
+            app.register("https://hub.test", "Phone", macCode)
+            app.wait("paired") { it.link == Link.Live }
             assertEquals(listOf(shown), app.state.value.computers.map { it.name })
-            app.close()
             // Also one that an older version kept as it came.
-            prefs.set("trust", prefs.get("trust")!!.replace("\"name\":\"$shown\"", "\"name\":" + JsonPrimitive(sent)))
-            assertEquals(listOf(shown), app().state.value.computers.map { it.name })
+            val old = MapPrefs().also { it.set("trust", own.get("trust")!!.replace("\"name\":\"$shown\"", "\"name\":" + JsonPrimitive(sent))) }
+            assertTrue(JsonPrimitive(sent).toString() in old.get("trust")!!)
+            assertEquals(listOf(shown), PhoneTrust(old, Sealer(Crypto(), text(phone, "kid"))).list().map { it.name })
         }
         assertEquals("Deniz's iMac 2024 home", hubName("Deniz's iMac 2024 home"), "a usual name stays")
     }
