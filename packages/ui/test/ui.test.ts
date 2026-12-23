@@ -8,7 +8,7 @@ import { asksWhileWatching, computeBoard, lastQuestion, ProjectFileSchema, seria
 import { waitingNow, type BoardState } from "../../server/src/cloud/board.ts";
 import { ApiError, type CloudDevice, type CloudView, type RunSummary } from "../src/api.ts";
 import { I18nContext, translator, type Lang } from "../src/i18n.ts";
-import { askedIn, askedOfManager, atWork, buildModel, cardNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
+import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy, windowPick } from "../src/problemActions.ts";
 import { needsYou, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
@@ -69,6 +69,48 @@ describe("the cloud screen when the hub gives nothing", () => {
       state: "The hub: something new",
       list: "The hub's list has not been read yet: only devices trusted here are shown.",
     });
+  });
+});
+
+describe("a wrong clock on the cloud screen", () => {
+  const MIN = 60_000;
+  const on: CloudView = { configured: true, enabled: true, hub: "https://hub.example.com", name: "Mac", kid: "d_mac", code: "AAAA-BBBB-CCCC-DDDD", status: { connected: true }, devices: [] };
+  const shown = (view: CloudView, lang: Lang) =>
+    renderToStaticMarkup(createElement(I18nContext.Provider, { value: { lang, t: translator(lang) } }, createElement(Connected, { view, busy: false, act: async () => true }))).replace(/&#x27;/g, "'");
+
+  it("is said in both languages, with how much it is off and what to do", () => {
+    const tr = shown({ ...on, clockOff: 10 * MIN - 1000 }, "tr");
+    expect(tr).toContain("Bu bilgisayarın saati hub'ın saatinden yaklaşık 10 dakika ileri.");
+    expect(tr).toMatch(/role="alert".*Sistem Ayarları → Genel → Tarih ve Saat/);
+    const en = shown({ ...on, clockOff: -10 * MIN }, "en");
+    expect(en).toContain("This computer's clock is about 10 minutes behind the hub's.");
+    expect(en).toMatch(/role="alert".*System Settings → General → Date &amp; Time/);
+  });
+
+  it("is gone when the clock is right, and when the cloud is off here", () => {
+    expect(shown(on, "tr")).not.toContain("cloud-clock");
+    expect(shown({ ...on, enabled: false, clockOff: 10 * MIN }, "tr")).not.toContain("cloud-clock");
+  });
+
+  it("is told in minutes, hours or days", () => {
+    const why = (off: number, lang: Lang = "en") => clockNote({ ...on, clockOff: off }, translator(lang), lang)!.why;
+    expect(why(61_000)).toContain("about 1 minute ahead");
+    expect(why(-3 * 60 * MIN)).toContain("about 3 hours behind");
+    expect(why(-3 * 60 * MIN, "tr")).toContain("yaklaşık 3 saat geri");
+    expect(why(400 * 1440 * MIN)).toContain("about 400 days ahead");
+  });
+
+  it("is said once when the hub refuses the computer for it, and never in the hub's own words", () => {
+    const refused: CloudView = { ...on, status: { connected: false, error: "issued in the future", problem: "clock" }, error: "The hub: issued in the future", problem: "clock" };
+    for (const lang of ["en", "tr"] as const) {
+      const t = translator(lang);
+      const both = shown({ ...refused, clockOff: 10 * MIN }, lang);
+      expect(both).not.toContain(t("cloud_problem_clock"));
+      expect(both).not.toContain("issued in the future");
+      // Off by less than a minute, and refused all the same (a sign-in is valid for 30 seconds).
+      expect(cloudNotes(refused, t, lang).state).toBe(t("cloud_problem_clock"));
+      for (const said of ["The hub: expired", "The hub: issued in the future"]) expect(localError(said, t)).toBe(t("cloud_problem_clock"));
+    }
   });
 });
 

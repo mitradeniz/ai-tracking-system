@@ -1,11 +1,11 @@
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { peekPayload, type Envelope, type PublicJwk } from "@aitrack/core";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { boxJson, newPayload, peekPayload, signEnvelope, type Envelope, type PublicJwk } from "@aitrack/core";
 import { CloudAdmin } from "../src/cloud/admin.ts";
 import { cloudCommand } from "../src/cloud/cli.ts";
-import { CloudNode, deviceKey, HubClient, NodeFiles, readEvents, type NodeActions } from "../src/cloud/node.ts";
+import { clockOff, CloudNode, deviceKey, HubClient, NodeFiles, readEvents, type NodeActions } from "../src/cloud/node.ts";
 import { go, noTasks, startHub, until, type TestHub } from "./hub.ts";
 
 // Against the real Go hub, over a way to it that a test can close. No test waits for a time to pass: the
@@ -23,11 +23,14 @@ describe.skipIf(!go)("what did not reach the hub", () => {
   }, 120_000);
   afterAll(() => hub?.stop());
 
-  /** What stands in for the hub's answer: a status, or a connection that breaks: before the hub has it, or after. */
-  type Closed = number | "down" | "lost" | null;
+  /** What stands in for the hub's answer: a status, a connection that breaks (before the hub has it, or after), or nothing at all. */
+  type Closed = number | "down" | "lost" | "silent" | null;
 
-  /** One more computer of the person's, running, with these projects; each has a board that says how often it changed. */
-  async function computer(name: string, projects: string[], closed: (at: string) => Closed = () => null) {
+  /**
+   * One more computer of the person's, running, with these projects; each has a board that says how often it
+   * changed. "byHand": how long it waits for the hub is the test's too ("alarms").
+   */
+  async function computer(name: string, projects: string[], closed: (at: string) => Closed = () => null, byHand = false) {
     const data = path.join(dir, name);
     const files = new NodeFiles(path.join(data, "cloud"));
     await mkdir(files.dir, { recursive: true });
@@ -37,7 +40,9 @@ describe.skipIf(!go)("what did not reach the hub", () => {
     await new HubClient({ hub: hub.url, hubId: "hub.test", name }, key).register();
     await boss.approve({ kid: key.kid, name, kind: "node", jwk: key.jwk });
 
-    const way = { closed, asked: [] as string[], refused: [] as string[] };
+    // "line": the connection of the stream there is now; dead, it brings nothing more, and nobody is told.
+    // "hubAhead": how far the time in the hub's answers is ahead of the real one (ms).
+    const way = { closed, asked: [] as string[], refused: [] as string[], line: { dead: false }, hubAhead: 0 };
     const over: typeof fetch = async (input, init) => {
       const at = `${init?.method ?? "GET"} ${new URL(String(input)).pathname.slice("/v1/".length)}`;
       way.asked.push(at);
@@ -45,8 +50,21 @@ describe.skipIf(!go)("what did not reach the hub", () => {
       if (how !== null) way.refused.push(at);
       if (how === "lost") await fetch(input, init);
       if (how === "down" || how === "lost") throw new TypeError("fetch failed");
+      if (how === "silent") return new Promise((_, failed) => init!.signal!.addEventListener("abort", () => failed(init!.signal!.reason)));
       if (how !== null) return new Response(JSON.stringify({ error: how === 429 ? "too many requests" : "no" }), { status: how });
-      return fetch(input, init);
+      const res = await fetch(input, init);
+      const headers = new Headers(res.headers);
+      headers.set("date", new Date(Date.parse(headers.get("date")!) + way.hubAhead).toUTCString());
+      if (at !== "GET stream" || !res.body) return new Response(res.body, { status: res.status, headers });
+      const line = (way.line = { dead: false });
+      const pass = new TransformStream<Uint8Array, Uint8Array>({ transform: (piece, on) => (line.dead ? undefined : on.enqueue(piece)) });
+      return new Response(res.body.pipeThrough(pass), { status: res.status, headers });
+    };
+    const alarms: Array<{ ring: () => void; ms: number }> = [];
+    const alarm = (ring: () => void, ms: number) => {
+      const one = { ring, ms };
+      alarms.push(one);
+      return () => void (alarms.includes(one) && alarms.splice(alarms.indexOf(one), 1));
     };
     const waiting: Array<{ work: () => Promise<void>; ms: number }> = [];
     const waits: number[] = [];
@@ -69,7 +87,7 @@ describe.skipIf(!go)("what did not reach the hub", () => {
       manager: () => ({ v: 1, n: changes.n }),
     };
     const logs: string[] = [];
-    const node = new CloudNode(files, path.join(data, "events"), actions, (m) => logs.push(m), over, { later, signIn: 0 });
+    const node = new CloudNode(files, path.join(data, "events"), actions, (m) => logs.push(m), over, { later, signIn: 0, ...(byHand && { alarm }) });
     // pushAll and publishAll do not wait for one that is under way, as the first ones are while it connects.
     const doing = node as unknown as { pushing: boolean; publishing: boolean };
     let first: "connecting" | "events are up" | "over" = "connecting";
@@ -100,7 +118,7 @@ describe.skipIf(!go)("what did not reach the hub", () => {
     const event = (project: string, id: string) => writeFile(path.join(data, "events", `p-${project}.jsonl`), `${JSON.stringify({ id, type: "note" })}\n`, { flag: "a" });
     const events = async (project: string) => (await boss.call<{ last: number }>("GET", `v1/projects/${project}/events`).catch(() => ({ last: 0 }))).last;
     const admin = new CloudAdmin(data, { node: () => node, restart: async () => undefined }, files);
-    return { data, files, key, node, actions, admin, way, waiting, waits, send, tick, changes, ran, logs, rev, event, events };
+    return { data, files, key, node, actions, admin, way, alarms, waiting, waits, send, tick, changes, ran, logs, rev, event, events };
   }
 
   /** A phone that waits for approval and knows the computer by its code. */
@@ -554,5 +572,224 @@ describe.skipIf(!go)("what did not reach the hub", () => {
     await many(ready);
     busy = false;
     expect((await many(ready)).every((r) => r.status === "fulfilled")).toBe(true);
+  });
+
+  describe("a connection that is dead, and nobody said so", () => {
+    type Mac = Awaited<ReturnType<typeof computer>>;
+    /** It waits for one thing, and this long. */
+    const waits = (mac: Mac, ms: number) =>
+      until(() => mac.alarms.length === 1 && mac.alarms[0]!.ms === ms).catch(() => expect(mac.alarms.map((a) => a.ms)).toEqual([ms]));
+    /** And now the time is up. */
+    async function ring(mac: Mac, ms: number) {
+      await waits(mac, ms);
+      mac.alarms.splice(0)[0]!.ring();
+    }
+
+    it("is given up after a minute of silence, and what went into it is done once", { timeout: 30_000 }, async () => {
+      const mac = await computer("dead", ["dead"], undefined, true);
+      try {
+        const mi = await writer("Dead", mac, "dead");
+        mac.way.line.dead = true;
+        const jti = await mi.say("Into the void");
+        await mac.send();
+        // What it sends arrives, so everybody takes it for connected.
+        expect([mac.node.status().connected, mac.ran]).toEqual([true, []]);
+        await ring(mac, 60_000);
+        await ring(mac, 1000);
+        await until(async () => (await mi.answer(jti)) !== null);
+        expect(await mi.answer(jti)).toEqual({ ok: true, detail: "read: Into the void" });
+        expect(mac.ran).toEqual(["Into the void"]);
+        expect(mac.logs.filter((l) => /nothing came from the hub for 60 s/.test(l))).toHaveLength(1);
+      } finally {
+        mac.node.stop();
+      }
+    });
+
+    it("is not one over which something came, nor one that waits while a command takes long", { timeout: 30_000 }, async () => {
+      const mac = await computer("long", ["long"], undefined, true);
+      try {
+        const mi = await writer("Long", mac, "long");
+        await until(() => mac.alarms.length === 1);
+        const [first] = mac.alarms;
+        let done: (() => void) | undefined;
+        mac.actions.message = async (_key, text) => {
+          await new Promise<void>((r) => (done = r));
+          return `read: ${text}`;
+        };
+        const jti = await mi.say("A long one");
+        await until(() => done !== undefined);
+        // The hub is not waited for now, however long this takes.
+        expect(mac.alarms).toEqual([]);
+        done!();
+        await until(() => mac.alarms.length === 1);
+        expect(mac.alarms[0]!.ms).toBe(60_000);
+        expect(mac.alarms[0]).not.toBe(first);
+        await until(async () => (await mi.answer(jti)) !== null);
+        expect(mac.way.asked.filter((at) => at === "GET stream")).toHaveLength(1);
+      } finally {
+        mac.node.stop();
+      }
+    });
+
+    it("is made anew at once when the computer wakes up, and nothing is done twice", { timeout: 30_000 }, async () => {
+      const mac = await computer("wakes", ["wakes"], undefined, true);
+      try {
+        const mi = await writer("Wakes", mac, "wakes");
+        // Done before the sleep, and the answer did not get out any more.
+        mac.way.closed = (at) => (RESULT.test(at) ? "down" : null);
+        mac.way.refused.length = 0;
+        const before = await mi.say("Before the sleep");
+        await until(() => mac.way.refused.length > 0);
+        mac.way.line.dead = true;
+        const during = await mi.say("During the sleep");
+        mac.way.closed = () => null;
+        mac.node.wake();
+        // No alarm rang: it did not wait for anything.
+        await until(async () => (await mi.answer(before)) !== null && (await mi.answer(during)) !== null);
+        expect(await mi.answer(before)).toEqual({ ok: true, detail: "read: Before the sleep" });
+        expect(await mi.answer(during)).toEqual({ ok: true, detail: "read: During the sleep" });
+        expect(mac.ran).toEqual(["Before the sleep", "During the sleep"]);
+        expect(mac.way.asked.filter((at) => at === "GET stream")).toHaveLength(2);
+      } finally {
+        mac.node.stop();
+      }
+    });
+
+    it("waking up it goes on soon when its network is not there yet", { timeout: 30_000 }, async () => {
+      const mac = await computer("network", ["network"], undefined, true);
+      const tries = () => mac.way.asked.filter((at) => at === "GET stream").length;
+      try {
+        mac.way.closed = () => "down";
+        mac.node.wake();
+        for (const ms of [1000, 2000, 4000]) await ring(mac, ms);
+        await waits(mac, 8000);
+        // Woken up in the middle of a long wait: tried at once, and then from the short one again.
+        const before = tries();
+        mac.node.wake();
+        await waits(mac, 1000);
+        expect(tries()).toBe(before + 1);
+        // A connection that is opened over a dead one gets no answer either.
+        mac.way.closed = (at) => (at === "GET stream" ? "silent" : null);
+        await ring(mac, 1000);
+        await ring(mac, 20_000);
+        mac.way.closed = () => null;
+        await ring(mac, 2000);
+        await until(() => mac.node.status().connected);
+      } finally {
+        mac.node.stop();
+      }
+      // Closed, it is not woken up any more.
+      const over = tries();
+      mac.node.wake();
+      expect(tries()).toBe(over);
+    });
+  });
+
+  describe("a clock that is wrong", () => {
+    const MIN = 60_000;
+    const real = Date.now;
+    /** Everybody's clock but the hub's, which is a process of its own. */
+    const setClock = (off: number) => vi.spyOn(Date, "now").mockImplementation(() => real() + off);
+    afterEach(() => void vi.restoreAllMocks());
+
+    it("is told apart from an answer that takes long", () => {
+      const at = Date.parse("2026-12-23T10:00:00Z");
+      const date = new Date(at).toUTCString();
+      // The hub's second is not over at once, and the answer was on its way for a while.
+      for (const [before, after] of [[0, 0], [0, 999], [999, 1100], [-4000, 5000], [-9000, 900]] as const) expect(clockOff(date, at + before, at + after), `${before}`).toBe(0);
+      expect(clockOff(date, at + 10 * MIN, at + 10 * MIN + 3000)).toBe(10 * MIN - 1000);
+      expect(clockOff(date, at - 10 * MIN - 3000, at - 10 * MIN)).toBe(-10 * MIN);
+      // Says nothing: no time, none that can be read, an answer that took very long, a clock that was set meanwhile.
+      expect(clockOff(null, at, at)).toBeUndefined();
+      expect(clockOff("soon", at, at)).toBeUndefined();
+      expect(clockOff(date, at - 60_000, at + 60_000)).toBeUndefined();
+      expect(clockOff(date, at + 10 * MIN, at)).toBeUndefined();
+    });
+
+    it("is told while it is wrong by more than a minute, and not any more once it is right", { timeout: 30_000 }, async () => {
+      const mac = await computer("clock", ["clock"]);
+      try {
+        expect((await mac.admin.view()).clockOff).toBeUndefined();
+        for (const off of [10 * MIN, -10 * MIN, 0, 55_000, -55_000, 65_000, 0]) {
+          setClock(off);
+          const view = await mac.admin.view();
+          if (Math.abs(off) <= MIN) expect(view.clockOff, `${off}`).toBeUndefined();
+          else expect(Math.abs(view.clockOff! - off), `${off}`).toBeLessThan(3000);
+          expect(view.status?.connected).toBe(true);
+        }
+      } finally {
+        mac.node.stop();
+      }
+    });
+
+    it.each([10 * MIN, -10 * MIN])("is told also when the hub does not let the computer in for it, and it is back once it is right (%i)", { timeout: 30_000 }, async (off) => {
+      const mac = await computer(`refused ${off > 0}`, []);
+      try {
+        setClock(off);
+        // The hub was started anew: the session is over.
+        (mac.node.session as unknown as { token: string | null }).token = null;
+        mac.node.wake();
+        await until(() => mac.node.status().problem === "clock");
+        const view = await mac.admin.view();
+        expect(view).toMatchObject({ problem: "clock", status: { connected: false, problem: "clock" } });
+        expect(Math.abs(view.clockOff! - off)).toBeLessThan(3000);
+        vi.restoreAllMocks();
+        await until(async () => (await mac.admin.view()).clockOff === undefined);
+        await until(() => mac.node.status().connected);
+      } finally {
+        mac.node.stop();
+      }
+    });
+
+    it("does not keep the screen waiting for as long as it was ahead", { timeout: 30_000 }, async () => {
+      const mac = await computer("ahead", []);
+      // Nothing but the screen asks the hub, and after a look that failed it leaves it alone for a moment.
+      mac.node.stop();
+      const admin = new CloudAdmin(mac.data, { node: () => null, restart: async () => undefined }, mac.files);
+      admin.times.pause = 200;
+      setClock(10 * MIN);
+      expect(await admin.view()).toMatchObject({ problem: "clock", clockOff: expect.any(Number) });
+      vi.restoreAllMocks();
+      await until(async () => (await admin.view()).clockOff === undefined);
+      expect((await admin.view()).error).toBeUndefined();
+    });
+
+    it("is not told of a hub that is out of reach: its time may be an old one", { timeout: 30_000 }, async () => {
+      const mac = await computer("gone", []);
+      try {
+        setClock(10 * MIN);
+        expect((await mac.admin.view()).clockOff).toBeDefined();
+        mac.way.closed = () => "down";
+        const view = await mac.admin.view();
+        expect([view.problem, view.clockOff]).toEqual(["unreachable", undefined]);
+      } finally {
+        mac.node.stop();
+      }
+    });
+
+    it("a hub that lies about the time gets a sentence on the screen and no command that is over", { timeout: 30_000 }, async () => {
+      const mac = await computer("lies", ["lies"]);
+      try {
+        const mi = await writer("Lies", mac, "lies");
+        const old = async (signed: number) => {
+          const box = await boxJson("command", mi.key.kid, mac.key.kid, mac.key.enc, { project: "lies", action: "manager.message", args: { text: `signed ${signed}` } });
+          return signEnvelope(mi.key.sign, mi.key.kid, newPayload("command", mac.key.kid, { box }, MIN, Date.now() + signed));
+        };
+        for (const ahead of [-10 * MIN, 10 * MIN]) {
+          mac.way.hubAhead = ahead;
+          expect(Math.sign((await mac.admin.view()).clockOff!)).toBe(-Math.sign(ahead));
+          // One from the time the hub says it is: not valid by this computer's own clock.
+          await mac.node.handle("command", JSON.stringify({ envelope: await old(ahead) }));
+        }
+        expect(mac.ran).toEqual([]);
+        expect((await readFile(mac.files.log, "utf8")).match(/refused: (expired|issued in the future)/g)).toEqual(["refused: expired", "refused: issued in the future"]);
+        // And one that is valid is done, whatever the hub says.
+        const jti = await mi.say("Now");
+        await until(async () => (await mi.answer(jti)) !== null);
+        expect(mac.ran).toEqual(["Now"]);
+      } finally {
+        mac.node.stop();
+      }
+    });
   });
 });

@@ -8,6 +8,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
+import type { CloudView } from "../../packages/server/src/cloud/admin.ts";
 
 export const here = path.dirname(fileURLToPath(import.meta.url));
 export const repo = path.resolve(here, "../..");
@@ -142,8 +143,10 @@ export class Computer {
     this.child.kill("SIGSTOP");
   }
 
-  wake(): void {
+  /** "told": the app hears of it, as it does from macOS. Otherwise it has to find out by itself. */
+  wake(told = false): void {
     this.child.kill("SIGCONT");
+    if (told) this.child.send({ woke: true });
   }
 
   setClock(off: number): void {
@@ -159,6 +162,11 @@ export class Computer {
   async report(task: string, agent: string, status: string, summary: string): Promise<{ ok: boolean; said: unknown }> {
     const r = await this.ask("POST", "/api/report", { project: "landing-page", task, agent, status, summary });
     return { ok: r.status < 300, said: r.body };
+  }
+
+  /** What Settings → Cloud shows on it. */
+  async cloud(): Promise<CloudView> {
+    return (await this.ask("GET", "/api/cloud")).body as CloudView;
   }
 
   /** Every command it was sent, and what became of it. */

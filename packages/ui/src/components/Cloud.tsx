@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, type CloudDevice, type CloudView, type DeviceSays, type LeadRole } from "../api.ts";
 import { useI18n, type T } from "../i18n.ts";
-import { cloudNotes, keyNote, localError, type Model } from "../model.ts";
+import { clockNote, cloudNotes, keyNote, localError, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
 import { Segmented } from "./Settings.tsx";
@@ -192,6 +192,7 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
   // Not let in yet: a registration waits ten minutes, then it has to be made again.
   const pending = view.enabled === true && [view.status?.problem, view.problem].includes("waiting");
   const notes = cloudNotes(view, t, lang);
+  const clock = clockNote(view, t, lang);
   const others = (view.devices ?? []).filter((d) => !d.me);
   const waiting = others.filter((d) => d.state === "pending").length;
   // Approving and revoking are signed with this computer's key; to stop trusting a device needs none.
@@ -233,6 +234,12 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
           {t(view.enabled ? "cloud_turnOff" : "cloud_turnOn")}
         </button>
       </div>
+      {clock && (
+        <div className="warn cloud-clock" role="alert">
+          <strong>{clock.why}</strong>
+          <span className="small">{clock.how}</span>
+        </div>
+      )}
 
       {signs ? (
         <div className="cloud-code">

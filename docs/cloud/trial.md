@@ -1,7 +1,7 @@
 # The trial: a phone, a hub and a computer when things go wrong
 
 ```sh
-npx tsx scripts/trial/run.ts                 # everything, about 6 minutes
+npx tsx scripts/trial/run.ts                 # everything, about 3 minutes
 npx tsx scripts/trial/run.ts image hub-disk  # only these
 npx tsx scripts/trial/run.ts --list          # what there is
 ```
@@ -27,8 +27,8 @@ app, `~/.aitrack`, port 4317 and the Keychain are not touched.
 |------|--------------|------------------|
 | `hub-stops` | the hub is killed while all are connected, and once more while a command is being done | both come back by themselves; the hub has each event once; the phone never says "done" of something it was not told about |
 | `sleep` | the computer sleeps for 15 seconds, then for longer than a command lives | what was asked before a short sleep is done after it; what is too old is not done; the phone says that the computer is away |
-| `sleep-lost` | it wakes up and its connection is dead, which nobody told it | it takes commands again by itself |
-| `clock` | the clocks differ by up to 55 seconds, then by 10 minutes; the phone is also started with a wrong one | small differences do not matter; with large ones nothing is done, and the phone does not say it was; it says that its own clock is wrong and which way, until it is right, and then connects by itself |
+| `sleep-lost` | it wakes up and its connection is dead, which nobody told it; then once more, and the app hears that the computer woke up | it takes the first command it is sent, about a minute after it woke up, and at once when it is told; each is done once |
+| `clock` | the clocks differ by up to 55 seconds, then by 10 minutes; the phone and the computer are also started with a wrong one | small differences do not matter; with large ones nothing is done, and the phone does not say it was; the phone says that its own clock is wrong and which way, and Settings → Cloud says it of the computer's, until it is right, and then they connect by themselves |
 | `twice` | a hub gives the computer each command twice, and again after a restart | it is done once |
 | `slow` | 0.7 s each way at 40 KB/s; a cut in the middle of an image; a connection that goes silent | commands work, and an image of 500 KB arrives; the slow way is not taken for a wrong clock; nothing half sent arrives; the phone notices the silence by itself in about a minute |
 | `image` | an image just under 5 MB, one above it, and a file that is no image; the first once more at 80 KB/s | the first arrives and comes back byte for byte and leaves nothing on the hub, and arrives over the slow network too; the others are refused with the reason |
@@ -63,21 +63,29 @@ Fixed after it, in the phone (`mobile/shared`):
   gets to the hub's first word. It now compares its clock with that word (`at`) and with the `Date` of each answer; how long
   an answer took does not count. Set right, the warning goes within 15 seconds. What is checked is as strict as before.
 
-Still open:
+Fixed since, on the computer (ATS-20-F1):
 
-- **After a sleep the computer may take no command for five minutes** (302 seconds here), when its connection died
-  meanwhile and nobody told it. It sends its boards all the time, so the phone shows it as on. The hub writes at least
-  every 25 seconds: a computer that hears nothing for a minute could connect again, as the phone does.
-- **A computer's clock that is wrong is not named.** When it is ahead, the hub does not take its answers and the phone
-  says after 90 seconds that there was none. The hub's first word on each connection has its time (`at`), so the
-  computer could say what is wrong, as the phone does.
+- **After a sleep the computer took no command for five minutes** (302 seconds), when its connection had died meanwhile
+  and nobody told it. It sent its boards all the time, so the phone showed it as on. The hub writes at least every 25
+  seconds: now a computer that hears nothing for a minute connects again (51 seconds after it woke up here), and at once
+  when macOS says that it woke up. The hub sends again what has no answer, and a command still runs once.
+- **A computer's wrong clock was not named.** Settings → Cloud says now by how much it is off and what to do. It goes by
+  the time in the hub's answers (HTTP's `Date`) and not by `at` in `hello`: a computer whose clock is wrong is not let
+  in and gets no `hello`, and a clock that was set right would be noticed only with the next connection. The checks are
+  as strict as before.
+
+The trial knows of nothing that is still open. What it shows and nobody has asked for yet: when the *computer's* clock is
+ahead, the hub does not take its answers, and the phone says after 90 seconds only that there was none; the reason is on
+the computer's screen.
 
 ## What it cannot show
 
 - Android itself: battery, Doze, the notifications' service, the Keystore. These were tried on a real phone
   (`mobile/README.md`).
-- A Mac that really sleeps: here its process stands still and its network brings nothing. The real one's sockets may
-  end sooner.
+- A Mac that really sleeps: here its process stands still and its network brings nothing, and the trial says in the
+  app's place that the computer woke up. The real one's sockets may end sooner.
+- A clock that is wrong by weeks: the hub's certificate is not valid then, and the app only says that the hub cannot be
+  reached.
 - The internet: Caddy, HTTPS and the server's own network are not between them.
 - Two computers on one project, and a phone with a fingerprint key: their own tests have them.
 - A disk that breaks, or loses what it said it had written.

@@ -7027,6 +7027,15 @@ details.advanced[open] {
 .cloud-state .dot.live {
   background: var(--ready);
 }
+.cloud-clock {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+}
+.cloud-clock .small {
+  color: var(--text);
+}
 .cloud-code {
   display: flex;
   flex-direction: column;

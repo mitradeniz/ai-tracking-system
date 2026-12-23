@@ -663,8 +663,12 @@ function keepAwakeWhileWorking(): void {
   };
   check();
   setInterval(check, 30_000).unref?.();
-  // After the computer slept (a closed lid): chats whose limit reset meanwhile go on at once.
-  powerMonitor.on("resume", () => void running?.runs.checkLimits().catch(() => undefined));
+  // After the computer slept (a closed lid): chats whose limit reset meanwhile go on at once, and the hub is
+  // connected again, as the connection from before may be dead without a word.
+  powerMonitor.on("resume", () => {
+    running?.cloud?.wake();
+    void running?.runs.checkLimits().catch(() => undefined);
+  });
 }
 
 const gotLock = app.requestSingleInstanceLock();

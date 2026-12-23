@@ -15,8 +15,6 @@ export interface Scenario {
 }
 
 const S = 1000;
-/** packages/server/src/cloud/node.ts: nothing asks whether the hub still writes, though it does every 25 s. */
-const DEAF = "the computer does not ask whether its connection still lives, and finds out only when Node gives it up";
 const soon = () => new Date(Date.now() + 7_200_000 + Math.floor(Math.random() * 1_000_000));
 
 /** A computer that has a small disk can only be made on a Mac here. */
@@ -99,25 +97,37 @@ export const scenarios: Scenario[] = [
     title: "The computer wakes up and its connection is dead, which nobody told it",
     async run(w) {
       await w.pair();
-      w.computerRoad.freeze();
-      w.computer.sleep();
-      await wait(5 * S);
-      w.computerRoad.lose();
-      w.computer.wake();
-      w.computerRoad.open();
+      /** It sleeps, and wakes up with connections that are dead: it is told nothing of them. */
+      const nap = async (told: boolean) => {
+        w.computerRoad.freeze();
+        w.computer.sleep();
+        await wait(5 * S);
+        w.computerRoad.lose();
+        w.computer.wake(told);
+        w.computerRoad.open();
+      };
+      await nap(false);
       const woke = performance.now();
       const at = soon();
       const r = await w.computer.report("T-01", "codex-b", "done", "Done right after waking up");
       w.check("a report comes in", r.ok, r);
       await w.sees("the phone shows it: what the computer sends goes over a new connection", () => w.phone.project?.tasks["T-01"]?.status === "done", 45 * S);
-      // What it is sent does not come until it finds out by itself.
-      let ok: boolean | null = false;
-      let tries = 0;
-      for (; !ok && performance.now() - woke < 400 * S; tries += 1) ok = await w.phone.later("T-04", at);
-      w.check("the computer takes commands again", ok, w.phone.shown.notice);
+      // What it is sent does not come until it finds out by itself: a minute after the hub's last word.
+      const ok = await w.phone.later("T-04", at);
       const s = Math.round((performance.now() - woke) / 1000);
-      w.shouldHold(`it takes them soon after it woke up (it was ${s} s, and try ${tries})`, tries === 1, DEAF);
+      w.check(`the computer takes the first command it is sent, ${s} s after it woke up`, ok, w.phone.shown.notice);
+      w.check("which is about a minute", s <= 75, s);
       await w.sees("the phone shows it", () => w.phone.project?.tasks["T-04"]?.later === at.toISOString());
+
+      // The app's window hears from macOS that the computer woke up.
+      await nap(true);
+      const told = performance.now();
+      w.check("a message is taken", await w.phone.write("Right after waking up"), w.phone.shown.notice);
+      const soonAfter = Math.round((performance.now() - told) / 1000);
+      w.check(`at once when the app is told that the computer woke up (${soonAfter} s)`, soonAfter <= 25, soonAfter);
+      await w.sees("it is in the conversation once", () => w.phone.messages("Right after waking up").length === 1);
+      const did = (await w.computer.commands()).filter((c) => c.ok);
+      w.check("nothing was done twice", did.filter((c) => c.action === "task.later").length === 1 && did.filter((c) => c.action === "manager.message").length === 1, did);
     },
   },
   {
@@ -149,15 +159,32 @@ export const scenarios: Scenario[] = [
         await w.live("it connects by itself when the clock is right", 60 * S);
         w.check("without a warning", w.phone.shown.clock === "Right", w.phone.shown);
       }
+      /** What Settings → Cloud says of the computer's clock: minutes, or nothing. */
+      const said = async () => {
+        const off = (await w.computer.cloud()).clockOff;
+        return off === undefined ? null : Math.round(off / 60_000);
+      };
+      w.check("Settings → Cloud says nothing of a clock that is 15 s off", (await said()) === null);
       for (const [minutes, words] of [[10, "ahead"], [-10, "behind"]] as const) {
         w.computer.setClock(minutes * 60 * S);
+        await w.sees(`Settings → Cloud says that the computer is 10 minutes ${words}`, async () => (await said()) === minutes);
         const at = soon();
         const ok = await w.phone.later("T-08", at);
         w.check(`the computer 10 minutes ${words}: nothing is done, and the phone says so`, !ok && w.phone.shown.notice && w.phone.shown.notice !== "Done", w.phone.shown);
         w.say(`it says "${w.phone.shown.notice}": ${w.phone.shown.detail ?? ""}`);
         w.computer.setClock(0);
+        await w.sees("the clock is right again, and Settings → Cloud says nothing of it any more", async () => (await said()) === null);
         await w.works("the computer's clock is right again");
       }
+      // Wrong from the start: the hub does not let it in, and gives no first word with its time.
+      await w.computer.stop();
+      await w.computer.start(10 * 60 * S);
+      const view = await w.computer.cloud();
+      w.check("a computer that starts with a wrong clock is not let in, and Settings → Cloud says why", !view.status?.connected && (await said()) === 10, view);
+      w.computer.setClock(0);
+      await w.sees("right again, it connects by itself and the warning is gone", async () => (await w.computer.cloud()).status?.connected === true && (await said()) === null, 60 * S);
+      await w.live("the phone sees it");
+      await w.works("after it started with a wrong clock");
     },
   },
   {

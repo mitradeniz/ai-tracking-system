@@ -246,7 +246,7 @@ export class NodeFiles {
 }
 
 /** Reads the hub's server-sent events from a fetch response. */
-export async function* readEvents(body: ReadableStreamDefaultReader<Uint8Array>): AsyncGenerator<{ name: string; data: string }> {
+export async function* readEvents(body: Pick<ReadableStreamDefaultReader<Uint8Array>, "read">): AsyncGenerator<{ name: string; data: string }> {
   const decoder = new TextDecoder();
   let buffer = "";
   let name = "message";
@@ -277,21 +277,38 @@ export class HubError extends Error {
 
 /**
  * Why the hub gave nothing, in a word the app's screen has a sentence for: it cannot be reached, it asks
- * to wait (too many requests from this address), or it has not let this computer in (it waits for
- * approval, or was revoked). Anything else is told in its own words.
+ * to wait (too many requests from this address), it has not let this computer in (it waits for
+ * approval, or was revoked), or it refused what this computer signed for the time in it. Anything else
+ * is told in its own words.
  */
-export type HubProblem = "unreachable" | "busy" | "waiting";
+export type HubProblem = "unreachable" | "busy" | "waiting" | "clock";
 
 export function hubProblem(e: unknown): HubProblem | undefined {
   if (e instanceof HubError) {
     if (e.status === 429) return "busy";
     if (e.status === 403 && /not an active device/.test(e.message)) return "waiting";
+    if (/^(?:expired|issued in the future)$/.test(e.message)) return "clock";
     // Whatever stands before the hub answers for it when it is off.
     return e.status >= 500 ? "unreachable" : undefined;
   }
   // What fetch throws: no connection, a wrong certificate, no answer in time.
   const name = (e as Error | undefined)?.name;
   return e instanceof TypeError || name === "TimeoutError" || name === "AbortError" ? "unreachable" : undefined;
+}
+
+/**
+ * How far this computer's clock is from the hub's, in milliseconds (more than 0: ahead), as one answer of
+ * the hub shows it. The hub wrote its time ("date", in whole seconds) between "before" and "after" by this
+ * clock: the time an answer takes is never told as a wrong clock. Undefined when the answer says nothing.
+ *
+ * Only for telling the person. What is valid goes by this computer's own clock: a hub that lies about the
+ * time gets a wrong sentence on the screen and nothing else.
+ */
+export function clockOff(date: string | null, before: number, after: number): number | undefined {
+  const at = date ? Date.parse(date) : NaN;
+  // It took too long to say much, or somebody set the clock meanwhile.
+  if (Number.isNaN(at) || Math.abs(after - before) > 10_000) return undefined;
+  return before > at + 1000 ? before - at - 1000 : after < at ? after - at : 0;
 }
 
 /**
@@ -309,6 +326,10 @@ export class HubClient {
   private signingIn: Promise<void> | null = null;
   /** The hub took no sign-in: when that was, and what it said. */
   private full: { at: number; error: HubError } | null = null;
+  /** What clockOff said of the last answer it could say something of. */
+  private off = 0;
+  /** The clock was wrong and is right again. */
+  onClockRight: () => void = () => undefined;
   constructor(
     readonly config: CloudConfig,
     readonly key: DeviceKey,
@@ -321,11 +342,31 @@ export class HubClient {
     return new URL(p, this.config.hub.endsWith("/") ? this.config.hub : `${this.config.hub}/`).toString();
   }
 
+  /**
+   * How far this computer's clock is off by the hub's, when that is more than the checks of signatures
+   * allow. From every answer, also from a refused sign-in: with a wrong clock there is nothing else.
+   */
+  get wrongClock(): number | undefined {
+    return Math.abs(this.off) > CLOCK_SKEW_MS ? this.off : undefined;
+  }
+
+  private async ask(p: string, init: RequestInit): Promise<Response> {
+    const before = Date.now();
+    const res = await this.fetchImpl(this.url(p), init);
+    const off = clockOff(res.headers.get("date"), before, Date.now());
+    if (off !== undefined) {
+      const wrong = this.wrongClock !== undefined;
+      this.off = off;
+      if (wrong && this.wrongClock === undefined) this.onClockRight();
+    }
+    return res;
+  }
+
   async call<T = Record<string, unknown>>(method: string, p: string, body?: unknown, auth = true): Promise<T> {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (auth && !this.token) await this.signIn();
       const token = this.token;
-      const res = await this.fetchImpl(this.url(p), {
+      const res = await this.ask(p, {
         method,
         headers: { "content-type": "application/json", ...(auth && token && { authorization: `Bearer ${token}` }) },
         ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -434,7 +475,6 @@ export class HubClient {
     return { ok, detail, ...(code && { code }) };
   }
 
-  /** The stream of events, commands and results; ends when the connection does. */
   /**
    * The hub's events, to be read with readEvents, also some time later. A reader and not the body: Node
    * ends a response that nobody reads yet when it collects garbage, and the connection would be over.
@@ -442,7 +482,7 @@ export class HubClient {
   async stream(query: string, signal?: AbortSignal): Promise<ReadableStreamDefaultReader<Uint8Array>> {
     if (!this.token) await this.signIn();
     const token = this.token;
-    const open = () => this.fetchImpl(this.url(`v1/stream${query}`), { headers: { authorization: `Bearer ${this.token}`, accept: "text/event-stream" }, redirect: "error", signal });
+    const open = () => this.ask(`v1/stream${query}`, { headers: { authorization: `Bearer ${this.token}`, accept: "text/event-stream" }, redirect: "error", signal });
     let res = await open();
     if (res.status === 401) {
       if (!this.token || this.token === token) await this.signIn();
@@ -701,6 +741,14 @@ export interface CloudStatus {
   problem?: HubProblem;
 }
 
+/**
+ * The hub writes to a stream at least every 25 seconds. A connection that nothing came over for this long is
+ * dead, though nobody said so: after a sleep, or on another network. Left to Node it took five minutes.
+ */
+const SILENT_MS = 60_000;
+/** How long opening it may take: after a sleep it can go out on a connection that is dead too. */
+const OPEN_MS = 20_000;
+
 /** What did not reach the hub goes again after this long, and twice as long each time it fails again. */
 const RETRY_MS = 1_000;
 const RETRY_MOST_MS = 30_000;
@@ -718,10 +766,12 @@ interface Answer {
   going?: boolean;
 }
 
-/** The node's clock for what goes again; the tests have their own. */
+/** The node's clock for what goes again and for how long it waits; the tests have their own. */
 export interface Pace {
   /** Does it once after so many milliseconds; what comes back calls that off. */
   later(work: () => Promise<void>, ms: number): () => void;
+  /** The same for the connection itself: how long the hub may be silent, and when it is tried again. */
+  alarm(ring: () => void, ms: number): () => void;
   /** HubClient's pause. */
   signIn: number;
 }
@@ -732,6 +782,10 @@ const PACE: Pace = {
     timer.unref?.();
     return () => clearTimeout(timer);
   },
+  alarm: (ring, ms) => {
+    const timer = setTimeout(ring, ms);
+    return () => clearTimeout(timer);
+  },
   signIn: SIGN_IN_PAUSE_MS,
 };
 
@@ -739,6 +793,11 @@ const PACE: Pace = {
 export class CloudNode {
   private stopped = false;
   private abort: AbortController | null = null;
+  /** Ends the wait before the next connection. */
+  private goOn: () => void = () => undefined;
+  /** The computer woke up, and it was not tried again since. */
+  private woke = false;
+  private readonly pace: Pace;
   private pushing = false;
   private pushAgain = false;
   readonly trust: TrustStore;
@@ -786,8 +845,9 @@ export class CloudNode {
     private readonly actions: NodeActions,
     private readonly log: (message: string) => void = () => undefined,
     private readonly fetchImpl: Fetch = fetch,
-    private readonly pace: Pace = PACE,
+    pace: Partial<Pace> = {},
   ) {
+    this.pace = { ...PACE, ...pace };
     this.trust = new TrustStore(files.trust);
   }
 
@@ -805,6 +865,8 @@ export class CloudNode {
       throw e;
     });
     this.client = new HubClient(config, key, this.fetchImpl, this.pace.signIn);
+    // Refused for its clock it waits longer each time; there is no need to any more.
+    this.client.onClockRight = () => this.goOn();
     this.keys = await new ContentKeys(this.files.keys, key).load();
     this.lead = await new Lead(this.client, key.kid, this.files.lead, () => config.lead ?? "first", (p) => this.leadChanged(p)).load();
     this.watchLead();
@@ -826,6 +888,15 @@ export class CloudNode {
     this.retrying?.();
     if (this.connected) void this.lead?.leave();
     this.abort?.abort();
+    this.goOn();
+  }
+
+  /** The computer woke up: its connection may be dead without a word. It connects again at once. */
+  wake(): void {
+    if (this.stopped) return;
+    this.woke = true;
+    this.abort?.abort(new DOMException("the computer woke up", "AbortError"));
+    this.goOn();
   }
 
   status(): CloudStatus {
@@ -1095,10 +1166,15 @@ export class CloudNode {
     let wait = 1000;
     while (!this.stopped) {
       const abort = (this.abort = new AbortController());
+      // Counted only while the hub is waited for: a command that takes long here is not the hub's silence.
+      const within = async <T>(ms: number, why: string, work: Promise<T>): Promise<T> => {
+        const off = this.pace.alarm(() => abort.abort(new DOMException(why, "TimeoutError")), ms);
+        return work.finally(off);
+      };
       try {
         // The stream first, the list after it: a device taken out while this computer connects is in one
         // of them. The other way round it was in neither, and trusted here until the next connection.
-        const body = await this.client.stream("", abort.signal);
+        const body = await within(OPEN_MS, "the hub did not answer", this.client.stream("", abort.signal));
         await this.lookAtDevices();
         this.connected = true;
         this.lastError = this.lastProblem = undefined;
@@ -1109,7 +1185,8 @@ export class CloudNode {
         await this.pushAll();
         await this.publishAll();
         wait = 1000;
-        for await (const e of readEvents(body)) {
+        const read = () => within(SILENT_MS, `nothing came from the hub for ${SILENT_MS / 1000} s`, body.read());
+        for await (const e of readEvents({ read })) {
           if (this.stopped) break;
           await this.handle(e.name, e.data);
         }
@@ -1118,7 +1195,7 @@ export class CloudNode {
       } catch (e) {
         this.lastError = (e as Error).message;
         this.lastProblem = hubProblem(e);
-        if (!this.stopped) this.log(`cloud: ${(e as Error).message}; trying again in ${Math.round(wait / 1000)} s`);
+        if (!this.stopped && !this.woke) this.log(`cloud: ${(e as Error).message}; trying again in ${Math.round(wait / 1000)} s`);
       }
       this.connected = false;
       // Also when something after it failed: the hub does not go on sending to nobody.
@@ -1126,8 +1203,15 @@ export class CloudNode {
       // The hub may have been set up anew: it is told the projects again.
       this.told.clear();
       if (this.stopped) break;
-      await new Promise((r) => setTimeout(r, wait));
-      wait = Math.min(wait * 2, 60_000);
+      if (!this.woke) {
+        await new Promise<void>((done) => {
+          const off = this.pace.alarm(done, wait);
+          this.goOn = () => (off(), done());
+        });
+      }
+      // Just woken up it goes on soon if this fails: its network may not be there yet.
+      wait = this.woke ? 1000 : Math.min(wait * 2, 60_000);
+      this.woke = false;
     }
   }
 

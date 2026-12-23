@@ -153,6 +153,7 @@ export function localError(message: string, t: T): string {
   if (message.startsWith("That device did not register as a computer")) return t("err_cloudNotComputer");
   if (/^(The hub: )?not an active device/.test(message)) return t("err_cloudPending");
   if (/^(The hub: )?too many requests/.test(message)) return t("cloud_problem_busy");
+  if (/^(The hub: )?(expired|issued in the future)$/.test(message)) return t("cloud_problem_clock");
   if (message.startsWith("The manager answered that message already")) return t("err_chatAnswered");
   if (message.startsWith("The manager is reading that message")) return t("err_chatReading");
   if (message.startsWith("Too many messages wait")) return t("err_chatFull");
@@ -181,13 +182,27 @@ export function cloudNotes(view: CloudView, t: T, lang: string): { state?: strin
   if (!view.enabled) return {};
   // Said where the code would be (keyNote).
   if (isKeyProblem(view.problem)) return { list: t("cloud_listNone") };
-  const say = (problem: CloudView["problem"], error: string | undefined) => (problem ? t(`cloud_problem_${problem}` as Key) : error && localError(error, t));
+  const say = (problem: CloudView["problem"], error: string | undefined) =>
+    // Said above it, with how much and what to do (clockNote).
+    problem === "clock" && view.clockOff !== undefined ? undefined : problem ? t(`cloud_problem_${problem}` as Key) : error && localError(error, t);
   const online = view.status?.connected === true;
   const state = online ? undefined : view.status?.error ? say(view.status.problem, view.status.error) : say(view.problem, view.error);
   if (!view.error) return { ...(state && { state }) };
   const why = say(view.problem, view.error);
   const old = view.listedAt ? t("cloud_listOld", { time: formatTime(view.listedAt, lang) }) : t("cloud_listNone");
   return { ...(state && { state }), list: why && why !== state ? `${why} ${old}` : old };
+}
+
+/**
+ * What the cloud screen says when this computer's clock is wrong: by how much, and what to do. By the hub's
+ * clock, which may be the wrong one: that is said too.
+ */
+export function clockNote(view: CloudView, t: T, lang: string): { why: string; how: string } | null {
+  if (!view.enabled || view.clockOff === undefined) return null;
+  const minutes = Math.abs(view.clockOff) / 60_000;
+  const [n, unit] = minutes < 90 ? [minutes, "minute"] : minutes < 36 * 60 ? [minutes / 60, "hour"] : [minutes / 1440, "day"];
+  const time = new Intl.NumberFormat(lang === "tr" ? "tr-TR" : "en-US", { style: "unit", unit, unitDisplay: "long", maximumFractionDigits: 0 }).format(n);
+  return { why: t(view.clockOff > 0 ? "cloud_clock_ahead" : "cloud_clock_behind", { time }), how: t("cloud_clock_how") };
 }
 
 const isKeyProblem = (p: CloudView["problem"]): p is KeyProblem => p?.startsWith("key-") === true;
