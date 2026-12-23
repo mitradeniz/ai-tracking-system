@@ -48,14 +48,15 @@ interface Old {
   d: string;
   enc: { d: string };
 }
-/** The folder as versions before this one left it: the keys in device.json, content keys in keys.json. */
+/** The folder of a computer that has its keys in files: its own in device.json, content keys in keys.json. */
 async function oldInstallation(at: string) {
   await mkdir(at, { recursive: true, mode: 0o700 });
   const files = new NodeFiles(at);
   const { kid } = await deviceKey(files);
   const keys = new ContentKeys(files.keys);
   const { key } = await keys.mine(PROJECT, new Set(["d_phone"]));
-  await keys.given(PROJECT, key.id, ["d_phone"]);
+  await keys.giving(PROJECT, key.id, ["d_phone"]);
+  await keys.kept(PROJECT, key.id, ["d_phone"], true);
   await keys.add("d_other", PROJECT, { id: "k".repeat(22), key: "K".repeat(43) });
   const device = JSON.parse(await readFile(files.key, "utf8")) as Old;
   return { kid, mine: key, secrets: [device.d, device.enc.d, key.key, "K".repeat(43)] };
@@ -680,7 +681,7 @@ describe.skipIf(process.platform !== "darwin")("with a real Keychain, made for t
       const board = () => phone.reader.doc(project, "board").catch(() => null);
       await until(async () => Boolean(await board()), 15_000);
       const before = JSON.parse(await readFile(admin.files.key, "utf8")) as Old;
-      const mine = (JSON.parse(await readFile(admin.files.keys, "utf8")) as { mine: Record<string, { key: string }> }).mine[project]!.key;
+      const mine = (JSON.parse(await readFile(admin.files.keys, "utf8")) as { own: Record<string, { key: string }> }).own[project]!.key;
       const secrets = [before.d, before.enc.d, mine];
       expect(await found(admin.files.dir, secrets)).toBe(3);
       await app.close();

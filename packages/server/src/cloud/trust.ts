@@ -63,6 +63,8 @@ export async function writeSecretJson(file: string, value: unknown, safe = false
     await fh.sync().finally(() => fh.close());
   }
   await rename(tmp, file);
+  // The folder says which of the two it is. Not every system lets one be synced.
+  if (safe) await open(path.dirname(file), "r").then((d) => d.sync().finally(() => d.close())).catch(() => undefined);
 }
 
 /** A name that came from elsewhere, without what could move a cursor or hide text. */
