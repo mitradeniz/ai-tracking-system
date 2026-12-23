@@ -374,7 +374,7 @@ The AI chats and the manager run on your computers, never on the server. Everyth
 | **A server and a domain name** | Any Ubuntu 24.04 server with 1 GB of memory: at AWS Lightsail about 7 dollars a month. |
 | **The desktop app** | [Installed](#-jack-in) on your computer. |
 | **An Android phone** | Android 12 or newer, and a USB cable that carries data. The app is in no store: you build it and put it on the phone. |
-| **To build it** | JDK 17 or newer and the Android SDK with platform 37.1. [Android Studio](https://developer.android.com/studio) installs both. |
+| **To build it** | A Mac or Linux terminal, JDK 17 or newer and the Android SDK with platform 37.1. [Android Studio](https://developer.android.com/studio) installs both. |
 
 **1 · The hub.** Create the server with these lines as its launch script, with your own name in place of `hub.example.com`, or run them on it as root. Without a name the script stops and changes nothing:
 
@@ -392,14 +392,33 @@ Point a DNS `A` record with that name at the server's address, open its ports 80
 
 <img src="docs/images/cloud.png" alt="Settings → Cloud: connected to the hub, the code of this computer, the field to approve a device, and the approved phone in the list of devices" width="560">
 
-**3 · Your phone.** Turn on USB debugging on the phone and plug it in ([how](mobile/README.md#on-your-own-phone)). Then, in a terminal:
+**3 · Your phone.** You sign the app with a key of your own. Make it once; it asks for a new password. Keep the file and the password safe and out of the repository ([how](mobile/README.md#on-your-own-phone)):
+
+```bash
+umask 077
+mkdir -p "$HOME/aitrack-phone-key"
+"$JAVA_HOME/bin/keytool" -genkeypair -storetype PKCS12 -keystore "$HOME/aitrack-phone-key/phone.p12" \
+  -alias phone -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=AI Tracking System"
+```
+
+Build the app and sign it; the signing tool asks for that password:
 
 ```bash
 git clone https://github.com/mitradeniz/ai-tracking-system.git
 cd ai-tracking-system/mobile
-./gradlew :androidApp:assembleDebug
-adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
+./release.sh "$HOME/aitrack-phone-key/phone.p12"
 ```
+
+Turn on USB debugging on the phone, plug it in ([how](mobile/README.md#on-your-own-phone)) and install:
+
+```bash
+adb install -r androidApp/build/outputs/apk/release/androidApp-release.apk
+```
+
+> [!IMPORTANT]
+> **Now turn USB debugging off again, before you pair.** While it is on, a program on a computer that the phone allows can read its screen and press its buttons. `adb devices` must not name the phone any more.
+
+An app signed with another key, such as a debug build from before, has to be uninstalled first, and the phone is then [paired anew](mobile/README.md#changing-the-key).
 
 If Gradle finds no Java or no SDK: `JAVA_HOME` is Android Studio's own Java (on a Mac `/Applications/Android Studio.app/Contents/jbr/Contents/Home`), `ANDROID_HOME` the SDK (on a Mac `~/Library/Android/sdk`), and `adb` is in its `platform-tools`.
 
@@ -408,7 +427,7 @@ Open **AI Tracking System** on the phone. Under *Hub address* type **your** hub'
 <details>
 <summary><b>See it first, without a server</b></summary>
 
-With [Go](https://go.dev/dl/) on your computer, the hub runs there and the phone reaches it through the cable:
+With [Go](https://go.dev/dl/) on your computer, the hub runs there and an Android emulator on the same computer (Android Studio has one) reaches it:
 
 ```bash
 git clone https://github.com/mitradeniz/ai-tracking-system.git
@@ -422,13 +441,16 @@ In a second terminal, in the same folder:
 npm install && npm run desktop:test               # the test version: data of its own, only the example project
 ```
 
-And in a third one, once the app from step 3 is on the phone (or on an emulator):
+And in a third one, with an emulator running. The debug build is for trying only: the app from step 3 takes nothing but https, and this one does not belong on the phone you use:
 
 ```bash
+cd ai-tracking-system/mobile
+./gradlew :androidApp:assembleDebug
+adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
 adb reverse tcp:8080 tcp:8080
 ```
 
-Then steps 2 and 3 as above, with `http://localhost:8080` as the hub's address on both. It works for as long as the cable is in and the hub runs.
+Then connect the computer (step 2) and pair the app as at the end of step 3, with `http://localhost:8080` as the hub's address on both. It works for as long as the hub runs.
 
 </details>
 
@@ -448,10 +470,10 @@ More: [docs/cloud/security.md](docs/cloud/security.md) · [the protocol](docs/cl
 
 | | |
 | --- | --- |
-| **These steps** | Followed from an empty folder on 23 December 2026: the server's script on a fresh Ubuntu 24.04 in a container, with a certificate of its own instead of a public one; the way without a server with the desktop app's test version on a Mac and an Android 15 emulator. |
+| **These steps** | Followed from an empty folder on 23 December 2026: the server's script on a fresh Ubuntu 24.04 in a container, with a certificate of its own instead of a public one; the way without a server with the desktop app's test version on a Mac and an Android 15 emulator. Making the key, `release.sh`, installing over another key and opening the app came later, on the same day: on a Mac and that emulator, with throwaway keys. |
 | **A real phone** | A Xiaomi with Android 12 and a real server: pairing, answering, writing to the manager with an image, stopping, changing networks, notifications with the phone locked. [The whole list](mobile/README.md). |
 | **When things go wrong** | [Eleven scenarios](docs/cloud/trial.md) with a real hub: it dies, the computer sleeps, clocks are wrong, the network is slow, a disk is full, a command comes twice. |
-| **Not tried** | A computer with Windows or Linux on the hub, beyond the automatic tests. A Mac that really sleeps (the trial stands in for it). The way over Tailscale. The phone app with a screen reader, and its use of the battery over a night. |
+| **Not tried** | A computer with Windows or Linux on the hub, beyond the automatic tests. A Mac that really sleeps (the trial stands in for it). The way over Tailscale. The phone app with a screen reader, and its use of the battery over a night. The signed release build with a real hub and on a real phone (the phone above had a debug build), and `release.sh` on Linux. |
 | **Not there yet** | An iPhone app: its code has never been compiled. One board for several computers: today each has its own, and they agree on who manages. |
 
 ## 🧭 How it works
