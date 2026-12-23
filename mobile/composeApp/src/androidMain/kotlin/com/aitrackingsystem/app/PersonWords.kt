@@ -20,6 +20,14 @@ suspend fun personWords(what: Confirm, settings: Settings): PersonWords {
             listOfNotNull(what.question?.let { q -> reasonWords(q).let { (r, args) -> if (r == null) q else getString(r, *args.toTypedArray()) } }, what.detail).joinToString("\n").ifEmpty { null },
             cancel,
         )
+        is Confirm.Message -> {
+            val images = if (what.images == 0) null else getString(if (what.text.isEmpty()) Res.string.finger_only_images else Res.string.finger_images, what.images)
+            PersonWords(
+                getString(if (what.change) Res.string.finger_message_change else Res.string.finger_message), what.project, images, what.text.ifEmpty { null }, cancel,
+                // The number first: the words are cut, it is not.
+                brief = listOfNotNull(images, what.text.ifEmpty { null }?.let { getString(Res.string.finger_begins, it.replace(Regex("\\s+"), " ")) }).joinToString("\n"),
+            )
+        }
         is Confirm.LetIn -> PersonWords(
             getString(if (what.computer) Res.string.finger_let_in_computer else Res.string.finger_let_in), what.name, what.code,
             listOfNotNull(

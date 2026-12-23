@@ -281,6 +281,8 @@ private fun noticeText(say: Say) = when (say) {
     Say.Refused -> Res.string.say_refused
     Say.Strong -> Res.string.say_strong
     Say.NotConfirmed -> Res.string.say_not_confirmed
+    Say.NoFingerKey -> Res.string.say_no_finger_key
+    Say.TooSlow -> Res.string.say_too_slow
     Say.FingerLocked -> Res.string.say_finger_locked
     Say.KeyGone -> Res.string.say_key_gone
     Say.KeyFailed -> Res.string.say_key_failed

@@ -49,6 +49,16 @@ class Drafts(val number: Int = 0) {
     private val scope = MainScope()
     private var made = 0
 
+    // Apart from what is written: it stays on when that is sent. Off again when the app starts anew.
+    private val fingers = mutableStateMapOf<String, Boolean>()
+
+    /** Whether what goes to this project's manager is to be signed with the fingerprint key. */
+    fun finger(project: String): Boolean = fingers[project] == true
+
+    fun finger(project: String, on: Boolean) {
+        fingers[project] = on
+    }
+
     fun of(project: String): Draft = all[project] ?: Draft()
 
     fun change(project: String, to: (Draft) -> Draft) {
@@ -86,7 +96,7 @@ class Drafts(val number: Int = 0) {
     fun send(phone: Phone, project: String, editing: String?, answerFirst: Boolean = false) {
         val d = of(project)
         if (d.empty || d.preparing.isNotEmpty()) return
-        scope.launch { if (phone.write(project, d.text.trim(), d.images.map { it.attached }, editing, answerFirst)) drop(project) }
+        scope.launch { if (phone.write(project, d.text.trim(), d.images.map { it.attached }, editing, answerFirst, finger(project))) drop(project) }
     }
 
     fun unsend(phone: Phone, project: String, id: String) {
@@ -95,7 +105,7 @@ class Drafts(val number: Int = 0) {
 
     /** Sends a message once more as it is: in its place while it waits, else as a new one. */
     fun again(phone: Phone, project: String, m: PersonMessage, inPlace: Boolean) {
-        scope.launch { phone.write(project, m.text, m.images.map { Attached.Kept(it) }, m.id.takeIf { inPlace }) }
+        scope.launch { phone.write(project, m.text, m.images.map { Attached.Kept(it) }, m.id.takeIf { inPlace }, finger = finger(project)) }
     }
 
     fun stop(phone: Phone, project: String) {

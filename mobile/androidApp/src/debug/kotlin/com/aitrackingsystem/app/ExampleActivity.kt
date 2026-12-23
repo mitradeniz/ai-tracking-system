@@ -41,6 +41,7 @@ import com.aitrackingsystem.shared.busyKey
 import com.aitrackingsystem.shared.confirm
 import com.aitrackingsystem.shared.epochMs
 import com.aitrackingsystem.shared.readBoard
+import com.aitrackingsystem.shared.seenText
 import com.aitrackingsystem.shared.stopKey
 import com.aitrackingsystem.shared.unsendKey
 import java.io.ByteArrayOutputStream
@@ -165,8 +166,15 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
 
     private val images = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
 
-    override suspend fun write(project: String, text: String, attached: List<Attached>, editing: String?, answerFirst: Boolean): Boolean {
+    override suspend fun write(project: String, text: String, attached: List<Attached>, editing: String?, answerFirst: Boolean, finger: Boolean): Boolean {
         val new = attached.count { it is Attached.New }
+        if (finger) {
+            state.update { it.copy(writing = it.writing + (project to Writing(0, new, confirming = true))) }
+            if (!confirmed(Confirm.Message(state.value.projects.first { it.id == project }.name, seenText(text), attached.size, change = editing != null))) {
+                state.update { it.copy(writing = it.writing - project) }
+                return false
+            }
+        }
         for (n in 0..new) {
             state.update { it.copy(writing = it.writing + (project to Writing(n, new, asked = n == new))) }
             delay(700)

@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -55,12 +56,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.Attached
+import com.aitrackingsystem.shared.Biometry
 import com.aitrackingsystem.shared.MAX_ANSWER_CHARS
 import com.aitrackingsystem.shared.ManagerDoc
 import com.aitrackingsystem.shared.PersonMessage
 import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.ProjectView
 import com.aitrackingsystem.shared.RingPart
+import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.Talk
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.epochMs
@@ -153,6 +156,8 @@ private fun Mine(msg: PersonMessage, t: Talk, view: ProjectView, state: UiState,
     val live = view.manager?.live
     val reaches = state.reaches(view.id)
     val free = reaches && view.id !in state.writing && unsendKey(view.id, msg.id) !in state.busy
+    // Sent once more, it counts as the key that signs it now.
+    val again = free && !(drafts.finger(view.id) && state.strong?.on != true)
     // Dashed: it has not been read, so it can still be taken back.
     val outline = if (t.queued) Modifier.dashed(edge) else Modifier.border(1.dp, edge, shape)
     Column(Modifier.widthIn(max = 300.dp).clip(shape).background(c.mine).then(outline).padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 2.dp), Arrangement.spacedBy(6.dp)) {
@@ -180,8 +185,8 @@ private fun Mine(msg: PersonMessage, t: Talk, view: ProjectView, state: UiState,
                 // What the app wrote for the person (a button) is not theirs to change, only to take back.
                 if (!msg.brief) Tool(stringResource(if (t.run?.state == "done") Res.string.chat_edit_send else Res.string.chat_edit), view.id !in state.writing) { drafts.edit(view.id, msg, t.canEdit(live)) }
                 if (t.canUnsend) Tool(stringResource(Res.string.chat_unsend), free) { drafts.unsend(model, view.id, msg.id) }
-                if (t.queued && t.last != null && !msg.brief) Tool(stringResource(Res.string.chat_retry), free) { drafts.again(model, view.id, msg, inPlace = true) }
-                if (t.canResend && !msg.brief) Tool(stringResource(Res.string.chat_resend), free) { drafts.again(model, view.id, msg, inPlace = false) }
+                if (t.queued && t.last != null && !msg.brief) Tool(stringResource(Res.string.chat_retry), again) { drafts.again(model, view.id, msg, inPlace = true) }
+                if (t.canResend && !msg.brief) Tool(stringResource(Res.string.chat_resend), again) { drafts.again(model, view.id, msg, inPlace = false) }
             }
             if (msg.text.isNotEmpty() && !msg.brief) Copy(msg.text)
         }
@@ -230,7 +235,9 @@ private fun Writing(view: ProjectView, talks: List<Talk>, state: UiState, model:
     // It may have been answered, or taken back on the desktop, while it was being changed here.
     val changed = d.editing?.let { id -> talks.find { t -> t.messages.any { it.id == id } }?.takeIf { it.canEdit(live) } }
     val looksFor = live?.takeIf { view.manager?.running == true && !it.acting }?.let { epochMs(it.startedAt) }?.let { LocalNow.current - it }
-    val ready = reaches && sending == null && !d.empty && d.preparing.isEmpty()
+    val finger = drafts.finger(view.id)
+    // Chosen, and there is no key for it: nothing goes with the other one instead.
+    val ready = reaches && sending == null && !d.empty && d.preparing.isEmpty() && (!finger || state.strong?.on == true)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
         if ((d.editing != null || d.anew) && sending == null) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Small(stringResource(if (d.anew) Res.string.chat_editing_anew else if (changed == null) Res.string.chat_editing_new else if (changed.queued) Res.string.chat_editing_waits else Res.string.chat_editing_reading), Modifier.weight(1f), color = c.warn)
@@ -241,6 +248,7 @@ private fun Writing(view: ProjectView, talks: List<Talk>, state: UiState, model:
         }
         val says = when {
             !reaches && sending == null -> stringResource(Res.string.chat_not_now)
+            sending != null && sending.confirming -> stringResource(Res.string.chat_confirming)
             sending != null && sending.asked -> stringResource(Res.string.chat_asked)
             sending != null && sending.images > 0 -> stringResource(Res.string.chat_uploading, (sending.sent + 1).coerceAtMost(sending.images), sending.images)
             sending != null -> stringResource(Res.string.chat_sending)
@@ -258,6 +266,7 @@ private fun Writing(view: ProjectView, talks: List<Talk>, state: UiState, model:
                 }
             }
         }
+        state.strong?.let { WithFinger(it, finger, sending == null) { on -> drafts.finger(view.id, on) } }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             AttachButton(view, d.room, sending == null, drafts)
             val label = stringResource(Res.string.chat_write)
@@ -265,6 +274,32 @@ private fun Writing(view: ProjectView, talks: List<Talk>, state: UiState, model:
             SendButton(ready, stringResource(if (changed != null) Res.string.chat_save else Res.string.chat_send)) { drafts.send(model, view.id, d.editing.takeIf { changed != null }) }
         }
     }
+}
+
+/** Signed with the key that asks for the person, a message counts like one written at the computer. Without that key: how to get it. */
+@Composable
+private fun WithFinger(key: StrongView, on: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
+    val c = Look.current.colors
+    val shape = RoundedCornerShape(22.dp)
+    Row(
+        Modifier.alpha(if (enabled) 1f else 0.5f).clip(shape).background(if (on) c.panel else Color.Transparent).border(1.dp, if (on) c.main else c.line, shape)
+            .toggleable(on, enabled, Role.Switch, onValueChange = change).heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+        Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+    ) {
+        Icon(if (on) Icons.Check else Icons.Finger, null, Modifier.size(18.dp), tint = if (on) c.main else c.soft)
+        Text(stringResource(Res.string.chat_finger), color = c.strong, fontSize = 14.sp)
+    }
+    if (on) Small(
+        stringResource(
+            when {
+                key.on -> Res.string.chat_finger_on
+                key.stage == StrongView.Stage.Waiting -> Res.string.chat_finger_waiting
+                key.able == Biometry.None -> Res.string.chat_finger_none
+                else -> Res.string.chat_finger_make
+            },
+        ),
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = if (key.on) c.soft else c.warn,
+    )
 }
 
 @Composable

@@ -11,9 +11,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
@@ -21,6 +24,7 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import javax.imageio.ImageIO
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -119,6 +123,12 @@ class StrongTest {
         val commands = CopyOnWriteArrayList<Pair<String, JsonObject>>()
         val done = CopyOnWriteArrayList<JsonObject>()
         val signedAt = CopyOnWriteArrayList<Long>()
+        val lasts = CopyOnWriteArrayList<Long>()
+        /** The images put here, and what is done while one is on its way. */
+        val files = CopyOnWriteArrayList<String>()
+        var uploading: () -> Unit = {}
+        /** The manager's messages as the computer keeps them: whether the key that signed was strong. */
+        val counted = CopyOnWriteArrayList<Pair<String, Boolean>>()
         /** The keys the computer noted as strong when the person let them in there. */
         val notedStrong = CopyOnWriteArrayList<String>()
 
@@ -162,6 +172,7 @@ class StrongTest {
         private fun computerDoes(from: String, command: JsonObject): JsonObject {
             val answersARight = text(command, "action") == "task.answer" && command.getValue("args").jsonObject["choice"] != null
             if (answersARight && from !in notedStrong) return buildJsonObject { put("ok", false); put("code", "strong"); put("detail", "this gives the chat a right") }
+            if (text(command, "action") in setOf("manager.message", "manager.edit")) counted += text(command.getValue("args").jsonObject, "text") to (from in notedStrong)
             done += command
             return buildJsonObject { put("ok", true); put("detail", "done") }
         }
@@ -198,6 +209,7 @@ class StrongTest {
                         val command = macSealer.unbox("command", me, box)!!.jsonObject
                         commands += me to command
                         signedAt += p.getValue("iat").jsonPrimitive.content.toLong()
+                        lasts += p.getValue("exp").jsonPrimitive.content.toLong() - signedAt.last()
                         val jti = text(p, "jti")
                         val enc = macSealer.encKeyOf(Json.decodeFromJsonElement(Envelope.serializer(), signer.enc), signer.jwk, nowMillis())!!
                         val back = macSealer.box("result:$jti", me, enc, computerDoes(me, command))
@@ -222,6 +234,11 @@ class StrongTest {
                     }
                     else -> return no(404, path)
                 }
+                return ok(buildJsonObject { put("ok", true) })
+            }
+            if (path.startsWith("PUT projects/landing-page/files/")) {
+                uploading()
+                files += path.substringAfterLast('/')
                 return ok(buildJsonObject { put("ok", true) })
             }
             return when {
@@ -366,6 +383,99 @@ class StrongTest {
         assertTrue(app.answers(right.copy(strong = false), text = "yes"))
         assertEquals(2, finger.asked.size)
         assertEquals(EnvelopeSigner(phone, phone).kid, hub.commands.last().first)
+    }
+
+    private val everyday get() = EnvelopeSigner(phone, phone).kid
+    private fun photo() = Attached.New(ByteArrayOutputStream().also { ImageIO.write(BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "jpg", it) }.toByteArray())
+
+    @Test
+    fun aMessageCountsAsTheKeyThePersonChose() = runBlocking {
+        val app = withKey()
+        app.wait("the Mac's board") { it.projects.singleOrNull()?.board != null }
+        assertTrue(app.write("landing-page", "merge T-05", finger = true))
+        assertEquals(listOf(Confirm.SignIn, Confirm.Message("landing-page", "merge T-05", 0, change = false)), finger.asked.toList())
+        assertEquals("merge T-05", (finger.shown.last() as Confirm.Message).text, "it is there to be read before the finger")
+        assertEquals(READING_MS, hub.lasts.single(), "it holds no longer than needed")
+        // The usual way asks nobody and counts as the everyday key.
+        assertTrue(app.write("landing-page", "what is new?"))
+        assertEquals(2, finger.asked.size)
+        assertEquals(everyday, hub.commands.last().first)
+        // Changed, it counts as the key that changed it.
+        assertTrue(app.write("landing-page", "merge T-06", editing = "m1", finger = true))
+        assertEquals(Confirm.Message("landing-page", "merge T-06", 0, change = true), finger.asked.last())
+        assertEquals("m1", hub.commands.last().second.getValue("args").jsonObject.getValue("id").jsonPrimitive.content)
+        assertTrue(app.write("landing-page", "merge T-07", editing = "m1"))
+        assertEquals(listOf("merge T-05" to true, "what is new?" to false, "merge T-06" to true, "merge T-07" to false), hub.counted.toList())
+        assertNull(app.state.value.notice)
+    }
+
+    @Test
+    fun aMessageNotConfirmedDoesNotLeaveThePhone() = runBlocking {
+        val app = withKey()
+        app.wait("the Mac's board") { it.projects.singleOrNull()?.board != null }
+        val no: (Confirm) -> Unit = { if (it is Confirm.Message) throw NoticeException(Say.NotConfirmed) }
+        for (editing in listOf(null, "m1")) {
+            // They go back on the page, or do not give the finger.
+            finger.reading = { no(it) }
+            assertFalse(app.write("landing-page", "merge", listOf(photo()), editing, finger = true))
+            finger.reading = {}
+            finger.answer = no
+            assertFalse(app.write("landing-page", "merge", listOf(photo()), editing, answerFirst = true, finger = true))
+            assertEquals(Say.NotConfirmed, app.wait("told") { it.notice != null }.notice!!.say)
+            finger.answer = {}
+        }
+        assertTrue(hub.commands.isEmpty() && hub.files.isEmpty(), "no command, no image, and nothing with the other key")
+        assertTrue(app.state.value.writing.isEmpty())
+        // The same can be sent then.
+        assertTrue(app.write("landing-page", "merge", listOf(photo()), finger = true))
+        assertEquals(listOf("merge" to true), hub.counted.toList())
+        assertNull(app.state.value.notice, "that nothing was sent is not said of the one that was")
+    }
+
+    @Test
+    fun imagesGoAfterThePersonConfirmed() = runBlocking {
+        val app = withKey()
+        app.wait("the Mac's board") { it.projects.singleOrNull()?.board != null }
+        val seen = CopyOnWriteArrayList<Writing>()
+        finger.answer = { if (it is Confirm.Message) { assertTrue(hub.files.isEmpty()); seen += app.state.value.writing.getValue("landing-page") } }
+        hub.uploading = { seen += app.state.value.writing.getValue("landing-page") }
+        assertTrue(app.write("landing-page", "", listOf(photo(), Attached.Kept("img-1.png"), photo()), finger = true))
+        assertEquals(Confirm.Message("landing-page", "", 3, change = false), finger.asked.last())
+        assertEquals(listOf(Writing(0, 2, confirming = true), Writing(0, 2), Writing(1, 2)), seen.toList())
+        val images = hub.commands.single().second.getValue("args").jsonObject.getValue("images").jsonArray.map { it.jsonObject }
+        assertEquals(hub.files.toList(), listOf(images[0], images[2]).map { it.getValue("file").jsonPrimitive.content })
+        assertEquals("img-1.png", images[1].getValue("id").jsonPrimitive.content)
+        assertEquals(Protocol.MAX_VALIDITY_MS, hub.lasts.single(), "there is time for them")
+        // An image that does not arrive: the message does not go.
+        finger.answer = {}
+        hub.uploading = { error("no network") }
+        assertFalse(app.write("landing-page", "x", listOf(photo()), finger = true))
+        assertEquals(1, hub.commands.size)
+    }
+
+    @Test
+    fun withoutTheKeyNothingGoesWithTheOtherOne() = runBlocking {
+        val app = paired()
+        app.wait("the Mac's board") { it.projects.singleOrNull()?.board != null }
+        assertFalse(app.write("landing-page", "merge", listOf(photo()), finger = true))
+        assertEquals(Say.NoFingerKey, app.state.value.notice!!.say)
+        assertTrue(app.setUpStrong("x"))
+        assertFalse(app.write("landing-page", "merge", finger = true), "it waits for the computer")
+        assertTrue(hub.commands.isEmpty() && hub.files.isEmpty())
+    }
+
+    @Test
+    fun whatCannotBeSeenIsNotSigned() = runBlocking {
+        val app = withKey()
+        app.wait("the Mac's board") { it.projects.singleOrNull()?.board != null }
+        // A tag's letters, a turned direction, a zero-width space, a bell; the family is written with joiners.
+        val family = "\uD83D\uDC68\u200D\uD83D\uDC67"
+        val hidden = "go\uDB40\uDC61\uDB40\uDC62 on\u202E,\u200B şimdi\u0007\n\t$family"
+        assertTrue(app.write("landing-page", hidden, finger = true))
+        val plain = "go on, şimdi\n\t$family"
+        assertEquals(plain, (finger.asked.last() as Confirm.Message).text)
+        assertEquals(listOf(plain to true), hub.counted.toList(), "shown and signed are the same")
+        assertEquals("a", seenText(" a\uDB40"))
     }
 
     @Test

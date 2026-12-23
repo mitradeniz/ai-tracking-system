@@ -19,9 +19,10 @@ interface Phone {
     /**
      * Writes to the manager, or changes a message it has not answered ("editing": its id). Images are the ones it
      * had, by their id, and new ones. True when the computer took it; UiState.writing says how far it is.
-     * "answerFirst": the look going on is stopped and the manager answers this first.
+     * "answerFirst": the look going on is stopped and the manager answers this first. "finger": signed with the key that asks for the
+     * person, so that it counts like one written at the computer; without that nothing is sent, also not with the everyday key.
      */
-    suspend fun write(project: String, text: String, attached: List<Attached> = emptyList(), editing: String? = null, answerFirst: Boolean = false): Boolean
+    suspend fun write(project: String, text: String, attached: List<Attached> = emptyList(), editing: String? = null, answerFirst: Boolean = false, finger: Boolean = false): Boolean
 
     /** Takes back a message the manager has not read yet. */
     suspend fun unsend(project: String, id: String): Boolean
