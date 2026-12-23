@@ -2,6 +2,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
+import { createServer as createHttpServer, request } from "node:http";
 import { createServer } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,14 +55,52 @@ export const wordsIn = (text: string, words: string[]) =>
 /** For a computer that is sent none of the task screen's commands. */
 export const noTasks: TaskActions = { reply: async () => "ok", answer: async () => "ok", show: async () => "ok", later: async () => "ok", stop: async () => "ok" };
 
-/** Builds the hub into a folder and starts it there. */
-export async function startHub(dir: string) {
+/**
+ * Between the app and the hub: counts what is asked, and can stand in for a hub that is not itself
+ * ("busy": it refuses with 429; "down": the connection breaks; "silent": it never answers).
+ */
+export async function startCounter(hub: string) {
+  const asked: string[] = [];
+  const state = { mode: "pass" as "pass" | "busy" | "down" | "silent" };
+  const server = createHttpServer((req, res) => {
+    const at = `${req.method} ${new URL(req.url ?? "/", hub).pathname}`;
+    asked.push(at);
+    if (state.mode === "silent") return;
+    if (state.mode === "down") return void req.socket.destroy();
+    if (state.mode === "busy") return void res.writeHead(429, { "content-type": "application/json" }).end('{"error":"too many requests"}');
+    const on = request(new URL(req.url ?? "/", hub), { method: req.method, headers: req.headers }, (r) => {
+      res.writeHead(r.statusCode ?? 502, r.headers);
+      r.pipe(res);
+    });
+    on.on("error", () => res.destroy());
+    res.on("close", () => on.destroy());
+    req.pipe(on);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+    state,
+    asked,
+    /** How often something was asked since the last "clear". */
+    count: (what: string) => asked.filter((a) => a === what).length,
+    /** Requests anyone may make: the hub limits these per address. */
+    open: () => asked.filter((a) => a.startsWith("POST /v1/auth/") || a === "POST /v1/devices").length,
+    clear: () => void asked.splice(0),
+    stop: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+/** Builds the hub into a folder and starts it there. "openLimit" 0: the hub's own limit, as it runs for real. */
+export async function startHub(dir: string, openLimit = 1000) {
   const bin = path.join(dir, "aitrack-hub");
   const data = path.join(dir, "hub");
   execFileSync("go", ["build", "-o", bin, "."], { cwd: path.join(repo, "hub"), stdio: "inherit" });
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
-  const hub = spawn(bin, ["-addr", `127.0.0.1:${port}`, "-data", data, "-id", "hub.test", "-open-limit", "1000"], { stdio: "ignore" });
+  const hub = spawn(bin, ["-addr", `127.0.0.1:${port}`, "-data", data, "-id", "hub.test", "-open-limit", String(openLimit)], { stdio: "ignore" });
   await until(async () => (await fetch(`${url}/v1/health`).catch(() => null))?.ok === true, 15000);
   const disk = async (at = data): Promise<string> => {
     let out = "";

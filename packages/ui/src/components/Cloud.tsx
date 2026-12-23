@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type CloudDevice, type CloudView, type LeadRole } from "../api.ts";
 import { useI18n } from "../i18n.ts";
-import { localError, type Model } from "../model.ts";
+import { cloudNotes, localError, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
 import { Segmented } from "./Settings.tsx";
@@ -13,18 +13,30 @@ export function CloudDialog({ onClose, onInfo }: { onClose: () => void; onInfo: 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  /** Only the newest answer counts: one asked for before a change would show the list without it. */
+  const asked = useRef(0);
   const load = useCallback(async () => {
+    const mine = (asked.current += 1);
     try {
-      setView(await api.cloud());
+      const v = await api.cloud();
+      if (mine === asked.current) setView(v);
     } catch (e) {
-      setError(e instanceof ApiError && e.status === 401 ? t("cloud_noToken") : localError((e as Error).message, t));
+      if (mine === asked.current) setError(e instanceof ApiError && e.status === 401 ? t("cloud_noToken") : localError((e as Error).message, t));
     }
   }, [t]);
-  // Devices come and go, and approvals wait: looked at again while it is open.
+  // Devices come and go, and approvals wait: looked at again while it is open, once the last look is over.
   useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), 5000);
-    return () => window.clearInterval(timer);
+    let timer = 0;
+    let open = true;
+    const look = async () => {
+      await load();
+      if (open) timer = window.setTimeout(() => void look(), 5000);
+    };
+    void look();
+    return () => {
+      open = false;
+      window.clearTimeout(timer);
+    };
   }, [load]);
 
   const act = async (work: () => Promise<string | void>) => {
@@ -101,13 +113,14 @@ function Setup({ busy, act }: { busy: boolean; act: Act }) {
 }
 
 function Connected({ view, busy, act }: { view: CloudView; busy: boolean; act: Act }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [code, setCode] = useState("");
   const [strong, setStrong] = useState(false);
   const [asksStrong, setAsksStrong] = useState(false);
   const online = view.status?.connected === true;
   // Not let in yet: a registration waits ten minutes, then it has to be made again.
-  const pending = view.enabled === true && /not an active device/.test(`${view.status?.error ?? ""} ${view.error ?? ""}`);
+  const pending = view.enabled === true && [view.status?.problem, view.problem].includes("waiting");
+  const notes = cloudNotes(view, t, lang);
   const others = (view.devices ?? []).filter((d) => !d.me);
   const waiting = others.filter((d) => d.state === "pending").length;
 
@@ -135,7 +148,7 @@ function Connected({ view, busy, act }: { view: CloudView; busy: boolean; act: A
         <span className={`dot ${online ? "live" : ""}`} aria-hidden="true" />
         <span className="grow">
           <b>{t(!view.enabled ? "cloud_off" : online ? "cloud_on" : "cloud_offline")}</b> <span className="mono small">{view.hub}</span>
-          {view.enabled && !online && (view.status?.error || view.error) && <span className="small muted block">{localError(view.status?.error ?? view.error!, t)}</span>}
+          {notes.state && <span className="small muted block">{notes.state}</span>}
         </span>
         {pending && (
           <button className="btn tiny" disabled={busy} onClick={() => void act(async () => void (await api.cloudConnect({ hub: view.hub!, name: view.name! })))}>
@@ -179,7 +192,12 @@ function Connected({ view, busy, act }: { view: CloudView; busy: boolean; act: A
       )}
 
       <h3 className="settings-h">{t("cloud_devices")}</h3>
-      {others.length === 0 && <p className="small muted">{t("cloud_noDevices")}</p>}
+      {notes.list && (
+        <p className="small muted" role="status">
+          {notes.list}
+        </p>
+      )}
+      {others.length === 0 && (!view.error || view.listedAt) && <p className="small muted">{t("cloud_noDevices")}</p>}
       <ul className="cloud-devices">
         {others.map((d) => (
           <DeviceRow key={d.kid} device={d} busy={busy} act={act} />

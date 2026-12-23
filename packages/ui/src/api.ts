@@ -313,6 +313,9 @@ export interface CloudDevice {
   strong?: boolean;
 }
 
+/** Why the hub gave nothing: it cannot be reached, it asks to wait, or it has not let this computer in. */
+export type HubProblem = "unreachable" | "busy" | "waiting";
+
 /** This computer and the cloud hub. */
 export interface CloudView {
   configured: boolean;
@@ -322,9 +325,12 @@ export interface CloudView {
   kid?: string;
   code?: string;
   lead?: LeadRole;
-  status?: { connected: boolean; error?: string };
+  status?: { connected: boolean; error?: string; problem?: HubProblem };
   devices?: CloudDevice[];
+  /** The devices could not be read now: they are the ones of "listedAt", or none were read yet. */
   error?: string;
+  problem?: HubProblem;
+  listedAt?: string;
 }
 
 export interface ModelChoice {
