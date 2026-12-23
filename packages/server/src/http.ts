@@ -771,6 +771,13 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     control(ctx);
     send(ctx.res, 200, await runs().showWindow(key!, decodeURIComponent(agent!)));
   });
+  // The person picks an option of the question a chat's Terminal window asks, on the app's card for it.
+  route("POST", "/api/projects/:key/agents/:agent/window/answer", async (ctx, [key, agent]) => {
+    control(ctx);
+    const { task, issue, title, option } = await readJson(ctx.req);
+    if (typeof task !== "string" || typeof title !== "string" || typeof issue !== "number" || typeof option !== "number") throw new HttpError(400, '"task", "issue", "title" and "option" are required.');
+    send(ctx.res, 201, (await runs().pickOnCard(key!, decodeURIComponent(agent!), { task, issue, title }, option, "person")) ?? { answered: true });
+  });
   // Ends a chat's Terminal window (its session; the conversation can be resumed).
   route("POST", "/api/projects/:key/agents/:agent/window/close", async (ctx, [key, agent]) => {
     control(ctx);

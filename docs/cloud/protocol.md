@@ -187,7 +187,7 @@ answers `elsewhere` and does nothing.
   like `access.set`; the computer decides that from the question, never from the command.
 - Only a question that the app itself read in a Terminal window picks an option in that window. Text never
   does, whoever wrote it: a text with the app's own mark for such a pick (`⧉ answer <n>`) is refused, also in
-  `task.reply`.
+  `task.reply`. The desktop app and the manager pick on such a card only, too.
 
 **`task.show`** is for the window that is open on this task; `gone` when there is none (any more).
 

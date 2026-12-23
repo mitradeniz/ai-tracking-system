@@ -1,6 +1,6 @@
 import { api, type ChatRunner } from "./api.ts";
 import type { T } from "./i18n.ts";
-import { permissionGrant as grantFor, type GrantRunner, type PermissionGrant } from "@aitrack/core";
+import { permissionGrant as grantFor, WINDOW_ASKS, type GrantRunner, type PermissionGrant } from "@aitrack/core";
 import type { IssueChoice, Problem, RefusedStep } from "./model.ts";
 
 /** Entries of a list kept one per line (or comma-separated, for allowed tools). */
@@ -40,6 +40,17 @@ export function choiceReply(problem: Problem, choice: IssueChoice, t: T): string
   return [t("choice_reply", { title: problem.title, label: choice.label }), answer && answer !== choice.label ? answer : "", t("choice_replyEnd")]
     .filter(Boolean)
     .join("\n");
+}
+
+/**
+ * What picking this option does in the chat's Terminal window, when its problem is a question asked
+ * there; undefined when the option is a message to the chat. The tracker compares the card with the
+ * window before it picks: a chat can write such a title too.
+ */
+export function windowPick(task: string, problem: Problem, choice: IssueChoice): { task: string; issue: number; title: string; option: number } | undefined {
+  const issue = problem.issues?.[0];
+  if (!issue || !issue.title.startsWith(WINDOW_ASKS)) return undefined;
+  return { task, issue: issue.index, title: issue.title, option: problem.choices?.indexOf(choice) ?? -1 };
 }
 
 /** Marks every problem the card stands for resolved, ignored or open again. */
