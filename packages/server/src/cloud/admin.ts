@@ -7,13 +7,15 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { deviceCode, encKeyOf, parseDeviceCode, type DeviceKind } from "@aitrack/core";
 import { HttpError } from "../manager.ts";
-import type { LeadRole } from "./lead.ts";
+import { lastRole, LEAD_ROLES, type LeadRole } from "./lead.ts";
 import { giveUpKey, keyProblem, keysIn } from "./device-key.ts";
 import type { KeyProblem } from "./keychain.ts";
-import { deviceKey, HubClient, HubError, hubProblem, NodeFiles, readPolicy, type CloudConfig, type CloudNode, type CloudStatus, type DeviceKey, type HubProblem, type Policy } from "./node.ts";
-import { goesWith, plainName, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
+import { deviceKey, HubClient, HubError, hubProblem, NodeFiles, readConfig, readPolicy, type CloudConfig, type CloudNode, type CloudStatus, type DeviceKey, type HubProblem, type Policy } from "./node.ts";
+import { goesWith, plainName, putAside, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 
-const ROLES: readonly LeadRole[] = ["first", "backup", "never"];
+const BROKEN = "This computer's settings for the hub are damaged and cannot be read";
+/** After a device was taken out here, the list is read once more this many ms later. */
+const SETTLE_MS = 200;
 
 /** A device for the person to look at. Its code is never in it: that comes from the device's own screen. */
 export interface DeviceView {
@@ -59,6 +61,8 @@ export interface CloudView {
   clockOff?: number;
   /** The list of trusted devices cannot be read: nobody is trusted until the person types a device's code again. */
   trustBroken?: true;
+  /** It was set up, but its settings cannot be read ("configured" is false): it has to be set up again. */
+  configBroken?: true;
 }
 
 /** The hub's devices as this process saw them last, and why there is no newer list. */
@@ -90,8 +94,11 @@ export class CloudAdmin {
     readonly files = new NodeFiles(path.join(dataDir, "cloud")),
   ) {}
 
-  config(): Promise<CloudConfig | null> {
-    return readJson<CloudConfig | null>(this.files.config, null);
+  /** Null when this computer was never set up; refused when it was and its settings cannot be read. */
+  async config(): Promise<CloudConfig | null> {
+    const config = await readConfig(this.files.config);
+    if (config instanceof Error) throw new HttpError(409, `${BROKEN}: set it up again, with the hub's address and this computer's name.`);
+    return config;
   }
 
   trust(): Promise<TrustStore> {
@@ -158,18 +165,23 @@ export class CloudAdmin {
     if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) throw new HttpError(400, "The hub must be https (except on this computer).");
     if (url.username || url.password) throw new HttpError(400, "Leave names and passwords out of the hub's address.");
     const name = plainName(input.name);
-    const before = await this.config();
+    const saved = await readConfig(this.files.config);
+    const broken = saved instanceof Error;
+    const before = broken ? null : saved;
+    // Whether it may manage projects was said once: that is not forgotten with the rest.
+    const lead = broken ? await lastRole(this.files.lead) : before?.lead;
     const hub = `${url.origin}${url.pathname}`;
     // The same hub again (its approval ran out): the id it was set up with stays.
-    const config: CloudConfig = { hub, hubId: input.hubId?.trim() || (before?.hub === hub ? before.hubId : url.hostname), name, enabled: true, ...(before?.lead && { lead: before.lead }) };
+    const config: CloudConfig = { hub, hubId: input.hubId?.trim() || (before?.hub === hub ? before.hubId : url.hostname), name, enabled: true, ...(lead && { lead }) };
     const c = new HubClient(config, await deviceKey(this.files));
     // Registered first: a wrong address or code leaves what was set up before.
     const r = await this.hub(() => c.register(input.setupCode?.trim() || undefined));
-    if (before && (before.hub !== config.hub || before.hubId !== config.hubId)) {
-      // Another hub has none of the events yet.
+    if (broken || (before && (before.hub !== config.hub || before.hubId !== config.hubId))) {
+      // Another hub has none of the events yet; one that has them drops them.
       await writeSecretJson(this.files.state, {});
     }
-    await writeSecretJson(this.files.config, config);
+    if (broken) await putAside(this.files.config);
+    await writeSecretJson(this.files.config, config, true);
     await this.app?.restart();
     this.changed();
     return { kid: c.key.kid, state: plainName(r.state), code: await deviceCode(c.key.jwk) };
@@ -207,11 +219,11 @@ export class CloudAdmin {
   }
 
   async view(): Promise<CloudView> {
-    const config = await this.config();
+    const config = await readConfig(this.files.config);
     // Connecting needs the key too, when there is one already; none is made just to look.
-    if (!config) {
+    if (!config || config instanceof Error) {
       const e = existsSync(this.files.key) && (await deviceKey(this.files).then(() => null, (e: Error) => e));
-      return { configured: false, ...(e && { ...this.noKey(e), keys: await keysIn(this.files) }) };
+      return { configured: false, ...(config && { configBroken: true }), ...(e && { ...this.noKey(e), keys: await keysIn(this.files) }) };
     }
     // Locked, or not there: the screen says so, and what is trusted here can still be taken out.
     const key = await deviceKey(this.files).catch((e: Error) => e);
@@ -306,24 +318,35 @@ export class CloudAdmin {
     if (!enc) throw new HttpError(409, "That device's encryption key is not signed by the device: do not approve it.");
     const name = plainName(d.name);
     if (state === "pending") await this.hub(() => c.approve({ kid: d.kid, name, kind: d.kind, jwk: d.jwk, ...(strong && { strong }) }));
-    await (await this.trust()).addLocal(d.jwk, name, { strong, kind: d.kind, enc });
+    await this.here(async () => (await this.trust()).addLocal(d.jwk, name, { strong, kind: d.kind, enc }));
     this.changed({ ...d, state: "active" });
     await this.app?.node()?.trustChanged().catch(() => undefined);
     return { kid: d.kid, name, kind: d.kind, state: "active", trusted: { name, by: "you", ...(strong && { strong: true }), ...(computer && { computer: true }) } };
   }
 
-  /** Stops trusting a device here: it can neither command this computer nor read what it publishes from now on. */
-  async untrust(kid: string): Promise<boolean> {
-    const had = await (await this.trust()).remove(kid);
-    await this.app?.node()?.trustChanged().catch(() => undefined);
-    return had;
+  /** A change to this computer's own list; when it fails, the person is told why. */
+  private async here<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (e) {
+      throw new HttpError(503, `The list of trusted devices could not be changed: ${(e as Error).message}`);
+    }
   }
 
-  /** Revokes a device on the hub, for every computer; here at once, also when the hub cannot be reached. */
+  /** Stops trusting a device here: it can neither command this computer nor read what it publishes from now on. */
+  async untrust(kid: string): Promise<boolean> {
+    try {
+      return await this.here(async () => (await this.trust()).remove(kid, SETTLE_MS));
+    } finally {
+      await this.app?.node()?.trustChanged().catch(() => undefined);
+    }
+  }
+
+  /** Revokes a device on the hub, for every computer; here at once, also when the hub cannot be reached. When it stays in the list here, that is an error, after the hub was told. */
   async revoke(kid: string): Promise<{ hub: boolean; error?: string }> {
     const c = await this.client();
     if (kid === c.key.kid) throw new HttpError(409, "This computer cannot revoke itself: do it from another device.");
-    await (await this.trust()).remove(kid);
+    const stays = await this.here(async () => (await this.trust()).remove(kid, SETTLE_MS)).then(() => null, (e: Error) => e);
     try {
       const { revoked } = await this.hub(() => c.revoke(kid));
       const out = new Set([kid, ...(Array.isArray(revoked) ? revoked : [])]);
@@ -333,14 +356,15 @@ export class CloudAdmin {
       return { hub: false, error: (e as Error).message };
     } finally {
       await this.app?.node()?.trustChanged().catch(() => undefined);
+      if (stays) throw stays;
     }
   }
 
   async change(patch: { enabled?: boolean; lead?: LeadRole }): Promise<void> {
     const config = await this.config();
     if (!config) throw new HttpError(409, "This computer is not set up for a hub yet.");
-    if (patch.lead !== undefined && !ROLES.includes(patch.lead)) throw new HttpError(400, `"lead" is one of ${ROLES.join(", ")}.`);
-    await writeSecretJson(this.files.config, { ...config, ...(patch.enabled !== undefined && { enabled: patch.enabled === true }), ...(patch.lead && { lead: patch.lead }) });
+    if (patch.lead !== undefined && !LEAD_ROLES.includes(patch.lead)) throw new HttpError(400, `"lead" is one of ${LEAD_ROLES.join(", ")}.`);
+    await writeSecretJson(this.files.config, { ...config, ...(patch.enabled !== undefined && { enabled: patch.enabled === true }), ...(patch.lead && { lead: patch.lead }) }, true);
     await this.app?.restart();
     this.changed();
   }

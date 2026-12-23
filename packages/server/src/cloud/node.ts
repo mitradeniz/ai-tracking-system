@@ -66,7 +66,7 @@ import { createHash } from "node:crypto";
 import { ContentKeys, HubReader } from "./content.ts";
 import { deviceKey, moveKeys, type DeviceKey } from "./device-key.ts";
 import { openKeychain, type SecretStore } from "./keychain.ts";
-import { Lead, RENEW_MS, type LeadRole, type LeadState } from "./lead.ts";
+import { lastRole, Lead, LEAD_ROLES, RENEW_MS, type LeadRole, type LeadState } from "./lead.ts";
 import { Refusal, type TaskActions } from "./tasks.ts";
 import { readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 import { words } from "./words.ts";
@@ -86,6 +86,27 @@ export interface CloudConfig {
   enabled?: boolean;
   /** Whether this computer manages projects others have too: before them, after them, or never. Default: first. */
   lead?: LeadRole;
+}
+
+/**
+ * This computer's settings for the hub; null when it was never set up, an error when there are some that cannot be
+ * read. The two are not the same: one that was set up may share its projects with another computer.
+ */
+export async function readConfig(file: string): Promise<CloudConfig | null | Error> {
+  let text: string;
+  try {
+    text = await readFile(file, "utf8");
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? null : (e as Error);
+  }
+  try {
+    const c = JSON.parse(text) as Partial<CloudConfig> | null;
+    const filled = (v: unknown) => typeof v === "string" && v !== "";
+    const whole = filled(c?.hub) && filled(c?.hubId) && filled(c?.name) && ["undefined", "boolean"].includes(typeof c?.enabled) && (c?.lead === undefined || LEAD_ROLES.includes(c.lead));
+    return whole ? (c as CloudConfig) : new Error("it does not say which hub");
+  } catch (e) {
+    return e as Error;
+  }
 }
 
 export interface Policy {
@@ -952,15 +973,17 @@ export class CloudNode {
 
   /** Starts when this computer was set up for the hub; false when it was not (nothing runs). */
   async start(): Promise<boolean> {
-    const config = await readJson<CloudConfig | null>(this.files.config, null);
+    const config = await readConfig(this.files.config);
     if (await moveKeys(this.files, this.log)) await new ContentKeys(this.files.keys, await deviceKey(this.files)).load();
-    if (!config || config.enabled === false || !config.hub || !config.hubId) return false;
+    if (config instanceof Error) {
+      await this.leadAlone(config, (await lastRole(this.files.lead)) ?? "first");
+      throw new Error(`this computer's settings for the hub (${this.files.config}) cannot be read: ${config.message}. It is not connected until it is set up again, in Settings → Cloud or with aitrack cloud init`);
+    }
+    if (!config || config.enabled === false) return false;
     await this.trust.load();
     this.config = config;
     const key = await deviceKey(this.files).catch(async (e: Error) => {
-      // Without its key it cannot ask the hub who manages a project: the same as with a hub that is down.
-      this.lead = await new Lead({ call: () => Promise.reject(e) }, "", this.files.lead, () => config.lead ?? "first", (p) => this.leadChanged(p)).load();
-      this.watchLead();
+      await this.leadAlone(e, config.lead ?? "first");
       throw e;
     });
     this.client = new HubClient(config, key, this.fetchImpl, this.pace.signIn);
@@ -973,6 +996,12 @@ export class CloudNode {
     this.pusher = new EventPusher(this.client, this.files, this.eventsDir, (p, slot, seq, body) => this.seal(p, slot, seq, body));
     void this.loop();
     return true;
+  }
+
+  /** It cannot ask the hub who manages a project (no key, no settings): the same as with a hub that is down. */
+  private async leadAlone(why: Error, role: LeadRole): Promise<void> {
+    this.lead = await new Lead({ call: () => Promise.reject(why) }, "", this.files.lead, () => role, (p) => this.leadChanged(p)).load();
+    this.watchLead();
   }
 
   private watchLead(): void {

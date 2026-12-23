@@ -853,7 +853,7 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 	if body.Kid != kid && !s.mayChange(w, r, kid, "revocation") {
 		return
 	}
-	taken, err := s.store.Revoke(body.Kid, kid, req.Envelope, s.now().UnixMilli())
+	taken, changed, err := s.store.Revoke(body.Kid, kid, req.Envelope, s.now().UnixMilli())
 	switch {
 	case errors.Is(err, errNotFound):
 		fail(w, http.StatusNotFound, "unknown device")
@@ -866,6 +866,10 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 		return
 	case err != nil:
 		fail(w, http.StatusInternalServerError, "could not save")
+		return
+	case !changed:
+		// It was out already: nobody else goes for it, and there is nothing new to tell.
+		send(w, http.StatusOK, map[string]any{"kid": body.Kid, "state": Revoked, "revoked": []string{}})
 		return
 	}
 	// Their sessions and streams end now, and what they have begun.

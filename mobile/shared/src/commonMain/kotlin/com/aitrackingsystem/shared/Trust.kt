@@ -123,13 +123,19 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
         return c
     }
 
-    /** The approvals and revocations the hub kept, in the order they were signed, each checked by itself. */
+    /**
+     * The approvals and revocations the hub kept, each checked by itself. First whoever was let in, then whoever was taken
+     * out: a revocation counts when its signer was trusted here at any time in this, also when that one is taken out as well.
+     * Which of the two came first only the times in them could say, and those are what their signers wrote.
+     */
     fun sync(devices: List<HubDevice>, now: Long) {
         val signed = devices.flatMap { listOfNotNull(it.approval, it.revocation) }
             .mapNotNull { e -> sealer.peek(e)?.number("iat")?.let { e to it } }
             .sortedBy { it.second }
         // Again when somebody came in: by a clock that is behind, what they signed can stand before their approval.
-        do { val more = signed.count { (e) -> apply(e, now) } } while (more > 0)
+        do { val more = signed.count { (e) -> letIn(e, now) } } while (more > 0)
+        val then = trusted.toMap()
+        for ((e) in signed) hearOut(e, then[e.kid], now)
         for (d in devices) {
             val c = runCatching { trusted[deviceId(d.jwk)] }.getOrNull() ?: continue
             if (c.enc == null) sealer.encKeyOf(d.enc, c.jwk, now)?.let { trusted[c.kid] = c.copy(enc = it) }
@@ -143,39 +149,38 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
      * A revocation is stronger than an approval, whatever the times in them: they are from the clocks of
      * different devices. Only the person brings a key back that was taken out. Returns whether a device came in.
      */
-    private fun apply(e: Envelope, now: Long): Boolean {
+    private fun letIn(e: Envelope, now: Long): Boolean {
         val signer = trusted[e.kid] ?: return false
-        val said = sealer.verify(e, { signer.jwk }, "*", listOf("device.trust", "device.revoke"), now, stored = true)
-        val p = said.payload ?: return false
-        val iat = p.number("iat") ?: return false
-        when (p.text("typ")) {
-            "device.trust" -> {
-                if (!signer.changesDevices) return false
-                val d = said.body.getValue("device").jsonObject
-                val jwk = json.decodeFromJsonElement(Jwk.serializer(), d.getValue("jwk"))
-                val kid = deviceId(jwk)
-                if (kid == sealer.kid) return false
-                val computer = d.text("kind") == "node"
-                val known = trusted[kid]
-                if (known != null) {
-                    // It stays as it is. Only what an older list did not note is read from the approval that brought it.
-                    if (computer && known.via == e.kid && known.at == iat) trusted[kid] = known.copy(computer = true)
-                    return false
-                }
-                if (kid in gone || since?.let { iat <= it + CLOCKS_MS } == true) return false
-                trusted[kid] = TrustedDevice(kid, jwk, null, plainName(d.text("name").orEmpty()), e.kid, iat, changesDevices = computer || d.isTrue("strong"), computer = computer)
-                return true
-            }
-            "device.revoke" -> {
-                val kid = said.body.text("kid") ?: return false
-                if (!signer.changesDevices && kid != e.kid) return false
-                // The person typed its code after that.
-                val known = trusted[kid]
-                if (known?.via == TYPED && known.at - iat > CLOCKS_MS) return false
-                drop(kid, iat)
-            }
+        val said = sealer.verify(e, { signer.jwk }, "*", listOf("device.trust"), now, stored = true)
+        val iat = said.payload?.number("iat") ?: return false
+        if (!signer.changesDevices) return false
+        val d = said.body.getValue("device").jsonObject
+        val jwk = json.decodeFromJsonElement(Jwk.serializer(), d.getValue("jwk"))
+        val kid = deviceId(jwk)
+        if (kid == sealer.kid) return false
+        val computer = d.text("kind") == "node"
+        val known = trusted[kid]
+        if (known != null) {
+            // It stays as it is. Only what an older list did not note is read from the approval that brought it.
+            if (computer && known.via == e.kid && known.at == iat) trusted[kid] = known.copy(computer = true)
+            return false
         }
-        return false
+        if (kid in gone || since?.let { iat <= it + CLOCKS_MS } == true) return false
+        trusted[kid] = TrustedDevice(kid, jwk, null, plainName(d.text("name").orEmpty()), e.kid, iat, changesDevices = computer || d.isTrue("strong"), computer = computer)
+        return true
+    }
+
+    /** A signed revocation. "signer": who signed it, as it was trusted when it may have signed that. */
+    private fun hearOut(e: Envelope, signer: TrustedDevice?, now: Long) {
+        if (signer == null) return
+        val said = sealer.verify(e, { signer.jwk }, "*", listOf("device.revoke"), now, stored = true)
+        val iat = said.payload?.number("iat") ?: return
+        val kid = said.body.text("kid") ?: return
+        if (!signer.changesDevices && kid != e.kid) return
+        // The person typed its code after that.
+        val known = trusted[kid]
+        if (known?.via == TYPED && known.at - iat > CLOCKS_MS) return
+        drop(kid, iat)
     }
 
     /**

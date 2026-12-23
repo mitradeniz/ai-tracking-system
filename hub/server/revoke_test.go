@@ -115,6 +115,41 @@ func TestTheDeviceThatRevokesStays(t *testing.T) {
 	}
 }
 
+// Another computer takes the lost one out once more, or had an old list: the one that did it first is not
+// "let in by a device that goes" then, and the first revocation is the one that is kept.
+func TestASecondRevocationChangesNothing(t *testing.T) {
+	h := newHub(t, t.TempDir(), nil)
+	first, second := pair(t, h)
+	third, phone := h.joins(second, "node"), h.joins(first, "app")
+	if status, out := second.revoke(first.kid); status != 200 {
+		t.Fatalf("revoke: %d %v", status, out)
+	}
+	before, _ := h.srv.store.Device(first.kid)
+	told := second.stream("")
+	status, out := third.revoke(first.kid)
+	if list, ok := out["revoked"].([]any); status != 200 || !ok || len(list) != 0 || out["state"] != Revoked {
+		t.Fatalf("again: %d %v", status, out)
+	}
+	if after, _ := h.srv.store.Device(first.kid); *after.Revocation != *before.Revocation || after.RevokedAt != before.RevokedAt {
+		t.Fatal("the first revocation is gone")
+	}
+	for d, want := range map[*device]string{first: Revoked, phone: Revoked, second: Active, third: Active} {
+		if got := h.state(d.kid); got != want {
+			t.Fatalf("%s: %s, not %s", d.kid, got, want)
+		}
+	}
+	// The phone went with the first computer. One that trusts it by its code learns from this that it is out.
+	if status, out := third.revoke(phone.kid); status != 200 {
+		t.Fatalf("one that went with another: %d %v", status, out)
+	}
+	if kid := told.next(t, "device")["kid"]; kid != phone.kid {
+		t.Fatalf("told of %v", kid)
+	}
+	if d, _ := h.srv.store.Device(phone.kid); d.Revocation == nil || d.Revocation.Kid != third.kid {
+		t.Fatalf("its own revocation: %v", d.Revocation)
+	}
+}
+
 func TestOneDeviceThatCanLetOthersInAlwaysStays(t *testing.T) {
 	h := newHub(t, t.TempDir(), nil)
 	owner, node := pair(t, h)
@@ -224,7 +259,7 @@ func TestTheStoreSavesNothingOfARevokedDevice(t *testing.T) {
 	_, _, events := s.AppendEvents("p", node.kid, []NewEvent{{Oid: "1", Event: json.RawMessage("{}")}}, 1)
 	_, doc := s.PutDoc("p", "board", 0, json.RawMessage("{}"), node.kid, 1)
 	_, device := s.UpdateDevice(owner.kid, node.kid, func(*Device) error { return nil })
-	_, revoke := s.Revoke(owner.kid, node.kid, envelope.Envelope{}, 1)
+	_, _, revoke := s.Revoke(owner.kid, node.kid, envelope.Envelope{}, 1)
 	for what, err := range map[string]error{
 		"project": project, "events": events, "document": doc, "device": device, "revocation": revoke,
 		"file": s.PutFile("p", strings.Repeat("a", 32), node.kid, []byte("{}"), now),

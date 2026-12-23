@@ -611,19 +611,25 @@ func (s *Store) active(kid string) bool {
 // Revoke takes a device out, and with it every device it let in, and those let in by them: the computers do
 // the same (trust.ts). All in one step, so that of two devices that revoke each other only the first does.
 // "by" signed it and stays, also when the device taken out had let it in: it is the one the person holds.
-// Returns the ids of those that were active, or an error and nothing is changed.
-func (s *Store) Revoke(kid, by string, env envelope.Envelope, now int64) ([]string, error) {
+// One that is out already stays as it is, with its first revocation: whoever it let in went with it then or stayed
+// on purpose, and another record would hide who said it first. Only one that went with another gets its own now.
+// Returns the ids of those that were active and whether anything changed, or an error and nothing is changed.
+func (s *Store) Revoke(kid, by string, env envelope.Envelope, now int64) ([]string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	target, ok := s.devices[kid]
 	if !ok {
-		return nil, errNotFound
+		return nil, false, errNotFound
 	}
 	if !s.active(by) {
-		return nil, errInactive
+		return nil, false, errInactive
+	}
+	already := target.State == Revoked
+	if already && target.Revocation != nil {
+		return nil, false, nil
 	}
 	out := map[string]bool{kid: true}
-	for grew := true; grew; {
+	for grew := !already; grew; {
 		grew = false
 		for id, d := range s.devices {
 			if !out[id] && out[d.ApprovedBy] && id != by {
@@ -645,10 +651,10 @@ func (s *Store) Revoke(kid, by string, env envelope.Envelope, now int64) ([]stri
 		}
 	}
 	if len(taken) > 0 && active == 0 {
-		return nil, errLastActive
+		return nil, false, errLastActive
 	}
 	if len(taken) > 0 && !change {
-		return nil, errLastToChange
+		return nil, false, errLastToChange
 	}
 	before := map[string]*Device{kid: target}
 	for _, id := range taken {
@@ -657,7 +663,9 @@ func (s *Store) Revoke(kid, by string, env envelope.Envelope, now int64) ([]stri
 	for id, d := range before {
 		next := *d
 		next.State = Revoked
-		next.RevokedAt = now
+		if !already {
+			next.RevokedAt = now
+		}
 		if id == kid {
 			next.Revocation = &env
 		}
@@ -667,10 +675,10 @@ func (s *Store) Revoke(kid, by string, env envelope.Envelope, now int64) ([]stri
 		for id, d := range before {
 			s.devices[id] = d
 		}
-		return nil, err
+		return nil, false, err
 	}
 	sort.Strings(taken)
-	return taken, nil
+	return taken, true, nil
 }
 
 // PutDevice saves a device (whole file rewritten).

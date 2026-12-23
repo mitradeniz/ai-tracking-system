@@ -7,7 +7,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.io.File
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
@@ -269,8 +271,46 @@ class TrustTest {
         // All at once, to a phone that was off meanwhile.
         prefs.map.clear()
         val off = paired()
-        off.hears(*asked, mac.revokes(macbook, now - 800), mac.approves(macbook, now - 900, "node"))
+        off.hears(asked[0], asked[2], mac.revokes(macbook, now - 800), mac.approves(macbook, now - 900, "node"))
         assertEquals(setOf("Mac mini"), off.names())
+        // Two that take each other out: only their own clocks say who was first, so both go.
+        prefs.map.clear()
+        val both = paired()
+        both.hears(*asked, mac.revokes(macbook, now - 800), mac.approves(macbook, now - 900, "node"))
+        assertEquals(emptySet(), both.names())
+    }
+
+    /** Letting in and taking out by clocks that are not all right: the hub and the computers read the same examples. */
+    @Test
+    fun whoIsLeftIsWhatTheComputersSay() {
+        val v = Json.parseToJsonElement(File(generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "protocol/vectors/trust-order.json").exists() }, "protocol/vectors/trust-order.json").readText()).jsonObject
+        val kinds = v.getValue("devices").jsonObject.mapValues { it.value.jsonObject }
+        fun JsonObject.word(name: String) = this[name]?.jsonPrimitive?.content
+        fun JsonObject.words(name: String) = getValue(name).jsonArray.map { it.jsonPrimitive.content }
+        val cases = v.getValue("cases").jsonArray.map { it.jsonObject }
+        assertTrue(cases.size >= 10)
+        for (c in cases + v.getValue("passedOn").jsonArray.map { it.jsonObject }) {
+            val what = c.word("what")!!
+            val all = kinds.keys.associateWith { Dev(it) }
+            val said = c.getValue("said").jsonArray.map { it.jsonObject }.map { s ->
+                val by = all.getValue(s.word("by")!!)
+                val at = now + s.word("at")!!.toLong() * 1000
+                s.word("lets")?.let { by.approves(all.getValue(it), at, kinds.getValue(it).word("kind"), if ("strong" in kinds.getValue(it)) true else null) } ?: by.revokes(all.getValue(s.word("takes")!!), at)
+            }
+            fun left(looks: List<List<Envelope>>): Set<String> {
+                val trust = PhoneTrust(Kept(), me.sealer)
+                for (n in c.words("typed")) assertNotNull(trust.addByCode(listOf(listed(all.getValue(n))), all.getValue(n).code, now))
+                for (look in looks) trust.hears(*look.toTypedArray())
+                return trust.names()
+            }
+            val want = c.words("trusted").toSet()
+            for (i in said.indices) {
+                val turned = said.drop(i) + said.take(i)
+                assertEquals(want, left(listOf(turned)), "$what, from $i")
+                assertEquals(want, left(listOf(turned.reversed())), "$what, back from $i")
+            }
+            if (c in cases) assertEquals(want, left(said.indices.map { said.take(it + 1) }), "$what, one by one")
+        }
     }
 
     /** The list as an app from before these were noted wrote it. */

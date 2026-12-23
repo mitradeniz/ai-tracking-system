@@ -65,9 +65,21 @@ export function CloudDialog({ onClose, onInfo }: { onClose: () => void; onInfo: 
   return (
     <Dialog title={t("cloud_title")} onClose={onClose}>
       {!view && !error && <p className="muted">{t("loading")}</p>}
+      {view?.configBroken && <SettingsBroken />}
       {view && !view.configured && (keyNote(view, t) ? <NoKey view={view} busy={busy} act={act} /> : <Setup busy={busy} act={act} />)}
       {view?.configured ? <Connected view={view} busy={busy} act={act} error={said} /> : said}
     </Dialog>
+  );
+}
+
+/** Above the form to connect: this computer was connected, and its settings are damaged. */
+export function SettingsBroken() {
+  const { t } = useI18n();
+  return (
+    <div className="warn cloud-clock" role="alert">
+      <strong>{t("cloud_configBroken")}</strong>
+      <span className="small">{t("cloud_configBroken_how")}</span>
+    </div>
   );
 }
 

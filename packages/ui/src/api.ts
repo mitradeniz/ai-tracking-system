@@ -348,6 +348,8 @@ export interface CloudView {
   clockOff?: number;
   /** The list of trusted devices cannot be read: nobody is trusted until a device's code is typed again. */
   trustBroken?: true;
+  /** It was set up, but its settings cannot be read: it has to be set up again. */
+  configBroken?: true;
 }
 
 export interface ModelChoice {

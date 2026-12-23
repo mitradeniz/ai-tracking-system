@@ -280,6 +280,9 @@ the person wrote, and shows the next board. Sending `task.answer` again is safe.
   The hub does the same with its registry, in one step, except that the device that signed it stays: a second computer
   can take out the lost first one that had let it in. Who goes with whom stands in `approvedBy` of `GET /devices`; an app says it
   before the person confirms. The cases every implementation holds to: `protocol/vectors/revoke.json`.
+- A device that is out already is not taken out once more: the hub keeps its first revocation and nobody goes with it a second
+  time, so the computer that took out the lost first one stays when a third one does that too. A device that only went with
+  another gets a revocation of its own when somebody signs one, and nothing else changes.
 - **Who may change devices**: a computer, and a *strong* key (it asks for the person each time it signs).
   An approval or a revocation signed by any other key, an ordinary phone's, is refused. One exception: every
   device may revoke itself.
@@ -296,8 +299,18 @@ the person wrote, and shows the next board. Sending `task.answer` again is safe.
 - The hub applies the same rule to its registry (by the `kind` and `strong` of the signed approval), so it
   does not carry out what the computers would refuse. The computers do not rely on that. A refused envelope
   is not kept and not passed on.
-- The hub keeps approvals and revocations. A computer that was off takes them later, in the order they
-  were signed (`iat`), each checked the same way and by itself: one that is broken holds none of the others up.
+- The hub keeps approvals and revocations. A computer that was off takes them later, each checked the same way and by
+  itself: one that is broken holds none of the others up.
+- **Of what stands in one device list, first every approval counts, then every revocation**, whatever the order and the
+  times in them. A revocation counts when its signer was trusted at any time in this, also when that one goes as well: it was
+  right to sign it then, and only its own clock would say that it was too late. So of two that take each other out both go; an
+  honest hub passes on only the first. What a device signed that was out before this list was read does not count. The
+  examples the hub, the computers and the phone hold to, with clocks that are wrong: `protocol/vectors/trust-order.json`.
+- **A computer is never in its own list**: an approval of itself is refused, from whichever row of the hub's list it comes.
+- **One process at a time changes `trust.json`**: the app and `aitrack cloud …` take the lock `trust.json.lock` (it holds the
+  process's number; one that a crash left behind is taken away) from reading the file to replacing it. After a device was taken
+  out by hand the file is read again a moment later: if something wrote the device back it is taken out again, and if it stays,
+  `aitrack cloud untrust` and `revoke` and the app say that it failed.
 - **A revocation is stronger than an approval, whatever the times in them.** They are from the clocks of
   different devices, up to 6 minutes from the order they were signed in. So a key that was taken out, by a revocation or
   by the person, is never brought back by an approval, whenever that was signed; the hub does not let such a key
@@ -328,7 +341,9 @@ the person wrote, and shows the next board. Sending `task.answer` again is safe.
 The manager and automatic dispatch of a project run on the device that holds its `lead` lease: taken for
 30 seconds, renewed every 10. A device stops 5 seconds before its lease runs out, by the wall clock and
 by a clock that never goes back. Without the hub, a computer goes on only when no other device asked for
-the lease in the last day (the hub names them as `seekers`). Only the lead publishes the project's
+the lease in the last day (the hub names them as `seekers`). A computer whose key or settings for the hub (`config.json`)
+cannot be read does the same: it was set up, so it does not take itself for the only one. Its role stands in `lead.json` too, and
+counts then. Only the lead publishes the project's
 documents; events come from the computer they happened on.
 
 ## Documents a computer publishes
@@ -463,7 +478,7 @@ device taken out meanwhile gets none.
 | `DELETE /auth/session` | session | sign out: its streams end too |
 | `GET /devices` | session | the registry, with each approval and revocation envelope and who approved it (`approvedBy`, the hub's word) |
 | `POST /devices/approve` | session | `{envelope}` of type `device.trust` signed by the session's device; must match the key, kind and strength that registered. 403 unless the signer is a computer or has a strong key |
-| `POST /devices/revoke` | session | `{envelope}` of type `device.revoke`. 403 unless the signer is a computer, has a strong key or names itself; 409 when no active device, or none that may approve others, would be left. → `{kid, state, revoked: [ids]}`: those it let in go with it, each with a `device` event of its own that carries this envelope |
+| `POST /devices/revoke` | session | `{envelope}` of type `device.revoke`. 403 unless the signer is a computer, has a strong key or names itself; 409 when no active device, or none that may approve others, would be left. → `{kid, state, revoked: [ids]}`: those it let in go with it, each with a `device` event of its own that carries this envelope. One that is out already: 200 with an empty `revoked` ([Trust](#trust)) |
 | `GET /projects`, `PUT /projects/{id}` | session | list; create or rename `{name}` (`id`: `[a-z0-9][a-z0-9-]{0,63}`, the plan's `project.id`); `507` past 200 projects, or 100 made by this device |
 | `POST /projects/{id}/events` | session | `{events: [{oid, event}]}` (≤ 500, each ≤ 128 KB, closed and signed by the sender for `event:<oid>` of this project: anything else is refused); numbered in arrival order; the same `oid` from the same device is kept once, as long as it is there |
 | `GET /projects/{id}/events?after=&limit=` | session | `{events: [{seq, at, origin, oid, event}], last}`: about 2 MB at a time, ask again until `last`. `seq` grows, with gaps where [older ones were dropped](#what-the-hub-keeps) |
