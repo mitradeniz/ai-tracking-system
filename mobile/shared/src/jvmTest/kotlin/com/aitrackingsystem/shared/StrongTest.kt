@@ -52,6 +52,12 @@ class StrongTest {
         var pair: KeyPair? = null
         val asked = CopyOnWriteArrayList<Confirm>()
         var answer: (Confirm) -> Unit = {}
+        val shown = CopyOnWriteArrayList<Confirm>()
+        var reading: suspend (Confirm) -> Unit = {}
+        override suspend fun show(what: Confirm) {
+            shown += what
+            reading(what)
+        }
         override fun able() = biometry
         override fun publicKeyX963() = pair?.let { x963Of(it.public as ECPublicKey) }
         override fun make() { pair = pair() }
@@ -69,7 +75,10 @@ class StrongTest {
         override fun set(key: String, value: String?) { if (value == null) map.remove(key) else map[key] = value }
     }
 
-    private class Device(val jwk: Jwk, val kind: String, val strong: Boolean, val enc: JsonElement, val name: String, @Volatile var state: String)
+    private class Device(val jwk: Jwk, val kind: String, val strong: Boolean, val enc: JsonElement, @Volatile var name: String, @Volatile var state: String) {
+        @Volatile var approval: Envelope? = null
+        @Volatile var revocation: Envelope? = null
+    }
 
     private val mac = Keys()
     private val macSigner = EnvelopeSigner(mac, mac)
@@ -109,6 +118,7 @@ class StrongTest {
         /** Which key signed each command, and what the computer did. */
         val commands = CopyOnWriteArrayList<Pair<String, JsonObject>>()
         val done = CopyOnWriteArrayList<JsonObject>()
+        val signedAt = CopyOnWriteArrayList<Long>()
         /** The keys the computer noted as strong when the person let them in there. */
         val notedStrong = CopyOnWriteArrayList<String>()
 
@@ -116,7 +126,21 @@ class StrongTest {
         fun approveAtComputer(code: String) {
             val d = devices.values.single { deviceCode(it.jwk) == code }
             d.state = "active"
+            d.approval = macSigner.sign("device.trust", "*", buildJsonObject {
+                put("device", buildJsonObject {
+                    put("kid", deviceId(d.jwk)); put("name", d.name); put("kind", d.kind); put("jwk", Json.encodeToJsonElement(Jwk.serializer(), d.jwk))
+                    if (d.strong) put("strong", true)
+                })
+            }, nowMillis())
             if (d.strong) notedStrong += deviceId(d.jwk)
+            stream.trySend(HubEvent("device", "{}"))
+        }
+
+        /** Taken out by a device's signature, or only by the hub's own word. */
+        fun takesOut(kid: String, by: EnvelopeSigner?) {
+            val d = devices.getValue(kid)
+            d.state = "revoked"
+            d.revocation = by?.sign("device.revoke", "*", buildJsonObject { put("kid", kid) }, nowMillis())
             stream.trySend(HubEvent("device", "{}"))
         }
 
@@ -173,6 +197,7 @@ class StrongTest {
                         val box = Json.decodeFromJsonElement(Box.serializer(), b.getValue("box"))
                         val command = macSealer.unbox("command", me, box)!!.jsonObject
                         commands += me to command
+                        signedAt += p.getValue("iat").jsonPrimitive.content.toLong()
                         val jti = text(p, "jti")
                         val enc = macSealer.encKeyOf(Json.decodeFromJsonElement(Envelope.serializer(), signer.enc), signer.jwk, nowMillis())!!
                         val back = macSealer.box("result:$jti", me, enc, computerDoes(me, command))
@@ -189,10 +214,11 @@ class StrongTest {
                         val waits = devices.getValue(text(d, "kid"))
                         if (waits.kind != text(d, "kind") || waits.strong != (d["strong"]?.jsonPrimitive?.booleanOrNull == true)) return no(409, "strength")
                         waits.state = "active"
+                        waits.approval = e
                     }
                     "POST devices/revoke" -> {
                         if (!changes && text(b, "kid") != me) return no(403, "needs a computer or a strong key")
-                        devices.getValue(text(b, "kid")).state = "revoked"
+                        devices.getValue(text(b, "kid")).also { it.revocation = e }.state = "revoked"
                     }
                     else -> return no(404, path)
                 }
@@ -204,6 +230,8 @@ class StrongTest {
                         for (d in devices.values) add(buildJsonObject {
                             put("name", d.name); put("kind", d.kind); put("state", d.state); put("strong", d.strong)
                             put("jwk", Json.encodeToJsonElement(Jwk.serializer(), d.jwk)); put("enc", d.enc)
+                            d.approval?.let { put("approval", Json.encodeToJsonElement(Envelope.serializer(), it)) }
+                            d.revocation?.let { put("revocation", Json.encodeToJsonElement(Envelope.serializer(), it)) }
                         })
                     })
                 })
@@ -326,7 +354,7 @@ class StrongTest {
         finger.answer = {}
         finger.asked.clear()
         assertTrue(app.answers(right, choice = 0))
-        assertEquals(listOf<Confirm>(Confirm.Answer("T-05", "May it?", "npm publish", "Yes")), finger.asked.toList(), "signed in already: asked once, with what is shown")
+        assertEquals(listOf<Confirm>(Confirm.Answer("landing-page", "claude-a", "T-05", Need.Command, "May it?", "npm publish", "Yes")), finger.asked.toList(), "signed in already: asked once, with what is shown")
         assertEquals(strong, hub.commands.single().first)
         assertNull(app.state.value.notice, "that nothing was sent is not said of the one that was")
         // Each one asks again.
@@ -354,7 +382,7 @@ class StrongTest {
         assertEquals("Pad" to false, found.name to found.computer)
         assertTrue(finger.asked.isEmpty(), "looking asks nobody")
         assertTrue(app.letIn(found))
-        assertEquals(listOf(Confirm.SignIn, Confirm.LetIn("Pad", padSigner.code, false)), finger.asked.toList())
+        assertEquals(listOf(Confirm.SignIn, Confirm.LetIn("Pad", padSigner.code, computer = false, strong = false)), finger.asked.toList())
         val shown = app.wait("it is listed") { s -> s.devices.any { it.kid == padSigner.kid } }.devices.single { it.kid == padSigner.kid }
         finger.answer = { throw NoticeException(Say.NotConfirmed) }
         assertFalse(app.takeOut(shown))
@@ -388,12 +416,112 @@ class StrongTest {
     @Test
     fun aKeyThatAComputerTookOutIsForgotten() {
         val app = withKey()
-        hub.devices.getValue(deviceId(PersonSigner(finger, phone).jwk)).state = "revoked"
-        hub.stream.trySend(HubEvent("device", "{}"))
+        hub.takesOut(deviceId(PersonSigner(finger, phone).jwk), macSigner)
         val s = app.wait("off") { it.strong?.stage == StrongView.Stage.Off }
         assertNull(finger.pair)
         app.wait("told") { it.notice?.say == Say.KeyTakenOut }
         assertEquals(UiState.Stage.Ready, s.stage, "the phone itself stays")
+    }
+
+    @Test
+    fun theHubsWordAloneDeletesNoKey() = runBlocking<Unit> {
+        val app = withKey()
+        val kid = deviceId(PersonSigner(finger, phone).jwk)
+        hub.takesOut(kid, null)
+        val s = app.wait("told") { it.strong?.doubt == true }
+        assertEquals(StrongView.Stage.On, s.strong!!.stage)
+        assertNotNull(finger.pair)
+        assertNull(s.notice, "that it was taken out is not said")
+        // A signature of a key that may not take others out, or that nobody knows, is no better.
+        for (by in listOf(EnvelopeSigner(phone, phone), Keys().let { EnvelopeSigner(it, it) })) {
+            hub.takesOut(kid, by)
+            delay(300)
+            assertNotNull(finger.pair)
+        }
+        // The hub lets it in again: nothing was lost.
+        hub.devices.getValue(kid).let { it.revocation = null; it.state = "active" }
+        hub.stream.trySend(HubEvent("device", "{}"))
+        app.wait("no doubt") { it.strong?.doubt == false && it.strong?.on == true }
+        // The person may delete it, without the hub.
+        hub.takesOut(kid, null)
+        app.wait("told again") { it.strong?.doubt == true }
+        assertTrue(app.turnOffStrong(hereOnly = true))
+        assertNull(finger.pair)
+        app.wait("off") { it.strong?.stage == StrongView.Stage.Off && it.strong?.doubt == false }
+    }
+
+    @Test
+    fun aWaitingKeyIsNotDeletedByTheHubEither() = runBlocking<Unit> {
+        val app = paired()
+        assertTrue(app.setUpStrong("Phone (fingerprint)"))
+        withTimeout(5_000) { while (hub.devices.size < 3) delay(20) }
+        hub.takesOut(deviceId(PersonSigner(finger, phone).jwk), null)
+        app.wait("told") { it.strong?.doubt == true && it.strong?.stage == StrongView.Stage.Waiting }
+        assertNotNull(finger.pair)
+    }
+
+    @Test
+    fun theHubDoesNotSayWhatADeviceIs() = runBlocking<Unit> {
+        val app = withKey()
+        val pad = Keys()
+        val padSigner = EnvelopeSigner(pad, pad)
+        hub.add(padSigner.jwk, "app", false, record(padSigner, Sealer(pad, padSigner.kid)), "Pad", "pending")
+        hub.approveAtComputer(padSigner.code)
+        app.wait("the pad") { s -> s.devices.any { it.name == "Pad" } }
+        // The hub gives the computer the pad's name, and makes it a phone; the pad becomes a computer.
+        hub.devices.getValue(macSigner.kid).name = "Old phone"
+        hub.devices.getValue(padSigner.kid).name = "Mac mini"
+        // And lists a device that nobody approved.
+        val odd = Keys()
+        val oddSigner = EnvelopeSigner(odd, odd)
+        hub.add(oddSigner.jwk, "node", true, record(oddSigner, Sealer(odd, oddSigner.kid)), "MacBook", "active")
+        hub.stream.trySend(HubEvent("device", "{}"))
+        val devices = app.wait("the odd one") { s -> s.devices.any { it.kid == oddSigner.kid } }.devices.associateBy { it.kid }
+        assertEquals(DeviceView(macSigner.kid, "Mac mini", macSigner.code, computer = true, strong = false), devices[macSigner.kid])
+        assertEquals(DeviceView(padSigner.kid, "Pad", padSigner.code, computer = false, strong = false), devices[padSigner.kid])
+        assertEquals(DeviceView(oddSigner.kid, "", oddSigner.code, computer = false, strong = false, known = false), devices[oddSigner.kid])
+        // What a screen says it is does not count when it is taken out.
+        assertTrue(app.takeOut(devices.getValue(padSigner.kid).copy(name = "something else")))
+        assertEquals(Confirm.TakeOut("Pad", padSigner.code, computer = false), finger.asked.last())
+        assertTrue(app.takeOut(devices.getValue(oddSigner.kid)))
+        assertEquals(Confirm.TakeOut(null, oddSigner.code, computer = false), finger.asked.last())
+        // One that is not there any more is not asked about.
+        val before = finger.asked.size
+        assertFalse(app.takeOut(devices.getValue(padSigner.kid)))
+        assertEquals(before, finger.asked.size)
+    }
+
+    @Test
+    fun aComputerThatSaysItIsStrongIsConfirmedAsThat() = runBlocking<Unit> {
+        val app = withKey()
+        val book = Keys()
+        val signer = EnvelopeSigner(book, book)
+        hub.add(signer.jwk, "node", true, record(signer, Sealer(book, signer.kid)), "MacBook", "pending")
+        val found = assertNotNull(app.findDevice(signer.code))
+        assertTrue(found.computer && found.strong)
+        assertTrue(app.letIn(found))
+        assertEquals(Confirm.LetIn("MacBook", signer.code, computer = true, strong = true), finger.asked.last())
+    }
+
+    @Test
+    fun allOfItIsReadBeforeItsTimeRuns() = runBlocking<Unit> {
+        val app = withKey()
+        app.wait("the Mac's board") { it.projects.singleOrNull()?.board != null }
+        var read = 0L
+        finger.reading = {
+            delay(1_200)
+            read = nowMillis()
+        }
+        assertTrue(app.answers(right, choice = 0))
+        assertEquals(finger.asked.last(), finger.shown.last(), "what is read is what is signed")
+        assertTrue(hub.signedAt.last() >= read, "it is made after it was read")
+        // Not read to the end: nothing is signed, and nothing is sent.
+        val asked = finger.asked.size
+        finger.reading = { throw NoticeException(Say.NotConfirmed) }
+        assertFalse(app.answers(right.copy(id = "w_0123456789012345678903"), choice = 0))
+        assertEquals(asked, finger.asked.size)
+        assertEquals(1, hub.commands.size)
+        assertEquals(Say.NotConfirmed, app.wait("told") { it.notice != null }.notice!!.say)
     }
 
     @Test

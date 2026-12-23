@@ -45,7 +45,9 @@ What it does now:
 - **The fingerprint key** (Settings, Android): a second key for giving a chat a right and for approving and removing
   devices. It asks for a fingerprint each time; the dialog says what is confirmed. It is approved on the computer with a
   code of its own and the box "asks for Face ID or a fingerprint". A phone without a safe enough sensor says what
-  cannot be done there. Why it is made so: [the phone's two keys](../docs/cloud/security.md#the-phones-two-keys).
+  cannot be done there. The dialog names the project, the chat, the sort of right and the answer, or the device and what
+  it may do. What it has no room for is read on a page of the app first (`Reader.kt`). A device's name and kind come from the
+  phone's own list; one that is not in it is an "unknown device" with only its code. Why it is made so: [the phone's two keys](../docs/cloud/security.md#the-phones-two-keys).
 - **Projects**, each with its own eye and the computer that manages it, and its **board**, grouped by what the
   tasks do (the hub document `board`). It says when the computer wrote it, in amber when that computer cannot be
   reached or the board is older than a day. A computer writes only when something changed.
@@ -162,7 +164,9 @@ adb shell am start -S -n com.aitrackingsystem.app/.EyeGalleryActivity --es look 
 A debug build has the whole app on the contract's example board (`protocol/vectors/phone.json`), without a hub.
 Nothing is sent: a command only looks as if a computer did it. `--es board board|older|newer` (a computer of today,
 from before, from after), `--es away hub|computer`, `--es clock ahead|behind`, `--es look …`, `--es language tr|en`,
-`--es alerts all|missing` (the notifications' part, with the phone's permissions in place or not).
+`--es alerts all|missing` (the notifications' part, with the phone's permissions in place or not),
+`--es strong none|notsetup|off|waiting|on|doubt|gone` (the fingerprint key; `on` opens the system's real dialog, with a key of the
+example's own) and `--es long yes` (words that the dialog has no room for).
 
 ```sh
 adb shell am start -S -n com.aitrackingsystem.app/.ExampleActivity --es language tr --es board board

@@ -23,16 +23,23 @@ import java.security.spec.ECGenParameterSpec
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** What the system's dialog says, in the app's language. */
-class PersonWords(val title: String, val subtitle: String?, val text: String?, val cancel: String)
-
 /**
  * The key that asks for the person, in the Android Keystore. The Keystore itself, not this app, refuses a signature without a
  * fingerprint (or a face Android counts as safe, "class 3") for exactly that signature: the dialog unlocks one use of the key,
  * for the data given with it. The phone's PIN does not do. A fingerprint added later ends the key, so whoever knows the PIN
- * cannot add theirs and sign with it.
+ * cannot add theirs and sign with it. "reader": where all of it is read when the system's dialog has no room for it; "read"
+ * says in the dialog that this was done.
  */
-class KeystorePersonKey(private val context: Context, private val words: suspend (Confirm) -> PersonWords) : PersonKey {
+class KeystorePersonKey(
+    private val context: Context,
+    private val reader: Reader,
+    private val read: suspend () -> String,
+    private val alias: String = ALIAS,
+    private val words: suspend (Confirm) -> PersonWords,
+) : PersonKey {
+    /** What was read whole last, for the one signature after it. */
+    private var wasRead: PersonWords? = null
+
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     override fun able(): Biometry = when (context.getSystemService(BiometricManager::class.java).canAuthenticate(BIOMETRIC_STRONG)) {
@@ -41,13 +48,13 @@ class KeystorePersonKey(private val context: Context, private val words: suspend
         else -> Biometry.None
     }
 
-    override fun publicKeyX963(): ByteArray? = (store.getCertificate(ALIAS)?.publicKey as? ECPublicKey)?.let(::x963Of)
+    override fun publicKeyX963(): ByteArray? = (store.getCertificate(alias)?.publicKey as? ECPublicKey)?.let(::x963Of)
 
     override fun make() = kept {
-        store.deleteEntry(ALIAS)
+        store.deleteEntry(alias)
         KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
             initialize(
-                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
+                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
                     .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
                     .setDigests(KeyProperties.DIGEST_SHA256)
                     .setUserAuthenticationRequired(true)
@@ -76,13 +83,30 @@ class KeystorePersonKey(private val context: Context, private val words: suspend
 
     override suspend fun sign(data: ByteArray, what: Confirm): ByteArray {
         val signature = Signature.getInstance("SHA256withECDSA")
-        kept { signature.initSign(store.getKey(ALIAS, null) as? PrivateKey ?: throw KeyGone()) }
-        val says = words(what)
+        kept { signature.initSign(store.getKey(alias, null) as? PrivateKey ?: throw KeyGone()) }
+        val says = said(what)
         val unlocked = withContext(Dispatchers.Main) { ask(says, signature) }
         return kept {
             unlocked.update(data)
             unlocked.sign()
         }
+    }
+
+    override suspend fun show(what: Confirm) {
+        wasRead = null
+        val all = words(what)
+        if (all.fits(context.resources.configuration.fontScale)) return
+        reader.read(all)
+        wasRead = all
+    }
+
+    /** For the dialog: all of it, or what is left to say when it was read. Never cut without having been read. */
+    private suspend fun said(what: Confirm): PersonWords {
+        val all = words(what)
+        if (all.fits(context.resources.configuration.fontScale)) return all
+        if (wasRead != all) show(what)
+        wasRead = null
+        return all.short(read())
     }
 
     private suspend fun ask(says: PersonWords, signature: Signature): Signature = suspendCancellableCoroutine { waiting ->
@@ -95,7 +119,7 @@ class KeystorePersonKey(private val context: Context, private val words: suspend
             .setTitle(says.title)
             .apply {
                 says.subtitle?.let { setSubtitle(it) }
-                says.text?.let { setDescription(it) }
+                says.body?.let { setDescription(it) }
             }
             .setAllowedAuthenticators(BIOMETRIC_STRONG)
             // A face is not enough by looking at the phone: the person says yes as well.
@@ -117,7 +141,7 @@ class KeystorePersonKey(private val context: Context, private val words: suspend
             )
     }
 
-    override fun forget() = store.deleteEntry(ALIAS)
+    override fun forget() = store.deleteEntry(alias)
 
     internal companion object {
         const val ALIAS = "aitrack-device-person"
