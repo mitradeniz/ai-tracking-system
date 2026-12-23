@@ -1,6 +1,6 @@
 # Mobile app (Kotlin Multiplatform: iOS and Android)
 
-> **Status: the Android app pairs with a computer and shows its projects.** Tried on an Android 15 emulator
+> **Status: part of 0.3.0, for Android.** Setting it up from the start: [the README](../README.md#-on-your-phone). Tried on an Android 15 emulator
 > against the real hub and the test version of the desktop app: pairing, a wrong code refused, the hub and
 > the computer going away and coming back, both languages, the three looks, type twice as large, what waits for
 > the person coming and going, approving finished work, holding a task back, stopping everything; the chat with the manager (with a stand-in
@@ -187,8 +187,8 @@ charge), and a hub with https (docs/cloud/deploy.md).
    adb -s <the phone's name> install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
    ```
 
-4. **Pair.** Open *AI Tracking System* on the phone and set the hub's address under *Hub address and this phone's
-   name*. Type the computer's code (on the computer: Settings → Cloud), then type the phone's code on the computer,
+4. **Pair.** Open *AI Tracking System* on the phone and, under *Hub address and this phone's name*, put your own
+   hub's address in place of the one that is there. Type the computer's code (on the computer: Settings → Cloud), then type the phone's code on the computer,
    under *Approve a device*. Type each code from the screen of the device it belongs to. The eye opens. Once the
    computer shows *Revoke* next to the phone, it is approved: do not press it. When the phone says that the hub has
    too many requests, wait: it goes on by itself (the phone and the computer at home share the hub's limit).
@@ -218,19 +218,19 @@ adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
 adb shell am start -n com.aitrackingsystem.app/.MainActivity
 ```
 
-**Trying it with a hub on this computer.** A debug build may talk to `10.0.2.2` (this computer, seen from the
-emulator) without https; a release build may not. The computer's side is the test version, never the
-installed app ([test version](../docs/test-version.md)):
+**Trying it with a hub on this computer.** A debug build may talk to `localhost` (and to `10.0.2.2`, this computer seen
+from an emulator) without https; a release build may not. `adb reverse` carries the phone's `localhost` to this computer,
+for a phone on the cable as for an emulator. The computer's side is the test version, never the installed app
+([test version](../docs/test-version.md)). In the repository's folder, each in a terminal of its own:
 
 ```sh
-(cd hub && go run . -addr 127.0.0.1:4480 -id 10.0.2.2 -data /tmp/try-hub)   # the setup code: /tmp/try-hub/setup-code
-npm run build && node packages/server/dist/cli.js cloud init --data-dir /tmp/try-mac --hub http://127.0.0.1:4480 \
-  --hub-id 10.0.2.2 --name "Mac mini" --setup-code <setup code>
-AITRACK_DATA_DIR=/tmp/try-mac npm run desktop:test
+(cd hub && go run . -data /tmp/aitrack-hub)   # the setup code: /tmp/aitrack-hub/setup-code
+npm run desktop:test
+adb reverse tcp:8080 tcp:8080
 ```
 
-On the phone: *Hub address and this phone's name* → `http://10.0.2.2:4480`. The computer's code is in
-Settings → Cloud, or in `cloud status --data-dir /tmp/try-mac`.
+The hub's address is `http://localhost:8080` on both: in the test version under Settings → Cloud with the setup code, on
+the phone under *Hub address and this phone's name*.
 
 In Android Studio: open `mobile/` and run the `androidApp` configuration.
 

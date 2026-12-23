@@ -1,6 +1,8 @@
-# Cloud branch — progress
+# Cloud version: progress
 
 Newest first. Plan and decisions: docs/cloud/README.md; the person's plan notes are outside the repo.
+
+- **0.3.0: the README has the phone and the hub** (`README.md`, `README.tr.md`: what it does, a drawing of the parts, how to set it up, security in short, what was tried and what was not, the license), the cloud documents say what is there now, and the changelog and the version numbers are closed at 0.3.0. The steps were followed from an empty folder: the server's script in a fresh Ubuntu 24.04 container, and without a server with the test version, a hub on `localhost` and an emulator, up to an answer from the phone that reached its chat. The pictures (`docs/images/phone.png`, `cloud.png`, `hero-*.png`) show only the example project, in the test version, with stand-ins for the chats and the manager.
 
 - **The logo is the Eye of Ra with a sprayed .ai**, its a the circled A, chosen by the person among four and in place of the black flag: the same files (`apps/desktop/build/icon.*`, `packages/ui/public/favicon.svg`, `mobile/androidApp/src/main/res/drawable/ic_launcher_*.xml`). At 16 and 32 pixels the circled A stands alone, with the eye as its bar; the phone's notification icon (`ic_notice.xml`), which still was the first logo's triangle, is that drawing in one color.
 - **The phone is told when a chat's window starts or stops working** (`packages/server/src/runners/runs.ts`): a hook, or the look at the window's screen, changed that without announcing it when the state of its run stayed the same, so the board went out only with the next change. It is set in one place now, which announces it when it changes and not with each tool the chat uses. The test of the phone's task screen waits until nothing is left to be told before the hook comes; without this it passed or failed by how busy the computer was.

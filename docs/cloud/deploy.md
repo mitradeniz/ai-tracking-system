@@ -10,11 +10,11 @@ Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the wo
 
 1. **Server.** Lightsail → *Create instance*: region Frankfurt, *Linux/Unix*, *OS Only*, **Ubuntu 24.04 LTS**,
    the plan with 1 GB (7 dollars a month; building the hub needs about 150 MB of memory). Under *Add launch
-   script* paste these lines, with your own host name if it is another one:
+   script* paste these lines, with your own host name in place of `hub.example.com`:
 
    ```sh
    #!/bin/sh
-   export HUB_HOST=hub.aitrackingsystem.com
+   export HUB_HOST=hub.example.com
    curl -fsSL --retry 10 --retry-all-errors -o /root/aitrack-setup.sh \
      https://raw.githubusercontent.com/mitradeniz/ai-tracking-system/cloud/deploy/server-setup.sh &&
      bash /root/aitrack-setup.sh
@@ -43,7 +43,11 @@ Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the wo
    type it on an active computer: Settings → Cloud → Approve a device (or `aitrack cloud approve
    <code>`). Take it from the device's own screen, not from anywhere else. Another computer needs your word
    that it is one, as computers may let devices in and take them out: tick *That device is a computer* (or add
-   `--computer`). Then do the same on the new one with the code of the first.
+   `--computer`). Then do the same on the new one with the code of the first. For a phone leave it unticked; how
+   the app gets onto the phone: [mobile/README.md](../../mobile/README.md#on-your-own-phone).
+
+Steps 1, 5 and 6 were run on 23 December 2026 on a fresh Ubuntu 24.04 in a container, with a certificate of its own
+in place of a public one: under 4 minutes to a hub that answers, and the update (below) in half a minute.
 
 By hand, on any server with Docker: copy `hub/` and `deploy/`, then
 
@@ -61,7 +65,7 @@ The same three commands, with newer files, bring it up to date.
 
 ## Only inside Tailscale (no public port)
 
-Install Tailscale on the server, your computers and your phone. On the server, run only the `hub`
+This way is written down and was not tried yet. Install Tailscale on the server, your computers and your phone. On the server, run only the `hub`
 service (no Caddy), publish it on `127.0.0.1:8080`, and let Tailscale give it HTTPS:
 
 ```sh
@@ -107,9 +111,19 @@ and your computers do nothing for it all the same. Take it out again when there 
 
 ## Trying it on one computer
 
+No server and no domain: the hub runs on your computer, and only that computer can reach it. In the repository's folder:
+
 ```sh
-cd hub && go run . -data /tmp/aitrack-hub -id localhost     # prints where the setup code is
-aitrack cloud init --hub http://127.0.0.1:8080 --hub-id localhost --name "This Mac" --setup-code "$(cat /tmp/aitrack-hub/setup-code)"
+(cd hub && go run . -data /tmp/aitrack-hub)     # leave it running; the setup code is in /tmp/aitrack-hub/setup-code
+npm install && npm run desktop:test             # in a second terminal: the test version, with data of its own
 ```
 
-Then restart the app: it connects, sends its projects' events and listens for commands.
+In the test version: Settings → Cloud, the address `http://localhost:8080` and the setup code. A phone on the cable, or an
+emulator, reaches the same hub after
+
+```sh
+adb reverse tcp:8080 tcp:8080
+```
+
+with the same address, `http://localhost:8080`, in a debug build of the app (a release build takes only https). It
+works for as long as the cable is in. To start over, stop both and delete `/tmp/aitrack-hub` and `~/.aitrack-test`.

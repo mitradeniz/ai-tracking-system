@@ -7,7 +7,7 @@
 **Mission control for a swarm of AI coding chats.**
 Local. Masterless. Watched over by Ra.
 
-![version](https://img.shields.io/badge/version-0.2.0-f5f4ef?style=flat-square&labelColor=111111)
+![version](https://img.shields.io/badge/version-0.3.0-f5f4ef?style=flat-square&labelColor=111111)
 ![platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-f5f4ef?style=flat-square&labelColor=111111)
 ![agents](https://img.shields.io/badge/runs-Codex%20%C2%B7%20Claude%20Code%20%C2%B7%20Copilot%20%C2%B7%20Antigravity-f5f4ef?style=flat-square&labelColor=111111)
 ![local first](https://img.shields.io/badge/runs%20on-127.0.0.1-8fcfa6?style=flat-square&labelColor=111111)
@@ -25,7 +25,8 @@ $ cat /etc/manifesto
   the board knows.             every task says why it waits. every problem comes with its fix.
   sleep. ra keeps watch.       an AI CLI answers, approves and re-plans while you are away.
   you speak, ra goes quiet.    write to a chat yourself and its task is yours until you hand it back.
-  127.0.0.1 or nothing.        no account. no cloud. no telemetry. the plan is a file you commit.
+  127.0.0.1 by default.        no account. no telemetry. the plan is a file you commit.
+  a phone? your own hub.       a small server of yours carries it, closed. it cannot read a word.
 ```
 
 <details>
@@ -39,6 +40,7 @@ $ cat /etc/manifesto
 - [First run](#-first-run)
 - [Chats that run themselves](#-chats-that-run-themselves)
 - [When it breaks](#-when-it-breaks)
+- [On your phone](#-on-your-phone)
 - [How it works](#-how-it-works)
 - [Reporting from a chat](#-reporting-from-a-chat)
 - [Make it yours](#-make-it-yours)
@@ -47,6 +49,7 @@ $ cat /etc/manifesto
 - [FAQ](#-faq)
 - [Down the stack](#-down-the-stack)
 - [Roadmap](#%EF%B8%8F-roadmap)
+- [License](#-license)
 
 </details>
 
@@ -76,7 +79,7 @@ Flip the **Manager** switch and hand the project to an AI CLI you choose — for
 - **models at work** — every running chat, its task, its last step, its timer
 - **what they watch** — *Waiting for CI*, *CI queued*, *Merging*, *Tests & build*, *Deploying*, *Device test*
 - **progress**, **errors**, **latest news**, and what it **approved** and why
-- **write to it** right there: "approve CLC-02", "tell Claude B to go on" — it acts and answers
+- **write to it** right there: "approve T-05", "tell Claude A to go on" — it acts and answers. Attach images; change or take back a message that waits; **■** stops the answer
 - tabs when several projects run; a red **!** on the one that broke
 
 Three skins: green hologram, the Eye of Ra in black glass, white liquid glass.
@@ -157,11 +160,12 @@ Switch on **Auto-dispatch** and free chats start their ready tasks on their own;
 | 🪟 **Floating window** | The swarm on top of every app, one click to act. |
 | 🧩 **Panels and layouts** | Build your own screens; black and white, colour only where status speaks. |
 | 🔄 **One-click updates** | On macOS the app updates itself from your clone. |
+| 📱 **Your phone** | An Android app shows what waits for you and takes your answer, over a small server of your own that cannot read it — [below](#-on-your-phone). Optional. |
 | 🔌 **Works with any chat** | Chats you run by hand report over HTTP, a CLI, an inbox file, a pasted block or a hook. |
 
 ## 📦 Jack in
 
-`>_ no account. no cloud. just your machine.`
+`>_ no account. just your machine.`
 
 | You need | Why |
 | --- | --- |
@@ -330,6 +334,125 @@ Everything else: **[docs/agent-runners.md](docs/agent-runners.md)**.
 </tr>
 </table>
 
+## 📱 On your phone
+
+`>_ leave the desk. keep the swarm.`
+
+An **Android app** shows what waits for you and takes your answer. Between it and your computer is the **hub**: a small server that you run yourself. No Google push, no other service. All of this is optional: without a hub the app works as it always did.
+
+<img src="docs/images/phone.png" alt="Four screens of the phone app with the example project: the eye with a question and its options as buttons; the task with that question, why it waits and what its chat wrote; the project's board; the conversation with the manager" width="100%">
+
+- **What waits for you** is under the eye: the question, its options as buttons, the recommended one filled. Approve finished work, or send it back in words.
+- **Every project and task**: what its chat wrote last, write to it, look at it later, bring its window to the front on the computer, stop it.
+- **The manager**: the same conversation as in the eye, with images from the camera or your photos.
+- **Notifications** while the app is closed, if you want them. The lock screen says only that something waits.
+- **Stop everything**, on every computer that can be reached.
+
+```mermaid
+flowchart LR
+    subgraph home["Your computers"]
+      D["🖥️ Desktop app<br/>chats · board · Ra<br/>decides which device it obeys"]
+    end
+    subgraph server["Your server"]
+      H["Hub, behind Caddy (HTTPS)<br/>passes on what it cannot read"]
+    end
+    subgraph hand["Your hand"]
+      P["📱 Android app<br/>its keys stay on the phone"]
+    end
+    D -- "board, conversation, results" --> H
+    H -- "board, conversation, results" --> P
+    P -- "commands: answer, write, stop" --> H
+    H -- "commands" --> D
+```
+
+The AI chats and the manager run on your computers, never on the server. Everything on the arrows is signed by the device that sent it and closed for the devices you approved.
+
+### Set it up
+
+| You need | |
+| --- | --- |
+| **A server and a domain name** | Any Ubuntu 24.04 server with 1 GB of memory: at AWS Lightsail about 7 dollars a month. |
+| **The desktop app** | [Installed](#-jack-in) on your computer. |
+| **An Android phone** | Android 12 or newer, and a USB cable that carries data. The app is in no store: you build it and put it on the phone. |
+| **To build it** | JDK 17 or newer and the Android SDK with platform 37.1. [Android Studio](https://developer.android.com/studio) installs both. |
+
+**1 · The hub.** Create the server with these lines as its launch script, with your own name in place of `hub.example.com`, or run them on it as root:
+
+```sh
+#!/bin/sh
+export HUB_HOST=hub.example.com
+curl -fsSL --retry 10 --retry-all-errors -o /root/aitrack-setup.sh \
+  https://raw.githubusercontent.com/mitradeniz/ai-tracking-system/cloud/deploy/server-setup.sh &&
+  bash /root/aitrack-setup.sh
+```
+
+Point a DNS `A` record with that name at the server's address, open its ports 80 and 443 to everyone, and SSH only to yourself. After 5 to 10 minutes `https://hub.example.com/v1/health` answers `{"ok":true,…}`; if the DNS record came later than the hub, run `sudo docker restart aitrack-caddy-1` once. On the server, `sudo aitrack-hub-code` prints the code for your first device; it works once. Every click at Lightsail, updates and backups: [docs/cloud/deploy.md](docs/cloud/deploy.md).
+
+**2 · Your computer.** In the desktop app: **Settings → Cloud → Open**. Type the hub's address (`https://hub.example.com`), a name for this computer and the setup code, then **Connect**. The screen now shows this computer's own code.
+
+<img src="docs/images/cloud.png" alt="Settings → Cloud: connected to the hub, the code of this computer, the field to approve a device, and the approved phone in the list of devices" width="560">
+
+**3 · Your phone.** Turn on USB debugging on the phone and plug it in ([how](mobile/README.md#on-your-own-phone)). Then, in a terminal:
+
+```bash
+git clone https://github.com/mitradeniz/ai-tracking-system.git
+cd ai-tracking-system/mobile
+./gradlew :androidApp:assembleDebug
+adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
+```
+
+If Gradle finds no Java or no SDK: `JAVA_HOME` is Android Studio's own Java (on a Mac `/Applications/Android Studio.app/Contents/jbr/Contents/Home`), `ANDROID_HOME` the SDK (on a Mac `~/Library/Android/sdk`), and `adb` is in its `platform-tools`.
+
+Open **AI Tracking System** on the phone. Under *Hub address and this phone's name* put **your** hub's address in place of the one that is there. Type the computer's code and press **Connect**. Now type the phone's code on the computer, under **Approve a device**, leave *That device is a computer* unticked, and press **Approve**. The eye opens. Take each code only from the screen of the device it belongs to.
+
+<details>
+<summary><b>See it first, without a server</b></summary>
+
+With [Go](https://go.dev/dl/) on your computer, the hub runs there and the phone reaches it through the cable:
+
+```bash
+git clone https://github.com/mitradeniz/ai-tracking-system.git
+cd ai-tracking-system
+(cd hub && go run . -data /tmp/aitrack-hub)       # leave it running; the setup code is in /tmp/aitrack-hub/setup-code
+```
+
+In a second terminal, in the same folder:
+
+```bash
+npm install && npm run desktop:test               # the test version: data of its own, only the example project
+```
+
+And in a third one, once the app from step 3 is on the phone (or on an emulator):
+
+```bash
+adb reverse tcp:8080 tcp:8080
+```
+
+Then steps 2 and 3 as above, with `http://localhost:8080` as the hub's address on both. It works for as long as the cable is in and the hub runs.
+
+</details>
+
+### Security in short
+
+- **The hub cannot read** your tasks, conversations, images or commands: they are encrypted for the devices you approved (P-256, AES-256-GCM).
+- **The hub cannot give orders.** Your computer does only what a device it trusts has signed, once, and nothing older than five minutes. Trust comes from the code you typed, never from the hub.
+- **A lost phone** is taken out on the computer (**Revoke**). Its key cannot be copied off the phone, and what is written afterwards is closed without it.
+- **Risky things ask for a finger.** Giving a chat a right and letting a device in or out take the computer, or a second key on the phone that wants your fingerprint each time.
+- **What the hub does see**: device names, project ids, when and how much is sent, and from which address.
+- **What this does not stop**: a chat with full access runs as you, and could take your computer's keys. Nobody outside the project has reviewed the protocol yet.
+
+More: [docs/cloud/security.md](docs/cloud/security.md) · [the protocol](docs/cloud/protocol.md).
+
+### What was tried, and what was not
+
+| | |
+| --- | --- |
+| **These steps** | Followed from an empty folder on 23 December 2026: the server's script on a fresh Ubuntu 24.04 in a container, with a certificate of its own instead of a public one; the way without a server with the desktop app's test version on a Mac and an Android 15 emulator. |
+| **A real phone** | A Xiaomi with Android 12 and a real server: pairing, answering, writing to the manager with an image, stopping, changing networks, notifications with the phone locked. [The whole list](mobile/README.md). |
+| **When things go wrong** | [Eleven scenarios](docs/cloud/trial.md) with a real hub: it dies, the computer sleeps, clocks are wrong, the network is slow, a disk is full, a command comes twice. |
+| **Not tried** | A computer with Windows or Linux on the hub, beyond the automatic tests. A Mac that really sleeps (the trial stands in for it). The way over Tailscale. The phone app with a screen reader, and its use of the battery over a night. |
+| **Not there yet** | An iPhone app: its code has never been compiled. One board for several computers: today each has its own, and they agree on who manages. |
+
 ## 🧭 How it works
 
 `>_ the plan is the program. the agents are the processes. you are root.`
@@ -446,9 +569,10 @@ On Windows and Linux, <kbd>Ctrl</kbd> instead of <kbd>⌘</kbd>.
 | `npm run desktop` | Build everything and start the desktop app. |
 | `npm run serve -- [files…]` | Tracker and web UI on `127.0.0.1:4317` (`--port`, `--data-dir`). |
 | `npm run dev:web` | Development: tracker with reload plus the Vite dev server. |
+| `npm run desktop:test` | The desktop app from this folder, beside the installed one, with [data of its own](docs/test-version.md). |
 | `npm run dist` | Installers with electron-builder. |
 | `npm run install:mac` / `npm run update:mac` | The installer / updater, from the terminal. |
-| `npm test` · `npm run typecheck` | Tests (Vitest) and TypeScript checks. |
+| `npm test` · `npm run typecheck` · `npm run test:hub` | Tests (Vitest), TypeScript checks, the hub's tests (Go). |
 | `npm run validate -- <files…>` | Validate `.aitrack` files. |
 
 Environment: `AITRACK_PORT` (`4317`), `AITRACK_DATA_DIR` (`~/.aitrack`), `AITRACK_SERVER` (reporter CLI).
@@ -462,14 +586,17 @@ packages/server     local tracker: event log, inbox, agent runners, hooks, the m
 packages/ui         React UI: panels, layouts, floating window, Ra; English and Turkish
 packages/reporter   aitrack-report CLI for agents, zero dependencies
 apps/desktop        Electron shell: windows, floating window, the eye, in-app updates
-schema/ examples/ docs/
+hub/ deploy/        the hub (Go, standard library only) and what puts it on a server
+mobile/             the Android app (Kotlin, Compose Multiplatform)
+protocol/           examples that the TypeScript, Go and Kotlin code are all tested against
+schema/ examples/ scripts/ docs/
 ```
 
 </details>
 
 ## 💾 Where your data lives · Security
 
-`>_ 127.0.0.1 or nothing. reports are data. data never runs.`
+`>_ 127.0.0.1 by default. reports are data. data never runs.`
 
 | What | Where |
 | --- | --- |
@@ -477,9 +604,11 @@ schema/ examples/ docs/
 | Task status (event log) | `~/.aitrack/events/` |
 | Run settings, run output, the manager's log | `~/.aitrack/runners.json`, `~/.aitrack/runs/`, `~/.aitrack/manager/` |
 | Control token | `~/.aitrack/control-token` |
+| The hub's address, the devices you trust | `~/.aitrack/cloud/`, only when you connect a hub; on a Mac the keys are in the Keychain |
 | Layouts, appearance, saved prompts | Inside the app, on this computer |
 
-- The tracker listens on **127.0.0.1 only**, refuses foreign `Host` headers and cross-origin writes. It sends nothing anywhere; update checks talk only to GitHub through `git`.
+- The tracker listens on **127.0.0.1 only**, refuses foreign `Host` headers and cross-origin writes. Update checks talk to GitHub through `git`; nothing else goes out unless you connect a hub.
+- **With a hub** the app calls your server, nobody calls in: [what is closed, and what the hub still sees](#security-in-short).
 - Starting agents needs the **control token**; run settings never go into project files.
 - Reports are data: they change task status and are shown as text, never executed.
 - Never put secrets in `.aitrack` files or reports — the file is meant to be committed.
@@ -522,6 +651,13 @@ No. **Send** runs the `claude` CLI (Claude Code) in the project's folder with th
 <summary><b>A chat stops at "permission denied" or "working folder not found".</b></summary>
 
 *Permission denied:* its access level did not allow a step — the problem lists each refused step with **Allow and continue**. *Working folder not found:* the plan names a code folder that is not on this computer — **Create the folder** or pick another in **Project settings → Code folder**.
+
+</details>
+
+<details>
+<summary><b>Do I need the hub? Can you see my projects?</b></summary>
+
+No, and no. Without a hub the app works as it always did, on this computer. The hub is only for the phone and for further computers, it runs on a server of yours, and we run none for you. What passes through it is closed for the devices you approved.
 
 </details>
 
@@ -569,7 +705,7 @@ Nobody rules a pipeline. Every chat runs in its own session, its own folder, its
 
 The truth is not the state but the story of how it got there. The board is only the log's replay.
 
-**`0x04` · the loopback** — `inet 127.0.0.1` ◀ the only address it listens on. No account, no cloud, no telemetry.
+**`0x04` · the loopback** — `inet 127.0.0.1` ◀ the only address it listens on. No account, no telemetry. For the phone it calls out to your hub; nothing calls in.
 
 **`0x05` · the commons** — The plan is source: one JSON file in your repository, readable, diffable, forkable. Whoever has the file has the project.
 
@@ -599,9 +735,18 @@ Many minds, one plan, no master. **Autonomy for the work. Sovereignty for the hu
 - [x] Computer use in Terminal windows, usage limits, look at it later
 - [x] One-click updates on macOS, new project wizard, plan editor, disk image
 - [x] Show window, have the manager check, watch and ask at once
+- [x] The phone: an Android app over a hub of your own, end-to-end encrypted
+- [ ] Several computers on one board (0.4.0)
+- [ ] The phone app on an iPhone
 - [ ] Signed and notarized releases on GitHub Releases (no clone, no Node.js)
 - [ ] One-click updates on Windows and Linux
 - [ ] Update channels: `stable` and `beta`
+
+## 📜 License
+
+`>_ take it. change it. share it. just don't sell it back as a rival.`
+
+[Functional Source License 1.1, ALv2 Future License](LICENSE.md) (`FSL-1.1-ALv2`). You may use, read, change and share the app and the hub, also at work and for your clients. You may not offer them to others as a commercial product or service that competes with this one. Each version becomes [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) two years after its release. The license's text is what counts, not this summary.
 
 ---
 
@@ -614,6 +759,6 @@ Many minds, one plan, no master. **Autonomy for the work. Sovereignty for the hu
 
 <sub>Ⓐ ░▒▓ built by humans and their agents, for agents and their humans ▓▒░ Ⓐ</sub>
 
-Version 0.2 · the file format is versioned and stays backward compatible within a major version · [License](LICENSE.md): [FSL-1.1-ALv2](https://fsl.software), free to use and change, not to sell as a competing product; each version becomes Apache-2.0 after two years · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+Version 0.3 · the file format is versioned and stays backward compatible within a major version · [License](LICENSE.md): [FSL-1.1-ALv2](https://fsl.software) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 </div>
