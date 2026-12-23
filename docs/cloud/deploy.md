@@ -104,6 +104,27 @@ When it says less than `go1.27.5`, update. A server that was set up before this 
 `sudo aitrack-hub-update` with "The hub needs Go 1.27.5 or newer": that run still goes by the old script, which does not
 fetch Go anew. Run it once more.
 
+## Events of earlier versions
+
+Computers with a version from before December 2026 sent events with all their texts, closed for your devices. Now an
+event carries [no text](protocol.md#events), but the hub keeps the old ones: it cannot read them, and small new ones
+hardly ever push them out. No app shows them and every computer has its own, so they can go. **This deletes data:
+do it yourself, once, and not before every computer has the new version**, as an older one goes on sending whole events.
+
+```sh
+sudo docker stop aitrack-hub-1
+E="$(sudo docker volume inspect -f '{{.Mountpoint}}' aitrack_hub-data)/events"
+sudo ls -l "$E"                                        # one .jsonl file per project, and nothing else
+sudo find "$E" -maxdepth 1 -name '*.jsonl' -delete
+sudo docker start aitrack-hub-1
+```
+
+Devices, documents and keys stay, everything reconnects by itself, and new events are numbered from 1. Tried on a hub
+on a computer, by removing the same files; the commands themselves were not run on a server yet. Snapshots
+from before have the old events until they are a week old. The manager's earlier states go by themselves,
+after 100 changes at the latest. If a password or a key once stood in a chat's report, change it: a device
+may have kept what it could open.
+
 ## When the disk is full
 
 The hub goes on and answers what it cannot save with an error; the computers send it again by themselves when there

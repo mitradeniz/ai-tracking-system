@@ -183,7 +183,8 @@ is for it, is valid, was not seen before, and its own policy allows it (`~/.aitr
 default, without that file: every low action). A file that leaves `allow` out, because it only names
 `projects`, stands for the commands there were before the task screen: whoever wrote one narrowed what this
 computer takes, so newer commands are taken only when the file names them. A file that has any field but `allow` and
-`projects`, or cannot be read, allows nothing but `ping`. The outcome goes back to the sender and into the computer's own log
+`projects`, or cannot be read, allows nothing but `ping`. `projects` also says [what the devices are told
+about](#which-projects-go-out). The outcome goes back to the sender and into the computer's own log
 (`~/.aitrack/cloud/commands.jsonl`).
 
 ### A message to the manager
@@ -336,8 +337,28 @@ Closed as above. A computer publishes, when they change:
 
 - `board`: what every task is doing and what waits for the person, computed by the app's own rules, so the
   phone shows it without them (below).
-- `manager`: `{v, enabled, provider, running, live?, log: [{id, state, trigger, startedAt, endedAt?, message?, reply?, summary?, error?}], left, queued?}`; a run has `messages: [{id, text, at, images?, edited?, brief?}]`, and `queued` lists the messages it has not read.
+- `manager`: `{v, enabled, provider, running, live?: {startedAt, acting?}, log: [{id, state, trigger, startedAt, endedAt?, message?, reply?, summary?, error?}], left: [{task, message}], queued?}`; a run has `messages: [{id, text, at, images?, edited?, brief?}]`, and `queued` lists the messages it has not read.
 - `plan`: the plan itself (next step). Its full history is kept; other documents keep their last 10 revisions.
+
+### Which projects go out
+
+Every project the computer has, unless `policy.json` names some in `projects`: then only these, by the same list
+that commands go by. Of the others no event, board or conversation goes out. What a phone would go on showing of
+one that was left out later is replaced, by the computer that manages it, with an empty `board` and `manager`,
+within about 10 seconds; the revisions before that go when the hub [drops them](#what-the-hub-keeps), and its
+earlier events stay. The hub still learns the project's id, for the lease that keeps two computers from managing it
+at once. A `policy.json` that cannot be read may have named fewer: nothing goes out until it is repaired, what is on
+the hub stays, and the app says so.
+
+### Events
+
+An event is `{id, type, task?, agent?, ts?, source?}`: what happened to which task, when, by which chat, and
+whether a run, a hook or the app wrote it. **Nothing that anybody wrote is in it**: every device the
+computer trusts can open events, and no device shows them today; the phone has its texts from `board`, cleaned. The
+fields are named one by one in `eventDoc` (`packages/server/src/cloud/node.ts`), so one that comes later stays on the
+computer until somebody lets it out. A computer that needs more of another one's events will need a key that only
+computers get. Versions until December 2026 sent events whole:
+[what to do about those](deploy.md#events-of-earlier-versions).
 
 ### `board`
 
@@ -393,11 +414,12 @@ reads that question in the window itself, and a permission that the chat named w
 sandbox the app only guessed, full access and trust in a folder have none. Options that would read the same
 once a path is cut are left out too, also when nothing is `strong`.
 
-**What never goes in**: prompts, the plan's texts (a task's description, instructions, acceptance), the `fix` of
+**What never goes in**, here, in the texts of `manager` and in the `detail` of a command's result: prompts, the plan's texts (a task's description, instructions, acceptance), the `fix` of
 a problem, what an option tells the chat (`reply`), environment variables and keys. A path on the computer in
 somebody's words is cut to its last part, and `•••` stands where a value or a key was. They are found by how they
 look (`packages/server/src/cloud/words.ts`), before the text is cut to its length: a second line behind the
-encryption, not a promise that every secret is known as one.
+encryption, not a promise that every secret is known as one. Only what the person wrote to the manager stays as it is
+(`message`, `messages`, `queued`): the phone changes a message, or sends it again, from what stands there.
 
 What waits is part of `board` and not a document of its own: a question and its task are always of the same
 moment and under one signature, and the hub, which sees documents' names and when they change, does not learn
