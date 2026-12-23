@@ -642,7 +642,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         }
     }
 
-    override suspend fun act(project: String, task: String, action: String) = act(project, task, action, TaskArgs.of(task))
+    override suspend fun act(project: String, task: String, action: String) = act(project, task, action, TaskArgs.of(task), if (action == "task.show") Say.Shown else Say.Done)
 
     override suspend fun reply(project: String, task: String, text: String): Boolean {
         if (text.length > MAX_REPLY_CHARS) return false.also { say(Say.TooLong) }

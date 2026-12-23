@@ -30,6 +30,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The phone app (in progress) showed the reasons that the computer writes itself (stopped, usage limit, app closed) in English in the Turkish app. After *Open its window* it says that the window is in front on the computer.
 - The phone app (in progress) gave up pairing with "too many requests" when the computer in the same home had used up the hub's limit for that network. It says so, waits and goes on by itself, and asks the hub half as often while it waits for your approval. Until the first board comes it says that the board is on its way.
 - The phone app (in progress) could go on trusting a device that was removed while the phone was connecting, and took another phone you had approved for a computer: it was in the list of computers, and a board it wrote was shown.
 - Cloud (in progress): a computer could go on trusting a device that had been removed, when the removal came while it was connecting, while the hub was busy, or at the same moment as another change to its list.

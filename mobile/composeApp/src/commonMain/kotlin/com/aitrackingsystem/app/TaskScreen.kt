@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.BoardTask
 import com.aitrackingsystem.shared.ProjectView
+import com.aitrackingsystem.shared.Reason
 import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.busyKey
@@ -51,7 +52,7 @@ fun TaskScreen(view: ProjectView, task: BoardTask, state: UiState, desk: Desk) =
     for (w in asks) WaitingPanel(view, w, task, state, desk)
     task.later?.let { l -> epochMs(l.at)?.let { Fact(stringResource(Res.string.task_held), listOfNotNull(clockText(it), l.note).joinToString("\n")) } }
     // A question says it already.
-    if (task.reason != null && asks.none { it.question == task.reason }) Fact(stringResource(Res.string.task_reason), task.reason!!)
+    if (task.reason != null && asks.none { it.question == task.reason }) Fact(stringResource(Res.string.task_reason), reasonText(task.reason!!))
     if (task.waitsFor.isNotEmpty()) Fact(stringResource(Res.string.task_waits_for), task.waitsFor.joinToString("\n") { id -> listOfNotNull(id, board?.tasks?.find { it.id == id }?.title).joinToString(" · ") })
     task.last?.let { Fact(stringResource(Res.string.task_last), it) }
     task.at?.let { epochMs(it) }?.let { Small(stringResource(Res.string.task_changed, ago(it))) }
@@ -83,6 +84,16 @@ fun partName(part: RingPart) = when (part) {
     RingPart.Run -> Res.string.group_run
     RingPart.Wait -> Res.string.group_wait
     RingPart.Done -> Res.string.group_done
+}
+
+/** Why a task stands still: the computer's own reasons in the phone's language, a chat's as it wrote them. */
+@Composable
+fun reasonText(text: String): String = when (val r = Reason.of(text)) {
+    Reason.Stopped -> stringResource(Res.string.reason_stopped)
+    Reason.AppClosed -> stringResource(Res.string.reason_closed)
+    Reason.YourReply -> stringResource(Res.string.reason_reply)
+    is Reason.Limit -> stringResource(Res.string.reason_limit, r.cli, clockText(r.until))
+    is Reason.Own -> r.text
 }
 
 @Composable

@@ -63,6 +63,9 @@ enum class Say {
     /** The chat got what was written. */
     Sent,
 
+    /** The chat's window is in front, on the computer. */
+    Shown,
+
     /** The computer did it. */
     Done,
 

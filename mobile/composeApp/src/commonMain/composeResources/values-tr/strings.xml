@@ -114,6 +114,10 @@
     <string name="task_run_again">Yeniden başlat</string>
     <string name="task_last">Sohbetin son yazdığı</string>
     <string name="task_write">Sohbete yaz</string>
+    <string name="reason_stopped">Sohbet durduruldu. Devam etmesi için ona yaz ya da görevi yeniden gönder.</string>
+    <string name="reason_closed">Bilgisayardaki uygulama kapanınca yarıda kaldı. Devam etmesi için ona yaz ya da görevi yeniden gönder.</string>
+    <string name="reason_reply">Sohbet cevabını bekliyor.</string>
+    <string name="reason_limit">%1$s kullanım limitine takıldı. Kendiliğinden sürecek: %2$s.</string>
     <string name="task_reason">Neden</string>
     <string name="task_waits_for">Beklediği işler</string>
     <string name="task_held">Şu zamana kadar bekletiliyor</string>
@@ -218,6 +222,7 @@
     <string name="say_not_an_image">Bu resim okunamadı, eklenmedi.</string>
     <string name="say_message_unknown">Bilgisayar cevap vermedi; mesajının ulaşıp ulaşmadığı belli değil. Yazdığın alanda duruyor: yeniden göndermeden önce sohbete bak.</string>
     <string name="say_no_answer">Bilgisayar cevap vermedi; yapılıp yapılmadığı belli değil. Panoya bak.</string>
+    <string name="say_shown">Sohbetin penceresi bilgisayarında öne geldi.</string>
     <string name="say_done">Bilgisayar yaptı.</string>
     <string name="say_sent">Sohbete ulaştı.</string>
     <string name="say_gone">Bu iş zaten sonuçlanmış.</string>

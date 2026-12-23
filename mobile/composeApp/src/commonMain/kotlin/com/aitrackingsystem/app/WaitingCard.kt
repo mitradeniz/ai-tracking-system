@@ -134,7 +134,7 @@ private fun Question(w: Waiting) {
         WaitingKind.Review -> Res.string.what_review
         WaitingKind.Failed -> Res.string.what_failed
     }
-    if (w.question != null) Text(w.question!!, color = c.strong, fontSize = if (w.kind == WaitingKind.SignIn) 15.sp else 16.sp) else Text(stringResource(own))
+    if (w.question != null) Text(reasonText(w.question!!), color = c.strong, fontSize = if (w.kind == WaitingKind.SignIn) 15.sp else 16.sp) else Text(stringResource(own))
 }
 
 /** Its question is not being answered, nor this done to it, and the computer can be reached. */
