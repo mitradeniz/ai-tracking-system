@@ -156,9 +156,9 @@ class Strong(
         return false
     }
 
-    /** Sends a command signed by the person and waits for the answer; null: whether it was done is not known. */
-    suspend fun ask(to: TrustedDevice, project: String, action: String, args: JsonObject, what: Confirm): CommandResult? = signing(what) { h ->
-        val jti = h.command(to, project, action, args, what)
+    /** Sends a command signed by the person and waits for the answer; null: whether it was done is not known. "uploads", "first": as in Hub.command. */
+    suspend fun ask(to: TrustedDevice, project: String, action: String, args: JsonObject, what: Confirm, uploads: Boolean = false, first: (suspend () -> Unit)? = null): CommandResult? = signing(what) { h ->
+        val jti = h.command(to, project, action, args, what, uploads, first)
         // Its answer goes to the key that asked, which has no stream of its own.
         withTimeoutOrNull(patience) {
             while (true) {

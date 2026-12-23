@@ -437,7 +437,7 @@ Then steps 2 and 3 as above, with `http://localhost:8080` as the hub's address o
 - **The hub cannot read** your tasks, conversations, images or commands: they are encrypted for the devices you approved (P-256, AES-256-GCM).
 - **The hub cannot give orders.** Your computer does only what a device it trusts has signed, once, and nothing older than five minutes. Trust comes from the code you typed, never from the hub.
 - **A lost phone** is taken out on the computer (**Revoke**). Its key cannot be copied off the phone, and what is written afterwards is closed without it.
-- **Risky things ask for a finger.** Giving a chat a right and letting a device in or out take the computer, or a second key on the phone that wants your fingerprint each time.
+- **Risky things ask for a finger.** Giving a chat a right and letting a device in or out take the computer, or a second key on the phone that wants your fingerprint each time. A message to the manager can be sent with it too, and then counts like one written at the computer.
 - **What the hub does see**: device names, project ids, when and how much is sent, and from which address.
 - **What this does not stop**: a chat with full access runs as you, and could take your computer's keys.
 - **How far to trust it**: a separate AI chat reviewed the code in December 2026 and found places that did not yet keep to all of the above. They are being closed one by one; the [changelog](CHANGELOG.md) names what is done. No security expert has reviewed it.

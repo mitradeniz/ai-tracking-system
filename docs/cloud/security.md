@@ -125,7 +125,7 @@ An Android phone has one key for every day and, when the person sets it up, a se
 | | everyday key | fingerprint key (*strong*) |
 | --- | --- | --- |
 | Asks for the person | never | at **every** signature, by a fingerprint |
-| Signs | answers in words, ordinary options, messages, stopping, starting, putting off, looking | an option that gives a chat a right, approving a device, removing a device, `access.set` (no computer does it yet, so the app does not offer it) |
+| Signs | answers in words, ordinary options, messages, stopping, starting, putting off, looking | an option that gives a chat a right, a message to the manager or a change of one when the person chooses *With my fingerprint*, approving a device, removing a device, `access.set` (no computer does it yet, so the app does not offer it) |
 | A message to the manager | is read and answered; what gives a chat a right, changes a setting, adds or removes a chat or approves work stays a question for the person | counts like one written at the computer |
 | Ends | when the phone is taken out | also when a fingerprint is added to the phone, or all are removed |
 
@@ -146,6 +146,13 @@ An Android phone has one key for every day and, when the person sets it up, a se
   or the device's name and code, what it is, and whether it is strong, for a computer too. What the dialog may have no room for
   is shown whole on a page of the app first (on Android 12 it has one line for all of that and cuts the rest, so there a command is
   always read on the page). The time of what is signed starts after that.
+- **A message to the manager is signed as it was shown.** Characters that nobody sees (control characters, turned writing
+  directions, tag letters) are taken out before the message is shown and signed. A long one is read whole on the page; the
+  dialog then says how it begins. Images are said by their number; they are the ones above the message.
+  They leave the phone only after the finger, and the signature names each one with its key, so they cannot be exchanged on the way. A
+  message with images is signed for 5 minutes and not for 2, as they go first; one that takes longer is not sent.
+- **The choice is the person's, message by message.** *With my fingerprint* is off when the app starts, and then stays as the
+  person left it in that project. A message sent with it and changed without it counts as an everyday one again.
 - **What a device is comes from the phone's own list**, from the approvals that a device it trusts has signed, not from the
   hub's list. A device that is not in it is shown as unknown, with its code only, which is made from its key. (The name of the
   computer whose code was typed is the one the hub gave at that moment.)
@@ -166,8 +173,7 @@ What it does not do:
 - **The manager's own decisions are not the message's.** What the person let the manager do by itself (*Full authority*, *Full
   automation*) it goes on doing in the looks nobody asked for. It is told there that a message without a fingerprint is no
   reason for any of it, but what it reads can influence an AI. Who does not want that leaves these settings off.
-- **The app on the phone does not sign messages to the manager with the fingerprint key yet.** Until it does, what such a message may
-  not ask for is done at the computer, or on the question's own card when it has one.
+- **An image is not looked at by the dialog.** It says how many go; what is written in a picture reaches the manager with the message's strength.
 - **A taken-over phone** (malware with the system's rights) can show one thing in the dialog and have another signed. It
   still needs the person's finger for each one.
 - When the phone is taken out and the person does not confirm for the second key, that key is deleted on the phone and

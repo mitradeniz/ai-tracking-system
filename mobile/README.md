@@ -43,9 +43,10 @@ What it does now:
   taking its key; then it deletes its keys, the devices it believes, the hub's address and the last board,
   and starts again with a new code. When the hub cannot be told nothing is removed, unless you choose to delete
   on the phone only; the computer then still lists it. A phone that was removed on the computer does the same.
-- **The fingerprint key** (Settings, Android): a second key for giving a chat a right and for approving and removing
-  devices. It asks for a fingerprint each time; the dialog says what is confirmed. It is approved on the computer with a
-  code of its own and the box "asks for Face ID or a fingerprint". A phone without a safe enough sensor says what
+- **The fingerprint key** (Settings, Android): a second key for giving a chat a right, for approving and removing
+  devices, and for a message to the manager when you choose so. It asks for a fingerprint each time; the dialog says what
+  is confirmed. It is approved on the computer with a code of its own and the box "asks for Face ID or a fingerprint". A phone
+  without a safe enough sensor says what
   cannot be done there. The dialog names the project, the chat, the sort of right and the answer, or the device and what
   it may do. What it has no room for is read on a page of the app first (`Reader.kt`). A device's name and kind come from the
   phone's own list; one that is not in it is an "unknown device" with only its code. Why it is made so: [the phone's two keys](../docs/cloud/security.md#the-phones-two-keys).
@@ -62,6 +63,9 @@ What it does now:
   A message that waits can be changed or taken back; changing the one it is reading makes its look start over;
   *Stop* ends the look; an answered one is changed and goes as a new one; a stopped or failed one is sent again. What
   the app wrote for you (a button) cannot be changed. A look that takes long can be stopped for an answer.
+  *With my fingerprint* above the writing row signs what you send, a change too, with the fingerprint key. It then counts like
+  a message written at the computer; without it the manager leaves rights, approvals, settings and chats to you. The dialog shows the message and
+  how many images go with it. Not confirmed, nothing is sent and what you wrote stays. Without that key it says how to get one.
 - **Images** in the conversation: up to 6 in a message, from the system's photo picker or the camera app; neither needs
   a permission. The phone makes them anew from their pixels, upright and at most 2000 long (`Photos.android.kt`), and
   takes out whatever else is in the file, such as where it was taken, before it is sent (`shared/…/Pictures.kt`): an

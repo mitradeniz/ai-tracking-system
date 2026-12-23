@@ -157,7 +157,7 @@ class EnvelopeSigner(private val signer: DeviceSigner, private val crypto: Devic
     /** A record: a signed statement without an expiry (Seal.kt). */
     fun record(typ: String, body: JsonObject, now: Long): Envelope = signed(Protocol.RECORD_CONTEXT, recordPayload(typ, body, now))
 
-    override suspend fun envelope(typ: String, aud: String, body: JsonObject, now: Long, what: Confirm?) = sign(typ, aud, body, now, if (typ == "auth") 30_000 else 60_000)
+    override suspend fun envelope(typ: String, aud: String, body: JsonObject, now: Long, what: Confirm?, uploads: Boolean) = sign(typ, aud, body, now, if (typ == "auth") 30_000 else 60_000)
     override suspend fun statement(typ: String, body: JsonObject, now: Long, what: Confirm) = record(typ, body, now)
 
     private fun signed(context: String, payload: String): Envelope = Envelope(kid = kid, payload = payload, sig = signatureText(signer.sign((context + payload).encodeToByteArray())))
