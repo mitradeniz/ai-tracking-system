@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
+import com.aitrackingsystem.shared.Clock
 import com.aitrackingsystem.shared.Notice
 import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.RingPart
@@ -95,6 +96,7 @@ private fun AppOf(model: Phone, settings: Settings, given: Way) = InLanguage(set
         CompositionLocalProvider(LocalNow provides now, LocalContentColor provides c.text, LocalTextStyle provides LocalTextStyle.current.copy(fontSize = 15.sp, lineHeight = 1.4.em)) {
             Box(Modifier.fillMaxSize().background(c.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Column(Modifier.fillMaxSize()) {
+                    if (state.clock != Clock.Right) ClockBar(state.clock)
                     state.notice?.let { NoticeBar(it) { model.dismissNotice() } }
                     Box(Modifier.weight(1f)) { Stage(state, model, settings, given) }
                 }
@@ -216,6 +218,16 @@ private fun RowScope.Tab(icon: ImageVector, text: String, chosen: Boolean, onCli
     }
 }
 
+/** On every screen until the clock is right; it goes by itself. */
+@Composable
+private fun ClockBar(clock: Clock) {
+    val c = Look.current.colors
+    Panel(Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, edge = c.warn, gap = 4) {
+        Text(stringResource(if (clock == Clock.Ahead) Res.string.clock_ahead else Res.string.clock_behind), color = c.strong, fontWeight = FontWeight.Medium)
+        Small(stringResource(Res.string.clock_text), color = c.text)
+    }
+}
+
 /** What the app has to say; good news goes by itself. */
 @Composable
 private fun NoticeBar(notice: Notice, dismiss: () -> Unit) {
@@ -240,6 +252,7 @@ private fun noticeText(say: Say) = when (say) {
     Say.Unreachable -> Res.string.say_unreachable
     Say.HubBusy -> Res.string.say_hub_busy
     Say.HubRefused -> Res.string.say_hub_refused
+    Say.ClockWrong -> Res.string.say_clock
     Say.NotSent -> Res.string.say_not_sent
     Say.NoComputer -> Res.string.say_no_computer
     Say.NotReady -> Res.string.say_not_ready

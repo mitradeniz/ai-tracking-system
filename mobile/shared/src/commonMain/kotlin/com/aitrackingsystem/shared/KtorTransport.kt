@@ -3,6 +3,7 @@ package com.aitrackingsystem.shared
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.sse.SSE
 import io.ktor.client.plugins.sse.sse
 import io.ktor.client.plugins.timeout
@@ -11,12 +12,25 @@ import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.contentType
+import io.ktor.http.fromHttpToGmtDate
 import kotlin.concurrent.Volatile
 
 /** The engine of each platform (OkHttp, Darwin, Java). */
 expect fun httpClient(config: HttpClientConfig<*>.() -> Unit): HttpClient
+
+/**
+ * An image takes longer than words, and the hub says nothing until it has all of it: without the second limit the
+ * engine's own holds, which is 10 seconds on Android.
+ */
+internal fun HttpTimeoutConfig.waitFor(url: String) {
+    if ("/files/" in url) {
+        requestTimeoutMillis = 120_000
+        socketTimeoutMillis = 120_000
+    } else requestTimeoutMillis = 20_000
+}
 
 class KtorTransport : Transport {
     @Volatile private var client = made()
@@ -37,15 +51,14 @@ class KtorTransport : Transport {
     override suspend fun request(method: String, url: String, token: String?, body: String?): HttpAnswer {
         val res = client.request(url) {
             this.method = HttpMethod.parse(method)
-            // An image takes longer than words.
-            timeout { requestTimeoutMillis = if ("/files/" in url) 120_000 else 20_000 }
+            timeout { waitFor(url) }
             if (token != null) header("Authorization", "Bearer $token")
             if (body != null) {
                 contentType(ContentType.Application.Json)
                 setBody(body)
             }
         }
-        return HttpAnswer(res.status.value, res.bodyAsText())
+        return HttpAnswer(res.status.value, res.bodyAsText(), res.headers[HttpHeaders.Date]?.let { runCatching { it.fromHttpToGmtDate().timestamp }.getOrNull() })
     }
 
     override suspend fun events(url: String, token: String, onEvent: suspend (HubEvent) -> Unit) {

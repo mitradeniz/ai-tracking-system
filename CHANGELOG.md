@@ -35,6 +35,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The phone app (in progress) gave up an image when it took the hub more than 10 seconds to get it, as on a slow mobile network. It waits for two minutes.
+- The phone app (in progress) says when the phone's clock is wrong and what to do, instead of a technical word or that the hub does not know the phone. The warning goes when the clock is right.
 - The phone app (in progress) would have shown nothing new, without saying why, after the phone was updated from Android 12 to 13. It goes on with the key it has; nothing has to be paired again.
 - Cloud (in progress): **the hub starts again after its disk was full.** Half a line could stay in its files, and it then refused to start. What it cannot save it now leaves out whole, and the computers send it again. Large images over a slow network have two minutes instead of one.
 - The phone app (in progress) could go on showing an old board when the hub was busy or the connection broke at the moment a new one came, until something else changed. It asks for it again by itself, with a wait that grows from 1 to 30 seconds.

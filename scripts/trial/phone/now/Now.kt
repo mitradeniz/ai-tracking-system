@@ -21,6 +21,7 @@ fun handset(dir: File): Handset = object : Handset {
             put("code", s.code)
             put("link", s.link.name)
             put("away", s.away?.name)
+            put("clock", s.clock.name)
             put("notice", s.notice?.say?.name)
             put("detail", s.notice?.detail)
             putJsonObject("projects") {

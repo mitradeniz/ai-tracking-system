@@ -9,6 +9,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 class HubException(val status: Int, message: String) : Exception(message)
@@ -22,8 +24,18 @@ data class HubProject(val id: String, val name: String)
 @Serializable
 data class DocRev(val rev: Long = 0, val at: Long = 0, val by: String = "", val body: JsonElement? = null)
 
-/** The hub as the phone sees it (docs/cloud/protocol.md). What it says is checked by whoever uses it. */
-class Hub(private val baseUrl: String, private val hubId: String, private val signer: HubSigner, private val sealer: Sealer, private val transport: Transport) {
+/**
+ * How far this phone's clock is ahead of the hub's (ms; behind: less than 0), when the hub made an answer at "at" by its clock
+ * and the phone asked for it at "asked" and had it at "now" by its own. How long the way took does not count: 0 when "at"
+ * can be right. "at" has whole seconds.
+ */
+internal fun clockOff(at: Long, asked: Long, now: Long): Long = if (at + 1_000 < asked) asked - at - 1_000 else if (at > now) now - at else 0
+
+/**
+ * The hub as the phone sees it (docs/cloud/protocol.md). What it says is checked by whoever uses it. "clock" is told with
+ * each answer how far this phone's clock is off (clockOff).
+ */
+class Hub(private val baseUrl: String, private val hubId: String, private val signer: HubSigner, private val sealer: Sealer, private val transport: Transport, private val clock: (Long) -> Unit = {}) {
     private val json = Json { ignoreUnknownKeys = true }
     private var token: String? = null
 
@@ -31,7 +43,9 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
         var attempt = 0
         while (true) {
             if (auth && token == null) signIn()
+            val asked = nowMillis()
             val res = transport.request(method, baseUrl.trimEnd('/') + "/" + path, if (auth) token else null, body?.toString())
+            res.at?.let { clock(clockOff(it, asked, nowMillis())) }
             if (res.status == 401 && auth && again && attempt++ == 0) {
                 token = null
                 continue
@@ -142,9 +156,11 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
     suspend fun stream(onEvent: suspend (HubEvent) -> Unit) {
         if (token == null) signIn()
         var opened = false
+        val asked = nowMillis()
         try {
             transport.events(baseUrl.trimEnd('/') + "/v1/stream", token!!) { e ->
                 opened = true
+                if (e.name == "hello") runCatching { json.parseToJsonElement(e.data).jsonObject["at"]?.jsonPrimitive?.longOrNull }.getOrNull()?.let { clock(clockOff(it, asked, nowMillis())) }
                 onEvent(e)
             }
         } catch (e: Exception) {

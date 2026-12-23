@@ -66,6 +66,11 @@
     <string name="away_computer_text">The computer is off or not on the internet.</string>
     <string name="away_refused">The hub does not know this phone</string>
     <string name="away_refused_text">This phone may have been removed on your computer.</string>
+    <string name="away_clock">This phone's clock is wrong</string>
+    <string name="away_clock_text">It connects by itself when the clock is right.</string>
+    <string name="clock_ahead">This phone's clock is fast</string>
+    <string name="clock_behind">This phone's clock is slow</string>
+    <string name="clock_text">It is more than a minute away from the hub's, so what you send is refused. In the phone's Settings → Date and time, let it set the time and the time zone by itself.</string>
     <string name="away_board">The board is as it last came.</string>
     <string name="away_not_sent">What you write now is not sent.</string>
     <string name="away_open_board">See the last board</string>
@@ -223,6 +228,7 @@
     <string name="say_unreachable">The hub cannot be reached. Check the address and the internet.</string>
     <string name="say_hub_busy">The hub has too many requests from your network right now. Leave it as it is: the app tries again by itself.</string>
     <string name="say_hub_refused">The hub did not take it.</string>
+    <string name="say_clock">The hub did not take it: this phone's clock is wrong.</string>
     <string name="say_not_sent">Not sent: there is no connection to your computer.</string>
     <string name="say_no_computer">No computer has this project yet.</string>
     <string name="say_other_computer">This chat is on a computer that your phone does not trust.</string>
