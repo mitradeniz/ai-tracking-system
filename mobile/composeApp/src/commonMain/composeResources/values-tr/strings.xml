@@ -315,9 +315,9 @@
     <string name="device_yes">Evet, onayla</string>
     <string name="device_yes_computer">Evet, bilgisayarım</string>
     <string name="finger_set_up">Parmak izi anahtarını kur</string>
-    <string name="finger_set_up_text">Bu anahtarın bu telefona ait olduğunu onaylar.</string>
+    <string name="finger_set_up_text">Bu anahtarı bu telefona bağlar.</string>
     <string name="finger_sign_in">Hub'ına bağlan</string>
-    <string name="finger_sign_in_text">Bununla henüz bir şey yapılmaz: neyi onayladığın birazdan sorulur.</string>
+    <string name="finger_sign_in_text">Neyi onayladığın birazdan sorulur.</string>
     <string name="finger_answer">Cevabın: %1$s</string>
     <string name="finger_right">Hak veren bir cevap</string>
     <string name="finger_let_in">Telefonu onayla</string>

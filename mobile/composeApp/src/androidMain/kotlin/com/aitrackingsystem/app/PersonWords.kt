@@ -16,7 +16,7 @@ suspend fun personWords(what: Confirm, settings: Settings): PersonWords {
             getString(what.need?.let(::needWords) ?: Res.string.finger_right),
             what.project,
             // One line each, whatever stands in the chat's option.
-            listOfNotNull(what.chat, what.task).joinToString(" · ") + "\n" + getString(Res.string.finger_answer, (what.option ?: getString(Res.string.choice_approve)).replace('\n', ' ')),
+            getString(Res.string.finger_answer, (what.option ?: getString(Res.string.choice_approve)).replace('\n', ' ')) + "\n" + listOfNotNull(what.chat, what.task).joinToString(" · "),
             listOfNotNull(what.question?.let { q -> reasonWords(q).let { (r, args) -> if (r == null) q else getString(r, *args.toTypedArray()) } }, what.detail).joinToString("\n").ifEmpty { null },
             cancel,
         )

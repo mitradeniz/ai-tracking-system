@@ -129,7 +129,8 @@ An Android phone has one key for every day and, when the person sets it up, a se
   a fingerprint of their own, and that ends the key (`setInvalidatedByBiometricEnrollment`). It cannot be exported.
 - **What is signed is said** in the system's dialog: the project, the chat, the sort of right, the answer and the command;
   or the device's name and code, what it is, and whether it is strong, for a computer too. What the dialog may have no room for
-  (Android 12 cuts it without saying so) is shown whole on a page of the app first. The time of what is signed starts after that.
+  is shown whole on a page of the app first (on Android 12 it has one line for all of that and cuts the rest, so there a command is
+  always read on the page). The time of what is signed starts after that.
 - **What a device is comes from the phone's own list**, from the approvals that a device it trusts has signed, not from the
   hub's list. A device that is not in it is shown as unknown, with its code only, which is made from its key. (The name of the
   computer whose code was typed is the one the hub gave at that moment.)

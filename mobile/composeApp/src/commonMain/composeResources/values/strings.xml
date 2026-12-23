@@ -89,8 +89,8 @@
     <string name="what_sign_in">Somebody has to sign in at the computer.</string>
     <string name="what_review">The work is finished. Look at it and approve it.</string>
     <string name="what_failed">It stopped and cannot go on by itself.</string>
-    <string name="need_command">Permission to run a command</string>
-    <string name="need_network">Permission to use the network</string>
+    <string name="need_command">Permission for a command</string>
+    <string name="need_network">Permission for the network</string>
     <string name="need_folder">Permission for a folder</string>
     <string name="need_computer_use">Permission to use the screen</string>
     <string name="choice_approve">Approve</string>
@@ -326,9 +326,9 @@
     <string name="device_yes">Yes, approve it</string>
     <string name="device_yes_computer">Yes, it is my computer</string>
     <string name="finger_set_up">Set up the fingerprint key</string>
-    <string name="finger_set_up_text">Confirms that this key belongs to this phone.</string>
+    <string name="finger_set_up_text">This key belongs to this phone.</string>
     <string name="finger_sign_in">Connect to your hub</string>
-    <string name="finger_sign_in_text">Nothing is done with this yet: what you are confirming is asked next.</string>
+    <string name="finger_sign_in_text">What you confirm is asked next.</string>
     <string name="finger_answer">Your answer: %1$s</string>
     <string name="finger_right">An answer that gives a right</string>
     <string name="finger_let_in">Approve a phone</string>

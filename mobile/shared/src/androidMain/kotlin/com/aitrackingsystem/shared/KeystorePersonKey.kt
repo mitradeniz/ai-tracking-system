@@ -4,6 +4,7 @@ import android.content.Context
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import android.hardware.biometrics.BiometricPrompt
+import android.os.Build
 import android.os.CancellationSignal
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
@@ -37,6 +38,9 @@ class KeystorePersonKey(
     private val alias: String = ALIAS,
     private val words: suspend (Confirm) -> PersonWords,
 ) : PersonKey {
+    /** Those between were not looked at: counted as the one with less. */
+    private val room = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) Room.Lines else Room.Line
+
     /** What was read whole last, for the one signature after it. */
     private var wasRead: PersonWords? = null
 
@@ -95,7 +99,7 @@ class KeystorePersonKey(
     override suspend fun show(what: Confirm) {
         wasRead = null
         val all = words(what)
-        if (all.fits(context.resources.configuration.fontScale)) return
+        if (all.fits(context.resources.configuration.fontScale, room)) return
         reader.read(all)
         wasRead = all
     }
@@ -103,10 +107,10 @@ class KeystorePersonKey(
     /** For the dialog: all of it, or what is left to say when it was read. Never cut without having been read. */
     private suspend fun said(what: Confirm): PersonWords {
         val all = words(what)
-        if (all.fits(context.resources.configuration.fontScale)) return all
+        if (all.fits(context.resources.configuration.fontScale, room)) return all
         if (wasRead != all) show(what)
         wasRead = null
-        return all.short(read())
+        return all.short(read(), room)
     }
 
     private suspend fun ask(says: PersonWords, signature: Signature): Signature = suspendCancellableCoroutine { waiting ->
@@ -119,7 +123,7 @@ class KeystorePersonKey(
             .setTitle(says.title)
             .apply {
                 says.subtitle?.let { setSubtitle(it) }
-                says.body?.let { setDescription(it) }
+                says.body(room)?.let { setDescription(it) }
             }
             .setAllowedAuthenticators(BIOMETRIC_STRONG)
             // A face is not enough by looking at the phone: the person says yes as well.
