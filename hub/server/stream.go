@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -453,7 +454,7 @@ func (s *Server) postCommand(w http.ResponseWriter, r *http.Request, kid string)
 	s.commands[p.Jti] = c
 	c.sent = s.moreCommands(p.Aud)
 	s.mu.Unlock()
-	s.audit(r, kid, "sent a command", map[string]any{"to": p.Aud, "jti": p.Jti})
+	s.auditOften(r, kid, "sent a command", map[string]any{"to": p.Aud, "jti": p.Jti})
 	send(w, http.StatusAccepted, map[string]any{"jti": p.Jti, "delivered": s.Online(p.Aud)})
 }
 
@@ -584,6 +585,58 @@ func (s *Server) leaseOf(w http.ResponseWriter, r *http.Request) (string, string
 	return id, name, true
 }
 
+// savedLease is what the hub still has to know of a lease after a restart. Its holder counts on it and hears nothing
+// of the restart: another computer that asks first would manage the project too.
+type savedLease struct {
+	Holder string `json:"holder,omitempty"`
+	TTLMs  int64  `json:"ttlMs,omitempty"`
+	Epoch  int64  `json:"epoch"`
+}
+
+func (s *Server) leasesPath() string { return filepath.Join(s.cfg.DataDir, "leases.json") }
+
+// loadLeases: whoever had a lease has it for as long as it asked for once more, from now on; it renews it in that
+// time if it is still there.
+func (s *Server) loadLeases() {
+	saved := map[string]savedLease{}
+	if err := readJSON(s.leasesPath(), &saved); err != nil {
+		// Worth half a minute's caution, not a hub that does not start.
+		s.log.Printf("could not read who manages the projects: %v", err)
+		return
+	}
+	for key, l := range saved {
+		project, name, _ := strings.Cut(key, "/")
+		if !s.store.HasProject(project) {
+			continue
+		}
+		at := &Lease{Project: project, Name: name, Epoch: l.Epoch}
+		if l.Holder != "" {
+			at.Holder, at.ttl = l.Holder, min(time.Duration(l.TTLMs)*time.Millisecond, maxLeaseTTL)
+			at.Until = s.now().Add(at.ttl).UnixMilli()
+		}
+		s.leases[key] = at
+	}
+}
+
+// saveLeases is called when a holder changes, before it is told; a renewal changes nothing of it.
+func (s *Server) saveLeases() {
+	s.savingLeases.Lock() // the last one to write has seen all changes
+	defer s.savingLeases.Unlock()
+	held, now := map[string]savedLease{}, s.now().UnixMilli()
+	s.mu.Lock()
+	for key, l := range s.leases {
+		if l.Holder != "" && l.Until >= now {
+			held[key] = savedLease{Holder: l.Holder, TTLMs: l.ttl.Milliseconds(), Epoch: l.Epoch}
+		} else if l.Epoch > 0 {
+			held[key] = savedLease{Epoch: l.Epoch}
+		}
+	}
+	s.mu.Unlock()
+	if err := writeJSON(s.leasesPath(), held); err != nil {
+		s.log.Printf("could not save who manages the projects: %v", err)
+	}
+}
+
 // How long a device counts as wanting a lease after it asked.
 const seekKeep = time.Minute
 
@@ -680,11 +733,13 @@ func (s *Server) takeLease(w http.ResponseWriter, r *http.Request, kid string) {
 		l.Epoch++
 	}
 	l.Holder = kid
+	l.ttl = ttl
 	l.Until = now.Add(ttl).UnixMilli()
 	v := s.leaseView(l, now)
 	s.mu.Unlock()
 	if changed {
-		s.audit(r, kid, "took a lease", map[string]any{"project": id, "lease": name, "epoch": v.Epoch})
+		s.saveLeases()
+		s.auditOften(r, kid, "took a lease", map[string]any{"project": id, "lease": name, "epoch": v.Epoch})
 		s.broadcast(id, event{name: "lease", data: v})
 	}
 	send(w, http.StatusOK, v)
@@ -707,6 +762,7 @@ func (s *Server) dropLease(w http.ResponseWriter, r *http.Request, kid string) {
 	l.Until = 0
 	v := s.leaseView(l, s.now())
 	s.mu.Unlock()
+	s.saveLeases()
 	s.broadcast(id, event{name: "lease", data: v})
 	send(w, http.StatusOK, v)
 }
@@ -728,6 +784,11 @@ func newLimiter() *limiter { return &limiter{buckets: map[string]*bucket{}} }
 
 // allow takes one token; burst tokens at most, perMinute added back each minute.
 func (l *limiter) allow(key string, burst, perMinute float64, now time.Time) bool {
+	return l.take(key, 1, burst, perMinute, now)
+}
+
+// take takes n tokens, or none when there are fewer.
+func (l *limiter) take(key string, n, burst, perMinute float64, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.buckets) > 50_000 {
@@ -747,10 +808,10 @@ func (l *limiter) allow(key string, burst, perMinute float64, now time.Time) boo
 		b.tokens = burst
 	}
 	b.last = now
-	if b.tokens < 1 {
+	if b.tokens < n {
 		return false
 	}
-	b.tokens--
+	b.tokens -= n
 	return true
 }
 

@@ -44,7 +44,7 @@ func TestWhoGoesWithADeviceIsWhatTheAppsSay(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		taken, _, err := s.Revoke(c.Kid, c.By, envelope.Envelope{}, 1)
+		taken, err := s.Revoke(c.Kid, c.By, envelope.Envelope{}, 1)
 		if c.Refused {
 			if !errors.Is(err, errLastToChange) && !errors.Is(err, errLastActive) {
 				t.Errorf("%s: %v %v", c.What, taken, err)

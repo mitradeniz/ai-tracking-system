@@ -19,6 +19,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,7 +43,8 @@ type Config struct {
 	// OpenLimit: requests anyone may make per address (register, sign in) in a burst; 30 a
 	// minute come back. 0: 10.
 	OpenLimit int
-	// DeviceLimit: requests a signed-in device may make in a burst; ten times that a minute. 0: 60.
+	// DeviceLimit: requests a signed-in device may make in a burst; ten times that a minute. 0: 60. How many events
+	// it may send goes by it too.
 	DeviceLimit int
 	Version     string
 	Logger      *log.Logger
@@ -51,20 +53,23 @@ type Config struct {
 }
 
 const (
-	sessionTTL      = 12 * time.Hour
-	challengeTTL    = time.Minute
-	pairTTL         = 10 * time.Minute
-	maxPending      = 20
-	maxPendingFrom  = 5 // per address: a person's own devices, with a key or two made anew
-	maxSessions     = 20
-	maxOpenBody     = 16 << 10 // of who is not signed in
-	maxBody         = 1 << 20
-	maxEventsBody   = 4 << 20
-	maxDocBody      = 8 << 20
-	maxEventBytes   = 128 << 10
-	maxGrants       = 200
-	maxGrantBytes   = 4 << 10
-	maxEventsBatch  = 500
+	sessionTTL     = 12 * time.Hour
+	challengeTTL   = time.Minute
+	pairTTL        = 10 * time.Minute
+	maxPending     = 20
+	maxPendingFrom = 5 // per network: a person's own devices, with a key or two made anew
+	maxSessions    = 20
+	maxOpenBody    = 16 << 10 // of who is not signed in
+	maxBody        = 1 << 20
+	maxEventsBody  = 4 << 20
+	maxDocBody     = 8 << 20
+	maxEventBytes  = 128 << 10
+	maxGrants      = 200
+	maxGrantBytes  = 4 << 10
+	maxEventsBatch = 500
+	// eventsPer: events a device may send at once for each request it may make at once, 6,000 in all; half of them
+	// come back each minute.
+	eventsPer       = 100
 	maxLeaseTTL     = 60 * time.Second
 	resultKeep      = 10 * time.Minute
 	keepAlive       = 25 * time.Second
@@ -90,8 +95,9 @@ const (
 )
 
 type session struct {
-	kid string
-	exp time.Time
+	kid     string
+	exp     time.Time
+	network string // it was opened from
 }
 
 // request is one that a signed-in device makes now: it ends with its session, or when the device is revoked.
@@ -219,6 +225,7 @@ type Lease struct {
 	// Seekers: other devices that wanted it in the last minute, told to its holder.
 	Seekers []string `json:"seekers,omitempty"`
 	sought  map[string]time.Time
+	ttl     time.Duration // as its holder asked last
 }
 
 // Server is the hub.
@@ -228,9 +235,10 @@ type Server struct {
 	log   *log.Logger
 	now   func() time.Time
 
+	savingLeases sync.Mutex
 	// registering: one device after another, so that the setup code makes one owner, and the counts are right.
 	registering sync.Mutex
-	pendingFrom map[string]string // the address each waiting device registered from
+	pendingFrom map[string]string // the network each waiting device registered from
 
 	mu         sync.Mutex
 	setupCode  string
@@ -246,6 +254,7 @@ type Server struct {
 	posted     int64 // commands so far
 	stall      time.Duration
 	limits     *limiter
+	unsaid     map[string]int // entries left out of the log, by device and action
 }
 
 // New opens the store and makes the setup code when no device is active yet.
@@ -269,9 +278,10 @@ func New(cfg Config) (*Server, error) {
 		sessions:    map[string]session{}, requests: map[*request]struct{}{}, challenges: map[string]challenge{},
 		authSeen: envelope.NewNonceCache(100_000), cmdSeen: envelope.NewNonceCache(100_000),
 		commands: map[string]*command{}, leases: map[string]*Lease{}, streams: map[string]map[*subscriber]struct{}{},
-		limits: newLimiter(), stall: streamStall,
+		limits: newLimiter(), unsaid: map[string]int{}, stall: streamStall,
 	}
 	store.SweepFiles(s.now())
+	s.loadLeases()
 	if store.CountActive() == 0 {
 		s.setupCode = cfg.SetupCode
 		if s.setupCode == "" {
@@ -356,6 +366,36 @@ func (s *Server) clientIP(r *http.Request) string {
 	return host
 }
 
+// network is what counts as one address: in IPv6 the /48 that a single customer can have, with more addresses in it
+// than all of IPv4 has.
+func (s *Server) network(r *http.Request) string {
+	ip := s.clientIP(r)
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	if a = a.Unmap(); a.Is4() {
+		return a.String()
+	}
+	wide, err := a.WithZone("").Prefix(48)
+	if err != nil {
+		return ip
+	}
+	return wide.String()
+}
+
+// signedInFrom: whether a device of this hub is signed in from this network.
+func (s *Server) signedInFrom(network string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sess := range s.sessions {
+		if sess.network == network && !s.now().After(sess.exp) {
+			return true
+		}
+	}
+	return false
+}
+
 // limited: endpoints anyone may call, limited per address.
 func (s *Server) limited(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -363,7 +403,7 @@ func (s *Server) limited(h http.HandlerFunc) http.HandlerFunc {
 		if s.cfg.OpenLimit > 0 {
 			burst, perMinute = float64(s.cfg.OpenLimit), float64(3*s.cfg.OpenLimit)
 		}
-		if !s.limits.allow("ip:"+s.clientIP(r), burst, perMinute, s.now()) {
+		if !s.limits.allow("ip:"+s.network(r), burst, perMinute, s.now()) {
 			fail(w, http.StatusTooManyRequests, "too many requests")
 			return
 		}
@@ -409,16 +449,21 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, string)) http
 			fail(w, http.StatusUnauthorized, "device not active")
 			return
 		}
-		burst := 60.0
-		if s.cfg.DeviceLimit > 0 {
-			burst = float64(s.cfg.DeviceLimit)
-		}
+		burst := s.deviceBurst()
 		if !s.limits.allow("dev:"+sess.kid, burst, 10*burst, s.now()) {
 			fail(w, http.StatusTooManyRequests, "too many requests")
 			return
 		}
 		h(w, r, sess.kid)
 	}
+}
+
+// deviceBurst: how many requests a device may make at once. Ten times that come back each minute.
+func (s *Server) deviceBurst() float64 {
+	if s.cfg.DeviceLimit > 0 {
+		return float64(s.cfg.DeviceLimit)
+	}
+	return 60
 }
 
 func (s *Server) readBody(w http.ResponseWriter, r *http.Request, max int64, into any) bool {
@@ -518,6 +563,34 @@ func (s *Server) audit(r *http.Request, kid, action string, extra map[string]any
 	s.store.Audit(s.entry(r, kid, action, extra))
 }
 
+// Of what a device may do over and over the log takes this much of each kind: so many entries at once, and so many a
+// minute after that.
+const (
+	auditBurst     = 30
+	auditPerMinute = 1
+)
+
+// auditOften is audit for that. An entry says how many were left out before it ("more"): however busy a device is,
+// what it and the others did before stays in the log for days.
+func (s *Server) auditOften(r *http.Request, kid, action string, extra map[string]any) {
+	key := kid + " " + action
+	fits := s.limits.allow("log:"+key, auditBurst, auditPerMinute, s.now())
+	s.mu.Lock()
+	if !fits {
+		s.unsaid[key]++
+		s.mu.Unlock()
+		return
+	}
+	more := s.unsaid[key]
+	delete(s.unsaid, key)
+	s.mu.Unlock()
+	entry := s.entry(r, kid, action, extra)
+	if more > 0 {
+		entry["more"] = more
+	}
+	s.store.Audit(entry)
+}
+
 // auditOpening: what anybody can do, as often as the limits let them.
 func (s *Server) auditOpening(r *http.Request, kid, action string, extra map[string]any) {
 	s.store.AuditOpening(s.entry(r, kid, action, extra))
@@ -610,18 +683,20 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pending, from := 0, map[string]string{}
-	here, ip := 0, s.clientIP(r)
+	here, where := 0, s.network(r)
 	for _, d := range s.store.Devices() {
 		if d.State == Pending {
 			pending++
 			from[d.Kid] = s.pendingFrom[d.Kid]
-			if from[d.Kid] == ip {
+			if from[d.Kid] == where {
 				here++
 			}
 		}
 	}
 	s.pendingFrom = from
-	if pending >= maxPending || here >= maxPendingFrom {
+	// Strangers can take all the places. A new device is mostly where another one of the person's is already: there
+	// it finds one all the same.
+	if here >= maxPendingFrom || (pending >= maxPending && !s.signedInFrom(where)) {
 		fail(w, http.StatusTooManyRequests, "too many devices wait for approval")
 		return
 	}
@@ -630,7 +705,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, "could not save")
 		return
 	}
-	s.pendingFrom[kid] = ip
+	s.pendingFrom[kid] = where
 	s.auditOpening(r, kid, "registered, waits for approval", map[string]any{"name": req.Name, "kind": req.Kind})
 	send(w, http.StatusAccepted, map[string]any{"kid": kid, "state": Pending, "pairUntil": d.PairUntil})
 }
@@ -692,10 +767,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	sum := sha256.Sum256([]byte(token))
 	exp := s.now().Add(sessionTTL)
 	s.mu.Lock()
-	s.sessions[string(sum[:])] = session{kid: c.kid, exp: exp}
+	s.sessions[string(sum[:])] = session{kid: c.kid, exp: exp, network: s.network(r)}
 	s.trimSessions(c.kid)
 	s.mu.Unlock()
-	s.audit(r, c.kid, "signed in", nil)
+	s.auditOften(r, c.kid, "signed in", nil)
 	send(w, http.StatusOK, map[string]any{"token": token, "exp": exp.UnixMilli(), "kid": c.kid})
 }
 
@@ -757,7 +832,7 @@ func (s *Server) mayChange(w http.ResponseWriter, r *http.Request, kid, what str
 	if d, ok := s.store.Device(kid); ok && d.ChangesDevices() {
 		return true
 	}
-	s.audit(r, kid, what+" refused: not a computer, and its key does not ask for the person", nil)
+	s.auditOften(r, kid, what+" refused: not a computer, and its key does not ask for the person", nil)
 	fail(w, http.StatusForbidden, "only a computer, or a key that asks for the person (Face ID, fingerprint), can approve or revoke other devices")
 	return false
 }
@@ -853,8 +928,11 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 	if body.Kid != kid && !s.mayChange(w, r, kid, "revocation") {
 		return
 	}
-	taken, changed, err := s.store.Revoke(body.Kid, kid, req.Envelope, s.now().UnixMilli())
+	taken, err := s.store.Revoke(body.Kid, kid, req.Envelope, s.now().UnixMilli())
+	again := errors.Is(err, errAlready)
 	switch {
+	case again: // the others are told, as each keeps its own list, and nobody goes
+		taken = []string{}
 	case errors.Is(err, errNotFound):
 		fail(w, http.StatusNotFound, "unknown device")
 		return
@@ -866,10 +944,6 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 		return
 	case err != nil:
 		fail(w, http.StatusInternalServerError, "could not save")
-		return
-	case !changed:
-		// It was out already: nobody else goes for it, and there is nothing new to tell.
-		send(w, http.StatusOK, map[string]any{"kid": body.Kid, "state": Revoked, "revoked": []string{}})
 		return
 	}
 	// Their sessions and streams end now, and what they have begun.
@@ -889,7 +963,11 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 	if err := s.store.DropGrantsTo(taken...); err != nil {
 		s.log.Printf("could not drop the keys given to a revoked device: %v", err)
 	}
-	s.audit(r, kid, "revoked a device", map[string]any{"device": body.Kid})
+	if again {
+		s.auditOften(r, kid, "revoked a device that was out already", map[string]any{"device": body.Kid})
+	} else {
+		s.audit(r, kid, "revoked a device", map[string]any{"device": body.Kid})
+	}
 	for k := range gone {
 		if k != body.Kid {
 			s.audit(r, kid, "revoked with the device that let it in", map[string]any{"device": k, "with": body.Kid})
@@ -966,6 +1044,11 @@ func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) 
 		fail(w, http.StatusBadRequest, fmt.Sprintf("send 1 to %d events", maxEventsBatch))
 		return
 	}
+	// Before their signatures are checked: that is most of the work.
+	if burst := max(eventsPer*s.deviceBurst(), maxEventsBatch); !s.limits.take("events:"+kid, float64(len(req.Events)), burst, burst/2, s.now()) {
+		fail(w, http.StatusTooManyRequests, "too many events: send the rest later")
+		return
+	}
 	jwk, _ := s.store.ActiveKey(kid)
 	for _, e := range req.Events {
 		raw := bytes.TrimSpace(e.Event)
@@ -983,10 +1066,6 @@ func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) 
 		fail(w, http.StatusNotFound, "unknown project")
 		return
 	}
-	// Those saved before one failed too: when the device sends them all again, they are not new any more.
-	if len(added) > 0 {
-		s.moreEvents(id)
-	}
 	if errors.Is(err, ErrFull) {
 		fail(w, http.StatusInsufficientStorage, "no room for more events")
 		return
@@ -994,6 +1073,9 @@ func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) 
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "could not save")
 		return
+	}
+	if len(added) > 0 {
+		s.moreEvents(id)
 	}
 	send(w, http.StatusOK, map[string]any{"accepted": len(added), "last": last})
 }
