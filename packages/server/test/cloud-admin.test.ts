@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -218,6 +218,34 @@ describe.skipIf(!go)("Settings → Cloud", () => {
     expect(v.devices?.find((d) => d.me)).toMatchObject({ name: "Laptop", state: "active" });
   });
 
+  it("lets a computer whose key is gone in as a new device, as its screen says", { timeout: 60_000 }, async () => {
+    // The folder of another Mac: the key it names is not here, on any system.
+    const data = path.join(dir, "copied");
+    const at = path.join(data, "cloud");
+    await mkdir(at, { recursive: true });
+    await writeFile(path.join(at, "device.json"), JSON.stringify({ kid: "d_x", keychain: { account: "d_x", file: path.join(dir, "none.keychain-db") } }));
+    await writeFile(path.join(at, "config.json"), JSON.stringify({ hub: new URL(between.url).href, hubId: "hub.test", name: "Copied", enabled: true }));
+    const other = await startServer({ port: 0, dataDir: data, projects: [], watch: false, controlToken: TOKEN });
+    const call = async (method: string, p: string, body?: unknown) =>
+      (await (await fetch(`${other.url}${p}`, { method, headers: { "content-type": "application/json", "x-aitrack-token": TOKEN }, ...(body !== undefined && { body: JSON.stringify(body) }) })).json()) as CloudView & { state?: string };
+    try {
+      const v = await call("GET", "/api/cloud");
+      expect(v).toMatchObject({ configured: true, problem: "key-missing", keyFile: path.join(at, "device.json") });
+      expect(v.code).toBeUndefined();
+      // 1. Delete the file. The screen has a code again, without a restart, and offers to register.
+      await rm(v.keyFile!);
+      const fresh = await call("GET", "/api/cloud");
+      expect(fresh).toMatchObject({ problem: "waiting", keys: "file", code: expect.stringMatching(/^\w{4}(-\w{4}){3}$/) });
+      expect(fresh.keyFile).toBeUndefined();
+      // 2. Register again. 3. Approve its code on a computer that is connected.
+      expect(await call("POST", "/api/cloud/connect", { hub: fresh.hub, name: fresh.name })).toMatchObject({ state: "pending", code: fresh.code });
+      await ask("POST", "/api/cloud/approve", { code: fresh.code, computer: true });
+      await until(async () => (await call("GET", "/api/cloud")).status?.connected === true, 30_000);
+    } finally {
+      await other.close();
+    }
+  });
+
   it("does not show another hub's devices, nor use its session there", async () => {
     const admin = alone("mac");
     const before = await admin.client();
@@ -243,6 +271,8 @@ describe("why the hub gave nothing", () => {
     expect(hubProblem(new TypeError("fetch failed"))).toBe("unreachable");
     expect(hubProblem(new DOMException("late", "TimeoutError"))).toBe("unreachable");
     expect(hubProblem(new Error("This computer's key file cannot be read"))).toBeUndefined();
+    // A hub cannot make the screen say that this computer's key is gone, and that it should be deleted.
+    for (const s of [400, 403, 404, 429, 500]) for (const said of ["key-missing", "This computer's key is not in the Keychain"]) expect(hubProblem(new HubError(s, said)) ?? "").not.toMatch(/^key-/);
   });
 
   it("keeps the session another request has renewed when its own refusal comes late", async () => {

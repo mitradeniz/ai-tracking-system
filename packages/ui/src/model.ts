@@ -1,6 +1,6 @@
 import type { Agent, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
 import { modelLabel, parseLimitReason, problemsOfTask, shownAs, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
-import type { ChatRunner, CloudView, HubProblem, ManagerRun, ManagerState, PersonMessage, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
+import type { ChatRunner, CloudView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
 export interface Model {
@@ -179,13 +179,39 @@ export function localError(message: string, t: T): string {
  */
 export function cloudNotes(view: CloudView, t: T, lang: string): { state?: string; list?: string } {
   if (!view.enabled) return {};
-  const say = (problem: HubProblem | undefined, error: string | undefined) => (problem ? t(`cloud_problem_${problem}` as Key) : error && localError(error, t));
+  // Said where the code would be (keyNote).
+  if (isKeyProblem(view.problem)) return { list: t("cloud_listNone") };
+  const say = (problem: CloudView["problem"], error: string | undefined) => (problem ? t(`cloud_problem_${problem}` as Key) : error && localError(error, t));
   const online = view.status?.connected === true;
   const state = online ? undefined : view.status?.error ? say(view.status.problem, view.status.error) : say(view.problem, view.error);
   if (!view.error) return { ...(state && { state }) };
   const why = say(view.problem, view.error);
   const old = view.listedAt ? t("cloud_listOld", { time: formatTime(view.listedAt, lang) }) : t("cloud_listNone");
   return { ...(state && { state }), list: why && why !== state ? `${why} ${old}` : old };
+}
+
+const isKeyProblem = (p: CloudView["problem"]): p is KeyProblem => p?.startsWith("key-") === true;
+
+/**
+ * What the cloud screen says in place of this computer's code when its key cannot be read: why, and what
+ * to do. It goes by the server's word for it, never by the text of the error: a new key makes this
+ * computer another device, so a locked Keychain must not be taken for a missing key.
+ */
+export function keyNote(view: CloudView, t: T): { why: string; how: string; file?: string; detail?: string } | null {
+  if (!isKeyProblem(view.problem)) return null;
+  switch (view.problem) {
+    case "key-locked":
+      return { why: t("cloud_key_locked"), how: t("cloud_key_unlock") };
+    case "key-missing":
+    case "key-damaged":
+      return {
+        why: t(view.problem === "key-missing" ? "cloud_key_missing" : view.keys === "keychain" ? "cloud_key_damaged" : "cloud_key_damagedFile"),
+        how: t("cloud_key_new", { button: t(view.configured ? "cloud_again" : "cloud_connect") }),
+        ...(view.keyFile && { file: view.keyFile }),
+      };
+    default:
+      return { why: t("cloud_key_failed"), how: t("cloud_key_restart"), ...(view.error && { detail: view.error }) };
+  }
 }
 
 /** Messages the tracker writes itself when it runs a chat, shown in the UI language. */

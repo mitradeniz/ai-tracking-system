@@ -17,13 +17,35 @@ export interface SecretStore {
   write(account: string, secret: string, replace?: boolean): Promise<void>;
 }
 
-export class KeychainError extends Error {}
+/**
+ * Why this computer's own key cannot be read, in a word the app's screen has sentences for: the Keychain
+ * is locked, the key is not there, it is damaged, or anything else. Only this computer says these; what
+ * the hub answers never becomes one (node.ts, hubProblem).
+ */
+export type KeyProblem = "key-locked" | "key-missing" | "key-damaged" | "key-failed";
+
+export class KeyError extends Error {
+  constructor(
+    message: string,
+    readonly problem: KeyProblem = "key-failed",
+  ) {
+    super(message);
+  }
+}
+
+export class KeychainError extends KeyError {}
 
 /** The item's name in Keychain Access. */
 export const SERVICE = "AI Tracking System";
 const SECURITY = "/usr/bin/security";
 const NOT_FOUND = 44;
 const EXISTS = 45;
+/**
+ * What it ends with when nobody unlocked the Keychain: the last byte of errSecInteractionRequired,
+ * errSecInteractionNotAllowed (nobody can be asked, as over SSH), errSecAuthFailed (a wrong password) and
+ * errSecUserCanceled. Not told from its text, which is in the person's language.
+ */
+const LOCKED = [29, 36, 51, 128];
 /** macOS may ask the person to unlock the Keychain. Nothing goes on for ever because nobody answers. */
 const WAIT_MS = 60_000;
 /**
@@ -41,7 +63,7 @@ function run(args: string[], input?: string): Promise<{ code: number | null; out
     let err = "";
     const timer = setTimeout(() => {
       p.kill("SIGKILL");
-      reject(new KeychainError("The Keychain did not answer: it may be locked and wait for its password."));
+      reject(new KeychainError("The Keychain did not answer: it may be locked and wait for its password.", "key-locked"));
     }, WAIT_MS);
     p.stdout.on("data", (d: Buffer) => (out += d.toString("utf8")));
     p.stderr.on("data", (d: Buffer) => (err += d.toString("utf8")));
@@ -53,7 +75,7 @@ function run(args: string[], input?: string): Promise<{ code: number | null; out
     p.on("close", (code) => {
       clearTimeout(timer);
       if (code === 0 || code === NOT_FOUND || code === EXISTS) resolve({ code, out });
-      else reject(new KeychainError(`The Keychain refused (${code}): ${err.replace(/\s+/g, " ").trim().slice(0, 200) || "no reason given"}`));
+      else reject(new KeychainError(`The Keychain refused (${code}): ${err.replace(/\s+/g, " ").trim().slice(0, 200) || "no reason given"}`, LOCKED.includes(code ?? -1) ? "key-locked" : undefined));
     });
     p.stdin.end(input ?? "");
   });
@@ -69,9 +91,9 @@ async function defaultKeychain(): Promise<string> {
 /** The person's Keychains (new items go to the default one), or the one in this file. */
 export function openKeychain(file?: string): SecretStore {
   const usable = (account: string) => {
-    if (process.platform !== "darwin") throw new KeychainError("There is no Keychain on this computer: it is a Mac's.");
+    if (process.platform !== "darwin") throw new KeychainError("There is no Keychain on this computer: it is a Mac's.", "key-missing");
     if (!ACCOUNT.test(account)) throw new KeychainError("That is no name of an item.");
-    if (file !== undefined && !existsSync(file)) throw new KeychainError(`There is no Keychain at ${file}.`);
+    if (file !== undefined && !existsSync(file)) throw new KeychainError(`There is no Keychain at ${file}.`, "key-missing");
   };
   return {
     async read(account) {

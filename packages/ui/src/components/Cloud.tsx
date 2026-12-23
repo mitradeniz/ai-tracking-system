@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, type CloudDevice, type CloudView, type DeviceSays, type LeadRole } from "../api.ts";
 import { useI18n, type T } from "../i18n.ts";
-import { cloudNotes, localError, type Model } from "../model.ts";
+import { cloudNotes, keyNote, localError, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
 import { Segmented } from "./Settings.tsx";
@@ -63,9 +63,23 @@ export function CloudDialog({ onClose, onInfo }: { onClose: () => void; onInfo: 
   return (
     <Dialog title={t("cloud_title")} onClose={onClose}>
       {!view && !error && <p className="muted">{t("loading")}</p>}
-      {view && !view.configured && <Setup busy={busy} act={act} />}
+      {view && !view.configured && (keyNote(view, t) ? <NoKey view={view} /> : <Setup busy={busy} act={act} />)}
       {view?.configured ? <Connected view={view} busy={busy} act={act} error={said} /> : said}
     </Dialog>
+  );
+}
+
+/** In place of this computer's code: why its key cannot be read, and what to do. */
+export function NoKey({ view }: { view: CloudView }) {
+  const { t } = useI18n();
+  const note = keyNote(view, t);
+  if (!note) return null;
+  return (
+    <div className="cloud-code cloud-nokey" role="status">
+      <strong>{note.why}</strong>
+      <span className="small">{note.how}</span>
+      {(note.file ?? note.detail) && <span className="mono small">{note.file ?? note.detail}</span>}
+    </div>
   );
 }
 
@@ -136,6 +150,8 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
   const notes = cloudNotes(view, t, lang);
   const others = (view.devices ?? []).filter((d) => !d.me);
   const waiting = others.filter((d) => d.state === "pending").length;
+  // Approving and revoking are signed with this computer's key; to stop trusting a device needs none.
+  const signs = !keyNote(view, t);
 
   const add = () =>
     act(async () => {
@@ -171,42 +187,51 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
         </button>
       </div>
 
-      <div className="cloud-code">
-        <span className="small muted">
-          {t("cloud_thisCode", { name: view.name ?? "" })} <InfoTip text={t("cloud_thisCodeHint")} />
-        </span>
-        <b className="mono">{view.code}</b>
-      </div>
+      {signs ? (
+        <div className="cloud-code">
+          <span className="small muted">
+            {t("cloud_thisCode", { name: view.name ?? "" })} <InfoTip text={t("cloud_thisCodeHint")} />
+          </span>
+          <b className="mono">{view.code}</b>
+          {view.keys && <span className="small muted">{t(view.keys === "keychain" ? "cloud_keys_keychain" : "cloud_keys_file")}</span>}
+        </div>
+      ) : (
+        <NoKey view={view} />
+      )}
 
-      <h3 className="settings-h">
-        {t("cloud_addDevice")}
-        {waiting > 0 && <span className="pill review">{t("cloud_waiting", { n: waiting })}</span>}
-      </h3>
-      <p className="small muted">{t("cloud_addHint")}</p>
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void add();
-        }}
-      >
-        <input className="input mono grow" aria-label={t("cloud_code")} value={code} placeholder="XXXX-XXXX-XXXX-XXXX" autoComplete="off" spellCheck={false} onChange={(e) => setCode(e.target.value.toUpperCase())} />
-        <button className="btn primary" disabled={busy || code.replace(/[\s-]/g, "").length !== 16}>
-          {t("cloud_approve")}
-        </button>
-      </form>
-      <label className="check plain">
-        <input type="checkbox" checked={computer} onChange={(e) => setComputer(e.target.checked)} />
-        <span>
-          {t("cloud_computer")}
-          <span className="small muted">{t("cloud_computerHint")}</span>
-        </span>
-      </label>
-      {(asksStrong || strong) && (
-        <label className="check">
-          <input type="checkbox" checked={strong} onChange={(e) => setStrong(e.target.checked)} />
-          {t("cloud_strong")}
-        </label>
+      {signs && (
+        <>
+          <h3 className="settings-h">
+            {t("cloud_addDevice")}
+            {waiting > 0 && <span className="pill review">{t("cloud_waiting", { n: waiting })}</span>}
+          </h3>
+          <p className="small muted">{t("cloud_addHint")}</p>
+          <form
+            className="row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void add();
+            }}
+          >
+            <input className="input mono grow" aria-label={t("cloud_code")} value={code} placeholder="XXXX-XXXX-XXXX-XXXX" autoComplete="off" spellCheck={false} onChange={(e) => setCode(e.target.value.toUpperCase())} />
+            <button className="btn primary" disabled={busy || code.replace(/[\s-]/g, "").length !== 16}>
+              {t("cloud_approve")}
+            </button>
+          </form>
+          <label className="check plain">
+            <input type="checkbox" checked={computer} onChange={(e) => setComputer(e.target.checked)} />
+            <span>
+              {t("cloud_computer")}
+              <span className="small muted">{t("cloud_computerHint")}</span>
+            </span>
+          </label>
+          {(asksStrong || strong) && (
+            <label className="check">
+              <input type="checkbox" checked={strong} onChange={(e) => setStrong(e.target.checked)} />
+              {t("cloud_strong")}
+            </label>
+          )}
+        </>
       )}
       {/* Here and not at the end: below a list of devices nobody would see what to tick. */}
       {error}
@@ -220,7 +245,7 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
       {others.length === 0 && (!view.error || view.listedAt) && <p className="small muted">{t("cloud_noDevices")}</p>}
       <ul className="cloud-devices">
         {others.map((d) => (
-          <DeviceRow key={d.kid} device={d} busy={busy} act={act} />
+          <DeviceRow key={d.kid} device={d} signs={signs} busy={busy} act={act} />
         ))}
       </ul>
 
@@ -242,7 +267,7 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
   );
 }
 
-function DeviceRow({ device: d, busy, act }: { device: CloudDevice; busy: boolean; act: Act }) {
+function DeviceRow({ device: d, signs, busy, act }: { device: CloudDevice; signs: boolean; busy: boolean; act: Act }) {
   const { t } = useI18n();
   // Taking a device out asks once more, in place.
   const [sure, setSure] = useState<"untrust" | "revoke" | null>(null);
@@ -291,7 +316,7 @@ function DeviceRow({ device: d, busy, act }: { device: CloudDevice; busy: boolea
               {t("cloud_untrust")}
             </button>
           )}
-          {d.state !== "revoked" && (
+          {signs && d.state !== "revoked" && (
             <button className="btn tiny danger" disabled={busy} onClick={() => setSure("revoke")}>
               {t("cloud_revoke")}
             </button>
