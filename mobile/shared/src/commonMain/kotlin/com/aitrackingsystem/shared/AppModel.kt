@@ -554,10 +554,20 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     }
 
     private fun devices(listed: List<HubDevice>) {
-        if (strong?.seen(listed) == true) say(Say.KeyTakenOut)
-        val own = setOfNotNull(envelopes.kid, strong?.kid)
+        if (strong?.seen(listed, trust::tookOut) == true) say(Say.KeyTakenOut)
+        val known = trust.all().associateBy { it.kid }
         val shown = listed.filter { it.state == "active" }.mapNotNull { d ->
-            runCatching { deviceId(d.jwk).let { kid -> DeviceView(kid, plainName(d.name), deviceCode(d.jwk), d.kind == "node", d.strong, kid in own) } }.getOrNull()
+            runCatching {
+                val kid = deviceId(d.jwk)
+                val code = deviceCode(d.jwk)
+                val t = known[kid]
+                when {
+                    kid == envelopes.kid -> DeviceView(kid, plainName(_state.value.name), code, computer = false, strong = false, own = true)
+                    kid == strong?.kid -> DeviceView(kid, plainName(strong?.name.orEmpty()), code, computer = false, strong = true, own = true)
+                    t != null -> DeviceView(kid, plainName(t.name), code, t.computer, strong = t.changesDevices && !t.computer)
+                    else -> DeviceView(kid, "", code, computer = false, strong = false, known = false)
+                }
+            }.getOrNull()
         }
         _state.update { it.copy(devices = shown) }
     }
@@ -798,7 +808,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         val s = strong?.takeIf { waiting.strong && option != null && it.view.value.on } ?: return command(project, waiting.task, "task.answer", args, waiting.id, done)
         return once(project, waiting.id, done) {
             val to = chatOf(project, waiting.task) ?: managerOf(project) ?: throw NoticeException(Say.NoComputer)
-            s.ask(to, project, "task.answer", args, Confirm.Answer(waiting.task, waiting.question, waiting.detail, option!!.label.takeUnless { option.approve }))
+            val view = _state.value.projects.find { it.id == project } ?: throw NoticeException(Say.NoComputer)
+            s.ask(to, project, "task.answer", args, view.confirm(waiting, option!!))
         }
     }
 
@@ -886,7 +897,9 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     override suspend fun letIn(device: Newcomer): Boolean = change(Say.DeviceIn) { it.letIn(device) }
 
-    override suspend fun takeOut(device: DeviceView): Boolean = change(Say.DeviceOut) { it.takeOut(device) }
+    // Named as this phone knows it now, not as the screen had it.
+    override suspend fun takeOut(device: DeviceView): Boolean =
+        change(Say.DeviceOut) { it.takeOut(_state.value.devices.find { d -> d.kid == device.kid } ?: throw NoticeException(Say.NoSuchDevice)) }
 
     private suspend fun change(done: Say, work: suspend (Strong) -> Unit): Boolean = withStrong { s, h ->
         work(s)

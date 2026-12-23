@@ -12,8 +12,11 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** The phone's key for what is risky, as the settings show it. */
-data class StrongView(val stage: Stage, val able: Biometry, /** What the person types on the computer to let it in. */ val code: String = "") {
+/**
+ * The phone's key for what is risky, as the settings show it. "code": what the person types on the computer to let it in.
+ * "doubt": the hub says that the key was taken out, but no device this phone trusts has signed that. It is kept.
+ */
+data class StrongView(val stage: Stage, val able: Biometry, val code: String = "", val doubt: Boolean = false) {
     enum class Stage {
         Off,
 
@@ -28,8 +31,12 @@ data class StrongView(val stage: Stage, val able: Biometry, /** What the person 
     val on: Boolean get() = stage == Stage.On
 }
 
-/** A device on the hub. Its name and kind are its own word, the code is made from its key. */
-data class DeviceView(val kid: String, val name: String, val code: String, val computer: Boolean, val strong: Boolean, /** One of this phone's two keys. */ val own: Boolean = false)
+/**
+ * A device the hub lets in. The code is made from its key. Its name and what it is come from this phone's own list, where a
+ * device that this phone trusts has signed them. "known" false: it is not in that list, and the hub's word for it is not repeated.
+ * "own": one of this phone's two keys.
+ */
+data class DeviceView(val kid: String, val name: String, val code: String, val computer: Boolean, val strong: Boolean, val own: Boolean = false, val known: Boolean = true)
 
 /** A device that waits to be let in, found by the code the person read on its screen. */
 data class Newcomer(val kid: String, val name: String, val kind: String, val strong: Boolean, val jwk: Jwk, val code: String) {
@@ -55,11 +62,15 @@ class Strong(
     private val json = Json { ignoreUnknownKeys = true }
     private val turn = Mutex()
     private var hub: Pair<PersonSigner, Hub>? = null
+    private var doubt = false
     private val _view = MutableStateFlow(read())
     val view: StateFlow<StrongView> = _view
 
     /** Its id; null: there is no key. */
     val kid: String? get() = signer()?.kid
+
+    /** What it was called when it was made. */
+    val name: String? get() = prefs.get(NAME)
 
     private fun signer(): PersonSigner? = hub?.first ?: runCatching { PersonSigner(key, crypto) }.getOrNull()
 
@@ -67,7 +78,7 @@ class Strong(
         val able = key.able()
         if (prefs.get(GONE) != null) return StrongView(StrongView.Stage.Gone, able)
         val code = signer()?.code ?: return StrongView(StrongView.Stage.Off, able)
-        return StrongView(if (prefs.get(ON) == code) StrongView.Stage.On else if (prefs.get(RECORD) != null) StrongView.Stage.Waiting else StrongView.Stage.Off, able, code)
+        return StrongView(if (prefs.get(ON) == code) StrongView.Stage.On else if (prefs.get(RECORD) != null) StrongView.Stage.Waiting else StrongView.Stage.Off, able, code, doubt)
     }
 
     /** What the phone can do may have changed in its own settings. */
@@ -78,6 +89,7 @@ class Strong(
     /** Deletes the key and what is noted of it. */
     fun forget() {
         hub = null
+        doubt = false
         key.forget()
         for (k in listOf(ON, RECORD, NAME, GONE)) prefs.set(k, null)
         look()
@@ -90,11 +102,12 @@ class Strong(
         look()
     }
 
-    /** "session": what is signed goes to the hub in a session of this key. */
-    private suspend fun <T> signing(session: Boolean = true, work: suspend (Hub) -> T): T = turn.withLock {
+    /** "session": what is signed goes to the hub in a session of this key. "what": shown whole before its time starts to run. */
+    private suspend fun <T> signing(what: Confirm, session: Boolean = true, work: suspend (Hub) -> T): T = turn.withLock {
         try {
             val h = open().second
             if (session) h.open()
+            key.show(what)
             work(h)
         } catch (e: KeyGone) {
             gone()
@@ -108,7 +121,7 @@ class Strong(
         forget()
         key.make()
         try {
-            val record = signing(session = false) { it.encRecord() }
+            val record = signing(Confirm.SetUp, session = false) { it.encRecord() }
             prefs.set(RECORD, json.encodeToString(Envelope.serializer(), record))
             prefs.set(NAME, name)
         } catch (e: Exception) {
@@ -124,27 +137,27 @@ class Strong(
         open().second.register(prefs.get(NAME) ?: "Phone", record)
     }
 
-    /** The hub's list says whether a computer let the key in, or took it out. True: it was taken out just now. */
-    fun seen(devices: List<HubDevice>): Boolean {
+    /**
+     * The hub's list says whether a computer let the key in. That one took it out counts only when it signed that ("out", from
+     * the phone's own list): the hub's word alone deletes nothing, it is only told. True: it was taken out just now.
+     */
+    fun seen(devices: List<HubDevice>, out: (kid: String) -> Boolean): Boolean {
         val own = signer() ?: return false
+        if (out(own.kid)) {
+            forget()
+            return true
+        }
         val stage = _view.value.stage
         if (stage != StrongView.Stage.Waiting && stage != StrongView.Stage.On) return false
-        when (devices.find { it.jwk == own.jwk }?.state) {
-            "active" -> if (stage != StrongView.Stage.On) {
-                prefs.set(ON, own.code)
-                look()
-            }
-            // A key that was taken out never comes in again.
-            "revoked" -> {
-                forget()
-                return true
-            }
-        }
+        val state = devices.find { it.jwk == own.jwk }?.state
+        doubt = state == "revoked"
+        if (state == "active" && stage != StrongView.Stage.On) prefs.set(ON, own.code)
+        look()
         return false
     }
 
     /** Sends a command signed by the person and waits for the answer; null: whether it was done is not known. */
-    suspend fun ask(to: TrustedDevice, project: String, action: String, args: JsonObject, what: Confirm): CommandResult? = signing { h ->
+    suspend fun ask(to: TrustedDevice, project: String, action: String, args: JsonObject, what: Confirm): CommandResult? = signing(what) { h ->
         val jti = h.command(to, project, action, args, what)
         // Its answer goes to the key that asked, which has no stream of its own.
         withTimeoutOrNull(patience) {
@@ -169,13 +182,13 @@ class Strong(
         }
     }
 
-    suspend fun letIn(device: Newcomer) = signing { it.approve(device, Confirm.LetIn(device.name, device.code, device.computer)) }
+    suspend fun letIn(device: Newcomer) = device.confirm().let { what -> signing(what) { it.approve(device, what) } }
 
-    suspend fun takeOut(device: DeviceView) = signing { it.revoke(device.kid, Confirm.TakeOut(device.name, device.code)) }
+    suspend fun takeOut(device: DeviceView) = device.confirm().let { what -> signing(what) { it.revoke(device.kid, what) } }
 
     /** Takes itself out on the hub, and forgets the key. */
     suspend fun turnOff() {
-        signing { it.revokeSelf() }
+        signing(Confirm.TurnOff) { it.revokeSelf() }
         forget()
     }
 

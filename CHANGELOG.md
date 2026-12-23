@@ -45,6 +45,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The phone app: **what you confirm with your fingerprint is said in full.** The dialog names the project, the chat and the sort of right, and says when a computer you approve is *strong*. Words that do not fit are shown on a page of their own first. A device's name and kind come from what your own devices signed, not from the hub, and the fingerprint key is deleted only when one of them signed that. The cards under the eye show everything there is to a question, and no other app can draw over the phone app.
 - Settings → Cloud no longer scrolls sideways: a hidden help text was wider than the window.
 - Cloud: **revoking a device also takes out the devices it had let in**, on the hub as on your computers, and ends at once what they were doing there. The device you revoke it from stays. The hub also takes less from who is not signed in: smaller requests, fewer waiting devices per address, and logs with a fixed size.
 - The phone app: notifications say no details on the lock screen also while there is no connection, all of them go when the phone is taken out, and one of a project that the hub does not name for a moment is no longer taken away. When one of two questions was settled, the other's notification went with it; it stays now.

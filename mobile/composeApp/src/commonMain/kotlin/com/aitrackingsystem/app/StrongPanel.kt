@@ -46,6 +46,7 @@ fun StrongPanel(key: StrongView, state: UiState, model: Phone) = Panel {
             }
         }
         StrongView.Stage.Waiting -> {
+            if (key.doubt) Text(stringResource(Res.string.strong_doubt), color = Look.current.colors.warn)
             Text(stringResource(Res.string.strong_waiting), color = Look.current.colors.strong)
             Code(key.code)
             Small(stringResource(Res.string.strong_waiting_text))
@@ -55,6 +56,11 @@ fun StrongPanel(key: StrongView, state: UiState, model: Phone) = Panel {
             Text(stringResource(Res.string.strong_on), color = Look.current.colors.strong)
             Small(stringResource(Res.string.strong_on_text))
             Code(key.code, 15.sp)
+            if (key.doubt) {
+                Text(stringResource(Res.string.strong_doubt), color = Look.current.colors.warn)
+                // The hub does not take the key any more, so it cannot be told.
+                return@Panel Sure(stringResource(Res.string.strong_delete), stringResource(Res.string.strong_delete_text), stringResource(Res.string.strong_delete_yes), true) { model.turnOffStrong(hereOnly = true) }
+            }
             Sure(stringResource(Res.string.strong_turn_off), stringResource(Res.string.strong_turn_off_text), stringResource(Res.string.strong_turn_off_yes), free) { model.turnOffStrong() }
         }
     }
@@ -92,11 +98,12 @@ fun DevicesPanel(state: UiState, model: Phone) = Panel {
 
 @Composable
 private fun Device(d: DeviceView, free: Boolean, model: Phone) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    Text(d.name, color = Look.current.colors.strong)
-    Small(stringResource(if (d.computer) Res.string.device_computer else if (d.strong) Res.string.device_strong else Res.string.device_phone))
+    val name = if (d.known) d.name else stringResource(Res.string.device_unknown)
+    Text(name, color = Look.current.colors.strong)
+    Small(stringResource(if (!d.known) Res.string.device_unknown_text else if (d.computer) Res.string.device_computer else if (d.strong) Res.string.device_strong else Res.string.device_phone))
     Code(d.code, 15.sp)
     Sure(
-        stringResource(Res.string.device_take_out), stringResource(if (d.computer) Res.string.device_take_out_computer else Res.string.device_take_out_text, d.name),
+        stringResource(Res.string.device_take_out), stringResource(if (d.computer) Res.string.device_take_out_computer else Res.string.device_take_out_text, name),
         stringResource(Res.string.device_take_out_yes), free,
     ) { model.takeOut(d) }
 }
@@ -118,6 +125,7 @@ private fun LetIn(free: Boolean, model: Phone) {
     Text(d.name, color = Look.current.colors.strong)
     Code(d.code, 15.sp)
     Text(stringResource(if (d.computer) Res.string.device_ask_computer else if (d.strong) Res.string.device_ask_strong else Res.string.device_ask))
+    if (d.computer && d.strong) Text(stringResource(Res.string.device_ask_strong_too), color = Look.current.colors.warn)
     MainButton(stringResource(if (d.computer) Res.string.device_yes_computer else Res.string.device_yes), Modifier.fillMaxWidth(), free) {
         scope.launch {
             if (model.letIn(d)) {

@@ -74,6 +74,9 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
     /** Every device in the list, other phones too. */
     internal fun all(): List<TrustedDevice> = trusted.values.toList()
 
+    /** A device that may do so has signed that this key is out, or that the one is that let it in. A key never comes back. */
+    internal fun tookOut(kid: String): Boolean = kid in gone && kid !in trusted
+
     /**
      * The computer whose own key gives the code the person typed from its screen; null when none does. A key
      * the hub does not list as a computer is not taken as one: that word can only take away, it gives nothing.
