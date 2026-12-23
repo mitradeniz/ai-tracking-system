@@ -7,6 +7,9 @@ class HttpAnswer(val status: Int, val body: String)
 /** One event of the stream: its name and data (JSON). */
 data class HubEvent(val name: String, val data: String)
 
+/** The name given to the hub's sign of life, which says nothing. */
+const val PING = "ping"
+
 /** HTTP as the phone needs it. The app uses Ktor (KtorTransport.kt); the tests use the JVM's own client. */
 interface Transport {
     /** Never follows a redirect: that would take the session's token somewhere else. */

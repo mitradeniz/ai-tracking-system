@@ -69,15 +69,18 @@ enum class Place { Home, Projects, Project, Task, Chat, Settings }
 /**
  * The app: pairing with a computer, then the eye with the projects on one side and the manager on the other.
  * "drafts": what is being written to the managers; made with the model and kept as long. "onLeft": the phone was taken out (AppModel.leave); delete its keys and come back with a new model. Null: it
- * cannot do that here, and does not offer it.
+ * cannot do that here, and does not offer it. "alerts": the same for telling the person while it is closed.
+ * "opening": what the person tapped a notification for; "opened": it was opened.
  */
 @Composable
-fun App(model: Phone, settings: Settings, drafts: Drafts, onLeft: (() -> Unit)? = null) =
+fun App(model: Phone, settings: Settings, drafts: Drafts, onLeft: (() -> Unit)? = null, alerts: Alerts? = null, opening: Opening? = null, opened: () -> Unit = {}) =
     // Not the model itself: what the system keeps while the app is ended is found again by this key.
-    key(drafts.number) { AppOf(model, settings, drafts, onLeft) }
+    key(drafts.number) { AppOf(model, settings, Way(drafts, onLeft, alerts, opening, opened)) }
+
+private class Way(val drafts: Drafts, val onLeft: (() -> Unit)?, val alerts: Alerts?, val opening: Opening?, val opened: () -> Unit)
 
 @Composable
-private fun AppOf(model: Phone, settings: Settings, drafts: Drafts, onLeft: (() -> Unit)?) = InLanguage(settings.language) {
+private fun AppOf(model: Phone, settings: Settings, given: Way) = InLanguage(settings.language) {
     LookTheme(settings.look) {
         val c = Look.current.colors
         SystemBars(c.dark)
@@ -93,7 +96,7 @@ private fun AppOf(model: Phone, settings: Settings, drafts: Drafts, onLeft: (() 
             Box(Modifier.fillMaxSize().background(c.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Column(Modifier.fillMaxSize()) {
                     state.notice?.let { NoticeBar(it) { model.dismissNotice() } }
-                    Box(Modifier.weight(1f)) { Stage(state, model, settings, drafts, onLeft) }
+                    Box(Modifier.weight(1f)) { Stage(state, model, settings, given) }
                 }
             }
         }
@@ -101,7 +104,7 @@ private fun AppOf(model: Phone, settings: Settings, drafts: Drafts, onLeft: (() 
 }
 
 @Composable
-private fun Stage(state: UiState, model: Phone, settings: Settings, drafts: Drafts, onLeft: (() -> Unit)?) {
+private fun Stage(state: UiState, model: Phone, settings: Settings, given: Way) {
     // The eye opens in front of the person when the pairing is done, before the app goes on.
     var pairing by remember { mutableStateOf(state.stage != UiState.Stage.Ready) }
     LaunchedEffect(state.stage) {
@@ -110,11 +113,12 @@ private fun Stage(state: UiState, model: Phone, settings: Settings, drafts: Draf
             pairing = false
         }
     }
-    if (pairing) PairScreen(state, model, opened = state.stage == UiState.Stage.Ready, onLeft) else Places(state, model, settings, drafts, onLeft)
+    if (pairing) PairScreen(state, model, opened = state.stage == UiState.Stage.Ready, given.onLeft) else Places(state, model, settings, given)
 }
 
 @Composable
-private fun Places(state: UiState, model: Phone, settings: Settings, written: Drafts, onLeft: (() -> Unit)?) {
+private fun Places(state: UiState, model: Phone, settings: Settings, given: Way) {
+    val written = given.drafts
     /** The way here; the eye is always at its start. */
     var way by rememberSaveable(stateSaver = listSaver({ l -> l.map { it.name } }, { l -> l.map { Place.valueOf(it) } })) { mutableStateOf(listOf(Place.Home)) }
     val here = way.last()
@@ -132,6 +136,14 @@ private fun Places(state: UiState, model: Phone, settings: Settings, written: Dr
         way = way.dropLast(1).ifEmpty { listOf(Place.Home) }
     }
     var task by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(given.opening) {
+        given.opening?.let {
+            model.select(it.project)
+            task = it.task
+            way = listOf(Place.Home, Place.Task)
+            given.opened()
+        }
+    }
     var stopping by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val drafts = rememberSaveable(saver = mapSaver({ it.toMap() }, { saved -> mutableStateMapOf<String, String>().apply { saved.forEach { (k, v) -> put(k, v as String) } } })) { mutableStateMapOf<String, String>() }
     val talk = rememberSaveable(written, saver = written.saver) { written }
@@ -145,7 +157,7 @@ private fun Places(state: UiState, model: Phone, settings: Settings, written: Dr
         if (state.away != null && here != Place.Home) AwayLine(state)
         Box(Modifier.weight(1f)) {
             when (here) {
-                Place.Home -> HomeScreen(state, desk)
+                Place.Home -> HomeScreen(state, desk) { given.alerts?.let { a -> AskAlerts(a, settings) { go(Place.Settings) } } }
                 Place.Projects -> ProjectsScreen(state, desk)
                 Place.Project -> if (project != null) ProjectScreen(project, state, desk) else ProjectsScreen(state, desk)
                 // A task that is no longer on the board leaves its place to the board.
@@ -153,7 +165,7 @@ private fun Places(state: UiState, model: Phone, settings: Settings, written: Dr
                     if (project == null) ProjectsScreen(state, desk) else if (t == null) ProjectScreen(project, state, desk) else key(t.id) { TaskScreen(project, t, state, desk) }
                 }
                 Place.Chat -> ChatScreen(project, state, model, talk)
-                Place.Settings -> SettingsScreen(state, model, settings, onLeft) { back() }
+                Place.Settings -> SettingsScreen(state, model, settings, given.onLeft, given.alerts) { back() }
             }
         }
         // The keyboard takes the bar's place.

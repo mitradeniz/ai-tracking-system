@@ -112,29 +112,30 @@ fun WaitingPanel(view: ProjectView, waiting: Waiting, task: BoardTask, state: Ui
 @Composable
 private fun asker(view: ProjectView, w: Waiting): String {
     val who = view.board?.chat(w.agent) ?: stringResource(Res.string.ask_someone)
-    return stringResource(
-        when (w.kind) {
-            WaitingKind.Decision -> Res.string.ask_decision
-            WaitingKind.Approval -> Res.string.ask_approval
-            WaitingKind.SignIn -> Res.string.ask_sign_in
-            WaitingKind.Review -> Res.string.ask_review
-            WaitingKind.Failed -> Res.string.ask_failed
-        },
-        who,
-    )
+    return stringResource(askWords(w.kind), who)
+}
+
+fun askWords(kind: WaitingKind) = when (kind) {
+    WaitingKind.Decision -> Res.string.ask_decision
+    WaitingKind.Approval -> Res.string.ask_approval
+    WaitingKind.SignIn -> Res.string.ask_sign_in
+    WaitingKind.Review -> Res.string.ask_review
+    WaitingKind.Failed -> Res.string.ask_failed
+}
+
+/** For when the chat's own words are not known. */
+fun whatWords(kind: WaitingKind) = when (kind) {
+    WaitingKind.Decision -> Res.string.what_decision
+    WaitingKind.Approval -> Res.string.what_approval
+    WaitingKind.SignIn -> Res.string.what_sign_in
+    WaitingKind.Review -> Res.string.what_review
+    WaitingKind.Failed -> Res.string.what_failed
 }
 
 @Composable
 private fun Question(w: Waiting) {
     val c = Look.current.colors
-    val own = when (w.kind) {
-        WaitingKind.Decision -> Res.string.what_decision
-        WaitingKind.Approval -> Res.string.what_approval
-        WaitingKind.SignIn -> Res.string.what_sign_in
-        WaitingKind.Review -> Res.string.what_review
-        WaitingKind.Failed -> Res.string.what_failed
-    }
-    if (w.question != null) Text(reasonText(w.question!!), color = c.strong, fontSize = if (w.kind == WaitingKind.SignIn) 15.sp else 16.sp) else Text(stringResource(own))
+    if (w.question != null) Text(reasonText(w.question!!), color = c.strong, fontSize = if (w.kind == WaitingKind.SignIn) 15.sp else 16.sp) else Text(stringResource(whatWords(w.kind)))
 }
 
 /** Its question is not being answered, nor this done to it, and the computer can be reached. */

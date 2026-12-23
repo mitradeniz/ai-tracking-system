@@ -26,6 +26,7 @@ import com.aitrackingsystem.shared.busyKey
 import com.aitrackingsystem.shared.epochMs
 import com.aitrackingsystem.shared.nowMillis
 import com.aitrackingsystem.shared.partOf
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -88,12 +89,15 @@ fun partName(part: RingPart) = when (part) {
 
 /** Why a task stands still: the computer's own reasons in the phone's language, a chat's as it wrote them. */
 @Composable
-fun reasonText(text: String): String = when (val r = Reason.of(text)) {
-    Reason.Stopped -> stringResource(Res.string.reason_stopped)
-    Reason.AppClosed -> stringResource(Res.string.reason_closed)
-    Reason.YourReply -> stringResource(Res.string.reason_reply)
-    is Reason.Limit -> stringResource(Res.string.reason_limit, r.cli, clockText(r.until))
-    is Reason.Own -> r.text
+fun reasonText(text: String): String = reasonWords(text).let { (r, args) -> if (r == null) text else stringResource(r, *args.toTypedArray()) }
+
+/** The text of a reason and what goes into it; null: it is a chat's own words. */
+fun reasonWords(text: String): Pair<StringResource?, List<Any>> = when (val r = Reason.of(text)) {
+    Reason.Stopped -> Res.string.reason_stopped to emptyList()
+    Reason.AppClosed -> Res.string.reason_closed to emptyList()
+    Reason.YourReply -> Res.string.reason_reply to emptyList()
+    is Reason.Limit -> Res.string.reason_limit to listOf(r.cli, clockText(r.until))
+    is Reason.Own -> null to emptyList()
 }
 
 @Composable

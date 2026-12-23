@@ -49,12 +49,12 @@ class KtorTransport : Transport {
     }
 
     override suspend fun events(url: String, token: String, onEvent: suspend (HubEvent) -> Unit) {
-        client.sse(url, request = {
+        client.sse(url, showCommentEvents = true, request = {
             header("Authorization", "Bearer $token")
             // The hub writes at least every 25 seconds: a network that went away without a word is noticed.
             timeout { socketTimeoutMillis = 60_000 }
         }) {
-            incoming.collect { e -> onEvent(HubEvent(e.event ?: "message", e.data ?: "")) }
+            incoming.collect { e -> onEvent(if (e.event == null && e.data == null) HubEvent(PING, "") else HubEvent(e.event ?: "message", e.data ?: "")) }
         }
     }
 }

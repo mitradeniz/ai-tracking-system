@@ -46,15 +46,20 @@ actual fun SystemBars(dark: Boolean) {
     }
 }
 
+/** The language the texts are read in from now on; null: the phone's own. */
+fun useLanguage(tag: String?): LocaleList {
+    val locales = if (tag == null) Resources.getSystem().configuration.locales else LocaleList(Locale.forLanguageTag(tag))
+    LocaleList.setDefault(locales)
+    return locales
+}
+
 @Composable
 actual fun InLanguage(tag: String?, content: @Composable () -> Unit) {
     val base = LocalConfiguration.current
     // The texts are read by the default locale, so it is set before they are; they are read again when the configuration
     // changes. The screens are not made anew: what is open and what is half written stays.
     val config = remember(base, tag) {
-        val locales = if (tag == null) Resources.getSystem().configuration.locales else LocaleList(Locale.forLanguageTag(tag))
-        LocaleList.setDefault(locales)
-        Configuration(base).apply { setLocales(locales) }
+        Configuration(base).apply { setLocales(useLanguage(tag)) }
     }
     CompositionLocalProvider(LocalConfiguration provides config) { content() }
 }

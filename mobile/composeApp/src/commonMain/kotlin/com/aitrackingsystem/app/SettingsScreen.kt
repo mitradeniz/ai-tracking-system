@@ -41,9 +41,10 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (() -> Unit)?, back: () -> Unit) = Scrolling(gap = 20) {
+fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (() -> Unit)?, alerts: Alerts?, back: () -> Unit) = Scrolling(gap = 20) {
     BackTo(stringResource(Res.string.back), back)
     Title(stringResource(Res.string.settings), 28.sp)
+    if (alerts != null) Section(stringResource(Res.string.set_alerts)) { AlertsPanel(alerts, settings) }
     Section(stringResource(Res.string.set_look)) {
         Choices(Look.entries, settings.look, { settings.choose(it) }) { look ->
             // Each in its own colors.
@@ -52,7 +53,7 @@ fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (()
         }
     }
     Section(stringResource(Res.string.set_language)) {
-        Choices(listOf(null) + Settings.Languages.keys, settings.language, { settings.choose(it) }) { tag ->
+        Choices(listOf(null) + Settings.Languages.keys, settings.language, { settings.speak(it) }) { tag ->
             Text(tag?.let { Settings.Languages[it] } ?: stringResource(Res.string.set_language_phone), Modifier.weight(1f), color = Look.current.colors.strong)
         }
     }
