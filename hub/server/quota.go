@@ -18,6 +18,12 @@ type quota struct {
 	docs       int   // of a project
 	docBytes   int64 // of a project, but for the revision that is being written
 	bytes      int64 // events and documents of all projects
+
+	// Files that wait to be taken. Nothing makes room for them but their day: one that is new is refused.
+	files       int
+	filesOf     int // of one device
+	fileBytes   int64
+	fileBytesOf int64
 }
 
 // An event takes about 150 bytes of memory, a revision less: 60 MB in all at most.
@@ -26,6 +32,8 @@ var defaultQuota = quota{
 	events: 50_000, allEvents: 400_000, eventBytes: 64 << 20,
 	docs: 16, docBytes: 32 << 20,
 	bytes: 1 << 30,
+	// A device's share holds the largest message, six images of 8 MB; four devices fill all.
+	files: 200, filesOf: 50, fileBytes: 256 << 20, fileBytesOf: 64 << 20,
 }
 
 func (s *Store) docsSize(id string) (n int64) {

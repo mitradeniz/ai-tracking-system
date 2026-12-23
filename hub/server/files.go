@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,13 +16,11 @@ import (
 
 // Files: an image that goes with a command. Closed by the sender with a key that travels in the
 // command's box, so the hub keeps bytes it cannot read, for a day at most: whoever takes the file
-// deletes it.
+// deletes it. How many may wait, of one device and of all, is in quota.go.
 
 const (
-	fileKeep     = 24 * time.Hour
-	maxFileBody  = 8 << 20
-	maxFiles     = 200
-	maxFilesSize = 256 << 20
+	fileKeep    = 24 * time.Hour
+	maxFileBody = 8 << 20
 	// fileTime is how long a file may take on its way: a large one over a slow network needs more than the
 	// minute that main.go gives a request. The devices wait as long.
 	fileTime = 2 * time.Minute
@@ -32,13 +31,44 @@ var filePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 // ErrFull: the hub keeps no more of that.
 var ErrFull = errors.New("full")
 
-func (s *Store) filePath(project, id string) string {
-	return filepath.Join(s.dir, "files", project, id+".json")
+// errShare: no more of that from this device.
+var errShare = fmt.Errorf("%w: the share of this device", ErrFull)
+
+// A file's name says whose it is, so that its share is known after a restart too: "<id>.<kid>.json".
+// Before devices had a share it was "<id>.json": such a file is found all the same and counts for nobody.
+func (s *Store) filePath(project, id, by string) string {
+	return filepath.Join(s.dir, "files", project, id+"."+by+".json")
 }
 
-// sweepFiles removes the ones past their day and tells how many are left, and how large they are.
+func fileOwner(name string) string {
+	_, by, _ := strings.Cut(strings.TrimSuffix(name, ".json"), ".")
+	return by
+}
+
+// findFile tells where the file with this id is, whoever sent it; "" when there is none. The caller
+// holds the lock.
+func (s *Store) findFile(project, id string) string {
+	dir := filepath.Join(s.dir, "files", project)
+	files, _ := os.ReadDir(dir)
+	for _, f := range files {
+		if strings.HasPrefix(f.Name(), id+".") {
+			return filepath.Join(dir, f.Name())
+		}
+	}
+	return ""
+}
+
+// waiting: how many files wait to be taken, and how large they are.
+type waiting struct {
+	count int
+	size  int64
+}
+
+func (w waiting) add(size int64) waiting { return waiting{w.count + 1, w.size + size} }
+
+// sweepFiles removes the ones past their day and tells what is left, in all and of this device.
 // The caller holds the lock.
-func (s *Store) sweepFiles(now time.Time) (count int, size int64) {
+func (s *Store) sweepFiles(now time.Time, by string) (all, own waiting) {
 	projects, _ := os.ReadDir(filepath.Join(s.dir, "files"))
 	for _, p := range projects {
 		dir := filepath.Join(s.dir, "files", p.Name())
@@ -52,21 +82,23 @@ func (s *Store) sweepFiles(now time.Time) (count int, size int64) {
 				_ = os.Remove(filepath.Join(dir, f.Name()))
 				continue
 			}
-			count++
-			size += info.Size()
+			all = all.add(info.Size())
+			if by != "" && fileOwner(f.Name()) == by {
+				own = own.add(info.Size())
+			}
 		}
 	}
-	return count, size
+	return all, own
 }
 
 // SweepFiles removes the files past their day.
 func (s *Store) SweepFiles(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sweepFiles(now)
+	s.sweepFiles(now, "")
 }
 
-// PutFile keeps a closed file of an active device; an id is used once.
+// PutFile keeps a closed file of an active device, within its share and what fits in all; an id is used once.
 func (s *Store) PutFile(project, id, by string, body []byte, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -76,10 +108,17 @@ func (s *Store) PutFile(project, id, by string, body []byte, now time.Time) erro
 	if _, ok := s.projects[project]; !ok {
 		return errNotFound
 	}
-	if count, size := s.sweepFiles(now); count >= maxFiles || size+int64(len(body)) > maxFilesSize {
+	all, own := s.sweepFiles(now, by)
+	if s.findFile(project, id) != "" {
+		return ErrConflict
+	}
+	if own = own.add(int64(len(body))); own.count > s.max.filesOf || own.size > s.max.fileBytesOf {
+		return errShare
+	}
+	if all = all.add(int64(len(body))); all.count > s.max.files || all.size > s.max.fileBytes {
 		return ErrFull
 	}
-	file := s.filePath(project, id)
+	file := s.filePath(project, id, by)
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
@@ -105,7 +144,10 @@ func (s *Store) PutFile(project, id, by string, body []byte, now time.Time) erro
 func (s *Store) File(project, id string, now time.Time) ([]byte, error) {
 	s.mu.Lock() // one is read at a time
 	defer s.mu.Unlock()
-	file := s.filePath(project, id)
+	file := s.findFile(project, id)
+	if file == "" {
+		return nil, errNotFound
+	}
 	info, err := os.Stat(file)
 	if err != nil || now.Sub(info.ModTime()) > fileKeep {
 		return nil, errNotFound
@@ -117,7 +159,9 @@ func (s *Store) File(project, id string, now time.Time) ([]byte, error) {
 func (s *Store) DropFile(project, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_ = os.Remove(s.filePath(project, id))
+	if file := s.findFile(project, id); file != "" {
+		_ = os.Remove(file)
+	}
 }
 
 func (s *Server) fileOf(w http.ResponseWriter, r *http.Request) (string, string, bool) {
@@ -168,6 +212,8 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request, kid string) {
 		fail(w, http.StatusNotFound, "unknown project")
 	case errors.Is(err, ErrConflict):
 		fail(w, http.StatusConflict, "there is a file with that id")
+	case errors.Is(err, errShare):
+		fail(w, http.StatusInsufficientStorage, "too many files of this device wait to be taken: try again later")
 	case errors.Is(err, ErrFull):
 		fail(w, http.StatusInsufficientStorage, "too many files wait to be taken: try again later")
 	case err != nil:
