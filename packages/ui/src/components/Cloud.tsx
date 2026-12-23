@@ -49,6 +49,8 @@ export function CloudDialog({ onClose, onInfo }: { onClose: () => void; onInfo: 
       return true;
     } catch (e) {
       setError(localError((e as Error).message, t));
+      // Part of it may be done, or things are not as the screen has them.
+      await load();
       return false;
     } finally {
       setBusy(false);
@@ -63,24 +65,64 @@ export function CloudDialog({ onClose, onInfo }: { onClose: () => void; onInfo: 
   return (
     <Dialog title={t("cloud_title")} onClose={onClose}>
       {!view && !error && <p className="muted">{t("loading")}</p>}
-      {view && !view.configured && (keyNote(view, t) ? <NoKey view={view} /> : <Setup busy={busy} act={act} />)}
+      {view && !view.configured && (keyNote(view, t) ? <NoKey view={view} busy={busy} act={act} /> : <Setup busy={busy} act={act} />)}
       {view?.configured ? <Connected view={view} busy={busy} act={act} error={said} /> : said}
     </Dialog>
   );
 }
 
 /** In place of this computer's code: why its key cannot be read, and what to do. */
-export function NoKey({ view }: { view: CloudView }) {
+export function NoKey({ view, busy, act }: { view: CloudView; busy: boolean; act: Act }) {
   const { t } = useI18n();
+  const [sure, setSure] = useState(false);
   const note = keyNote(view, t);
   if (!note) return null;
   return (
-    <div className="cloud-code cloud-nokey" role="status">
-      <strong>{note.why}</strong>
+    <div className="cloud-code cloud-nokey">
+      <strong role="status">{note.why}</strong>
       <span className="small">{note.how}</span>
-      {(note.file ?? note.detail) && <span className="mono small">{note.file ?? note.detail}</span>}
+      {note.detail && <span className="mono small">{note.detail}</span>}
+      {note.renew && !sure && (
+        <button className="btn" disabled={busy} onClick={() => setSure(true)}>
+          {t("cloud_newKey")}
+        </button>
+      )}
+      {note.renew && sure && <SureNewDevice busy={busy} onNo={() => setSure(false)} onYes={() => void act(() => newDevice(api, view, t)).then(() => setSure(false))} />}
     </div>
   );
+}
+
+/** What the button asks, in its place, before anything happens. */
+export function SureNewDevice({ busy, onYes, onNo }: { busy: boolean; onYes: () => void; onNo: () => void }) {
+  const { t } = useI18n();
+  return (
+    <>
+      <span className="small">{t("cloud_newKey_sure")}</span>
+      <span className="row">
+        <button className="btn danger" disabled={busy} onClick={onYes}>
+          {t("cloud_yes")}
+        </button>
+        <button className="btn" disabled={busy} onClick={onNo}>
+          {t("cancel")}
+        </button>
+      </span>
+    </>
+  );
+}
+
+/** A new key, and with it this computer registers at its hub again. Returns what to tell the person. */
+export async function newDevice(calls: Pick<typeof api, "cloudNewKey" | "cloudConnect">, view: CloudView, t: T): Promise<string> {
+  try {
+    await calls.cloudNewKey();
+  } catch (e) {
+    // The server looked again: the key is not known to be lost.
+    if (e instanceof ApiError && e.status === 409) throw new Error(t("cloud_newKey_stays"));
+    throw e;
+  }
+  // Not connected yet, or turned off by the person: that stays for them to do.
+  if (!view.configured || !view.enabled) return t("cloud_newKey_made");
+  const r = await calls.cloudConnect({ hub: view.hub!, name: view.name! });
+  return t(r.state === "active" ? "cloud_connected" : "cloud_waitsToast");
 }
 
 type Act = (work: () => Promise<string | void>) => Promise<boolean>;
@@ -196,7 +238,7 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
           {view.keys && <span className="small muted">{t(view.keys === "keychain" ? "cloud_keys_keychain" : "cloud_keys_file")}</span>}
         </div>
       ) : (
-        <NoKey view={view} />
+        <NoKey view={view} busy={busy} act={act} />
       )}
 
       {signs && (

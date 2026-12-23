@@ -340,8 +340,6 @@ export interface CloudView {
    */
   error?: string;
   problem?: HubProblem | KeyProblem;
-  /** The file to delete when only a new key helps. */
-  keyFile?: string;
   listedAt?: string;
 }
 
@@ -717,6 +715,8 @@ export const api = {
   // The cloud hub: this computer, and the devices it trusts.
   cloud: () => request<CloudView>("GET", "/api/cloud"),
   cloudConnect: (input: { hub: string; name: string; setupCode?: string }) => request<{ state: string; code: string }>("POST", "/api/cloud/connect", input),
+  /** Refused (409) unless this computer's key is gone or damaged when the server looks. */
+  cloudNewKey: () => request<{ code: string; aside: string }>("POST", "/api/cloud/new-key", {}),
   cloudApprove: (code: string, says: DeviceSays) => request<CloudDevice>("POST", "/api/cloud/approve", { code, ...says }),
   cloudTrust: (code: string, says: DeviceSays) => request<CloudDevice>("POST", "/api/cloud/trust", { code, ...says }),
   cloudUntrust: (kid: string) => request<{ had: boolean }>("POST", "/api/cloud/untrust", { kid }),

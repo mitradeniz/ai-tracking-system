@@ -266,7 +266,7 @@ describe("a Keychain that does not give the key", () => {
     expect(kc2.uses()).toBe(2);
   });
 
-  it("tells the screen by a fixed word why, and names the file to delete only when a new key is the way", async () => {
+  it("tells the screen by a fixed word why", async () => {
     const { kc, file } = await moved();
     const [kid, text] = [...kc.items][0]!;
     const item = JSON.parse(text) as { sign: { d: string } };
@@ -296,7 +296,6 @@ describe("a Keychain that does not give the key", () => {
         await writeFile(config, JSON.stringify({ hub: "http://127.0.0.1:9", hubId: "hub.test", name: "Mac", enabled }));
         const v = await look();
         expect(v).toMatchObject({ configured: true, enabled, problem, keys: "keychain", error: expect.stringMatching(/./) });
-        expect(v.keyFile, problem).toBe(["key-missing", "key-damaged"].includes(problem) ? path.join(dir, "cloud", "device.json") : undefined);
         expect([v.kid, v.code]).toEqual([undefined, undefined]);
       }
     }
@@ -362,6 +361,132 @@ describe("a Keychain that does not give the key", () => {
     expect(node.leadOf("own")).toEqual({ here: true });
     expect(changed).toContain("own");
     node.stop();
+  });
+});
+
+describe("a new key for a computer that lost its own", () => {
+  const at = () => path.join(dir, "cloud");
+  const files = (kc = memory(), keychain: boolean = true) => new NodeFiles(at(), keychain, kc.open);
+  /** Every file of the folder as it is, by name. */
+  const folder = async () => Object.fromEntries(await Promise.all((await readdir(at())).sort().map(async (f) => [f, await readFile(path.join(at(), f), "utf8").catch(() => "a folder")] as const)));
+  const kidOf = async (f: NodeFiles) => (await deviceKey(f)).kid;
+  /** The app around the admin: whether its node runs, and how often it was started anew. */
+  const admin = (f: NodeFiles, running = false) => {
+    const count = { starts: 0 };
+    return Object.assign(new CloudAdmin(dir, { node: () => (running ? ({ status: () => ({ connected: true }) } as unknown as CloudNode) : null), restart: async () => void (count.starts += 1) }, f), { count });
+  };
+  /** Set up, with its keys in this Keychain. */
+  const moved = async () => {
+    const old = await oldInstallation(at());
+    const kc = memory();
+    await moveKeys(files(kc), () => undefined);
+    await writeFile(path.join(at(), "config.json"), JSON.stringify({ hub: "http://127.0.0.1:9/", hubId: "hub.test", name: "Mac", enabled: false }));
+    return { old, kc, file: await readFile(files().key, "utf8") };
+  };
+
+  it("puts the old file aside and leaves the Keychain's items alone, whatever is wrong with the key", async () => {
+    const { old, kc, file } = await moved();
+    const text = kc.items.get(old.kid)!;
+    const cases: [string, NodeFiles, Map<string, string>, string][] = [];
+    for (const [name, items] of [["missing", new Map([["d_another", "is not ours"]])], ["damaged", new Map([[old.kid, text.slice(0, 50)]])]] as const) cases.push([name, files(memory(items)), items, file]);
+    cases.push(["a damaged file", files(undefined, false), new Map(), '{"kty":"EC"']);
+    const kids = new Set([old.kid]);
+    for (const [name, f, items, before] of cases) {
+      for (const x of await readdir(at())) if (x.startsWith("device.json")) await rm(path.join(at(), x));
+      await writeFile(f.key, before, { mode: 0o600 });
+      const itemsBefore = [...items];
+      const rest = await folder();
+      const a = admin(f);
+      expect((await a.view()).problem, name).toMatch(/^key-(missing|damaged)$/);
+      const r = await a.newKey();
+      const now = await folder();
+      expect(r.aside, name).toMatch(/^device\.json\.\d{8}T\d{6}Z\.old$/);
+      expect(now[r.aside], name).toBe(before);
+      if (process.platform !== "win32") expect((await stat(path.join(at(), r.aside))).mode & 0o077, name).toBe(0);
+      // Nothing else in the folder was touched, and no item of the Keychain: there is one more, for the new key.
+      expect({ ...now, "device.json": "", [r.aside]: undefined }).toEqual({ ...rest, "device.json": "", [r.aside]: undefined });
+      expect([...items].slice(0, itemsBefore.length), name).toEqual(itemsBefore);
+      const kid = await kidOf(f);
+      expect(kids.has(kid), name).toBe(false);
+      kids.add(kid);
+      const v = await a.view();
+      expect(v).toMatchObject({ kid, code: r.code, keys: f.keychain ? "keychain" : "file" });
+      expect(v.problem).toBeUndefined();
+      expect(a.count.starts).toBe(1);
+      // Asked twice (two clicks): the new key is sound, and stays.
+      await expect(a.newKey(), name).rejects.toMatchObject({ status: 409 });
+      expect(await kidOf(f)).toBe(kid);
+      expect(await folder()).toEqual(now);
+    }
+  });
+
+  it("refuses for a key that is sound, locked away or not to be read for an unknown reason, and changes nothing", async () => {
+    const { old, kc, file } = await moved();
+    const refuses = (e: Error) => files(memory(kc.items, () => Promise.reject(e)));
+    const nothing = async (f: NodeFiles, says: RegExp, why: string) => {
+      const [before, items] = [await folder(), [...kc.items]];
+      const a = admin(f, true);
+      await expect(a.newKey(), why).rejects.toMatchObject({ status: 409, message: expect.stringMatching(says) });
+      expect(await folder(), why).toEqual(before);
+      expect([...kc.items], why).toEqual(items);
+      expect(a.count.starts, why).toBe(0);
+    };
+    await nothing(files(kc), /works: it stays/, "sound, in the Keychain");
+    await nothing(refuses(new KeychainError("closed", "key-locked")), /may still be good/, "locked");
+    await nothing(refuses(new KeychainError("This computer's key is not in the Keychain")), /may still be good/, "unknown, whatever its text says");
+    await nothing(refuses(new Error("x")), /may still be good/, "unknown");
+    expect(await readFile(files().key, "utf8")).toBe(file);
+    // In a file.
+    await rm(files().key);
+    await nothing(files(undefined, false), /has no key yet/, "none was made");
+    const plain = await kidOf(files(undefined, false));
+    expect(plain).not.toBe(old.kid);
+    await nothing(files(undefined, false), /works: it stays/, "sound, in a file");
+    await rm(files().key);
+    await mkdir(files().key);
+    await nothing(files(undefined, false), /may still be good/, "a file that cannot be read");
+  });
+
+  it("looks at the key when it is asked, not at what the screen saw before", async () => {
+    const { old, kc, file } = await moved();
+    const text = kc.items.get(old.kid)!;
+    let locked = false;
+    const items = new Map<string, string>();
+    const f = files(memory(items, () => (locked ? Promise.reject(new KeychainError("closed", "key-locked")) : undefined)));
+    const a = admin(f);
+    expect(await a.view()).toMatchObject({ problem: "key-missing" });
+    // Locked by now: it stays, and the screen says so.
+    locked = true;
+    await expect(a.newKey()).rejects.toMatchObject({ status: 409 });
+    expect(await a.view()).toMatchObject({ problem: "key-locked" });
+    // The item is back (put back from a backup): the same device again, and the app starts with it.
+    locked = false;
+    items.set(old.kid, text);
+    expect(a.count.starts).toBe(0);
+    await expect(a.newKey()).rejects.toMatchObject({ status: 409 });
+    expect(await a.view()).toMatchObject({ kid: old.kid });
+    expect(a.count.starts).toBe(1);
+    // A key this app works with is not lost to it because the Keychain was locked since.
+    locked = true;
+    await expect(a.newKey()).rejects.toMatchObject({ status: 409 });
+    expect(await kidOf(f)).toBe(old.kid);
+    expect(await readFile(f.key, "utf8")).toBe(file);
+  });
+
+  it("writes over nothing that was put aside before, also within the same second", async () => {
+    await moved();
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-23T01:47:10.500Z") });
+    const f = files(undefined, false);
+    await writeFile(path.join(at(), "device.json.20261223T014710Z.old"), "put aside before");
+    const names: string[] = [];
+    for (const text of ["first", "second"]) {
+      await writeFile(f.key, text);
+      const { aside } = await admin(new NodeFiles(at())).newKey();
+      expect(await readFile(path.join(at(), aside), "utf8")).toBe(text);
+      names.push(aside);
+    }
+    expect(names).toEqual(["device.json.20261223T014710Z-2.old", "device.json.20261223T014710Z-3.old"]);
+    expect(await readFile(path.join(at(), "device.json.20261223T014710Z.old"), "utf8")).toBe("put aside before");
   });
 });
 

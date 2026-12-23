@@ -875,6 +875,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     if (!words(b.hub, 500) || !words(b.name, 80)) throw new HttpError(400, "Give the hub's address and a name for this computer.");
     send(ctx.res, 200, await admin.connect({ hub: words(b.hub, 500), name: words(b.name, 80), hubId: words(b.hubId, 253), setupCode: words(b.setupCode, 100) }));
   });
+  route("POST", "/api/cloud/new-key", async (ctx) => send(ctx.res, 200, await cloud(ctx).newKey()));
   // "strong" and "computer" are the person's word about the device; anything but true is a no.
   route("POST", "/api/cloud/approve", async (ctx) => {
     const admin = cloud(ctx);
