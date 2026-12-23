@@ -183,7 +183,8 @@ A phone has another key besides those it signs with: the one that *opens* what i
 - **What the hub still sees**: device names, project ids (from the plan's `project.id`), document names,
   sizes and times, and that an image went with a command (its size, not what it shows).
 - **Gaps in the events** a device sends are not noticed yet (`seq` is there for it).
-- **An outside review** of the protocol before anybody else's data goes through a hub.
+- **A review by a security expert** before anybody else's data goes through a hub. A separate AI chat reviewed the code
+  in December 2026; what it found is being closed one by one ([progress](PROGRESS.md)).
 - **Passkeys** for signing in from a browser on the final domain (`aitrackingsystem.com`).
 - **Strong keys on an iPhone**: the iOS part has a key for it that has never been compiled. On Android they work,
   see [the phone's two keys](#the-phones-two-keys).
