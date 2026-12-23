@@ -120,6 +120,27 @@ func TestPointMustBeOnCurve(t *testing.T) {
 	}
 }
 
+func TestAKeyIsAsLongAsAKey(t *testing.T) {
+	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	good := FromPublicKey(&priv.PublicKey)
+	if !good.Valid() {
+		t.Fatal("a good key is refused")
+	}
+	for name, change := range map[string]func(*JWK){
+		"line breaks before x":         func(j *JWK) { j.X = "\n\n" + j.X },
+		"line breaks in y":             func(j *JWK) { j.Y = j.Y[:20] + "\r\n" + j.Y[20:] },
+		"a line break for a character": func(j *JWK) { j.X = j.X[:42] + "\n" },
+		"short x":                      func(j *JWK) { j.X = j.X[:42] },
+		"padding":                      func(j *JWK) { j.Y += "=" },
+	} {
+		j := good
+		change(&j)
+		if j.Valid() {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
 func TestNonceCacheFull(t *testing.T) {
 	c := NewNonceCache(2)
 	if !c.Add("a", 100, 0) || !c.Add("b", 100, 0) {

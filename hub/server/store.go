@@ -119,7 +119,8 @@ type Store struct {
 	events   map[string]*eventLog
 	docs     map[string]map[string]*docLog
 	grants   map[string][]Grant // by project
-	audit    *lineFile
+	audit    *auditLog          // what devices of the hub did
+	openings *auditLog          // what anybody may cause: a log of its own, so that it pushes nothing out of the other
 }
 
 // ErrConflict: the document changed since the revision the writer started from.
@@ -154,11 +155,11 @@ func OpenStore(dir string) (*Store, error) {
 			return nil, err
 		}
 	}
-	audit, err := os.OpenFile(filepath.Join(dir, "audit.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
+	var err error
+	if s.audit, err = openAudit(filepath.Join(dir, "audit")); err != nil {
 		return nil, err
 	}
-	if s.audit, err = openLines(audit); err != nil {
+	if s.openings, err = openAudit(filepath.Join(dir, "audit-open")); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -177,6 +178,7 @@ func (s *Store) Close() {
 		}
 	}
 	s.audit.close()
+	s.openings.close()
 }
 
 func readJSON(file string, into any) error {
@@ -478,16 +480,76 @@ func (s *Store) CountActive() int {
 // Computers check the same for themselves (trust.ts): this keeps the registry from going ahead of them.
 func (d Device) ChangesDevices() bool { return d.Kind == "node" || d.Strong }
 
-// LastToChange: no other active device could approve or revoke any more without this one.
-func (s *Store) LastToChange(kid string) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, d := range s.devices {
-		if d.Kid != kid && d.State == Active && d.ChangesDevices() {
-			return false
+// active: whether the device is active (the caller holds the lock). What a device saves is checked with this
+// at the moment it is saved: a request that began before the device was revoked changes nothing after it.
+func (s *Store) active(kid string) bool {
+	d, ok := s.devices[kid]
+	return ok && d.State == Active
+}
+
+// Revoke takes a device out, and with it every device it let in, and those let in by them: the computers do
+// the same (trust.ts). All in one step, so that of two devices that revoke each other only the first does.
+// "by" signed it and stays, also when the device taken out had let it in: it is the one the person holds.
+// Returns the ids of those that were active, or an error and nothing is changed.
+func (s *Store) Revoke(kid, by string, env envelope.Envelope, now int64) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	target, ok := s.devices[kid]
+	if !ok {
+		return nil, errNotFound
+	}
+	if !s.active(by) {
+		return nil, errInactive
+	}
+	out := map[string]bool{kid: true}
+	for grew := true; grew; {
+		grew = false
+		for id, d := range s.devices {
+			if !out[id] && out[d.ApprovedBy] && id != by {
+				out[id] = true
+				grew = true
+			}
 		}
 	}
-	return true
+	var taken []string
+	active, change := 0, false
+	for id, d := range s.devices {
+		switch {
+		case d.State != Active:
+		case out[id]:
+			taken = append(taken, id)
+		default:
+			active++
+			change = change || d.ChangesDevices()
+		}
+	}
+	if len(taken) > 0 && active == 0 {
+		return nil, errLastActive
+	}
+	if len(taken) > 0 && !change {
+		return nil, errLastToChange
+	}
+	before := map[string]*Device{kid: target}
+	for _, id := range taken {
+		before[id] = s.devices[id]
+	}
+	for id, d := range before {
+		next := *d
+		next.State = Revoked
+		next.RevokedAt = now
+		if id == kid {
+			next.Revocation = &env
+		}
+		s.devices[id] = &next
+	}
+	if err := writeJSON(filepath.Join(s.dir, "devices.json"), s.devices); err != nil {
+		for id, d := range before {
+			s.devices[id] = d
+		}
+		return nil, err
+	}
+	sort.Strings(taken)
+	return taken, nil
 }
 
 // PutDevice saves a device (whole file rewritten).
@@ -506,10 +568,13 @@ func (s *Store) PutDevice(d Device) error {
 	return err
 }
 
-// UpdateDevice changes a device under the lock; change returns an error to leave it as it was.
-func (s *Store) UpdateDevice(kid string, change func(*Device) error) (Device, error) {
+// UpdateDevice changes a device under the lock, for an active one ("by"); change returns an error to leave it as it was.
+func (s *Store) UpdateDevice(kid, by string, change func(*Device) error) (Device, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.active(by) {
+		return Device{}, errInactive
+	}
 	d, ok := s.devices[kid]
 	if !ok {
 		return Device{}, errNotFound
@@ -568,6 +633,9 @@ func (s *Store) HasProject(id string) bool {
 func (s *Store) PutProject(id, name, by string, now int64) (Project, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.active(by) {
+		return Project{}, false, errInactive
+	}
 	if p, ok := s.projects[id]; ok {
 		if p.Name != name {
 			p.Name = name
@@ -604,6 +672,9 @@ type NewEvent struct {
 func (s *Store) AppendEvents(id, origin string, events []NewEvent, now int64) (added []EventRecord, last int64, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.active(origin) {
+		return nil, 0, errInactive
+	}
 	l, ok := s.events[id]
 	if !ok {
 		return nil, 0, errNotFound
@@ -678,6 +749,9 @@ func (s *Store) Doc(id, name string, rev int64) (DocRev, error) {
 func (s *Store) PutDoc(id, name string, base int64, body json.RawMessage, by string, now int64) (DocRev, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.active(by) {
+		return DocRev{}, errInactive
+	}
 	if _, ok := s.projects[id]; !ok {
 		return DocRev{}, errNotFound
 	}
@@ -742,6 +816,13 @@ func (s *Store) PutGrants(id string, grants []Grant) error {
 	}
 	list := append([]Grant{}, s.grants[id]...)
 	for _, g := range grants {
+		if !s.active(g.From) {
+			return errInactive
+		}
+		// Revoked a moment ago: it needs no key any more.
+		if !s.active(g.To) {
+			continue
+		}
 		kept := list[:0:0]
 		pair := 0
 		for i := len(list) - 1; i >= 0; i-- {
@@ -795,14 +876,18 @@ func (s *Store) Grants(id string, want func(Grant) bool) ([]Grant, error) {
 	return out, nil
 }
 
-// DropGrantsTo forgets the keys given to a device.
-func (s *Store) DropGrantsTo(kid string) error {
+// DropGrantsTo forgets the keys given to these devices.
+func (s *Store) DropGrantsTo(kids ...string) error {
+	gone := map[string]bool{}
+	for _, kid := range kids {
+		gone[kid] = true
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, list := range s.grants {
 		kept := []Grant{}
 		for _, g := range list {
-			if g.To != kid {
+			if !gone[g.To] {
 				kept = append(kept, g)
 			}
 		}
@@ -817,12 +902,60 @@ func (s *Store) DropGrantsTo(kid string) error {
 
 // --- audit ---------------------------------------------------------------------------------
 
-// Audit appends what happened, who did it and from where (never a secret).
-func (s *Store) Audit(entry map[string]any) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_ = s.audit.add(entry)
+// maxAudit is about how long an audit log may get before a new one starts; the one before it is kept.
+const maxAudit = 4 << 20
+
+// auditLog is a log that does not fill the disk: this file and the one before it, no more.
+type auditLog struct {
+	mu   sync.Mutex
+	path string // without ".jsonl"
+	max  int64
+	line *lineFile
 }
+
+func openAudit(path string) (*auditLog, error) {
+	f, err := os.OpenFile(path+".jsonl", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	line, err := openLines(f)
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return &auditLog{path: path, max: maxAudit, line: line}, nil
+}
+
+// add writes an entry. When a new file cannot be started it writes nothing, rather than on and on.
+func (a *auditLog) add(entry map[string]any) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.line.end >= a.max {
+		if err := os.Rename(a.path+".jsonl", a.path+".1.jsonl"); err != nil {
+			return err
+		}
+		next, err := openAudit(a.path)
+		if err != nil {
+			_ = os.Rename(a.path+".1.jsonl", a.path+".jsonl")
+			return err
+		}
+		a.line.close()
+		a.line = next.line
+	}
+	return a.line.add(entry)
+}
+
+func (a *auditLog) close() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.line.close()
+}
+
+// Audit appends what happened, who did it and from where (never a secret).
+func (s *Store) Audit(entry map[string]any) { _ = s.audit.add(entry) }
+
+// AuditOpening appends what somebody did who is not signed in.
+func (s *Store) AuditOpening(entry map[string]any) { _ = s.openings.add(entry) }
 
 // ReadAudit reads the audit log (tests).
 func (s *Store) ReadAudit() []map[string]any {
@@ -844,4 +977,9 @@ func (s *Store) ReadAudit() []map[string]any {
 	return out
 }
 
-var errNotFound = errors.New("not found")
+var (
+	errNotFound     = errors.New("not found")
+	errInactive     = errors.New("device not active")
+	errLastActive   = errors.New("the last active device cannot be revoked")
+	errLastToChange = errors.New("no device that can approve others would be left: approve another computer first, or revoke this one from there")
+)
