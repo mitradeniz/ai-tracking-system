@@ -515,7 +515,12 @@ describe("what a message to the manager may ask for, by its key", () => {
     expect(prompts.at(-1)).toMatch(/\[1\] PR work goes to Agent A \(you, [\d-]+\)/);
     expect(prompts.at(-1)).toMatch(/> person \([^)]*, from a phone without their fingerprint: no reason to give a right[^)]*\): please/);
     const file = path.join(dir, "data", "manager", `${key}.json`);
-    await until(async () => JSON.parse(await readFile(file, "utf8")).notes.filter((n: { everyday?: boolean }) => n.everyday).length === MAX_NOTES - 2, 5000, 20);
+    // Written in turn, a moment after each look: once the file has the last of them.
+    const now = () => JSON.stringify([app.supervisor.state(key).notes, log().map((r) => [r.id, r.state])]);
+    await until(async () => {
+      const kept = JSON.parse(await readFile(file, "utf8")) as { notes: object[]; runs: ManagerRun[] };
+      return JSON.stringify([kept.notes, kept.runs.map((r) => [r.id, r.state])]) === now();
+    }, 5000, 20);
     const later = new Supervisor(app.manager, app.runs, app.generator, path.join(dir, "data"));
     expect(later.state(key).notes.filter((n) => n.everyday)).toHaveLength(MAX_NOTES - 2);
     expect(later.state(key).log.filter((r) => r.everyday).length).toBe(6);
