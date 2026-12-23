@@ -4,9 +4,9 @@
  *
  * What a node does:
  * - signs in to the hub with its own key (P-256; in the Mac's Keychain or a file: device-key.ts);
- * - sends its projects' events to the hub (each once: the hub drops one it already has), and the
- *   board and the manager's state for the phone: all of it closed for the devices it trusts, so the
- *   hub stores what it cannot read (content.ts);
+ * - sends its projects' events to the hub (each once: the hub drops one it already has; without any
+ *   text), and the board and the manager's state for the phone: all of it closed for the devices it
+ *   trusts, so the hub stores what it cannot read (content.ts);
  * - listens for commands and runs the ones that are signed by a key this computer trusts, are for
  *   it, are still valid, were not seen before and that its policy allows. The hub cannot change any
  *   of that: trust is kept here (trust.ts);
@@ -25,9 +25,12 @@ import {
   deviceId,
   encKeyOf,
   encKeyRecord,
+  EVENT_SOURCES,
+  EVENT_TYPES,
   exportPublicJwk,
   grantKey,
   hubProjectId,
+  ID_PATTERN,
   MAX_ENVELOPE_MS,
   MAX_PAYLOAD_CHARS,
   newPayload,
@@ -38,6 +41,7 @@ import {
   parseFileRef,
   parseTaskCommand,
   peekPayload,
+  PHONE_LIMITS,
   sealContent,
   signEnvelope,
   signRecord,
@@ -52,6 +56,7 @@ import {
   type DeviceKind,
   type Envelope,
   type FileRef,
+  type PhoneBoard,
   type PublicJwk,
   type ResultCode,
   type TaskCommand,
@@ -64,6 +69,7 @@ import { openKeychain, type SecretStore } from "./keychain.ts";
 import { Lead, RENEW_MS, type LeadRole, type LeadState } from "./lead.ts";
 import { Refusal, type TaskActions } from "./tasks.ts";
 import { readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
+import { words } from "./words.ts";
 
 export { ContentKeys, HubReader } from "./content.ts";
 export { deviceKey, type DeviceKey } from "./device-key.ts";
@@ -85,7 +91,7 @@ export interface CloudConfig {
 export interface Policy {
   /** The commands this computer runs. */
   allow: CommandAction[];
-  /** Hub project ids it runs commands for; empty: every project it has. */
+  /** Hub project ids it runs commands for and tells the devices about; empty: every project it has. */
   projects?: string[];
 }
 
@@ -107,11 +113,16 @@ export const DEFAULT_POLICY: Policy = {
  * in it, or a file that is something else, never allows more.
  */
 export async function readPolicy(file: string): Promise<Policy> {
+  return (await policyIn(file)) ?? { allow: ["ping"] };
+}
+
+/** The policy in this file; null when it cannot be read as one. */
+async function policyIn(file: string): Promise<Policy | null> {
   let text: string;
   try {
     text = await readFile(file, "utf8");
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "ENOENT" ? DEFAULT_POLICY : { allow: ["ping"] };
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? DEFAULT_POLICY : null;
   }
   try {
     const p = JSON.parse(text) as Partial<Policy> | null;
@@ -121,8 +132,10 @@ export async function readPolicy(file: string): Promise<Policy> {
   } catch {
     // Not JSON.
   }
-  return { allow: ["ping"] };
+  return null;
 }
+
+const covers = (policy: Policy, project: string) => !policy.projects?.length || policy.projects.includes(project);
 
 /** What a command can do here: the app's own functions, given by the server. */
 export interface NodeActions {
@@ -164,6 +177,7 @@ interface MessageLike {
   brief?: boolean;
 }
 
+/** As the person wrote it: the phone changes a message, or sends it again, from what stands here. */
 const messageDoc = (m: MessageLike) => ({
   id: m.id,
   text: clip(m.text, 4000),
@@ -176,20 +190,25 @@ const messageDoc = (m: MessageLike) => ({
 interface ManagerStateLike {
   settings: { enabled: boolean; provider: string };
   running: boolean;
-  live?: unknown;
+  live?: { startedAt: string; acting?: boolean };
   log: Array<{ id: string; state: string; trigger: string; startedAt: string; endedAt?: string; message?: string; messages?: MessageLike[]; replaced?: boolean; reply?: string; summary?: string; error?: string }>;
   queued?: MessageLike[];
   left?: Array<{ task: string; message: string }>;
 }
 
-/** The manager's state as the hub document "manager": the conversation, the look going on, what it left for the person. */
+/**
+ * The manager's state as the hub document "manager": the conversation, the look going on, what it left for the
+ * person. The person's own messages stay as they are; every other text goes through words(), as on the board.
+ */
 export function managerDoc(state: ManagerStateLike): Record<string, unknown> {
+  const { live } = state;
   return {
     v: 1,
     enabled: state.settings.enabled,
     provider: state.settings.provider,
     running: state.running,
-    ...(state.live !== undefined && { live: state.live }),
+    // Not what it does right now: its last step is a command with its folders.
+    ...(live && { live: { startedAt: live.startedAt, ...(live.acting && { acting: true }) } }),
     // Messages it has not read yet: they can be changed or taken back.
     ...(state.queued?.length && { queued: state.queued.map(messageDoc) }),
     // A look whose message the person changed is not part of the conversation.
@@ -201,11 +220,11 @@ export function managerDoc(state: ManagerStateLike): Record<string, unknown> {
       ...(r.endedAt && { endedAt: r.endedAt }),
       ...(r.message && { message: clip(r.message, 2000) }),
       ...(r.messages?.length && { messages: r.messages.map(messageDoc) }),
-      ...(r.reply && { reply: clip(r.reply, 4000) }),
-      ...(r.summary && { summary: clip(r.summary, 2000) }),
-      ...(r.error && { error: clip(r.error, 1000) }),
+      ...(r.reply && { reply: words(r.reply, 4000).text }),
+      ...(r.summary && { summary: words(r.summary, 2000).text }),
+      ...(r.error && { error: words(r.error, 1000).text }),
     })),
-    left: state.left ?? [],
+    left: (state.left ?? []).map((l) => ({ task: l.task, message: words(l.message, PHONE_LIMITS.note).text })),
   };
 }
 
@@ -705,6 +724,23 @@ export class CommandRunner {
   }
 }
 
+/**
+ * What goes to the hub of an event: what happened to which task, when, and who did it. Never a text that somebody
+ * wrote: every device this computer trusts can open events, and what a phone shows of the texts is in the board,
+ * cleaned. A field that comes later stays here until it is named below. Null: not an event this version knows.
+ */
+export function eventDoc(oid: string, event: Record<string, unknown>): Record<string, unknown> | null {
+  const type = EVENT_TYPES.find((t) => t === event.type);
+  if (!type) return null;
+  // A chat may write anything in the place of a name too.
+  const name = (v: unknown) => (typeof v === "string" && ID_PATTERN.test(v) && words(v, 80).whole ? v : undefined);
+  const [task, agent] = [name(event.task), name(event.agent)];
+  // Date.parse alone finds a year in many a text.
+  const at = /^\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)$/.test(String(event.ts)) ? Date.parse(String(event.ts)) : NaN;
+  const source = EVENT_SOURCES.find((x) => x === event.source);
+  return { id: oid, type, ...(task && { task }), ...(agent && { agent }), ...(!Number.isNaN(at) && { ts: new Date(at).toISOString() }), ...(source && { source }) };
+}
+
 /** Sends each project's new events to the hub; remembers how far it got in each events file. */
 export class EventPusher {
   constructor(
@@ -738,7 +774,6 @@ export class EventPusher {
       if (end < 0) return 0;
       const lines = text.slice(0, end).split("\n");
       const batch: Array<{ oid: string; event: unknown }> = [];
-      let batchBytes = 0;
       let consumed = 0;
       let line = lineOf[key]!;
       const flush = async () => {
@@ -746,28 +781,26 @@ export class EventPusher {
         const r = await this.client.call<{ accepted: number }>("POST", `v1/projects/${hubId}/events`, { events: batch });
         taken += r.accepted ?? 0;
         batch.length = 0;
-        batchBytes = 0;
         offsets[key] = offset + consumed;
         lineOf[key] = line;
         await writeSecretJson(this.files.state, { ...state, offsets });
       };
       for (const text of lines) {
-        const bytes = Buffer.byteLength(text, "utf8");
-        // The hub takes 4 MB at a time; closed content is a third longer.
-        if (batchBytes + bytes > 2_500_000) await flush();
-        consumed += bytes + 1;
+        consumed += Buffer.byteLength(text, "utf8") + 1;
         line += 1;
         if (!text.trim()) continue;
-        let event: { id?: unknown } | null = null;
+        let event: Record<string, unknown> | null = null;
         try {
-          event = JSON.parse(text) as { id?: unknown };
+          event = JSON.parse(text) as Record<string, unknown> | null;
         } catch {
           continue;
         }
-        if (!event || typeof event !== "object" || typeof event.id !== "string" || !event.id || bytes > 60_000) continue;
+        if (!event || typeof event !== "object" || typeof event.id !== "string" || !event.id) continue;
         const oid = /^[\w.:-]{1,128}$/.test(event.id) ? event.id : `h.${createHash("sha256").update(event.id).digest("base64url")}`;
-        batch.push({ oid, event: await this.seal(hubId, `event:${oid}`, line, event) });
-        batchBytes += bytes;
+        const doc = eventDoc(oid, event);
+        if (!doc) continue;
+        batch.push({ oid, event: await this.seal(hubId, `event:${oid}`, line, doc) });
+        // Far below what the hub takes at a time (4 MB): each is a few hundred bytes.
         if (batch.length >= 200) await flush();
       }
       await flush();
@@ -840,6 +873,10 @@ const PACE: Pace = {
   signIn: SIGN_IN_PAUSE_MS,
 };
 
+/** What takes the place of the documents of a project that the policy leaves out: a phone would go on showing the last ones. */
+const emptyBoard = (id: string): PhoneBoard => ({ v: 1, project: { id, name: id }, counts: {}, tasks: [], waiting: [] });
+const EMPTY_MANAGER = { v: 1, enabled: false, running: false, log: [], left: [] };
+
 /** The node: signs in, sends events, runs commands; reconnects until stopped. */
 export class CloudNode {
   private stopped = false;
@@ -881,6 +918,9 @@ export class CloudNode {
   private lastProblem: HubProblem | undefined;
   /** Why the trust list cannot be read, as it was said last. */
   private listBroken?: string;
+  /** The policy as it was when it was last looked at, and whether it could not be read. */
+  private policy?: string;
+  private policyBroken = false;
   /** Projects the hub knows (it is told once per start). */
   private told = new Set<string>();
   /** What was published last per project and document: its revision and a hash of its body. */
@@ -999,6 +1039,10 @@ export class CloudNode {
         // Not waited for: the lead has to be renewed in time.
         void this.trustChanged();
       }
+      // Changed by hand, in its file: what goes out follows it.
+      const policy = JSON.stringify(await policyIn(this.files.policy));
+      if (this.connected && this.policy !== undefined && policy !== this.policy) void this.pushAll().then(() => this.publishAll());
+      this.policy = policy;
     } finally {
       this.leading = false;
     }
@@ -1154,6 +1198,7 @@ export class CloudNode {
       do {
         this.pushAgain = false;
         for (const p of this.actions.projects()) {
+          if ((await this.goesOut(p.hubId)) !== true) continue;
           await this.attempt(`${p.hubId}/events`, async () => {
             await this.tell(p.hubId);
             await this.pusher.push(p.key, p.hubId);
@@ -1178,13 +1223,15 @@ export class CloudNode {
         this.publishAgain = false;
         for (const p of this.actions.projects()) {
           if (!this.lead.leads(p.hubId)) continue;
+          const out = await this.goesOut(p.hubId);
+          if (out === undefined) continue;
           await this.attempt(`${p.hubId}/board`, async () => {
             await this.tell(p.hubId);
-            await this.publish(p.hubId, "board", this.actions.board(p.key, await this.allowed(p.hubId)));
+            await this.publish(p.hubId, "board", out ? this.actions.board(p.key, await this.allowed(p.hubId)) : emptyBoard(p.hubId), !out);
           });
           await this.attempt(`${p.hubId}/manager`, async () => {
             await this.tell(p.hubId);
-            await this.publish(p.hubId, "manager", this.actions.manager(p.key));
+            await this.publish(p.hubId, "manager", out ? this.actions.manager(p.key) : EMPTY_MANAGER, !out);
           });
         }
       } while (this.publishAgain && !this.stopped);
@@ -1193,13 +1240,25 @@ export class CloudNode {
     }
   }
 
+  /**
+   * Whether the devices are told about a project: not when the policy names others. Undefined when the policy cannot
+   * be read: it may have named others, so nothing goes out, and what is on the hub stays as it is.
+   */
+  private async goesOut(project: string): Promise<boolean | undefined> {
+    const policy = await policyIn(this.files.policy);
+    if (!policy && !this.policyBroken) this.log(`cloud: ${this.files.policy} cannot be read as a policy: no command is taken and nothing is published until it is repaired`);
+    this.policyBroken = !policy;
+    return policy ? covers(policy, project) : undefined;
+  }
+
   /** The commands this computer's policy lets through for a project. */
   private async allowed(project: string): Promise<readonly CommandAction[]> {
     const policy = await readPolicy(this.files.policy);
-    return policy.projects?.length && !policy.projects.includes(project) ? [] : policy.allow;
+    return covers(policy, project) ? policy.allow : [];
   }
 
-  private async publish(project: string, name: string, body: unknown): Promise<void> {
+  /** "over": only in the place of one that is there. */
+  private async publish(project: string, name: string, body: unknown, over = false): Promise<void> {
     if (body === undefined || body === null) return;
     // A new key counts as a change: what is there was closed for a device that is not trusted any more.
     const { id } = await this.contentKey(project);
@@ -1212,6 +1271,7 @@ export class CloudNode {
       const cur = await this.client.call<{ rev?: number }>("GET", `v1/projects/${project}/docs/${name}`);
       last = { rev: cur.rev ?? 0, hash: "" };
     }
+    if (over && !last.rev) return void this.published.set(place, { rev: 0, hash });
     for (let attempt = 0; attempt < 2; attempt += 1) {
       // Grows over restarts too, so a reader can tell an older one put back in its place.
       this.lastSeq = Math.max(this.lastSeq + 1, Date.now());
