@@ -696,6 +696,9 @@ export const api = {
   reply: (key: string, agent: string, text: string, task?: string) =>
     request<RunSummary>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/reply`, { text, task }),
   stopRun: (id: string) => request<RunSummary | { stopped: true }>("POST", `/api/runs/${enc(id)}/stop`, {}),
+  /** Picks an option of the question a chat's Terminal window asks, on the app's card for it. */
+  answerWindow: (key: string, agent: string, card: { task: string; issue: number; title: string; option: number }) =>
+    request<unknown>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/window/answer`, card),
   closeWindow: (key: string, agent: string) => request<{ closed: boolean }>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/window/close`, {}),
   showWindow: (key: string, agent: string) => request<{ shown: "shown" | "activated" }>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/window/show`, {}),
   stopAll: (key: string) => request<{ stopped: number }>("POST", `/api/projects/${enc(key)}/runs/stop`, {}),

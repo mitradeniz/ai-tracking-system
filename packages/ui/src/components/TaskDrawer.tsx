@@ -25,8 +25,9 @@ import {
   type Model,
   type Problem,
   windowOf,
+  localError,
 } from "../model.ts";
-import { allowSteps, choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, setProblemState, settledBy, type PermissionGrant } from "../problemActions.ts";
+import { allowSteps, choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, setProblemState, settledBy, windowPick, type PermissionGrant } from "../problemActions.ts";
 import { usePlanEditing } from "../editing.ts";
 import { InfoTip, PromptPicker, useNow } from "./Info.tsx";
 import { LaterControl } from "./LaterControl.tsx";
@@ -271,6 +272,16 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
   };
   // An option the chat offered for a decision: tell it, and close the question.
   const choose = async (problem: Problem, choice: IssueChoice) => {
+    const pick = windowPick(task.id, problem, choice);
+    if (pick && msgAgent) {
+      setBusy(true);
+      await api
+        .answerWindow(model.detail.key, msgAgent, pick)
+        .then(() => onInfo?.(t("choice_picked", { label: choice.label })))
+        .catch((e: Error) => onError(localError(e.message, t)));
+      setBusy(false);
+      return;
+    }
     const done = await sendMessage(choiceReply(problem, choice, t), undefined, true);
     if (done) {
       await setProblemState(model.detail.key, task.id, problem, "resolved").catch((e: Error) => onError(e.message));

@@ -29,6 +29,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - Cloud (in progress): a computer could go on trusting a device that had been removed, when the removal came while it was connecting, while the hub was busy, or at the same moment as another change to its list.
+- **An option written by a chat could pick an answer in its Terminal window.** With the app's own mark in a question's title, option or answer, pressing a harmless-looking option while the window asked for a permission could choose *Yes* there. A text never picks anything in a window now: you and the manager pick only on the card the app wrote itself for what the window asks at that moment.
 - **A question you answered in your own words stayed under *Needs you*** in the desktop app until the chat's next report. It now closes at once, in the list, the count and on the task (there it is under the closed problems, *Answered*), and comes back when the chat asks again. A permission stays until you give it.
 - Building the app from source no longer installs versions of `cross-spawn`, `tar` and `minimatch` with known security problems. They are used only to package the app and were never part of it.
 - Cloud (in progress): the documents no longer plan an outside service for the phone's notifications (it stays connected to your hub instead), and say the same about SSH: never open to the internet, `docs/cloud/deploy.md` shows how to restrict it.

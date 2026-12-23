@@ -32,10 +32,10 @@ export const REFUSED = "Permission denied: ";
 
 /** The title the tracker gives a question Claude Code asks in a chat's Terminal window. */
 export const WINDOW_ASKS = "Asks in its Terminal window: ";
-/** What an option of such a question sends: the tracker picks that option in the window. */
+/** Marks the options of such a question. A mark only: a text with it picks nothing in a window, whoever wrote it. */
 export const WINDOW_ANSWER = "⧉ answer ";
 
-/** The option a message picks for a question asked in a Terminal window, if it is such an answer. */
+/** The option a text names with that mark. The phone's commands refuse such a text. */
 export function windowAnswer(text: string): number | undefined {
   const m = /⧉ answer (\d+)/.exec(text);
   return m ? Number(m[1]) : undefined;

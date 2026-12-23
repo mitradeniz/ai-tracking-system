@@ -5,12 +5,13 @@ import { mkdir, open as openFile, readdir, readFile, writeFile } from "node:fs/p
 import { EventEmitter } from "node:events";
 import { homedir } from "node:os";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { createInterface } from "node:readline";
-import { asksStatus, handsToManager, limitReason, parseLimitReason, parseReports, permissionVerdict, renderBootstrapPrompt, renderTaskPrompt, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, windowAnswer, type Report, type TaskIssue } from "@aitrack/core";
+import { asksStatus, handsToManager, limitReason, parseLimitReason, parseReports, permissionVerdict, renderBootstrapPrompt, renderTaskPrompt, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, type Report, type TaskIssue } from "@aitrack/core";
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
-import { openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, terminalAppName, terminalScript, ttyOfProcess, type ShownWindow } from "./terminal.ts";
+import { openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, terminalAppName, terminalScript, ttyOfProcess, type ShownWindow, type WindowQuestion } from "./terminal.ts";
 import { TerminalWindows, type LiveWindow } from "./windows.ts";
 import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
@@ -352,6 +353,14 @@ const clip = (s: string, n: number) => {
   const t = s.trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
+
+/** The card for a question the app read in a Terminal window. */
+const windowCard = (q: WindowQuestion): TaskIssue => ({
+  title: `${WINDOW_ASKS}${clip(q.text, 240)}`,
+  kind: "needs-you",
+  detail: `Claude Code waits in this chat's Terminal window for an answer${q.folder ? ` (about ${q.folder})` : ""}. Pick an option here, or answer it in the window.`,
+  choices: q.options.slice(0, 5).map((label, i) => ({ label: clip(label, 200), reply: `${WINDOW_ANSWER}${i}` })),
+});
 
 const now = () => new Date().toISOString();
 
@@ -1189,17 +1198,14 @@ export class RunManager extends EventEmitter {
     return started;
   }
 
-  /** Continues a chat's session with the person's message (an answer, an approval, a correction). */
+  /**
+   * Continues a chat's session with the person's message (an answer, an approval, a correction). A text
+   * never picks an option in a Terminal window: the chat may have written it (see pickOnCard).
+   */
   async reply(key: string, agentId: string, message: string, taskId?: string, options: { extraTools?: string[]; auto?: boolean; person?: boolean } = {}): Promise<RunSummary> {
     const text = message.trim();
     if (!text) throw new HttpError(400, "The reply is empty.");
     const { board } = this.manager.context(key);
-    // An option of a question asked in the chat's Terminal window: picked there.
-    const option = windowAnswer(text);
-    if (option !== undefined && this.terminals.of(key, agentId)?.question) {
-      const answered = await this.answerWindow(key, agentId, option, options.auto ? "manager" : "person");
-      if (answered) return answered;
-    }
     const runner = this.store.chat(key, agentId);
     if (runner.provider === "manual") throw new HttpError(409, "This chat is run by hand.");
     if (this.activeFor(key, agentId)) throw new HttpError(409, "This chat is still working.");
@@ -1219,7 +1225,7 @@ export class RunManager extends EventEmitter {
     const sent = await this.launch({ key, task, agent: agentId, runner: forRun, prompt: text, resume, kind: "reply", auto: options.auto === true, extra: text });
     // The person wrote to the chat from the app: the task is theirs until they hand it back (which
     // they may do in the same words, "yöneticiye raporla").
-    if (options.person && !options.auto && option === undefined) {
+    if (options.person && !options.auto) {
       if (handsToManager(text)) await this.handBack(key, task, "chat");
       else if (asksStatus(text)) await this.personAsks(key, task, agentId);
       else await this.personTakes(key, task, agentId, "app");
@@ -2109,14 +2115,8 @@ export class RunManager extends EventEmitter {
   private async cardFor(w: LiveWindow, q: NonNullable<LiveWindow["question"]>): Promise<void> {
     w.carded = true;
     this.note(w, `❓ It asks in its Terminal window: ${q.text} (${q.options.join(" / ")})`);
-    const issue: TaskIssue = {
-      title: `${WINDOW_ASKS}${clip(q.text, 240)}`,
-      kind: "needs-you",
-      detail: `Claude Code waits in this chat's Terminal window for an answer${q.folder ? ` (about ${q.folder})` : ""}. Pick an option here, or answer it in the window.`,
-      choices: q.options.slice(0, 5).map((label, i) => ({ label: clip(label, 200), reply: `${WINDOW_ANSWER}${i}` })),
-    };
     try {
-      await this.manager.addEvent(w.key, { type: "blocked", task: w.task, agent: w.agent, reason: `Waits for an answer in its Terminal window: ${clip(q.text, 300)}`, issues: [issue] }, "runner");
+      await this.manager.addEvent(w.key, { type: "blocked", task: w.task, agent: w.agent, reason: `Waits for an answer in its Terminal window: ${clip(q.text, 300)}`, issues: [windowCard(q)] }, "runner");
     } catch (e) {
       this.emit("warning", e);
     }
@@ -2139,6 +2139,24 @@ export class RunManager extends EventEmitter {
     } catch {
       // The project is no longer open.
     }
+  }
+
+  /**
+   * Picks an option of a question on a task's card in the chat's Terminal window, for the person and the
+   * manager. Only on the card the app itself writes for what that window asks now: chats write problems
+   * too, and one could look like such a card and say something else than what would be picked.
+   */
+  async pickOnCard(key: string, agent: string, card: { task: string; issue: number; title: string }, option: number, by: "person" | "manager"): Promise<RunSummary | null> {
+    const issue = this.manager.context(key).board.byId.get(card.task)?.runtime.issues[card.issue];
+    if (!issue || issue.title !== card.title) throw new HttpError(409, "That question is not on the task any more.");
+    if (issue.state) throw new HttpError(409, "Its Terminal window no longer asks this: it was answered already (its card is closed).");
+    const w = this.terminals.of(key, agent);
+    if (!w?.question) throw new HttpError(409, "This chat's Terminal window asks nothing now.");
+    if (w.task !== card.task || !isDeepStrictEqual(issue, windowCard(w.question))) {
+      throw new HttpError(409, "This is not the question the chat's Terminal window asks now: nothing was picked. Answer it in the window.");
+    }
+    if (!issue.choices?.[option]) throw new HttpError(409, "That question has no such option.");
+    return this.answerWindow(key, agent, option, by);
   }
 
   /**
