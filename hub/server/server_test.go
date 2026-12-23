@@ -189,9 +189,14 @@ type sse struct {
 
 func (d *device) stream(query string) *sse {
 	d.h.t.Helper()
+	return d.streamOver(http.DefaultClient, query)
+}
+
+func (d *device) streamOver(client *http.Client, query string) *sse {
+	d.h.t.Helper()
 	req, _ := http.NewRequest("GET", d.h.http.URL+"/v1/stream"+query, nil)
 	req.Header.Set("Authorization", "Bearer "+d.token)
-	res, err := http.DefaultClient.Do(req)
+	res, err := client.Do(req)
 	if err != nil || res.StatusCode != 200 {
 		d.h.t.Fatalf("stream: %v %v", err, res)
 	}
