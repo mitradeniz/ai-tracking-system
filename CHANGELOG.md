@@ -20,6 +20,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - **Claude Code's new "Trust this folder?" question** (2.1.357) is answered in a chat's Terminal window as the old one was: yes for the folders the chat was given, any other folder is yours to answer. In a git repository Claude Code asks about the whole repository; for a chat that works in a part or a worktree of it, that is yours too.
 - **A Terminal chat is not left waiting at a folder question while Claude Code is busy**: the app waits until the menu takes keys, does not press a key twice, and confirms only while the cursor is on the answer. A folder whose path wraps in a narrow window is read whole.
+- **A chat's program that is done within milliseconds is no longer shown at work for ever**: its end could come before the app listened for it, most of all on a busy computer.
 - **Stop works right after a task is sent**: pressed before the chat's program had started, it was lost and the chat worked on. Now the program does not start, or its Terminal window ends as soon as it is there. "Stop everything" also keeps back what was about to start.
 
 ## [0.3.0] - 2026-12-23

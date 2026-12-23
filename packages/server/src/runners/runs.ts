@@ -16,6 +16,7 @@ import { TerminalWindows, type LiveWindow } from "./windows.ts";
 import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
 import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ModelChoice, type ProviderId, type RunUsage } from "./providers.ts";
+import { writePrivateAtomic } from "../store.ts";
 import { fromTemplate, normalizeRunner, splitDirs, type Fact, type Later, type ProjectPatch, type ProjectRunners, type RunnerStore, type SessionUsage, type WithPerson } from "./store.ts";
 
 /** "terminal": handed to a Terminal window (an interactive Claude Code session the board follows through hooks). */
@@ -1446,9 +1447,10 @@ export class RunManager extends EventEmitter {
       return this.summary(run);
     }
     run.child = child;
-    await this.persistActive();
     this.emit("run", { key, run: this.summary(run) });
 
+    // Nothing is waited for until all of this listens: a program may be done within milliseconds, and an
+    // end nobody heard leaves its task at work for ever.
     child.stdin?.on("error", () => undefined);
     if (invocation.stdin !== undefined) child.stdin?.end(invocation.stdin);
     else child.stdin?.end();
@@ -1539,6 +1541,7 @@ export class RunManager extends EventEmitter {
     };
     child.on("error", (e) => settle(null, (e as Error).message));
     child.on("close", (code) => settle(code));
+    await this.persistActive();
     return this.summary(run);
   }
 
@@ -3227,7 +3230,8 @@ export class RunManager extends EventEmitter {
   private async persistActive(): Promise<void> {
     const active = [...this.runs.values()].filter((r) => r.state === "running").map((r) => this.summary(r));
     try {
-      await writeFile(this.activeFile, JSON.stringify(active, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+      // One after another: a run that ends at once does not leave the list from its start behind.
+      await writePrivateAtomic(this.activeFile, JSON.stringify(active, null, 2) + "\n");
     } catch {
       // Best effort.
     }

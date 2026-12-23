@@ -160,6 +160,22 @@ describe("agent runners", () => {
     expect((await call("GET", "/api/control")).status).toBe(200);
   });
 
+  it("hears the end of a program that is done at once", async () => {
+    await setRunner("a", { provider: "custom", command: "echo hello" });
+    // A slow disk: the program is long done when the list of runs is written.
+    const runs = running.runs as unknown as { persistActive: () => Promise<void> };
+    const persist = runs.persistActive.bind(running.runs);
+    runs.persistActive = async () => {
+      await new Promise((r) => setTimeout(r, 400));
+      await persist();
+    };
+    expect((await call("POST", `/api/projects/${key}/tasks/T1/run`, {})).status).toBeLessThan(300);
+    for (let i = 0; i < 40 && running.runs.activeTotal() > 0; i += 1) await new Promise((r) => setTimeout(r, 50));
+    expect(running.runs.activeTotal()).toBe(0);
+    const run = (await call("GET", `/api/projects/${key}/runners`)).json.runs[0];
+    expect((await call("GET", `/api/runs/${run.id}/log`)).json.lines.join("\n")).toContain("hello");
+  });
+
   it("starts no program once the app closes, also one it was about to start", async () => {
     await setRunner("a", { provider: "codex" });
     // The manager's look, while its program is looked for.
