@@ -1,6 +1,8 @@
 # The hub behind Caddy (HTTPS with Let's Encrypt), on one small server. See docs/cloud/deploy.md.
 #   cp deploy/hub.env.example deploy/hub.env   # then set HUB_HOST
-#   docker compose -f deploy/compose.yaml --env-file deploy/hub.env up -d --build
+#   docker compose -f deploy/compose.yaml --env-file deploy/hub.env build --pull
+#   docker compose -f deploy/compose.yaml --env-file deploy/hub.env pull caddy
+#   docker compose -f deploy/compose.yaml --env-file deploy/hub.env up -d
 name: aitrack
 
 # Logs do not fill the disk of a small server.
