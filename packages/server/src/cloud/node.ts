@@ -1375,7 +1375,9 @@ export class CloudNode {
     // The hub sends commands again that it has no answer to, after each new connection. What such a one did is on
     // its way or waits to go; a refusal now would be taken for it, as it would for one the hub made up.
     if (!final || !outcome.jti || !outcome.from || this.answers.has(outcome.jti)) return;
-    const { ok, detail, code } = outcome;
+    const { ok, code } = outcome;
+    // "Folder not found: …" is about a folder of this computer. A key for an image is not a text.
+    const detail = secret ? outcome.detail : words(outcome.detail, 4000).text;
     const answer: Answer = { to: outcome.from, outcome: { ok, detail, ...(code && { code }) }, ...(exp !== undefined && { until: exp + CLOCK_SKEW_MS }) };
     this.answers.set(outcome.jti, answer);
     await this.answer(outcome.jti, answer);

@@ -409,7 +409,7 @@ reads that question in the window itself, and a permission that the chat named w
 sandbox the app only guessed, full access and trust in a folder have none. Options that would read the same
 once a path is cut are left out too, also when nothing is `strong`.
 
-**What never goes in**, here and in the texts of `manager`: prompts, the plan's texts (a task's description, instructions, acceptance), the `fix` of
+**What never goes in**, here, in the texts of `manager` and in the `detail` of a command's result: prompts, the plan's texts (a task's description, instructions, acceptance), the `fix` of
 a problem, what an option tells the chat (`reply`), environment variables and keys. A path on the computer in
 somebody's words is cut to its last part, and `•••` stands where a value or a key was. They are found by how they
 look (`packages/server/src/cloud/words.ts`), before the text is cut to its length: a second line behind the

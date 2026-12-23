@@ -149,6 +149,15 @@ describe.skipIf(!go)("what a phone can open on the hub", () => {
     const waiting = readPhoneBoard(await doc("board"))!.waiting!;
     expect(waiting).toMatchObject([{ task: "T-01", kind: "decision", question: `Red or orange? ${CLEANED}`, choices: [{ label: "Red", recommended: true }, { label: "Orange" }] }]);
     expect((await doc<Manager>("manager"))!.log[0]).toMatchObject({ message: "What is T-01 waiting for?", reply: `I looked. ${CLEANED}` });
+
+    // What a command could not do is told without the folder too.
+    const start = vi.spyOn(app.runs, "start").mockRejectedValue(new Error(`Folder not found: ${SECRETS.folder}/site`));
+    const mac = { kid: studio.key.kid, jwk: studio.key.jwk, enc: studio.key.enc };
+    const { jti } = await phone.client.command(mac, PROJECT, "task.run", { task: "T-01" });
+    let answer: Awaited<ReturnType<HubClient["result"]>> = null;
+    await until(async () => Boolean((answer = await phone.client.result(jti, mac))), 10_000, 100);
+    start.mockRestore();
+    expect(answer).toMatchObject({ ok: false, detail: "Folder not found: site" });
   });
 });
 
