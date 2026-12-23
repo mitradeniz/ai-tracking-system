@@ -128,7 +128,9 @@ there from Android 13 on. Android 12's Keystore loses one of its 15 places at ea
 key hardware is older than KeyMint); when all are lost, every app on the phone that uses the Keystore stands still until
 the phone is restarted. This happened on a real phone. So on Android 12 that key is in the app's own folder (never in a
 backup), closed with an AES key that stays in the Keystore (`LockedKey.kt`); it is in the app's memory while it is used.
-A phone with Android 12 that was paired before has to be paired once more
+A phone with Android 12 that was paired before has to be paired once more. One that is updated to Android 13 goes on with
+the key in its folder, so that it can still open what computers close for it; removed and paired again, it gets one in the
+Keystore (`PhoneCrypto.kt`)
 ([what that risks, and why](../docs/cloud/security.md#android-12-the-encryption-key-is-in-the-app)).
 
 ## Looks and the eye

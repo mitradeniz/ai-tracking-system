@@ -23,7 +23,8 @@ Every device has a second P-256 key pair, for encryption (ECDH). Its public key 
 (below) signed with the first: `device.enc`, body `{enc: <JWK>}`. A device sends it when it registers;
 whoever encrypts to a device takes the key only from a record that the device's own signing key signed.
 A computer keeps the first one it notes for a device: a device whose encryption key changes is paired again.
-The private key is kept where the first one is, with one exception: on Android 12 it is in the app's own folder, closed
+The private key is kept where the first one is, with one exception: on Android 12, and on a phone
+updated from it until it is paired again, it is in the app's own folder, closed
 with AES-256-GCM by a key in the Android Keystore, and in the app's memory while it is used
 ([why](security.md#android-12-the-encryption-key-is-in-the-app)). The signing key is in the Keystore on every version.
 
