@@ -198,6 +198,9 @@ answers `elsewhere` and does nothing.
 - Only a question that the app itself read in a Terminal window picks an option in that window. Text never
   does, whoever wrote it: a text with the app's own mark for such a pick (`⧉ answer <n>`) is refused, also in
   `task.reply`. The desktop app and the manager pick on such a card only, too.
+- A text is words for the chat, never a command of its CLI: the computer leaves out control characters but line breaks
+  and tabs, puts "Message: " in front of a text that does not start as words, and quotes `@name`. One with nothing left
+  is `invalid`.
 
 **`task.show`** is for the window that is open on this task; `gone` when there is none (any more).
 

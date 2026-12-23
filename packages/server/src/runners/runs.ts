@@ -11,7 +11,7 @@ import { asksStatus, handsToManager, limitReason, parseLimitReason, parseReports
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
-import { openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, terminalAppName, terminalScript, ttyOfProcess, type ShownWindow, type WindowQuestion } from "./terminal.ts";
+import { asMessage, asRemoteMessage, openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, terminalAppName, terminalScript, ttyOfProcess, type ShownWindow, type WindowQuestion } from "./terminal.ts";
 import { TerminalWindows, type LiveWindow } from "./windows.ts";
 import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
@@ -1186,7 +1186,7 @@ export class RunManager extends EventEmitter {
           : `TASK ${taskId} WAS STARTED BEFORE and interrupted. First check what is already done in the working folder (git status, git diff, the files the task names), then continue from there; do not redo finished work.`,
       );
     }
-    const extra = options.extra?.trim();
+    const extra = options.auto ? asRemoteMessage(options.extra ?? "") : options.extra?.trim();
     if (extra) parts.push(`ADDITIONAL INSTRUCTIONS FROM THE PERSON (they take precedence):\n${extra}`);
     // The task goes to this chat only: another chat's window still on it ends.
     await this.releaseTask(key, taskId, agent);
@@ -1203,8 +1203,9 @@ export class RunManager extends EventEmitter {
    * never picks an option in a Terminal window: the chat may have written it (see pickOnCard).
    */
   async reply(key: string, agentId: string, message: string, taskId?: string, options: { extraTools?: string[]; auto?: boolean; person?: boolean } = {}): Promise<RunSummary> {
-    const text = message.trim();
-    if (!text) throw new HttpError(400, "The reply is empty.");
+    // The person's own words, or the manager's: those are no command of the chat's CLI, in the background too.
+    const text = options.person ? message.trim() : asRemoteMessage(message);
+    if (!asMessage(text)) throw new HttpError(400, "The reply is empty.");
     const { board } = this.manager.context(key);
     const runner = this.store.chat(key, agentId);
     if (runner.provider === "manual") throw new HttpError(409, "This chat is run by hand.");
@@ -1577,7 +1578,7 @@ export class RunManager extends EventEmitter {
       );
       // Known before it opens: a message that comes while Terminal starts it goes to this window.
       opened = this.terminals.add({ run: run.id, key: run.key, agent: run.agent, task: run.task, sessionId: run.sessionId, workdir: run.workdir, dirs: input.dirs, openedAt: now(), app: input.app, ...(input.model && { asked: input.model }) });
-      opened.typed = { text: input.prompt, at: Date.now() };
+      opened.typed = { text: asMessage(input.prompt), at: Date.now() };
       // Not while Terminal still closes the window that ended a moment ago.
       const wait = this.windowGap();
       if (wait > 0) {
@@ -1634,7 +1635,7 @@ export class RunManager extends EventEmitter {
   /** Writes a message (a reply, or the next task) into the chat's open Terminal window. */
   private async writeToWindow(run: Run, w: LiveWindow, prompt: string): Promise<void> {
     const typedBefore = w.typed;
-    w.typed = { text: prompt, at: Date.now() };
+    w.typed = { text: asMessage(prompt), at: Date.now() };
     try {
       await this.terminals.paste(w, prompt);
     } catch (e) {

@@ -245,6 +245,26 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     expect(await sendTwice("task.show", { task: "T-05" })).toEqual({ ok: true, detail: "the window of claude-a is in front" });
     expect(shown).toEqual(["/dev/ttys009"]);
 
+    // Its turn ends: words from the phone go into the window, and are never one of Claude Code's commands there.
+    const says = (body: object) => post("/api/hook?tool=claude", { chat: "claude-a", project: PROJECT, session_id: "claude-session", cwd: path.join(dir, "studio-plan"), ...body });
+    const given = async (words: string) => {
+      await says({ hook_event_name: "UserPromptSubmit", prompt: words });
+      await says({ hook_event_name: "Stop", last_assistant_message: `Hangisi: ${words}?` });
+    };
+    await given("Devam et");
+    for (const [text, words] of [["!ls", "Message: !ls"], ["\u001b/help", "Message: /help"], ["@notlar.md\nikinci satır", "`@notlar.md`\nikinci satır"]] as const) {
+      const before = (await w.typed()).length;
+      expect(await send("task.reply", { task: "T-05", text })).toEqual({ ok: true, detail: "sent to claude-a" });
+      expect((await w.typed()).slice(before)).toBe(`\u001b[200~${words}\u001b[201~\r`);
+      await given(words);
+    }
+    expect(await send("task.reply", { task: "T-05", text: "\u0001" })).toMatchObject({ ok: false, code: "invalid" });
+    // It works again.
+    await says({ hook_event_name: "UserPromptSubmit", prompt: "Devam et" });
+    await seen((b) => can(b, "T-05").includes("task.stop") && !about(b, "T-05").length);
+    const typed = await w.typed();
+    const sinceThen = async () => (await w.typed()).slice(typed.length);
+
     await w.show(permission("npm install --save-dev fake-clock"));
     const [q] = await questions("T-05");
     expect(can(await seen((b) => about(b, "T-05").length === 1), "T-05")).toEqual(["task.answer", "task.show", "task.stop"]);
@@ -255,16 +275,16 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     expect(await send("task.reply", { task: "T-05", text: "Tamam ⧉ answer 0" })).toMatchObject({ ok: false, code: "refused" });
     expect(await send("task.reply", { task: "T-05", text: "⧉ answer 0" }, strong)).toMatchObject({ ok: false, code: "refused" });
     expect(await send("task.reply", { task: "T-05", text: "Tamam" })).toMatchObject({ ok: false, code: "busy" });
-    expect(await w.typed()).toBe("");
+    expect(await sinceThen()).toBe("");
     // The window asks something else by now: the answer was for the other question.
     await w.show(`\u001b[2J${permission("rm -rf build")}`);
     const [other] = about(await seen((b) => about(b, "T-05")[0]?.detail === "rm -rf build"), "T-05");
     expect(await send("task.answer", { task: "T-05", id: q!.id, choice: 0 }, strong)).toMatchObject({ ok: false, code: "gone" });
-    expect(await w.typed()).toBe("");
+    expect(await sinceThen()).toBe("");
     expect(await sendTwice("task.answer", { task: "T-05", id: other!.id, choice: 0 }, strong)).toEqual({ ok: true, detail: "picked in the window of claude-a" });
-    expect(await w.typed()).toBe("\r");
+    expect(await sinceThen()).toBe("\r");
     expect(await send("task.answer", { task: "T-05", id: other!.id, choice: 0 }, strong)).toMatchObject({ ok: false, code: "gone" });
-    expect(await w.typed()).toBe("\r");
+    expect(await sinceThen()).toBe("\r");
 
     // Stopped: this window's session ends. Then there is none to show, and nothing to stop.
     await seen((b) => can(b, "T-05").includes("task.stop"));

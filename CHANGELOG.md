@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- **What you write to a chat reaches it as words.** Some signs at the start of a message, and the word "exit" alone, are commands in Claude Code's Terminal window; such a message now has "Message: " in front, and control characters are left out. A command of Claude Code's own (`/compact`, say) is typed in the window itself.
+- Cloud: a text from the phone or the manager attaches no file by itself (`@name` is quoted; the chat opens it with its own rights), in background runs too.
+
 ## [0.3.0] - 2026-12-23
 
 **The phone.** An Android app shows what waits for you, takes your answer and talks to the manager, over a hub: a small server of your own that passes on what it cannot read. It is optional; without a hub the app works as before. How to set it up, and what was tried and what was not: [README](README.md#-on-your-phone). The hub and the phone app are new in this version: the fixes that name them were made on the way to it.

@@ -16,7 +16,7 @@ import { sweepTempFiles, writeFileAtomic } from "../src/store.ts";
 import { similarText } from "../src/runners/supervisor.ts";
 import { ProjectGenerator } from "../src/runners/generate.ts";
 import { buildInvocation, DEFAULT_RUNNER, OutputParser, splitArgs } from "../src/runners/providers.ts";
-import { menuKeys, pasteKeys, promptArgument, readQuestion, RELAY, relayPython, sameFolder, screenText, showTerminalWindow, shq, terminalAppName, terminalScript, ttyOfProcess } from "../src/runners/terminal.ts";
+import { asMessage, asRemoteMessage, menuKeys, pasteKeys, promptArgument, readQuestion, RELAY, relayPython, sameFolder, screenText, showTerminalWindow, shq, terminalAppName, terminalScript, ttyOfProcess } from "../src/runners/terminal.ts";
 import { spinning, TerminalWindows, type LiveWindow } from "../src/runners/windows.ts";
 import { WINDOW_ASKS, type TaskIssue } from "@aitrack/core";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -2721,6 +2721,41 @@ describe("Terminal runs (computer use)", () => {
     expect(() => process.kill(second.pid, 0)).toThrow();
   });
 
+  it("types what it is given as words, never as a command of Claude Code", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const session = (await call("POST", `/api/projects/${key}/tasks/T3/run`, {})).json.sessionId as string;
+    const relay = await fakeRelay(opened[0]!.file);
+    // Claude Code tells what it was given, and then that its turn ended.
+    const waits = async (given = "go") => {
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: given });
+      await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: `Which one, after ${given}?` });
+      await waitFor("T3", "blocked");
+    };
+    const typed = async () => (await relay.typed()).split("\r").at(-2);
+    await waits();
+    const reply = (text: string) => call("POST", `/api/projects/${key}/agents/b/reply`, { text, task: "T3" });
+    for (const [text, words] of [["!ls", "Message: !ls"], ["\u0001/help\u009b", "Message: /help"], ["exit", "Message: exit"], ["Yes:\r\n\t!ls", "Yes:\n\t!ls"]] as const) {
+      expect((await reply(text)).status).toBe(201);
+      expect(await typed()).toBe(`\x1b[200~${words}\x1b[201~`);
+      await waits(words);
+    }
+    // The manager's: a file it names is not attached either.
+    await running.runs.reply(key, "b", "/help @notes.md", "T3", { auto: true });
+    expect(await typed()).toBe("\x1b[200~Message: /help `@notes.md`\x1b[201~");
+    await waits("Message: /help `@notes.md`");
+    // Nothing but control characters: nothing to send.
+    expect((await reply("\u0001\u001b")).status).toBe(400);
+    // The first message of a window is an argument of the command line, and read the same way.
+    expect((await call("POST", `/api/projects/${key}/agents/b/window/close`, {})).json.closed).toBe(true);
+    expect((await reply("/help")).status).toBe(201);
+    expect(opened).toHaveLength(2);
+    expect(await readFile(opened[1]!.file.replace(/\.command$/, ".prompt"), "utf8")).toBe("Message: /help");
+    // Claude Code tells it back as it was typed, also much later: still the tracker's, not the person's.
+    const w = running.runs.terminals.of(key, "b")!;
+    expect(w.typed!.text).toBe("Message: /help");
+  });
+
   it("knows that a window just opened has closed, also when the watch over the windows sees it first", { timeout: 20000 }, async () => {
     const opened = catchTerminal();
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
@@ -4194,6 +4229,23 @@ describe("Terminal runs (computer use)", () => {
     expect(q(`${dialogs.trust!.replace("{{DIR}}", "/a")}\x1b[4A\r\n  No, exit\r\n \x1b[38;5;153m❯\x1b[4GYes, I trust this folder\r\n`)?.selected).toBe(1);
     expect(menuKeys(0, 1)).toBe("\x1b[B");
     expect(menuKeys(2, 0)).toBe("\x1b[A\x1b[A");
+    // Words stay as they are; at any other sign a message is led in, so that nothing is a command.
+    for (const words of ["Yes", "ığdır'a", "3 files", '"Red", please', "“Red”", "(b)", "- one\n- two", "`npm test`", "👍", "日本語", "exit the loop", "one\n!two\n/three", "a@b.com and @c"]) expect(asMessage(words)).toBe(words);
+    for (const start of ["!", "/", "#", "@", "&", ":q", "?", "\\", "~", "$", "！", "／", "\u200b!"]) expect(asMessage(`${start}x`)).toBe(`Message: ${start}x`);
+    for (const word of ["exit", "Quit", " exit\n"]) expect(asMessage(word)).toBe(`Message: ${word.trim()}`);
+    const keys = Array.from({ length: 0xa0 }, (_, i) => i).filter((i) => i < 0x20 || i > 0x7e);
+    for (const k of keys) {
+      const c = String.fromCharCode(k);
+      expect(asMessage(`${c}!a`), `key ${k}`).toBe("Message: !a");
+      expect(asMessage(`a${c}b`), `key ${k}`).toBe(k === 9 || k === 10 ? `a${c}b` : k === 13 ? "a\nb" : "ab");
+    }
+    expect(asMessage("a\r\nb\rc")).toBe("a\nb\nc");
+    expect([asMessage(""), asMessage("\x1b \x07"), asRemoteMessage("\x01")]).toEqual(["", "", ""]);
+    // From elsewhere: a file that is named is not attached.
+    expect(asRemoteMessage('@a b@c.d\n@"e f", (@g)\x1b @h')).toBe('`@a` b@c.d\n`@"e` f", (@g) `@h`');
+    expect(asRemoteMessage("\x01@a")).toBe("`@a`");
+    for (const text of ["!x @y", "@y", "exit", "Yes"]) expect(asRemoteMessage(asRemoteMessage(text))).toBe(asRemoteMessage(text));
+    expect([promptArgument("!x"), promptArgument("-x\x1b"), promptArgument("x")]).toEqual(["Message: !x", " -x", "x"]);
     expect(pasteKeys("a\nb\x1b[2J")).toEqual({ paste: "\x1b[200~a\nb[2J\x1b[201~", enter: "\r" });
     expect(sameFolder("/private/tmp/x", "/tmp/x")).toBe(true);
     expect(sameFolder("~/code", "/Users/me/code", "/Users/me")).toBe(true);
