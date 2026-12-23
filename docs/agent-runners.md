@@ -261,10 +261,10 @@ Sessions you open by hand can report turn starts and ends. Add the snippet the r
 ```json
 {
   "hooks": {
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "curl -s -m 3 -X POST \"${AITRACK_SERVER:-http://127.0.0.1:4317}/api/hook?tool=claude\" -H 'Content-Type: application/json' -H \"@${AITRACK_KEY_FILE:-$HOME/.aitrack/report-key}\" -H \"X-Aitrack-Chat: ${AITRACK_CHAT:-}\" -H \"X-Aitrack-Run: ${AITRACK_RUN:-}\" --data-binary @- >/dev/null 2>&1 || true" }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "curl -s -m 3 -X POST \"${AITRACK_SERVER:-http://127.0.0.1:4317}/api/hook?tool=claude\" -H 'Content-Type: application/json' -H \"@${AITRACK_KEY_FILE:-$HOME/.aitrack/report-key}\" -H \"X-Aitrack-Chat: ${AITRACK_CHAT:-}\" -H \"X-Aitrack-Run: ${AITRACK_RUN:-}\" --data-binary @- >/dev/null 2>&1 || true" }] }],
-    "Notification": [{ "hooks": [{ "type": "command", "command": "curl -s -m 3 -X POST \"${AITRACK_SERVER:-http://127.0.0.1:4317}/api/hook?tool=claude\" -H 'Content-Type: application/json' -H \"@${AITRACK_KEY_FILE:-$HOME/.aitrack/report-key}\" -H \"X-Aitrack-Chat: ${AITRACK_CHAT:-}\" -H \"X-Aitrack-Run: ${AITRACK_RUN:-}\" --data-binary @- >/dev/null 2>&1 || true" }] }],
-    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "curl -s -m 3 -X POST \"${AITRACK_SERVER:-http://127.0.0.1:4317}/api/hook?tool=claude\" -H 'Content-Type: application/json' -H \"@${AITRACK_KEY_FILE:-$HOME/.aitrack/report-key}\" -H \"X-Aitrack-Chat: ${AITRACK_CHAT:-}\" -H \"X-Aitrack-Run: ${AITRACK_RUN:-}\" --data-binary @- >/dev/null 2>&1 || true" }] }]
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.aitrack/tell\" hook --tool claude --server \"${AITRACK_SERVER:-http://127.0.0.1:4317}\" >/dev/null 2>&1 || true" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.aitrack/tell\" hook --tool claude --server \"${AITRACK_SERVER:-http://127.0.0.1:4317}\" >/dev/null 2>&1 || true" }] }],
+    "Notification": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.aitrack/tell\" hook --tool claude --server \"${AITRACK_SERVER:-http://127.0.0.1:4317}\" >/dev/null 2>&1 || true" }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.aitrack/tell\" hook --tool claude --server \"${AITRACK_SERVER:-http://127.0.0.1:4317}\" >/dev/null 2>&1 || true" }] }]
   }
 }
 ```
@@ -272,12 +272,12 @@ Sessions you open by hand can report turn starts and ends. Add the snippet the r
 **Codex** — `~/.codex/config.toml`:
 
 ```toml
-notify = ["sh", "-c", "curl -s -m 3 -X POST \"${AITRACK_SERVER:-http://127.0.0.1:4317}/api/hook?tool=codex\" -H 'Content-Type: application/json' -H \"@${AITRACK_KEY_FILE:-$HOME/.aitrack/report-key}\" -H \"X-Aitrack-Chat: ${AITRACK_CHAT:-}\" -H \"X-Aitrack-Run: ${AITRACK_RUN:-}\" -d \"$1\" >/dev/null 2>&1 || true", "aitrack"]
+notify = ["sh", "-c", "\"$HOME/.aitrack/tell\" hook --tool codex --server \"${AITRACK_SERVER:-http://127.0.0.1:4317}\" \"$1\" >/dev/null 2>&1 || true", "aitrack"]
 ```
 
-A session that a tracker opened names its address in `AITRACK_SERVER`; the hook tells that one, so chats of the [test version](test-version.md) do not reach the installed app. `AITRACK_KEY_FILE` names the file with that tracker's [report key](agent-reporting.md#1-http). A hook you pasted before there was a key goes on working; paste it again when you like (on a very busy computer the new one is quicker).
+A session that a tracker opened names its address in `AITRACK_SERVER`; the hook tells that one, so chats of the [test version](test-version.md) do not reach the installed app. `AITRACK_CHAT_KEY_FILE` names the file with that tracker's key. `~/.aitrack/tell` makes sure that your tracker listens before it sends anything ([more](agent-reporting.md#1-the-command-in-the-prompt-http)). **A hook you pasted before there was `tell` (it starts with `curl`): paste the new one.** The old one tells whatever program has the port, or stops working after the update ([which](../SECURITY.md#threat-model)).
 
-`aitrack-report hook --tool claude` (stdin) and `aitrack-report hook --tool codex '<json>'` do the same without curl.
+`aitrack-report hook --tool claude` (stdin) and `aitrack-report hook --tool codex '<json>'` do the same from this repository.
 
 What the tracker does with them:
 
@@ -295,7 +295,7 @@ For a Terminal window the tracker opened, the hook finds the task by the window'
 
 - Run settings are kept in `~/.aitrack/runners.json` (readable only by you), **never in the project file**: a shared or downloaded `.aitrack` file cannot make your computer run anything.
 - Everything, reading (projects, run output, live updates) as much as changing, needs a **control token** on top of the loopback-only and same-origin checks. It is made from the app's key (`~/.aitrack/app-key`, never sent anywhere) and is a new one each time the tracker starts. The desktop app hands it to its own windows; `aitrack serve` prints a link with it (`http://127.0.0.1:4317/#token=…`) for a browser: after a restart, open the new link. Other users on the same computer and web pages can read and change nothing through the tracker's port. A page opened without the token shows no project and says what to do.
-- Hooks and reports have a key of their own (`~/.aitrack/report-key`) that opens nothing else. They only change task status; they cannot start programs.
+- Hooks and reports have a key of their own (`~/.aitrack/chat-key`) that opens nothing else and is never sent: the hook and the tracker each show that they have it before a text or an answer counts. They only change task status; they cannot start programs. The hooks of a Terminal window also ask the tracker about Claude Code's permission prompts; without a proven answer Claude Code asks you.
 - Agents run as you, in the folder you chose, with the access you chose. Output is shown as text and kept in `~/.aitrack/runs/<run>.log`.
 - Using these CLIs is subject to each provider's terms and your plan's limits. Tasks that need a person (payments, identity checks, legal acceptance) should stay with a chat that is run by hand; tasks that need computer use go to a Claude Code chat that opens in a Terminal window.
 
@@ -314,7 +314,7 @@ For a Terminal window the tracker opened, the hook finds the task by the window'
 | `POST /api/runs/:id/stop` | stop a run |
 | `POST /api/projects/:key/runs/stop` | stop every run of the project and switch its automatic dispatch off |
 | `GET /api/runs/:id/log?after=n` | output lines |
-| `POST /api/hook?tool=claude\|codex\|…` · `POST /api/report` | hook payloads and reports: with the report key or the control token |
+| `POST /api/hook?tool=claude\|codex\|…` · `POST /api/report` | hook payloads and reports: with a proof of the chats' key (`GET /api/proof/chat` first, on the same connection; `tell` does it) or the control token |
 | `POST /api/authoring/generate` | `{provider: claude\|codex\|gemini\|copilot, cwd, input, model?}` — write a project plan with that CLI, read-only in `cwd` |
 | `GET /api/authoring/generate/:id` · `POST …/:id/stop` | progress and answer of a plan being written; stop it |
 | `POST /api/projects/:key/manager` | `{enabled, provider, model, effort, binary, resumeStopped, approveDone, fullAuto, mergeGreen, fullAuthority}` — the manager; its state, log and approvals come with `GET …/runners` as `manager` |
@@ -327,6 +327,6 @@ For a Terminal window the tracker opened, the hook finds the task by the window'
 | `POST /api/projects/:key/manager/run` | let the manager look once, now (409 when nothing waits for a decision) |
 | `POST /api/projects/:key/proposals/integrate` | `{provider, model?}` — fold proposed tasks and notes into the plan with that CLI; see [reporting](agent-reporting.md#work-left-for-later-followups) |
 
-Every endpoint needs the control token in the `X-Aitrack-Token` header (`curl -H` would show it to every user of the computer: give curl a file, `-H @<file>`). The exceptions are hooks and reports, which also take the report key, and `GET /api/health`, which is open. Live updates arrive on `GET /api/stream` (server-sent events; a browser's `EventSource` cannot send the header, so read it with `fetch`) as `run`, `runlog` and `runners` events.
+Every endpoint needs the control token in the `X-Aitrack-Token` header (`curl -H` would show it to every user of the computer: give curl a file, `-H @<file>`). The exceptions are hooks and reports, which take a proof of the chats' key instead, and `GET /api/health`, which is open. Live updates arrive on `GET /api/stream` (server-sent events; a browser's `EventSource` cannot send the header, so read it with `fetch`) as `run`, `runlog` and `runners` events.
 
 Platforms: tested on macOS and Linux. On Windows, set the program path to the CLI's `.exe`; `.cmd` launchers are not supported.

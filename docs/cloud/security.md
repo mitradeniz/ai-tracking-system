@@ -134,7 +134,8 @@ own key is a file of the same user. With a Developer ID certificate this is wort
   pushes nothing out of the other. Each log keeps its last 4 to 8 MB, in two files. Of what a device can do over and
   over (sign in, send commands, try what it may not) the log takes 30 entries of a kind at once and then one a minute,
   each with how many were left out (`more`); approvals and revocations are always written.
-- Limits: request size (16 KB without a session, else 1 MB, events 4 MB, documents 8 MB), 500 events per request, 128 KB per event,
+- Limits: request size (16 KB without a session, else 1 MB, events 4 MB, documents 8 MB), 500 events or 200 keys per
+  request, read entry by entry and no further than that, 128 KB per event,
   6,000 events of a device at once and 3,000 a minute,
   images 8 MB, a day at most and 200 at a time,
   rate limits per address (open endpoints) and per device, 200 waiting commands from one device to another,
@@ -149,8 +150,10 @@ own key is a file of the same user. With a Developer ID certificate this is wort
   takes nobody along.
 - **Whoever does not read does not fill its memory.** Events and commands are read when they are sent, what else waits
   for a stream has a limit, and a stream that is not read for a minute ends. A device can hold about 64 MB with its streams and
-  requests and 16 MB with its commands, whatever it does. That is for each device: whoever may let others in can bring
-  more of them.
+  requests and 16 MB with its commands, whatever it does. A request counts four times its size, or the size of its
+  answer, and takes about that also when it is refused: tests measure it with the largest requests, well-formed ones
+  and others. Only the content of one signed record, 64 KB at most, can take about 2 MB for the moment it is read.
+  That is for each device: whoever may let others in can bring more of them.
 - **Only a computer manages a project and writes its documents.** A phone does not get the lead, nor does its asking
   count as another computer that waits. Which device is a computer is what the one that let it in signed.
 

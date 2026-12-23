@@ -542,7 +542,7 @@ Her prompt kısa bir **REPORTING** bölümüyle biter, böylece sohbetler nasıl
 
 | Kanal | Ne zaman |
 | --- | --- |
-| **HTTP** `POST /api/report` | Sohbet senin makinende çalışıyor. |
+| **Komut** `~/.aitrack/tell report '{…}'` | Sohbet senin makinende çalışıyor. |
 | **CLI** `aitrack-report --task T-03 --status done` | Aynısı, gelen kutusuna geri düşüşle. |
 | **Gelen kutusu dosyası** `.aitrack/inbox/<görev>-<durum>-<ms>.json` | Sohbet localhost'a ulaşamayan bir sanal alanda. |
 | ` ```aitrack-report ` bloğu **yapıştır** | Diskine ulaşamayan bulut sohbetleri. |
@@ -626,7 +626,7 @@ schema/ examples/ scripts/ docs/
 | Plan | `.aitrack` dosyan, deponda |
 | Görev durumu (olay günlüğü) | `~/.aitrack/events/` |
 | Çalıştırma ayarları, çıktılar, yöneticinin günlüğü | `~/.aitrack/runners.json`, `~/.aitrack/runs/`, `~/.aitrack/manager/` |
-| Uygulamanın anahtarı (her başlangıcın denetim tokenı ondan üretilir); rapor ve hook'ların anahtarı | `~/.aitrack/app-key`; `~/.aitrack/report-key` |
+| Uygulamanın anahtarı (her başlangıcın denetim tokenı ondan üretilir); rapor ve hook'ların anahtarı | `~/.aitrack/app-key`; `~/.aitrack/chat-key` |
 | Hub'ın adresi, güvendiğin cihazlar | `~/.aitrack/cloud/`, yalnız bir hub'a bağlanınca; Mac'te anahtarlar Anahtar Zinciri'nde |
 | Düzenler, görünüm, kayıtlı promptlar | Uygulamanın içinde, bu bilgisayarda |
 

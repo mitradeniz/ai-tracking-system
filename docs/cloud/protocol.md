@@ -462,6 +462,9 @@ once, 30 a minute, shared by all behind the same address), and a device's 21st s
 again only after a `401`; after a `429` wait. A computer that is refused a session asks for none for 5 seconds,
 whoever in the app wants one.
 
+The body of a request is one JSON value in UTF-8. The lists in it, `events` and `grants`, stand there once and hold
+only objects. Anything else is refused with `400`, and nothing of it is saved.
+
 What a computer could not send (a board, the manager's state, events, a key, or its look at the device list) goes
 again by itself, after a `429`, an error of the hub or a broken connection: after 1 second, then twice as long each
 time, up to 30 seconds, by one timer for all of it. Each project and document fails on its own and holds no other up.
@@ -486,7 +489,7 @@ device taken out meanwhile gets none.
 | `PUT /projects/{id}/docs/{name}` | session of a computer | `{base, body}`: a new revision on top of `base`, closed and signed by the sender for `doc:<name>` of this project (`400` otherwise, and for the content of a revision the hub still has; `403` for a device that is no computer); `409 {rev}` if another came first; `507` when it does not fit |
 | `GET /projects/{id}/docs/{name}/history` | session | revisions, newest first, without bodies |
 | `PUT/GET/DELETE /projects/{id}/files/{file}` | session | a closed file `{n, c}` (≤ 8 MB, kept for a day, an id used once; `507` when 50 files or 64 MB of this device wait, or 200 files or 256 MB in all). It may take two minutes on its way, any other request one |
-| `POST /projects/{id}/keys` | session | `{grants}`: `key.grant` records signed by the session's device, each for an active device and at most 4 KB |
+| `POST /projects/{id}/keys` | session | `{grants}` (≤ 200): `key.grant` records signed by the session's device, each for an active device and at most 4 KB |
 | `GET /projects/{id}/keys` (`?given=1`) | session | the grants for this device; or which key it gave to whom |
 | `GET/POST/DELETE /projects/{id}/leases/lead` | session; `POST`: of a computer | the lead lease, the only one: `POST {ttlMs ≤ 60000}` takes or renews, `403` for a device that is no computer; `409` with the holder; `epoch` goes up when the holder changes, also over a restart of the hub; `seekers`: other computers that asked in the last minute (`GET ?seek=1` counts as asking) |
 | `POST /commands` | session | `{envelope}` signed by the session's device for an active device; queued until it expires; `429` when 200 to that device, or 16 MB in all, wait |
@@ -505,7 +508,7 @@ Copies, up to a limit: the computers have the events, and write the documents an
 | documents of a project | 16, with 32 MB of revisions; past that the older revisions go, never the last one of a document. Of all but `plan`, 10 to 100 revisions in any case |
 | all projects together | 1 GB and 400,000 events; the project that takes the most gives first |
 | files that wait to be taken | a day; 50 and 64 MB of one device, 200 and 256 MB in all. Nothing makes room for a new one: the answer is `507` until some are taken |
-| a device at a time | 8 streams (the oldest ends for a new one), 64 MB of memory for its streams and the requests being answered (`429`; one request alone always passes), 16 MB of commands, 4,000 keys given. What is sent or read counts four times, which is what the hub needs to check and save it; a stream counts 512 KB, and what waits for it |
+| a device at a time | 8 streams (the oldest ends for a new one), 64 MB of memory for its streams and the requests being answered (`429`; one request alone always passes), 16 MB of commands, 4,000 keys given. What is sent or read counts four times, which is about what the hub needs to check and save it; a stream counts 512 KB, and what waits for it |
 
 A document whose last revision is from a device that was taken out also makes room: nobody takes it from there any
 more. When nothing older is left, the answer is `507` and what is there stays.

@@ -542,7 +542,7 @@ Every prompt ends with a short **REPORTING** section, so chats know how to repor
 
 | Channel | When |
 | --- | --- |
-| **HTTP** `POST /api/report` | The chat runs on your machine. |
+| **Command** `~/.aitrack/tell report '{…}'` | The chat runs on your machine. |
 | **CLI** `aitrack-report --task T-03 --status done` | Same, with a fallback to the inbox. |
 | **Inbox file** `.aitrack/inbox/<task>-<status>-<ms>.json` | The chat is in a sandbox that cannot reach localhost. |
 | **Paste** an ` ```aitrack-report ` block | Cloud chats that cannot reach your disk. |
@@ -626,7 +626,7 @@ schema/ examples/ scripts/ docs/
 | The plan | Your `.aitrack` file, in your repository |
 | Task status (event log) | `~/.aitrack/events/` |
 | Run settings, run output, the manager's log | `~/.aitrack/runners.json`, `~/.aitrack/runs/`, `~/.aitrack/manager/` |
-| The app's key (each start's control token is made from it); the key for reports and hooks | `~/.aitrack/app-key`; `~/.aitrack/report-key` |
+| The app's key (each start's control token is made from it); the key for reports and hooks | `~/.aitrack/app-key`; `~/.aitrack/chat-key` |
 | The hub's address, the devices you trust | `~/.aitrack/cloud/`, only when you connect a hub; on a Mac the keys are in the Keychain |
 | Layouts, appearance, saved prompts | Inside the app, on this computer |
 

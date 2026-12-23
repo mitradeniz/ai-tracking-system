@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mitradeniz/ai-tracking-system/hub/envelope"
 )
@@ -489,11 +490,58 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, max int64, int
 		}
 		return false
 	}
-	if err := json.Unmarshal(raw, into); err != nil {
+	// JSON is UTF-8. In what is not, each wrong byte becomes three, in ever larger copies: more than is counted.
+	if !utf8.Valid(raw) || json.Unmarshal(raw, into) != nil {
 		fail(w, http.StatusBadRequest, "not valid JSON")
 		return false
 	}
 	return true
+}
+
+// The lists that devices send. They are read entry by entry, as encoding/json makes room for all entries of a list
+// before anybody can count them, and a short entry takes many times its length.
+type (
+	eventList []NewEvent
+	grantList []envelope.Envelope
+)
+
+func (l *eventList) UnmarshalJSON(raw []byte) error {
+	return readList(raw, (*[]NewEvent)(l), maxEventsBatch)
+}
+
+func (l *grantList) UnmarshalJSON(raw []byte) error {
+	return readList(raw, (*[]envelope.Envelope)(l), maxGrants)
+}
+
+var errNoList = errors.New("not one list of objects")
+
+// readList stops at the first entry that is no object, and at one more than "most": the caller sees that there are
+// too many, and the rest is not looked at. A second list of the same name in a request is not read at all.
+func readList[T any](raw []byte, into *[]T, most int) error {
+	if *into != nil {
+		return errNoList
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	switch t, err := dec.Token(); {
+	case err != nil:
+		return err
+	case t == nil: // null: none
+		return nil
+	case t != json.Delim('['):
+		return errNoList
+	}
+	*into = []T{}
+	for len(*into) <= most && dec.More() {
+		var entry *T
+		if err := dec.Decode(&entry); err != nil {
+			return err
+		}
+		if entry == nil { // null
+			return errNoList
+		}
+		*into = append(*into, *entry)
+	}
+	return nil
 }
 
 // readAll is io.ReadAll for a body that says how long it is (more than 0): read into its place, not into ever
@@ -511,6 +559,18 @@ func send(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+// sendList is send for a list that grows with what the devices gave the hub: it counts, as what they send does.
+func (s *Server) sendList(w http.ResponseWriter, r *http.Request, name string, list any) {
+	raw, err := json.Marshal(map[string]any{name: list})
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "could not read")
+		return
+	}
+	if s.holds(w, r, len(raw)) {
+		send(w, http.StatusOK, json.RawMessage(raw))
+	}
 }
 
 func fail(w http.ResponseWriter, status int, message string) {
@@ -812,8 +872,8 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ string) {
 	send(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) listDevices(w http.ResponseWriter, _ *http.Request, _ string) {
-	send(w, http.StatusOK, map[string]any{"devices": s.store.Devices()})
+func (s *Server) listDevices(w http.ResponseWriter, r *http.Request, _ string) {
+	s.sendList(w, r, "devices", s.store.Devices())
 }
 
 type trustBody struct {
@@ -979,8 +1039,8 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 
 // --- projects, events, documents -----------------------------------------------------------
 
-func (s *Server) listProjects(w http.ResponseWriter, _ *http.Request, _ string) {
-	send(w, http.StatusOK, map[string]any{"projects": s.store.Projects()})
+func (s *Server) listProjects(w http.ResponseWriter, r *http.Request, _ string) {
+	s.sendList(w, r, "projects", s.store.Projects())
 }
 
 func (s *Server) projectOf(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -1035,7 +1095,7 @@ func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) 
 		return
 	}
 	var req struct {
-		Events []NewEvent `json:"events"`
+		Events eventList `json:"events"`
 	}
 	if !s.readBody(w, r, maxEventsBody, &req) {
 		return
@@ -1214,7 +1274,7 @@ func (s *Server) postKeys(w http.ResponseWriter, r *http.Request, kid string) {
 		return
 	}
 	var req struct {
-		Grants []envelope.Envelope `json:"grants"`
+		Grants grantList `json:"grants"`
 	}
 	if !s.readBody(w, r, maxBody, &req) {
 		return
@@ -1287,14 +1347,14 @@ func (s *Server) getKeys(w http.ResponseWriter, r *http.Request, kid string) {
 		for _, g := range grants {
 			list = append(list, map[string]any{"to": g.To, "key": g.Key})
 		}
-		send(w, http.StatusOK, map[string]any{"given": list})
+		s.sendList(w, r, "given", list)
 		return
 	}
 	records := make([]envelope.Envelope, 0, len(grants))
 	for _, g := range grants {
 		records = append(records, g.Record)
 	}
-	send(w, http.StatusOK, map[string]any{"grants": records})
+	s.sendList(w, r, "grants", records)
 }
 
 func (s *Server) docHistory(w http.ResponseWriter, r *http.Request, _ string) {
@@ -1307,5 +1367,5 @@ func (s *Server) docHistory(w http.ResponseWriter, r *http.Request, _ string) {
 		fail(w, http.StatusNotFound, "unknown project")
 		return
 	}
-	send(w, http.StatusOK, map[string]any{"revisions": revs})
+	s.sendList(w, r, "revisions", revs)
 }
