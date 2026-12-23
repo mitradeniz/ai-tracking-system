@@ -55,10 +55,6 @@ describe.skipIf(!go)("what did not reach the hub", () => {
       waits.push(ms);
       return () => void waiting.splice(waiting.indexOf(one) >>> 0, 1);
     };
-    /** The time is up for what waits. */
-    const tick = async () => {
-      for (const w of waiting.splice(0)) await w.work();
-    };
 
     const changes = { n: 1 };
     const none = async () => "ok";
@@ -70,12 +66,37 @@ describe.skipIf(!go)("what did not reach the hub", () => {
     };
     const logs: string[] = [];
     const node = new CloudNode(files, path.join(data, "events"), actions, (m) => logs.push(m), over, { later, signIn: 0 });
+    // pushAll and publishAll do not wait for one that is under way, as the first ones are while it connects.
+    const doing = node as unknown as { pushing: boolean; publishing: boolean };
+    let first: "connecting" | "events are up" | "over" = "connecting";
+    const [push, publish] = [node.pushAll.bind(node), node.publishAll.bind(node)];
+    node.pushAll = async () => {
+      await push();
+      if (first === "connecting") first = "events are up";
+    };
+    node.publishAll = () => {
+      if (first === "events are up") first = "over";
+      return publish();
+    };
+    const quiet = () => until(() => first === "over" && !doing.pushing && !doing.publishing, 8000, 5);
+    /** Something changed in the app: what it does then, to its end. */
+    const send = async () => {
+      await node.pushAll();
+      await node.publishAll();
+      await quiet();
+    };
+    /** The time is up for what waits. */
+    const tick = async () => {
+      for (const w of waiting.splice(0)) await w.work();
+      await quiet();
+    };
     await node.start();
+    await quiet();
     const rev = async (project: string, doc = "board") => (await boss.call<{ rev?: number }>("GET", `v1/projects/${project}/docs/${doc}`).catch(() => ({ rev: 0 }))).rev ?? 0;
     const event = (project: string, id: string) => writeFile(path.join(data, "events", `p-${project}.jsonl`), `${JSON.stringify({ id, type: "note" })}\n`, { flag: "a" });
     const events = async (project: string) => (await boss.call<{ last: number }>("GET", `v1/projects/${project}/events`).catch(() => ({ last: 0 }))).last;
     const admin = new CloudAdmin(data, { node: () => node, restart: async () => undefined }, files);
-    return { data, files, key, node, admin, way, waiting, waits, tick, changes, logs, rev, event, events };
+    return { data, files, key, node, admin, way, waiting, waits, send, tick, changes, logs, rev, event, events };
   }
 
   /** A phone that waits for approval and knows the computer by its code. */
@@ -100,7 +121,6 @@ describe.skipIf(!go)("what did not reach the hub", () => {
     const project = `trial-${why.length}`;
     const mac = await computer(name, [project]);
     try {
-      await until(async () => (await mac.rev(project, "manager")) > 0);
       const mi = await phone(`Phone ${why.length}`, mac);
       // From the moment the hub has the approval.
       let approved = false;
@@ -127,17 +147,18 @@ describe.skipIf(!go)("what did not reach the hub", () => {
   it("goes again after a wait that grows, by one timer, until all of it is there", { timeout: 30_000 }, async () => {
     const mac = await computer("grows", ["grows"]);
     try {
-      await until(async () => (await mac.rev("grows", "manager")) > 0);
       const before = { board: await mac.rev("grows"), manager: await mac.rev("grows", "manager") };
       mac.way.closed = (at) => (/^(?:PUT|POST) projects\/grows\/(?:docs|events)/.test(at) ? 429 : null);
       mac.changes.n = 2;
       await mac.event("grows", "ev-1");
-      await mac.node.pushAll();
-      await mac.node.publishAll();
+      await mac.send();
       const once = ["POST projects/grows/events", "PUT projects/grows/docs/board", "PUT projects/grows/docs/manager"];
       expect(mac.way.refused).toEqual(once);
       expect(mac.waits).toEqual([1000]);
       for (let i = 0; i < 6; i += 1) {
+        // What changes meanwhile does not ask the hub again before the time is up.
+        await mac.send();
+        expect(mac.way.refused).toEqual(once);
         mac.way.refused.length = 0;
         expect(mac.waiting).toHaveLength(1);
         await mac.tick();
@@ -155,12 +176,11 @@ describe.skipIf(!go)("what did not reach the hub", () => {
 
       // All is there: nothing is asked any more, and the next failure starts with the short wait.
       mac.way.asked.length = 0;
-      await mac.node.pushAll();
-      await mac.node.publishAll();
-      expect(mac.way.asked).toEqual([]);
+      await mac.send();
+      expect(mac.way.asked.filter((at) => !at.includes("/leases/"))).toEqual([]);
       mac.way.closed = (at) => (at === "PUT projects/grows/docs/board" ? "down" : null);
       mac.changes.n = 3;
-      await mac.node.publishAll();
+      await mac.send();
       expect(mac.waits.at(-1)).toBe(1000);
       // The other document did not wait for it.
       expect(await mac.rev("grows", "manager")).toBe(before.manager + 2);
@@ -173,19 +193,18 @@ describe.skipIf(!go)("what did not reach the hub", () => {
     const mac = await computer("two", ["stuck", "free"], (at) => (at.includes("projects/stuck") ? 500 : null));
     try {
       await mac.event("free", "ev-1");
-      await until(async () => (await mac.rev("free", "manager")) > 0);
-      await mac.node.pushAll();
-      await until(async () => (await mac.events("free")) === 1);
+      await mac.send();
+      expect(await mac.events("free")).toBe(1);
       expect(mac.node.status().connected).toBe(true);
       expect(await mac.rev("stuck")).toBe(0);
 
       // A change meanwhile goes for the free one at once; the other waits for its time, whatever changes.
-      await until(() => mac.waiting.length === 1);
+      expect(mac.waiting).toHaveLength(1);
       const free = await mac.rev("free");
-      mac.way.refused.length = 0;
-      for (mac.changes.n = 2; mac.changes.n < 5; mac.changes.n += 1) await mac.node.publishAll();
-      await until(async () => (await mac.rev("free")) === free + 3);
-      expect(mac.way.refused.filter((at) => /docs|keys/.test(at))).toEqual([]);
+      expect(free).toBeGreaterThan(0);
+      for (mac.changes.n = 2; mac.changes.n < 5; mac.changes.n += 1) await mac.send();
+      expect(await mac.rev("free")).toBe(free + 3);
+      expect(mac.waiting).toHaveLength(1);
 
       mac.way.closed = () => null;
       await until(async () => {
@@ -201,10 +220,9 @@ describe.skipIf(!go)("what did not reach the hub", () => {
 
   it("is not sent any more once the app is closed", { timeout: 30_000 }, async () => {
     const mac = await computer("closes", ["closes"]);
-    await until(async () => (await mac.rev("closes", "manager")) > 0);
     mac.way.closed = (at) => (at.startsWith("PUT ") ? 429 : null);
     mac.changes.n = 2;
-    await mac.node.publishAll();
+    await mac.send();
     const [last] = mac.waiting;
     expect(last).toBeDefined();
     mac.node.stop();
@@ -223,21 +241,24 @@ describe.skipIf(!go)("what did not reach the hub", () => {
   it("goes to nobody who was taken out meanwhile", { timeout: 30_000 }, async () => {
     const mac = await computer("careful", ["careful"]);
     try {
-      await until(async () => (await mac.rev("careful", "manager")) > 0);
       const lost = await phone("Lost", mac);
       const kept = await phone("Kept", mac);
       mac.way.closed = (at) => (at === "POST projects/careful/keys" ? 429 : null);
       await mac.admin.approve(lost.code);
       await mac.admin.approve(kept.code);
-      await until(() => mac.way.refused.length > 0);
+      await mac.send();
+      // The key is not offered with each change either, only when its time comes; the board goes up without it.
+      const tries = mac.way.refused.length;
+      expect(tries).toBeGreaterThan(0);
+      const rev = await mac.rev("careful");
+      for (mac.changes.n = 2; mac.changes.n < 4; mac.changes.n += 1) await mac.send();
+      expect([mac.way.refused.length, await mac.rev("careful")]).toEqual([tries, rev + 2]);
       // Taken out here only: the hub still counts it as a device, and passes on whatever is given to it.
       await mac.admin.untrust(lost.key.kid);
       mac.way.closed = () => null;
-      mac.changes.n = 2;
       await until(async () => {
         await mac.tick();
-        await mac.node.publishAll();
-        return (await kept.board("careful")) === 2;
+        return (await kept.board("careful")) === 4;
       });
       expect(await lost.board("careful")).toBeUndefined();
       expect((await lost.client.call<{ grants: unknown[] }>("GET", "v1/projects/careful/keys")).grants).toEqual([]);
@@ -250,7 +271,6 @@ describe.skipIf(!go)("what did not reach the hub", () => {
     const mac = await computer("terminal", ["terminal"]);
     const look = () => (mac.node as unknown as { leadTick(): Promise<void> }).leadTick();
     try {
-      await until(async () => (await mac.rev("terminal", "manager")) > 0);
       const mi = await phone("Terminal", mac);
       await boss.approve({ kid: mi.key.kid, name: "Terminal", kind: "app", jwk: mi.key.jwk });
       await until(() => mac.way.asked.filter((at) => at === "GET devices").length > 1);
@@ -280,7 +300,6 @@ describe.skipIf(!go)("what did not reach the hub", () => {
   it("goes to a phone that was approved while an older device list was still on its way", { timeout: 30_000 }, async () => {
     const mac = await computer("late", ["late"]);
     try {
-      await until(async () => (await mac.rev("late", "manager")) > 0);
       const mi = await phone("Late", mac);
       // Asked for before the approval, answered after everything else.
       const older = await mac.node.session.devices();

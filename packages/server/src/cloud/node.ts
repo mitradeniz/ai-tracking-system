@@ -889,7 +889,7 @@ export class CloudNode {
   /** What failed goes again; of the rest nothing is sent, as it is there already. */
   private async retry(): Promise<void> {
     this.retrying = null;
-    if (this.stopped || !this.connected) return;
+    if (!this.connected) return;
     const list = this.held.has(DEVICES);
     const keys = this.actions.projects().filter((p) => this.held.has(`${p.hubId}/keys`));
     this.held.clear();
