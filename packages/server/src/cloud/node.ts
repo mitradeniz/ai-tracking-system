@@ -245,13 +245,13 @@ export class NodeFiles {
 }
 
 /** Reads the hub's server-sent events from a fetch response. */
-export async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<{ name: string; data: string }> {
+export async function* readEvents(body: ReadableStreamDefaultReader<Uint8Array>): AsyncGenerator<{ name: string; data: string }> {
   const decoder = new TextDecoder();
   let buffer = "";
   let name = "message";
   let data: string[] = [];
-  for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
-    buffer += decoder.decode(chunk, { stream: true });
+  for (let chunk = await body.read(); !chunk.done; chunk = await body.read()) {
+    buffer += decoder.decode(chunk.value, { stream: true });
     for (let i = buffer.indexOf("\n"); i >= 0; i = buffer.indexOf("\n")) {
       const line = buffer.slice(0, i).replace(/\r$/, "");
       buffer = buffer.slice(i + 1);
@@ -415,7 +415,11 @@ export class HubClient {
   }
 
   /** The stream of events, commands and results; ends when the connection does. */
-  async stream(query: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+  /**
+   * The hub's events, to be read with readEvents, also some time later. A reader and not the body: Node
+   * ends a response that nobody reads yet when it collects garbage, and the connection would be over.
+   */
+  async stream(query: string, signal?: AbortSignal): Promise<ReadableStreamDefaultReader<Uint8Array>> {
     if (!this.token) await this.signIn();
     const token = this.token;
     const open = () => this.fetchImpl(this.url(`v1/stream${query}`), { headers: { authorization: `Bearer ${this.token}`, accept: "text/event-stream" }, redirect: "error", signal });
@@ -425,7 +429,7 @@ export class HubClient {
       res = await open();
     }
     if (!res.ok || !res.body) throw new HubError(res.status, `stream: HTTP ${res.status}`);
-    return res.body;
+    return res.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
   }
 }
 

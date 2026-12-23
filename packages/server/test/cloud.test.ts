@@ -1,6 +1,8 @@
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { deviceCode, newPayload, readPhoneBoard, signEnvelope, type PhoneBoard, type PublicJwk } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
@@ -194,7 +196,8 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
       const old = await phone.client.call<{ rev: number; body: unknown }>("GET", `v1/projects/${PROJECT}/docs/board`);
       board = { ...board, counts: { total: 3, done: 2 } };
       await cloud.publishAll();
-      expect((await phone.reader.doc<typeof board>(PROJECT, "board"))?.body.counts).toEqual({ total: 3, done: 2 });
+      // It may be publishing at that moment (the list just changed): then it does so once more, and does not wait for that here.
+      await until(async () => (await phone.reader.doc<{ counts: { total: number } }>(PROJECT, "board"))?.body.counts.total === 3);
       const lying = { call: async (m: string, p: string, b?: unknown) => (p.endsWith("/docs/board") ? old : phone.client.call(m, p, b)) } as unknown as HubClient;
       (phone.reader as unknown as { client: HubClient }).client = lying;
       expect(await phone.reader.doc(PROJECT, "board")).toBeNull();
@@ -277,7 +280,16 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
     let listed = false;
     let revoked = false;
     let busy = 0;
+    let streams = 0;
+    setFlagsFromString("--expose-gc");
+    const collect = runInNewContext("gc") as () => void;
     const slow: typeof fetch = async (input, init) => {
+      if (String(input).endsWith("/v1/stream")) streams += 1;
+      // Between opening the stream and reading it, garbage is collected: that ended the stream.
+      else if (streams) {
+        collect();
+        await new Promise((r) => setTimeout(r, 5));
+      }
       if (busy && String(input).endsWith("/v1/devices")) {
         busy -= 1;
         return new Response('{"error":"too many requests"}', { status: 429 });
@@ -305,6 +317,7 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
       await boss.revoke(second.key.kid);
       await until(() => !node.trust.get(second.key.kid));
       expect(busy).toBe(0);
+      expect(streams).toBe(1);
       expect(node.trust.get(boss.key.kid)).toBeDefined();
     } finally {
       node.stop();
