@@ -15,8 +15,6 @@ export interface Scenario {
 }
 
 const S = 1000;
-/** mobile/shared, KtorTransport.kt: "socketTimeoutMillis" is not set for a file, and OkHttp then waits 10 s. */
-const TEN_SECONDS = "the phone's network code gives an image up after 10 s without an answer, though it is meant to wait 120 s";
 /** packages/server/src/cloud/node.ts: nothing asks whether the hub still writes, though it does every 25 s. */
 const DEAF = "the computer does not ask whether its connection still lives, and finds out only when Node gives it up";
 const soon = () => new Date(Date.now() + 7_200_000 + Math.floor(Math.random() * 1_000_000));
@@ -138,9 +136,18 @@ export const scenarios: Scenario[] = [
         const at = soon();
         const ok = await w.phone.later("T-08", at);
         w.check(`10 minutes ${words}: nothing is done, and the phone says so`, !ok && w.phone.shown.notice && w.phone.shown.notice !== "Done", w.phone.shown);
-        w.say(`it says "${w.phone.shown.notice}": ${w.phone.shown.detail}`);
+        const clock = minutes > 0 ? "Ahead" : "Behind";
+        w.check(`it says that its clock is ${words}, and not the hub's technical word`, w.phone.shown.clock === clock && w.phone.shown.notice === "ClockWrong" && !w.phone.shown.detail, w.phone.shown);
         await w.phone.setClock(0);
+        await w.sees("the warning goes by itself when the clock is right", () => w.phone.shown.clock === "Right" && w.phone.shown.notice !== "ClockWrong", 30 * S);
         await w.works("the phone's clock is right again");
+        // It cannot even sign in then: that is not "the hub does not know this phone".
+        await w.phone.stop();
+        await w.phone.start(minutes * 60 * S);
+        await w.sees(`started with its clock 10 minutes ${words}, it says that this is why it has no connection`, () => w.phone.shown.away === "Clock" && w.phone.shown.clock === clock, 30 * S);
+        await w.phone.setClock(0);
+        await w.live("it connects by itself when the clock is right", 60 * S);
+        w.check("without a warning", w.phone.shown.clock === "Right", w.phone.shown);
       }
       for (const [minutes, words] of [[10, "ahead"], [-10, "behind"]] as const) {
         w.computer.setClock(minutes * 60 * S);
@@ -185,9 +192,10 @@ export const scenarios: Scenario[] = [
       w.phoneRoad.rate = 40_000;
       await w.pair();
       await w.works("over a slow network");
+      w.check("a slow network is not taken for a wrong clock", w.phone.shown.clock === "Right", w.phone.shown);
       const file = path.join(w.dir, "small.png");
       await picture(file, 500_000);
-      w.shouldHold("an image of 500 KB goes over it", await w.phone.write("A small image", [file]), TEN_SECONDS);
+      w.check("an image of 500 KB goes over it", await w.phone.write("A small image", [file]), w.phone.shown.notice);
       // It breaks in the middle of an image.
       const broken = w.phone.write("An image on a road that breaks", [file]);
       await wait(4 * S);
@@ -235,10 +243,12 @@ export const scenarios: Scenario[] = [
       w.check("neither is a file that is no image", (await w.phone.write("No image", [file])) === false && w.phone.shown.notice === "NotAnImage", w.phone.shown.notice);
       w.check("neither of them left a message", !w.phone.messages("Too large").length && !w.phone.messages("No image").length);
 
-      // As fast as many phones send from home: 1 Mbit a second.
+      // About what still fits in the two minutes that a file has: it takes a third more on its way than on the phone.
       await picture(file, limit - 5000);
-      w.phoneRoad.rate = 125_000;
-      w.shouldHold("a large one goes at 1 Mbit/s too", await w.phone.write("A large image, slowly", [file]), TEN_SECONDS);
+      w.phoneRoad.rate = 80_000;
+      const t = performance.now();
+      w.check("a large one goes at 80 KB/s too", await w.phone.write("A large image, slowly", [file]), w.phone.shown.notice);
+      w.say(`that took ${Math.round((performance.now() - t) / 1000)} s`);
     },
   },
   {

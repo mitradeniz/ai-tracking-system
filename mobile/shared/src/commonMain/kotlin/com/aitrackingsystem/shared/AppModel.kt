@@ -87,7 +87,10 @@ data class ProjectView(
 enum class Link { Connecting, Live, Lost, /** The hub does not know this phone (any more). */ Refused }
 
 /** Why the eye is closed: nothing new comes, and nothing that is written goes. */
-enum class Away { Hub, Computer, Refused }
+enum class Away { Hub, Computer, Refused, /** The hub does not let the phone in, because its clock is wrong. */ Clock }
+
+/** This phone's clock against the hub's. More than a minute apart, neither takes what the other signs. */
+enum class Clock { Right, Ahead, Behind }
 
 /** A computer this phone believes, and the code that its screen shows. */
 data class ComputerView(val name: String, val code: String)
@@ -105,6 +108,8 @@ data class UiState(
     val selected: String? = null,
     val notice: Notice? = null,
     val link: Link = Link.Connecting,
+    /** By the hub's last answer; without a connection nothing is known, and nothing said. */
+    val clock: Clock = Clock.Right,
     /** When the computer was last known to be on (epoch ms). */
     val seen: Long? = null,
     val computers: List<ComputerView> = emptyList(),
@@ -123,7 +128,7 @@ data class UiState(
 
     val away: Away?
         get() = when {
-            link == Link.Lost -> Away.Hub
+            link == Link.Lost -> if (clock == Clock.Right) Away.Hub else Away.Clock
             link == Link.Refused -> Away.Refused
             link == Link.Live && projects.isNotEmpty() && projects.all { it.on == false } -> Away.Computer
             else -> null
@@ -196,9 +201,24 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     private fun say(e: Exception) = when (e) {
         is NoticeException -> say(e.say)
-        is HubException -> say(Say.HubRefused, e.message)
-        else -> say(Say.Unreachable)
+        // What is signed with a wrong clock it refuses with a technical word.
+        is HubException -> if (e.status in 400..401 && _state.value.clock != Clock.Right) say(Say.ClockWrong) else say(Say.HubRefused, e.message)
+        else -> {
+            unheard()
+            say(Say.Unreachable)
+        }
     }
+
+    /** The hub has said when it is (Hub.clock): the person is told when this phone's clock is too far from it, and until it is not. */
+    private fun clock(off: Long) {
+        val clock = if (off > Protocol.CLOCK_SKEW_MS) Clock.Ahead else if (off < -Protocol.CLOCK_SKEW_MS) Clock.Behind else Clock.Right
+        val was = _state.getAndUpdate { if (it.clock == clock) it else it.copy(clock = clock, notice = it.notice?.takeIf { n -> clock != Clock.Right || n.say != Say.ClockWrong }) }
+        // What the phone did not believe meanwhile, because it seemed to come from the future, is read again.
+        if (was.clock != Clock.Right && clock == Clock.Right && was.link == Link.Live) net.update { it.copy(n = it.n + 1) }
+    }
+
+    /** The hub cannot be reached: nobody says any more whether the clock is wrong. */
+    private fun unheard() = _state.update { if (it.clock == Clock.Right) it else it.copy(clock = Clock.Right) }
 
     /** The app is on the screen (again), or not: it connects at once, and asks whether the computer is on only then. */
     fun foreground(on: Boolean) {
@@ -309,7 +329,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                say(Say.Unreachable)
+                say(e)
             }
             // Slower than the hub's limit for one address, which the computer at home shares.
             delay(POLL)
@@ -322,7 +342,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                say(Say.Unreachable)
+                say(e)
             }
         }
     }
@@ -337,7 +357,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     private fun hubOf(signer: HubSigner, sealer: Sealer): Hub {
         val url = prefs.get("hub") ?: ""
-        return Hub(url, prefs.get("hubId") ?: hubIdOf(url), signer, sealer, transport)
+        return Hub(url, prefs.get("hubId") ?: hubIdOf(url), signer, sealer, transport, ::clock)
     }
 
     private fun connect() {
@@ -352,6 +372,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             while (true) {
                 val on = net.value
                 if (on.id == null) {
+                    unheard()
                     _state.update { it.copy(link = if (it.link == Link.Refused) it.link else Link.Lost) }
                     net.first { it.id != null }
                     wait = FIRST_WAIT
@@ -371,7 +392,9 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    val refused = e is HubException && (e.status == 401 || e.status == 403)
+                    if (e !is HubException) unheard()
+                    // With a wrong clock nobody can sign in.
+                    val refused = e is HubException && (e.status == 403 || e.status == 401 && _state.value.clock == Clock.Right)
                     _state.update { it.copy(link = if (refused) Link.Refused else Link.Lost) }
                 }
                 if (wait <= SHORT_WAIT) awake.stay(wait + AFTER) else awake.stay(AFTER)

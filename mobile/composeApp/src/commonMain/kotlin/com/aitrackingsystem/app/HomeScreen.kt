@@ -105,6 +105,7 @@ private fun headline(state: UiState, ring: List<RingPart>, you: Int): Pair<Strin
         state.away == Away.Hub -> stringResource(Res.string.away_title) to stringResource(Res.string.away_hub)
         state.away == Away.Computer -> stringResource(Res.string.away_title) to stringResource(Res.string.away_computer)
         state.away == Away.Refused -> stringResource(Res.string.away_title) to stringResource(Res.string.away_refused)
+        state.away == Away.Clock -> stringResource(Res.string.away_title) to stringResource(Res.string.away_clock)
         state.link == Link.Connecting -> stringResource(Res.string.home_connecting) to stringResource(Res.string.home_connecting_hint)
         state.projects.isEmpty() -> stringResource(Res.string.home_no_projects) to stringResource(Res.string.home_no_projects_hint)
         state.projects.all { it.board == null } -> stringResource(Res.string.home_no_board) to stringResource(Res.string.home_no_board_hint)
@@ -135,6 +136,7 @@ private fun AwayPanel(away: Away, state: UiState, desk: Desk) = Panel {
         Away.Hub -> Res.string.away_hub_text
         Away.Computer -> Res.string.away_computer_text
         Away.Refused -> Res.string.away_refused_text
+        Away.Clock -> Res.string.away_clock_text
     }
     Text(listOfNotNull(stringResource(why), if (board) stringResource(Res.string.away_board) else null).joinToString(" "), color = Look.current.colors.strong)
     Text(stringResource(Res.string.away_not_sent), color = Look.current.colors.warn)
