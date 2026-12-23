@@ -90,6 +90,20 @@ type span struct {
 	n   int64
 }
 
+// savedEvent is a line of the events' file. The events of a request are written at once, and From is the number
+// of the first of them: so it can be told later which lines were written together.
+type savedEvent struct {
+	EventRecord
+	From int64 `json:"from,omitempty"` // left out in the first one itself
+}
+
+func (e savedEvent) from() int64 {
+	if e.From == 0 {
+		return e.Seq
+	}
+	return e.From
+}
+
 // eventAt is an event in its file.
 type eventAt struct {
 	span
@@ -169,17 +183,27 @@ const (
 )
 
 // Store holds the hub's data in memory and on disk.
+//
+// Three locks, taken only in this order: mu, keysMu, devicesMu. What a device sends is written to the disk under
+// the first two. The devices have one of their own, so that taking a device out waits for nothing that it, or
+// anybody else, has the hub write.
 type Store struct {
-	dir      string
-	max      quota
-	mu       sync.RWMutex
-	devices  map[string]*Device
+	dir string
+	max quota
+
+	mu       sync.RWMutex // projects, with their events, documents and files
 	projects map[string]*Project
 	events   map[string]*eventLog
 	docs     map[string]map[string]*docLog
-	grants   map[string][]Grant // by project
-	audit    *auditLog          // what devices of the hub did
-	openings *auditLog          // what anybody may cause: a log of its own, so that it pushes nothing out of the other
+
+	keysMu sync.RWMutex
+	grants map[string][]Grant // by project
+
+	devicesMu sync.RWMutex
+	devices   map[string]*Device
+
+	audit    *auditLog // what devices of the hub did
+	openings *auditLog // what anybody may cause: a log of its own, so that it pushes nothing out of the other
 }
 
 // ErrConflict: the document changed since the revision the writer started from.
@@ -251,6 +275,9 @@ func readJSON(file string, into any) error {
 	return json.Unmarshal(raw, into)
 }
 
+// syncFile makes sure that what was written is on the disk. The tests put a slow disk in its place.
+var syncFile = (*os.File).Sync
+
 // writeJSON writes a whole file and renames it into place, so it is never half written.
 func writeJSON(file string, value any) error {
 	raw, err := json.MarshalIndent(value, "", " ")
@@ -264,7 +291,7 @@ func writeJSON(file string, value any) error {
 	}
 	_, err = f.Write(append(raw, '\n'))
 	if err == nil {
-		err = f.Sync()
+		err = syncFile(f)
 	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
@@ -278,15 +305,16 @@ func writeJSON(file string, value any) error {
 	return err
 }
 
-// readLines reads one JSON object per line, one line in memory at a time. A last line cut short (a crash
-// while writing) is dropped and the file truncated to the lines that are whole; a bad line anywhere else
-// is an error.
-func readLines(file string, each func(at span, line []byte) error) (*lineFile, error) {
+// readLines reads one JSON object per line, one line in memory at a time. What a crash left of the last write is
+// dropped, and the file cut to the lines before it: a last line that is broken or cut short and, where several are
+// written at once, also a broken one with others behind it, when "together" says of each of those that it was
+// written with it. A broken line anywhere else is an error: what was saved is not thrown away.
+func readLines(file string, each func(at span, line []byte) error, together func(line []byte) bool) (*lineFile, error) {
 	f, err := os.OpenFile(file, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	l, err := scanLines(f, each)
+	l, err := scanLines(f, each, together)
 	if err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("%s: %w", file, err)
@@ -294,9 +322,10 @@ func readLines(file string, each func(at span, line []byte) error) (*lineFile, e
 	return l, nil
 }
 
-func scanLines(f *os.File, each func(at span, line []byte) error) (*lineFile, error) {
+func scanLines(f *os.File, each func(at span, line []byte) error, together func(line []byte) bool) (*lineFile, error) {
 	r := bufio.NewReaderSize(f, 64<<10)
 	var good int64
+lines:
 	for {
 		line, err := r.ReadBytes('\n')
 		if errors.Is(err, io.EOF) {
@@ -308,11 +337,18 @@ func scanLines(f *os.File, each func(at span, line []byte) error) (*lineFile, er
 		n := int64(len(line))
 		if len(bytes.TrimSpace(line)) > 0 {
 			if bad := each(span{good, n - 1}, line[:n-1]); bad != nil {
-				rest, err := r.ReadBytes('\n')
-				if errors.Is(err, io.EOF) && len(bytes.TrimSpace(rest)) == 0 {
-					break // the last line is broken: drop it
+				for {
+					rest, err := r.ReadBytes('\n')
+					if len(bytes.TrimSpace(rest)) > 0 && (together == nil || !together(rest)) {
+						return nil, bad
+					}
+					if errors.Is(err, io.EOF) {
+						break lines // nothing but the last write is broken: drop it from here
+					}
+					if err != nil {
+						return nil, err
+					}
 				}
-				return nil, bad
 			}
 		}
 		good += n
@@ -356,22 +392,29 @@ func (l *lineFile) add(value any) error {
 
 // addRaw is add for what is JSON already; it tells where the line is.
 func (l *lineFile) addRaw(raw []byte) (span, error) {
+	off, err := l.addLines(append(raw, '\n'))
+	return span{off, int64(len(raw))}, err
+}
+
+// addLines writes lines that are whole already, all of them or none, in one go: the disk is waited for once,
+// however many they are. It tells where the first begins.
+func (l *lineFile) addLines(text []byte) (int64, error) {
 	if err := l.mend(); err != nil {
-		return span{}, err
+		return 0, err
 	}
 	l.torn = true
-	n, err := l.file.Write(append(raw, '\n'))
+	_, err := l.file.Write(text)
 	if err == nil {
-		err = l.file.Sync()
+		err = syncFile(l.file)
 	}
 	if err != nil {
 		_ = l.mend() // or before the next line
-		return span{}, err
+		return 0, err
 	}
-	at := span{l.end, int64(n) - 1}
-	l.end += int64(n)
+	off := l.end
+	l.end += int64(len(text))
 	l.torn = false
-	return at, nil
+	return off, nil
 }
 
 // mend cuts off what is behind the last whole line.
@@ -425,7 +468,7 @@ func (l *lineFile) keep(path string, lines []span) (*lineFile, []span, error) {
 		err = w.Flush()
 	}
 	if err == nil {
-		err = f.Sync()
+		err = syncFile(f)
 	}
 	if err == nil {
 		err = os.Rename(tmp, path)
@@ -445,7 +488,7 @@ func (s *Store) loadEvents(id string) error {
 	l := &eventLog{has: map[oidKey]struct{}{}}
 	names := map[string]string{} // each origin once in memory
 	f, err := readLines(s.eventsPath(id), func(at span, line []byte) error {
-		var r EventRecord
+		var r savedEvent
 		if err := json.Unmarshal(line, &r); err != nil {
 			return err
 		}
@@ -457,6 +500,11 @@ func (s *Store) loadEvents(id string) error {
 		}
 		l.push(at, r.Seq, names[r.Origin], r.Oid)
 		return nil
+	}, func(line []byte) bool {
+		// The broken one is at least the next after the last that is whole: whatever was written after it was
+		// saved begins with a later one.
+		var r savedEvent
+		return json.Unmarshal(line, &r) != nil || (r.Seq > l.last() && r.from() <= l.last()+1)
 	})
 	if err != nil {
 		return err
@@ -519,7 +567,7 @@ func (s *Store) openDoc(id, name string) (*docLog, error) {
 		}
 		l.revs = append(l.revs, revAt{span: at, rev: r.Rev, at: r.At, by: r.By, what: contentKey(r.Body)})
 		return nil
-	})
+	}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -550,8 +598,8 @@ func (s *Store) compact(id, name string, l *docLog, n int) error {
 
 // Devices, sorted by when they were added.
 func (s *Store) Devices() []Device {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.devicesMu.RLock()
+	defer s.devicesMu.RUnlock()
 	out := make([]Device, 0, len(s.devices))
 	for _, d := range s.devices {
 		out = append(out, *d)
@@ -562,8 +610,8 @@ func (s *Store) Devices() []Device {
 
 // Device by id.
 func (s *Store) Device(kid string) (Device, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.devicesMu.RLock()
+	defer s.devicesMu.RUnlock()
 	d, ok := s.devices[kid]
 	if !ok {
 		return Device{}, false
@@ -573,8 +621,8 @@ func (s *Store) Device(kid string) (Device, bool) {
 
 // ActiveKey is the public key of an active device.
 func (s *Store) ActiveKey(kid string) (envelope.JWK, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.devicesMu.RLock()
+	defer s.devicesMu.RUnlock()
 	d, ok := s.devices[kid]
 	if !ok || d.State != Active {
 		return envelope.JWK{}, false
@@ -584,8 +632,8 @@ func (s *Store) ActiveKey(kid string) (envelope.JWK, bool) {
 
 // CountActive counts active devices.
 func (s *Store) CountActive() int {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.devicesMu.RLock()
+	defer s.devicesMu.RUnlock()
 	n := 0
 	for _, d := range s.devices {
 		if d.State == Active {
@@ -601,9 +649,17 @@ func (s *Store) CountActive() int {
 // Computers check the same for themselves (trust.ts): this keeps the registry from going ahead of them.
 func (d Device) ChangesDevices() bool { return d.Kind == "node" || d.Strong }
 
-// active: whether the device is active (the caller holds the lock). What a device saves is checked with this
-// at the moment it is saved: a request that began before the device was revoked changes nothing after it.
+// active: whether the device is active. What a device saves is checked with this when its turn has come: what still
+// waits when the device is revoked is not saved. Only what is on its way to the disk at that very moment gets there,
+// one write at most, and counts as from before.
 func (s *Store) active(kid string) bool {
+	s.devicesMu.RLock()
+	defer s.devicesMu.RUnlock()
+	return s.isActive(kid)
+}
+
+// isActive is active for who holds the devices' lock.
+func (s *Store) isActive(kid string) bool {
 	d, ok := s.devices[kid]
 	return ok && d.State == Active
 }
@@ -613,13 +669,13 @@ func (s *Store) active(kid string) bool {
 // "by" signed it and stays, also when the device taken out had let it in: it is the one the person holds.
 // Returns the ids of those that were active, or an error and nothing is changed.
 func (s *Store) Revoke(kid, by string, env envelope.Envelope, now int64) ([]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.devicesMu.Lock()
+	defer s.devicesMu.Unlock()
 	target, ok := s.devices[kid]
 	if !ok {
 		return nil, errNotFound
 	}
-	if !s.active(by) {
+	if !s.isActive(by) {
 		return nil, errInactive
 	}
 	out := map[string]bool{kid: true}
@@ -675,8 +731,8 @@ func (s *Store) Revoke(kid, by string, env envelope.Envelope, now int64) ([]stri
 
 // PutDevice saves a device (whole file rewritten).
 func (s *Store) PutDevice(d Device) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.devicesMu.Lock()
+	defer s.devicesMu.Unlock()
 	before, had := s.devices[d.Kid]
 	next := d
 	s.devices[d.Kid] = &next
@@ -691,9 +747,9 @@ func (s *Store) PutDevice(d Device) error {
 
 // UpdateDevice changes a device under the lock, for an active one ("by"); change returns an error to leave it as it was.
 func (s *Store) UpdateDevice(kid, by string, change func(*Device) error) (Device, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.active(by) {
+	s.devicesMu.Lock()
+	defer s.devicesMu.Unlock()
+	if !s.isActive(by) {
 		return Device{}, errInactive
 	}
 	d, ok := s.devices[kid]
@@ -714,8 +770,8 @@ func (s *Store) UpdateDevice(kid, by string, change func(*Device) error) (Device
 
 // DropExpiredPending forgets pending devices nobody approved in time.
 func (s *Store) DropExpiredPending(now int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.devicesMu.Lock()
+	defer s.devicesMu.Unlock()
 	changed := false
 	for kid, d := range s.devices {
 		if d.State == Pending && d.PairUntil < now {
@@ -812,7 +868,8 @@ type NewEvent struct {
 	Event json.RawMessage `json:"event"`
 }
 
-// AppendEvents numbers and saves events; one sent again (same origin and oid) is not saved twice.
+// AppendEvents numbers and saves events, all or none, in one write; one sent again (same origin and oid) is not
+// saved twice.
 func (s *Store) AppendEvents(id, origin string, events []NewEvent, now int64) (added []EventRecord, last int64, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -823,24 +880,43 @@ func (s *Store) AppendEvents(id, origin string, events []NewEvent, now int64) (a
 	if !ok {
 		return nil, 0, errNotFound
 	}
+	last = l.last()
+	size := 0
 	for _, e := range events {
-		if _, dup := l.has[keyOfOid(origin, e.Oid)]; dup {
+		size += len(e.Event) + 512 // what stands around it
+	}
+	text := bytes.NewBuffer(make([]byte, 0, size))
+	lines := json.NewEncoder(text)
+	ends, fresh := make([]int64, 0, len(events)), map[oidKey]bool{}
+	for _, e := range events {
+		k := keyOfOid(origin, e.Oid)
+		if _, dup := l.has[k]; dup || fresh[k] {
 			continue
 		}
-		r := EventRecord{Seq: l.last() + 1, At: now, Origin: origin, Oid: e.Oid, Event: e.Event}
-		raw, err := json.Marshal(r)
-		if err != nil {
-			return added, l.last(), err
+		fresh[k] = true
+		r := savedEvent{EventRecord: EventRecord{Seq: last + int64(len(added)) + 1, At: now, Origin: origin, Oid: e.Oid, Event: e.Event}}
+		if len(added) > 0 {
+			r.From = last + 1
 		}
-		if err := s.roomForEvent(id, int64(len(raw))+1); err != nil {
-			return added, l.last(), err
+		if err := lines.Encode(r); err != nil {
+			return nil, last, err
 		}
-		at, err := l.file.addRaw(raw)
-		if err != nil {
-			return added, l.last(), err
-		}
-		l.push(at, r.Seq, origin, e.Oid)
-		added = append(added, r)
+		added, ends = append(added, r.EventRecord), append(ends, int64(text.Len()))
+	}
+	if len(added) == 0 {
+		return nil, last, nil
+	}
+	if err := s.roomForEvents(id, int64(text.Len()), len(added)); err != nil {
+		return nil, last, err
+	}
+	off, err := l.file.addLines(text.Bytes())
+	if err != nil {
+		return nil, last, err
+	}
+	begin := int64(0)
+	for i, r := range added {
+		l.push(span{off + begin, ends[i] - begin - 1}, r.Seq, origin, r.Oid)
+		begin = ends[i]
 	}
 	return added, l.last(), nil
 }
@@ -1012,8 +1088,10 @@ const maxGrantsOf = 4000
 
 // PutGrants saves grants; one for the same devices and key replaces the older one.
 func (s *Store) PutGrants(id string, grants []Grant) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock() // the project stays while they are saved
+	defer s.mu.RUnlock()
+	s.keysMu.Lock()
+	defer s.keysMu.Unlock()
 	if _, ok := s.projects[id]; !ok {
 		return errNotFound
 	}
@@ -1106,6 +1184,8 @@ func (s *Store) saveGrants(id string, list []Grant) error {
 func (s *Store) Grants(id string, want func(Grant) bool) ([]Grant, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	s.keysMu.RLock()
+	defer s.keysMu.RUnlock()
 	if _, ok := s.projects[id]; !ok {
 		return nil, errNotFound
 	}
@@ -1118,14 +1198,14 @@ func (s *Store) Grants(id string, want func(Grant) bool) ([]Grant, error) {
 	return out, nil
 }
 
-// DropGrantsTo forgets the keys given to these devices.
+// DropGrantsTo forgets the keys given to these devices. Like taking them out, it waits for no project.
 func (s *Store) DropGrantsTo(kids ...string) error {
 	gone := map[string]bool{}
 	for _, kid := range kids {
 		gone[kid] = true
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.keysMu.Lock()
+	defer s.keysMu.Unlock()
 	for id, list := range s.grants {
 		kept := []Grant{}
 		for _, g := range list {

@@ -43,16 +43,16 @@ func (s *Store) docsSize(id string) (n int64) {
 	return n
 }
 
-// roomForEvent drops what is oldest until an event of this size fits. The caller holds the lock.
-func (s *Store) roomForEvent(id string, n int64) error {
+// roomForEvents drops what is oldest until so many events, of this size together, fit. The caller holds the lock.
+func (s *Store) roomForEvents(id string, n int64, count int) error {
 	l := s.events[id]
-	if l.file.end+n > s.max.eventBytes || len(l.recs) >= s.max.events {
-		// A quarter at once: the file is not written anew for each event.
-		if err := s.dropEvents(id, s.max.eventBytes*3/4, s.max.events*3/4); err != nil {
+	if l.file.end+n > s.max.eventBytes || len(l.recs)+count > s.max.events {
+		// A quarter at once: the file is not written anew for each request.
+		if err := s.dropEvents(id, min(s.max.eventBytes*3/4, s.max.eventBytes-n), min(s.max.events*3/4, s.max.events-count)); err != nil {
 			return err
 		}
 	}
-	return s.roomInAll(n, 1)
+	return s.roomInAll(n, count)
 }
 
 // roomForDoc drops older revisions until a new one of this size fits. The caller holds the lock.

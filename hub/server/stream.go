@@ -728,6 +728,11 @@ func newLimiter() *limiter { return &limiter{buckets: map[string]*bucket{}} }
 
 // allow takes one token; burst tokens at most, perMinute added back each minute.
 func (l *limiter) allow(key string, burst, perMinute float64, now time.Time) bool {
+	return l.take(key, 1, burst, perMinute, now)
+}
+
+// take takes n tokens, or none when there are fewer.
+func (l *limiter) take(key string, n, burst, perMinute float64, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.buckets) > 50_000 {
@@ -747,10 +752,10 @@ func (l *limiter) allow(key string, burst, perMinute float64, now time.Time) boo
 		b.tokens = burst
 	}
 	b.last = now
-	if b.tokens < 1 {
+	if b.tokens < n {
 		return false
 	}
-	b.tokens--
+	b.tokens -= n
 	return true
 }
 

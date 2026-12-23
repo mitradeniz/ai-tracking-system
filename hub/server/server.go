@@ -42,7 +42,8 @@ type Config struct {
 	// OpenLimit: requests anyone may make per address (register, sign in) in a burst; 30 a
 	// minute come back. 0: 10.
 	OpenLimit int
-	// DeviceLimit: requests a signed-in device may make in a burst; ten times that a minute. 0: 60.
+	// DeviceLimit: requests a signed-in device may make in a burst; ten times that a minute. 0: 60. How many events
+	// it may send goes by it too.
 	DeviceLimit int
 	Version     string
 	Logger      *log.Logger
@@ -51,20 +52,23 @@ type Config struct {
 }
 
 const (
-	sessionTTL      = 12 * time.Hour
-	challengeTTL    = time.Minute
-	pairTTL         = 10 * time.Minute
-	maxPending      = 20
-	maxPendingFrom  = 5 // per address: a person's own devices, with a key or two made anew
-	maxSessions     = 20
-	maxOpenBody     = 16 << 10 // of who is not signed in
-	maxBody         = 1 << 20
-	maxEventsBody   = 4 << 20
-	maxDocBody      = 8 << 20
-	maxEventBytes   = 128 << 10
-	maxGrants       = 200
-	maxGrantBytes   = 4 << 10
-	maxEventsBatch  = 500
+	sessionTTL     = 12 * time.Hour
+	challengeTTL   = time.Minute
+	pairTTL        = 10 * time.Minute
+	maxPending     = 20
+	maxPendingFrom = 5 // per address: a person's own devices, with a key or two made anew
+	maxSessions    = 20
+	maxOpenBody    = 16 << 10 // of who is not signed in
+	maxBody        = 1 << 20
+	maxEventsBody  = 4 << 20
+	maxDocBody     = 8 << 20
+	maxEventBytes  = 128 << 10
+	maxGrants      = 200
+	maxGrantBytes  = 4 << 10
+	maxEventsBatch = 500
+	// eventsPer: events a device may send at once for each request it may make at once, 6,000 in all; half of them
+	// come back each minute.
+	eventsPer       = 100
 	maxLeaseTTL     = 60 * time.Second
 	resultKeep      = 10 * time.Minute
 	keepAlive       = 25 * time.Second
@@ -409,16 +413,21 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, string)) http
 			fail(w, http.StatusUnauthorized, "device not active")
 			return
 		}
-		burst := 60.0
-		if s.cfg.DeviceLimit > 0 {
-			burst = float64(s.cfg.DeviceLimit)
-		}
+		burst := s.deviceBurst()
 		if !s.limits.allow("dev:"+sess.kid, burst, 10*burst, s.now()) {
 			fail(w, http.StatusTooManyRequests, "too many requests")
 			return
 		}
 		h(w, r, sess.kid)
 	}
+}
+
+// deviceBurst: how many requests a device may make at once. Ten times that come back each minute.
+func (s *Server) deviceBurst() float64 {
+	if s.cfg.DeviceLimit > 0 {
+		return float64(s.cfg.DeviceLimit)
+	}
+	return 60
 }
 
 func (s *Server) readBody(w http.ResponseWriter, r *http.Request, max int64, into any) bool {
@@ -962,6 +971,11 @@ func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) 
 		fail(w, http.StatusBadRequest, fmt.Sprintf("send 1 to %d events", maxEventsBatch))
 		return
 	}
+	// Before their signatures are checked: that is most of the work.
+	if burst := s.deviceBurst(); !s.limits.take("events:"+kid, float64(len(req.Events)), eventsPer*burst, eventsPer*burst/2, s.now()) {
+		fail(w, http.StatusTooManyRequests, "too many events: send the rest later")
+		return
+	}
 	jwk, _ := s.store.ActiveKey(kid)
 	for _, e := range req.Events {
 		raw := bytes.TrimSpace(e.Event)
@@ -979,10 +993,6 @@ func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) 
 		fail(w, http.StatusNotFound, "unknown project")
 		return
 	}
-	// Those saved before one failed too: when the device sends them all again, they are not new any more.
-	if len(added) > 0 {
-		s.moreEvents(id)
-	}
 	if errors.Is(err, ErrFull) {
 		fail(w, http.StatusInsufficientStorage, "no room for more events")
 		return
@@ -990,6 +1000,9 @@ func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) 
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "could not save")
 		return
+	}
+	if len(added) > 0 {
+		s.moreEvents(id)
 	}
 	send(w, http.StatusOK, map[string]any{"accepted": len(added), "last": last})
 }
