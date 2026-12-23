@@ -101,11 +101,13 @@ app keeps its own connection to your hub and shows the notifications itself.
 
 - **What you get.** One notification for each thing that waits for you; a tap opens its task. A question is told once, also
   when the app or the phone started anew in between (`shared/…/Told.kt`; the phone keeps the questions' ids), and not when
-  you have the app open. When it is settled, here or elsewhere, its notification goes. After a restart of the phone, or an
+  you have the app open. When it is settled, here or elsewhere, its notification goes; only its own board says so: one of a project that the hub does
+  not name (any more) stays. After a restart of the phone, or an
   update of the app, those that still wait come back without a sound. In the *quiet hours* all come without a sound.
 - **On the lock screen** it says "Something waits for you" and nothing else, whatever the phone's own setting for lock
   screens is: the app rewrites its notifications when the screen goes off, and gives the details back when the phone is
-  unlocked (`Bell.kt`).
+  unlocked (`Bell.kt`). It needs no connection for that; what it has no board for says no details until there is one again.
+- **When the phone is taken out**, here or on a computer, and when you turn notifications off, all of them go.
 - **What keeps it connected** (`Watcher.kt`): a foreground service; Android shows a silent line for it. It has no
   connection of its own, it only keeps the app and its model running. When the connection ends it is tried again after 1
   second, then more and more rarely, up to 5 minutes (30 seconds while the app is open), and at once when the phone has another
