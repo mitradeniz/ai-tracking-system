@@ -18,6 +18,7 @@ import {
 } from "@aitrack/core";
 import { HttpError, type ProjectManager } from "../manager.ts";
 import type { RunManager } from "../runners/runs.ts";
+import { asRemoteMessage } from "../runners/terminal.ts";
 import { atWorkOn, canStart, chatBusy, inWindow, takesReply, waitingNow, type BoardState } from "./board.ts";
 
 /** A command that is not done, with why for the phone to say in its own language. */
@@ -67,16 +68,21 @@ export function taskActions({ manager, runs, state }: App): TaskActions {
   const free = (key: string, agent: string) => {
     if (chatBusy(state(key).runners, agent)) throw new Refusal("busy", `${agent} is at work, or its Terminal window asks something`);
   };
-  /** The app's mark for an option of a Terminal window: only the app itself picks one, never a text. */
+  /**
+   * The text as words for the chat, whether it runs in a window or in the background: nothing in it is a command
+   * of the chat's CLI. Refused with the app's mark for an option of a Terminal window: only the app picks one.
+   */
   const plain = (text: string) => {
     if (windowAnswer(text) !== undefined) throw new Refusal("refused", "a text cannot pick an option in a Terminal window: answer it at the computer");
-    return text;
+    const words = asRemoteMessage(text);
+    if (!words) throw new Refusal("invalid", "nothing to send");
+    return words;
   };
 
   /** To the chat, as from the desktop app: it goes on with the text, or a failed task starts again with it. */
-  const deliver = async (key: string, view: TaskView, text: string): Promise<void> => {
+  const deliver = async (key: string, view: TaskView, words: string): Promise<void> => {
     const agent = chatOf(view);
-    plain(text);
+    const text = plain(words);
     const { runners } = state(key);
     const again = view.status === "failed" && !takesReply(runners, view) && canStart(runners, view);
     if (!again) free(key, agent);
@@ -146,10 +152,9 @@ export function taskActions({ manager, runs, state }: App): TaskActions {
       inTurn(async () => {
         const view = viewOf(key, task);
         const agent = chatOf(view);
-        if (!text.trim()) throw new Refusal("invalid", "nothing to send");
-        plain(text);
+        const words = plain(text);
         free(key, agent);
-        await runs.reply(key, agent, text, task, { person: true });
+        await runs.reply(key, agent, words, task, { person: true });
         return `sent to ${agent}`;
       }),
     answer: (key, args, strong) => inTurn(() => answer(key, args, strong)),
