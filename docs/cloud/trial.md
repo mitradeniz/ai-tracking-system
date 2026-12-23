@@ -28,10 +28,10 @@ app, `~/.aitrack`, port 4317 and the Keychain are not touched.
 | `hub-stops` | the hub is killed while all are connected, and once more while a command is being done | both come back by themselves; the hub has each event once; the phone never says "done" of something it was not told about |
 | `sleep` | the computer sleeps for 15 seconds, then for longer than a command lives | what was asked before a short sleep is done after it; what is too old is not done; the phone says that the computer is away |
 | `sleep-lost` | it wakes up and its connection is dead, which nobody told it; then once more, and the app hears that the computer woke up | it takes the first command it is sent, about a minute after it woke up, and at once when it is told; each is done once |
-| `clock` | the clocks differ by up to 55 seconds, then by 10 minutes; the computer starts with a wrong one | small differences do not matter; with large ones nothing is done, and the phone does not say it was; Settings → Cloud says that the computer's clock is wrong, and nothing any more once it is right |
+| `clock` | the clocks differ by up to 55 seconds, then by 10 minutes; the phone and the computer are also started with a wrong one | small differences do not matter; with large ones nothing is done, and the phone does not say it was; the phone says that its own clock is wrong and which way, and Settings → Cloud says it of the computer's, until it is right, and then they connect by themselves |
 | `twice` | a hub gives the computer each command twice, and again after a restart | it is done once |
-| `slow` | 0.7 s each way at 40 KB/s; a cut in the middle of an image; a connection that goes silent | commands work; nothing half sent arrives; the phone notices the silence by itself in about a minute |
-| `image` | an image just under 5 MB, one above it, and a file that is no image | the first arrives and comes back byte for byte and leaves nothing on the hub; the others are refused with the reason |
+| `slow` | 0.7 s each way at 40 KB/s; a cut in the middle of an image; a connection that goes silent | commands work, and an image of 500 KB arrives; the slow way is not taken for a wrong clock; nothing half sent arrives; the phone notices the silence by itself in about a minute |
+| `image` | an image just under 5 MB, one above it, and a file that is no image; the first once more at 80 KB/s | the first arrives and comes back byte for byte and leaves nothing on the hub, and arrives over the slow network too; the others are refused with the reason |
 | `hub-disk` | the hub's disk fills up in the middle of what it writes (a small disk image; only on a Mac) | the computer goes on; with room again nothing is missing or there twice, and **the hub starts again**; a device that could not be taken out is not said to be |
 | `computer-disk` | the same on the computer | a command that cannot be written down is not done; a report that cannot be kept is refused; nothing is lost |
 | `untrusted` | the phone is taken out, and then a hub in the wrong hands lets it in again | the phone gets nothing new, and the computer does nothing for it |
@@ -53,6 +53,16 @@ Fixed with it, in the hub:
 - **An image that took longer than a minute was cut off by the hub**, though both devices allow two. Files have two
   minutes now; every other request still has one.
 
+Fixed after it, in the phone (`mobile/shared`):
+
+- **The phone gave up an image when the hub had not answered for 10 seconds**, which is OkHttp's own limit. For files
+  both limits are two minutes now (`KtorTransport.kt`); every other request is as before. 500 KB arrive at 40 KB/s, and
+  just under 5 MB at 80 KB/s, after 88 seconds. Below that a large image still does not fit in the two minutes.
+- **The phone's clock, when wrong, was not named.** It showed the hub's words ("issued in the future", "expired"), and
+  when it was started like that, that the hub does not know the phone: with a wrong clock it cannot sign in, so it never
+  gets to the hub's first word. It now compares its clock with that word (`at`) and with the `Date` of each answer; how long
+  an answer took does not count. Set right, the warning goes within 15 seconds. What is checked is as strict as before.
+
 Fixed since, on the computer (ATS-20-F1):
 
 - **After a sleep the computer took no command for five minutes** (302 seconds), when its connection had died meanwhile
@@ -64,14 +74,9 @@ Fixed since, on the computer (ATS-20-F1):
   in and gets no `hello`, and a clock that was set right would be noticed only with the next connection. The checks are
   as strict as before.
 
-Still open:
-
-- **The phone gives up an image when the hub has not answered for 10 seconds**, which is OkHttp's own limit: with
-  500 KB at 40 KB/s, or 5 MB at 1 Mbit/s. The app means to wait 120 seconds (`KtorTransport.kt`), but that is another
-  limit. With both set to two minutes 5 MB arrived at 80 KB/s, after 88 seconds.
-- **The phone does not name a wrong clock.** When its own is off by more than a minute, it shows the hub's words
-  ("issued in the future", "expired"). When the computer's is ahead, the hub does not take its answers and the phone
-  says after 90 seconds that there was none; the reason is on the computer's screen only.
+The trial knows of nothing that is still open. What it shows and nobody has asked for yet: when the *computer's* clock is
+ahead, the hub does not take its answers, and the phone says after 90 seconds only that there was none; the reason is on
+the computer's screen.
 
 ## What it cannot show
 

@@ -68,6 +68,7 @@ fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (()
                         Away.Hub -> Res.string.away_hub
                         Away.Computer -> Res.string.away_computer
                         Away.Refused -> Res.string.away_refused
+                        Away.Clock -> Res.string.away_clock
                         null -> if (state.link == Link.Live) Res.string.set_live else Res.string.status_connecting
                     },
                 ),

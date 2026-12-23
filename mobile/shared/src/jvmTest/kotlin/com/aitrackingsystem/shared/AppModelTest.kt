@@ -211,8 +211,20 @@ class AppModelTest {
             stream = Channel(Channel.UNLIMITED)
         }
 
-        private fun ok(o: JsonElement) = HttpAnswer(200, o.toString())
+        /** How far its clock is ahead of the phone's (ms); it takes nothing signed more than a minute away from it. */
+        @Volatile var ahead = 0L
+        /** Whether its answers say when they were made, and what its first word says. */
+        @Volatile var dated = true
+        @Volatile var hello: () -> String = { "{}" }
+
         override suspend fun request(method: String, url: String, token: String?, body: String?): HttpAnswer {
+            val signed = method == "POST" && (url.endsWith("auth/session") || url.endsWith("commands"))
+            val a = if (up && signed && kotlin.math.abs(ahead) > 60_000) HttpAnswer(if (url.endsWith("commands")) 400 else 401, "{\"error\":\"${if (ahead > 0) "expired" else "issued in the future"}\"}") else answer(method, url, body)
+            return HttpAnswer(a.status, a.body, if (dated) nowMillis() + ahead else null)
+        }
+
+        private fun ok(o: JsonElement) = HttpAnswer(200, o.toString())
+        private fun answer(method: String, url: String, body: String?): HttpAnswer {
             if (!up) throw IOException("no hub")
             val path = "$method " + url.substringAfter("/v1/")
             calls += path
@@ -261,7 +273,7 @@ class AppModelTest {
         override suspend fun events(url: String, token: String, onEvent: suspend (HubEvent) -> Unit) {
             if (!up) throw IOException("no hub")
             opening()
-            if (!silent) onEvent(HubEvent("hello", "{}"))
+            if (!silent) onEvent(HubEvent("hello", hello()))
             for (e in stream) onEvent(e)
         }
     }
@@ -370,6 +382,75 @@ class AppModelTest {
         other.tick()
         runBlocking { withTimeout(10_000) { while (signs() == then) delay(20) } }
         other.wait("live again") { it.link == Link.Live }
+    }
+
+    @Test
+    fun saysThatThePhonesClockIsWrongUntilItIsRight() {
+        val app = paired()
+        hub.answers = { buildJsonObject { put("ok", true); put("detail", "done") } }
+        for ((ahead, clock) in listOf(-600_000L to Clock.Ahead, 600_000L to Clock.Behind)) {
+            hub.ahead = ahead
+            assertEquals(false, runBlocking { app.later("landing-page", "T-01", nowMillis() + 3_600_000) })
+            val wrong = app.state.value
+            assertEquals(clock, wrong.clock)
+            assertEquals(Notice(Say.ClockWrong), wrong.notice, "in the app's own words, not the hub's")
+            hub.ahead = 0
+            // The next answer of the hub says it: here to a command, else to what the phone asks every 15 seconds.
+            assertEquals(true, runBlocking { app.later("landing-page", "T-01", nowMillis() + 3_600_000) })
+            assertEquals(Clock.Right, app.state.value.clock)
+            app.wait("live") { it.link == Link.Live && it.away == null }
+        }
+    }
+
+    @Test
+    fun saysItAlsoWhenItCannotEvenSignIn() {
+        paired().close()
+        hub.ahead = 600_000
+        val app = app()
+        val wrong = app.wait("the clock, and not that the hub does not know the phone") { it.away == Away.Clock }
+        assertEquals(Clock.Behind, wrong.clock)
+        hub.ahead = 0
+        app.retry()
+        val s = app.wait("live") { it.link == Link.Live }
+        assertEquals(Clock.Right, s.clock)
+        assertNull(s.away)
+    }
+
+    @Test
+    fun takesTheTimeOfTheHubsFirstWord() {
+        hub.dated = false
+        hub.hello = { "{\"at\":${nowMillis() - 90_000}}" }
+        val app = paired()
+        assertEquals(Clock.Ahead, app.state.value.clock)
+        hub.hello = { "{\"at\":${nowMillis()}}" }
+        app.network("another")
+        app.wait("right again") { it.clock == Clock.Right }
+    }
+
+    @Test
+    fun aSmallDifferenceOrASlowAnswerIsNoWrongClock() {
+        val offs = mutableListOf<Long>()
+        fun ask(before: Long, at: Long, after: Long) = clockOff(at, before, after).also { offs += it }
+        // Made at any time between question and answer: right, however long that took.
+        assertEquals(0, ask(100_000, 100_000, 250_000))
+        assertEquals(0, ask(100_000, 250_000, 250_000))
+        // The header has whole seconds.
+        assertEquals(0, ask(100_900, 100_000, 101_000))
+        assertEquals(600_000, ask(700_000 + 1_000, 100_000, 702_000))
+        assertEquals(-600_000, ask(90_000, 700_000, 100_000))
+        hub.ahead = 50_000
+        assertEquals(Clock.Right, paired().state.value.clock)
+    }
+
+    @Test
+    fun saysNothingAboutTheClockWithoutTheHub() {
+        val app = paired()
+        hub.ahead = 600_000
+        runBlocking { app.later("landing-page", "T-01", nowMillis() + 3_600_000) }
+        assertEquals(Clock.Behind, app.state.value.clock)
+        // Nobody can say now whether it was set right meanwhile.
+        hub.down()
+        app.wait("no connection") { it.away == Away.Hub && it.clock == Clock.Right }
     }
 
     private fun first(s: UiState) = s.projects.find { it.id == "landing-page" }?.board?.tasks?.firstOrNull()?.id

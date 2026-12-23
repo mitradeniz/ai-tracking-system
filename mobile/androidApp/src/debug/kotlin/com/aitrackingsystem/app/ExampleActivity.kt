@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import com.aitrackingsystem.shared.Attached
 import com.aitrackingsystem.shared.Biometry
 import com.aitrackingsystem.shared.BoardDoc
+import com.aitrackingsystem.shared.Clock
 import com.aitrackingsystem.shared.DeviceView
 import com.aitrackingsystem.shared.Jwk
 import com.aitrackingsystem.shared.Link
@@ -56,7 +57,7 @@ class ExampleActivity : ComponentActivity() {
             override fun get(key: String) = if (key == "look") Look.entries.find { it.name.equals(asked("look"), ignoreCase = true) }?.name else asked(key)
             override fun set(key: String, value: String?) = Unit
         })
-        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"))
+        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"))
         val drafts = Drafts()
         // --es alerts all|missing: with the notifications' part, everything in place or not.
         val alerts = asked("alerts")?.let { ExampleAlerts(settings, it == "all") }
@@ -74,8 +75,8 @@ private class ExampleAlerts(private val settings: Settings, all: Boolean) : Aler
     override fun openMaker() = Unit
 }
 
-/** "strong": none|notsetup|off|waiting|on|gone, the key that asks for a fingerprint. */
-private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?) : Phone {
+/** "strong": none|notsetup|off|waiting|on|gone, the key that asks for a fingerprint. "clock": ahead|behind, the phone's is wrong. */
+private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?) : Phone {
     override val state: MutableStateFlow<UiState>
 
     init {
@@ -92,7 +93,7 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
         val calm = readBoard(Json.parseToJsonElement("""{"v":1,"waiting":[],"tasks":[{"id":"N-01","title":"Taslak","status":"done"},{"id":"N-02","title":"Kapak","status":"in_progress","agent":"claude-a","can":[]},{"id":"N-03","title":"Baskı","status":"waiting","can":[]}]}"""))!!
         val projects = listOf(view("landing-page", board.project?.name ?: "Landing page", board, false, "Mac mini"), view("notes", "Notlar", calm, true, "MacBook"))
         state = MutableStateFlow(
-            UiState(UiState.Stage.Ready, "https://hub.example", "Pixel", "", if (which == "board") projects else projects.take(1), link = if (away == "hub") Link.Lost else Link.Live, seen = now - if (away == null) 0 else 7_200_000, strong = strong?.let(::strongOf), devices = others),
+            UiState(UiState.Stage.Ready, "https://hub.example", "Pixel", "", if (which == "board") projects else projects.take(1), link = if (away == "hub") Link.Lost else Link.Live, clock = Clock.entries.find { it.name.equals(clock, ignoreCase = true) } ?: Clock.Right, seen = now - if (away == null) 0 else 7_200_000, strong = strong?.let(::strongOf), devices = others),
         )
     }
 
