@@ -328,6 +328,7 @@ class StrongTest {
         assertTrue(app.answers(right, choice = 0))
         assertEquals(listOf<Confirm>(Confirm.Answer("T-05", "May it?", "npm publish", "Yes")), finger.asked.toList(), "signed in already: asked once, with what is shown")
         assertEquals(strong, hub.commands.single().first)
+        assertNull(app.state.value.notice, "that nothing was sent is not said of the one that was")
         // Each one asks again.
         assertTrue(app.answers(right.copy(id = "w_0123456789012345678902"), choice = 1))
         assertEquals("No", (finger.asked.last() as Confirm.Answer).option)

@@ -764,6 +764,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     private suspend fun <T> withStrong(work: suspend (Strong, Hub) -> T): T? {
         val s = strong ?: return null
         if (STRONG_KEY in _state.getAndUpdate { it.copy(busy = it.busy + STRONG_KEY) }.busy) return null
+        dismissNotice()
         return scope.async {
             try {
                 val h = hub?.takeIf { _state.value.link == Link.Live } ?: throw NoticeException(Say.NotSent)
@@ -825,6 +826,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     /** Runs to its end also when the screen that asked for it is left: what comes back is told all the same. */
     private suspend fun once(project: String, key: String, done: () -> Unit, work: suspend () -> CommandResult?): Boolean {
         if (key in _state.getAndUpdate { it.copy(busy = it.busy + key) }.busy) return false
+        // What was said of the try before is not about this one.
+        dismissNotice()
         return scope.async {
             try {
                 if (!_state.value.reaches(project)) throw NoticeException(Say.NotSent)

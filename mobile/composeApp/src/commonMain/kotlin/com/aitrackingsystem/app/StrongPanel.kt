@@ -62,7 +62,7 @@ fun StrongPanel(key: StrongView, state: UiState, model: Phone) = Panel {
 
 /** A step that is asked once more where it stands. */
 @Composable
-private fun Sure(name: String, text: String, yes: String, free: Boolean, work: suspend () -> Unit) {
+private fun Sure(name: String, text: String, yes: String, free: Boolean, work: suspend () -> Boolean) {
     var asking by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val bad = Look.current.colors.bad
@@ -70,8 +70,8 @@ private fun Sure(name: String, text: String, yes: String, free: Boolean, work: s
     Text(text, color = Look.current.colors.strong)
     LineButton(yes, Modifier.fillMaxWidth(), free, ink = bad, edge = bad) {
         scope.launch {
-            work()
-            asking = false
+            // Not confirmed: it stands there to be tried again.
+            if (work()) asking = false
         }
     }
     PlainButton(stringResource(Res.string.cancel), Modifier.fillMaxWidth()) { asking = false }
