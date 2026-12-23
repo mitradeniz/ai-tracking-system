@@ -15,7 +15,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
-- The README's moving pictures show the new logo and the interface of today.
+- The README's pictures of the board, still and moving, show the new logo and the interface of today.
+- The sample texts where you write to the manager name tasks and chats of the example project.
 
 ### Fixed
 
@@ -25,6 +26,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - **A Terminal chat is not left waiting at a folder question while Claude Code is busy**: the app waits until the menu takes keys, does not press a key twice, and confirms only while the cursor is on the answer. A folder whose path wraps in a narrow window is read whole.
 - **A chat's program that is done within milliseconds is no longer shown at work for ever**: its end could come before the app listened for it, most of all on a busy computer.
 - **Stop works right after a task is sent**: pressed before the chat's program had started, it was lost and the chat worked on. Now the program does not start, or its Terminal window ends as soon as it is there. "Stop everything" also keeps back what was about to start.
+- **Customizing the screen: the chats button of a panel no longer covers the panel's other tools.** The arrows that move the panel, its width and its height can be clicked again.
+- **The manager's eye shows the right times as soon as it opens**; for its first second they were those of when the eye appeared. The same goes for every other running time in the app.
 
 ## [0.3.0] - 2026-12-23
 

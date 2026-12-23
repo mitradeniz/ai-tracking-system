@@ -35,15 +35,16 @@ export function InfoTip({ text, align = "start" }: { text: string; align?: "star
   );
 }
 
-/** Re-renders every `ms` while `active`, for live timers. */
+/** The time now; re-renders every `ms` while `active`, for live timers. */
 export function useNow(active: boolean, ms = 1000): number {
-  const [now, setNow] = useState(() => Date.now());
+  const [, tick] = useState(0);
   useEffect(() => {
     if (!active) return;
-    const id = window.setInterval(() => setNow(Date.now()), ms);
+    const id = window.setInterval(() => tick((n) => n + 1), ms);
     return () => window.clearInterval(id);
   }, [active, ms]);
-  return active ? now : Date.now();
+  // Read at every render: a time kept from before is old in the first second after it starts.
+  return Date.now();
 }
 
 export interface SavedPrompt {
