@@ -114,6 +114,18 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     });
     return b!;
   };
+  /**
+   * Once nothing is left to be told to the phone. The board goes out at most 3 seconds after something is
+   * announced, with all that changed until then: what is done right after an announcement would reach the
+   * phone with it, also when it is not announced itself.
+   */
+  const allTold = async (): Promise<void> => {
+    let last = Date.now();
+    const heard = () => void (last = Date.now());
+    const sources = [[app.runs, "run"], [app.runs, "runners"], [app.manager, "changed"], [app.supervisor, "manager"]] as const;
+    for (const [from, event] of sources) from.on(event, heard);
+    await until(() => Date.now() - last >= 4000, 30_000, 100).finally(() => sources.forEach(([from, event]) => from.off(event, heard)));
+  };
   const about = (b: PhoneBoard, task: string): Waiting[] => (b.waiting ?? []).filter((w) => w.task === task);
   const can = (b: PhoneBoard, task: string) => b.tasks.find((t) => t.id === task)?.can ?? [];
   /** The questions of a task as the phone has them, once there are this many. */
@@ -226,7 +238,8 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     await post(`/api/projects/${key}/agents/claude-a/reply`, { task: "T-05", text: "Devam et" });
     const w = await window(opened.at(-1)!);
     expect(can(await seen((b) => can(b, "T-05").includes("task.show")), "T-05")).toEqual(["task.reply", "task.show"]);
-    // Claude Code's hook: it works on it now.
+    // Claude Code's hook: it works on it now. Nothing else changes: its task was in progress already.
+    await allTold();
     await post("/api/hook?tool=claude", { chat: "claude-a", project: PROJECT, hook_event_name: "UserPromptSubmit", session_id: "claude-session", cwd: path.join(dir, "studio-plan"), prompt: "Devam et" });
     expect(can(await seen((b) => can(b, "T-05").includes("task.stop")), "T-05")).toEqual(["task.show", "task.stop"]);
     expect(await sendTwice("task.show", { task: "T-05" })).toEqual({ ok: true, detail: "the window of claude-a is in front" });
