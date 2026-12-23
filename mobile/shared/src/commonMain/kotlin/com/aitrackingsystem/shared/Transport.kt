@@ -2,7 +2,8 @@ package com.aitrackingsystem.shared
 
 expect fun nowMillis(): Long
 
-class HttpAnswer(val status: Int, val body: String)
+/** "at": when the hub made it, by its own clock (epoch ms, whole seconds); null when it does not say. */
+class HttpAnswer(val status: Int, val body: String, val at: Long? = null)
 
 /** One event of the stream: its name and data (JSON). */
 data class HubEvent(val name: String, val data: String)

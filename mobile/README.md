@@ -34,6 +34,8 @@ What it does now:
   sent, and sends nothing. It tries again by itself (after 1 second, then up to 30), when it is opened, and as soon as
   the phone has another network (Wi-Fi, mobile data); what a computer answered meanwhile is asked for then.
   The last board is kept as it came from the hub, closed for this phone's key, and is not in backups.
+- **A clock that is wrong** by more than a minute: every screen says so and what to do, until it is right. The hub refuses what is
+  signed with it. The phone compares its clock with the hub's first word on the stream and the `Date` of each answer (`Hub.kt`).
 - **A board that could not be read** (the hub was busy, the connection broke for a moment) is asked for again by itself,
   after 1 second, then up to 30, as long as the phone is connected (`shared/…/Unread.kt`).
 - **Removing the phone** (Settings): the phone signs its own `device.revoke`, so the hub and the computers stop
@@ -157,7 +159,7 @@ adb shell am start -S -n com.aitrackingsystem.app/.EyeGalleryActivity --es look 
 
 A debug build has the whole app on the contract's example board (`protocol/vectors/phone.json`), without a hub.
 Nothing is sent: a command only looks as if a computer did it. `--es board board|older|newer` (a computer of today,
-from before, from after), `--es away hub|computer`, `--es look …`, `--es language tr|en`,
+from before, from after), `--es away hub|computer`, `--es clock ahead|behind`, `--es look …`, `--es language tr|en`,
 `--es alerts all|missing` (the notifications' part, with the phone's permissions in place or not).
 
 ```sh

@@ -180,9 +180,11 @@ export interface Shown {
   stage?: "Setup" | "Waiting" | "Ready";
   code?: string;
   link?: "Connecting" | "Live" | "Lost" | "Refused";
-  away?: "Hub" | "Computer" | "Refused" | null;
+  away?: "Hub" | "Computer" | "Refused" | "Clock" | null;
   notice?: string | null;
   detail?: string | null;
+  /** This phone's clock against the hub's: Right, Ahead or Behind (the old phone does not say). */
+  clock?: string;
   projects?: Record<string, { name: string; on?: boolean | null; at?: number; tasks: Record<string, { status: string; later?: string | null }>; messages: Array<{ text: string; images: string[] }> }>;
 }
 
