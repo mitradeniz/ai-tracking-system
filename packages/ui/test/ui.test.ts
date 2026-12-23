@@ -1,7 +1,9 @@
-import { createElement } from "react";
+import { readFile } from "node:fs/promises";
+import { createElement, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { addDevice, Connected, newDevice, NoKey, SureNewDevice } from "../src/components/Cloud.tsx";
+import { useNow } from "../src/components/Info.tsx";
 import { splitReport } from "../src/components/Markdown.tsx";
 import { tasksWithPerson } from "../src/components/PersonControl.tsx";
 import { asksWhileWatching, computeBoard, lastQuestion, ProjectFileSchema, serializeBoard, WINDOW_ASKS, type TaskIssue, type TaskSnapshot, type TrackEvent } from "@aitrack/core";
@@ -777,5 +779,45 @@ describe("the chat with the manager", () => {
     const got = talks([run("r2", "stopped", [["m1", "old words"]], { replaced: true }), run("r1", "failed", [["m2", "again"]], { error: "limit" })], [{ id: "m2", text: "again", at: "2026-12-22T10:00:00Z" }]);
     expect(got).toHaveLength(1);
     expect(got[0]).toMatchObject({ key: "m2", queued: true, last: { id: "r1" } });
+  });
+});
+
+describe("live timers", () => {
+  it("show the time of now as soon as they start, not the time they were made", () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T10:00:02Z") });
+    try {
+      const seen: string[] = [];
+      // Made while it does not count (the eye is closed); starts to count nineteen seconds later.
+      const Timer = () => {
+        const [open, setOpen] = useState(false);
+        const now = useNow(open);
+        seen.push(`${open ? "open" : "closed"} ${new Date(now).toISOString().slice(14, 19)}`);
+        if (!open) {
+          vi.setSystemTime(Date.parse("2026-01-01T10:00:21Z"));
+          setOpen(true);
+        }
+        return null;
+      };
+      renderToStaticMarkup(createElement(Timer));
+      expect(seen).toEqual(["closed 00:02", "open 00:21"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("sample texts", () => {
+  it("name only the example project's tasks and chats where the person writes to the manager", async () => {
+    const example = ProjectFileSchema.parse(JSON.parse(await readFile(new URL("../../../examples/landing-page.aitrack", import.meta.url), "utf8")));
+    const tasks = example.tasks.map((x) => x.id);
+    const chats = example.agents.map((a) => a.name);
+    for (const lang of ["en", "tr"] as Lang[]) {
+      const t = translator(lang);
+      const text = `${t("mgr_notePlaceholder")} ${t("eye_talkPlaceholder")}`;
+      const named = [text.match(/\b[A-Z]+-\d+/g) ?? [], text.match(/\b(?:Claude|Codex) \p{Lu}\p{L}*/gu) ?? []] as string[][];
+      expect(named[0]!.length > 0 && named[1]!.length > 0).toBe(true);
+      expect(named[0]!.filter((id) => !tasks.includes(id))).toEqual([]);
+      expect(named[1]!.filter((name) => !chats.includes(name))).toEqual([]);
+    }
   });
 });
