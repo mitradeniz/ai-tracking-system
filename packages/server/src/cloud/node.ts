@@ -69,7 +69,7 @@ export { TrustStore, type HubDevice, type TrustedKey } from "./trust.ts";
 export { boardDoc, waitingNow, type BoardState, type WaitingItem } from "./board.ts";
 
 export interface CloudConfig {
-  /** The hub's address, e.g. https://hub.aitrackingsystem.com */
+  /** The hub's address, e.g. https://hub.example.com */
   hub: string;
   /** The hub's id, which sign-in envelopes are for (its host name). */
   hubId: string;

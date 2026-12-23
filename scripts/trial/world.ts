@@ -112,8 +112,21 @@ export class World {
     await this.live("the phone is let in and shows the board");
   }
 
+  /**
+   * The phone is connected and shows the board, and does not say that the computer is away: until then it sends
+   * nothing. After a hub that was away it may be back before the computer is.
+   */
   live(what: string, ms = 45_000): Promise<number> {
-    return this.sees(what, () => this.phone.shown.link === "Live" && this.phone.project?.tasks["T-01"], ms);
+    return this.sees(what, () => this.phone.shown.link === "Live" && this.phone.project?.tasks["T-01"] && this.phone.project.on !== false, ms);
+  }
+
+  /**
+   * The hub stops as by a power cut, and the phone has noticed: what it shows as connected after that is a new
+   * connection. When the hub is back within half a second the phone shows "connected" all the time, also while it is not.
+   */
+  async hubGoes(): Promise<void> {
+    await this.hub.crash();
+    await this.sees("the phone notices that the hub is gone", () => this.phone.shown.link === "Lost");
   }
 
   client(): Promise<HubClient> {

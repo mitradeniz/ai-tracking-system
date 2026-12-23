@@ -1,8 +1,12 @@
 #!/bin/bash
 # Turns a new Ubuntu 24.04 server into the hub. Do not paste this file as the server's launch script:
 # Lightsail runs that with sh, and this needs bash. Paste the few lines in docs/cloud/deploy.md, which
-# fetch this file and run it with bash; or run it on the server: sudo bash server-setup.sh. It can run
-# again: it brings what is there up to date and leaves the hub's data alone.
+# fetch this file and run it with bash; or run it on the server, with your own host name:
+#
+#   sudo HUB_HOST=hub.example.com bash server-setup.sh
+#
+# It can run again: it brings what is there up to date and leaves the hub's data alone. On a server that has
+# the hub, sudo aitrack-hub-update does that, with the host name it was set up with.
 #
 # It installs Docker from Ubuntu's own packages (so security updates come by themselves), fetches this
 # public repository, builds the hub and starts it behind Caddy, which gets the HTTPS certificate once
@@ -10,10 +14,21 @@
 
 # This line has to work in every sh. It does not start itself again with bash: inside another script
 # (a launch script) $0 is that script, and all of it would run twice.
-[ -n "${BASH_VERSION:-}" ] || { echo "This needs bash, not sh: sudo bash server-setup.sh. As a launch script, paste the lines in docs/cloud/deploy.md instead." >&2; exit 1; }
+[ -n "${BASH_VERSION:-}" ] || { echo "This needs bash, not sh: sudo HUB_HOST=hub.example.com bash server-setup.sh. As a launch script, paste the lines in docs/cloud/deploy.md instead." >&2; exit 1; }
 set -euo pipefail
 
-HUB_HOST="${HUB_HOST:-hub.aitrackingsystem.com}"   # the hub's host name: its DNS A record is this server
+# The hub's host name: its DNS A record is this server. Only the person knows it, so nothing starts without it.
+if [ -z "${HUB_HOST:-}" ]; then
+  cat >&2 <<'TEXT'
+The hub's host name is missing. Nothing was changed. Run it again with your own in place of hub.example.com:
+  sudo HUB_HOST=hub.example.com bash server-setup.sh
+In a launch script, put this line before the one that fetches this file:
+  export HUB_HOST=hub.example.com
+Is the hub on this server already? This brings it up to date and keeps its host name:
+  sudo aitrack-hub-update
+TEXT
+  exit 1
+fi
 REPO="${REPO:-https://github.com/mitradeniz/ai-tracking-system.git}"
 BRANCH="${BRANCH:-cloud}"
 DIR="${DIR:-/opt/aitrack}"

@@ -376,7 +376,7 @@ Yapay zekâ sohbetleri ve yönetici senin bilgisayarlarında çalışır, asla s
 | **Bir Android telefon** | Android 12 ya da yenisi ve veri taşıyan bir USB kablosu. Uygulama hiçbir mağazada yok: kendin derleyip telefona koyarsın. |
 | **Derlemek için** | JDK 17 ya da yenisi ve platform 37.1 ile Android SDK. İkisini de [Android Studio](https://developer.android.com/studio) kurar. |
 
-**1 · Hub.** Sunucuyu, açılış betiği (launch script) olarak şu satırlarla oluştur; `hub.example.com` yerine kendi adını yaz. Ya da satırları sunucuda root olarak çalıştır:
+**1 · Hub.** Sunucuyu, açılış betiği (launch script) olarak şu satırlarla oluştur; `hub.example.com` yerine kendi adını yaz. Ya da satırları sunucuda root olarak çalıştır. Ad verilmezse betik hiçbir şeyi değiştirmeden durur:
 
 ```sh
 #!/bin/sh

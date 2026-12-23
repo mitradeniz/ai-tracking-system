@@ -30,7 +30,7 @@ import (
 type Config struct {
 	// DataDir holds everything the hub keeps.
 	DataDir string
-	// HubID is who auth envelopes are for (the public host name, e.g. hub.aitrackingsystem.com).
+	// HubID is who auth envelopes are for (the public host name, e.g. hub.example.com).
 	HubID string
 	// TrustProxy: take the client's address from X-Forwarded-For (only behind a reverse proxy you run).
 	TrustProxy bool

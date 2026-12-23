@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - The README's moving pictures show the new logo and the interface of today.
 
+### Fixed
+
+- **Stop works right after a task is sent**: pressed before the chat's program had started, it was lost and the chat worked on. Now the program does not start, or its Terminal window ends as soon as it is there. "Stop everything" also keeps back what was about to start.
+
 ## [0.3.0] - 2026-12-23
 
 **The phone.** An Android app shows what waits for you, takes your answer and talks to the manager, over a hub: a small server of your own that passes on what it cannot read. It is optional; without a hub the app works as before. How to set it up, and what was tried and what was not: [README](README.md#-on-your-phone). The hub and the phone app are new in this version: the fixes that name them were made on the way to it.
@@ -40,6 +44,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- Cloud: **`deploy/server-setup.sh` has no host name of its own any more.** Without `HUB_HOST` it stops before it changes anything and says what to write. A hub that is set up keeps its name: `sudo aitrack-hub-update` works as before.
 - The phone app has the project's version (0.3.0) and installs over the one before; the pairing stays. When you pair a new phone, the hub's address is empty and yours to type: it stands in sight, with only an example in the field.
 - **Every change needs the app's key** (the control token), not only starting agents: adding tasks, saving the plan or prompts, exports. The desktop app has it by itself; in a browser, open the link that `aitrack serve` prints, as a page without it only shows the projects. Chats report with a second key that opens nothing but reports and hooks (`~/.aitrack/report-key`); the hooks you pasted and the report commands your chats have go on working. An export can no longer be written into the app's own data folder, and a cloud `policy.json` with a field the app does not know allows nothing but a ping.
 - The desktop app runs on **Electron 45.8.2** (it was 45.3.1), with the security fixes of the Chromium in it.

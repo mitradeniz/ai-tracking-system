@@ -1824,6 +1824,79 @@ describe("agent runners", () => {
     expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.autoDispatch).toBe(false);
   });
 
+  /** Holds the start of runs right after their task is marked as sent, until let go: no program runs yet. */
+  function holdStarts(): { sent: Promise<void>; go: () => void } {
+    let go = () => {};
+    let told = () => {};
+    const gate = new Promise<void>((r) => (go = r));
+    const sent = new Promise<void>((r) => (told = r));
+    const addEvent = running.manager.addEvent.bind(running.manager);
+    vi.spyOn(running.manager, "addEvent").mockImplementation(async (...args) => {
+      const result = await addEvent(...args);
+      if (args[1].type === "dispatched") {
+        told();
+        await gate;
+      }
+      return result;
+    });
+    return { sent, go };
+  }
+  const stateNow = async () => (await call("GET", `/api/projects/${key}/runners`)).json;
+
+  it("stops a run whose program did not start yet: the person's stop holds the chat", async () => {
+    await setRunner("a", { provider: "codex" });
+    const hold = holdStarts();
+    const sending = call("POST", `/api/projects/${key}/tasks/T1/run`, {});
+    await hold.sent;
+    const { id } = (await stateNow()).runs[0];
+    expect((await call("POST", `/api/runs/${id}/stop`, {})).status).toBe(200);
+    expect((await stateNow()).held).toEqual(["a"]);
+    hold.go();
+    expect((await sending).json).toMatchObject({ id, state: "stopped" });
+    expect(await statusOf("T1")).toBe("blocked");
+    expect((await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T1").reason).toContain("Stopped from the tracker");
+    expect(await invocations()).toHaveLength(0);
+    // Sent again it starts, and the chat is not held any more.
+    await call("POST", `/api/projects/${key}/tasks/T1/run`, {});
+    await waitFor("T1", "done");
+    expect((await stateNow()).held).toEqual([]);
+  });
+
+  it("stops a run whose program did not start yet for the manager: it waits with the note, and no conversation is kept", async () => {
+    process.env.FAKE_FORMAT = "claude";
+    await setRunner("b", { provider: "claude" });
+    const hold = holdStarts();
+    const sending = call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    await hold.sent;
+    running.runs.stop((await stateNow()).runs[0].id, { note: "Stopped by the manager: T1 goes first." });
+    hold.go();
+    expect((await sending).json.state).toBe("stopped");
+    const t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    expect(t3).toMatchObject({ status: "blocked", reason: "Stopped by the manager: T1 goes first." });
+    expect((await stateNow()).held).toEqual([]);
+    expect(await invocations()).toHaveLength(0);
+    expect(running.runs.store.chat(key, "b").sessionId).toBeUndefined();
+  });
+
+  it("stops everything also while a run starts and before the next one does", async () => {
+    await setRunner("a", { provider: "codex" });
+    await setRunner("b", { provider: "codex" });
+    const hold = holdStarts();
+    await call("POST", `/api/projects/${key}/runners`, { autoDispatch: true, maxConcurrent: 2 });
+    await hold.sent;
+    expect((await call("POST", `/api/projects/${key}/runs/stop`, {})).json).toEqual({ stopped: 1 });
+    hold.go();
+    await waitFor("T1", "blocked");
+    await vi.waitFor(() => expect((running.runs as unknown as { autoBusy: Set<string> }).autoBusy.size).toBe(0));
+    expect(await statusOf("T3")).toBe("ready");
+    // One still looking for its program has no run to stop: it does not start either.
+    const looking = running.runs.start(key, "T3", "b");
+    await running.runs.stopAll(key);
+    await expect(looking).rejects.toThrow(/stopped before it started/);
+    expect(await statusOf("T3")).toBe("ready");
+    expect(await invocations()).toHaveLength(0);
+  });
+
   it("dispatches automatically to free chats and continues down the graph", async () => {
     await setRunner("a", { provider: "codex" });
     process.env.FAKE_FORMAT = "codex";
@@ -2410,6 +2483,38 @@ describe("Terminal runs (computer use)", () => {
     return opened;
   }
   const hook = (body: Record<string, unknown>) => call("POST", "/api/hook?tool=claude", { chat: "b", project: "demo", ...body }, false).then((r) => r.json);
+
+  it("does not open the window of a run stopped before it, and ends one that is just opening", async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", terminal: true });
+    const runId = async () => (await call("GET", `/api/projects/${key}/runners`)).json.runs[0].id;
+    // Stopped while the last window still closes: no window opens.
+    running.runs.windowGapMs = 1500;
+    running.runs.terminals.goneAt = Date.now();
+    let sending = call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    await vi.waitFor(() => expect(running.runs.terminals.list()).toHaveLength(1));
+    await call("POST", `/api/runs/${await runId()}/stop`, {});
+    expect((await sending).json.state).toBe("stopped");
+    expect(opened).toHaveLength(0);
+    expect(running.runs.terminals.list()).toHaveLength(0);
+    expect(await statusOf("T3")).toBe("blocked");
+    // Stopped while Terminal starts it: its session ends as soon as it is there.
+    running.runs.windowGapMs = 0;
+    let child: ChildProcess | undefined;
+    running.runs.openTerminal = async (_app, f) => {
+      await call("POST", `/api/runs/${await runId()}/stop`, {});
+      setTimeout(() => {
+        child = spawn("sleep", ["30"]);
+        writeFileSync(f.replace(/\.command$/, ".pid"), `${child.pid}\n`);
+      }, 300);
+    };
+    sending = call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    await sending;
+    await waitFor("T3", "blocked");
+    expect(child?.signalCode).toBe("SIGTERM");
+    expect((await call("GET", `/api/projects/${key}/runners`)).json.held).toEqual(["b"]);
+    expect(running.runs.terminals.list()).toHaveLength(0);
+  });
 
   it("opens a Claude task in a Terminal window as an interactive session and follows it through hooks", async () => {
     const opened = catchTerminal();
@@ -3805,11 +3910,13 @@ describe("Terminal runs (computer use)", () => {
       await waitFor("T3", "blocked");
       // The manager off: nothing to ask; a task not started: nothing to check.
       expect((await call("POST", `/api/projects/${key}/manager/check`, { task: "T3" })).status).toBe(409);
+      // With the person before the manager is on: its own first look would otherwise settle T3 when it is
+      // slower than the requests below, and the look asked for would find it done.
+      await call("POST", `/api/projects/${key}/tasks/T3/person`, { yours: true });
       await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "codex", binary: FAKE, fullAuthority: true });
       expect((await call("POST", `/api/projects/${key}/manager/check`, { task: "T1" })).json.error).toMatch(/there is nothing to check/);
       expect((await call("POST", `/api/projects/${key}/manager/check`, { task: "T3" }, false)).status).toBe(401);
       // It is with the person, and finished though it shows blocked: the manager settles it.
-      await call("POST", `/api/projects/${key}/tasks/T3/person`, { yours: true });
       process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [{ type: "settle", task: "T3", to: "review", note: "Its PR is merged and its checks are green." }], summary: "checked", reply: "T3 was finished." });
       const before = (await managerState()).log.length;
       expect((await call("POST", `/api/projects/${key}/manager/check`, { task: "T3" })).status).toBe(202);
