@@ -12,6 +12,7 @@ import { HandBackAll, tasksWithPerson } from "./components/PersonControl.tsx";
 import { useEyeOverview } from "./eyeOverview.ts";
 import { ProposalsDialog, ProposalsStrip } from "./components/Proposals.tsx";
 import { CloudDialog, LeadNote } from "./components/Cloud.tsx";
+import { Locked } from "./components/Locked.tsx";
 import { SettingsDialog } from "./components/Settings.tsx";
 import { TaskDrawer } from "./components/TaskDrawer.tsx";
 import { PromptsDialog, TaskEditorDialog } from "./components/TaskEditor.tsx";
@@ -116,7 +117,7 @@ export function App() {
     [t, toast],
   );
 
-  const { projects, loaded, detail, live, refresh, runners } = useTracker(selected, onActivity, (m) => toast(localError(m, t), "failed"));
+  const { projects, loaded, locked, detail, live, refresh, runners } = useTracker(selected, onActivity, (m) => toast(localError(m, t), "failed"));
   // Every project a manager runs, for the tabs of the eye on the board (the desktop app's eye window keeps its own).
   const eyeProjects = useEyeOverview(projects, t, !eyeWindow);
 
@@ -257,6 +258,16 @@ export function App() {
     setRunnerAgent(first);
     setDialog("runner");
   };
+
+  if (locked) {
+    return (
+      <I18nContext.Provider value={{ t, lang }}>
+        <div className="locked-page">
+          <Locked />
+        </div>
+      </I18nContext.Provider>
+    );
+  }
 
   return (
     <I18nContext.Provider value={{ t, lang }}>

@@ -24,6 +24,7 @@ import {
   type Model,
 } from "./model.ts";
 import { Bang, useNow } from "./components/Info.tsx";
+import { Locked } from "./components/Locked.tsx";
 import { QuickTask } from "./components/QuickTask.tsx";
 import { StopButton, stopRun } from "./components/Runners.tsx";
 import { TestTag } from "./components/TestTag.tsx";
@@ -183,7 +184,7 @@ export function MiniApp() {
     ) : null;
 
   const selected = settings.project ?? mainSelected;
-  const { projects, loaded, detail, live, runners } = useTracker(selected, undefined, (m) => setFlash(`⚠ ${m}`));
+  const { projects, loaded, locked, detail, live, runners } = useTracker(selected, undefined, (m) => setFlash(`⚠ ${m}`));
   const project = projects.find((p) => p.key === selected) ? selected : (projects[0]?.key ?? null);
   // Follow the first project when the stored one is gone.
   useEffect(() => {
@@ -474,7 +475,11 @@ export function MiniApp() {
           </div>
         )}
 
-        {!model ? (
+        {locked ? (
+          <div className="mini-body small">
+            <Locked />
+          </div>
+        ) : !model ? (
           <div className="mini-body muted small">{loaded && projects.length === 0 ? t("noProject") : t("loading")}</div>
         ) : (
           <div className="mini-body">

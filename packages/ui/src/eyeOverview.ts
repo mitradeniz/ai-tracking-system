@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type ProjectSummary } from "./api.ts";
+import { openStream } from "./stream.ts";
 import type { T } from "./i18n.ts";
 import { agentName, atWork, buildModel, problemsOf, type AtWork } from "./model.ts";
 import { waitingForYou } from "./waiting.ts";
@@ -81,20 +82,21 @@ export function useEyeOverview(projects: ProjectSummary[], t: T, enabled = true)
         for (const k of now) void load(k);
       }, 1200);
     };
-    const keyOf = (msg: Event): string | undefined => {
+    const keyOf = (text: string): string | undefined => {
       try {
-        const data = JSON.parse((msg as MessageEvent<string>).data) as { key?: unknown };
+        const data = JSON.parse(text) as { key?: unknown };
         return typeof data.key === "string" ? data.key : undefined;
       } catch {
         return undefined;
       }
     };
-    const source = new EventSource("/api/stream");
-    for (const name of ["changed", "run", "runners"]) source.addEventListener(name, (msg) => soon(keyOf(msg)));
+    const close = openStream((name, data) => {
+      if (name === "changed" || name === "run" || name === "runners") soon(keyOf(data));
+    });
     const poll = window.setInterval(() => soon(), 30_000);
     return () => {
       alive = false;
-      source.close();
+      close();
       window.clearInterval(poll);
       window.clearTimeout(timer);
     };

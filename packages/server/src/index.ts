@@ -35,7 +35,7 @@ export interface StartOptions {
   /** Project files to open on start. */
   projects?: string[];
   watch?: boolean;
-  /** Token for the endpoints that start programs; read from or created in the data folder by default. */
+  /** Token for every endpoint but reports, hooks and /api/health; read from or created in the data folder by default. */
   controlToken?: string;
   /** Whether a report or hook without a key comes from a program of this user (default: what the system says). */
   ownCaller?: CallerCheck;

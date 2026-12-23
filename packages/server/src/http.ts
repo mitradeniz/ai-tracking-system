@@ -224,18 +224,19 @@ function stream(ctx: Ctx, manager: ProjectManager, runs?: RunManager, supervisor
 type Handler = (ctx: Ctx, params: string[]) => Promise<void> | void;
 
 /**
- * Who may call an endpoint. "app": who has the control token. "chat": reports and hooks, also with the
- * report key. "anyone": whoever reaches the port.
+ * Who may call an endpoint, to read as much as to change. "app": who has the control token. "chat":
+ * reports and hooks, also with the report key. "anyone": whoever reaches the port.
  */
 type Who = "app" | "chat" | "anyone";
 
 export function createHttpServer(manager: ProjectManager, options: HttpOptions = {}): Server {
   const routes: { method: string; pattern: RegExp; handler: Handler; who: Who }[] = [];
-  // Anything but reading needs the control token, unless it says otherwise here.
-  const route = (method: string, pattern: string, handler: Handler, who: Who = method === "GET" ? "anyone" : "app") =>
+  // Everything needs the control token, unless it says otherwise here.
+  const route = (method: string, pattern: string, handler: Handler, who: Who = "app") =>
     routes.push({ method, pattern: new RegExp(`^${pattern.replace(/:\w+/g, "([^/]+)")}$`), handler, who });
 
-  route("GET", "/api/health", (ctx) => send(ctx.res, 200, { ok: true, name: "ai-tracking-system", version: VERSION, serverUrl: manager.serverUrl }));
+  // Open: how the desktop app finds a tracker that runs already. It tells nothing about the projects.
+  route("GET", "/api/health", (ctx) => send(ctx.res, 200, { ok: true, name: "ai-tracking-system", version: VERSION, serverUrl: manager.serverUrl }), "anyone");
   route("GET", "/api/projects", (ctx) => send(ctx.res, 200, { projects: manager.list() }));
   route("POST", "/api/projects", async (ctx) => {
     const body = await readJson(ctx.req);
@@ -449,10 +450,9 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     const given = ctx.req.headers["x-aitrack-token"];
     return Boolean(key) && tokenMatches(key!, typeof given === "string" ? given : undefined);
   };
-  /** Changing something needs the control token; so does reading what is only the person's. */
   const control = (ctx: Ctx): void => {
     if (!opens(ctx, options.controlToken)) {
-      throw new HttpError(401, "This action needs the app's control token. Open the tracker from the desktop app or from the link printed by `aitrack serve`.");
+      throw new HttpError(401, "The tracker answers only to the app's control token. Open the tracker from the desktop app or from the link printed by `aitrack serve`.");
     }
   };
   /** Reports and hooks: the report key, the control token, or a program of this user that has no key yet. */
@@ -572,10 +572,8 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     const body = await readJson(ctx.req);
     send(ctx.res, 200, inspectFolder(String(body.dir ?? "")));
   });
-  route("GET", "/api/control", (ctx) => {
-    control(ctx);
-    send(ctx.res, 200, { ok: true });
-  });
+  // Whether the caller's key is this tracker's.
+  route("GET", "/api/control", (ctx) => send(ctx.res, 200, { ok: true }));
   route("GET", "/api/providers", async (ctx) => {
     const found = await detectProviders(ctx.url.searchParams.get("refresh") === "1");
     // Claude's aliases say what they open now, and the versions seen on this computer can be picked.
@@ -626,13 +624,12 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     const body = await readJson(ctx.req);
     send(ctx.res, 200, supervisor().unsend(key!, String(body.id ?? "")));
   });
-  // An image for a message: its bytes as the body. Read back only with the control token too.
+  // An image for a message: its bytes as the body. Read back at the address below.
   route("POST", "/api/projects/:key/manager/images", async (ctx, [key]) => {
     if (!/^(image\/|application\/octet-stream)/i.test(String(ctx.req.headers["content-type"] ?? ""))) throw new HttpError(415, "Send the image itself as the body.");
     send(ctx.res, 201, await supervisor().addImage(key!, await readBytes(ctx.req, MAX_IMAGE_BYTES)));
   });
   route("GET", "/api/projects/:key/manager/images/:id", (ctx, [key, id]) => {
-    control(ctx);
     const image = supervisor().image(key!, decodeURIComponent(id!));
     ctx.res.writeHead(200, { "content-type": image.type, "cache-control": "private, max-age=86400", ...SECURITY_HEADERS });
     createReadStream(image.path).on("error", () => ctx.res.destroy()).pipe(ctx.res);
@@ -849,44 +846,43 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   route("POST", "/api/runs/:id/stop", async (ctx, [id]) => {
     send(ctx.res, 200, runs().stop(decodeURIComponent(id!)) ?? { stopped: true });
   });
-  // --- the cloud hub: every one of these needs the control token, also to look -----------------------
-  const cloud = (ctx: Ctx): CloudAdmin => {
-    control(ctx);
+  // --- the cloud hub ---------------------------------------------------------------------------------
+  const cloud = (): CloudAdmin => {
     if (!options.cloud) throw new HttpError(404, "Not available.");
     return options.cloud;
   };
   const words = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
-  route("GET", "/api/cloud", async (ctx) => send(ctx.res, 200, await cloud(ctx).view()));
+  route("GET", "/api/cloud", async (ctx) => send(ctx.res, 200, await cloud().view()));
   route("POST", "/api/cloud/connect", async (ctx) => {
-    const admin = cloud(ctx);
+    const admin = cloud();
     const b = await readJson(ctx.req);
     if (!words(b.hub, 500) || !words(b.name, 80)) throw new HttpError(400, "Give the hub's address and a name for this computer.");
     send(ctx.res, 200, await admin.connect({ hub: words(b.hub, 500), name: words(b.name, 80), hubId: words(b.hubId, 253), setupCode: words(b.setupCode, 100) }));
   });
-  route("POST", "/api/cloud/new-key", async (ctx) => send(ctx.res, 200, await cloud(ctx).newKey()));
+  route("POST", "/api/cloud/new-key", async (ctx) => send(ctx.res, 200, await cloud().newKey()));
   // "strong" and "computer" are the person's word about the device; anything but true is a no.
   route("POST", "/api/cloud/approve", async (ctx) => {
-    const admin = cloud(ctx);
+    const admin = cloud();
     const b = await readJson(ctx.req);
     send(ctx.res, 200, await admin.approve(words(b.code, 60), b.strong === true, b.computer === true));
   });
   route("POST", "/api/cloud/trust", async (ctx) => {
-    const admin = cloud(ctx);
+    const admin = cloud();
     const b = await readJson(ctx.req);
     send(ctx.res, 200, await admin.trustActive(words(b.code, 60), b.strong === true, b.computer === true));
   });
   route("POST", "/api/cloud/untrust", async (ctx) => {
-    const admin = cloud(ctx);
+    const admin = cloud();
     const b = await readJson(ctx.req);
     send(ctx.res, 200, { trusted: false, had: await admin.untrust(words(b.kid, 60)) });
   });
   route("POST", "/api/cloud/revoke", async (ctx) => {
-    const admin = cloud(ctx);
+    const admin = cloud();
     const b = await readJson(ctx.req);
     send(ctx.res, 200, await admin.revoke(words(b.kid, 60)));
   });
   route("POST", "/api/cloud/settings", async (ctx) => {
-    const admin = cloud(ctx);
+    const admin = cloud();
     const b = await readJson(ctx.req);
     await admin.change({ ...(typeof b.enabled === "boolean" && { enabled: b.enabled }), ...(b.lead !== undefined && { lead: b.lead as "first" | "backup" | "never" }) });
     send(ctx.res, 200, await admin.view());

@@ -205,10 +205,10 @@ The builds are not code-signed; on Windows choose *More info → Run anyway*.
 ```bash
 npm install
 npm run desktop                                   # build and start the desktop app
-npm run serve -- examples/landing-page.aitrack    # same UI at http://127.0.0.1:4317
+npm run serve -- examples/landing-page.aitrack    # same UI in a browser, at the link it prints
 ```
 
-`serve` prints a link with the control token; open it to start agents from the browser.
+`serve` prints a link with the control token: open that one in the browser. A page without it shows no project.
 
 </details>
 
@@ -311,7 +311,7 @@ Click a lane's **⚙ by hand** badge once, pick a CLI, and **Send** gives it the
 | **Your own sessions** | A one-line hook for Claude Code and Codex moves the board while you work in a session you opened yourself. |
 
 > [!IMPORTANT]
-> The CLIs run on your machine with **your own sign-in and plan**. Run settings stay in `~/.aitrack/runners.json`, never in the project file; starting an agent, like every change, needs the app's control token, so a shared `.aitrack` file or a web page cannot start anything.
+> The CLIs run on your machine with **your own sign-in and plan**. Run settings stay in `~/.aitrack/runners.json`, never in the project file; the tracker answers only to the app's control token, so a shared `.aitrack` file or a web page cannot start anything.
 
 Everything else: **[docs/agent-runners.md](docs/agent-runners.md)**.
 
@@ -610,7 +610,7 @@ schema/ examples/ scripts/ docs/
 
 - The tracker listens on **127.0.0.1 only**, refuses foreign `Host` headers and cross-origin writes. Update checks talk to GitHub through `git`; nothing else goes out unless you connect a hub.
 - **With a hub** the app calls your server, nobody calls in: [what is closed, and what the hub still sees](#security-in-short).
-- Starting agents and every other change need the **control token**; reports and hooks have a key of their own that opens nothing else. Run settings never go into project files.
+- Reading your projects, starting agents and every change need the **control token**; reports and hooks have a key of their own that opens nothing else. Run settings never go into project files.
 - Reports are data: they change task status and are shown as text, never executed.
 - Never put secrets in `.aitrack` files or reports — the file is meant to be committed.
 

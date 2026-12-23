@@ -1,8 +1,8 @@
 import type { ProjectFile } from "@aitrack/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, desktop } from "../api.ts";
+import { api, desktop, saveFile } from "../api.ts";
 import { useI18n } from "../i18n.ts";
-import { agentIdFromName, helpedChats, sharedBootstrapPrompts } from "../model.ts";
+import { agentIdFromName, helpedChats, localError, sharedBootstrapPrompts } from "../model.ts";
 
 /** Closes a dialog with Escape. */
 export function useEscape(onClose: () => void): void {
@@ -195,6 +195,15 @@ export function ExportDialog({
       setError((e as Error).message);
     }
   };
+  const download = async () => {
+    setError(null);
+    try {
+      const { name, file } = await api.exportFile(projectKey, true);
+      saveFile(name, file);
+    } catch (e) {
+      setError(localError((e as Error).message, t));
+    }
+  };
 
   return (
     <Dialog title={t("export")} onClose={onClose}>
@@ -212,9 +221,9 @@ export function ExportDialog({
           {t("exportDefinition")}
         </button>
         {!desktop && (
-          <a className="btn ghost" href={api.exportUrl(projectKey, true)} download>
+          <button className="btn ghost" onClick={() => void download()}>
             ⤓ .aitrack
-          </a>
+          </button>
         )}
       </div>
       {done && (

@@ -102,6 +102,20 @@ export function separateEnv(env: Env, edition: Edition): void {
 }
 
 /**
+ * Whether a tracker runs at this address and answers to this app's key. One that belongs to another
+ * data folder (or to another user of the computer) does not: the app then starts its own beside it.
+ */
+export async function takesKey(url: string, key: () => Promise<string>): Promise<boolean> {
+  try {
+    const health = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(800) });
+    if (!health.ok || ((await health.json()) as { name?: string }).name !== "ai-tracking-system") return false;
+    return (await fetch(`${url}/api/control`, { headers: { "x-aitrack-token": await key() }, signal: AbortSignal.timeout(3000) })).ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The project the test version opens the first time: a copy of the example in its data folder, so
  * the one in the repository stays as it is. Null once it has a project list, also an empty one.
  */

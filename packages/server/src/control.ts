@@ -22,7 +22,7 @@ async function ensureKey(file: string, before = ""): Promise<string> {
 }
 
 /**
- * Whatever changes something needs the control token, on top of the loopback and same-origin checks:
+ * Reading and changing need the control token, on top of the loopback and same-origin checks:
  * any user of this computer can reach the tracker's port. The token lives in the data folder (readable
  * only by this user); the desktop app passes it to its windows, and `aitrack serve` prints a link with it.
  */
