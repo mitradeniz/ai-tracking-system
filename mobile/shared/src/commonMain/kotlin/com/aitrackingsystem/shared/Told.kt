@@ -21,18 +21,19 @@ class Told(private val prefs: Prefs) {
     /**
      * "new": not told yet. "open": all that wait, by the last boards. "settled": the keys of those that wait no more.
      * "certain": the boards came over a living connection; else they are the kept ones, and nothing is new or settled.
-     * "out": this phone is not one of the hub's (any more), and nothing it was told is for it.
+     * "out": this phone was taken out here, and nothing it was told is for it. "refused": the hub does not let it in. That is
+     * nobody's signature, so nothing is forgotten by it: what is there stays, without details, and does not ring again later.
      */
-    data class Change(val new: List<Asked> = emptyList(), val open: List<Asked> = emptyList(), val settled: Set<String> = emptySet(), val certain: Boolean = true, val out: Boolean = false) {
+    data class Change(val new: List<Asked> = emptyList(), val open: List<Asked> = emptyList(), val settled: Set<String> = emptySet(), val certain: Boolean = true, val out: Boolean = false, val refused: Boolean = false) {
         /**
          * What becomes of the notifications that are there now ("there": their keys). "hidden": anybody can read them,
          * so each one is written without details, also without a connection and when no board knows it.
-         * "restore": those that still wait come back.
+         * "restore": those that still wait come back. "refused" hides them too.
          */
         fun notices(there: Set<String>, hidden: Boolean, restore: Boolean = false): Notices {
             if (out) return Notices(there, emptyList(), emptySet())
             val write = open.filter { it.key in there || it in new || restore && certain }
-            return Notices(settled, write, if (hidden) there - settled - write.mapTo(mutableSetOf()) { it.key } else emptySet())
+            return Notices(settled, write, if (hidden || refused) there - settled - write.mapTo(mutableSetOf()) { it.key } else emptySet())
         }
     }
 
@@ -43,13 +44,13 @@ class Told(private val prefs: Prefs) {
 
     /** "looking": the person has the app in front of them, and so needs no telling. */
     fun next(state: UiState, looking: Boolean): Change {
-        if (state.stage != UiState.Stage.Ready || state.link == Link.Refused) {
-            // Let in again, the phone is told anew: the notifications are gone.
+        if (state.stage != UiState.Stage.Ready) {
+            // Paired again, the phone is told anew: the notifications are gone.
             know(emptySet())
             return Change(out = true)
         }
         val open = state.projects.flatMap { p -> p.board?.waiting.orEmpty().filter { it.id !in state.answered }.map { Asked(p, it) } }.sortedBy { it.waiting.since }
-        if (state.link != Link.Live) return Change(open = open, certain = false)
+        if (state.link != Link.Live) return Change(open = open, certain = false, refused = state.link == Link.Refused)
         val keys = open.mapTo(mutableSetOf()) { it.key }
         // Only a board that tells what waits settles something: not one that cannot be read, nor a project that the hub does not name.
         val heard = state.projects.filter { it.board?.waiting != null }.map { "${it.id}/" }

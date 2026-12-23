@@ -13,6 +13,7 @@ import com.aitrackingsystem.shared.Prefs
 import com.aitrackingsystem.shared.Told
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onCompletion
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import java.util.Calendar
@@ -71,7 +72,7 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
         val mine = Any()
         synchronized(this) { turn = mine }
         var restore = again
-        combine(model.state, locked, ::Pair).collect { (state, hidden) ->
+        combine(model.state, locked, ::Pair).onCompletion { synchronized(this@Bell) { if (turn === mine) turn = null } }.collect { (state, hidden) ->
             val c = told.next(state, looking())
             // One that the person has swiped away is not written again.
             val all = manager.activeNotifications
@@ -83,17 +84,33 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
                 written.remove(key)
             }
             // First what must not be read by anybody.
-            for (key in n.cover) {
-                val old = there.getValue(key)
-                mine.write(key, Words(getString(Res.string.notice_hidden), null, null), true) { notification(it, old.channelId, old.`when`, old.contentIntent) }
-            }
+            for (key in n.cover) mine.cover(key, there.getValue(key))
             for (a in n.write) {
                 val channel = if (a in c.new) (if (settings.quiet?.holds(minuteOfDay()) == true) SILENT else LOUD) else there[a.key]?.channelId ?: SILENT
-                mine.write(a.key, words(a, hidden, several), a.key in there) { notification(it, channel, a.waiting.since, open(Opening(a.view.id, a.waiting.task))) }
+                mine.write(a.key, words(a, hidden || c.refused, several), a.key in there) { notification(it, channel, a.waiting.since, open(Opening(a.view.id, a.waiting.task))) }
             }
             mine.together((there.keys - n.remove + n.write.map { it.key }).size, all.any { it.id == GROUP_ID })
             if (c.certain) restore = false
         }
+    }
+
+    /** Takes the details out of one that is there. */
+    private suspend fun Any.cover(key: String, old: Notification) =
+        write(key, Words(getString(Res.string.notice_hidden), null, null), true) { notification(it, old.channelId, old.`when`, old.contentIntent) }
+
+    /**
+     * Nobody will hide what is there when the phone is locked: all of it says no details from now on. "ending": the one whose turn
+     * it is stops; else nothing is done as long as there is one.
+     */
+    suspend fun coverAll(ending: Boolean) {
+        val mine = Any()
+        synchronized(this) {
+            if (turn != null && !ending) return
+            turn = mine
+        }
+        useLanguage(settings.language)
+        for (n in manager.activeNotifications) if (n.id == ID) mine.cover(n.tag, n.notification)
+        synchronized(this) { if (turn === mine) turn = null }
     }
 
     private inline fun Any.does(work: () -> Unit) = synchronized(this@Bell) { if (turn === this) work() }
