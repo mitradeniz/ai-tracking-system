@@ -18,7 +18,7 @@ The design keeps the hub, the one part on the internet, from being able to do th
 | A phone passes for a computer | A device says itself what it is, and the hub could change that. So the person confirms "it is a computer" when they type its code (a box that is never ticked by itself); without that it is not let in. If the hub calls a computer a phone, it is not let in as a computer either. |
 | A high-risk command (raising a chat's access) | Only from a *strong* key: one that asks for Face ID or a fingerprint every time it signs. A key that is not strong cannot approve one that is. |
 | An answer from the phone reaches another question than the person read (the hub holds it back, or a chat changes its question meanwhile) | An answer names its question by an id made from what was asked, with which options and when. The computer compares it with what waits now and does nothing when it is gone; of two answers that come at once, the second finds the question closed. |
-| An answer gives a chat more than it has ("yes" to a command it may not run, the full access warning) | Marked `strong` by the computer: only from a *strong* key, like raising a chat's access, and offered only with exactly what it allows. Whether a key is strong is what this computer noted when it was approved, not what the command says. Words from the phone or from a chat never pick an option in a Terminal window: a text with the app's own mark for that is refused, in `task.answer` and in `task.reply`. While a chat asks for a right, it takes words too only from a *strong* key, whichever of its tasks or questions they are about. |
+| An answer gives a chat more than it has ("yes" to a command it may not run, the full access warning) | Marked `strong` by the computer: only from a *strong* key, like raising a chat's access, and offered only with exactly what it allows. Whether a key is strong is what this computer noted when it was approved, not what the command says. Words from the phone or from a chat never pick an option in a Terminal window: a text with the app's own mark for that is refused, in `task.answer` and in `task.reply`. While a chat asks for a right, it takes words too only from a *strong* key, whichever of its tasks or questions they are about ([a gap](#what-the-review-left-open) with *Full authority* on). |
 | What somebody writes to a chat with the phone's everyday key, or notes when putting a task off, is taken by the manager for the person's full word | The computer keeps with the task which key the words came with, and says so where the manager reads them. In a look nobody asked for, the app then gives no right and approves nothing on that task, whatever the manager answers ([how](#the-phones-two-keys)). |
 | Two projects on the computer have one id on the hub (a copied plan) | Neither goes to the hub and no command for that id is done, until the person gives one another id: Settings → Cloud names them. |
 | A text from the phone or the manager is taken for a command by the chat's CLI (some signs at its start are commands there, `@name` attaches a file) | The computer passes it on as words: with "Message: " in front when it starts with anything but words, without control characters, and with `@name` quoted, so that the chat opens a file only with its own rights. A text that starts with `-` is no option of the CLI. In a Terminal window and in the background. |
@@ -207,11 +207,12 @@ An Android phone has one key for every day and, when the person sets it up, a se
 - **What the person took out on the phone is out there at once**, with those it had let in, also when the hub says that it is
   done and then leaves the signature out of its list. The same goes for the fingerprint key itself: when it is turned off, the
   devices it had let in go here with it. The settings name them before.
-- **A long list of devices does not hold the phone up.** It looks at 500 of the hub's list at most, first at those it knows itself.
+- **A long list of devices has an end for the phone.** It looks at 500 of the hub's list at most, first at those it knows itself ([what that leaves](#what-the-review-left-open)).
 - **An answer belongs to the command this phone signed.** The phone goes by the id in its own signature, not by the one the hub says
   back, so an old "done" does not pass for an answer to a new command. The id is noted before the command leaves the phone. An answer that
   comes after the app has stopped waiting is told only while the person has asked for nothing else, and then with what it is about and when
   that was asked. Six minutes after a command its id is forgotten.
+  Two commands under way at once are [still open](#what-the-review-left-open).
 - **What the hub says about sending is not how it went.** When the hub breaks off or reports a fault, the app waits a little for the
   computer's answer and then says that it is not known. When the hub says that it did not take a command, the app says that this is only the
   hub's word, and to look before trying again.
@@ -285,13 +286,45 @@ A phone has another key besides those it signs with: the one that *opens* what i
   use *Remove this phone* in the app and pair it again. Tested with a stand-in for the Keystore (`PhoneCryptoTest.kt`), and on an Android 15
   emulator with its real Keystore, where the app was first made to act as on Android 12. An update of Android itself was not tried.
 
+## What the review left open
+
+A separate AI chat reviewed the code in four rounds in December 2026. After the last one, on 24 December, nothing that it rated critical or
+high was open. This was, and stays here until it is closed.
+
+Of medium weight:
+
+- **The tracker, on a computer where others have an account**: another account can keep it from answering for as long as it goes on with it.
+  The app, reports and commands from the phone fail meanwhile, stopping too. It reads and runs nothing by that ([the tracker's side](../../SECURITY.md#threat-model)).
+- **Two commands from the phone under way at once**: its short "done" does not say which of them it is about, so it can be
+  the first one's while the second was not done. Look at the board: a chat that still works is shown there as working.
+
+Small:
+
+- **When the tracker starts again** at a port that another program had, that program may read the text of a hook or report that was just under
+  way. It cannot change it or allow a step.
+- **With *Full authority* on**, the holds on words from the phone's everyday key have gaps: they can reach a chat that asks for a right, and
+  the manager is not always held back on a task that they name. Who wants to lean on these holds leaves *Full authority* off.
+- **The hub's list of devices has no end.** Devices that were taken out stay in it, and a computer that you let in can make it large. Commands that
+  a device had sent before it was taken out are still handed on; the computers refuse them.
+- **The first start of a newer hub on a full disk fails** until there is room; nothing is lost ([before an update](deploy.md#updates)).
+- **With hundreds of devices on the hub**, the phone may not notice a new computer (pair the phone again, with that computer's code), and its settings
+  and the look at the list can take long.
+- **"The hub did not take it", about approving a device**, is only the hub's word. Look at the list of devices on a computer.
+- **The phone may ask for the fingerprint several times** to connect when the hub reports faults. Nothing but a sign-in is signed by that; *Cancel* is safe.
+- **The name of a device that a computer approved** is shown on the phone as the hub gave it to that computer. Take a code only from the
+  screen of the device it belongs to, never from a name.
+- **When Android ends the app altogether**, the notifications that are there already are not covered until it starts again, also when the
+  phone was taken out meanwhile.
+- **A project that made room on the hub and is made again** sends no new events to devices that stay connected, until they connect anew. No app
+  shows events.
+
 ## Not done yet
 
 - **What the hub still sees**: device names, project ids (from the plan's `project.id`), document names,
   sizes and times, and that an image went with a command (its size, not what it shows).
 - **Gaps in the events** a device sends are not noticed yet (`seq` is there for it).
-- **A review by a security expert** before anybody else's data goes through a hub. A separate AI chat reviewed the code
-  in December 2026; what it found is being closed one by one ([progress](PROGRESS.md)).
+- **A review by a security expert** before anybody else's data goes through a hub. So far only an AI chat has reviewed the code
+  ([what it left open](#what-the-review-left-open)).
 - **Passkeys** for signing in from a browser on the final domain (`aitrackingsystem.com`).
 - **Strong keys on an iPhone**: the iOS part has a key for it that has never been compiled. On Android they work,
   see [the phone's two keys](#the-phones-two-keys).

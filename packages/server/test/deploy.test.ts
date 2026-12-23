@@ -56,3 +56,15 @@ it("no file has the address of somebody's real hub", () => {
   const auth = valid.find((v) => v.name === "auth")!;
   expect(JSON.parse(Buffer.from(auth.envelope.payload, "base64url").toString()).aud).toBe("hub.example.com");
 });
+
+it("a server is set up from the released branch, main", () => {
+  expect(readFileSync(script, "utf8")).toContain('\nBRANCH="${BRANCH:-main}"\n');
+  const address = /ai-tracking-system\/([\w.-]+)\/deploy\/server-setup\.sh/g;
+  for (const file of ["README.md", "README.tr.md", "docs/cloud/deploy.md"]) {
+    const text = readFileSync(path.join(repo, file), "utf8");
+    expect([...text.matchAll(address)].map((m) => m[1]), file).toEqual(["main"]);
+  }
+  // git grep ends with 1 when it finds nothing.
+  const others = spawnSync("git", ["grep", "-nIE", "ai-tracking-system/((tree|blob|raw|refs/heads)/)?cloud/", "--", "*.md", "deploy", "hub"], { cwd: repo, encoding: "utf8" });
+  expect(others).toMatchObject({ status: 1, stdout: "" });
+});

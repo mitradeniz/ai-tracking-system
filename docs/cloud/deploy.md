@@ -17,7 +17,7 @@ Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the wo
    #!/bin/sh
    export HUB_HOST=hub.example.com
    curl -fsSL --retry 10 --retry-all-errors -o /root/aitrack-setup.sh \
-     https://raw.githubusercontent.com/mitradeniz/ai-tracking-system/cloud/deploy/server-setup.sh &&
+     https://raw.githubusercontent.com/mitradeniz/ai-tracking-system/main/deploy/server-setup.sh &&
      bash /root/aitrack-setup.sh
    ```
 
@@ -93,10 +93,20 @@ hub: register and approve it again.
 
 ## Updates
 
-`sudo aitrack-hub-update` fetches the branch, the newest Go and the newest Caddy, builds the hub and starts it again;
+`sudo aitrack-hub-update` fetches the branch the hub was set up from (`main`), the newest Go and the newest Caddy, builds the hub and starts it again;
 the data and the host name it was set up with stay, and devices reconnect by themselves. Do it also when Go has a security release: the hub is one static
 binary on an empty image, so a rebuild is the only update it needs. The server's own packages update themselves and
 it restarts at 02:30 UTC when they need it.
+
+Look at `df -h` first: on a full disk the first start of a newer hub can fail until there is room.
+
+A hub that was set up before 0.3.0 was released stays on the development branch it came from. Move it once, with your own host name:
+
+```sh
+sudo HUB_HOST=hub.example.com BRANCH=main bash /opt/aitrack/deploy/server-setup.sh
+```
+
+From then on `sudo aitrack-hub-update` follows `main`.
 
 The hub needs Go 1.27.5 or newer: older ones have holes that it reaches ([the audit](trial.md#the-packages-2026-12-23)).
 A build with an older one stops and says so. When an update stops, there or anywhere before the new hub starts, the
