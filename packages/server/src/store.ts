@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { appendFile, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { EventSchema, type TrackEvent } from "@aitrack/core";
+import { PRIVATE_DIR, PRIVATE_FILE } from "./private.ts";
 
 export function defaultDataDir(): string {
   return process.env.AITRACK_DATA_DIR ?? path.join(homedir(), ".aitrack");
@@ -77,16 +78,30 @@ let written = 0;
  * one after another, in the order they were asked for, each with a temp file of its own: two in the
  * same millisecond do not share one (the second then failed, and the file kept the older content),
  * and an older content never lands after a newer one.
+ *
+ * A file that is there keeps its rights (a project's file is the person's); a new one gets the usual ones.
+ * What the app keeps for itself goes through writePrivateAtomic.
  */
 export function writeFileAtomic(target: string, content: string): Promise<void> {
+  return write(target, content);
+}
+
+/** The same for the app's own files in the data folder: only this user can read them, the temp file too. */
+export function writePrivateAtomic(target: string, content: string): Promise<void> {
+  return write(target, content, PRIVATE_FILE);
+}
+
+function write(target: string, content: string, mode?: number): Promise<void> {
   const before = writing.get(target) ?? Promise.resolve();
   const next = before
     .catch(() => undefined)
     .then(async () => {
-      await mkdir(path.dirname(target), { recursive: true });
+      await mkdir(path.dirname(target), { recursive: true, ...(mode !== undefined && { mode: PRIVATE_DIR }) });
+      const kept = mode ?? (await stat(target).then((s) => s.mode & 0o777, () => undefined));
       const tmp = `${target}.${process.pid}.${Date.now()}.${(written += 1)}.tmp`;
       try {
-        await writeFile(tmp, content, "utf8");
+        await writeFile(tmp, content, { encoding: "utf8", ...(kept !== undefined && { mode: PRIVATE_FILE }) });
+        if (kept !== undefined && kept !== PRIVATE_FILE) await chmod(tmp, kept).catch(() => undefined);
         await rename(tmp, target);
       } catch (e) {
         await unlink(tmp).catch(() => undefined);
@@ -123,7 +138,7 @@ export class Store {
   }
 
   async writeRegistry(projects: RegistryEntry[]): Promise<void> {
-    await writeFileAtomic(this.registryPath, JSON.stringify({ projects }, null, 2) + "\n");
+    await writePrivateAtomic(this.registryPath, JSON.stringify({ projects }, null, 2) + "\n");
   }
 
   async readEvents(key: string): Promise<TrackEvent[]> {
@@ -148,7 +163,7 @@ export class Store {
 
   async appendEvents(key: string, events: TrackEvent[]): Promise<void> {
     if (events.length === 0) return;
-    await mkdir(path.dirname(this.eventsPath(key)), { recursive: true });
-    await appendFile(this.eventsPath(key), events.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf8");
+    await mkdir(path.dirname(this.eventsPath(key)), { recursive: true, mode: PRIVATE_DIR });
+    await appendFile(this.eventsPath(key), events.map((e) => JSON.stringify(e)).join("\n") + "\n", { encoding: "utf8", mode: PRIVATE_FILE });
   }
 }

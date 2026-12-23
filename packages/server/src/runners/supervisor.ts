@@ -24,7 +24,7 @@ import {
 } from "@aitrack/core";
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { applyPlan, chatsTable, notesTable, openNotes, PLAN_RULES, PLAN_SHAPE, proposalsTable } from "../proposals.ts";
-import { writeFileAtomic } from "../store.ts";
+import { writePrivateAtomic } from "../store.ts";
 import type { GenerateJob, ProjectGenerator } from "./generate.ts";
 import { detectProviders, type DetectedProvider } from "./env.ts";
 import { usageLimit } from "./limits.ts";
@@ -2148,12 +2148,12 @@ export class Supervisor extends EventEmitter {
 
   private persist(key: string): void {
     try {
-      mkdirSync(path.dirname(this.file(key)), { recursive: true });
+      mkdirSync(path.dirname(this.file(key)), { recursive: true, mode: 0o700 });
     } catch {
       // Written below or not at all.
     }
     const body = { runs: this.log(key), approvals: this.approvals(key), notes: this.notes(key), changes: this.settingsChanges(key) };
-    void writeFileAtomic(this.file(key), JSON.stringify(body, null, 1) + "\n").catch(() => undefined);
+    void writePrivateAtomic(this.file(key), JSON.stringify(body, null, 1) + "\n").catch(() => undefined);
   }
 
   private changed(key: string): void {

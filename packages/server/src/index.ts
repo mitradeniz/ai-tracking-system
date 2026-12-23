@@ -4,6 +4,7 @@ import { ownCallers, type CallerCheck } from "./callers.ts";
 import { ensureControlToken, ensureReportKey, reportKeyFile } from "./control.ts";
 import { createHttpServer } from "./http.ts";
 import { ProjectManager } from "./manager.ts";
+import { closeDataFolder } from "./private.ts";
 import type { DetectedProvider } from "./runners/env.ts";
 import { ProjectGenerator } from "./runners/generate.ts";
 import { RunManager } from "./runners/runs.ts";
@@ -92,6 +93,9 @@ function listen(server: Server, port: number): Promise<number> {
 
 export async function startServer(options: StartOptions = {}): Promise<RunningServer> {
   const dataDir = options.dataDir ?? defaultDataDir();
+  // First of all: what an older version wrote may be readable for others. The app starts either way.
+  const stillOpen = await closeDataFolder(dataDir);
+  if (stillOpen.length) console.warn(`Other users of this computer may still read ${stillOpen.length > 1 ? `${stillOpen.length} files or folders of the tracker, among them ` : ""}${stillOpen[0]}: its rights could not be changed.`);
   await sweepTempFiles([dataDir, path.join(dataDir, "manager"), path.join(dataDir, "runs"), path.join(dataDir, "events"), path.join(dataDir, "cloud")]);
   const manager = new ProjectManager(new Store(dataDir));
   await manager.init();

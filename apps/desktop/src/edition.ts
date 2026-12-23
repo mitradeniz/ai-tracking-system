@@ -123,7 +123,7 @@ export function firstProject(dataDir: string, example: string): string | null {
   if (existsSync(path.join(dataDir, "registry.json")) || !existsSync(example)) return null;
   const copy = path.join(dataDir, "example", path.basename(example));
   if (!existsSync(copy)) {
-    mkdirSync(path.dirname(copy), { recursive: true });
+    mkdirSync(path.dirname(copy), { recursive: true, mode: 0o700 });
     copyFileSync(example, copy);
   }
   return copy;
