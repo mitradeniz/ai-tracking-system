@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asksOfTask, asksPersonFor, asksWhileWatching, lastQuestion, limitReason, managerReviews, needsPerson, notesForPerson, problemsOfTask, shownAs, talksWithChat, WINDOW_ASKS, type ManagerRights, type PersonView, type TaskIssue, type TaskSnapshot } from "../src/index.ts";
+import { asksOfTask, asksPersonFor, asksWhileWatching, lastQuestion, limitReason, managerReviews, needsPerson, notesForPerson, parseLimitReason, problemsOfTask, shownAs, talksWithChat, WINDOW_ASKS, type ManagerRights, type PersonView, type TaskIssue, type TaskSnapshot } from "../src/index.ts";
 
 const snap = (extra: Partial<TaskSnapshot>) => ({ id: "T1", status: "blocked", agent: "a", reason: null, reasons: [], issues: [], lastMessage: null, ...extra }) as TaskSnapshot;
 
@@ -8,6 +8,28 @@ const npmCi: TaskIssue = { title: "npm ci is not allowed", kind: "needs-you", pe
 const refused: TaskIssue[] = [{ title: "Permission denied: Bash git push origin main", kind: "needs-you" }, { title: "Permission denied: Bash ls /x", kind: "needs-you" }];
 const fullAccess: TaskIssue = { title: `${WINDOW_ASKS}Claude Code runs with full access (Bypass Permissions mode): go on?`, kind: "needs-you", choices: [{ label: "No, exit", reply: "⧉ answer 0" }] };
 const rights = { enabled: true, approveDone: false, fullAuto: false, fullAuthority: false };
+
+/** What the tracker writes for a chat that stopped without a question, word for word (also what older events have). */
+const trackersOwn = [
+  "Waiting for your reply.",
+  "Stopped from the tracker.",
+  "Stopped from the tracker. Reply to continue or send it again.",
+  "The run stopped when the app closed. Reply to continue or send it again.",
+  "The run stopped when the app closed. Send it again or reply to continue.",
+  "Usage limit: Codex CLI · until 2026-01-15T12:00:00.000Z",
+];
+/** What a chat may write that begins like it, and asks something. */
+const onlyBeginLikeIt = [
+  "Waiting for your reply. May I delete the backups?",
+  "Stopped from the tracker. May I delete the backups?",
+  "Stopped from the tracker.\nMay I delete the backups?",
+  "Stopped from the tracker. Reply to continue or send it again. May I delete the backups?",
+  "Stopped from pushing by a hook: may I skip it?",
+  "The run stopped when the app closed. May I start it again?",
+  "The run stopped at step 3: which database is the right one?",
+  "Usage limit: may I buy more credits? · until 2026-01-15T12:00:00.000Z",
+  "Usage limit: Codex CLI · until 2026-01-15T12:00:00.000Z\nMay I go on with another CLI?",
+];
 
 describe("what only the person can move on", () => {
   /** One project as the app shows it: several tasks, the manager, and what each task asks. */
@@ -66,7 +88,7 @@ describe("what only the person can move on", () => {
   it("leaves out what goes on by itself or is over, and a message about it", () => {
     const tasks = [
       { id: "W", status: "blocked", reason: "Needs T2", reasons: [{ kind: "waiting_for", tasks: ["T2"] }] },
-      { id: "L", status: "blocked", reason: limitReason("Codex", Date.parse("2026-01-15T12:00:00Z")) },
+      { id: "L", status: "blocked", reason: limitReason("Codex CLI", Date.parse("2026-01-15T12:00:00Z")) },
       { id: "O", status: "done", issues: [ask] },
       { id: "G", status: "in_progress", lastMessage: "Watching: the gate" },
       { id: "Q", status: "in_progress", lastMessage: "Watching: the gate", issues: [ask] },
@@ -108,7 +130,25 @@ describe("what only the person can move on", () => {
     expect(problems({ reason: loopback })).toEqual([{ from: "reason", reason: loopback }]);
     expect(problems({ reason: loopback, issues: [{ title: "Registry", detail: "ENOTFOUND", kind: "error" }] }, [], "codex").map((p) => [p.from, "permission" in p])).toEqual([["reason", false], ["issue", true]]);
     // The tracker's own words for a chat that stopped are no question.
-    for (const reason of ["Waiting for your reply.", "Stopped from the tracker.", "The run stopped when the app closed.", limitReason("Codex", Date.parse("2026-01-15T12:00:00Z"))]) expect(problems({ reason }), reason).toEqual([]);
+    for (const reason of trackersOwn) expect(problems({ reason }), reason).toEqual([]);
+  });
+
+  it("takes a chat's words for the tracker's own only when they are the same to the end", () => {
+    for (const reason of onlyBeginLikeIt) {
+      expect(problems({ reason }), reason).toEqual([{ from: "reason", reason }]);
+      const v = board([{ id: "T1", status: "blocked", reason }]);
+      expect(listed(v), reason).toEqual([["T1", "waits", null, 1]]);
+      expect(shownAs(v.tasks[0]!, needsPerson(v)), reason).toBe("needs_you");
+    }
+    // What such a text asks for is looked at too: a permission the manager may not give is the person's.
+    const asks = board([{ id: "T1", status: "blocked", reason: "Stopped from the tracker. sandbox: listen EPERM 127.0.0.1" }], { chats: { a: { provider: "codex" } }, manager: manager() });
+    expect(listed(asks)).toEqual([["T1", "rights", null, 1]]);
+  });
+
+  it("reads a usage limit back only as the tracker writes it", () => {
+    const until = Date.parse("2026-01-15T12:00:00Z");
+    expect(parseLimitReason(limitReason("Claude Code", until))).toEqual({ cli: "Claude Code", until });
+    for (const other of [null, undefined, "", "Usage limit: Claude Code", "Usage limit: Claude Code · until soon", "Usage limit: Claude Code · until 2026", "Usage limit: Claude Code · until 2026-01-15", ...onlyBeginLikeIt]) expect(parseLimitReason(other), String(other)).toBeNull();
   });
 
   it("knows every problem of a task, and which are not the person's", () => {
@@ -131,7 +171,7 @@ describe("what only the person can move on", () => {
     const watch = { status: "in_progress", lastMessage: "Watching: the gate" } as const;
     for (const status of ["blocked", "failed", "review"] as const) expect([shownAs(snap({ status }), mine), shownAs(snap({ status }))]).toEqual(["needs_you", status]);
     expect(shownAs(snap({ reasons: [{ kind: "waiting_for", tasks: ["T2"] }] }), mine)).toBe("waiting");
-    expect(shownAs(snap({ reason: limitReason("Codex", Date.parse("2026-01-15T12:00:00Z")) }), mine)).toBe("waiting");
+    expect(shownAs(snap({ reason: limitReason("Codex CLI", Date.parse("2026-01-15T12:00:00Z")) }), mine)).toBe("waiting");
     expect([shownAs(snap(watch), mine), shownAs(snap({ ...watch, lastMessage: "It works" }), mine), shownAs(snap({ status: "done" }), mine)]).toEqual(["watching", "in_progress", "done"]);
     expect([asksWhileWatching(snap({ ...watch, issues: [ask] })), asksWhileWatching(snap(watch)), asksWhileWatching(snap({ issues: [ask] }))]).toEqual([true, false, false]);
   });

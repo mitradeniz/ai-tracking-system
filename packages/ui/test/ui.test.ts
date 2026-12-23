@@ -371,6 +371,50 @@ describe("refused steps and decisions", () => {
     expect(cardNote(model(), parked, t)).toMatch(/^Claude Code reached its usage limit; it goes on by itself at /);
   });
 
+  it("says the tracker's own reasons in the person's language, and leaves a chat's own words as they are", () => {
+    const stopped = ["Stopped from the tracker.", "Stopped from the tracker. Reply to continue or send it again."];
+    const closed = ["The run stopped when the app closed. Reply to continue or send it again.", "The run stopped when the app closed. Send it again or reply to continue."];
+    const limit = `Usage limit: Codex CLI · until ${new Date(Date.now() + 3_600_000).toISOString()}`;
+    const own = [
+      "Stopped from the tracker. May I delete the backups?",
+      "Stopped from the tracker.\nMay I delete the backups?",
+      `${stopped[1]} May I delete the backups?`,
+      "The run stopped when the app closed. May I start it again?",
+      "Waiting for your reply. May I delete the backups?",
+      "Usage limit: may I buy more credits? · until 2026-01-15T12:00:00.000Z",
+      `${limit}\nMay I go on with another CLI?`,
+    ];
+    for (const [lang, sayStopped, sayClosed, sayLimit] of [
+      ["en", "Stopped from the tracker. Reply to continue or send it again.", "The run stopped when the app closed. Reply to continue or send it again.", /^Codex CLI reached its usage limit; it goes on by itself at /],
+      ["tr", "Takipçiden durduruldu. Devam etmesi için yanıtla ya da yeniden gönder.", "Uygulama kapanınca çalıştırma yarıda kaldı. Devam etmesi için yanıtla ya da yeniden gönder.", /^Codex CLI kullanım limitine takıldı; /],
+    ] as const) {
+      const say = translator(lang);
+      for (const reason of stopped) expect(localReason(reason, say)).toBe(sayStopped);
+      for (const reason of closed) expect(localReason(reason, say)).toBe(sayClosed);
+      expect(localReason("Waiting for your reply.", say)).toBe(say("run_state_waiting"));
+      expect(localReason(limit, say)).toMatch(sayLimit);
+      // The question is shown as the chat wrote it, on the card and as what needs the person.
+      for (const reason of own) {
+        expect(localReason(reason, say)).toBe(reason);
+        expect(cardNote(model(), snap({ reason }), say)).toBe(reason);
+        expect(problemsOf(model(), snap({ reason }), say)).toMatchObject([{ kind: "needs-you", detail: reason }]);
+        expect(shownStatus(snap({ reason }))).toBe("blocked");
+      }
+    }
+  });
+
+  it("keeps what comes after the fixed words of a reason", () => {
+    const tr = translator("tr");
+    const rest = "Tests are red.\nMay I delete the backups?";
+    expect(localReason(`Needs you: ${rest}`, tr)).toBe(`Yanıt bekliyor: ${rest}`);
+    expect(localReason(`Its report could not be read, so the tracker did not take it: ${rest}`, tr)).toContain(rest);
+    expect(localReason(`It watched ${rest} until 14:05 and has not gone on since.`, tr)).toBe(`${rest} izlendi (14:05'e kadar), o zamandan beri ilerlemedi.`);
+    const more = `It watched the deploy until 14:05 and has not gone on since. ${rest}`;
+    expect(localReason(more, tr)).toBe(more);
+    // Why the manager stopped it is the manager's to say.
+    expect(localReason("Stopped by the manager: it waits for CI.", tr)).toBe("Stopped by the manager: it waits for CI.");
+  });
+
   it("shows a task whose chat watches a gate it started as watching, not blocked", () => {
     const tr = translator("tr");
     const watched = snap({ status: "in_progress", reason: undefined, reasons: [], lastMessage: "Watching: the PR #4 gate (until 14:05). It reports back when CI ends." });

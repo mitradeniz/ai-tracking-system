@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { createInterface } from "node:readline";
-import { asksStatus, handsToManager, limitReason, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, type Report, type TaskIssue, type TaskView } from "@aitrack/core";
+import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, handsToManager, limitReason, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, STOPPED_BY_PERSON, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, type Report, type TaskIssue, type TaskView } from "@aitrack/core";
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
@@ -589,7 +589,7 @@ export class RunManager extends EventEmitter {
           if (status && HOLDING.has(status) && status !== "blocked") {
             await this.manager.addEvent(
               r.key,
-              { type: "blocked", task: r.task, agent: r.agent, reason: "The run stopped when the app closed. Send it again or reply to continue." },
+              { type: "blocked", task: r.task, agent: r.agent, reason: APP_HAD_CLOSED },
               "runner",
             );
           }
@@ -2576,7 +2576,7 @@ export class RunManager extends EventEmitter {
       } else if (run.stopRequested) {
         run.state = "stopped";
         this.append(run, "■ Stopped.");
-        const reason = run.stopNote ?? "Stopped from the tracker. Reply to continue or send it again.";
+        const reason = run.stopNote ?? STOPPED_BY_PERSON;
         if (stillOpen) await this.manager.addEvent(key, { type: "blocked", task, agent, reason }, "runner");
       } else if (!outcome.ok && usageLimit(outcome.error ?? "")) {
         // The plan's limit is used up: not a failure. The task waits and goes on when it resets.
@@ -2760,7 +2760,7 @@ export class RunManager extends EventEmitter {
         // finished, approved or parked task keeps its status.
         const status = this.manager.context(key).board.byId.get(task)?.status;
         if (status !== "dispatched" && status !== "in_progress") return undefined;
-        const reason = note ? clip(note, 1000) : "Stopped from the tracker. Reply to continue or send it again.";
+        const reason = note ? clip(note, 1000) : STOPPED_BY_PERSON;
         return this.manager.addEvent(key, { type: "blocked", task, agent, reason }, "runner").then(() => undefined);
       })
       .catch(() => undefined);
@@ -3357,7 +3357,7 @@ export class RunManager extends EventEmitter {
     for (const run of this.runs.values()) {
       if (run.state !== "running") continue;
       run.stopRequested = true;
-      run.stopNote = "The run stopped when the app closed. Reply to continue or send it again.";
+      run.stopNote = APP_CLOSED;
       this.kill(run, "SIGTERM");
     }
   }

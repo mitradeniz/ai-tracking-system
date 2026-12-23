@@ -17,6 +17,7 @@ import {
   PHONE_REPLY,
   REFUSED,
   replyWords,
+  stoppedBy,
   WINDOW_ASKS,
   type Board,
   type IntegrationPlan,
@@ -199,7 +200,6 @@ const LIVE_EVERY_MS = 3000;
 /** How long the manager's commands may take, and that it never waits for something to end. */
 export const COMMANDS_RULE = `COMMANDS: each command has ${COMMAND_MS / 60_000} minutes. Give one more time (its timeout, up to ${COMMAND_MAX_MS / 60_000} minutes) only when it really needs it, such as the size of a big folder or a long log, and say why in its description. Never wait for something to end: no --watch, no tail -f, no docker logs -f, no loop that sleeps. Read the state once (a PR's checks: gh pr view <number> --json statusCheckRollup) and decide. If checks or a deploy still run, say so and leave it: you are called again when they end. A look that writes nothing for ${QUIET_MS / 60_000} minutes is stopped.`;
 
-const STOPPED = "Stopped from the tracker.";
 /** The last steps kept of a look that did not end well. */
 const TRAIL_STEPS = 12;
 
@@ -1106,7 +1106,7 @@ export class Supervisor extends EventEmitter {
       if (view.reasons.some((r) => r.kind === "waiting_for") && !view.reasons.some((r) => r.kind === "wait_cycle")) continue;
       const agent = view.runtime.agent ?? view.task.agent;
       if (this.runs.isBusy(key, agent) || this.runs.isLimited(key, agent)) continue;
-      const stopped = (view.runtime.reason ?? "").startsWith(STOPPED);
+      const stopped = stoppedBy(view.runtime.reason) === "person";
       if (stopped && !settings.resumeStopped) continue;
       const runner = this.runs.store.chat(key, agent);
       const lastRun = this.runs.state(key).runs.find((r) => r.task === view.task.id && r.agent === agent);
