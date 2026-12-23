@@ -319,7 +319,10 @@ when something waits for the person.
 
 ## HTTP API (prefix `/v1`)
 
-Sign-in gives a session token (12 hours); send it as `Authorization: Bearer <token>`.
+Sign-in gives a session token (12 hours); send it as `Authorization: Bearer <token>`. Keep one session and
+use it for everything: signing in takes two requests of the few an address may make without a session (10 at
+once, 30 a minute, shared by all behind the same address), and a device's 21st session ends its oldest. Sign in
+again only after a `401`; after a `429` wait.
 
 | method and path | who | what |
 |-----------------|-----|------|

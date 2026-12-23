@@ -274,9 +274,29 @@ export class HubError extends Error {
   }
 }
 
-/** Talks to the hub as this computer. */
+/**
+ * Why the hub gave nothing, in a word the app's screen has a sentence for: it cannot be reached, it asks
+ * to wait (too many requests from this address), or it has not let this computer in (it waits for
+ * approval, or was revoked). Anything else is told in its own words.
+ */
+export type HubProblem = "unreachable" | "busy" | "waiting";
+
+export function hubProblem(e: unknown): HubProblem | undefined {
+  if (e instanceof HubError) {
+    if (e.status === 429) return "busy";
+    if (e.status === 403 && /not an active device/.test(e.message)) return "waiting";
+    // Whatever stands before the hub answers for it when it is off.
+    return e.status >= 500 ? "unreachable" : undefined;
+  }
+  // What fetch throws: no connection, a wrong certificate, no answer in time.
+  const name = (e as Error | undefined)?.name;
+  return e instanceof TypeError || name === "TimeoutError" || name === "AbortError" ? "unreachable" : undefined;
+}
+
+/** Talks to the hub as this computer: one session, renewed when the hub has ended it. */
 export class HubClient {
   private token: string | null = null;
+  private signingIn: Promise<void> | null = null;
   constructor(
     readonly config: CloudConfig,
     readonly key: DeviceKey,
@@ -290,9 +310,10 @@ export class HubClient {
   async call<T = Record<string, unknown>>(method: string, p: string, body?: unknown, auth = true): Promise<T> {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (auth && !this.token) await this.signIn();
+      const token = this.token;
       const res = await this.fetchImpl(this.url(p), {
         method,
-        headers: { "content-type": "application/json", ...(auth && this.token && { authorization: `Bearer ${this.token}` }) },
+        headers: { "content-type": "application/json", ...(auth && token && { authorization: `Bearer ${token}` }) },
         ...(body !== undefined && { body: JSON.stringify(body) }),
         // A redirect would take the session's token somewhere else.
         redirect: "error",
@@ -300,7 +321,8 @@ export class HubClient {
       });
       const json = (await res.json().catch(() => ({}))) as T & { error?: string };
       if (res.status === 401 && auth && attempt === 0) {
-        this.token = null;
+        // Another request may have renewed it meanwhile: that session stays.
+        if (this.token === token) this.token = null;
         continue;
       }
       if (!res.ok) throw new HubError(res.status, json.error ?? `HTTP ${res.status}`);
@@ -323,7 +345,12 @@ export class HubClient {
     );
   }
 
-  async signIn(): Promise<void> {
+  /** Signs in. Requests that need it at the same time share one: each takes two of the few the hub allows an address. */
+  signIn(): Promise<void> {
+    return (this.signingIn ??= this.newSession().finally(() => (this.signingIn = null)));
+  }
+
+  private async newSession(): Promise<void> {
     const ch = await this.call<{ challenge: string }>("POST", "v1/auth/challenge", { kid: this.key.kid }, false);
     const envelope = await signEnvelope(this.key.sign, this.key.kid, newPayload("auth", this.config.hubId, { challenge: ch.challenge }, 30_000));
     const s = await this.call<{ token: string }>("POST", "v1/auth/session", { envelope }, false);
@@ -390,10 +417,12 @@ export class HubClient {
   /** The stream of events, commands and results; ends when the connection does. */
   async stream(query: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>> {
     if (!this.token) await this.signIn();
-    let res = await this.fetchImpl(this.url(`v1/stream${query}`), { headers: { authorization: `Bearer ${this.token}`, accept: "text/event-stream" }, redirect: "error", signal });
+    const token = this.token;
+    const open = () => this.fetchImpl(this.url(`v1/stream${query}`), { headers: { authorization: `Bearer ${this.token}`, accept: "text/event-stream" }, redirect: "error", signal });
+    let res = await open();
     if (res.status === 401) {
-      await this.signIn();
-      res = await this.fetchImpl(this.url(`v1/stream${query}`), { headers: { authorization: `Bearer ${this.token}`, accept: "text/event-stream" }, redirect: "error", signal });
+      if (!this.token || this.token === token) await this.signIn();
+      res = await open();
     }
     if (!res.ok || !res.body) throw new HubError(res.status, `stream: HTTP ${res.status}`);
     return res.body;
@@ -630,6 +659,7 @@ export interface CloudStatus {
   connected: boolean;
   /** Why it is not connected, when it is not. */
   error?: string;
+  problem?: HubProblem;
 }
 
 /** The node: signs in, sends events, runs commands; reconnects until stopped. */
@@ -653,6 +683,7 @@ export class CloudNode {
   private devices: HubDevice[] = [];
   private connected = false;
   private lastError: string | undefined;
+  private lastProblem: HubProblem | undefined;
   /** Projects the hub knows (it is told once per start). */
   private told = new Set<string>();
   /** What was published last per project and document: its revision and a hash of its body. */
@@ -711,7 +742,18 @@ export class CloudNode {
   }
 
   status(): CloudStatus {
-    return { hub: this.config.hub, name: this.config.name, kid: this.client.key.kid, connected: this.connected, ...(!this.connected && this.lastError && { error: this.lastError }) };
+    return {
+      hub: this.config.hub,
+      name: this.config.name,
+      kid: this.client.key.kid,
+      connected: this.connected,
+      ...(!this.connected && this.lastError && { error: this.lastError, ...(this.lastProblem && { problem: this.lastProblem }) }),
+    };
+  }
+
+  /** Its session with the hub, for what else this app asks there (admin.ts). */
+  get session(): HubClient {
+    return this.client;
   }
 
   /** The device that manages a project by its local key; a project the hub does not know is this computer's. */
@@ -897,7 +939,7 @@ export class CloudNode {
       try {
         await this.lookAtDevices();
         this.connected = true;
-        this.lastError = undefined;
+        this.lastError = this.lastProblem = undefined;
         for (const p of this.actions.projects()) {
           await this.tell(p.hubId);
           await this.checkGiven(p.hubId);
@@ -913,8 +955,10 @@ export class CloudNode {
           await this.handle(e.name, e.data);
         }
         this.lastError = "the connection ended";
+        this.lastProblem = "unreachable";
       } catch (e) {
         this.lastError = (e as Error).message;
+        this.lastProblem = hubProblem(e);
         if (!this.stopped) this.log(`cloud: ${(e as Error).message}; trying again in ${Math.round(wait / 1000)} s`);
       }
       this.connected = false;

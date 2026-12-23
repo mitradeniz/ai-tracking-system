@@ -4,7 +4,7 @@ import { tasksWithPerson } from "../src/components/PersonControl.tsx";
 import type { TaskSnapshot } from "@aitrack/core";
 import type { RunSummary } from "../src/api.ts";
 import { translator } from "../src/i18n.ts";
-import { askedIn, askedOfManager, atWork, cardNote, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
+import { askedIn, askedOfManager, atWork, cardNote, cloudNotes, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy } from "../src/problemActions.ts";
 import { asksWhileWatching, needsYou, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
@@ -32,6 +32,39 @@ describe("chat messages", () => {
     expect(bare.text).toBe("All set.");
     expect(JSON.parse(bare.report!)).toMatchObject({ task: "T1", status: "blocked" });
     expect(splitReport("Just text with {braces}.")).toEqual({ text: "Just text with {braces}.", report: null });
+  });
+});
+
+describe("the cloud screen when the hub gives nothing", () => {
+  const tr = translator("tr");
+  const connected = { configured: true, enabled: true, status: { connected: true } };
+  const listedAt = "2026-12-23T00:12:00.000Z";
+
+  it("says nothing while all is well, or the hub is off here", () => {
+    expect(cloudNotes({ ...connected, listedAt }, tr, "tr")).toEqual({});
+    expect(cloudNotes({ configured: true, enabled: false, error: "x", problem: "busy" }, tr, "tr")).toEqual({});
+  });
+
+  it("says why it is not connected and that the list is an older one, the reason once", () => {
+    const off = { configured: true, enabled: true, status: { connected: false, error: "fetch failed", problem: "unreachable" as const }, error: "The hub cannot be reached: fetch failed", problem: "unreachable" as const };
+    const old = cloudNotes({ ...off, listedAt }, tr, "tr");
+    expect(old.state).toBe("Hub'a ulaşılamıyor: kapalı olabilir ya da bu bilgisayarın bağlantısı yoktur.");
+    expect(old.list).toMatch(/^Bu liste .+ tarihli; kendiliğinden yeniden denenecek\.$/);
+    expect(cloudNotes(off, tr, "tr").list).toBe("Hub'daki liste henüz okunamadı: yalnız burada güvenilen cihazlar görünüyor.");
+    expect(cloudNotes({ ...connected, status: { connected: false } }, tr, "tr")).toEqual({});
+  });
+
+  it("says with the list what only the list met", () => {
+    const busy = cloudNotes({ ...connected, error: "The hub: too many requests", problem: "busy", listedAt }, tr, "tr");
+    expect(busy.state).toBeUndefined();
+    expect(busy.list).toMatch(/^Hub beklemeni istiyor: bu ağdan kısa sürede çok fazla istek geldi\. Bu liste /);
+  });
+
+  it("keeps a message it has no sentence for", () => {
+    expect(cloudNotes({ configured: true, enabled: true, error: "This computer's key is not in the Keychain" }, translator("en"), "en")).toEqual({
+      state: "This computer's key is not in the Keychain",
+      list: "The hub's list has not been read yet: only devices trusted here are shown.",
+    });
   });
 });
 
