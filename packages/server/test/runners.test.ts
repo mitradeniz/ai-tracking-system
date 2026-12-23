@@ -144,7 +144,7 @@ beforeEach(async () => {
   process.env.FAKE_SCENARIO = "done";
   process.env.FAKE_FORMAT = "codex";
   await writeFile(file, serializeProject(project));
-  running = await startServer({ port: 0, dataDir: path.join(dir, "data"), projects: [file], watch: false, controlToken: TOKEN, managerDelayMs: 80, managerProviders: PROVIDERS_HERE });
+  running = await startServer({ port: 0, dataDir: path.join(dir, "data"), projects: [file], watch: false, controlToken: TOKEN, ownCaller: async () => true, managerDelayMs: 80, managerProviders: PROVIDERS_HERE });
   key = running.manager.list()[0]!.key;
 });
 
@@ -1652,7 +1652,7 @@ describe("agent runners", () => {
 
   it("tries a failed manager run again later, not on every change", async () => {
     await running.close();
-    running = await startServer({ port: 0, dataDir: path.join(dir, "data"), projects: [file], watch: false, controlToken: TOKEN, managerDelayMs: 50, managerRetryMs: [600] });
+    running = await startServer({ port: 0, dataDir: path.join(dir, "data"), projects: [file], watch: false, controlToken: TOKEN, ownCaller: async () => true, managerDelayMs: 50, managerRetryMs: [600] });
     key = running.manager.list()[0]!.key;
     process.env.FAKE_FORMAT = "claude";
     process.env.FAKE_MANAGER_ANSWER = "not json";
@@ -3993,7 +3993,7 @@ describe("Terminal runs (computer use)", () => {
 
   it("stops a look that writes nothing for too long, looks again once told where it stalled, and fails the second time", { timeout: 40000 }, async () => {
     await running.close();
-    running = await startServer({ port: 0, dataDir: path.join(dir, "data"), projects: [file], watch: false, controlToken: TOKEN, managerDelayMs: 80, managerProviders: PROVIDERS_HERE, managerQuietMs: 700, managerGraceMs: 300 });
+    running = await startServer({ port: 0, dataDir: path.join(dir, "data"), projects: [file], watch: false, controlToken: TOKEN, ownCaller: async () => true, managerDelayMs: 80, managerProviders: PROVIDERS_HERE, managerQuietMs: 700, managerGraceMs: 300 });
     key = running.manager.list()[0]!.key;
     process.env.FAKE_FORMAT = "claude";
     process.env.FAKE_SCENARIO = "ask";

@@ -93,6 +93,7 @@ Use the first one that works. All four end up as the same event in the log.
 
 ```bash
 curl -s -X POST http://127.0.0.1:4317/api/report \
+  -H @"$HOME/.aitrack/report-key" \
   -H "Content-Type: application/json" \
   -d '{"task":"T-03","status":"started"}'
 ```
@@ -103,7 +104,9 @@ Response:
 { "ok": true, "key": "p-1a2b3c4d5e6f", "task": "T-03", "status": "in_progress", "next": [{ "id": "T-06", "title": "Landing page" }] }
 ```
 
-`next` lists the tasks this chat could take next, most urgent first. The status code is `201`. Errors: `400` invalid report, `404` no open project has the task, `409` the task id exists in several projects (add `project`).
+`next` lists the tasks this chat could take next, most urgent first. The status code is `201`. Errors: `400` invalid report, `401` no key (below), `404` no open project has the task, `409` the task id exists in several projects (add `project`).
+
+`~/.aitrack/report-key` holds the key for reports and hooks, as a header that curl reads from the file (`-H @<file>`), so it is on no command line. The tracker writes the file when it starts; the prompts it makes name it. The key opens nothing but reports and hooks. Commands and hooks from before there was a key go on working without it, as long as the system (macOS, Linux) says that the connection comes from a program of the user the tracker runs as; a report from anybody else is refused.
 
 The tracker only accepts requests addressed to a loopback host with `Content-Type: application/json`, and refuses cross-origin browser requests. See [SECURITY.md](../SECURITY.md).
 
@@ -116,7 +119,7 @@ node /path/to/ai-tracking-system/packages/reporter/bin/aitrack-report.mjs \
   --task T-03 --status blocked --reason "Needs the colour palette from T-01"
 ```
 
-Options: `--project`, `--agent`, `--summary`, `--reason`, `--pr`, `--verify`, `--issues <json>`, `--follow-ups <json>`, `--waiting-for <ids>` (comma-separated), `--server` (default `$AITRACK_SERVER` or `http://127.0.0.1:4317`), `--inbox` (default `<repo root>/.aitrack/inbox`), `--no-http`.
+Options: `--project`, `--agent`, `--summary`, `--reason`, `--pr`, `--verify`, `--issues <json>`, `--follow-ups <json>`, `--waiting-for <ids>` (comma-separated), `--server` (default `$AITRACK_SERVER` or `http://127.0.0.1:4317`), `--key-file` (default `$AITRACK_KEY_FILE` or `~/.aitrack/report-key`; the key is sent only to this computer), `--inbox` (default `<repo root>/.aitrack/inbox`), `--no-http`.
 
 ### 3. Inbox file
 

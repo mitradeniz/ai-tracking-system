@@ -4,11 +4,6 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-### Fixed
-
-- **What you write to a chat reaches it as words.** Some signs at the start of a message, and the word "exit" alone, are commands in Claude Code's Terminal window; such a message now has "Message: " in front, and control characters are left out. A command of Claude Code's own (`/compact`, say) is typed in the window itself.
-- Cloud: a text from the phone or the manager attaches no file by itself (`@name` is quoted; the chat opens it with its own rights), in background runs too.
-
 ## [0.3.0] - 2026-12-23
 
 **The phone.** An Android app shows what waits for you, takes your answer and talks to the manager, over a hub: a small server of your own that passes on what it cannot read. It is optional; without a hub the app works as before. How to set it up, and what was tried and what was not: [README](README.md#-on-your-phone). The hub and the phone app are new in this version: the fixes that name them were made on the way to it.
@@ -36,6 +31,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- **Every change needs the app's key** (the control token), not only starting agents: adding tasks, saving the plan or prompts, exports. The desktop app has it by itself; in a browser, open the link that `aitrack serve` prints, as a page without it only shows the projects. Chats report with a second key that opens nothing but reports and hooks (`~/.aitrack/report-key`); the hooks you pasted and the report commands your chats have go on working. An export can no longer be written into the app's own data folder, and a cloud `policy.json` with a field the app does not know allows nothing but a ping.
 - The desktop app runs on **Electron 45.8.2** (it was 45.3.1), with the security fixes of the Chromium in it.
 - **A new logo**, in the black and white of the eye of Ra: the Eye of Ra and under it *.ai*, whose a is the circled A, sprayed by hand. The desktop app, the browser tab and the phone app have it; in small sizes, and in the phone's notifications, the circled A stands alone and the eye is its bar.
 - The phone app has the desktop app's icon, and starts in the look of the eye of Ra.
@@ -44,6 +40,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **What you write to a chat reaches it as words.** Some signs at the start of a message, and the word "exit" alone, are commands in Claude Code's Terminal window; such a message now has "Message: " in front, and control characters are left out. A command of Claude Code's own (`/compact`, say) is typed in the window itself.
+- Cloud: a text from the phone or the manager attaches no file by itself (`@name` is quoted; the chat opens it with its own rights), in background runs too.
 - Settings → Cloud no longer scrolls sideways: a hidden help text was wider than the window.
 - Cloud: **revoking a device also takes out the devices it had let in**, on the hub as on your computers, and ends at once what they were doing there. The device you revoke it from stays. The hub also takes less from who is not signed in: smaller requests, fewer waiting devices per address, and logs with a fixed size.
 - The phone app: notifications say no details on the lock screen also while there is no connection, all of them go when the phone is taken out, and one of a project that the hub does not name for a moment is no longer taken away. When one of two questions was settled, the other's notification went with it; it stays now.
