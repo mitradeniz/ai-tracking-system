@@ -48,7 +48,7 @@ export const scenarios: Scenario[] = [
       const second = soon();
       const answer = w.phone.later("T-08", second);
       await wait(2 * S);
-      await w.hub.crash();
+      await w.hubGoes();
       w.computer.wake();
       await wait(1 * S);
       w.check("the hub starts again after it stopped in the middle of a command", await w.hub.start());
@@ -305,7 +305,7 @@ export const scenarios: Scenario[] = [
       const written = await w.computer.events();
       await w.sees("the hub has every event of the computer", async () => (ids = await w.hubEvents()).length >= written, 45 * S);
       w.check("and each of them once", new Set(ids).size === ids.length && ids.length === written, { hub: ids.length, computer: written });
-      await w.hub.crash();
+      await w.hubGoes();
       w.check("the hub starts again on what it wrote", await w.hub.start(), await readFile(w.hub.log, "utf8"));
       w.check("and still has every event", (await w.hubEvents()).length === written);
       await w.live("the phone is back");
@@ -405,8 +405,7 @@ export const scenarios: Scenario[] = [
       const r = await w.computer.report("T-01", "codex-b", "done", "Done");
       w.check("a report comes in", r.ok, r);
       await w.sees("it shows the new board", () => w.phone.project?.tasks["T-01"]?.status === "done");
-      await w.hub.crash();
-      await w.sees("it says that it has no connection", () => w.phone.shown.link === "Lost");
+      await w.hubGoes();
       w.check("the hub starts again", await w.hub.start());
       await w.live("it is back by itself", 90 * S);
     },
