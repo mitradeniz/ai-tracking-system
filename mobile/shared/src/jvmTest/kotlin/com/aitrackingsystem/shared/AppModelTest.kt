@@ -311,6 +311,10 @@ class AppModelTest {
     @Test
     fun pairsWithTheRightCodeOnly() {
         val app = app()
+        app.register("", "Phone", macCode)
+        assertEquals(Say.HttpsOnly, app.state.value.notice?.say, "without an address")
+        assertEquals("", app.state.value.hubUrl)
+        app.dismissNotice()
         app.register("http://hub.test", "Phone", macCode)
         assertEquals(Say.HttpsOnly, app.state.value.notice?.say)
         app.register("https://hub.test", "Phone", "1234")

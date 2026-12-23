@@ -28,7 +28,7 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 fun PairScreen(state: UiState, model: Phone, opened: Boolean, onLeft: (() -> Unit)?) {
     val waiting = state.stage == UiState.Stage.Waiting
-    var url by rememberSaveable { mutableStateOf(state.hubUrl.ifBlank { "https://hub.aitrackingsystem.com" }) }
+    var url by rememberSaveable { mutableStateOf(state.hubUrl) }
     var name by rememberSaveable { mutableStateOf(state.name.ifBlank { phoneModel }) }
     var code by rememberSaveable { mutableStateOf("") }
     var more by rememberSaveable { mutableStateOf(false) }
@@ -54,16 +54,15 @@ fun PairScreen(state: UiState, model: Phone, opened: Boolean, onLeft: (() -> Uni
             PlainButton(stringResource(Res.string.cancel), Modifier.fillMaxWidth()) { model.cancelPairing() }
             return@Scrolling
         }
+        // In sight, not behind the button below: nobody can go on without it, and only the person knows it.
+        Field(url, { url = it }, stringResource(Res.string.pair_hub), Modifier.fillMaxWidth(), placeholder = "https://hub.example.com", keys = plain)
         Field(
             code, { code = it.uppercase() }, stringResource(Res.string.pair_computer_code), Modifier.fillMaxWidth(), placeholder = "XXXX-XXXX-XXXX-XXXX", mono = true,
             keys = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
         )
         Small(stringResource(Res.string.pair_computer_code_hint), Modifier.fillMaxWidth())
-        if (more) {
-            Field(url, { url = it }, stringResource(Res.string.pair_hub), Modifier.fillMaxWidth(), keys = plain)
-            Field(name, { name = it.take(60) }, stringResource(Res.string.pair_name), Modifier.fillMaxWidth())
-        }
-        MainButton(stringResource(Res.string.pair_connect), Modifier.fillMaxWidth(), enabled = name.isNotBlank() && code.isNotBlank()) { model.register(url.trim(), name.trim(), code) }
-        if (!more) PlainButton(stringResource(Res.string.pair_more), Modifier.fillMaxWidth()) { more = true }
+        if (more) Field(name, { name = it.take(60) }, stringResource(Res.string.pair_name), Modifier.fillMaxWidth())
+        MainButton(stringResource(Res.string.pair_connect), Modifier.fillMaxWidth(), enabled = url.isNotBlank() && name.isNotBlank() && code.isNotBlank()) { model.register(url.trim(), name.trim(), code) }
+        if (!more) PlainButton(stringResource(Res.string.pair_name), Modifier.fillMaxWidth()) { more = true }
     }
 }

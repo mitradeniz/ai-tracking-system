@@ -28,7 +28,6 @@
     <string name="pair_phone_code">This phone's code. Type it on your computer: Settings → Cloud.</string>
     <string name="pair_computer_code">Your computer's code</string>
     <string name="pair_computer_code_hint">It is on the same screen of your computer. Take it from there and from nowhere else.</string>
-    <string name="pair_more">Hub address and this phone's name</string>
     <string name="pair_hub">Hub address</string>
     <string name="pair_name">This phone's name</string>
     <string name="pair_connect">Connect</string>

@@ -12,8 +12,10 @@ android {
         applicationId = "com.aitrackingsystem.app"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        // The version of the whole project (package.json). The code is made from it, 1.2.3 → 10203, so that each version
+        // can be installed over the one before.
+        versionCode = 300
+        versionName = "0.3.0"
     }
     // The contract's example board, for ExampleActivity (src/debug).
     sourceSets.getByName("debug").assets.directories.add("../../protocol/vectors")
