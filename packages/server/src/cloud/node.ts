@@ -18,6 +18,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   boxJson,
+  CLOCK_SKEW_MS,
   closeFile,
   COMMAND_ACTIONS,
   CommandResultSchema,
@@ -299,6 +300,9 @@ export function hubProblem(e: unknown): HubProblem | undefined {
  */
 const SIGN_IN_PAUSE_MS = 5_000;
 
+/** Whether the hub may take the same thing later: it asked to wait, was not there, or this computer's session was over. */
+const mayPass = (e: unknown): boolean => !(e instanceof HubError) || e.status >= 500 || [401, 408, 425, 429].includes(e.status);
+
 /** Talks to the hub as this computer: one session, renewed when the hub has ended it. */
 export class HubClient {
   private token: string | null = null;
@@ -456,6 +460,20 @@ export interface CommandOutcome {
   code?: ResultCode;
 }
 
+/** What the runner says of a command besides its outcome. */
+export interface CommandRun extends CommandOutcome {
+  jti?: string;
+  from?: string;
+  action?: string;
+  project?: string;
+  /** Its detail has a key in it: for no log. */
+  secret?: boolean;
+  /** It came from a key trusted here and was not seen before: until when it is valid. */
+  exp?: number;
+  /** It was taken before, and has an answer of its own: this is none. */
+  again?: boolean;
+}
+
 /** Commands about which tasks go out: for the computer that manages the project. */
 const FOR_LEAD: ReadonlySet<CommandAction> = new Set(["task.run", "task.handBack", "task.later"]);
 
@@ -510,20 +528,21 @@ export class CommandRunner {
     return this;
   }
 
-  async run(value: unknown): Promise<CommandOutcome & { jti?: string; from?: string; action?: string; project?: string; secret?: boolean }> {
+  async run(value: unknown): Promise<CommandRun> {
     const env = parseEnvelope(value) as Envelope | null;
     const jti = env ? peekPayload(env)?.jti : undefined;
     await this.trust.load();
     const v = await verifyEnvelope(value, (kid) => this.trust.get(kid)?.jwk, { aud: this.me.kid, types: ["command"], seen: this.seen });
-    if (!v.ok) return { ok: false, code: "refused", detail: `refused: ${v.error}`, jti, from: env?.kid };
+    if (!v.ok) return { ok: false, code: "refused", detail: `refused: ${v.error}`, jti, from: env?.kid, ...(v.error === "replayed" && { again: true }) };
+    const { exp } = v.payload;
     try {
       await this.accepted(v.payload.jti, v.payload.exp);
     } catch (e) {
-      return { ok: false, code: "refused", detail: `refused: its id could not be written down (${(e as Error).message})`, jti, from: v.kid };
+      return { ok: false, code: "refused", detail: `refused: its id could not be written down (${(e as Error).message})`, jti, from: v.kid, exp };
     }
     const cmd = parseCommand(await unboxJson("command", v.kid, this.me.kid, this.me.encPrivate, (v.payload.body as { box?: unknown }).box));
-    if (!cmd) return { ok: false, code: "invalid", detail: "refused: not a command this app knows", jti, from: v.kid };
-    const base = { jti, from: v.kid, action: cmd.action, project: cmd.project };
+    if (!cmd) return { ok: false, code: "invalid", detail: "refused: not a command this app knows", jti, from: v.kid, exp };
+    const base = { jti, from: v.kid, exp, action: cmd.action, project: cmd.project };
     if (COMMAND_ACTIONS[cmd.action] === "high" && !this.trust.get(v.kid)?.strong) return { ...base, ok: false, code: "strong", detail: "refused: this needs a key that asks for the person (Face ID, fingerprint)" };
     const policy = await this.policy();
     if (!policy.allow.includes(cmd.action)) return { ...base, ok: false, code: "refused", detail: `refused: ${cmd.action} is not allowed on this computer` };
@@ -685,8 +704,19 @@ export interface CloudStatus {
 /** What did not reach the hub goes again after this long, and twice as long each time it fails again. */
 const RETRY_MS = 1_000;
 const RETRY_MOST_MS = 30_000;
-/** The device list, among the things that go again; the others are named by their project. */
+/** The device list and the answers, among the things that go again; the others are named by their project. */
 const DEVICES = "the device list";
+const ANSWERS = "the answer to a command";
+
+/** What became of a command, until the hub has it. */
+interface Answer {
+  to: string;
+  outcome: CommandOutcome;
+  /** How long it is worth sending: as long as the hub may have the command. None for one that was not taken: told once. */
+  until?: number;
+  /** On its way now. */
+  going?: boolean;
+}
 
 /** The node's clock for what goes again; the tests have their own. */
 export interface Pace {
@@ -725,6 +755,8 @@ export class CloudNode {
   /** What did not reach the hub, until it is tried again; and what was told about each. */
   private readonly held = new Set<string>();
   private readonly said = new Map<string, string>();
+  /** The answers the hub does not have yet, by their command. The commands themselves are done. */
+  private readonly answers = new Map<string, Answer>();
   /** The one timer for all of it: calls it off. */
   private retrying: (() => void) | null = null;
   private retryIn = RETRY_MS;
@@ -894,6 +926,8 @@ export class CloudNode {
     const keys = this.actions.projects().filter((p) => this.held.has(`${p.hubId}/keys`));
     this.held.clear();
     if (list) await this.attempt(DEVICES, () => this.lookAtDevices());
+    // Before all else: somebody waits for them, and not for long.
+    await this.answersAgain();
     // The board gives the key too, but another computer may be the one that publishes it.
     for (const p of keys) await this.attempt(`${p.hubId}/keys`, () => this.contentKey(p.hubId));
     await this.pushAll();
@@ -1070,6 +1104,7 @@ export class CloudNode {
         this.lastError = this.lastProblem = undefined;
         this.held.clear();
         this.retryIn = RETRY_MS;
+        await this.answersAgain();
         await this.leadTick();
         await this.pushAll();
         await this.publishAll();
@@ -1118,13 +1153,20 @@ export class CloudNode {
     }
     if (name !== "command") return;
     const outcome = await this.runner.run(value.envelope);
-    const { secret, ...said } = outcome;
+    const { secret, exp, again, ...said } = outcome;
     // A key does not belong in a log.
     if (secret) said.detail = "sent";
     await appendFile(this.files.log, JSON.stringify({ at: new Date().toISOString(), ...said }) + "\n", { mode: 0o600 }).catch(() => undefined);
     // The one who asked sees what became of it at once, not with the next change.
     if (outcome.ok && /^(?:manager|task)\./.test(outcome.action ?? "") && !secret) void this.publishAll();
-    if (outcome.jti && outcome.from) await this.answer(outcome.jti, outcome.from, outcome).catch((e: Error) => this.log(`cloud: could not answer a command: ${e.message}`));
+    if (!outcome.jti || !outcome.from) return;
+    // After each new connection the hub sends the commands again that it has no answer to. What this one did is
+    // on its way or waits to go; a refusal now would be taken for it.
+    if (again || this.answers.has(outcome.jti)) return;
+    const { ok, detail, code } = outcome;
+    const answer: Answer = { to: outcome.from, outcome: { ok, detail, ...(code && { code }) }, ...(exp !== undefined && { until: exp + CLOCK_SKEW_MS }) };
+    this.answers.set(outcome.jti, answer);
+    await this.answer(outcome.jti, answer);
   }
 
   /** The person changed the trust list, or an approval or revocation came: the keys follow at once, also what waits to go again. */
@@ -1135,10 +1177,41 @@ export class CloudNode {
     await this.publishAll();
   }
 
-  /** The outcome goes back signed by this computer and closed for the device that asked. */
-  private async answer(jti: string, to: string, outcome: CommandOutcome): Promise<void> {
+  /** Sends an answer. One that did not reach the hub goes again by itself, while the hub may still have its command. */
+  private async answer(jti: string, a: Answer): Promise<void> {
+    if (this.stopped || a.going) return;
+    a.going = true;
+    try {
+      await this.sendAnswer(jti, a);
+      this.answers.delete(jti);
+      this.said.delete(ANSWERS);
+    } catch (e) {
+      if (mayPass(e) && a.until !== undefined) this.again(ANSWERS, e as Error);
+      else {
+        // The hub does not know the command any more, has an answer, or does not take this one.
+        this.answers.delete(jti);
+        this.log(`cloud: could not answer a command: ${(e as Error).message}`);
+      }
+    } finally {
+      a.going = false;
+    }
+  }
+
+  private async answersAgain(): Promise<void> {
+    for (const [jti, a] of [...this.answers]) {
+      if (Date.now() <= (a.until ?? 0)) await this.answer(jti, a);
+      else if (!a.going && this.answers.delete(jti)) this.log("cloud: an answer to a command did not reach the hub in time");
+    }
+  }
+
+  /** The outcome goes back signed by this computer and closed for the device that asked, as the trust list says now. */
+  private async sendAnswer(jti: string, { to, outcome, until }: Answer): Promise<void> {
     const me = this.client.key;
-    let enc = this.trust.get(to)?.enc;
+    await this.trust.load();
+    const trusted = this.trust.get(to);
+    // Taken out since it asked: what its command did is not for it any more.
+    if (!trusted && until !== undefined) return;
+    let enc = trusted?.enc;
     if (!enc) {
       // Not trusted here (its command was refused): told so all the same, with the key it registered.
       const d = this.devices.find((x) => x.kid === to) ?? (await this.client.devices()).find((x) => x.kid === to);
