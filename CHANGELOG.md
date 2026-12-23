@@ -27,6 +27,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- The desktop app runs on **Electron 45.8.2** (it was 45.3.1), with the security fixes of the Chromium in it.
 - **A new logo**, in the black and white of the eye of Ra: a torn black flag with the Eye of Ra on it. The desktop app, the browser tab and the phone app (in progress) have it; in small sizes the flag carries a plain eye, so it can still be read at 16 pixels.
 - The phone app (in progress) has the desktop app's icon, and starts in the look of the eye of Ra.
 - Cloud (in progress): **only a computer, or a phone whose key asks for your fingerprint or face, can add and remove devices.** Somebody with your unlocked phone cannot let their own device in or throw your computer out. A phone can still take itself out, and a lost phone is removed on any of your computers. The phone app checks the same for its own list of computers. When you approve a second computer in Settings → Cloud, tick *That device is a computer*: the app does not take the device's word for it. Computers paired before are confirmed once in the same place; the list says which ones.
