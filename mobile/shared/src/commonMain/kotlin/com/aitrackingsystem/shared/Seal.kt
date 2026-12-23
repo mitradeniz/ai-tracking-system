@@ -54,6 +54,10 @@ private val B64 = Regex("^[A-Za-z0-9_-]*$")
 private val KID = Regex("^d_[A-Za-z0-9_-]{22}$")
 private val FILE = Regex("^[0-9a-f]{32}$")
 private val PROJECT = Regex("^[a-z0-9][a-z0-9-]{0,63}$")
+
+/** What a project's id looks like (protocol.md). It becomes part of an address. */
+internal fun isProjectId(s: String): Boolean = PROJECT.matches(s)
+
 private val JTI = Regex("^[A-Za-z0-9_-]{16,64}$")
 private val TYPES = setOf("command", "device.trust", "device.revoke", "auth")
 private val KINDS = setOf("node", "app", "browser")

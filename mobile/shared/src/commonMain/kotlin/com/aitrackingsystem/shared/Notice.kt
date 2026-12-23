@@ -23,8 +23,11 @@ enum class Say {
     /** Too many requests from this network, the computer's too: it is tried again by itself. */
     HubBusy,
 
-    /** The hub refused; "detail": its words. */
+    /** The hub refused. What it says about it is not shown: those would be somebody else's words in the app's own place. */
     HubRefused,
+
+    /** The hub has too much to do, or a fault of its own: it may take it in a while. */
+    HubLater,
 
     /** The hub took no device out: none that can approve others would be left. */
     NobodyLeft,

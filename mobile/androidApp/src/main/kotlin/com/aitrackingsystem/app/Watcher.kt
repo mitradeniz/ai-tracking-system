@@ -45,6 +45,7 @@ class Watcher : Service() {
             startForeground(Bell.WATCH_ID, runBlocking { app.bell.watching(app.model.state.value.link) })
         } catch (e: IllegalStateException) {
             // The system made it anew in the background and does not let it stay: until the app is opened, then.
+            runBlocking { app.bell.coverAll(ending = true) }
             stopSelf()
             return START_NOT_STICKY
         }
