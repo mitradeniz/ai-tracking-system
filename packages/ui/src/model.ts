@@ -1,7 +1,7 @@
 import { neededPermission, type NeededPermission } from "@aitrack/core";
 import type { Agent, BoardStatus, Reason, Task, TaskIssue, TaskSnapshot, TrackEvent } from "@aitrack/core";
 import { explainStep, modelLabel, parseLimitReason, REFUSED, watchKind, type RefusedStep, type WatchKind } from "@aitrack/core";
-import type { ChatRunner, ManagerRun, ManagerState, PersonMessage, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
+import type { ChatRunner, CloudView, HubProblem, ManagerRun, ManagerState, PersonMessage, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
 export interface Model {
@@ -149,6 +149,7 @@ export function localError(message: string, t: T): string {
   if (message.startsWith("That is this computer's own code")) return t("err_cloudOwnCode");
   if (message.startsWith("That device says its key asks for you")) return t("err_cloudStrong");
   if (/^(The hub: )?not an active device/.test(message)) return t("err_cloudPending");
+  if (/^(The hub: )?too many requests/.test(message)) return t("cloud_problem_busy");
   if (message.startsWith("The manager answered that message already")) return t("err_chatAnswered");
   if (message.startsWith("The manager is reading that message")) return t("err_chatReading");
   if (message.startsWith("Too many messages wait")) return t("err_chatFull");
@@ -167,6 +168,21 @@ export function localError(message: string, t: T): string {
     return how ? t("err_cliMissingHow", { name: m[1]!, install: how.install, login: how.login }) : t("err_cliMissing", { name: m[1]! });
   }
   return message;
+}
+
+/**
+ * What the cloud screen says when something is not as it should be: why this computer is not connected
+ * ("state"), and why the list of devices is not from now ("list"). The reason is said once.
+ */
+export function cloudNotes(view: CloudView, t: T, lang: string): { state?: string; list?: string } {
+  if (!view.enabled) return {};
+  const say = (problem: HubProblem | undefined, error: string | undefined) => (problem ? t(`cloud_problem_${problem}` as Key) : error && localError(error, t));
+  const online = view.status?.connected === true;
+  const state = online ? undefined : view.status?.error ? say(view.status.problem, view.status.error) : say(view.problem, view.error);
+  if (!view.error) return { ...(state && { state }) };
+  const why = say(view.problem, view.error);
+  const old = view.listedAt ? t("cloud_listOld", { time: formatTime(view.listedAt, lang) }) : t("cloud_listNone");
+  return { ...(state && { state }), list: why && why !== state ? `${why} ${old}` : old };
 }
 
 /** Messages the tracker writes itself when it runs a chat, shown in the UI language. */

@@ -9,7 +9,7 @@ import { deviceCode, encKeyOf, parseDeviceCode, type DeviceKind } from "@aitrack
 import { HttpError } from "../manager.ts";
 import type { LeadRole } from "./lead.ts";
 import { keysIn } from "./device-key.ts";
-import { deviceKey, HubClient, HubError, NodeFiles, readPolicy, type CloudConfig, type CloudNode, type CloudStatus, type Policy } from "./node.ts";
+import { deviceKey, HubClient, HubError, hubProblem, NodeFiles, readPolicy, type CloudConfig, type CloudNode, type CloudStatus, type DeviceKey, type HubProblem, type Policy } from "./node.ts";
 import { plainName, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 
 const ROLES: readonly LeadRole[] = ["first", "backup", "never"];
@@ -41,11 +41,36 @@ export interface CloudView {
   policy?: Policy;
   status?: CloudStatus;
   devices?: DeviceView[];
-  /** This computer's key or the hub's list could not be read: only what is trusted here is shown. */
+  /**
+   * This computer's key or the hub's list could not be read. The devices are then those of the last list
+   * (read at "listedAt"; without it there was none yet), and what is trusted here.
+   */
   error?: string;
+  problem?: HubProblem;
+  listedAt?: string;
+}
+
+/** The hub's devices as this process saw them last, and why there is no newer list. */
+interface Seen {
+  /** The hub and the key they are for: another one starts anew. */
+  of: string;
+  /** The look it comes from: one that was asked for earlier does not replace it. */
+  turn: number;
+  devices: HubDevice[];
+  at?: string;
+  /** The last look failed; the hub is not asked again before "until". */
+  failed?: { error: string; problem?: HubProblem; until: number; connected: boolean };
 }
 
 export class CloudAdmin {
+  /** After a look that failed the screen's next ones wait; and how long it waits for a hub that does not answer. */
+  readonly times = { pause: 15_000, answer: 6_000 };
+  private own: HubClient | null = null;
+  private seen: Seen | null = null;
+  private turn = 0;
+  /** Counts what the person changed: a list that was asked for before a change says nothing about it. */
+  private changes = 0;
+
   constructor(
     dataDir: string,
     /** The running node, when the app runs it; and what starts or stops it after a change. */
@@ -65,7 +90,49 @@ export class CloudAdmin {
   async client(): Promise<HubClient> {
     const config = await this.config();
     if (!config) throw new HttpError(409, "This computer is not set up for a hub yet.");
-    return new HubClient(config, await deviceKey(this.files));
+    return this.session(config, await deviceKey(this.files));
+  }
+
+  /**
+   * One session for all that is asked here: the running node's, or one kept while there is none. A new one
+   * each time would use up the hub's limit for this address, and push out the node's own (it keeps 20).
+   */
+  private session(config: CloudConfig, key: DeviceKey): HubClient {
+    const fits = (c: HubClient | null | undefined): c is HubClient => Boolean(c) && placeOf(c!.config, c!.key) === placeOf(config, key);
+    const running = this.app?.node()?.session;
+    if (fits(running)) return running;
+    if (!fits(this.own)) this.own = new HubClient(config, key);
+    return this.own;
+  }
+
+  /** The hub's devices, for the screen: asked each time, but after a failure only once in a while. */
+  private async look(config: CloudConfig, key: DeviceKey): Promise<Seen> {
+    const of = placeOf(config, key);
+    if (this.seen?.of !== of) this.seen = { of, turn: 0, devices: [] };
+    const seen = this.seen;
+    const connected = this.app?.node()?.status().connected === true;
+    // Waited for, unless the node has found the hub again.
+    if (seen.failed && Date.now() < seen.failed.until && (seen.failed.connected || !connected)) return seen;
+    const turn = (this.turn += 1);
+    const changes = this.changes;
+    const newest = () => changes === this.changes && turn > seen.turn;
+    try {
+      const devices = await this.hub(() => inTime(this.session(config, key).devices(), this.app ? this.times.answer : undefined));
+      if (newest()) Object.assign(seen, { turn, devices, at: new Date().toISOString(), failed: undefined });
+    } catch (e) {
+      const { message, cause } = e as Error;
+      const problem = hubProblem(cause);
+      if (newest()) seen.failed = { error: message, ...(problem && { problem }), until: Date.now() + this.times.pause, connected };
+    }
+    return seen;
+  }
+
+  /** The person changed something: the next look asks the hub at once, and what was done shows even if it fails. */
+  private changed(device?: HubDevice): void {
+    this.changes += 1;
+    if (!this.seen) return;
+    this.seen.failed = undefined;
+    if (device) this.seen.devices = [...this.seen.devices.filter((d) => d.kid !== device.kid), device];
   }
 
   /** Makes this computer's keys (once), registers it and turns the hub on for it. */
@@ -93,6 +160,7 @@ export class CloudAdmin {
     }
     await writeSecretJson(this.files.config, config);
     await this.app?.restart();
+    this.changed();
     return { kid: c.key.kid, state: plainName(r.state), code: await deviceCode(c.key.jwk) };
   }
 
@@ -100,9 +168,9 @@ export class CloudAdmin {
     try {
       return await work();
     } catch (e) {
-      if (e instanceof HubError) throw new HttpError(e.status >= 400 && e.status < 500 ? 409 : 502, `The hub: ${plainText(e.message)}`);
       if (e instanceof HttpError) throw e;
-      throw new HttpError(502, `The hub cannot be reached: ${plainText((e as Error).message)}`);
+      const said = e instanceof HubError ? new HttpError(e.status >= 400 && e.status < 500 ? 409 : 502, `The hub: ${plainText(e.message)}`) : new HttpError(502, `The hub cannot be reached: ${plainText((e as Error).message)}`);
+      throw Object.assign(said, { cause: e });
     }
   }
 
@@ -112,7 +180,6 @@ export class CloudAdmin {
     // Locked, or not there: the screen says so, and what is trusted here can still be taken out.
     const key = await deviceKey(this.files).catch((e: Error) => e);
     const trust = await this.trust();
-    const node = this.app?.node();
     const view: CloudView = {
       configured: true,
       enabled: config.enabled !== false,
@@ -122,7 +189,6 @@ export class CloudAdmin {
       keys: await keysIn(this.files),
       lead: config.lead ?? "first",
       policy: await readPolicy(this.files.policy),
-      ...(node && { status: node.status() }),
     };
     const nameOf = (kid: string) => trust.get(kid)?.name ?? kid;
     const trustedAs = (kid: string) => {
@@ -131,12 +197,13 @@ export class CloudAdmin {
     };
     let listed: HubDevice[] = [];
     if (view.enabled && !(key instanceof Error)) {
-      try {
-        listed = await this.hub(() => new HubClient(config, key).devices());
-      } catch (e) {
-        view.error = (e as Error).message;
-      }
+      const { devices, at, failed } = await this.look(config, key);
+      listed = devices;
+      if (at) view.listedAt = at;
+      if (failed) Object.assign(view, { error: failed.error, ...(failed.problem && { problem: failed.problem }) });
     }
+    const node = this.app?.node();
+    if (node) view.status = node.status();
     view.devices = listed.map((d) => ({ kid: d.kid, name: plainName(d.name), kind: plainName(d.kind) as DeviceKind, state: plainName(d.state), ...(d.strong && { strong: true }), ...(d.kid === view.kid && { me: true }), ...trustedAs(d.kid) }));
     // Trusted here, and the hub does not list it: shown, so the person can take it out.
     for (const t of trust.list()) if (!listed.some((d) => d.kid === t.kid)) view.devices.push({ kid: t.kid, name: t.name, kind: t.kind ?? "app", state: "unlisted", ...trustedAs(t.kid) });
@@ -182,6 +249,7 @@ export class CloudAdmin {
     const name = plainName(d.name);
     if (state === "pending") await this.hub(() => c.approve({ kid: d.kid, name, kind: d.kind, jwk: d.jwk, ...(strong && { strong }) }));
     await (await this.trust()).addLocal(d.jwk, name, { strong, kind: d.kind, enc });
+    this.changed({ ...d, state: "active" });
     await this.app?.node()?.trustChanged().catch(() => undefined);
     return { kid: d.kid, name, kind: d.kind, state: "active", trusted: { name, by: "you", ...(strong && { strong: true }) } };
   }
@@ -200,6 +268,8 @@ export class CloudAdmin {
     await (await this.trust()).remove(kid);
     try {
       await this.hub(() => c.revoke(kid));
+      const d = this.seen?.devices.find((x) => x.kid === kid);
+      this.changed(d && { ...d, state: "revoked" });
       return { hub: true };
     } catch (e) {
       return { hub: false, error: (e as Error).message };
@@ -214,10 +284,25 @@ export class CloudAdmin {
     if (patch.lead !== undefined && !ROLES.includes(patch.lead)) throw new HttpError(400, `"lead" is one of ${ROLES.join(", ")}.`);
     await writeSecretJson(this.files.config, { ...config, ...(patch.enabled !== undefined && { enabled: patch.enabled === true }), ...(patch.lead && { lead: patch.lead }) });
     await this.app?.restart();
+    this.changed();
   }
 
   get isSetUp(): boolean {
     return existsSync(this.files.config);
+  }
+}
+
+/** Which hub, and as whom. */
+const placeOf = (config: CloudConfig, key: DeviceKey) => JSON.stringify([config.hub, config.hubId, key.kid]);
+
+/** Not longer than this, for a screen that waits; what comes later is let go. */
+async function inTime<T>(work: Promise<T>, ms: number | undefined): Promise<T> {
+  if (ms === undefined) return work;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, late) => (timer = setTimeout(() => late(new DOMException("it does not answer", "TimeoutError")), ms)))]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
