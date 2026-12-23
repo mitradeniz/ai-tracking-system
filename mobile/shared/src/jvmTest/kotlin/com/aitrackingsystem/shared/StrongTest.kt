@@ -162,8 +162,8 @@ class StrongTest {
         private fun opened(body: String?): Triple<Envelope, Device, JsonObject>? {
             val e = Json.decodeFromJsonElement(Envelope.serializer(), Json.parseToJsonElement(body!!).jsonObject.getValue("envelope"))
             val d = devices[e.kid]?.takeIf { it.state == "active" } ?: return null
-            if (!macSealer.envelopeSignedBy(e, d.jwk)) return null
-            val p = Json.parseToJsonElement(Base64Url.decode(e.payload).decodeToString()).jsonObject
+            val p = macSealer.peek(e) ?: return null
+            if (macSealer.verify(e, { d.jwk }, text(p, "aud"), listOf(text(p, "typ")), nowMillis()).error != null) return null
             assertTrue(p.getValue("exp").jsonPrimitive.content.toLong() > nowMillis())
             return Triple(e, d, p)
         }

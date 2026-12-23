@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
@@ -53,10 +54,13 @@ private val B64 = Regex("^[A-Za-z0-9_-]*$")
 private val KID = Regex("^d_[A-Za-z0-9_-]{22}$")
 private val FILE = Regex("^[0-9a-f]{32}$")
 private val PROJECT = Regex("^[a-z0-9][a-z0-9-]{0,63}$")
+private val JTI = Regex("^[A-Za-z0-9_-]{16,64}$")
+private val TYPES = setOf("command", "device.trust", "device.revoke", "auth")
+private val KINDS = setOf("node", "app", "browser")
 
-private fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
+internal fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-private fun JsonObject.number(name: String): Long? = (this[name] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
+internal fun JsonObject.number(name: String): Long? = (this[name] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
 
 /** Opens and closes with the phone's own keys. Nothing here throws on bad input: it gives null. */
 class Sealer(private val crypto: DeviceCrypto, val kid: String) {
@@ -70,21 +74,59 @@ class Sealer(private val crypto: DeviceCrypto, val kid: String) {
         false
     }
 
-    /** An envelope's signature, by this key (its content is still to be checked). */
-    fun envelopeSignedBy(e: Envelope, jwk: Jwk): Boolean =
-        e.v == 1 && e.alg == "ES256" && e.payload.length <= Protocol.MAX_PAYLOAD_CHARS && signedBy(jwk, e.kid, e.sig, Protocol.CONTEXT + e.payload)
+    /** An envelope's shape, or a record's; nothing about its signature. */
+    private fun shaped(e: Envelope): Boolean =
+        e.v == 1 && e.alg == "ES256" && KID.matches(e.kid) && e.payload.isNotEmpty() && e.payload.length <= Protocol.MAX_PAYLOAD_CHARS && e.sig.length == 86 && listOf(e.payload, e.sig).all { t -> runCatching { Base64Url.decode(t) }.isSuccess }
+
+    /** The payload, read without checking the signature: to put envelopes in order, never to act on one. */
+    fun peek(e: Envelope): JsonObject? = if (shaped(e)) Payload.read(e.payload)?.takeIf(::says) else null
+
+    private fun says(p: JsonObject): Boolean {
+        val body = p["body"] as? JsonObject ?: return false
+        if (p.text("typ") !in TYPES || p.text("jti")?.let { JTI.matches(it) } != true || p.number("iat") == null || p.number("exp") == null || p.text("aud").isNullOrEmpty()) return false
+        return when (p.text("typ")) {
+            "device.revoke" -> body.text("kid")?.let { KID.matches(it) } == true
+            "device.trust" -> {
+                val d = body["device"] as? JsonObject ?: return false
+                val strong = d["strong"]
+                val jwk = d["jwk"] as? JsonObject ?: return false
+                (strong == null || strong is JsonPrimitive && !strong.isString && strong.booleanOrNull != null) && d.text("name") != null && d.text("kind") in KINDS &&
+                    d.text("kid") == runCatching { deviceId(Jwk(jwk.text("kty")!!, jwk.text("crv")!!, jwk.text("x")!!, jwk.text("y")!!)) }.getOrNull()
+            }
+            else -> true
+        }
+    }
+
+    /**
+     * Checks an envelope in the order of docs/cloud/protocol.md, with the words of packages/core/src/cloud.ts.
+     * "stored": an approval or a revocation that the hub kept; it may have expired since.
+     */
+    fun verify(e: Envelope, jwkOf: (String) -> Jwk?, aud: String, types: List<String>, now: Long, stored: Boolean = false): Checked {
+        fun no(why: String) = Checked(null, why)
+        if (!shaped(e)) return no("malformed envelope")
+        val jwk = jwkOf(e.kid) ?: return no("unknown or untrusted key")
+        if (runCatching { deviceId(jwk) }.getOrNull() != e.kid) return no("key does not match its id")
+        if (!signedBy(jwk, e.kid, e.sig, Protocol.CONTEXT + e.payload)) return no("bad signature")
+        val p = peek(e) ?: return no("malformed payload")
+        val (iat, exp) = p.number("iat")!! to p.number("exp")!!
+        val typ = p.text("typ")
+        return when {
+            typ !in types || stored && typ != "device.trust" && typ != "device.revoke" -> no("unexpected type $typ")
+            p.text("aud") != aud -> no("not for this device")
+            exp < now && !stored -> no("expired")
+            // Not a revocation: a clock that is ahead is no reason to go on trusting whoever was taken out.
+            iat > now + Protocol.CLOCK_SKEW_MS && !(stored && typ == "device.revoke") -> no("issued in the future")
+            exp <= iat || exp - iat > Protocol.MAX_VALIDITY_MS -> no("validity too long")
+            else -> Checked(p, null)
+        }
+    }
 
     /** A record's body when this key signed it and it is of this type. */
     fun openRecord(record: Envelope?, jwk: Jwk?, typ: String, now: Long): JsonObject? {
-        if (record == null || jwk == null || record.v != 1 || record.alg != "ES256" || record.payload.length > Protocol.MAX_PAYLOAD_CHARS) return null
-        if (!signedBy(jwk, record.kid, record.sig, Protocol.RECORD_CONTEXT + record.payload)) return null
-        return try {
-            val p = json.parseToJsonElement(Base64Url.decode(record.payload).decodeToString()).jsonObject
-            val iat = p.number("iat") ?: return null
-            if (p.text("typ") != typ || iat > now + Protocol.CLOCK_SKEW_MS) null else p["body"] as? JsonObject
-        } catch (e: Exception) {
-            null
-        }
+        if (record == null || jwk == null || !shaped(record) || !signedBy(jwk, record.kid, record.sig, Protocol.RECORD_CONTEXT + record.payload)) return null
+        val p = Payload.read(record.payload) ?: return null
+        val iat = p.number("iat") ?: return null
+        return if (p.text("typ") != typ || iat > now + Protocol.CLOCK_SKEW_MS) null else p["body"] as? JsonObject
     }
 
     /** The encryption key a device states in a record that it signed itself. */

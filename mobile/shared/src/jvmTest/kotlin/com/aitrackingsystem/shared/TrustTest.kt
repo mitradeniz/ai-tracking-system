@@ -158,8 +158,8 @@ class TrustTest {
 
     @Test
     fun onlyASignedWordMakesAComputer() {
-        // The hub calls each of them a computer (listed); their approvals do not say so, or not as a yes.
-        for ((i, approval) in listOf(mac.approves(tablet, now - 900), mac.approves(tablet, now - 900, kind = null), mac.approves(tablet, now - 900, strong = false), mac.approves(tablet, now - 900, strong = "true"), mac.approves(tablet, now - 900, "NODE")).withIndex()) {
+        // The hub calls each of them a computer (listed); their approvals do not say so.
+        for ((i, approval) in listOf(mac.approves(tablet, now - 900), mac.approves(tablet, now - 900, "browser"), mac.approves(tablet, now - 900, strong = false)).withIndex()) {
             prefs.map.clear()
             val trust = paired()
             trust.sync(listOf(listed(mac), listed(tablet, approval)), now)
@@ -167,6 +167,13 @@ class TrustTest {
             trust.hears(tablet.approves(stranger, now - 800, "node"), tablet.revokes(mac, now - 700))
             assertEquals(setOf("Mac mini", "tablet"), trust.names(), "approval $i")
             assertEquals(setOf("Mac mini"), trust.computers(), "approval $i")
+        }
+        // One that says it in another way than a yes or no, or not at all, is none.
+        for ((i, approval) in listOf(mac.approves(tablet, now - 900, kind = null), mac.approves(tablet, now - 900, strong = "true"), mac.approves(tablet, now - 900, "NODE")).withIndex()) {
+            prefs.map.clear()
+            val trust = paired()
+            trust.sync(listOf(listed(mac), listed(tablet, approval), listed(macbook, mac.approves(macbook, now - 800, "node"))), now)
+            assertEquals(setOf("Mac mini", "MacBook"), trust.names(), "approval $i")
         }
     }
 
@@ -186,11 +193,67 @@ class TrustTest {
         assertEquals(setOf("Mac mini", "MacBook"), trust.names())
         trust.hears(macbook.revokes(macbook, now - 700))
         assertEquals(setOf("Mac mini"), trust.names())
-        // Its old approval does not bring it back; a new one by the computer does.
-        trust.hears(mac.approves(tablet, now - 900))
+        // No approval brings it back, whatever the time in it: the hub lets no key in twice.
+        trust.hears(mac.approves(tablet, now - 900), mac.approves(tablet, now - 600), mac.approves(tablet, now + 50_000))
         assertNull(trust.any(tablet))
-        trust.hears(mac.approves(tablet, now - 600))
-        assertNotNull(trust.any(tablet))
+        assertNull(PhoneTrust(prefs, me.sealer).also { it.hears(mac.approves(tablet, now)) }.any(tablet))
+        // Only the person does: they type the computer's code again.
+        assertNotNull(trust.addByCode(listOf(listed(macbook)), macbook.code, now))
+        assertEquals(setOf("Mac mini", "MacBook"), trust.names())
+    }
+
+    private fun minutes(n: Int) = now + n * 60_000L
+
+    @Test
+    fun aRevocationCountsWhateverTheClockItWasSignedBy() {
+        // Approved by a clock that is ahead, taken out by one that is behind: in whichever order it hears of them.
+        for (order in listOf(listOf(0, 1), listOf(1, 0))) {
+            prefs.map.clear()
+            val trust = paired()
+            val said = listOf(mac.approves(macbook, now, "node"), mac.revokes(macbook, minutes(-4)))
+            for (i in order) trust.hears(said[i])
+            assertEquals(setOf("Mac mini"), trust.names(), "$order")
+        }
+        // Signed "later" than this phone's clock says: whoever was lost is out now.
+        val trust = paired()
+        trust.hears(mac.approves(macbook, minutes(-1), "node"), mac.revokes(macbook, minutes(10)))
+        assertNull(trust.any(macbook))
+        // The computer whose code was typed: only what is clearly from before that does not count.
+        assertNotNull(trust.addByCode(listOf(listed(macbook)), macbook.code, now))
+        trust.hears(mac.revokes(macbook, minutes(-10)))
+        assertNotNull(trust.any(macbook))
+        trust.hears(mac.revokes(macbook, minutes(-4)))
+        assertNull(trust.any(macbook))
+    }
+
+    @Test
+    fun whoeverCameInIsHeardAtOnceAlsoWithAClockThatIsBehind() {
+        val trust = paired()
+        trust.hears(mac.approves(macbook, now, "node"), macbook.approves(tablet, minutes(-3)))
+        assertEquals(setOf("Mac mini", "MacBook", "tablet"), trust.names())
+    }
+
+    @Test
+    fun aListThatCannotBeReadTrustsNobodyAndForgetsNobody() {
+        for (text in listOf("", "{", "null", "[]", """{"computers":{}}""", """{"computers":[],"gone":{"${tablet.kid}":"yesterday"}}""")) {
+            prefs.map.clear()
+            prefs.map["trust"] = text
+            val trust = PhoneTrust(prefs, me.sealer)
+            // Nothing the hub says changes it.
+            trust.hears(mac.approves(tablet, minutes(-10)), mac.revokes(macbook, minutes(-9)))
+            assertEquals(emptySet(), trust.names())
+            assertEquals(text, prefs.map["trust"])
+            // The person types the computer's code: who was taken out before that is not known, so no approval from before counts.
+            assertNotNull(trust.addByCode(listOf(listed(mac)), mac.code, now))
+            assertEquals(text, prefs.map["trust.old"])
+            for (t in listOf(trust, PhoneTrust(prefs, me.sealer))) {
+                t.hears(mac.approves(tablet, minutes(-10)), mac.approves(macbook, minutes(1), "node"))
+                assertEquals(setOf("Mac mini"), t.names(), text)
+            }
+            val later = PhoneTrust(prefs, me.sealer)
+            later.sync(listOf(listed(macbook, approval = mac.approves(macbook, minutes(20), "node"))), minutes(20))
+            assertEquals(setOf("Mac mini", "MacBook"), later.names())
+        }
     }
 
     @Test

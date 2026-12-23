@@ -283,8 +283,13 @@ func TestSetupPairingAndSignIn(t *testing.T) {
 	other := h.newDevice()
 	other.register("app", "")
 	forged := owner.sign(envelope.TypeTrust, "*", map[string]any{"device": map[string]any{"kid": other.kid, "name": "x", "kind": "app", "jwk": late.jwk}}, time.Minute)
-	if status, out := h.call("POST", "/v1/devices/approve", owner.token, map[string]any{"envelope": forged}); status != 409 {
+	if status, out := h.call("POST", "/v1/devices/approve", owner.token, map[string]any{"envelope": forged}); status != 400 || out["error"] != "malformed payload" {
 		t.Fatalf("approval with another key: %d %v", status, out)
+	}
+	// Nor another kind than it registered.
+	differs := owner.sign(envelope.TypeTrust, "*", map[string]any{"device": map[string]any{"kid": other.kid, "name": "x", "kind": "node", "jwk": other.jwk}}, time.Minute)
+	if status, out := h.call("POST", "/v1/devices/approve", owner.token, map[string]any{"envelope": differs}); status != 409 {
+		t.Fatalf("approval as a computer: %d %v", status, out)
 	}
 	// Only with one's own key: the node cannot pass off the owner's envelope.
 	env := owner.sign(envelope.TypeTrust, "*", map[string]any{"device": map[string]any{"kid": other.kid, "name": "x", "kind": "app", "jwk": other.jwk}}, time.Minute)

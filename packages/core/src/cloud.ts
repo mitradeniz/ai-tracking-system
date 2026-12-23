@@ -10,7 +10,8 @@
  * platform API is converted). Uses only WebCrypto, so the same code runs in Node and in a browser.
  */
 
-import { B64URL, buf, fromBase64url, randomBytes, subtle, toBase64url, utf8, type CryptoKeyLike, type CryptoKeyPairLike } from "./webcrypto.ts";
+import { isObject, readPayload } from "./payload.ts";
+import { buf, fromBase64url, isBase64url, randomBytes, subtle, toBase64url, utf8, type CryptoKeyLike, type CryptoKeyPairLike } from "./webcrypto.ts";
 
 export { fromBase64url, toBase64url };
 export type { CryptoKeyLike, CryptoKeyPairLike, JwkLike } from "./webcrypto.ts";
@@ -106,17 +107,25 @@ export interface DeviceRevokeBody {
 export type DeviceKind = "node" | "app" | "browser";
 export const DEVICE_KINDS: readonly DeviceKind[] = ["node", "app", "browser"];
 
-/** A P-256 public key in JWK form, checked (32-byte coordinates). */
+const P = 2n ** 256n - 2n ** 224n + 2n ** 192n + 2n ** 96n - 1n;
+const B = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn;
+const coordinate = (text: string) => fromBase64url(text).reduce((n, byte) => (n << 8n) | BigInt(byte), 0n);
+
+/**
+ * A P-256 public key in JWK form, checked: 32-byte coordinates of a point on the curve. With any other
+ * point the key does nothing but fail where it is used, which is too late: with a device's encryption
+ * key that is when something is closed for all devices.
+ */
 export function validJwk(value: unknown): value is PublicJwk {
-  if (!value || typeof value !== "object") return false;
-  const o = value as Record<string, unknown>;
-  if (o.kty !== "EC" || o.crv !== "P-256" || typeof o.x !== "string" || typeof o.y !== "string") return false;
-  try {
-    return fromBase64url(o.x).length === 32 && fromBase64url(o.y).length === 32;
-  } catch {
-    return false;
-  }
+  if (!isObject(value) || value.kty !== "EC" || value.crv !== "P-256") return false;
+  const { x: a, y: b } = value;
+  if (!isBase64url(a) || !isBase64url(b) || a.length !== 43 || b.length !== 43) return false;
+  const [x, y] = [coordinate(a), coordinate(b)];
+  return x < P && y < P && (y * y - (x * x * x - 3n * x + B)) % P === 0n;
 }
+
+/** Whether this has the form of a device's id. */
+const isDeviceId = (value: unknown): value is string => typeof value === "string" && /^d_[A-Za-z0-9_-]{22}$/.test(value);
 
 /** Only the public parts, in a fixed order. */
 export function publicJwk(jwk: PublicJwk): PublicJwk {
@@ -219,27 +228,29 @@ export async function signEnvelope<B>(privateKey: CryptoKeyLike, kid: string, pa
 export function parseEnvelope(value: unknown): Envelope | null {
   if (!value || typeof value !== "object") return null;
   const o = value as Record<string, unknown>;
-  if (o.v !== 1 || o.alg !== "ES256") return null;
-  if (typeof o.kid !== "string" || !/^d_[A-Za-z0-9_-]{22}$/.test(o.kid)) return null;
-  if (typeof o.payload !== "string" || !o.payload || o.payload.length > MAX_PAYLOAD_CHARS || !B64URL.test(o.payload)) return null;
-  if (typeof o.sig !== "string" || !B64URL.test(o.sig) || o.sig.length !== 86) return null;
+  if (o.v !== 1 || o.alg !== "ES256" || !isDeviceId(o.kid)) return null;
+  if (!o.payload || !isBase64url(o.payload) || o.payload.length > MAX_PAYLOAD_CHARS) return null;
+  if (!isBase64url(o.sig) || o.sig.length !== 86) return null;
   return { v: 1, alg: "ES256", kid: o.kid, payload: o.payload, sig: o.sig };
 }
 
 /** The payload, read without checking the signature (to route an envelope, never to act on it). */
 export function peekPayload(envelope: Envelope): EnvelopePayload | null {
-  try {
-    const p = JSON.parse(new TextDecoder().decode(fromBase64url(envelope.payload))) as Record<string, unknown>;
-    if (!p || typeof p !== "object") return null;
-    if (!ENVELOPE_TYPES.includes(p.typ as EnvelopeType)) return null;
-    if (typeof p.jti !== "string" || p.jti.length < 16 || p.jti.length > 64) return null;
-    if (typeof p.iat !== "number" || typeof p.exp !== "number" || !Number.isFinite(p.iat) || !Number.isFinite(p.exp)) return null;
-    if (typeof p.aud !== "string" || !p.aud) return null;
-    if (!p.body || typeof p.body !== "object" || Array.isArray(p.body)) return null;
-    return p as unknown as EnvelopePayload;
-  } catch {
-    return null;
-  }
+  const p = readPayload(envelope.payload);
+  if (!p || !ENVELOPE_TYPES.includes(p.typ as EnvelopeType)) return null;
+  if (typeof p.jti !== "string" || !/^[A-Za-z0-9_-]{16,64}$/.test(p.jti)) return null;
+  // Whole numbers from 0 (readPayload).
+  if (typeof p.iat !== "number" || typeof p.exp !== "number") return null;
+  if (typeof p.aud !== "string" || !p.aud || !isObject(p.body)) return null;
+  if (p.typ === "device.revoke" && !isDeviceId(p.body.kid)) return null;
+  if (p.typ === "device.trust" && !isDevice(p.body.device)) return null;
+  return p as unknown as EnvelopePayload;
+}
+
+/** The device in an approval, all of it: what is missing or of another kind is not guessed. Its id is checked with the signature. */
+function isDevice(value: unknown): value is DeviceTrustBody["device"] {
+  if (!isObject(value) || !isDeviceId(value.kid) || typeof value.name !== "string" || !validJwk(value.jwk)) return false;
+  return DEVICE_KINDS.includes(value.kind as DeviceKind) && (value.strong === undefined || typeof value.strong === "boolean");
 }
 
 /** Envelope ids already accepted, kept until they expire: the same envelope is never accepted twice. */
@@ -271,11 +282,17 @@ export interface VerifyOptions {
   seen?: NonceCache;
   /**
    * An approval or a revocation kept by the hub, read later: it may have expired since. Only for
-   * those two; whoever takes them has to keep their order (iat) and remember what was revoked.
+   * those two; whoever takes them has to remember what was revoked.
    */
   stored?: boolean;
   allowBroadcast?: boolean;
 }
+
+/**
+ * What verifyEnvelope says of an envelope that comes at the wrong time, and has nothing else wrong with it so
+ * far: the signer did sign it, for this device.
+ */
+export const WRONG_TIME: readonly string[] = ["expired", "issued in the future", "validity too long"];
 
 export type Verified<B = unknown> = { ok: true; kid: string; payload: EnvelopePayload<B> } | { ok: false; error: string };
 
@@ -293,7 +310,7 @@ export async function verifyEnvelope<B = unknown>(
   if (!envelope) return { ok: false, error: "malformed envelope" };
   const jwk = await keyOf(envelope.kid);
   if (!jwk) return { ok: false, error: "unknown or untrusted key" };
-  if ((await deviceId(jwk)) !== envelope.kid) return { ok: false, error: "key does not match its id" };
+  if (!validJwk(jwk) || (await deviceId(jwk)) !== envelope.kid) return { ok: false, error: "key does not match its id" };
   let good = false;
   try {
     const key = await importPublicJwk(jwk);
@@ -304,11 +321,16 @@ export async function verifyEnvelope<B = unknown>(
   if (!good) return { ok: false, error: "bad signature" };
   const payload = peekPayload(envelope);
   if (!payload) return { ok: false, error: "malformed payload" };
+  if (payload.typ === "device.trust") {
+    const { device } = payload.body as DeviceTrustBody;
+    if ((await deviceId(device.jwk)) !== device.kid) return { ok: false, error: "malformed payload" };
+  }
   if (!options.types.includes(payload.typ)) return { ok: false, error: `unexpected type ${payload.typ}` };
   if (payload.aud !== options.aud && !(options.allowBroadcast && payload.aud === "*")) return { ok: false, error: "not for this device" };
   if (options.stored && payload.typ !== "device.trust" && payload.typ !== "device.revoke") return { ok: false, error: `unexpected type ${payload.typ}` };
   if (payload.exp < now && !options.stored) return { ok: false, error: "expired" };
-  if (payload.iat > now + CLOCK_SKEW_MS) return { ok: false, error: "issued in the future" };
+  // Not a revocation: a clock that is ahead is no reason to go on trusting whoever was taken out.
+  if (payload.iat > now + CLOCK_SKEW_MS && !(options.stored && payload.typ === "device.revoke")) return { ok: false, error: "issued in the future" };
   if (payload.exp <= payload.iat || payload.exp - payload.iat > MAX_ENVELOPE_MS) return { ok: false, error: "validity too long" };
   if (options.seen) {
     if (options.seen.has(payload.jti, now)) return { ok: false, error: "replayed" };

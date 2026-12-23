@@ -50,8 +50,18 @@ export function toBase64url(bytes: Uint8Array): string {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+/**
+ * Whether this is base64url, in the one spelling its bytes have: the last character can hold bits that are
+ * no part of them, and those are 0.
+ */
+export function isBase64url(text: unknown): text is string {
+  if (typeof text !== "string" || !B64URL.test(text)) return false;
+  const rest = text.length % 4;
+  return rest === 0 || (rest === 2 && /[AQgw]$/.test(text)) || (rest === 3 && /[AEIMQUYcgkosw048]$/.test(text));
+}
+
 export function fromBase64url(text: string): Uint8Array {
-  if (!B64URL.test(text) || text.length % 4 === 1) throw new Error("Not base64url.");
+  if (!isBase64url(text)) throw new Error("Not base64url.");
   const bin = atob(text.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (text.length % 4)) % 4));
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
