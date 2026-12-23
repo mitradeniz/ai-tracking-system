@@ -94,7 +94,7 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
   afterAll(async () => {
     for (const p of sleepers) p.kill("SIGKILL");
     await app?.close();
-    hub?.stop();
+    await hub?.stop();
     for (const k of ["AITRACK_NO_LOGIN_SHELL", "FAKE_FORMAT", "FAKE_SCENARIO"]) if (before[k] === undefined) delete process.env[k];
       else process.env[k] = before[k];
   });

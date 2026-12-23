@@ -78,7 +78,7 @@ describe.skipIf(!go)("what a phone can open on the hub", () => {
   }, 120_000);
   afterAll(async () => {
     await app?.close();
-    hub?.stop();
+    await hub?.stop();
     await rm(dir, { recursive: true, force: true });
   });
 
@@ -173,7 +173,7 @@ describe.skipIf(!go)("the projects a policy names", () => {
   }, 120_000);
   afterEach(() => node?.stop());
   afterAll(async () => {
-    hub?.stop();
+    await hub?.stop();
     await rm(dir, { recursive: true, force: true });
   });
 

@@ -101,7 +101,7 @@ describe.skipIf(!go)("a device that was taken out, and a hub that does not tell 
   }, 120_000);
   afterEach(() => running.splice(0).forEach((n) => n.stop()));
   afterAll(async () => {
-    hub?.stop();
+    await hub?.stop();
     await rm(dir, { recursive: true, force: true });
   });
 

@@ -34,7 +34,7 @@ describe.skipIf(!go)("Settings → Cloud and the hub's limit", () => {
   afterAll(async () => {
     await app?.close();
     between?.stop();
-    hub?.stop();
+    await hub?.stop();
   });
 
   it("does not sign in again however long the screen is open", { timeout: 60_000 }, async () => {
@@ -83,7 +83,7 @@ describe.skipIf(!go)("Settings → Cloud", () => {
   afterAll(async () => {
     await app?.close();
     between?.stop();
-    hub?.stop();
+    await hub?.stop();
   });
 
   it("shows a device as approved, trusted, not trusted and revoked at once, also when the hub refuses the next look", { timeout: 30_000 }, async () => {

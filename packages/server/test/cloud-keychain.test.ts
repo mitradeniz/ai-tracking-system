@@ -659,7 +659,7 @@ describe.skipIf(process.platform !== "darwin")("with a real Keychain, made for t
       app = null;
     });
     afterAll(async () => {
-      hub?.stop();
+      await hub?.stop();
       await rm(hubDir, { recursive: true, force: true });
     });
 

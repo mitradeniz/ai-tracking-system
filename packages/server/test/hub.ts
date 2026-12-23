@@ -1,6 +1,6 @@
 /** The real Go hub and a phone, for the tests that need them: built here when Go is installed. */
 
-import { execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { createServer as createHttpServer, request } from "node:http";
 import { createServer } from "node:net";
@@ -39,6 +39,22 @@ export const until = async (check: () => boolean | Promise<boolean>, ms = 8000, 
     await new Promise((r) => setTimeout(r, every));
   }
 };
+
+/**
+ * Ends a program, and is done when it is gone: until then it may still write into its folder. At once for one that
+ * has ended already. One that does not end in time is ended by force: a hook has 10 seconds, and nobody waits for good.
+ */
+export async function end(child: ChildProcess, ms = 5000): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const gone = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  child.kill();
+  const late = setTimeout(() => {
+    console.warn(`${child.spawnfile} did not end in ${ms} ms: ended by force`);
+    child.kill("SIGKILL");
+  }, ms);
+  await gone;
+  clearTimeout(late);
+}
 
 /** What is written in a text, and in the base64url parts of it (an envelope's payload is one), two deep. */
 export function readable(text: string, deep = 2): string {
@@ -110,7 +126,8 @@ export async function startHub(dir: string, openLimit = 1000) {
   return {
     url,
     setupCode: (await readFile(path.join(data, "setup-code"), "utf8")).trim(),
-    stop: () => hub.kill(),
+    /** Wait for it before the folder is removed, or a hub is started in it again. */
+    stop: () => end(hub),
     /** Everything the hub wrote to its disk, as one text. */
     disk: () => disk(),
     /** A phone as the tests see it: its own files, its keys, and what it can read. */
