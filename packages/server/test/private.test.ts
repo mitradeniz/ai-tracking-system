@@ -13,6 +13,9 @@ import { writeFileAtomic, writePrivateAtomic } from "../src/store.ts";
 
 // Other users of the computer do not read the projects from the app's files either.
 
+// No question to the person's own shell where programs are: it may take seconds.
+process.env.AITRACK_NO_LOGIN_SHELL = "1";
+
 const project = ProjectFileSchema.parse({
   format: "aitrack",
   version: 1,
@@ -88,7 +91,8 @@ describe("a new data folder", () => {
     for (const [name, mode] of Object.entries(found)) expect(mode, name).toBe((await stat(path.join(data, name))).isDirectory() ? "700" : "600");
     // The project's own file is as it was.
     expect(await rights(file)).toBe("644");
-  });
+    // Longer than the wait above, which says what is missing.
+  }, 20_000);
 
   it("gets the launcher's files closed too", async () => {
     await mkdir(data);
