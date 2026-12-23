@@ -325,6 +325,20 @@ const SIGN_IN_PAUSE_MS = 5_000;
 /** Whether the hub may take the same thing later: it asked to wait, was not there, or this computer's session was over. */
 const mayPass = (e: unknown): boolean => !(e instanceof HubError) || e.status >= 500 || [401, 408, 425, 429].includes(e.status);
 
+/**
+ * Ends a wait when its signal says so. fetch does that by itself, but not always: Node 22 forgets the signal
+ * of a request that must not be redirected once it collects garbage (nodejs/undici#4627).
+ */
+function heeding<T>(signal: AbortSignal | null | undefined, work: Promise<T>): Promise<T> {
+  if (!signal) return work;
+  return new Promise<T>((done, failed) => {
+    const stop = () => failed(signal.reason as Error);
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+    work.then(done, failed).finally(() => signal.removeEventListener("abort", stop));
+  });
+}
+
 /** Talks to the hub as this computer: one session, renewed when the hub has ended it. */
 export class HubClient {
   private token: string | null = null;
@@ -357,7 +371,11 @@ export class HubClient {
 
   private async ask(p: string, init: RequestInit): Promise<Response> {
     const before = Date.now();
-    const res = await this.fetchImpl(this.url(p), init);
+    const { signal } = init;
+    const answer = this.fetchImpl(this.url(p), init);
+    // One that comes after all is closed: nobody reads it.
+    if (signal) answer.then((late) => (signal.aborted && !late.bodyUsed ? late.body?.cancel() : undefined)).catch(() => undefined);
+    const res = await heeding(signal, answer);
     const off = clockOff(res.headers.get("date"), before, Date.now());
     if (off !== undefined) {
       const wrong = this.wrongClock !== undefined;
@@ -371,15 +389,16 @@ export class HubClient {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (auth && !this.token) await this.signIn();
       const token = this.token;
+      const signal = AbortSignal.timeout(p.includes("/files/") ? 120_000 : 20_000);
       const res = await this.ask(p, {
         method,
         headers: { "content-type": "application/json", ...(auth && token && { authorization: `Bearer ${token}` }) },
         ...(body !== undefined && { body: JSON.stringify(body) }),
         // A redirect would take the session's token somewhere else.
         redirect: "error",
-        signal: AbortSignal.timeout(p.includes("/files/") ? 120_000 : 20_000),
+        signal,
       });
-      const json = (await res.json().catch(() => ({}))) as T & { error?: string };
+      const json = (await heeding(signal, res.json()).catch(() => ({}))) as T & { error?: string };
       if (res.status === 401 && auth && attempt === 0) {
         // Another request may have renewed it meanwhile: that session stays.
         if (this.token === token) this.token = null;
@@ -484,7 +503,7 @@ export class HubClient {
    * The hub's events, to be read with readEvents, also some time later. A reader and not the body: Node
    * ends a response that nobody reads yet when it collects garbage, and the connection would be over.
    */
-  async stream(query: string, signal?: AbortSignal): Promise<ReadableStreamDefaultReader<Uint8Array>> {
+  async stream(query: string, signal?: AbortSignal): Promise<Pick<ReadableStreamDefaultReader<Uint8Array>, "read">> {
     if (!this.token) await this.signIn();
     const token = this.token;
     const open = () => this.ask(`v1/stream${query}`, { headers: { authorization: `Bearer ${this.token}`, accept: "text/event-stream" }, redirect: "error", signal });
@@ -494,7 +513,10 @@ export class HubClient {
       res = await open();
     }
     if (!res.ok || !res.body) throw new HubError(res.status, `stream: HTTP ${res.status}`);
-    return res.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
+    const body = res.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
+    // Called off, it is closed as well: the hub does not go on sending to nobody.
+    signal?.addEventListener("abort", () => void body.cancel().catch(() => undefined), { once: true });
+    return { read: () => heeding(signal, body.read()) };
   }
 }
 

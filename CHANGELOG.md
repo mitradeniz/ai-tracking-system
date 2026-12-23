@@ -26,6 +26,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **A dead connection to the hub is given up on Node 22 too** (`aitrack serve`): after the computer woke up, or after a minute without a word from the hub, the app could go on listening to a connection that brought nothing more, and orders from the phone waited for minutes. Node 22 can forget that a request was called off; the app no longer relies on it. The desktop app has a newer Node without this fault.
 - **A text left unsent in a chat's Terminal window stays out of the app's messages**: it used to go out in front of the next one, and a single `!` made a shell command of it. The app now looks at the window's input line first, puts what stands there aside and lets it come back after the message. When that cannot be done (somebody is typing, two texts wait there, another view is open), the message is not sent and the app says why.
 - **A message that ends in `@/a/path` or `\` is sent at once** to a chat in a Terminal window; before, it stayed in the input line and went out with the next one.
 - **Claude Code's new "Trust this folder?" question** (2.1.357) is answered in a chat's Terminal window as the old one was: yes for the folders the chat was given, any other folder is yours to answer. In a git repository Claude Code asks about the whole repository; for a chat that works in a part or a worktree of it, that is yours too.
