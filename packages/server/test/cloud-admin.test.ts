@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -226,21 +226,30 @@ describe.skipIf(!go)("Settings → Cloud", () => {
     await writeFile(path.join(at, "device.json"), JSON.stringify({ kid: "d_x", keychain: { account: "d_x", file: path.join(dir, "none.keychain-db") } }));
     await writeFile(path.join(at, "config.json"), JSON.stringify({ hub: new URL(between.url).href, hubId: "hub.test", name: "Copied", enabled: true }));
     const other = await startServer({ port: 0, dataDir: data, projects: [], watch: false, controlToken: TOKEN });
-    const call = async (method: string, p: string, body?: unknown) =>
-      (await (await fetch(`${other.url}${p}`, { method, headers: { "content-type": "application/json", "x-aitrack-token": TOKEN }, ...(body !== undefined && { body: JSON.stringify(body) }) })).json()) as CloudView & { state?: string };
+    const send = (method: string, p: string, body?: unknown, token = TOKEN) => fetch(`${other.url}${p}`, { method, headers: { "content-type": "application/json", ...(token && { "x-aitrack-token": token }) }, ...(body !== undefined && { body: JSON.stringify(body) }) });
+    const call = async (method: string, p: string, body?: unknown) => (await (await send(method, p, body)).json()) as CloudView & { state?: string; aside?: string };
     try {
       const v = await call("GET", "/api/cloud");
-      expect(v).toMatchObject({ configured: true, problem: "key-missing", keyFile: path.join(at, "device.json") });
+      expect(v).toMatchObject({ configured: true, problem: "key-missing" });
       expect(v.code).toBeUndefined();
-      // 1. Delete the file. The screen has a code again, without a restart, and offers to register.
-      await rm(v.keyFile!);
+      // Like all that is done on this screen, only with the app's own token.
+      const lost = await readFile(path.join(at, "device.json"), "utf8");
+      for (const token of ["", "f".repeat(32)]) expect((await send("POST", "/api/cloud/new-key", {}, token)).ok).toBe(false);
+      expect(await readdir(at)).toContain("device.json");
+      expect(await readFile(path.join(at, "device.json"), "utf8")).toBe(lost);
+      // 1. The button. The screen has a code again, without a restart, and offers to register.
+      const made = await call("POST", "/api/cloud/new-key", {});
+      expect(await readFile(path.join(at, made.aside!), "utf8")).toBe(lost);
       const fresh = await call("GET", "/api/cloud");
+      expect(fresh.code).toBe(made.code);
       expect(fresh).toMatchObject({ problem: "waiting", keys: "file", code: expect.stringMatching(/^\w{4}(-\w{4}){3}$/) });
-      expect(fresh.keyFile).toBeUndefined();
       // 2. Register again. 3. Approve its code on a computer that is connected.
       expect(await call("POST", "/api/cloud/connect", { hub: fresh.hub, name: fresh.name })).toMatchObject({ state: "pending", code: fresh.code });
       await ask("POST", "/api/cloud/approve", { code: fresh.code, computer: true });
       await until(async () => (await call("GET", "/api/cloud")).status?.connected === true, 30_000);
+      // It works now: a request that comes late changes nothing.
+      expect((await send("POST", "/api/cloud/new-key", {})).status).toBe(409);
+      expect(await call("GET", "/api/cloud")).toMatchObject({ code: made.code, status: { connected: true } });
     } finally {
       await other.close();
     }

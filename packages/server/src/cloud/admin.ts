@@ -8,7 +8,7 @@ import path from "node:path";
 import { deviceCode, encKeyOf, parseDeviceCode, type DeviceKind } from "@aitrack/core";
 import { HttpError } from "../manager.ts";
 import type { LeadRole } from "./lead.ts";
-import { keyProblem, keysIn } from "./device-key.ts";
+import { giveUpKey, keyProblem, keysIn } from "./device-key.ts";
 import type { KeyProblem } from "./keychain.ts";
 import { deviceKey, HubClient, HubError, hubProblem, NodeFiles, readPolicy, type CloudConfig, type CloudNode, type CloudStatus, type DeviceKey, type HubProblem, type Policy } from "./node.ts";
 import { plainName, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
@@ -52,8 +52,6 @@ export interface CloudView {
    */
   error?: string;
   problem?: HubProblem | KeyProblem;
-  /** The file to delete when only a new key helps: this computer is a new device then. */
-  keyFile?: string;
   listedAt?: string;
 }
 
@@ -182,9 +180,24 @@ export class CloudAdmin {
   }
 
   /** What the screen says in place of the code when this computer's key cannot be read. */
-  private noKey(e: Error): Pick<CloudView, "error" | "problem" | "keyFile"> {
-    const problem = keyProblem(e);
-    return { error: e.message, problem, ...((problem === "key-missing" || problem === "key-damaged") && { keyFile: this.files.key }) };
+  private noKey(e: Error): Pick<CloudView, "error" | "problem"> {
+    return { error: e.message, problem: keyProblem(e) };
+  }
+
+  /**
+   * A new key for this computer when its own is gone or damaged, and only then: it is a new device, to be
+   * registered and approved again. "aside" is where the old key's file is now, in the same folder.
+   */
+  async newKey(): Promise<{ code: string; aside: string }> {
+    const r = await giveUpKey(this.files);
+    if ("stays" in r) {
+      // It was put back meanwhile: the node that could not start without it can now.
+      if (r.sound && !this.app?.node()) await this.app?.restart();
+      throw new HttpError(409, r.stays);
+    }
+    await this.app?.restart();
+    this.changed();
+    return { code: await deviceCode((await deviceKey(this.files)).jwk), aside: path.basename(r.aside) };
   }
 
   async view(): Promise<CloudView> {

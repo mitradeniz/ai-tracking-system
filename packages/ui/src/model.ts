@@ -197,7 +197,7 @@ const isKeyProblem = (p: CloudView["problem"]): p is KeyProblem => p?.startsWith
  * to do. It goes by the server's word for it, never by the text of the error: a new key makes this
  * computer another device, so a locked Keychain must not be taken for a missing key.
  */
-export function keyNote(view: CloudView, t: T): { why: string; how: string; file?: string; detail?: string } | null {
+export function keyNote(view: CloudView, t: T): { why: string; how: string; renew?: boolean; detail?: string } | null {
   if (!isKeyProblem(view.problem)) return null;
   switch (view.problem) {
     case "key-locked":
@@ -206,8 +206,8 @@ export function keyNote(view: CloudView, t: T): { why: string; how: string; file
     case "key-damaged":
       return {
         why: t(view.problem === "key-missing" ? "cloud_key_missing" : view.keys === "keychain" ? "cloud_key_damaged" : "cloud_key_damagedFile"),
-        how: t("cloud_key_new", { button: t(view.configured ? "cloud_again" : "cloud_connect") }),
-        ...(view.keyFile && { file: view.keyFile }),
+        how: t("cloud_key_new"),
+        renew: true,
       };
     default:
       return { why: t("cloud_key_failed"), how: t("cloud_key_restart"), ...(view.error && { detail: view.error }) };
