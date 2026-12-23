@@ -7,7 +7,7 @@
 > for its CLI, no AI): changing, taking back, stopping, sending again, images from the picker and the camera, a
 > computer that falls silent. Tried on a real phone (Xiaomi, Android 12) against the real hub: pairing, answering a
 > question, a message with an image to the manager (the real Claude Code) and its answer, opening a chat's window and
-> stopping the chat (with a stand-in for its CLI), airplane mode, changing between Wi-Fi and mobile data. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
+> stopping the chat (with a stand-in for its CLI), airplane mode, changing between Wi-Fi and mobile data, notifications while the app is closed and the phone locked. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
 > off by default (see *Building*).
 
 What it does now:
