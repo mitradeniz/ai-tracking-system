@@ -84,7 +84,7 @@ $ cat /etc/manifesto
 
 Üç görünüm: yeşil hologram, siyah camda Ra'nın Gözü, beyaz sıvı cam.
 
-<img src="docs/images/eye-tr.gif" alt="Yönetici anahtarı açılıyor ve panonun üstünde yeşil bir göz beliriyor; tıklanınca bir ışık konisi ve hologram panel açılıyor: projenin %11'i bitti, görevleri ve süreleriyle çalışan üç model ve son haberler" width="100%">
+<img src="docs/images/eye-tr.gif" alt="Yönetici anahtarı yöneticinin neler yapabileceğini gösteriyor; Yönetimi devret'e tıklanınca panonun üstünde yeşil bir göz beliriyor. Göze tıklanınca bir ışık konisi ve hologram panel açılıyor: projenin %11'i bitti, görevleri ve süreleriyle çalışan üç model ve son haberler" width="100%">
 
 > [!IMPORTANT]
 > **Sen konuşunca Ra susar.** Bir sohbete kendin yaz — Terminal penceresinde ya da uygulamadan — görevi **Sende** olur: Ra ona yanıt vermez, onaylamaz, taşımaz, durdurmaz; raporu seni bekler. Yalnız durumunu sormak (*"ne durumda?"*, *"bitti mi?"*) görevi Ra'dan almaz. Geri bırakmak için kartın altındaki **Yöneticiye bırak**'a bas, sohbete *"yöneticiye raporla"* de ya da Ra'ya söyle; üst çubuktaki **👤 Sende** hepsini birden geri bırakır.
@@ -114,7 +114,7 @@ Ayrıntı: [docs/agent-runners.md → The manager](docs/agent-runners.md#the-man
 2. Yeşil bir göreve tıklayınca çekmece açılır: **hangi sohbet** alacak ve **tam prompt** — ortak bağlam, görev, izinli yollar, kabul ölçütleri ve nasıl bildirileceği.
 3. **Promptu kopyala ve gönderildi işaretle** promptu panoya kopyalar; görev *Gönderildi*'ye geçer.
 4. Sohbetler `started`, sonra `done` bildirir. **T-03**, **T-04** ve **T-05** açılır ve yeşile döner.
-5. **T-04** gönderilir ve sohbeti bir nedenle `blocked` bildirir — kart kırmızıya döner, bildirim gelir.
+5. **T-04** gönderilir ve sohbeti bir nedenle `blocked` bildirir — kartta nedeniyle birlikte *Seni bekliyor* yazar, bildirim gelir.
 
 </details>
 

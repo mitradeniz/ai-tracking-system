@@ -9,6 +9,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - **The hub keeps no more than it has room for**: events and documents are read from the disk, not kept in memory, and have limits per project and in all; the oldest make room, the last revision of a document stays ([the numbers](docs/cloud/protocol.md#what-the-hub-keeps)). Data from before opens as it is.
 - **The hub checks who signed a document or an event** before it takes it, gives a project's lead only to a computer, and takes documents only from computers. Asking for a document that is not there leaves nothing behind.
 
+### Changed
+
+- The README's moving pictures show the new logo and the interface of today.
+
 ### Fixed
 
 - **Stop works right after a task is sent**: pressed before the chat's program had started, it was lost and the chat worked on. Now the program does not start, or its Terminal window ends as soon as it is there. "Stop everything" also keeps back what was about to start.

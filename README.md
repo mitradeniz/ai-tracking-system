@@ -84,7 +84,7 @@ Flip the **Manager** switch and hand the project to an AI CLI you choose — for
 
 Three skins: green hologram, the Eye of Ra in black glass, white liquid glass.
 
-<img src="docs/images/eye.gif" alt="The Manager switch is turned on and a green eye pops up over the board; clicking it opens a cone of light and a hologram panel: 11% of the project done, three models at work with their tasks and timers, and the latest news" width="100%">
+<img src="docs/images/eye.gif" alt="The Manager switch shows what the manager may do; Hand over to the manager is clicked and a green eye pops up over the board. Clicking it opens a cone of light and a hologram panel: 11% of the project done, three models at work with their tasks and timers, and the latest news" width="100%">
 
 > [!IMPORTANT]
 > **You speak, Ra goes quiet.** Write to a chat yourself — in its Terminal window or from the app — and its task is **With you**: Ra does not answer it, approve it, move it or stop it, and its report waits for you. Only asking how it goes (*"ne durumda?"*, *"status?"*) leaves it with Ra. Hand it back with **Hand to the manager** under its card, by telling the chat *"report to the manager"*, or by telling Ra; **👤 With you** in the header hands them all back at once.
@@ -114,7 +114,7 @@ More: [docs/agent-runners.md → The manager](docs/agent-runners.md#the-manager)
 2. Clicking a green task opens the drawer: **which chat** gets it and the **full prompt** — shared context, task, allowed paths, acceptance criteria and how to report.
 3. **Copy prompt and mark as sent** puts the prompt on the clipboard; the task moves to *Sent*.
 4. The chats report `started`, then `done`. **T-03**, **T-04** and **T-05** unlock and turn green.
-5. **T-04** is sent and its chat reports `blocked` with a reason — the card turns red and you get a notification.
+5. **T-04** is sent and its chat reports `blocked` with a reason — the card says *Needs you* with the reason, and you get a notification.
 
 </details>
 
