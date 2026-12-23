@@ -205,10 +205,10 @@ Derlemeler kod imzalı değildir; Windows'ta *Ek bilgi → Yine de çalıştır*
 ```bash
 npm install
 npm run desktop                                   # masaüstü uygulamasını derle ve başlat
-npm run serve -- examples/landing-page.aitrack    # aynı arayüz http://127.0.0.1:4317 adresinde
+npm run serve -- examples/landing-page.aitrack    # aynı arayüz tarayıcıda, yazdığı bağlantıda
 ```
 
-`serve` denetim tokenı içeren bir bağlantı yazar; ajanları tarayıcıdan başlatmak için o bağlantıyı aç.
+`serve` denetim tokenı içeren bir bağlantı yazar: tarayıcıda o bağlantıyı aç. Token olmadan açılan sayfa proje göstermez.
 
 </details>
 
@@ -311,7 +311,7 @@ Bir şeridin **⚙ elle** rozetine bir kez tıkla, bir CLI seç; **Gönder** gö
 | **Kendi oturumların** | Claude Code ve Codex için tek satırlık bir hook, kendin açtığın oturumda çalışırken panoyu ilerletir. |
 
 > [!IMPORTANT]
-> CLI'lar senin makinende, **senin oturumun ve planınla** çalışır. Çalıştırma ayarları `~/.aitrack/runners.json`'da kalır, proje dosyasına asla girmez; bir ajanı başlatmak uygulamanın denetim tokenını ister, yani paylaşılan bir `.aitrack` dosyası ya da bir web sayfası hiçbir şey başlatamaz.
+> CLI'lar senin makinende, **senin oturumun ve planınla** çalışır. Çalıştırma ayarları `~/.aitrack/runners.json`'da kalır, proje dosyasına asla girmez; izleyici yalnız uygulamanın denetim tokenına cevap verir, yani paylaşılan bir `.aitrack` dosyası ya da bir web sayfası hiçbir şey başlatamaz.
 
 Geri kalan her şey: **[docs/agent-runners.md](docs/agent-runners.md)**.
 
@@ -610,7 +610,7 @@ schema/ examples/ scripts/ docs/
 
 - İzleyici **yalnızca 127.0.0.1**'i dinler, yabancı `Host` başlıklarını ve başka kaynaklardan yazmaları reddeder. Güncelleme denetimleri `git` üzerinden GitHub'la konuşur; bir hub bağlamadıkça dışarı başka bir şey gitmez.
 - **Hub ile** uygulama senin sunucunu arar, dışarıdan kimse içeri bağlanmaz: [neyin kapalı olduğu ve hub'ın yine de gördükleri](#kısaca-güvenlik).
-- Ajan başlatmak ve başka her değişiklik **denetim tokenı** ister; rapor ve hook'ların yalnız onlara yarayan ayrı bir anahtarı vardır. Çalıştırma ayarları asla proje dosyalarına girmez.
+- Projelerini okumak, ajan başlatmak ve her değişiklik **denetim tokenı** ister; rapor ve hook'ların yalnız onlara yarayan ayrı bir anahtarı vardır. Çalıştırma ayarları asla proje dosyalarına girmez.
 - Raporlar veridir: görev durumunu değiştirir ve metin olarak gösterilir, asla çalıştırılmaz.
 - `.aitrack` dosyalarına ya da raporlara asla gizli bilgi koyma — dosya commit'lenmek içindir.
 

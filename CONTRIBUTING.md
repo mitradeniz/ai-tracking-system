@@ -12,6 +12,8 @@ npm run dev:web     # tracker with reload + Vite dev server for the UI
 npm run desktop     # build and start the desktop app
 ```
 
+With `npm run dev:web`, open the link the tracker prints with Vite's port in place of its own (`http://localhost:5317/#token=…`): the tracker answers nothing without its key.
+
 Node.js 22.12 or newer (see `.nvmrc`).
 
 ## Layout

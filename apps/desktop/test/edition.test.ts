@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "@aitrack/server";
-import { EditionError, editionOf, firstProject, separateEnv, TEST_FLAG } from "../src/edition.ts";
+import { EditionError, editionOf, firstProject, separateEnv, takesKey, TEST_FLAG } from "../src/edition.ts";
 
 const EXAMPLE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../examples/landing-page.aitrack");
 const TEST = ["electron", ".", TEST_FLAG];
@@ -16,6 +16,20 @@ beforeEach(() => {
   home = mkdtempSync(path.join(tmpdir(), "aitrack-edition-"));
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+describe("a tracker that runs already", () => {
+  it("is used when it answers to the app's own key, and only then", async () => {
+    const other = await startServer({ port: 0, dataDir: path.join(home, "data"), watch: false, cloud: false });
+    try {
+      expect(await takesKey(other.url, async () => other.controlToken)).toBe(true);
+      // Another data folder's, or another user's: the app starts its own.
+      expect(await takesKey(other.url, async () => "0".repeat(48))).toBe(false);
+    } finally {
+      await other.close();
+    }
+    expect(await takesKey(other.url, async () => other.controlToken)).toBe(false);
+  });
+});
 
 describe("which app this is", () => {
   it("leaves the normal app as it was", () => {
