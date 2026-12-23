@@ -62,12 +62,17 @@ const (
 	maxDocBody      = 8 << 20
 	maxEventBytes   = 128 << 10
 	maxGrants       = 200
+	maxGrantBytes   = 4 << 10
 	maxEventsBatch  = 500
 	maxLeaseTTL     = 60 * time.Second
 	resultKeep      = 10 * time.Minute
 	streamBuffer    = 512
 	keepAlive       = 25 * time.Second
-	maxCommandQueue = 200
+	maxCommandQueue = 200      // from one device to another
+	maxCommandBytes = 16 << 20 // of a device's commands and their results
+	maxStreams      = 8        // of a device: the oldest ends for a new one
+	// maxHeld is how much a device's requests may hold in memory at a time: what it sends and what it is sent.
+	maxHeld = 32 << 20
 	// endGrace is how long an answer or a stream that is ended may still take to say so.
 	endGrace = 2 * time.Second
 )
@@ -85,6 +90,7 @@ type request struct {
 	done chan struct{}
 	// ended: nothing may be done for it any more (s.mu).
 	ended bool
+	held  int64 // what it keeps in memory (s.mu)
 
 	answer             sync.Mutex
 	answered, cutShort bool // its answer has begun; its reading was cut before that (answer)
@@ -138,6 +144,31 @@ func (s *Server) endRequests(own *request, match func(*request) bool) {
 	}
 }
 
+// holds counts what a request keeps in memory until it is answered. Too much for its device: it is refused,
+// and the device asks again. One alone always passes.
+func (s *Server) holds(w http.ResponseWriter, r *http.Request, n int) bool {
+	own, ok := r.Context().Value(requestKey{}).(*request)
+	if !ok {
+		return true // of who is not signed in: small, and few
+	}
+	s.mu.Lock()
+	var others int64
+	for q := range s.requests {
+		if q != own && q.kid == own.kid {
+			others += q.held
+		}
+	}
+	fits := others == 0 || others+own.held+int64(n) <= maxHeld
+	if fits {
+		own.held += int64(n)
+	}
+	s.mu.Unlock()
+	if !fits {
+		fail(w, http.StatusTooManyRequests, "too much at once")
+	}
+	return fits
+}
+
 type challenge struct {
 	kid string
 	exp time.Time
@@ -152,6 +183,7 @@ type command struct {
 	sent     bool
 	result   *commandResult
 	resultAt time.Time
+	size     int
 }
 
 type commandResult struct {
@@ -196,6 +228,7 @@ type Server struct {
 	commands   map[string]*command
 	leases     map[string]*Lease
 	streams    map[string]map[*subscriber]struct{}
+	opened     int64 // streams so far
 	limits     *limiter
 }
 
@@ -372,7 +405,14 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, string)) http
 	}
 }
 
-func readBody(w http.ResponseWriter, r *http.Request, max int64, into any) bool {
+func (s *Server) readBody(w http.ResponseWriter, r *http.Request, max int64, into any) bool {
+	size := r.ContentLength
+	if size < 0 || size > max {
+		size = max
+	}
+	if !s.holds(w, r, int(size)) {
+		return false
+	}
 	gos := w // Go's own, which MaxBytesReader tells that the request is too large
 	if a, ok := w.(*answerWriter); ok {
 		gos = a.ResponseWriter
@@ -480,7 +520,7 @@ var kinds = map[string]bool{"node": true, "app": true, "browser": true}
 // owner and active at once; otherwise it waits until an active device approves it.
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	var req registerRequest
-	if !readBody(w, r, maxOpenBody, &req) {
+	if !s.readBody(w, r, maxOpenBody, &req) {
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
@@ -572,7 +612,7 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Kid string `json:"kid"`
 	}
-	if !readBody(w, r, maxOpenBody, &req) {
+	if !s.readBody(w, r, maxOpenBody, &req) {
 		return
 	}
 	if _, ok := s.store.ActiveKey(req.Kid); !ok {
@@ -597,7 +637,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Envelope envelope.Envelope `json:"envelope"`
 	}
-	if !readBody(w, r, maxOpenBody, &req) {
+	if !s.readBody(w, r, maxOpenBody, &req) {
 		return
 	}
 	p, err := envelope.Verify(req.Envelope, s.store.ActiveKey, envelope.Options{Aud: s.cfg.HubID, Types: []string{envelope.TypeAuth}, Now: s.now(), Seen: s.authSeen})
@@ -700,7 +740,7 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, kid string) {
 	var req struct {
 		Envelope envelope.Envelope `json:"envelope"`
 	}
-	if !readBody(w, r, maxBody, &req) {
+	if !s.readBody(w, r, maxBody, &req) {
 		return
 	}
 	if req.Envelope.Kid != kid {
@@ -764,7 +804,7 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 	var req struct {
 		Envelope envelope.Envelope `json:"envelope"`
 	}
-	if !readBody(w, r, maxBody, &req) {
+	if !s.readBody(w, r, maxBody, &req) {
 		return
 	}
 	if req.Envelope.Kid != kid {
@@ -851,7 +891,7 @@ func (s *Server) putProject(w http.ResponseWriter, r *http.Request, kid string) 
 	var req struct {
 		Name string `json:"name"`
 	}
-	if !readBody(w, r, maxBody, &req) {
+	if !s.readBody(w, r, maxBody, &req) {
 		return
 	}
 	name := strings.TrimSpace(req.Name)
@@ -862,6 +902,10 @@ func (s *Server) putProject(w http.ResponseWriter, r *http.Request, kid string) 
 	p, created, err := s.store.PutProject(id, name, kid, s.now().UnixMilli())
 	if errors.Is(err, errInactive) {
 		fail(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	if errors.Is(err, ErrFull) {
+		fail(w, http.StatusInsufficientStorage, "too many projects")
 		return
 	}
 	if err != nil {
@@ -884,17 +928,18 @@ func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) 
 	var req struct {
 		Events []NewEvent `json:"events"`
 	}
-	if !readBody(w, r, maxEventsBody, &req) {
+	if !s.readBody(w, r, maxEventsBody, &req) {
 		return
 	}
 	if len(req.Events) == 0 || len(req.Events) > maxEventsBatch {
 		fail(w, http.StatusBadRequest, fmt.Sprintf("send 1 to %d events", maxEventsBatch))
 		return
 	}
+	jwk, _ := s.store.ActiveKey(kid)
 	for _, e := range req.Events {
 		raw := []byte(strings.TrimSpace(string(e.Event)))
-		if e.Oid == "" || len(e.Oid) > 128 || len(raw) > maxEventBytes || !envelope.SealedBy(raw, kid) {
-			fail(w, http.StatusBadRequest, "each event needs an oid (up to 128 characters) and content closed by this device (up to 128 KB)")
+		if e.Oid == "" || len(e.Oid) > 128 || len(raw) > maxEventBytes || !envelope.VerifySealed(raw, kid, jwk, id, "event:"+e.Oid) {
+			fail(w, http.StatusBadRequest, "each event needs an oid (up to 128 characters) and content closed and signed by this device for it (up to 128 KB)")
 			return
 		}
 	}
@@ -910,6 +955,10 @@ func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) 
 	// Those saved before one failed too: when the device sends them all again, they are not new any more.
 	for _, rec := range added {
 		s.broadcast(id, event{name: "event", data: map[string]any{"project": id, "seq": rec.Seq, "at": rec.At, "origin": rec.Origin, "oid": rec.Oid, "event": rec.Event}})
+	}
+	if errors.Is(err, ErrFull) {
+		fail(w, http.StatusInsufficientStorage, "no room for more events")
+		return
 	}
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "could not save")
@@ -944,6 +993,17 @@ func (s *Server) getEvents(w http.ResponseWriter, r *http.Request, _ string) {
 		fail(w, http.StatusNotFound, "unknown project")
 		return
 	}
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "could not read")
+		return
+	}
+	size := 0
+	for _, rec := range recs {
+		size += len(rec.Event)
+	}
+	if !s.holds(w, r, size) {
+		return
+	}
 	send(w, http.StatusOK, map[string]any{"events": recs, "last": last})
 }
 
@@ -974,6 +1034,9 @@ func (s *Server) getDoc(w http.ResponseWriter, r *http.Request, _ string) {
 		fail(w, http.StatusInternalServerError, "could not read")
 		return
 	}
+	if !s.holds(w, r, len(rev.Body)) {
+		return
+	}
 	send(w, http.StatusOK, rev)
 }
 
@@ -982,16 +1045,22 @@ func (s *Server) putDoc(w http.ResponseWriter, r *http.Request, kid string) {
 	if !ok {
 		return
 	}
+	// The computers write them, and the phones take them from nobody else.
+	if !s.computer(kid) {
+		fail(w, http.StatusForbidden, "only a computer writes documents")
+		return
+	}
 	var req struct {
 		Base int64           `json:"base"`
 		Body json.RawMessage `json:"body"`
 	}
-	if !readBody(w, r, maxDocBody, &req) {
+	if !s.readBody(w, r, maxDocBody, &req) {
 		return
 	}
 	body := []byte(strings.TrimSpace(string(req.Body)))
-	if !envelope.SealedBy(body, kid) {
-		fail(w, http.StatusBadRequest, `"body" must be content closed by this device`)
+	// With its key, not only with a session: what is there stays until the device itself signed the next.
+	if jwk, _ := s.store.ActiveKey(kid); !envelope.VerifySealed(body, kid, jwk, id, "doc:"+name) {
+		fail(w, http.StatusBadRequest, `"body" must be content closed and signed by this device for this document`)
 		return
 	}
 	rev, err := s.store.PutDoc(id, name, req.Base, body, kid, s.now().UnixMilli())
@@ -1005,12 +1074,24 @@ func (s *Server) putDoc(w http.ResponseWriter, r *http.Request, kid string) {
 	case errors.Is(err, errNotFound):
 		fail(w, http.StatusNotFound, "unknown project")
 		return
+	case errors.Is(err, errAgain):
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	case errors.Is(err, ErrFull):
+		fail(w, http.StatusInsufficientStorage, "no room for that document")
+		return
 	case err != nil:
 		fail(w, http.StatusInternalServerError, "could not save")
 		return
 	}
 	s.broadcast(id, event{name: "doc", data: map[string]any{"project": id, "name": name, "rev": rev.Rev, "at": rev.At, "by": rev.By}})
 	send(w, http.StatusOK, map[string]any{"rev": rev.Rev, "at": rev.At})
+}
+
+// computer tells whether a device is one: that is what the device that let it in signed.
+func (s *Server) computer(kid string) bool {
+	d, ok := s.store.Device(kid)
+	return ok && d.State == Active && d.Kind == "node"
 }
 
 // postKeys: a device gives the key of its content in a project to other devices, each closed for one.
@@ -1022,7 +1103,7 @@ func (s *Server) postKeys(w http.ResponseWriter, r *http.Request, kid string) {
 	var req struct {
 		Grants []envelope.Envelope `json:"grants"`
 	}
-	if !readBody(w, r, maxBody, &req) {
+	if !s.readBody(w, r, maxBody, &req) {
 		return
 	}
 	if len(req.Grants) == 0 || len(req.Grants) > maxGrants {
@@ -1044,7 +1125,7 @@ func (s *Server) postKeys(w http.ResponseWriter, r *http.Request, kid string) {
 			Box     json.RawMessage `json:"box"`
 		}
 		raw, err := envelope.VerifyRecord(e, jwk, envelope.RecordGrant, now)
-		if err != nil || json.Unmarshal(raw, &body) != nil || body.Project != id || body.Key == "" || len(body.Key) > 64 {
+		if err != nil || json.Unmarshal(raw, &body) != nil || body.Project != id || body.Key == "" || len(body.Key) > 64 || len(e.Payload) > maxGrantBytes {
 			fail(w, http.StatusBadRequest, "a grant is not one for this project signed by this device")
 			return
 		}
@@ -1061,6 +1142,10 @@ func (s *Server) postKeys(w http.ResponseWriter, r *http.Request, kid string) {
 		}
 		if errors.Is(err, errInactive) {
 			fail(w, http.StatusUnauthorized, err.Error())
+			return
+		}
+		if errors.Is(err, ErrFull) {
+			fail(w, http.StatusInsufficientStorage, "this device gave too many keys")
 			return
 		}
 		fail(w, http.StatusInternalServerError, "could not save")

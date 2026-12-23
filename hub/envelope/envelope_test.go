@@ -195,6 +195,12 @@ func TestSealVectors(t *testing.T) {
 	if !SealedBy(v.Doc, v.Mac.Kid) || SealedBy(v.Doc, "d_AAAAAAAAAAAAAAAAAAAAAA") || SealedBy([]byte(`{"title":"plan"}`), v.Mac.Kid) {
 		t.Fatal("closed content is known by its shape and its writer")
 	}
+	if !VerifySealed(v.Doc, v.Mac.Kid, v.Mac.JWK, "landing-page", "doc:board") {
+		t.Fatal("content signed by TypeScript")
+	}
+	if VerifySealed(v.Doc, v.Mac.Kid, v.Mac.JWK, "landing-page", "doc:manager") || VerifySealed(v.Doc, v.Mac.Kid, v.Mac.JWK, "other", "doc:board") || VerifySealed(v.Doc, v.Mac.Kid, v.Phone.JWK, "landing-page", "doc:board") {
+		t.Fatal("content is signed by its writer for one place")
+	}
 	if !Boxed([]byte(`{"box":`+string(v.Command)+`}`)) || Boxed([]byte(`{"box":`+string(v.Command)+`,"action":"ping"}`)) || Boxed([]byte(`{"action":"ping"}`)) {
 		t.Fatal("a command is a box and nothing besides")
 	}
