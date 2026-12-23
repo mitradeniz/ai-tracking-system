@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createElement, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { addDevice, Connected, newDevice, NoKey, revokeDevice, SureNewDevice, SureOut } from "../src/components/Cloud.tsx";
+import { addDevice, Connected, newDevice, NoKey, SettingsBroken, revokeDevice, SureNewDevice, SureOut } from "../src/components/Cloud.tsx";
 import { useNow } from "../src/components/Info.tsx";
 import { splitReport } from "../src/components/Markdown.tsx";
 import { tasksWithPerson } from "../src/components/PersonControl.tsx";
@@ -141,6 +141,16 @@ describe("this computer's key on the cloud screen", () => {
   const show = (view: CloudView, lang: Lang, of: typeof Connected | typeof NoKey = Connected) =>
     renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(of as typeof Connected, { view, busy: false, act: async () => true }))).replaceAll("&#x27;", "'");
   const without = (problem: CloudView["problem"], more: Partial<CloudView> = {}): CloudView => ({ ...base, keys: "keychain", problem, error: "ENGLISH TEXT", ...more });
+
+  it("says that the settings are damaged, and what to do, above the form to connect", () => {
+    for (const [lang, what, how] of [["tr", "bağlantı ayarları bozulmuş", "adını aşağıya yeniden yaz"], ["en", "connection settings are damaged", "name again below"]] as const) {
+      const html = show(base, lang, SettingsBroken as unknown as typeof NoKey);
+      expect(html).toMatch(new RegExp(`role="alert".*${what}.*${how}`));
+      const t = translator(lang);
+      expect(localError("This computer's settings for the hub are damaged and cannot be read: x", t)).toBe(t("cloud_configBroken"));
+      expect(localError("The list of trusted devices could not be changed: x", t)).toBe(t("err_cloudTrustList"));
+    }
+  });
 
   it("says where the key is, under the code", () => {
     const at = (keys: CloudView["keys"], lang: Lang) => show({ ...base, code: "7Z9C-R8J2-4KQM-X0TB", keys }, lang);

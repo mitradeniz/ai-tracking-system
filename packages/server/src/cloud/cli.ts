@@ -62,6 +62,10 @@ export async function cloudCommand(args: string[]): Promise<void> {
     }
     case "status": {
       const v = await admin.view();
+      if (v.configBroken) {
+        out(`This computer's settings for the hub are damaged and cannot be read, so it is not connected. Set it up again: aitrack cloud init --hub <url> --name <this computer>. The damaged file is kept (${admin.files.config}).`);
+        return;
+      }
       if (!v.configured) {
         out("This computer is not set up for a hub: aitrack cloud init");
         return;
@@ -97,7 +101,8 @@ export async function cloudCommand(args: string[]): Promise<void> {
       return;
     }
     case "untrust":
-      out((await admin.untrust(rest[0] ?? "")) ? "No longer trusted here." : "It was not trusted here.");
+      if (!rest[0]) throw new Error("Give the device's id.");
+      out((await admin.untrust(rest[0])) ? "No longer trusted here." : "It was not trusted here.");
       return;
     case "revoke": {
       if (!rest[0]) throw new Error("Give the device's id.");

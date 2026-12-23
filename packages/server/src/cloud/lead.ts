@@ -44,6 +44,19 @@ const RIVAL_MS = 24 * 3_600_000;
 /** At the start, how long to wait for the hub's answer before a computer counts as alone. */
 const SETTLE_MS = 10_000;
 
+interface Saved {
+  rivals?: Record<string, number>;
+  role?: LeadRole;
+}
+
+export const LEAD_ROLES: readonly LeadRole[] = ["first", "backup", "never"];
+
+/** The role this computer had last, for when its settings cannot be read. */
+export async function lastRole(file: string): Promise<LeadRole | undefined> {
+  const { role } = (await readJson<Saved | null>(file, null)) ?? {};
+  return LEAD_ROLES.find((r) => r === role);
+}
+
 interface Clock {
   wall(): number;
   /** Never goes back; may stand still while the computer sleeps, so the wall clock counts as well. */
@@ -77,9 +90,14 @@ export class Lead {
   }
 
   async load(): Promise<this> {
-    const saved = await readJson<{ rivals?: Record<string, number> }>(this.file, {});
-    this.rivals = new Map(Object.entries(saved.rivals ?? {}).filter(([, at]) => typeof at === "number"));
+    const saved = await readJson<Saved | null>(this.file, null);
+    this.rivals = new Map(Object.entries(saved?.rivals ?? {}).filter(([, at]) => typeof at === "number"));
+    if (saved?.role !== this.role()) await this.save();
     return this;
+  }
+
+  private async save(): Promise<void> {
+    await writeSecretJson(this.file, { role: this.role(), rivals: Object.fromEntries(this.rivals) }).catch(() => undefined);
   }
 
   private rival(project: string): boolean {
@@ -90,7 +108,7 @@ export class Lead {
     const before = this.rivals.get(project);
     const now = this.clock.wall();
     this.rivals.set(project, now);
-    if (before === undefined || now - before > 3_600_000) await writeSecretJson(this.file, { rivals: Object.fromEntries(this.rivals) }).catch(() => undefined);
+    if (before === undefined || now - before > 3_600_000) await this.save();
   }
 
   state(project: string): LeadState {

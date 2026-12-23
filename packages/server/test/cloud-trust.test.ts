@@ -1,10 +1,10 @@
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boxJson, deviceCode, deviceId, encKeyRecord, exportPublicJwk, generateDeviceKey, generateEncKey, newPayload, peekPayload, signEnvelope, signRecord, toBase64url, type DeviceKind, type Envelope, type PublicJwk } from "@aitrack/core";
+import { boxJson, deviceCode, deviceId, encKeyRecord, exportPublicJwk, generateDeviceKey, generateEncKey, hubProjectId, newPayload, peekPayload, signEnvelope, signRecord, toBase64url, type DeviceKind, type Envelope, type PublicJwk } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { startServer } from "../src/index.ts";
 import { CloudAdmin } from "../src/cloud/admin.ts";
@@ -379,12 +379,37 @@ describe("the trust list, whatever the hub's list has in it", () => {
     // Whatever goes wrong with one of them, but not when the file cannot be written.
     const next = await device();
     const both = [listed(watch, { approval: await trust(mac, watch, minutes(-8)) }), listed(next, { approval: await trust(mac, next, minutes(-7)) })];
-    const apply = t.apply.bind(t);
-    const fails = vi.spyOn(t, "apply").mockImplementationOnce(() => Promise.reject(new TypeError("odd"))).mockImplementation(apply);
+    const fails = vi.spyOn(t as unknown as { check(): Promise<string> }, "check").mockImplementationOnce(() => Promise.reject(new TypeError("odd")));
     await t.sync(both);
-    expect(t.get(next.kid)).toBeDefined();
-    fails.mockImplementationOnce(() => Promise.reject(Object.assign(new Error("full"), { code: "ENOSPC" })));
-    await expect(t.sync(both)).rejects.toThrow("full");
+    expect(names(t, { watch, next })).toEqual(["next"]);
+    fails.mockRestore();
+    if (process.getuid?.() === 0) return;
+    await chmod(path.dirname(file()), 0o500);
+    try {
+      await expect(t.sync(both)).rejects.toThrow(/EACCES/);
+      // A look that brings nothing new writes nothing, and waits for nobody.
+      expect(await t.sync([both[1]!])).toBe(false);
+    } finally {
+      await chmod(path.dirname(file()), 0o700);
+    }
+  });
+
+  it("never has this computer itself in its list, nor whom its own old approvals would bring", async () => {
+    const [me, mac, phone, pad] = [await device(), await device(), await device(), await device()];
+    const t = await store(mac);
+    // Another computer's true approval of this one, on another device's row; and what this one signed once.
+    const list = [listed(phone, { approval: await trust(mac, me, minutes(-20), { kind: "node" }) }), listed(pad, { approval: await trust(me, pad, minutes(-10)) })];
+    await t.sync(list, me);
+    expect(await t.apply(list[0]!.approval, me)).toBe("this computer itself");
+    expect(names(t, { me, mac, phone, pad })).toEqual(["mac"]);
+    // A list from before that was refused is put right.
+    await t.sync(list);
+    expect(names(t, { me, mac, phone, pad })).toEqual(["me", "mac", "pad"]);
+    expect(await t.sync(list, me)).toBe(true);
+    expect(names(await new TrustStore(file()).load(), { me, mac, phone, pad })).toEqual(["mac"]);
+    // Nobody was taken out by that: another computer's word about the pad still counts.
+    await t.sync([listed(pad, { approval: await trust(mac, pad, minutes(-5)) })], me);
+    expect(names(t, { me, mac, pad })).toEqual(["mac", "pad"]);
   });
 
   it("stays with the hub when an ordinary phone's word about itself is broken", async () => {
@@ -547,6 +572,84 @@ describe("the trust list, whatever the hub's list has in it", () => {
         node.stop();
       }
     });
+  });
+});
+
+describe("this computer's settings for the hub, when they are damaged", () => {
+  const damaged = ["", "{", "null", "[]", "{}", '{"hub":"https://hub.test"}', '{"hub":"https://hub.test","hubId":"hub.test","name":"Mac","lead":"nevr"}', '{"hub":"https://hub.test","hubId":"hub.test","name":"Mac","enabled":"no"}'];
+  const actions = { ...nothing(), projects: () => [{ key: "shared", hubId: hubProjectId("shared"), name: "S" }, { key: "own", hubId: hubProjectId("own"), name: "O" }] } as unknown as NodeActions;
+  let files: NodeFiles;
+  beforeEach(() => void (files = new NodeFiles(path.join(dir, "cloud"))));
+  afterEach(() => void vi.useRealTimers());
+
+  /** Who manages the two projects once it has settled. */
+  const leads = async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setInterval", "clearInterval"] });
+    const node = new CloudNode(files, dir, actions);
+    try {
+      await expect(node.start()).rejects.toThrow(/settings for the hub .* cannot be read/);
+      const first = [node.leadOf("shared").here, node.leadOf("own").here];
+      await vi.advanceTimersByTimeAsync(21_000);
+      return [first, [node.leadOf("shared").here, node.leadOf("own").here]];
+    } finally {
+      node.stop();
+      vi.useRealTimers();
+    }
+  };
+
+  it("leaves a project to the other computer that wants it, as without a hub, and never counts as not set up", async () => {
+    for (const text of damaged) {
+      await writeFile(files.config, text);
+      await writeFile(files.lead, JSON.stringify({ rivals: { [hubProjectId("shared")]: Date.now() } }));
+      expect(await leads(), text).toEqual([[false, false], [false, true]]);
+      expect(await readFile(files.config, "utf8")).toBe(text);
+    }
+    // One that was told never to manage does not begin with it now.
+    await writeFile(files.lead, JSON.stringify({ role: "never", rivals: {} }));
+    expect(await leads()).toEqual([[false, false], [false, false]]);
+    // No settings at all: it was never set up.
+    await rm(files.config);
+    expect(await new CloudNode(files, dir, actions).start()).toBe(false);
+  });
+
+  it("does not make the app the manager of everything", async () => {
+    await writeFile(files.config, "{");
+    await writeFile(files.lead, JSON.stringify({ role: "never" }));
+    const running = await startServer({ port: 0, dataDir: dir, watch: false });
+    try {
+      const plan = path.join(dir, "landing-page.aitrack");
+      await copyFile(path.resolve("examples/landing-page.aitrack"), plan);
+      const { key } = await running.manager.addProject(plan);
+      expect(running.runs.lead(key).here).toBe(false);
+    } finally {
+      await running.close();
+    }
+  });
+
+  it("is said on the screen and in Terminal, and setting it up again keeps the damaged file and what it may manage", async () => {
+    const admin = new CloudAdmin(dir);
+    await admin.change({ lead: "never" });
+    // Noted when the app starts with it.
+    const node = new CloudNode(files, dir, nothing());
+    await node.start();
+    node.stop();
+    await writeFile(files.config, "{");
+    expect(await admin.view()).toEqual({ configured: false, configBroken: true });
+    for (const change of [() => admin.change({ enabled: false }), () => admin.approve("7Z9C-R8J2-4KQM-X0TB")]) await expect(change()).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/damaged/) });
+    let said = "";
+    const out = vi.spyOn(process.stdout, "write").mockImplementation((s) => ((said += String(s)), true));
+    await cloudCommand(["status", "--data-dir", dir]).finally(() => out.mockRestore());
+    expect(said).toMatch(/damaged.*aitrack cloud init/);
+    expect(await readFile(files.config, "utf8")).toBe("{");
+
+    await writeFile(files.state, '{"offsets":{"a":1}}');
+    await admin.connect({ hub, name: "Mac" });
+    expect(await admin.view()).toMatchObject({ configured: true, lead: "never" });
+    // Whichever hub that was: the events go again.
+    expect(await readFile(files.state, "utf8")).toBe("{}\n");
+    const kept = (await readdir(path.dirname(files.config))).filter((f) => /^config\.json\.\d+\.old$/.test(f));
+    expect(kept).toHaveLength(1);
+    expect(await readFile(path.join(path.dirname(files.config), kept[0]!), "utf8")).toBe("{");
   });
 });
 
@@ -1002,4 +1105,42 @@ describe("who goes with a device that is taken out (protocol/vectors/revoke.json
     expect(goesWith(list, c.kid, c.by).sort()).toEqual(c.with);
     expect(goesWith([...list].reverse(), c.kid, c.by).sort()).toEqual(c.with);
   });
+});
+
+describe("who is left, by clocks that are not right (protocol/vectors/trust-order.json, the hub and the phone read the same file)", async () => {
+  type Step = { by: string; lets?: string; takes?: string; at: number };
+  type Case = { what: string; typed: string[]; said: Step[]; trusted: string[] };
+  const v = JSON.parse(await readFile(new URL("../../../protocol/vectors/trust-order.json", import.meta.url), "utf8")) as { devices: Record<string, { kind: DeviceKind; strong?: boolean }>; cases: Case[]; passedOn: Case[] };
+
+  const play = async (c: Case, onlyAtOnce: boolean) => {
+    const all: Record<string, Device> = Object.fromEntries(await Promise.all(Object.keys(v.devices).map(async (n) => [n, await device()] as const)));
+    const now = Date.now();
+    const said = await Promise.all(
+      c.said.map((s) => {
+        const d = s.lets && all[s.lets]!;
+        const p: Parameters<typeof signEnvelope>[2] = d ? newPayload("device.trust", "*", { device: { kid: d.kid, name: s.lets!, jwk: d.jwk, ...v.devices[s.lets!] } }, 300_000, now + s.at * 1000) : newPayload("device.revoke", "*", { kid: all[s.takes!]!.kid }, 300_000, now + s.at * 1000);
+        return signEnvelope(all[s.by]!.sign, all[s.by]!.kid, p);
+      }),
+    );
+    // Any row can carry any record: whose it is, only the record says.
+    const rows = (list: Envelope[]) => list.map((e): HubDevice => ({ kid: all.phone!.kid, name: "x", kind: "app", jwk: all.phone!.jwk, state: "active", approval: e }));
+    const left = async (looks: Envelope[][]) => {
+      const t = new TrustStore(path.join(await mkdtemp(path.join(dir, "case-")), "trust.json"));
+      for (const n of c.typed) await t.addLocal(all[n]!.jwk, n, { kind: "node" });
+      for (const look of looks) await t.sync(rows(look));
+      return Object.keys(all).filter((n) => t.get(all[n]!.kid)).sort();
+    };
+    const want = [...c.trusted].sort();
+    // It was off: all at once, whichever comes first in the list.
+    for (let i = 0; i < said.length; i += 1) {
+      const turned = [...said.slice(i), ...said.slice(0, i)];
+      expect(await left([turned]), `from ${i}`).toEqual(want);
+      expect(await left([[...turned].reverse()]), `back from ${i}`).toEqual(want);
+    }
+    // It was on: each as it happened, with all from before.
+    if (!onlyAtOnce) expect(await left(said.map((_, i) => said.slice(0, i + 1)))).toEqual(want);
+  };
+
+  it.each(v.cases)("$what", (c) => play(c, false));
+  it.each(v.passedOn)("$what", (c) => play(c, true));
 });
