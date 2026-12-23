@@ -149,6 +149,7 @@ A phone has another key besides those it signs with: the one that *opens* what i
 | --- | --- | --- |
 | Android 13 and newer | Android Keystore | Android Keystore |
 | Android 12 and 12L | Android Keystore | the app's own folder, closed (AES-256-GCM) with a key that is in the Keystore |
+| Android 13 and newer, updated from 12 with the app paired | Android Keystore | as on Android 12, until the phone is paired again |
 
 - **Why.** Android 12's Keystore has 15 places for work under way. On phones whose key hardware is older than KeyMint, each use of
   a key like the one that opens takes a place and never gives it back. When all are gone, no app on the phone can use its keys until
@@ -157,10 +158,14 @@ A phone has another key besides those it signs with: the one that *opens* what i
   send commands as this phone. The folder is never in a backup, and a copy of it alone opens nothing.
 - **What is left as a risk.** While the app uses the key, it is in the app's memory. Somebody who controls the running app (a rooted
   phone, malware with the system's rights) can copy it, and then read elsewhere what is closed for this phone, until the phone is
-  taken out. From Android 13 on they could use the key on the phone, but not take it away.
+  taken out. Where the key is in the Keystore they could use it on the phone, but not take it away.
 - **Pairing once more.** A phone with Android 12 that was paired before this change has a new key that opens, and computers keep the
-  one they noted first: *Remove this phone* in the app, then pair it again. By the code the same goes for a phone that is
-  updated from Android 12 to 13, since its key is then made in the Keystore (not tried).
+  one they noted first: *Remove this phone* in the app, then pair it again.
+- **After an update from Android 12 to 13** the phone goes on with the key it has, and nothing has to be paired. A new key in the
+  Keystore would open nothing: computers keep the one they noted, and the person would not see why. The price: **on Android 13 and
+  newer too, that phone's key is in the app's memory while it is used**, with the risk above. To move it into the Keystore,
+  use *Remove this phone* in the app and pair it again. Tested with a stand-in for the Keystore (`PhoneCryptoTest.kt`), and on an Android 15
+  emulator with its real Keystore, where the app was first made to act as on Android 12. An update of Android itself was not tried.
 
 ## Not done yet
 

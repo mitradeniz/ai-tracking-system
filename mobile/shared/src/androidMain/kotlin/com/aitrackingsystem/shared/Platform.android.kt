@@ -84,42 +84,39 @@ class KeystoreSigner(private val alias: String = SIGNING_KEY) : DeviceSigner {
  * places for each agreement with such a key and never gives it back (KeyMintDevice::begin in Android 12's km_compat.cpp,
  * on phones with a Keymaster of before KeyMint). When they are used up, no app on the phone can use its keys until
  * the phone is restarted. So there the key is with the app, closed with an AES key that is in the Keystore; that one's uses
- * give their place back.
+ * give their place back. It stays there when such a phone is updated (PhoneCrypto).
  */
-class KeystoreCrypto(private val kept: Prefs, private val alias: String = SEALING_KEY) : JcaCrypto() {
+class KeystoreCrypto(kept: Prefs) : PhoneCrypto(kept, KeystoreSealingKeys(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU))
+
+private class KeystoreSealingKeys(override val agrees: Boolean) : SealingKeys {
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-    private val locked: LockedKey? = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) lockedKey() else null
+    override val provider = "AndroidKeyStore"
 
-    init {
-        if (locked == null && !store.containsAlias(alias)) {
-            KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
-                initialize(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_AGREE_KEY).setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1")).build())
-                generateKeyPair()
-            }
+    override fun lock(): SecretKey? = store.getKey(LOCK_KEY, null) as SecretKey?
+
+    override fun makeLock() {
+        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(
+                KeyGenParameterSpec.Builder(LOCK_KEY, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setKeySize(256)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .build(),
+            )
+            generateKey()
         }
     }
 
-    private fun lockedKey(): LockedKey {
-        if (!store.containsAlias(LOCK_KEY)) {
-            LockedKey.forget(kept) // Closed with a lock that is gone.
-            KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
-                init(
-                    KeyGenParameterSpec.Builder(LOCK_KEY, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                        .setKeySize(256)
-                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                        .build(),
-                )
-                generateKey()
-            }
+    override fun public(): ECPublicKey? = store.getCertificate(SEALING_KEY)?.publicKey as ECPublicKey?
+
+    override fun private(): PrivateKey = store.getKey(SEALING_KEY, null) as PrivateKey
+
+    override fun make() {
+        KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
+            initialize(KeyGenParameterSpec.Builder(SEALING_KEY, KeyProperties.PURPOSE_AGREE_KEY).setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1")).build())
+            generateKeyPair()
         }
-        return LockedKey(kept) { store.getKey(LOCK_KEY, null) as SecretKey }
     }
-
-    override fun encPublicKeyX963(): ByteArray = locked?.publicX963 ?: x963(store.getCertificate(alias).publicKey as ECPublicKey)
-
-    override fun agree(peerX963: ByteArray): ByteArray =
-        locked?.use { agreeWith(it, peerX963, null) } ?: agreeWith(store.getKey(alias, null) as PrivateKey, peerX963, "AndroidKeyStore")
 }
 
 /** SharedPreferences for the hub address and the phone's name (no secrets). */

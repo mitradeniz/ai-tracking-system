@@ -16,7 +16,7 @@ import javax.crypto.spec.GCMParameterSpec
  */
 class LockedKey(private val kept: Prefs, private val lock: () -> SecretKey) {
     init {
-        if (kept.get(PUBLIC) == null || kept.get(CLOSED) == null) make()
+        if (!isIn(kept)) make()
     }
 
     val publicX963: ByteArray get() = Base64Url.decode(checkNotNull(kept.get(PUBLIC)) { "the encryption key is gone" })
@@ -58,6 +58,8 @@ class LockedKey(private val kept: Prefs, private val lock: () -> SecretKey) {
         private const val NONCE = 12
         private const val PUBLIC = "sealing.public"
         private const val CLOSED = "sealing.closed"
+
+        fun isIn(kept: Prefs): Boolean = kept.get(PUBLIC) != null && kept.get(CLOSED) != null
 
         /** Its texts deleted; the next one makes a new key. */
         fun forget(kept: Prefs) = listOf(CLOSED, PUBLIC).forEach { kept.set(it, null) }

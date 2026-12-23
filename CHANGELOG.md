@@ -33,6 +33,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The phone app (in progress) would have shown nothing new, without saying why, after the phone was updated from Android 12 to 13. It goes on with the key it has; nothing has to be paired again.
 - The phone app (in progress) could go on showing an old board when the hub was busy or the connection broke at the moment a new one came, until something else changed. It asks for it again by itself, with a wait that grows from 1 to 30 seconds.
 - **The phone app no longer blocks the key store of phones with Android 12** (`mobile/`, in progress). After some use no app on the phone could reach its keys until a restart. Such a phone has to be paired once more.
 - Cloud (in progress): **the phone could be told nothing, or "refused", about something your computer did**, when the hub was busy or the connection broke just as the computer answered. The answer now goes again by itself for as long as the phone waits for it; what you asked for is done once.
