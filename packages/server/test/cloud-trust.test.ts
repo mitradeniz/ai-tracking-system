@@ -49,7 +49,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   server.close();
-  await rm(dir, { recursive: true, force: true });
+  // The trust list may still be on its way to the disk when a node is stopped: tried again then.
+  await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 });
 
 const device = async () => {
