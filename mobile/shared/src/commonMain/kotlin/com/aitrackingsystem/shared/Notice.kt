@@ -1,7 +1,13 @@
 package com.aitrackingsystem.shared
 
-/** Something to tell the person. The screens say it in the phone's language; "detail" is somebody else's words. */
-data class Notice(val say: Say, val detail: String? = null)
+/**
+ * Something to tell the person. The screens say it in the phone's language; "detail" is somebody else's words. "of": what it is
+ * about, when the answer came after the app had stopped waiting for it: it must not pass for one to something else.
+ */
+data class Notice(val say: Say, val detail: String? = null, val of: Earlier? = null)
+
+/** A command of this phone: what was asked, where ("project" as it is shown; empty: it has no name yet), and when. */
+data class Earlier(val action: String, val project: String, val task: String?, val at: Long)
 
 enum class Say {
     /** The hub's address is not https. */
@@ -25,6 +31,9 @@ enum class Say {
 
     /** The hub refused. What it says about it is not shown: those would be somebody else's words in the app's own place. */
     HubRefused,
+
+    /** The hub says that it did not take a command. Only the computer could say that it was not done, and it has said nothing. */
+    NotTaken,
 
     /** The hub has too much to do, or a fault of its own: it may take it in a while. */
     HubLater,

@@ -196,6 +196,8 @@ class AppModelTest {
         @Volatile var saysJti: String? = null
         /** It keeps commands to itself. */
         @Volatile var drops = false
+        /** What it says to a command after it has handed it on. */
+        @Volatile var afterwards: (() -> HttpAnswer)? = null
         /** What it says when it refuses: its own words. */
         @Volatile var words = "not now"
         @Volatile var called = "Mac mini"
@@ -277,7 +279,7 @@ class AppModelTest {
                     commands += command
                     lastJti = jti
                     kept = answers(command)?.let { computer.result(jti, it) }?.also { stream.trySend(it) }
-                    ok(buildJsonObject { put("jti", saysJti ?: jti) })
+                    afterwards?.invoke() ?: ok(buildJsonObject { put("jti", saysJti ?: jti) })
                 }
                 path == "GET commands/$lastJti" -> ok(buildJsonObject { (missed ?: kept)?.let { put("result", Json.parseToJsonElement(it.data)) } })
                 else -> HttpAnswer(404, """{"error":"not found"}""")
@@ -357,7 +359,7 @@ class AppModelTest {
         hub.down()
         val lost = app.wait("lost") { it.away == Away.Hub }
         assertEquals("T-01", lost.projects.single().board?.tasks?.first()?.id, "the last board stays")
-        app.send("landing-page", "stop.all")
+        assertEquals(false, runBlocking { app.stopAll(listOf("landing-page")) })
         assertEquals(Say.NotSent, app.state.value.notice?.say)
         hub.up = true
         app.wait("live again, without being asked") { it.link == Link.Live }
@@ -413,7 +415,7 @@ class AppModelTest {
             assertEquals(false, runBlocking { app.later("landing-page", "T-01", nowMillis() + 3_600_000) })
             val wrong = app.state.value
             assertEquals(clock, wrong.clock)
-            assertEquals(Notice(Say.ClockWrong), wrong.notice, "in the app's own words, not the hub's")
+            assertEquals(Notice(Say.NotTaken), wrong.notice, "in the app's own words, not the hub's; what is wrong with the clock stands on every screen")
             hub.ahead = 0
             // The next answer of the hub says it: here to a command, else to what the phone asks every 15 seconds.
             assertEquals(true, runBlocking { app.later("landing-page", "T-01", nowMillis() + 3_600_000) })
@@ -614,7 +616,7 @@ class AppModelTest {
         val app = app()
         app.register("https://hub.test", "Phone", macCode)
         app.wait("the computer is off") { it.away == Away.Computer }
-        app.send("landing-page", "stop.all")
+        assertEquals(false, runBlocking { app.stopAll(listOf("landing-page")) })
         assertEquals(Say.NotSent, app.state.value.notice?.say)
         fun lease(holder: String) = HubEvent("lease", """{"project":"landing-page","name":"lead","holder":"$holder"}""")
         hub.stream.trySend(lease(text(mac, "kid")))
@@ -928,8 +930,8 @@ class AppModelTest {
         assertTrue(app.state.value.writing.isEmpty())
         // It was asleep, and says when it wakes up that it did nothing.
         hub.answerLate(said("""{"ok":false,"code":"refused","detail":"refused: expired"}"""))
-        app.wait("too late") { it.notice?.say == Say.Expired }
-        Unit
+        val of = app.wait("too late") { it.notice?.say == Say.Expired }.notice!!.of!!
+        assertEquals("manager.message" to null, of.action to of.task)
     }
 
     @Test
@@ -979,10 +981,6 @@ class AppModelTest {
         val task = async(Dispatchers.Default) { app.act("landing-page", "T-05", "task.stop") }
         repeat(5) { delay(100); hub.stream.trySend(answer) }
         assertEquals(false, task.await())
-        app.dismissNotice()
-        app.send("landing-page", "board.refresh")
-        repeat(3) { delay(100); hub.stream.trySend(answer) }
-        assertNull(app.state.value.notice, "what nobody waits for is not said to be done either")
         // The honest way still works when the hub says another id, or none.
         hub.drops = false
         for (id in listOf(old, "")) {
@@ -1004,8 +1002,9 @@ class AppModelTest {
             app.nothingOfIt()
         }
         hub.fails.clear()
+        patience = 300
         val app = paired()
-        for ((status, say) in listOf(400 to Say.HubRefused, 404 to Say.HubRefused, 413 to Say.HubRefused, 429 to Say.HubLater, 507 to Say.HubLater)) {
+        for ((status, say) in listOf(400 to Say.NotTaken, 404 to Say.NotTaken, 413 to Say.NotTaken, 429 to Say.NotTaken, 507 to Say.NoAnswer)) {
             hub.refusing("POST commands", status)
             assertEquals(false, app.act("landing-page", "T-05", "task.stop"))
             assertEquals(Notice(say), app.state.value.notice)
@@ -1041,7 +1040,7 @@ class AppModelTest {
 
     @Test
     fun aComputersNameIsOnlyAName() {
-        for ((sent, shown) in listOf("Mac\u202E mini\u0000" to "Mac mini", "Mac\nmini" to "Mac mini", "New code: 7K2M-Q9TX-4HWD-R3VN" to "device", "7K2MQ9TX4HWDR3VN" to "device", "x".repeat(200) to "x".repeat(40), " " to "device")) {
+        for ((sent, shown) in listOf("Mac\u202E mini\u0000" to "Mac mini", "Mac\nmini" to "Mac mini", "New code: 7K2M-Q9TX-4HWD-R3VN" to "device", "7K2MQ9TX4HWDR3VN" to "device", "x".repeat(200) to "x".repeat(15) + "…", " " to "device")) {
             // Each with settings of its own: one that is ending may still write.
             val own = MapPrefs()
             hub.called = sent
@@ -1054,7 +1053,18 @@ class AppModelTest {
             assertTrue(JsonPrimitive(sent).toString() in old.get("trust")!!)
             assertEquals(listOf(shown), PhoneTrust(old, Sealer(Crypto(), text(phone, "kid"))).list().map { it.name })
         }
-        assertEquals("Deniz's iMac 2024 home", hubName("Deniz's iMac 2024 home"), "a usual name stays")
+        for (name in listOf("Deniz's iMac 2024", "MacBook Pro 16", "Trial computer", "Bilgisayarım", "")) assertEquals(name.ifEmpty { "device" }, hubName(name), "a usual name stays")
+        assertEquals("Deniz's MacBook Pr…", hubName("Deniz's MacBook Pro"), "and of a long one the beginning")
+        // However it is taken apart, and also when nothing about it looks like a code: no name holds all of one.
+        val code = "ZB675247BFSA60HD"
+        for (n in listOf(1, 2, 3, 5, 8)) for (gap in listOf(" ", "-", ".", "_", " / ", "•", "—", "\u00B7", "|")) for (before in listOf("", "x", "New one: ")) {
+            assertEquals("device", hubName(before.trimEnd('x') + code.chunked(n).joinToString(gap)), "$n '$gap'")
+            for (c in listOf(code, code.lowercase(), "ABCDEFGHJKMNPQRS", "abcdefghjkmnpqrs", "ZB6752478FSA6OHD", "ＺＢ６７５２４７ＢＦＳＡ６０ＨＤ")) {
+                val shown = hubName(before + c.chunked(n).joinToString(gap))
+                assertTrue(shown == "device" || shown.count { it.isLetterOrDigit() } < 16, shown)
+                assertNull(parseDeviceCode(shown))
+            }
+        }
     }
 
     /** The hub refuses without a signature: the notifications are not forgotten by that. */
@@ -1100,5 +1110,150 @@ class AppModelTest {
         t -= 10 * hour
         b.stay(3_000)
         assertEquals(t + 3_000, until)
+    }
+
+    /** The computer did it, and its answer was held back until the person asked for something else, which went nowhere. */
+    @Test
+    fun aLateAnswerDoesNotPassForOneToANewCommand() = runBlocking<Unit> {
+        patience = 700
+        val app = paired()
+        assertEquals(false, app.act("landing-page", "T-05", "task.stop"))
+        assertEquals(Say.NoAnswer, app.state.value.notice?.say)
+        val late = hub.computer(hub.lastJti)
+        hub.drops = true
+        for (ask in listOf<suspend () -> Boolean>({ app.act("landing-page", "T-06", "task.stop") }, { app.stopAll(listOf("landing-page")) }, { app.write("landing-page", "hello") })) {
+            val again = async(Dispatchers.Default) { ask() }
+            repeat(4) {
+                delay(60)
+                hub.stream.trySend(late)
+                assertNull(app.state.value.notice, "nothing is said while the new one waits")
+            }
+            assertEquals(false, again.await())
+            assertTrue(app.state.value.notice?.say in setOf(Say.NoAnswer, Say.MessageUnknown))
+            hub.stream.trySend(late)
+            delay(150)
+            assertTrue(app.state.value.notice?.say in setOf(Say.NoAnswer, Say.MessageUnknown), "nor does it cover that nothing is known of the new one")
+        }
+    }
+
+    /** As long as nothing else was asked for it helps, and says what it is about. */
+    @Test
+    fun aLateAnswerSaysWhatItIsAboutAndWhen() = runBlocking<Unit> {
+        patience = 300
+        val app = paired()
+        val before = nowMillis()
+        assertEquals(false, app.act("landing-page", "T-05", "task.stop"))
+        val late = hub.computer(hub.lastJti)
+        hub.stream.trySend(late)
+        val n = app.wait("the late answer") { it.notice?.of != null }.notice!!
+        assertEquals(Say.Done, n.say)
+        val of = n.of!!
+        assertEquals(Triple("task.stop", "T-05", app.state.value.projects.single().name), Triple(of.action, of.task, of.project))
+        assertTrue(of.project.isNotEmpty() && of.at in before..nowMillis())
+        // Each once.
+        app.dismissNotice()
+        hub.stream.trySend(late)
+        delay(150)
+        assertNull(app.state.value.notice)
+        // One in time is said as ever.
+        hub.answers = { said("""{"ok":true}""") }
+        assertTrue(app.act("landing-page", "T-05", "task.stop"))
+        assertEquals(Notice(Say.Done), app.state.value.notice)
+    }
+
+    @Test
+    fun anOldCommandIsForgotten() = runBlocking<Unit> {
+        val app = AppModel(Signer(), Crypto(), prefs, hub, cache, patience = 200, kept = 600).also { models += it }
+        app.register("https://hub.test", "Phone", macCode)
+        app.wait("the board") { it.projects.singleOrNull()?.board != null && it.link == Link.Live }
+        assertEquals(false, app.act("landing-page", "T-05", "task.stop"))
+        app.dismissNotice()
+        delay(600)
+        hub.stream.trySend(hub.computer(hub.lastJti))
+        delay(150)
+        assertNull(app.state.value.notice)
+        // Nor is the hub asked for it any more.
+        hub.calls.clear()
+        app.network("another")
+        app.wait("live again") { it.link == Link.Live && hub.calls.any { c -> c == "GET devices" } }
+        delay(150)
+        assertTrue(hub.calls.none { it.startsWith("GET commands/") })
+    }
+
+    /** The hub hands the command on and says something else to the phone, or the connection breaks in that moment. */
+    @Test
+    fun aCommandThatFailedOnItsWayMayHaveArrived() = runBlocking<Unit> {
+        patience = 500
+        val app = paired()
+        hub.answers = { said("""{"ok":true}""") }
+        // The answer comes all the same: it is known as one.
+        for (status in listOf(500, 503, null)) {
+            hub.afterwards = { status?.let { HttpAnswer(it, "{}") } ?: throw IOException("connection reset") }
+            assertTrue(app.act("landing-page", "T-05", "task.stop"), "$status")
+            assertEquals(Say.Done, app.state.value.notice?.say)
+            assertTrue(app.write("landing-page", "hello"), "$status")
+        }
+        // No answer: then nobody says that it was not done, or that it should be tried again.
+        hub.answers = { null }
+        for ((status, say, message) in listOf(Triple(503, Say.NoAnswer, Say.MessageUnknown), Triple(null, Say.NoAnswer, Say.MessageUnknown), Triple(400, Say.NotTaken, Say.NotTaken), Triple(429, Say.NotTaken, Say.NotTaken))) {
+            hub.afterwards = { status?.let { HttpAnswer(it, "{}") } ?: throw IOException("connection reset") }
+            assertEquals(false, app.act("landing-page", "T-05", "task.stop"))
+            assertEquals(say, app.state.value.notice?.say, "$status")
+            assertEquals(false, app.stopAll(listOf("landing-page")))
+            assertEquals(say, app.state.value.notice?.say, "$status")
+            assertEquals(false, app.write("landing-page", "hello"))
+            assertEquals(message, app.state.value.notice?.say, "$status")
+            // What the computer says of it afterwards counts.
+            hub.stream.trySend(hub.computer(hub.lastJti))
+            assertEquals("manager.message", app.wait("the answer") { it.notice?.say == Say.Done }.notice?.of?.action)
+        }
+    }
+
+    /** Signing in comes first: when that fails nothing was sent, and the app does not say that nobody knows. */
+    @Test
+    fun whatFailsBeforeItIsSignedWasNotSent() = runBlocking<Unit> {
+        patience = 300
+        val app = paired()
+        hub.fails["POST commands"] = listOf(401)
+        hub.refusing("POST auth/challenge", 500)
+        assertEquals(false, app.act("landing-page", "T-05", "task.stop"))
+        assertEquals(Say.NoAnswer, app.state.value.notice?.say, "it was on its way when the session ended")
+        hub.calls.clear()
+        assertEquals(false, app.act("landing-page", "T-05", "task.stop"))
+        assertEquals(Say.HubLater, app.state.value.notice?.say)
+        assertTrue("POST commands" !in hub.calls)
+    }
+
+    @Test
+    fun aLongListOfDevicesIsReadInTime() {
+        // Each let in by the next one, in a ring.
+        val n = 20_000
+        val ring = (0 until n).associate { "d$it" to "d${(it + 1) % n}" as String? }
+        val t = System.nanoTime()
+        assertEquals(n - 1, goesWith("d0", "", ring).size)
+        assertEquals(n - 6, goesWith("d0", "d5", ring).size, "whoever signs stays, and what came through it")
+        val brought = Brought((0 until MAX_DEVICES).associate { "d$it" to "d${(it + 1) % MAX_DEVICES}" })
+        for (i in 0 until MAX_DEVICES) assertEquals(MAX_DEVICES - 1, brought.goesWith("d$i", "").size)
+        assertTrue(System.nanoTime() - t < 3_000_000_000, "${(System.nanoTime() - t) / 1_000_000} ms")
+    }
+
+    @Test
+    fun ofAnEndlessListTheKnownDevicesAreKept() {
+        val app = paired()
+        val real = device()
+        val jwk = Json.decodeFromJsonElement(Jwk.serializer(), real.getValue("jwk"))
+        // Made up, but each another one.
+        val some = List(MAX_DEVICES + 200) { HubDevice(name = "$it", kind = "node", jwk = jwk.copy(x = Base64Url.encode(ByteArray(32) { b -> (it shr (8 * (b % 4))).toByte() })), state = "active") }
+        val known = HubDevice(name = "known", kind = "node", jwk = jwk, state = "active")
+        val few = fewer(some + known + known, setOf(deviceId(jwk)))
+        assertEquals(MAX_DEVICES, few.size)
+        assertEquals(known, few.first())
+        assertEquals(some.take(3), fewer(some.take(3), emptySet()), "a usual one is left as it is")
+        // The whole way: the phone stays usable, and still knows its computer.
+        repeat(MAX_DEVICES + 50) { i -> hub.others["$i"] = buildJsonObject { put("name", "x"); put("kind", "node"); put("state", "active"); put("jwk", Json.encodeToJsonElement(Jwk.serializer(), some[i].jwk)) } }
+        hub.stream.trySend(HubEvent("device", "{}"))
+        hub.stream.trySend(HubEvent("lease", """{"project":"landing-page","name":"lead","holder":""}"""))
+        app.wait("read on") { it.projects.single().on == false }
+        assertEquals(listOf("Mac mini"), names(app.state.value))
     }
 }

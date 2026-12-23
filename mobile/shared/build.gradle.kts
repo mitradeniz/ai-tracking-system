@@ -59,5 +59,5 @@ tasks.withType<Test>().configureEach {
     inputs.dir(rootDir.resolve("../protocol/vectors")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir(rootDir.resolve("composeApp/src")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir(rootDir.resolve("androidApp/src")).withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.file(rootDir.resolve("../packages/server/src/runners/providers.ts")).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(rootDir.resolve("../packages/core/src/limit.ts")).withPathSensitivity(PathSensitivity.RELATIVE)
 }

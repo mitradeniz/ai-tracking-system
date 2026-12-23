@@ -230,5 +230,4 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
     override fun retry() = Unit
     override fun select(project: String?) = state.update { it.copy(selected = project) }
     override fun dismissNotice() = state.update { it.copy(notice = null) }
-    override fun send(project: String, action: String, args: Map<String, String>) = Unit
 }

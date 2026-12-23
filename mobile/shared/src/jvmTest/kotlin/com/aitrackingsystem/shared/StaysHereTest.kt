@@ -29,7 +29,9 @@ class StaysHereTest {
 
     @Test
     fun knowsTheNamesOfTheTools() {
-        val names = Regex("(?m)^    name: \"([^\"]+)\"").findAll(File(mobile, "../packages/server/src/runners/providers.ts").readText()).map { it.groupValues[1] }.toSet()
-        assertEquals(names, Reason.clis)
+        val list = Regex("CLI_NAMES = \\{(.*?)\\n\\}", RegexOption.DOT_MATCHES_ALL).find(File(mobile, "../packages/core/src/limit.ts").readText())!!.groupValues[1]
+        val names = Regex("(?m)^  \\w+: \"([^\"]+)\",$").findAll(list).map { it.groupValues[1] }.toList()
+        assertEquals(list.trim().lines().size, names.size, "each line of the list was read")
+        assertEquals(names.toSet(), Reason.clis)
     }
 }

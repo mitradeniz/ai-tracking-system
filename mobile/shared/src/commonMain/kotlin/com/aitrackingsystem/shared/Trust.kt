@@ -28,11 +28,27 @@ data class HubDevice(
  * through one that is out already. "by" stays, and so do those it let in. "approvedBy": who let each device of the hub's list in.
  * The hub's own rule (Revoke in hub/server/store.go), said before the person confirms; protocol/vectors/revoke.json holds for both.
  */
-fun goesWith(kid: String, by: String, approvedBy: Map<String, String?>): Set<String> {
-    val out = mutableSetOf(kid)
-    do { val more = approvedBy.filter { (k, from) -> k !in out && k != by && from != null && from in out }.keys } while (out.addAll(more))
-    return out - kid
+fun goesWith(kid: String, by: String, approvedBy: Map<String, String?>): Set<String> = Brought(approvedBy).goesWith(kid, by)
+
+/** Who let whom in, for asking about many of them: each is looked at once for a question, however they hang together. */
+internal class Brought(approvedBy: Map<String, String?>) {
+    private val by: Map<String?, List<String>> = approvedBy.entries.groupBy({ it.value }, { it.key })
+
+    fun goesWith(kid: String, by: String): Set<String> {
+        val out = mutableSetOf(kid)
+        val next = ArrayDeque(listOf(kid))
+        while (true) for (k in this.by[next.removeFirstOrNull() ?: break].orEmpty()) if (k != by && out.add(k)) next += k
+        return out - kid
+    }
 }
+
+/** As many devices of the hub's list as the phone looks at. */
+const val MAX_DEVICES = 500
+
+/** Of a list that is longer, the ones this phone knows ("known": their ids) come first: what is said about them is not lost to the others. */
+internal fun fewer(devices: List<HubDevice>, known: Set<String?>): List<HubDevice> =
+    if (devices.size <= MAX_DEVICES) devices
+    else devices.distinctBy { it.jwk }.partition { d -> runCatching { deviceId(d.jwk) }.getOrNull() in known }.let { (a, b) -> (a + b).take(MAX_DEVICES) }
 
 /** "via" of a computer whose code the person typed on this phone; else it is the id of the device that approved it. */
 private const val TYPED = "typed"

@@ -224,6 +224,14 @@
     <string name="say_hub_busy">Hub şu an senin ağından çok istek aldı. Bir şey yapma: uygulama birazdan kendisi yeniden dener.</string>
     <string name="say_hub_refused">Hub kabul etmedi.</string>
     <string name="say_hub_later">Hub şu an bunu alamıyor. Bir dakika sonra yeniden dene.</string>
+    <string name="say_not_taken">Hub bunu almadığını söylüyor. Bu yalnız onun sözü: yeniden denemeden önce yapılıp yapılmadığına bak.</string>
+    <string name="say_late">Daha önceki bir isteğine geç gelen yanıt (%1$s):</string>
+    <string name="asked_answer">Yanıtın</string>
+    <string name="asked_reply">Sohbete mesaj</string>
+    <string name="asked_message">Yöneticiye mesaj</string>
+    <string name="asked_unsend">Yöneticiye yazılan mesajı geri alma</string>
+    <string name="asked_stop_look">Yöneticinin baktığı işi durdurma</string>
+    <string name="asked_other">Bir komut</string>
     <string name="say_nobody_left">Hub hiçbir şeyi kaldırmadı, çünkü başka cihazları onaylayabilen kimse kalmazdı. Önce başka bir bilgisayar onayla, sonra yeniden dene.</string>
     <string name="say_clock">Hub kabul etmedi: telefonunun saati yanlış.</string>
     <string name="say_not_sent">Gönderilmedi: bilgisayarınla bağlantı yok.</string>

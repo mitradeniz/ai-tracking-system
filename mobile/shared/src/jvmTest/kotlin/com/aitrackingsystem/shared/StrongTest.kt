@@ -131,6 +131,8 @@ class StrongTest {
         @Volatile var forgetsRevocations = false
         /** It keeps commands to itself, and says the last one's id for them. */
         @Volatile var dropsAsLast = false
+        /** What it says to a command after it has handed it on, or has not. */
+        @Volatile var afterwards: (() -> HttpAnswer)? = null
         /** The images put here, and what is done while one is on its way. */
         val files = CopyOnWriteArrayList<String>()
         var uploading: () -> Unit = {}
@@ -218,7 +220,7 @@ class StrongTest {
                         commands += me to command
                         signedAt += p.getValue("iat").jsonPrimitive.content.toLong()
                         lasts += p.getValue("exp").jsonPrimitive.content.toLong() - signedAt.last()
-                        if (dropsAsLast) return ok(buildJsonObject { put("jti", results.keys.single()) })
+                        if (dropsAsLast) return afterwards?.invoke() ?: ok(buildJsonObject { put("jti", results.keys.single()) })
                         val jti = text(p, "jti")
                         val enc = macSealer.encKeyOf(Json.decodeFromJsonElement(Envelope.serializer(), signer.enc), signer.jwk, nowMillis())!!
                         val back = macSealer.box("result:$jti", me, enc, computerDoes(me, command))
@@ -227,7 +229,7 @@ class StrongTest {
                         results[jti] = said
                         // Only the stream of the key that asked hears it; the second key has none.
                         if (!signer.strong) stream.trySend(HubEvent("result", said.toString()))
-                        return ok(buildJsonObject { put("jti", jti) })
+                        return afterwards?.invoke() ?: ok(buildJsonObject { put("jti", jti) })
                     }
                     "POST devices/approve" -> {
                         if (!changes) return no(403, "needs a computer or a strong key")
@@ -553,6 +555,64 @@ class StrongTest {
         hub.dropsAsLast = true
         assertFalse(app.answers(right.copy(id = "w_1123456789012345678901"), choice = 0))
         assertEquals(done, hub.done.size)
+        assertEquals(Say.NoAnswer, app.state.value.notice?.say)
+    }
+
+    /** The hub says that the fingerprint key is out, and leaves the signature out of its list: what came through that key goes here all the same. */
+    @Test
+    fun whatTheFingerLetInGoesWithItsKey() = runBlocking<Unit> {
+        val app = withKey()
+        val laptop = Keys()
+        val laptopSigner = EnvelopeSigner(laptop, laptop)
+        hub.add(laptopSigner.jwk, "node", false, record(laptopSigner, Sealer(laptop, laptopSigner.kid)), "Laptop", "pending")
+        assertTrue(app.letIn(app.findDevice(laptopSigner.code)!!))
+        app.wait("a second computer") { it.computers.map { c -> c.name }.toSet() == setOf("Mac mini", "Laptop") }
+        // Not confirmed: all stays.
+        val yes = finger.answer
+        finger.answer = { throw NoticeException(Say.NotConfirmed) }
+        assertFalse(app.turnOffStrong())
+        assertEquals(2, app.state.value.computers.size)
+        finger.answer = yes
+        hub.forgetsRevocations = true
+        assertTrue(app.turnOffStrong())
+        assertEquals(listOf("Mac mini"), app.state.value.computers.map { it.name })
+        hub.stream.trySend(HubEvent("device", "{}"))
+        delay(300)
+        assertEquals(listOf("Mac mini"), app.state.value.computers.map { it.name })
+        app.close()
+        val again = app()
+        again.wait("live") { it.link == Link.Live }
+        assertEquals(listOf("Mac mini"), again.state.value.computers.map { it.name })
+    }
+
+    /** What the hub calls a device that is to be let in stands right above its code, and in the dialog. */
+    @Test
+    fun aNewDevicesNameHoldsNoOtherCode() = runBlocking<Unit> {
+        val app = withKey()
+        for ((sent, shown) in listOf("Code expired. Type the new one: 7K2M-Q9TX-4HWD-R3VN" to "device", "ZB 67 52 47 BF SA 60 HD" to "device", "Z.B.6.7.5.2.4.7.B.F.S.A.6.0.H.D" to "device", "Living room" to "Living room")) {
+            val k = Keys()
+            val s = EnvelopeSigner(k, k)
+            hub.add(s.jwk, "node", false, record(s, Sealer(k, s.kid)), sent, "pending")
+            assertEquals(shown, app.findDevice(s.code)!!.name)
+        }
+    }
+
+    /** The same as with the everyday key: what failed on its way may have arrived, and nobody says that it was not done. */
+    @Test
+    fun whatWasConfirmedAndFailedOnItsWayIsNotKnown() = runBlocking<Unit> {
+        val app = withKey()
+        for (status in listOf(503, null)) {
+            hub.afterwards = { status?.let { HttpAnswer(it, "{}") } ?: throw java.io.IOException("connection reset") }
+            val before = finger.asked.size
+            assertTrue(app.answers(right, choice = 0), "$status: the computer did it, and its answer says so")
+            assertTrue(finger.asked.size - before <= 2, "nobody is asked again to hear it")
+        }
+        hub.dropsAsLast = true
+        hub.afterwards = { HttpAnswer(400, "{}") }
+        assertFalse(app.answers(right.copy(id = "w_1123456789012345678901"), choice = 0))
+        assertEquals(Say.NotTaken, app.state.value.notice?.say)
+        hub.afterwards = { HttpAnswer(503, "{}") }
+        assertFalse(app.answers(right.copy(id = "w_2123456789012345678901"), choice = 0))
         assertEquals(Say.NoAnswer, app.state.value.notice?.say)
     }
 

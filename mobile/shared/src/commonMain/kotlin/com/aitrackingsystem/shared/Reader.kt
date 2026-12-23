@@ -25,11 +25,12 @@ data class PersonWords(val title: String, val subtitle: String? = null, val lead
 
     /**
      * Whether the system's dialog shows all of it at once. It has one line each for the title and the subtitle, and does not say
-     * what it cut; so this counts carefully. "scale": the phone's type size.
+     * what it cut; so this counts carefully, and what has a character of unknown width never fits. "scale": the phone's type size.
      */
     fun fits(scale: Float, room: Room): Boolean {
         if (own) return true
         val s = scale.coerceAtLeast(1f)
+        if (!listOfNotNull(title, subtitle, body(room)).flatMap(::linesOf).all { it.all(::measured) }) return false
         val lines = linesOf(body(room).orEmpty()).sumOf { rows(it, s) }
         return width(title) * s <= TITLE && width(subtitle.orEmpty()) * s <= SUBTITLE && (if (room == Room.Line) lines == 1 else lines * s <= room.lines) &&
             listOfNotNull(title, subtitle).all { linesOf(it).size == 1 }
@@ -75,8 +76,37 @@ data class PersonWords(val title: String, val subtitle: String? = null, val lead
             return rows
         }
 
-        /** In letters like "n": some are narrower, capitals are wider, and those of some scripts take twice as much. */
-        fun width(s: String): Float = s.fold(0f) { w, c -> w + if (c.code >= 0x1100) 2.2f else if (c in "mwMW@%") 1.5f else if (c in " .,:;'|!iıljtfrI-·") 0.6f else if (c.isUpperCase()) 1.3f else 1f }
+        /**
+         * Whether "width" knows the character: letters of western Europe and Turkey, Greek, Russian, Chinese, Japanese and Korean, usual
+         * marks, and pictures. Letters of other scripts can be many times as wide.
+         */
+        fun measured(c: Char): Boolean = c in ' '..'~' || c in '\u00A0'..'\u017F' || c == '\t' || c in MARKS || greek(c) || russian(c) || full(c) || picture(c)
+
+        private const val MARKS = "\u2013\u2014\u2018\u2019\u201C\u201D\u2022\u2026\u20AC"
+        private fun greek(c: Char) = c in '\u0386'..'\u03CE'
+        private fun russian(c: Char) = c in '\u0410'..'\u044F' || c == '\u0401' || c == '\u0451'
+        private fun full(c: Char) = c in '\u3000'..'\u30FF' || c in '\u3400'..'\u4DBF' || c in '\u4E00'..'\u9FFF' || c in '\uAC00'..'\uD7A3' || c in '\uFF01'..'\uFF60'
+        private fun picture(c: Char) = c in '\u2600'..'\u27BF' || c in '\uD83C'..'\uD83E' || c.isLowSurrogate() || c == '\uFE0F' || c == '\u200D'
+
+        /** In letters like "n". Measured in Android's own font (Roboto, regular and medium): none is wider than here by more than 4 %. */
+        fun width(s: String): Float = s.fold(0f) { w, c ->
+            w + when {
+                c in " .,:;'|!iıljtI-·" -> 0.6f
+                c in "fr" -> 0.63f
+                c in "MW@" -> 1.65f
+                c == 'm' -> 1.6f
+                c in "w%Ĳ©®¤¼½¾" -> 1.55f
+                c in "ÆŒæœŴŵ—…" -> 2f
+                c in "~#&" || c <= '\u017F' && c.isUpperCase() -> 1.3f
+                c <= '~' || c in "şğçöü" -> 1f
+                c <= '\u017F' -> 1.15f
+                greek(c) || russian(c) -> 1.9f
+                measured(c) -> 2.5f
+                // One of these is a whole sentence.
+                c in '\uFB50'..'\uFDFF' -> 20f
+                else -> 5f
+            }
+        }
     }
 }
 

@@ -235,6 +235,14 @@
     <string name="say_hub_busy">The hub has too many requests from your network right now. Leave it as it is: the app tries again by itself.</string>
     <string name="say_hub_refused">The hub did not take it.</string>
     <string name="say_hub_later">The hub cannot take it right now. Try again in a minute.</string>
+    <string name="say_not_taken">The hub says that it did not take this. That is only its word: look whether it was done before you try again.</string>
+    <string name="say_late">A late answer to something you asked before (%1$s):</string>
+    <string name="asked_answer">Your answer</string>
+    <string name="asked_reply">Message to the chat</string>
+    <string name="asked_message">Message to the manager</string>
+    <string name="asked_unsend">Take back a message to the manager</string>
+    <string name="asked_stop_look">Stop what the manager is looking at</string>
+    <string name="asked_other">A command</string>
     <string name="say_nobody_left">The hub removed nothing, because no device that can approve others would be left. Approve another computer first, then try again.</string>
     <string name="say_clock">The hub did not take it: this phone's clock is wrong.</string>
     <string name="say_not_sent">Not sent: there is no connection to your computer.</string>

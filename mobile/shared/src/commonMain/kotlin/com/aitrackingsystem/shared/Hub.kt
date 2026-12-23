@@ -17,6 +17,15 @@ import kotlinx.serialization.json.put
 /** The hub refused, or answered with something that is none. Its own words are not kept: nothing of them may come to a screen. */
 class HubException(val status: Int) : Exception("HTTP $status")
 
+/**
+ * Sending a command failed after it was signed. True: the hub says that it did not take it. Else nobody knows whether it went on
+ * its way. Neither means that it was not done: only an answer of the computer says how it went.
+ */
+internal fun saysNotTaken(e: Exception): Boolean = e is HubException && e.status in 400..499 || e is NoticeException
+
+/** How long an answer is waited for after sending a command failed (ms): it may have arrived all the same. */
+internal const val UNSURE_MS = 10_000L
+
 @Serializable
 data class Registered(val kid: String, val state: String, val pairUntil: Long? = null)
 
@@ -141,12 +150,15 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
     suspend fun lead(project: String): String? = text(call("GET", "v1/projects/$project/leases/lead"), "holder")?.ifEmpty { null }
 
     /**
-     * Sends a command signed by this phone and closed for the computer it is for; returns its id, which is the one this phone
+     * Sends a command signed by this phone and closed for the computer it is for. Its id is the one this phone
      * signed: an answer to another command must not pass for one to this, whatever id the hub says back. "first": done once this is
-     * signed and before it goes. "uploads": that puts images on the hub, so what is signed holds longer.
+     * signed and before it goes. "uploads": that puts images on the hub, so what is signed holds longer. "signed" gets the id before
+     * the command leaves the phone: whatever happens on the way then, its answer is known as one.
      */
-    suspend fun command(to: TrustedDevice, project: String, action: String, args: JsonObject = JsonObject(emptyMap()), what: Confirm? = null, uploads: Boolean = false, first: (suspend () -> Unit)? = null): String {
+    suspend fun command(to: TrustedDevice, project: String, action: String, args: JsonObject = JsonObject(emptyMap()), what: Confirm? = null, uploads: Boolean = false, first: (suspend () -> Unit)? = null, signed: suspend (jti: String) -> Unit = {}) {
         val enc = to.enc ?: throw NoticeException(Say.NotReady)
+        // What fails here has sent nothing.
+        open()
         val made = nowMillis()
         val env = signer.envelope("command", to.kid, sealer.commandBody(to.kid, enc, project, action, args), made, what, uploads)
         if (env.payload.length > Protocol.MAX_PAYLOAD_CHARS) throw NoticeException(Say.TooLong)
@@ -154,8 +166,8 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
             first()
             if (uploads && nowMillis() - made >= Protocol.MAX_VALIDITY_MS) throw NoticeException(Say.TooSlow)
         }
+        signed(Payload.read(env.payload)!!.text("jti")!!)
         call("POST", "v1/commands", wrapped("envelope", env))
-        return Payload.read(env.payload)!!.text("jti")!!
     }
 
     /** How a command went, as the stream would have said it; null: not known (yet). */
