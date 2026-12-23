@@ -23,6 +23,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Building the app from source no longer installs versions of `cross-spawn`, `tar` and `minimatch` with known security problems. They are used only to package the app and were never part of it.
 - Cloud (in progress): the documents no longer plan an outside service for the phone's notifications (it stays connected to your hub instead), and say the same about SSH: never open to the internet, `docs/cloud/deploy.md` shows how to restrict it.
 - Cloud (in progress): **Settings → Cloud signed in to the hub again every 5 seconds** while it was open, and used up the hub's limit for your network within a minute; the list of devices then stayed empty. It now uses the session the computer has already. When the hub is off or asks to wait, the screen says so and keeps the last list, with its time.
 - Cloud (in progress): **setting up the hub from a Lightsail launch script**. Lightsail runs what you paste with `sh`, where `deploy/server-setup.sh` stopped at its first line (`Illegal option -o pipefail`). `docs/cloud/deploy.md` now gives a few lines to paste that fetch the script and run it with bash; started with `sh`, the script says so.
