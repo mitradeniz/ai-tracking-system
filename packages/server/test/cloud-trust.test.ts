@@ -805,6 +805,24 @@ describe("commands", () => {
     expect(ran).toEqual(["T-01"]);
   });
 
+  it("runs nothing for an id that two projects here have", async () => {
+    const mac = await deviceKey(new NodeFiles(path.join(dir, "mac")));
+    const phone = await deviceKey(new NodeFiles(path.join(dir, "phone")));
+    const trust = new TrustStore(path.join(dir, "t-same", "trust.json"));
+    await trust.addLocal(phone.jwk, "Phone");
+    const ran: string[] = [];
+    const none = async () => "ok";
+    const here = [{ key: "p", hubId: "demo", name: "Demo" }, { key: "q", hubId: "demo", name: "Demo copy" }, { key: "r", hubId: "other", name: "Other" }];
+    const actions: NodeActions = { projects: () => here, run: async (k) => (ran.push(k), "started"), tasks: noTasks, handBack: none, stopRuns: none, stopLook: none, message: none, editMessage: none, unsend: none, addImage: none, readImage: async () => new Uint8Array(), board: () => null, manager: () => null };
+    const runner = new CommandRunner(mac, trust, () => DEFAULT_POLICY, actions);
+    const send = async (project: string) => runner.run(await signEnvelope(phone.sign, phone.kid, newPayload("command", mac.kid, { box: await boxJson("command", phone.kid, mac.kid, mac.enc, { project, action: "task.run", args: { task: "T-01" } }) })));
+    expect(await send("demo")).toMatchObject({ ok: false, code: "refused", detail: expect.stringMatching(/more than one project/) });
+    expect(await send("other")).toMatchObject({ ok: true });
+    here.splice(1, 1);
+    expect(await send("demo")).toMatchObject({ ok: true });
+    expect(ran).toEqual(["r", "p"]);
+  });
+
   it("says that another computer has it when this one does not manage the project", async () => {
     const mac = await deviceKey(new NodeFiles(path.join(dir, "mac")));
     const phone = await deviceKey(new NodeFiles(path.join(dir, "phone")));

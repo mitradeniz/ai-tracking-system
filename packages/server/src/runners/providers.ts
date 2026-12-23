@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isSessionId } from "./hooks.ts";
+import { asArgument } from "./terminal.ts";
 
 /**
  * Adapters for the AI coding CLIs that can run a task without a human typing it in.
@@ -450,7 +451,7 @@ export function buildInvocation(input: BuildInput): Invocation {
     }
     case "copilot": {
       const session = resume ?? newSessionId;
-      const args = ["-p", prompt, "-s", "--no-color", "--no-ask-user", "--session-id", session];
+      const args = ["-p", asArgument(prompt), "-s", "--no-color", "--no-ask-user", "--session-id", session];
       if (runner.access === "edit") args.push("--allow-tool", "write");
       if (runner.access === "full") args.push("--allow-all-tools");
       for (const tool of splitTools(runner.allowedTools)) args.push("--allow-tool", tool);
@@ -465,7 +466,7 @@ export function buildInvocation(input: BuildInput): Invocation {
       // One prompt per run (print mode); events as JSON lines. The conversation's id comes with the
       // first line, and the next message continues it with --conversation. Nobody can approve a step:
       // in auto mode routine edits and commands run and risky ones are refused (soft-denied).
-      const args = ["-p", prompt, "--output-format", "stream-json"];
+      const args = ["-p", asArgument(prompt), "--output-format", "stream-json"];
       if (resume) args.push("--conversation", resume);
       if (runner.access === "readonly") args.push("--mode", "plan");
       else if (runner.access === "edit") args.push("--mode", "auto");
@@ -477,7 +478,7 @@ export function buildInvocation(input: BuildInput): Invocation {
       return { command: runner.binary || "agy", args, format: "agy" };
     }
     case "gemini": {
-      const args = ["-p", prompt, "-o", "stream-json", "--skip-trust"];
+      const args = ["-p", asArgument(prompt), "-o", "stream-json", "--skip-trust"];
       if (resume) args.push("--resume", resume);
       else args.push("--session-id", newSessionId);
       args.push(
@@ -500,7 +501,7 @@ export function buildInvocation(input: BuildInput): Invocation {
       else args.push("--force", "--sandbox", runner.access === "edit" ? "enabled" : "disabled");
       if (model && model !== "auto") args.push("--model", model);
       args.push(...extra);
-      args.push(prompt);
+      args.push(asArgument(prompt));
       return { command: runner.binary || "cursor-agent", args, format: "cursor" };
     }
     case "deepseek": {
@@ -529,7 +530,8 @@ export function buildInvocation(input: BuildInput): Invocation {
       const parts = splitArgs(template);
       const usesPrompt = parts.some((p) => /\{\{\s*prompt\s*\}\}/.test(p));
       const vars = { prompt, sessionId: session, workdir: cwd };
-      const [command, ...args] = parts.map((p) => fill(p, vars));
+      // An argument that is the prompt and nothing else is not read as an option.
+      const [command, ...args] = parts.map((p) => (/^\{\{\s*prompt\s*\}\}$/.test(p) ? asArgument(prompt) : fill(p, vars)));
       if (!command) throw new Error("The custom command is empty.");
       return {
         command,

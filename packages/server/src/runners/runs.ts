@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { createInterface } from "node:readline";
-import { asksStatus, handsToManager, limitReason, parseLimitReason, parseReports, permissionVerdict, renderBootstrapPrompt, renderTaskPrompt, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, type Report, type TaskIssue, type TaskView } from "@aitrack/core";
+import { asksStatus, handsToManager, limitReason, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, type Report, type TaskIssue, type TaskView } from "@aitrack/core";
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
@@ -352,6 +352,12 @@ const MODEL_FIRST_MS = 5_000;
 const MAX_LOG = 1500;
 const PROGRESS_EVERY_MS = 90_000;
 const HOLDING = new Set(["dispatched", "in_progress", "blocked"]);
+
+/** What the person's words count for. "strong": written at this computer, or signed with a key that asks for them. "everyday": from a phone without their fingerprint. */
+export type PersonKey = "strong" | "everyday";
+/** Who holds a task back; "phone": the person, without their fingerprint. */
+export type HeldBy = "person" | "phone" | "manager";
+const heldBy = (by: HeldBy): Pick<Later, "by" | "everyday"> => (by === "phone" ? { by: "person", everyday: true } : { by });
 
 const clip = (s: string, n: number) => {
   const t = s.trim();
@@ -891,6 +897,47 @@ export class RunManager extends EventEmitter {
     return a === b || (a.length >= 40 && b.startsWith(a.slice(0, 200))) || (b.length >= 40 && a.startsWith(b.slice(0, 200)));
   }
 
+  /**
+   * Tasks whose newest words from the person came from a phone without their fingerprint: the manager gives no
+   * right for them and approves nothing. Until the task is done, or the person says something there that counts in full.
+   */
+  phoneWords(key: string): Set<string> {
+    const all = Object.keys(this.store.phoneWords(key));
+    if (!all.length) return new Set();
+    try {
+      const { board } = this.manager.context(key);
+      const over = all.filter((task) => !board.byId.has(task) || board.byId.get(task)!.status === "done");
+      if (over.length) void this.store.setPhoneWords(key, over, null).catch(() => undefined);
+      return new Set(all.filter((task) => !over.includes(task)));
+    } catch {
+      return new Set(all);
+    }
+  }
+
+  /** The person said something at the computer, or with a key that asks for them: these tasks are no longer marked. */
+  async personConfirms(key: string, tasks: string[]): Promise<void> {
+    await this.store.setPhoneWords(key, tasks, null);
+  }
+
+  /**
+   * Somebody's words go to a task's chat: whose they are is written down before the chat has them, as the
+   * manager may look at any moment. "How is it going?" says nothing. When they did not get there, it is as before.
+   */
+  private async spoken(key: string, task: string, by: PersonKey | undefined, text: string, send: () => Promise<RunSummary>): Promise<RunSummary> {
+    if (!by || asksStatus(text)) return send();
+    const before = this.store.phoneWords(key)[task];
+    if (by === "everyday") await this.store.setPhoneWords(key, [task], now());
+    try {
+      const sent = await send();
+      // A chat that did not start has not heard it.
+      if (by === "strong" && sent.state !== "failed") await this.personConfirms(key, [task]);
+      return sent;
+    } catch (e) {
+      if (by === "everyday") await this.store.setPhoneWords(key, [task], before ?? null).catch(() => undefined);
+      throw e;
+    }
+  }
+
   /** Tasks held back until a time that has not come yet. */
   heldBack(key: string): Map<string, Later> {
     const now = Date.now();
@@ -902,7 +949,7 @@ export class RunManager extends EventEmitter {
    * automatic dispatch does not send it and the manager leaves it alone; at that time it goes first.
    * Not for a task a chat is at work on.
    */
-  async holdUntil(key: string, task: string, at: string | null, by: "person" | "manager", note?: string): Promise<PublicRunners> {
+  async holdUntil(key: string, task: string, at: string | null, by: HeldBy, note?: string): Promise<PublicRunners> {
     const view = this.manager.context(key).board.byId.get(task);
     if (!view) throw new HttpError(404, `Unknown task "${task}"`);
     if (at === null) await this.store.setLater(key, task, null);
@@ -916,7 +963,7 @@ export class RunManager extends EventEmitter {
       const agent = view.runtime.agent ?? view.task.agent;
       if (view.status === "blocked" && this.isBusy(key, agent)) throw new HttpError(409, `${task}'s chat is at work on it now: let it finish its turn first.`);
       const text = note?.trim();
-      await this.store.setLater(key, task, { at: new Date(when).toISOString(), by, ...(text && { note: text.slice(0, 300) }) });
+      await this.store.setLater(key, task, { at: new Date(when).toISOString(), ...heldBy(by), ...(text && { note: text.slice(0, 300) }) });
       // A task its chat started and that waits: the chat lets it go (it takes other work meanwhile), and
       // the task goes to it again at that time.
       if (view.status === "blocked") {
@@ -936,12 +983,12 @@ export class RunManager extends EventEmitter {
    * Holds back a task that is about to be added (the manager adds work for later): held from the
    * moment it exists, so automatic dispatch never sends it before its time.
    */
-  async holdBeforeAdding(key: string, task: string, at: string, by: "person" | "manager", note?: string): Promise<void> {
+  async holdBeforeAdding(key: string, task: string, at: string, by: HeldBy, note?: string): Promise<void> {
     const when = Date.parse(at);
     if (Number.isNaN(when) || when <= Date.now()) throw new Error(`"${at}" is not a time to come.`);
     if (when > Date.now() + 366 * 86_400_000) throw new Error("At most a year ahead.");
     const text = note?.trim();
-    await this.store.setLater(key, task, { at: new Date(when).toISOString(), by, ...(text && { note: text.slice(0, 300) }) });
+    await this.store.setLater(key, task, { at: new Date(when).toISOString(), ...heldBy(by), ...(text && { note: text.slice(0, 300) }) });
     this.armLater(key);
   }
 
@@ -1110,7 +1157,7 @@ export class RunManager extends EventEmitter {
   }
 
   /** Sends a task to a chat: starts or continues the chat's session with the task prompt. */
-  async start(key: string, taskId: string, agentId?: string, options: { auto?: boolean; extra?: string; retried?: boolean } = {}): Promise<RunSummary> {
+  async start(key: string, taskId: string, agentId?: string, options: { auto?: boolean; extra?: string; person?: PersonKey; retried?: boolean } = {}): Promise<RunSummary> {
     const { project, board } = this.manager.context(key);
     const stops = this.stops.get(key);
     const view = board.byId.get(taskId);
@@ -1197,7 +1244,10 @@ export class RunManager extends EventEmitter {
     if (extra) parts.push(`ADDITIONAL INSTRUCTIONS FROM THE PERSON (they take precedence):\n${extra}`);
     // The task goes to this chat only: another chat's window still on it ends.
     await this.releaseTask(key, taskId, agent);
-    const started = await this.launch({ key, task: taskId, agent, runner, prompt: parts.join("\n\n---\n\n"), resume, kind: "task", auto: options.auto === true, sessionPrompt, retried: options.retried, extra, stops });
+    const prompt = parts.join("\n\n---\n\n");
+    const started = await this.spoken(key, taskId, extra ? options.person : undefined, extra ?? "", () =>
+      this.launch({ key, task: taskId, agent, runner, prompt, resume, kind: "task", auto: options.auto === true, sessionPrompt, retried: options.retried, extra, stops }),
+    );
     // A task put first leaves that list once it starts; so does one held back until a time.
     const first = this.store.firstUp(key);
     if (first.includes(taskId)) await this.store.setFirstUp(key, first.filter((id) => id !== taskId)).catch(() => undefined);
@@ -1208,8 +1258,10 @@ export class RunManager extends EventEmitter {
   /**
    * Continues a chat's session with the person's message (an answer, an approval, a correction). A text
    * never picks an option in a Terminal window: the chat may have written it (see pickOnCard).
+   * "person": the words are the person's, and what the key they came with says of them. "option": the person
+   * only picked one the chat gave, so the words are the chat's.
    */
-  async reply(key: string, agentId: string, message: string, taskId?: string, options: { extraTools?: string[]; auto?: boolean; person?: boolean } = {}): Promise<RunSummary> {
+  async reply(key: string, agentId: string, message: string, taskId?: string, options: { extraTools?: string[]; auto?: boolean; person?: PersonKey; option?: boolean } = {}): Promise<RunSummary> {
     // The person's own words, or the manager's: those are no command of the chat's CLI, in the background too.
     const text = options.person ? message.trim() : asRemoteMessage(message);
     if (!asMessage(text)) throw new HttpError(400, "The reply is empty.");
@@ -1230,7 +1282,10 @@ export class RunManager extends EventEmitter {
     // Steps allowed for this one run (Claude Code rules), on top of the chat's own.
     const extra = runner.provider === "claude" ? (options.extraTools ?? []) : [];
     const forRun = extra.length ? { ...runner, allowedTools: [runner.allowedTools ?? "", ...extra].filter(Boolean).join("\n") } : runner;
-    const sent = await this.launch({ key, task, agent: agentId, runner: forRun, prompt: text, resume, kind: "reply", auto: options.auto === true, extra: text, stops: this.stops.get(key) });
+    const stops = this.stops.get(key);
+    const sent = await this.spoken(key, task, options.option && options.person === "everyday" ? undefined : options.person, text, () =>
+      this.launch({ key, task, agent: agentId, runner: forRun, prompt: text, resume, kind: "reply", auto: options.auto === true, person: options.person, extra: text, stops }),
+    );
     // The person wrote to the chat from the app: the task is theirs until they hand it back (which
     // they may do in the same words, "yöneticiye raporla").
     if (options.person && !options.auto) {
@@ -1250,6 +1305,7 @@ export class RunManager extends EventEmitter {
     resume: string | undefined;
     kind: "task" | "reply";
     auto: boolean;
+    person?: PersonKey;
     /** Hash of the session prompt this run gives the conversation, to record once its session is known. */
     sessionPrompt?: string;
     /** It starts over after the conversation it was to continue turned out to be gone. */
@@ -1385,14 +1441,14 @@ export class RunManager extends EventEmitter {
     }
     const name = PROVIDER_INFO[provider].name;
     this.append(run, `▶ ${name} · ${kind === "reply" ? "reply" : `task ${task}`} · ${workdir}`);
-    this.append(run, `  ${path.basename(binary)} ${invocation.args.map((a) => (a === prompt ? "<prompt>" : a.length > 80 ? `${a.slice(0, 77)}…` : a)).join(" ")}`);
+    this.append(run, `  ${path.basename(binary)} ${invocation.args.map((a) => (a.trimStart() === prompt ? "<prompt>" : a.length > 80 ? `${a.slice(0, 77)}…` : a)).join(" ")}`);
     if (invocation.permissionMode === "auto") this.append(run, "  permissions: auto mode (Claude Code approves routine steps itself and blocks risky ones)");
 
     try {
       if (kind === "task") {
         await this.manager.addEvent(key, { type: "dispatched", task, agent, message: `${auto ? "Auto-sent" : "Sent"} to ${name} (${id}).` }, "runner");
       } else {
-        await this.manager.addEvent(key, { type: "started", task, agent, message: `Reply sent: ${clip(prompt, 300)}` }, "runner");
+        await this.manager.addEvent(key, { type: "started", task, agent, message: `${input.person === "everyday" ? PHONE_REPLY : REPLY_SENT}${clip(prompt, 300)}` }, "runner");
       }
     } catch (e) {
       this.runs.delete(id);
@@ -3019,6 +3075,7 @@ export class RunManager extends EventEmitter {
         // Only "ne durumda?": it stays the manager's once the chat answered.
         else if (asksStatus(typed)) await this.personAsks(key, task, agent);
         else await this.personTakes(key, task, agent, "window");
+        if (!asksStatus(typed)) await this.personConfirms(key, [task]);
       }
       if (status === "dispatched" || status === "blocked") {
         await this.manager.addEvent(key, { type: "started", task, agent, message: `${tool} is working.` }, "hook");

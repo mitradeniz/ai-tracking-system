@@ -47,7 +47,12 @@ const RULES: Array<[RegExp, string | ((...m: string[]) => string)]> = [
   [/```aitrack-report[\s\S]*?(?:```|$)/g, ""],
   // Colors of a terminal, and characters that nobody sees or that turn a line around.
   [/\u001b\[[0-9;?]*[A-Za-z]/g, ""],
-  [/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ""],
+  [/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2800\ufff9-\ufffb]/g, ""],
+  // Everything that a font leaves out, but the sign that makes a symbol an emoji (⚠️, 1️⃣).
+  [/(?!(?<=\p{Extended_Pictographic})\ufe0f|(?<=[0-9#*])\ufe0f\u20e3)\p{Default_Ignorable_Code_Point}/gu, ""],
+  // Emptiness that pushes what follows out of sight.
+  [/\n(?:[^\S\n]*\n){3,}/g, "\n\n"],
+  [/[^\S\n]{40,}/g, " "],
   [/-----BEGIN [A-Z ]+-----[\s\S]*?(?:-----END [A-Z ]+-----|$)/g, HIDDEN],
   [/\beyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?/g, HIDDEN],
   [/\b(?:sk|pk|rk)[-_][\w-]{16,}|\b(?:gh[a-z]_|github_pat_|glpat-|npm_|xox[a-z]-|hf_|dop_v1_)[\w-]{10,}|\b(?:AKIA|ASIA)[0-9A-Z]{12,}|\bAIza[\w-]{20,}/g, HIDDEN],

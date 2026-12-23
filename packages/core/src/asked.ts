@@ -8,6 +8,12 @@ import { answersOne } from "./answers.ts";
 import { asksStatus } from "./person.ts";
 import type { TaskIssue, TrackEvent } from "./schema.ts";
 
+/** How the event of a message to a chat begins; the second when it came from a phone without the person's fingerprint. */
+export const REPLY_SENT = "Reply sent: ";
+export const PHONE_REPLY = "Reply sent from a phone without the fingerprint: ";
+/** What was written to the chat, when this is the message of such an event. */
+export const replyWords = (message: string | null | undefined): string | undefined => [REPLY_SENT, PHONE_REPLY].flatMap((b) => (message?.startsWith(b) ? [message.slice(b.length)] : []))[0];
+
 /** What a problem asks, without what the person did with it. */
 export const askKey = (i: TaskIssue) => JSON.stringify([i.title, i.detail ?? "", i.kind ?? "", i.permission ?? null, (i.choices ?? []).map((c) => [c.label, c.reply ?? "", c.recommended ?? false])]);
 
@@ -16,7 +22,7 @@ export const askKey = (i: TaskIssue) => JSON.stringify([i.title, i.detail ?? "",
  * it going?" answers nothing, and an answer that names its question closes that one only (it is marked).
  */
 const isReply = (e: TrackEvent) => {
-  const said = e.type === "started" && e.source === "runner" ? /^Reply sent: ([\s\S]*)$/.exec(e.message ?? "")?.[1] : undefined;
+  const said = e.type === "started" && e.source === "runner" ? replyWords(e.message) : undefined;
   return said !== undefined && !asksStatus(said) && !answersOne(said);
 };
 

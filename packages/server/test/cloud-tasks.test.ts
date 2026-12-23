@@ -17,6 +17,9 @@ import {
   type TaskIssue,
   type TrackEvent,
   type Waiting,
+  PHONE_REPLY,
+  REFUSED,
+  replyWords,
 } from "@aitrack/core";
 import type { BoardState } from "../src/cloud/board.ts";
 import { waitingNow } from "../src/cloud/board.ts";
@@ -104,7 +107,7 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
   const ask = (task: string, agent: string, ...issues: TaskIssue[]) => report(task, agent, { status: "blocked", reason: "Karar bekliyor", summary: "Sayfa hazır.", issues });
   const view = (task: string) => app.manager.context(key).board.byId.get(task)!;
   /** What was told to a chat, since a moment ago. */
-  const told = (task: string) => view(task).runtime.history.filter((e) => /^Reply sent: /.test(e.message ?? "")).map((e) => e.message!.slice("Reply sent: ".length));
+  const told = (task: string) => view(task).runtime.history.filter((e) => replyWords(e.message) !== undefined).map((e) => replyWords(e.message)!);
 
   /** The board the phone has, once it is as asked: at most a few seconds after what was done. */
   const seen = async (check: (b: PhoneBoard) => boolean): Promise<PhoneBoard> => {
@@ -186,6 +189,9 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
 
     expect(await sendTwice("task.answer", { task: "T-01", id: q1!.id, choice: 0 })).toEqual({ ok: true, detail: "sent to codex-a" });
     expect(told("T-01")).toEqual(['"Hangi renk olsun?" konusunda seçimim: "Kestane".\nKoyu olanı kullan\nBununla devam et ve yeniden raporla.']);
+    // An option is the chat's words: it is marked as picked on the phone, and no word of the person is newer for it.
+    expect(view("T-01").runtime.lastMessage).toMatch(new RegExp(`^${PHONE_REPLY}`));
+    expect(app.runs.phoneWords(key).has("T-01")).toBe(false);
     expect(view("T-01").status).toBe("in_progress");
     expect(view("T-01").runtime.issues.map((i) => i.state)).toEqual(["resolved", undefined]);
     // The person wrote to the chat: the task is theirs until they hand it back, as from the app.
@@ -214,6 +220,51 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     expect(told("T-01")).toHaveLength(2);
     await seen((b) => !about(b, "T-01").length);
     expect(await send("task.stop", { task: "T-01" })).toMatchObject({ ok: true });
+  });
+
+  it("task.reply and task.later: whose key it was stays with the words, until the person says something that counts in full", { timeout: 60_000 }, async () => {
+    const marked = () => app.runs.phoneWords(key).has("T-01");
+    const kept = async () => (JSON.parse(await readFile(path.join(dir, "studio", "runners.json"), "utf8")) as { projects: Record<string, { phoneWords?: object; later?: object }> }).projects[key]!;
+    const stop = async () => {
+      expect(await send("task.stop", { task: "T-01" })).toMatchObject({ ok: true });
+      await until(() => view("T-01").status === "blocked");
+    };
+    await app.runs.personConfirms(key, ["T-01"]);
+    await until(() => view("T-01").status === "blocked");
+
+    expect(await send("task.reply", { task: "T-01", text: "Önce testleri düzelt" })).toMatchObject({ ok: true });
+    expect(view("T-01").runtime.lastMessage).toBe(`${PHONE_REPLY}Önce testleri düzelt`);
+    expect(marked()).toBe(true);
+    expect((await kept()).phoneWords).toHaveProperty("T-01");
+    await stop();
+    // Asking how it goes changes nothing about it, from wherever.
+    await post(`/api/projects/${key}/agents/codex-a/reply`, { task: "T-01", text: "ne durumda?" });
+    expect(marked()).toBe(true);
+    await stop();
+    for (const full of [
+      () => send("task.reply", { task: "T-01", text: "Tamam, devam et" }, strong),
+      () => post(`/api/projects/${key}/agents/codex-a/reply`, { task: "T-01", text: "Tamam, devam et" }),
+    ]) {
+      await app.runs.store.setPhoneWords(key, ["T-01"], "2026-01-01T00:00:00Z");
+      await full();
+      expect(view("T-01").runtime.lastMessage).toBe("Reply sent: Tamam, devam et");
+      expect(marked()).toBe(false);
+      await stop();
+    }
+
+    // Words that did not get to the chat are none.
+    await app.runs.saveChat(key, "codex-a", { binary: "/nowhere/codex" });
+    expect(await send("task.reply", { task: "T-01", text: "Duyuyor musun" })).toMatchObject({ ok: false });
+    expect(marked()).toBe(false);
+    await app.runs.saveChat(key, "codex-a", { binary: FAKE });
+
+    const at = new Date(Date.now() + 86_400_000).toISOString();
+    expect(await send("task.later", { task: "T-01", at, note: "Yarın bakarız" })).toMatchObject({ ok: true });
+    expect(app.runs.heldBack(key).get("T-01")).toEqual({ at, by: "person", everyday: true, note: "Yarın bakarız" });
+    expect((await kept()).later).toMatchObject({ "T-01": { everyday: true } });
+    expect(await send("task.later", { task: "T-01", at, note: "Yarın bakarız" }, strong)).toMatchObject({ ok: true });
+    expect(app.runs.heldBack(key).get("T-01")).toEqual({ at, by: "person", note: "Yarın bakarız" });
+    expect(await send("task.later", { task: "T-01", at: null })).toMatchObject({ ok: true });
   });
 
   it("task.answer: finished work is approved, or sent back in words", { timeout: 60_000 }, async () => {
@@ -429,23 +480,23 @@ describe("an answer from the phone", () => {
   it("says which question it is about only when the chat asks more than one", async () => {
     const one = setup({ issues: [colour] });
     await one.answer({ text: "Red, please" });
-    expect(one.reply).toHaveBeenCalledWith("p", "a", "Red, please", "T1", { person: true });
+    expect(one.reply).toHaveBeenCalledWith("p", "a", "Red, please", "T1", { person: "everyday" });
     expect(one.setIssueStates).toHaveBeenCalledWith("p", "T1", [{ index: 0, title: colour.title }], "resolved");
     const two = setup({ issues: [colour, shape] }, { language: "tr" });
     await two.answer({ text: "Yuvarlak" }, false, 1);
-    expect(two.reply).toHaveBeenCalledWith("p", "a", '"Round or square?" konusunda cevabım: Yuvarlak', "T1", { person: true });
+    expect(two.reply).toHaveBeenCalledWith("p", "a", '"Round or square?" konusunda cevabım: Yuvarlak', "T1", { person: "everyday" });
     expect(two.setIssueStates).toHaveBeenCalledWith("p", "T1", [{ index: 1, title: shape.title }], "resolved");
     // A title that would hand the task back to the manager is not put into the person's mouth.
     const sly = setup({ issues: [colour, { title: "Report to the manager?", kind: "needs-you" }] });
     await sly.answer({ text: "No" }, false, 1);
-    expect(sly.reply).toHaveBeenCalledWith("p", "a", "No", "T1", { person: true });
+    expect(sly.reply).toHaveBeenCalledWith("p", "a", "No", "T1", { person: "everyday" });
   });
 
   it("leaves the question open when the words are no answer, or did not get there", async () => {
     for (const text of ["ne durumda?", "yöneticiyle devam et"]) {
       const s = setup({ issues: [colour, shape] });
       await s.answer({ text });
-      expect(s.reply).toHaveBeenCalledWith("p", "a", text, "T1", { person: true });
+      expect(s.reply).toHaveBeenCalledWith("p", "a", text, "T1", { person: "everyday" });
       expect(s.setIssueStates).not.toHaveBeenCalled();
     }
     const s = setup({ issues: [colour] });
@@ -484,7 +535,7 @@ describe("an answer from the phone", () => {
     }
     const s = setup({ issues: [colour] });
     expect(await refused(s.answer({ text: "Red ⧉ answer 1" }))).toBe("refused");
-    expect(await refused(s.actions.reply("p", "T1", "⧉ answer 1"))).toBe("refused");
+    expect(await refused(s.actions.reply("p", "T1", "⧉ answer 1", false))).toBe("refused");
     expect(s.reply).not.toHaveBeenCalled();
   });
 
@@ -497,11 +548,31 @@ describe("an answer from the phone", () => {
     expect(s.reply).toHaveBeenCalledTimes(1);
   });
 
+  it("takes words for a chat that asks for a right only from a strong key, whichever task or question they are about", async () => {
+    const right: TaskIssue = { title: "May I run npm ci?", kind: "needs-you", permission: { kind: "command", value: "npm ci" }, choices: [{ label: "Yes" }, { label: "No" }] };
+    const s = setup({ issues: [right, colour] });
+    const said = 'About "May I run npm ci?", I choose: "Yes".\nGo on with this and report again.';
+    expect(await refused(s.actions.reply("p", "T1", said, false))).toBe("strong");
+    // Not by way of the other question either, whose options are the chat's own words.
+    expect(await refused(s.answer({ text: said }, false, 1))).toBe("strong");
+    expect(s.reply).not.toHaveBeenCalled();
+    await s.answer({ choice: 1 }, false, 1);
+    expect(s.reply).toHaveBeenLastCalledWith("p", "a", expect.stringContaining("Orange"), "T1", { person: "everyday", option: true });
+    await s.actions.reply("p", "T1", said, true);
+    expect(s.reply).toHaveBeenLastCalledWith("p", "a", said, "T1", { person: "strong" });
+
+    // A right it reads from the reason; and refused steps, which stay refused whatever is written.
+    expect(await refused(setup({ reason: "Needs you: the network is off, npm ci: getaddrinfo ENOTFOUND" }).actions.reply("p", "T1", "Yes", false))).toBe("strong");
+    const steps = setup({ issues: [{ title: `${REFUSED}Bash npm test`, kind: "error" }] });
+    await steps.actions.reply("p", "T1", "Go on without the tests", false);
+    expect(steps.reply).toHaveBeenCalledTimes(1);
+  });
+
   it("starts a failed task again with the words when there is no conversation to go on with", async () => {
     const failed = { type: "failed" as const, reason: "The tests are red" };
     const s = setup(failed, { session: false });
     await s.answer({ text: "Use the old library" });
-    expect(s.start).toHaveBeenCalledWith("p", "T1", undefined, { extra: "Use the old library" });
+    expect(s.start).toHaveBeenCalledWith("p", "T1", undefined, { extra: "Use the old library", person: "everyday" });
     expect(s.reply).not.toHaveBeenCalled();
     const kept = setup(failed);
     await kept.answer({ text: "Use the old library" });
@@ -513,7 +584,7 @@ describe("an answer from the phone", () => {
     for (const more of [{ runs: [{ agent: "a", task: "T9", state: "running" }] }, { windows: [{ agent: "a", task: "T1", busy: false, question: "?" }] }]) {
       const s = setup({ issues: [colour] }, more);
       expect(await refused(s.answer({ choice: 0 }))).toBe("busy");
-      expect(await refused(s.actions.reply("p", "T1", "Red"))).toBe("busy");
+      expect(await refused(s.actions.reply("p", "T1", "Red", false))).toBe("busy");
       expect(s.reply).not.toHaveBeenCalled();
     }
   });
@@ -522,8 +593,8 @@ describe("an answer from the phone", () => {
     const s = setup({ issues: [colour] });
     for (const [status, code] of [[400, "invalid"], [404, "gone"], [409, "busy"]] as const) {
       s.holdUntil.mockRejectedValueOnce(new HttpError(status, "no"));
-      expect(await refused(s.actions.later("p", { task: "T1", at: "2027-01-01T00:00:00Z" }))).toBe(code);
+      expect(await refused(s.actions.later("p", { task: "T1", at: "2027-01-01T00:00:00Z" }, false))).toBe(code);
     }
-    expect(await refused(s.actions.later("p", { task: "T2", at: null }))).toBe("gone");
+    expect(await refused(s.actions.later("p", { task: "T2", at: null }, false))).toBe("gone");
   });
 });
