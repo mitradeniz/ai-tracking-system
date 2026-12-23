@@ -10,6 +10,7 @@
  */
 
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import {
   deviceId,
   exportPrivateJwk,
@@ -24,7 +25,7 @@ import {
   type CryptoKeyLike,
   type PublicJwk,
 } from "@aitrack/core";
-import { KeychainError, SERVICE } from "./keychain.ts";
+import { KeychainError, KeyError, SERVICE, type KeyProblem } from "./keychain.ts";
 import type { NodeFiles } from "./node.ts";
 import { readJson, writeSecretJson } from "./trust.ts";
 
@@ -66,7 +67,8 @@ async function parseItem(text: string, account: string): Promise<Item | null> {
   try {
     const i = JSON.parse(text) as Partial<Item>;
     const whole = isPrivate(i.sign) && isPrivate(i.enc) && typeof i.local?.id === "string" && typeof i.local.key === "string";
-    return whole && (await deviceId(i.sign!)) === account ? (i as Item) : null;
+    // Also one that looks whole and cannot be used.
+    return whole && (await deviceId(i.sign!)) === account && (await imported(i as Item)) ? (i as Item) : null;
   } catch {
     return null;
   }
@@ -106,6 +108,7 @@ async function fromKeychain(files: NodeFiles, place: Place): Promise<Item> {
     if (!item) {
       throw new KeychainError(
         `This computer's key is ${text === null ? "not in the Keychain" : "damaged in the Keychain"} (“${SERVICE}”, ${place.account}). Was this folder copied from another Mac? To set this computer up as a new device, delete ${files.key} and connect it again.`,
+        text === null ? "key-missing" : "key-damaged",
       );
     }
     seen.item = { account: place.account, item };
@@ -155,9 +158,14 @@ export function deviceKey(files: NodeFiles): Promise<DeviceKey> {
     const saved = await readJson<unknown>(files.key, null);
     const place = placeOf(saved);
     if (place) return imported(await fromKeychain(files, place));
-    if (isPrivate(saved)) return imported(await pairIn(files, saved));
     // A key file that is there but cannot be read is not written over: that would be another device.
-    if (existsSync(files.key)) throw new Error(`This computer's key file cannot be read: ${files.key}`);
+    const damaged = () => new KeyError(`This computer's key file is damaged: ${files.key}. To set this computer up as a new device, delete it and connect again.`, "key-damaged");
+    if (isPrivate(saved)) {
+      const pair = await pairIn(files, saved);
+      return imported(pair).catch(() => Promise.reject(damaged()));
+    }
+    // Damaged is only what could be read: "delete it" must not be the advice for a key that is still whole.
+    if (existsSync(files.key)) throw await readFile(files.key).then(damaged, (e: Error) => new KeyError(`This computer's key file cannot be read: ${e.message}`));
     const pair: Pair = { sign: await exportPrivateJwk((await generateDeviceKey(true)).privateKey), enc: await exportPrivateJwk((await generateEncKey(true)).privateKey) };
     if (files.keychain) {
       const item = await keep(files, pair).catch(() => null);
@@ -188,6 +196,9 @@ export function moveKeys(files: NodeFiles, log: (message: string) => void): Prom
     }
   });
 }
+
+/** Why deviceKey gave none, for the app's screen. */
+export const keyProblem = (e: unknown): KeyProblem => (e instanceof KeyError ? e.problem : "key-failed");
 
 /** Where the keys are, for the person to see. */
 export async function keysIn(files: NodeFiles): Promise<"keychain" | "file"> {
