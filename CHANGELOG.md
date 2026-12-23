@@ -35,6 +35,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Cloud (in progress): **an update of the hub could be built with an old Go** that the server had kept, with known security holes. The update now fetches Go and Caddy anew each time, and a build with a Go older than 1.27.5 stops and says so. `docs/cloud/deploy.md` says how to see which Go your hub was built with.
 - The phone app (in progress) gave up an image when it took the hub more than 10 seconds to get it, as on a slow mobile network. It waits for two minutes.
 - The phone app (in progress) says when the phone's clock is wrong and what to do, instead of a technical word or that the hub does not know the phone. The warning goes when the clock is right.
 - The phone app (in progress) would have shown nothing new, without saying why, after the phone was updated from Android 12 to 13. It goes on with the key it has; nothing has to be paired again.

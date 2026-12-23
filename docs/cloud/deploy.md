@@ -49,8 +49,12 @@ By hand, on any server with Docker: copy `hub/` and `deploy/`, then
 
 ```sh
 cp deploy/hub.env.example deploy/hub.env   # set HUB_HOST
-docker compose -f deploy/compose.yaml --env-file deploy/hub.env up -d --build
+docker compose -f deploy/compose.yaml --env-file deploy/hub.env build --pull
+docker compose -f deploy/compose.yaml --env-file deploy/hub.env pull caddy
+docker compose -f deploy/compose.yaml --env-file deploy/hub.env up -d
 ```
+
+The same three commands, with newer files, bring it up to date.
 
 `aitrack` is not put on the PATH by the desktop app yet: from a built clone, use
 `node packages/server/dist/cli.js cloud …`.
@@ -76,14 +80,24 @@ the hub, copy the folder with the hub stopped and put it back before it starts: 
 
 ## Updates
 
-`sudo aitrack-hub-update` fetches the branch, builds and starts it again; the data stays, and devices
-reconnect by themselves. Do it also when Go has a security release: the hub is one static binary on an empty
-image, so a rebuild is the only update it needs. The server's own packages update themselves and it restarts
-at 02:30 UTC when they need it.
+`sudo aitrack-hub-update` fetches the branch, the newest Go and the newest Caddy, builds the hub and starts it again;
+the data stays, and devices reconnect by themselves. Do it also when Go has a security release: the hub is one static
+binary on an empty image, so a rebuild is the only update it needs. The server's own packages update themselves and
+it restarts at 02:30 UTC when they need it.
 
 The hub needs Go 1.27.5 or newer: older ones have holes that it reaches ([the audit](trial.md#the-packages-2026-12-23)).
-A hub built before 2026-12-17 has to be built again, with `docker pull golang:1.27-alpine` first to be certain of
-the new one.
+A build with an older one stops and says so. When an update stops, there or anywhere before the new hub starts, the
+one that runs goes on.
+
+Which Go the running hub was built with (this only reads):
+
+```sh
+sudo docker cp aitrack-hub-1:/aitrack-hub - | tar -xO | grep -aoE 'go1\.[0-9]+\.[0-9]+' | sort -u
+```
+
+When it says less than `go1.27.5`, update. A server that was set up before this check may stop at the first
+`sudo aitrack-hub-update` with "The hub needs Go 1.27.5 or newer": that run still goes by the old script, which does not
+fetch Go anew. Run it once more.
 
 ## When the disk is full
 
