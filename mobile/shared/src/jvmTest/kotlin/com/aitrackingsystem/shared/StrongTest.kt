@@ -395,7 +395,7 @@ class StrongTest {
         assertTrue(app.write("landing-page", "merge T-05", finger = true))
         assertEquals(listOf(Confirm.SignIn, Confirm.Message("landing-page", "merge T-05", 0, change = false)), finger.asked.toList())
         assertEquals("merge T-05", (finger.shown.last() as Confirm.Message).text, "it is there to be read before the finger")
-        assertEquals(READING_MS, hub.lasts.single(), "it holds no longer than needed")
+        assertEquals(120_000L, hub.lasts.single(), "it holds no longer than needed")
         // The usual way asks nobody and counts as the everyday key.
         assertTrue(app.write("landing-page", "what is new?"))
         assertEquals(2, finger.asked.size)
