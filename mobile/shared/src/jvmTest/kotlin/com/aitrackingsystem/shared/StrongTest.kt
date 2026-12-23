@@ -8,6 +8,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -239,7 +240,9 @@ class StrongTest {
                         val out = goesWith(kid, me, devices.mapValues { it.value.approvedBy }) + kid
                         if (devices.none { (k, d) -> k !in out && d.state == "active" && (d.kind == "node" || d.strong) }) return no(409, "no device that can approve others would be left")
                         devices.getValue(kid).revocation = e
-                        for (k in out) devices.getValue(k).takeIf { it.state == "active" }?.state = "revoked"
+                        val taken = out.filter { devices.getValue(it).state == "active" }
+                        for (k in taken) devices.getValue(k).state = "revoked"
+                        return ok(buildJsonObject { put("kid", kid); put("revoked", buildJsonArray { for (k in taken) add(k) }) })
                     }
                     else -> return no(404, path)
                 }
@@ -559,6 +562,7 @@ class StrongTest {
         assertTrue(app.takeOut(mac))
         assertEquals("revoked", hub.devices.getValue(EnvelopeSigner(phone, phone).kid).state)
         assertEquals("active", hub.devices.getValue(book.kid).state)
+        assertEquals(listOf("MacBook", "Phone (fingerprint)"), app.state.value.devices.map { it.name }.sorted(), "the hub gives this phone no list any more, and it is right all the same")
     }
 
     @Test

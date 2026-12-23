@@ -935,7 +935,11 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     // Named as this phone knows it now, not as the screen had it.
     override suspend fun takeOut(device: DeviceView): Boolean =
-        change(Say.DeviceOut) { it.takeOut(_state.value.devices.find { d -> d.kid == device.kid } ?: throw NoticeException(Say.NoSuchDevice)) }
+        change(Say.DeviceOut) {
+            val out = it.takeOut(_state.value.devices.find { d -> d.kid == device.kid } ?: throw NoticeException(Say.NoSuchDevice))
+            // The list is read again after this, but not by a phone that went too: the hub gives it nothing more.
+            _state.update { s -> s.copy(devices = s.devices.filter { d -> d.kid !in out }) }
+        }
 
     private suspend fun change(done: Say, work: suspend (Strong) -> Unit): Boolean = withStrong { s, h ->
         work(s)

@@ -188,7 +188,8 @@ class Strong(
 
     suspend fun letIn(device: Newcomer) = device.confirm().let { what -> signing(what) { it.approve(device, what) } }
 
-    suspend fun takeOut(device: DeviceView) = device.confirm().let { what -> signing(what) { it.revoke(device.kid, what) } }
+    /** Returns all that went. */
+    suspend fun takeOut(device: DeviceView): Set<String> = device.confirm().let { what -> signing(what) { it.revoke(device.kid, what) } }
 
     /** Takes itself out on the hub, and forgets the key. "along": the devices that go with it. */
     suspend fun turnOff(along: List<DeviceView>) {
