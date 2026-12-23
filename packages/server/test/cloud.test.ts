@@ -109,7 +109,11 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
       expect(await rev()).toBe(first);
       board = { ...board, counts: { total: 2, done: 2 } };
       await cloud.publishAll();
+      // One that was going on already takes the new board with it: publishAll does not wait for that.
+      await until(async () => (await phone.reader.doc<{ counts: { done: number } }>(PROJECT, "board"))?.body.counts.done === 2);
       expect((await phone.reader.doc<typeof board>(PROJECT, "board"))?.body.counts).toEqual({ total: 2, done: 2 });
+      // Written once for the change, and not for the one before it.
+      expect(await rev()).toBe(first + 1);
 
       // Commands and their results: closed for the one they are for, signed by the one that wrote them.
       expect(await ask(phone.client, "manager.message", { text: "Gizli soru: T-02 ne durumda?" })).toEqual({ ok: true, detail: "the manager reads it now" });
