@@ -193,6 +193,12 @@
     <string name="chat_send">Gönder</string>
     <string name="chat_sending">Gönderiliyor…</string>
     <string name="chat_not_now">Şimdi gitmez: bağlantı gelince gönder.</string>
+    <string name="chat_finger">Parmak izimle</string>
+    <string name="chat_finger_on">Bilgisayarında yazılmış gibi sayılır: yönetici bu mesajla hak verebilir, işi onaylayabilir ve ayar değiştirebilir.</string>
+    <string name="chat_finger_make">Bunun için parmak izi anahtarı gerekir. Ayarlar → Parmak izi anahtarı'ndan kur ya da bilgisayarında yaz.</string>
+    <string name="chat_finger_waiting">Parmak izi anahtarın hâlâ bilgisayarında onay bekliyor: Ayarlar → Bulut. O zamana kadar orada yaz.</string>
+    <string name="chat_finger_none">Bu telefon imza için parmak izi isteyemiyor. Bilgisayarında yaz.</string>
+    <string name="chat_confirming">Parmak izin bekleniyor. Henüz hiçbir şey gönderilmedi.</string>
     <string name="set_look">Görünüm</string>
     <string name="set_language">Dil</string>
     <string name="set_language_phone">Telefonun dili</string>
@@ -273,7 +279,7 @@
     <string name="set_devices">Hub'daki cihazlar</string>
     <string name="set_remove_strong">Parmak izi anahtarını da kaldırmak için parmak izin istenir. Onaylamazsan anahtar buradan yine silinir ama bilgisayarındaki listede kalır: oradan kaldır.</string>
     <string name="strong_name">%1$s (parmak izi)</string>
-    <string name="strong_text">Riskli işler için ikinci bir anahtar: sohbete hak vermek, cihaz onaylamak ve kaldırmak. Her seferinde parmak izini ister. Cevap, mesaj ve durdurma eskisi gibi, sormadan çalışır.</string>
+    <string name="strong_text">Riskli işler için ikinci bir anahtar: sohbete hak vermek, cihaz onaylamak ve kaldırmak. Her seferinde parmak izini ister. Cevap, mesaj ve durdurma eskisi gibi, sormadan çalışır; istersen yöneticiye mesajı da onunla gönderirsin.</string>
     <string name="strong_make">Parmak izi anahtarını kur</string>
     <string name="strong_again">Yenisini oluştur</string>
     <string name="strong_gone">Bu telefondaki parmak izleri değişti; eski anahtar artık hiçbir şey imzalamaz. Yenisini oluştur, eskisini bilgisayarında Ayarlar → Bulut'tan kaldır.</string>
@@ -283,7 +289,7 @@
     <string name="strong_waiting">Şimdi bu anahtarı bilgisayarında onayla</string>
     <string name="strong_waiting_text">Bilgisayarında Ayarlar → Bulut'u aç ve bu kodu yaz. Cihazın her seferinde parmak izi istediğini söyler: o kutuyu işaretleyip yeniden onayla. Bu, telefonun kendi kodu değil.</string>
     <string name="strong_on">Açık</string>
-    <string name="strong_on_text">Hak verirken, cihaz onaylarken ve kaldırırken her seferinde parmak izin istenir. Bir süre sonraki ilk kullanımda iki kez istenir: biri bağlanmak için.</string>
+    <string name="strong_on_text">Hak verirken, cihaz onaylarken, kaldırırken ve yöneticiye onunla mesaj gönderirken her seferinde parmak izin istenir. Bir süre sonraki ilk kullanımda iki kez istenir: biri bağlanmak için.</string>
     <string name="strong_turn_off">Parmak izi anahtarını kapat</string>
     <string name="strong_turn_off_text">Anahtar hub'dan kaldırılır ve bu telefondan silinir. Yeniden kurmak için bilgisayarında yeni bir kod onaylarsın.</string>
     <string name="strong_turn_off_yes">Evet, kapat</string>
@@ -330,7 +336,14 @@
     <string name="finger_unknown">Bu telefon onun yalnız kodunu biliyor.</string>
     <string name="finger_read">Tamamını az önceki sayfada okudun.</string>
     <string name="finger_turn_off">Parmak izi anahtarını kapat</string>
+    <string name="finger_message">Yöneticiye mesaj</string>
+    <string name="finger_message_change">Mesajını değiştir</string>
+    <string name="finger_images">Resim: %1$d</string>
+    <string name="finger_only_images">Resim: %1$d, yazı yok</string>
+    <string name="finger_begins">“%1$s”</string>
     <string name="say_not_confirmed">Onaylanmadı, hiçbir şey gönderilmedi.</string>
+    <string name="say_no_finger_key">Bu telefonda onaylanmış bir parmak izi anahtarı yok; hiçbir şey gönderilmedi.</string>
+    <string name="say_too_slow">Resimlerin gitmesi çok uzun sürdü, mesajın gönderilmedi. Yazdığın alanda duruyor: bağlantı daha iyiyken yeniden dene.</string>
     <string name="say_finger_locked">Çok fazla yanlış parmak izi. Telefonu kilitle, PIN'inle aç ve yeniden dene.</string>
     <string name="say_key_gone">Bu telefondaki parmak izleri değişti, anahtar artık çalışmıyor. Hiçbir şey gönderilmedi. Ayarlardan yenisini oluştur.</string>
     <string name="say_key_failed">Telefonun anahtar deposu cevap vermedi, hiçbir şey gönderilmedi. Yeniden dene.</string>

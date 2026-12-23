@@ -27,6 +27,12 @@ sealed interface Confirm {
      */
     data class Answer(val project: String, val chat: String?, val task: String, val need: Need?, val question: String?, val detail: String?, val option: String?) : Confirm
 
+    /**
+     * A message to a project's manager that is to count like one written at the computer. "text" and the number of "images" are
+     * all of what goes. "change": it takes the place of one the manager has not answered.
+     */
+    data class Message(val project: String, val text: String, val images: Int, val change: Boolean) : Confirm
+
     /** "strong": it says that it asks for its person at each signature. What is signed passes that on, of a computer too. */
     data class LetIn(val name: String, val code: String, val computer: Boolean, val strong: Boolean) : Confirm
 
@@ -40,6 +46,21 @@ sealed interface Confirm {
 /** What the person confirms with an answer, made from what the board says. */
 fun ProjectView.confirm(w: Waiting, option: Choice) =
     Confirm.Answer(name, board?.chat(w.agent) ?: w.agent, w.task, w.need, w.question, w.detail, option.label.takeUnless { option.approve })
+
+/**
+ * A text without what cannot be seen in it. Pasted words can carry such characters, turn what stands beside them around, or say
+ * something to an AI that no person reads. What is signed is what was shown, so they go before both. The joiners stay: emoji and
+ * some scripts are written with them.
+ */
+fun seenText(s: String): String = buildString {
+    var i = 0
+    while (i < s.length) {
+        val c = s[i++]
+        // U+E0000 to U+E03FF: tags and more variation selectors. Two chars each.
+        if (c == '\uDB40') { if (i < s.length && s[i].isLowSurrogate()) i++ }
+        else if (c == '\n' || c == '\t' || c == '\u200C' || c == '\u200D' || !(c.isISOControl() || c.category == CharCategory.FORMAT)) append(c)
+    }
+}.trim()
 
 fun Newcomer.confirm() = Confirm.LetIn(name, code, computer, strong)
 
@@ -80,8 +101,8 @@ interface HubSigner {
     /** It asks for the person at each signature. */
     val strong: Boolean
 
-    /** "what": what the person is asked. A key that asks signs nothing without it. */
-    suspend fun envelope(typ: String, aud: String, body: JsonObject, now: Long, what: Confirm? = null): Envelope
+    /** "what": what the person is asked. A key that asks signs nothing without it. "uploads": it goes only after something large. */
+    suspend fun envelope(typ: String, aud: String, body: JsonObject, now: Long, what: Confirm? = null, uploads: Boolean = false): Envelope
 
     /** A record: a signed statement without an expiry. */
     suspend fun statement(typ: String, body: JsonObject, now: Long, what: Confirm): Envelope
@@ -94,9 +115,9 @@ class PersonSigner(private val key: PersonKey, private val crypto: DeviceCrypto)
     override val strong = true
     val code: String = deviceCode(jwk)
 
-    override suspend fun envelope(typ: String, aud: String, body: JsonObject, now: Long, what: Confirm?): Envelope =
+    override suspend fun envelope(typ: String, aud: String, body: JsonObject, now: Long, what: Confirm?, uploads: Boolean): Envelope =
         // The time runs while the person reads and confirms.
-        signed(Protocol.CONTEXT, envelopePayload(crypto, typ, aud, body, now, READING_MS), requireNotNull(what) { "the person is not told what this signs" })
+        signed(Protocol.CONTEXT, envelopePayload(crypto, typ, aud, body, now, if (uploads) Protocol.MAX_VALIDITY_MS else READING_MS), requireNotNull(what) { "the person is not told what this signs" })
 
     override suspend fun statement(typ: String, body: JsonObject, now: Long, what: Confirm): Envelope = signed(Protocol.RECORD_CONTEXT, recordPayload(typ, body, now), what)
 

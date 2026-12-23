@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- **Send a message to the manager with your fingerprint** (`mobile/`; Android): turn on *With my fingerprint* above the writing row. The system's dialog shows what is sent, and the message then counts like one written at your computer: with it the manager may also give rights, approve work, change settings and add or remove chats. It works for a change of a message too. If you do not confirm, nothing leaves the phone and your text stays. It needs the fingerprint key (Settings → Fingerprint key); sending without it works as before.
+
 ### Security
 
 - **A device you take out on a computer cannot open anything that computer publishes afterwards, also when the hub does not tell the truth.** The computer now writes down by itself which devices it gave its content key to, before the key goes out, and no longer goes by what the hub says. After the update each project gets a new content key once; your devices receive it by themselves.

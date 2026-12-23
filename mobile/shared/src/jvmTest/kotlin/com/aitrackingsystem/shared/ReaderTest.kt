@@ -58,7 +58,7 @@ class ReaderTest {
             val xml = File(res, "$folder/strings.xml").readText()
             val text = { name: String -> Regex("<string name=\"$name\">(.*?)</string>").find(xml)!!.groupValues[1].replace("%1\$s", "") }
             for (name in listOf("finger_set_up_text", "finger_sign_in_text")) assertTrue(PersonWords("t", null, null, text(name), "c").fits(1f, line), "$folder $name")
-            val titles = listOf("finger_set_up", "finger_sign_in", "finger_turn_off", "finger_right", "finger_let_in", "finger_let_in_computer", "finger_take_out", "finger_take_out_computer", "finger_take_out_unknown", "need_command", "need_network", "need_folder", "need_computer_use")
+            val titles = listOf("finger_set_up", "finger_sign_in", "finger_turn_off", "finger_right", "finger_let_in", "finger_let_in_computer", "finger_take_out", "finger_take_out_computer", "finger_take_out_unknown", "finger_message", "finger_message_change", "need_command", "need_network", "need_folder", "need_computer_use")
             for (name in titles) assertTrue(PersonWords(text(name), cancel = "c").fits(1f, line), "$folder $name")
         }
     }
@@ -74,6 +74,22 @@ class ReaderTest {
         assertTrue(short.subtitle!!.endsWith("…"))
         assertTrue(short.fits(1f, lines))
         assertEquals(words.lead, words.copy(text = "t".repeat(900)).short("r", lines).lead, "what fits is not cut")
+    }
+
+    @Test
+    fun aMessageIsReadWholeAndTheDialogSaysHowItBegins() {
+        fun message(text: String, images: String? = null) = PersonWords("Message to the manager", "Landing page", images, text, "Cancel", brief = listOfNotNull(images, "“${text.replace('\n', ' ')}”").joinToString("\n"))
+        // Short: all of it is in the dialog itself.
+        for (room in Room.entries) assertTrue(message("Merge T-04").fits(1f, room) && message("Merge T-04").body(room) == "Merge T-04")
+        assertEquals("Images: 2\nMerge T-04", message("Merge T-04", "Images: 2").body(lines))
+        val long = message("Merge T-04 and T-05.\n" + "Then look at the rest. ".repeat(40), "Images: 2")
+        for (room in Room.entries) {
+            assertFalse(long.fits(1f, room))
+            val short = long.short("You have read it.", room)
+            assertTrue(short.fits(1f, room))
+            assertTrue(short.body(room)!!.startsWith("Images: 2" + (if (room == Room.Line) " · " else "\n") + "“Merge T-04 and"), short.body(room))
+            assertTrue("…" in short.body(room)!!, "it is seen to be cut")
+        }
     }
 
     @Test
