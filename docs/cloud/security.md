@@ -35,7 +35,8 @@ projects. Whoever has them is that computer to the hub and to the devices that t
 The app moves old files by itself when it starts (`device-key.ts`). The keys go into the Keychain and are
 read back and compared; only then `device.json` is replaced, in one step, by a note that names the item.
 Cut short anywhere, the keys are where the file says, and the next start finishes the move. When the
-Keychain refuses, the file stays and works as before. `aitrack cloud status` says where the keys are.
+Keychain refuses, the file stays and works as before. Settings → Cloud says where the keys are, under this
+computer's code; so does `aitrack cloud status`.
 
 **What the Keychain protects from**
 
@@ -68,6 +69,15 @@ own control token is a file of the same user. With a Developer ID certificate th
 - A locked Keychain: macOS asks for its password when the app starts. Without it the hub stays off, the
   screen says why, and no new key is made. Unlock it and restart the app. Until then this computer does
   not manage a project that another computer wants, as when the hub cannot be reached.
+- The screen tells four cases apart, by a fixed word from the computer's own code (`problem` in
+  `GET /api/cloud`) and never by a text: `key-locked` (unlock, restart, the same device), `key-missing` and
+  `key-damaged` (only a new key helps: it names the file to delete, and the computer is a new device), and
+  `key-failed` (anything else: restart, delete nothing). What the hub answers cannot become one of them, so
+  a hub that was taken over cannot make the screen tell the person to throw the key away. That the Keychain
+  is locked is told from how `security` ends: 36 was measured with a locked one, 29, 51 and 128 are
+  macOS's codes for the same (a question that is not allowed, a wrong password, *Cancel*).
+- After *a new device*: the old one stays on the hub until another computer revokes it. Do that when its key
+  is lost; not when the folder was copied, because then the old one is the other Mac, which still works.
 - Over SSH the login Keychain is usually locked: `security unlock-keychain` first.
 - An older version of the app does not know the note: it reports that the key file cannot be read, and
   makes no new device. To go back for good, connect the computer again.

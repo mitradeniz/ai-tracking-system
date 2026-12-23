@@ -7042,6 +7042,13 @@ details.advanced[open] {
   letter-spacing: 0.06em;
   user-select: text;
 }
+.cloud-nokey {
+  align-items: flex-start;
+}
+.cloud-nokey .mono {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .cloud-devices {
   list-style: none;
   margin: 0;

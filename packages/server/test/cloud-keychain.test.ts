@@ -11,19 +11,21 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { startServer, type RunningServer } from "../src/index.ts";
 import { CloudAdmin } from "../src/cloud/admin.ts";
 import { moveKeys } from "../src/cloud/device-key.ts";
-import { openKeychain, SERVICE, type SecretStore } from "../src/cloud/keychain.ts";
+import { KeychainError, openKeychain, SERVICE, type SecretStore } from "../src/cloud/keychain.ts";
 import { CloudNode, ContentKeys, deviceKey, NodeFiles, type NodeActions } from "../src/cloud/node.ts";
 import { go, noTasks, repo, startHub, until, type TestHub } from "./hub.ts";
 
 /** Every program the code starts, with its arguments: any program of this computer can read those. */
 const started = vi.hoisted(() => [] as string[][]);
 /** While it is closed no program starts: what must not reach `security` does not, also when the code is wrong. */
-const gate = vi.hoisted(() => ({ closed: false }));
+const gate = vi.hoisted(() => ({ closed: false, exit: undefined as number | undefined }));
 vi.mock("node:child_process", async (load) => {
   const real = await load<typeof import("node:child_process")>();
   const spy = (...a: Parameters<typeof real.spawn>) => {
     started.push([String(a[0]), ...(Array.isArray(a[1]) ? a[1].map(String) : [])]);
     if (gate.closed) throw new Error("a program was started");
+    // `security` as it ends when it refuses, with words of another language.
+    if (gate.exit !== undefined && a[0] === "/usr/bin/security") return real.spawn("/bin/sh", ["-c", `echo "Benutzerinteraktion ist nicht erlaubt." >&2; exit ${gate.exit}`], a[2]!);
     return real.spawn(...a);
   };
   return { ...real, spawn: spy as unknown as typeof real.spawn };
@@ -36,6 +38,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   gate.closed = false;
+  gate.exit = undefined;
   vi.useRealTimers();
   await rm(dir, { recursive: true, force: true });
 });
@@ -261,6 +264,86 @@ describe("a Keychain that does not give the key", () => {
     expect((await deviceKey(files)).kid).toBe(old.kid);
     await deviceKey(files);
     expect(kc2.uses()).toBe(2);
+  });
+
+  it("tells the screen by a fixed word why, and names the file to delete only when a new key is the way", async () => {
+    const { kc, file } = await moved();
+    const [kid, text] = [...kc.items][0]!;
+    const item = JSON.parse(text) as { sign: { d: string } };
+    // Whole to look at, and no key: the private half is another's.
+    const other = await exportPrivateJwk((await generateDeviceKey(true)).privateKey);
+    const unusable = JSON.stringify({ ...item, sign: { ...item.sign, d: other.d } });
+    const refuses = (e: Error) => memory(kc.items, () => Promise.reject(e));
+    const cases: [string, ReturnType<typeof memory>][] = [
+      ["key-locked", refuses(new KeychainError("x", "key-locked"))],
+      ["key-missing", memory()],
+      ["key-damaged", memory(new Map([[kid, text.slice(0, 50)]]))],
+      ["key-damaged", memory(new Map([[kid, unusable]]))],
+      // Its text says one thing, its word another: the word counts.
+      ["key-failed", refuses(new KeychainError("This computer's key is not in the Keychain. It is locked."))],
+      ["key-failed", refuses(new Error("something else"))],
+    ];
+    const config = path.join(dir, "cloud", "config.json");
+    await mkdir(path.dirname(config));
+    await writeFile(path.join(dir, "cloud", "device.json"), file);
+    for (const [problem, store] of cases) {
+      const look = () => new CloudAdmin(dir, undefined, new NodeFiles(path.join(dir, "cloud"), true, store.open)).view();
+      await rm(config, { force: true });
+      // Before it is connected as well: connecting needs the key.
+      const before = await look();
+      expect(before).toMatchObject({ configured: false, problem, keys: "keychain" });
+      for (const enabled of [true, false]) {
+        await writeFile(config, JSON.stringify({ hub: "http://127.0.0.1:9", hubId: "hub.test", name: "Mac", enabled }));
+        const v = await look();
+        expect(v).toMatchObject({ configured: true, enabled, problem, keys: "keychain", error: expect.stringMatching(/./) });
+        expect(v.keyFile, problem).toBe(["key-missing", "key-damaged"].includes(problem) ? path.join(dir, "cloud", "device.json") : undefined);
+        expect([v.kid, v.code]).toEqual([undefined, undefined]);
+      }
+    }
+    expect(await readFile(path.join(dir, "cloud", "device.json"), "utf8")).toBe(file);
+  });
+
+  it("knows a locked Keychain by how `security` ends, not by what it writes", async () => {
+    const file = path.join(dir, "x.keychain-db");
+    await writeFile(file, "");
+    const system = Object.getOwnPropertyDescriptor(process, "platform")!;
+    const problemOf = (exit: number) => {
+      gate.exit = exit;
+      return openKeychain(file).read("d_x").then((v) => v, (e: KeychainError) => e.problem);
+    };
+    try {
+      Object.defineProperty(process, "platform", { value: "darwin" });
+      // Nobody may be asked (two of them), a wrong password, the question was canceled.
+      for (const exit of [29, 36, 51, 128]) expect(await problemOf(exit), String(exit)).toBe("key-locked");
+      for (const exit of [1, 2, 50, 152]) expect(await problemOf(exit), String(exit)).toBe("key-failed");
+      expect(await problemOf(44)).toBeNull();
+      await expect(openKeychain(path.join(dir, "none")).read("d_x")).rejects.toMatchObject({ problem: "key-missing" });
+      // This folder was copied from a Mac.
+      Object.defineProperty(process, "platform", { value: "linux" });
+      await expect(openKeychain().read("d_x")).rejects.toMatchObject({ problem: "key-missing" });
+    } finally {
+      Object.defineProperty(process, "platform", system);
+    }
+  });
+
+  it("calls a key file damaged only when it could be read", async () => {
+    await oldInstallation(dir);
+    const files = new NodeFiles(dir);
+    const whole = await readFile(files.key, "utf8");
+    const other = await exportPrivateJwk((await generateDeviceKey(true)).privateKey);
+    for (const bad of ["", whole.slice(0, 60), "{}", JSON.stringify({ ...(JSON.parse(whole) as object), d: other.d })]) {
+      await writeFile(files.key, bad);
+      await expect(deviceKey(new NodeFiles(dir)), bad.slice(0, 20)).rejects.toMatchObject({ problem: "key-damaged" });
+      expect(await readFile(files.key, "utf8")).toBe(bad);
+    }
+    await rm(files.key);
+    await mkdir(files.key);
+    await expect(deviceKey(new NodeFiles(dir))).rejects.toMatchObject({ problem: "key-failed", message: expect.stringContaining("cannot be read") });
+  });
+
+  it("makes no key for a screen that is only looked at", async () => {
+    expect(await new CloudAdmin(dir).view()).toEqual({ configured: false });
+    expect(existsSync(new NodeFiles(path.join(dir, "cloud")).key)).toBe(false);
   });
 
   it("leaves a project to the other computer that wants it, and goes on alone without one", async () => {

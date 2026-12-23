@@ -8,7 +8,8 @@ import path from "node:path";
 import { deviceCode, encKeyOf, parseDeviceCode, type DeviceKind } from "@aitrack/core";
 import { HttpError } from "../manager.ts";
 import type { LeadRole } from "./lead.ts";
-import { keysIn } from "./device-key.ts";
+import { keyProblem, keysIn } from "./device-key.ts";
+import type { KeyProblem } from "./keychain.ts";
 import { deviceKey, HubClient, HubError, hubProblem, NodeFiles, readPolicy, type CloudConfig, type CloudNode, type CloudStatus, type DeviceKey, type HubProblem, type Policy } from "./node.ts";
 import { plainName, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 
@@ -46,10 +47,13 @@ export interface CloudView {
   devices?: DeviceView[];
   /**
    * This computer's key or the hub's list could not be read. The devices are then those of the last list
-   * (read at "listedAt"; without it there was none yet), and what is trusted here.
+   * (read at "listedAt"; without it there was none yet), and what is trusted here. "problem" is what the
+   * screen goes by; with one of the key's there is no "kid" and no "code".
    */
   error?: string;
-  problem?: HubProblem;
+  problem?: HubProblem | KeyProblem;
+  /** The file to delete when only a new key helps: this computer is a new device then. */
+  keyFile?: string;
   listedAt?: string;
 }
 
@@ -177,9 +181,19 @@ export class CloudAdmin {
     }
   }
 
+  /** What the screen says in place of the code when this computer's key cannot be read. */
+  private noKey(e: Error): Pick<CloudView, "error" | "problem" | "keyFile"> {
+    const problem = keyProblem(e);
+    return { error: e.message, problem, ...((problem === "key-missing" || problem === "key-damaged") && { keyFile: this.files.key }) };
+  }
+
   async view(): Promise<CloudView> {
     const config = await this.config();
-    if (!config) return { configured: false };
+    // Connecting needs the key too, when there is one already; none is made just to look.
+    if (!config) {
+      const e = existsSync(this.files.key) && (await deviceKey(this.files).then(() => null, (e: Error) => e));
+      return { configured: false, ...(e && { ...this.noKey(e), keys: await keysIn(this.files) }) };
+    }
     // Locked, or not there: the screen says so, and what is trusted here can still be taken out.
     const key = await deviceKey(this.files).catch((e: Error) => e);
     const trust = await this.trust();
@@ -188,7 +202,7 @@ export class CloudAdmin {
       enabled: config.enabled !== false,
       hub: config.hub,
       name: config.name,
-      ...(key instanceof Error ? { error: key.message } : { kid: key.kid, code: await deviceCode(key.jwk) }),
+      ...(key instanceof Error ? this.noKey(key) : { kid: key.kid, code: await deviceCode(key.jwk) }),
       keys: await keysIn(this.files),
       lead: config.lead ?? "first",
       policy: await readPolicy(this.files.policy),

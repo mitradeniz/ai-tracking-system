@@ -318,6 +318,8 @@ export interface DeviceSays {
 
 /** Why the hub gave nothing: it cannot be reached, it asks to wait, or it has not let this computer in. */
 export type HubProblem = "unreachable" | "busy" | "waiting";
+/** Why this computer's own key cannot be read. */
+export type KeyProblem = "key-locked" | "key-missing" | "key-damaged" | "key-failed";
 
 /** This computer and the cloud hub. */
 export interface CloudView {
@@ -327,12 +329,19 @@ export interface CloudView {
   name?: string;
   kid?: string;
   code?: string;
+  /** Where this computer's keys are. */
+  keys?: "keychain" | "file";
   lead?: LeadRole;
   status?: { connected: boolean; error?: string; problem?: HubProblem };
   devices?: CloudDevice[];
-  /** The devices could not be read now: they are the ones of "listedAt", or none were read yet. */
+  /**
+   * This computer's key could not be read ("problem" is one of the key's; there is no "code" then), or the
+   * devices could not: they are the ones of "listedAt", or none were read yet.
+   */
   error?: string;
-  problem?: HubProblem;
+  problem?: HubProblem | KeyProblem;
+  /** The file to delete when only a new key helps. */
+  keyFile?: string;
   listedAt?: string;
 }
 
