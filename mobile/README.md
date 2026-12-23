@@ -7,7 +7,12 @@
 > for its CLI, no AI): changing, taking back, stopping, sending again, images from the picker and the camera, a
 > computer that falls silent. Tried on a real phone (Xiaomi, Android 12) against the real hub: pairing, answering a
 > question, a message with an image to the manager (the real Claude Code) and its answer, opening a chat's window and
-> stopping the chat (with a stand-in for its CLI), airplane mode, changing between Wi-Fi and mobile data, notifications while the app is closed and the phone locked. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
+> stopping the chat (with a stand-in for its CLI), airplane mode, changing between Wi-Fi and mobile data, notifications while the app is closed and the phone locked.
+> Also there, followed on the phone and in what the computer recorded, with the computer's screen looked at in the end: a message to the manager that waits in the queue
+> changed and taken back, the message being read changed (it looks again and answers the new one), holding a task back
+> for an hour, leaving a task to the manager, writing to a chat whose task is under way, stopping everything
+> (the manager and the chat were stand-ins, no AI). Not seen on the phone
+> itself: the new words of the message that was being read (the computer shows them). Not tried yet: TalkBack. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
 > off by default (see *Building*).
 
 What it does now:
