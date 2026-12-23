@@ -24,6 +24,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - Cloud (in progress): **Settings → Cloud signed in to the hub again every 5 seconds** while it was open, and used up the hub's limit for your network within a minute; the list of devices then stayed empty. It now uses the session the computer has already. When the hub is off or asks to wait, the screen says so and keeps the last list, with its time.
+- Cloud (in progress): **setting up the hub from a Lightsail launch script**. Lightsail runs what you paste with `sh`, where `deploy/server-setup.sh` stopped at its first line (`Illegal option -o pipefail`). `docs/cloud/deploy.md` now gives a few lines to paste that fetch the script and run it with bash; started with `sh`, the script says so.
 - A chat's Terminal window closed within a minute of opening could be reported as still open: the tracker waited 8 seconds, said the session did not end, and left its task *in progress* with nobody on it.
 - A chat's run or a manager's look that was about to start when the app closed started anyway, and went on without the app.
 - A task the manager added and sent in one answer could be sent by automatic dispatch in between, without the manager's note; the manager's own step was then refused.
