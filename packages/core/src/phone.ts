@@ -11,6 +11,7 @@
 import { z } from "zod";
 import type { CommandAction } from "./cloud.ts";
 import { COMMAND_ACTIONS } from "./cloud.ts";
+import { AWAY_WHY } from "./computers.ts";
 import { ID_PATTERN, PERMISSION_KINDS } from "./schema.ts";
 
 /**
@@ -38,6 +39,7 @@ export const PHONE_LIMITS = {
   choices: 5,
   waiting: 50,
   waitsFor: 20,
+  away: 10,
 } as const;
 
 /** An entry that cannot be read is left out; the others still count. */
@@ -112,6 +114,16 @@ export const WaitingSchema = z.object({
   need: z.enum(PERMISSION_KINDS).optional().catch(undefined),
 });
 
+/** One computer that a ready task waits for. */
+export const PhoneAwaySchema = z.object({
+  /** Missing: a reason this version does not know. (Lazy: computers.ts reads this file too.) */
+  why: z.lazy(() => z.enum(AWAY_WHY)).optional().catch(undefined),
+  /** What the computer that wrote the board calls it. */
+  name: z.string().optional().catch(undefined),
+  /** With "limit": until when, if that is known. */
+  until: time.optional().catch(undefined),
+});
+
 export const PhoneTaskSchema = z.object({
   id: taskId,
   title: z.string(),
@@ -132,6 +144,8 @@ export const PhoneTaskSchema = z.object({
   later: z.object({ at: time, by: z.enum(["person", "manager"]).catch("person"), note: z.string().optional() }).optional(),
   /** The device id of the computer its chat is on, when that is not the one that wrote the board. */
   computer: z.string().optional(),
+  /** Why it is ready and waits for another computer, one entry for each. Missing: it does not, or the computer's app is older. */
+  away: list(PhoneAwaySchema).optional().catch(undefined),
   /** The commands that do something for this task now. The computer checks again when one comes. */
   can: z
     .array(z.string())
@@ -154,6 +168,7 @@ export type PhoneChoice = z.infer<typeof PhoneChoiceSchema>;
 export type Waiting = z.infer<typeof WaitingSchema>;
 export type PhoneChat = z.infer<typeof PhoneChatSchema>;
 export type PhoneTask = z.infer<typeof PhoneTaskSchema>;
+export type PhoneAway = z.infer<typeof PhoneAwaySchema>;
 export type PhoneBoard = z.infer<typeof PhoneBoardSchema>;
 
 /** The document "board" as this version understands it; null when it is not one. */

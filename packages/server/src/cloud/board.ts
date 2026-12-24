@@ -31,6 +31,7 @@ import {
   type CommandAction,
   type PersonAsk,
   type PersonNeed,
+  type PhoneAway,
   type PhoneBoard,
   type PhoneChat,
   type PhoneTask,
@@ -49,7 +50,7 @@ import { words, type Words } from "./words.ts";
 export interface BoardState {
   project: ProjectFile;
   board: Board;
-  runners: Pick<RunnerState, "settings" | "runs" | "windows">;
+  runners: Pick<RunnerState, "settings" | "runs" | "windows" | "away" | "computers">;
   manager: Pick<ManagerState, "settings" | "log" | "left">;
   /** What a chat's Terminal window asks now, as the app read it from the window itself. */
   windowAsks?: (agent: string) => WindowQuestion | undefined;
@@ -258,10 +259,23 @@ export function canStart(r: Runners, view: TaskView): boolean {
 /** An option that is picked in the chat's Terminal window itself, not told to the chat. */
 export const inWindow = (from: WaitingItem["from"]): boolean => from.from === "issue" && from.issue.title.startsWith(WINDOW_ASKS);
 
+/** Whether a task was sent to another computer, and may have begun there: nothing here moves it on until that is known. */
+const wasSent = (state: BoardState, task: string): boolean => state.runners.away?.[task]?.some((w) => w.why === "asked" || w.why === "sent") === true;
+
+/** Why a ready task waits for other computers, by the names the person knows them by. */
+function awayOf(state: BoardState, view: TaskView): PhoneAway[] {
+  if (view.status !== "ready") return [];
+  return (state.runners.away?.[view.task.id] ?? []).slice(0, PHONE_LIMITS.away).map((w) => {
+    const name = words(state.runners.computers?.find((c) => c.id === w.computer)?.name, PHONE_LIMITS.title).text;
+    const until = iso(w.until);
+    return { why: w.why, ...(name && { name }), ...(until && { until }) };
+  });
+}
+
 /** The commands that do something for a task now. */
 function commandsFor(state: BoardState, view: TaskView, waiting: readonly WaitingItem[]): CommandAction[] {
   // Its chat is on another computer: this one can do nothing for it.
-  if (heldElsewhere(view.runtime)) return [];
+  if (heldElsewhere(view.runtime) || wasSent(state, view.task.id)) return [];
   const { settings, windows } = state.runners;
   const task = view.task.id;
   const agent = view.runtime.agent ?? view.task.agent;
@@ -366,6 +380,7 @@ export function boardDoc(state: BoardState, now = Date.now()): PhoneBoard {
       const held = runners.settings.later?.[view.task.id];
       const until = iso(held?.at);
       const note = one(held?.note, PHONE_LIMITS.reason);
+      const away = awayOf(state, view);
       const can = commandsFor(state, view, waiting);
       return {
         id: view.task.id,
@@ -379,6 +394,7 @@ export function boardDoc(state: BoardState, now = Date.now()): PhoneBoard {
         ...(last && { last }),
         ...(at && { at }),
         ...(held && until && Date.parse(until) > now && { later: { at: until, by: held.by, ...(note && { note }) } }),
+        ...(away.length && { away }),
         ...(can.length && { can }),
       };
     }),
