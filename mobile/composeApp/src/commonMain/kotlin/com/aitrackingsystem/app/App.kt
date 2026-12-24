@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.Clock
 import com.aitrackingsystem.shared.Notice
+import com.aitrackingsystem.shared.KeyPlaces
 import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.Reader
 import com.aitrackingsystem.shared.RingPart
@@ -73,15 +74,15 @@ enum class Place { Home, Projects, Project, Task, Chat, Settings }
  * The app: pairing with a computer, then the eye with the projects on one side and the manager on the other.
  * "drafts": what is being written to the managers; made with the model and kept as long. "onLeft": the phone was taken out (AppModel.leave); delete its keys and come back with a new model. Null: it
  * cannot do that here, and does not offer it. "alerts": the same for telling the person while it is closed.
- * "reader": what is read whole before it is signed.
+ * "reader": what is read whole before it is signed. "keys": says where the phone's keys are; takes its time, not on the main thread.
  * "opening": what the person tapped a notification for; "opened": it was opened.
  */
 @Composable
-fun App(model: Phone, settings: Settings, drafts: Drafts, onLeft: (() -> Unit)? = null, alerts: Alerts? = null, reader: Reader? = null, opening: Opening? = null, opened: () -> Unit = {}) =
+fun App(model: Phone, settings: Settings, drafts: Drafts, onLeft: (() -> Unit)? = null, alerts: Alerts? = null, reader: Reader? = null, keys: (() -> KeyPlaces)? = null, opening: Opening? = null, opened: () -> Unit = {}) =
     // Not the model itself: what the system keeps while the app is ended is found again by this key.
-    key(drafts.number) { AppOf(model, settings, Way(drafts, onLeft, alerts, reader, opening, opened)) }
+    key(drafts.number) { AppOf(model, settings, Way(drafts, onLeft, alerts, reader, keys, opening, opened)) }
 
-private class Way(val drafts: Drafts, val onLeft: (() -> Unit)?, val alerts: Alerts?, val reader: Reader?, val opening: Opening?, val opened: () -> Unit)
+private class Way(val drafts: Drafts, val onLeft: (() -> Unit)?, val alerts: Alerts?, val reader: Reader?, val keys: (() -> KeyPlaces)?, val opening: Opening?, val opened: () -> Unit)
 
 @Composable
 private fun AppOf(model: Phone, settings: Settings, given: Way) = InLanguage(settings.language) {
@@ -175,7 +176,7 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
                     if (project == null) ProjectsScreen(state, desk) else if (t == null) ProjectScreen(project, state, desk) else key(t.id) { TaskScreen(project, t, state, desk) }
                 }
                 Place.Chat -> ChatScreen(project, state, model, talk)
-                Place.Settings -> SettingsScreen(state, model, settings, given.onLeft, given.alerts) { back() }
+                Place.Settings -> SettingsScreen(state, model, settings, given.onLeft, given.alerts, given.keys) { back() }
             }
         }
         // The keyboard takes the bar's place.
@@ -265,6 +266,7 @@ private fun askedText(action: String) = when (action) {
     "task.stop" -> Res.string.task_stop
     "task.answer" -> Res.string.asked_answer
     "task.reply" -> Res.string.asked_reply
+    "access.set" -> Res.string.access_title
     "manager.message", "manager.edit" -> Res.string.asked_message
     "manager.unsend" -> Res.string.asked_unsend
     "manager.stop" -> Res.string.asked_stop_look
@@ -303,6 +305,8 @@ private fun noticeText(say: Say) = when (say) {
     Say.NoAnswer -> Res.string.say_no_answer
     Say.Shown -> Res.string.say_shown
     Say.Done -> Res.string.say_done
+    Say.AccessSet -> Res.string.say_access_set
+    Say.ChatGone -> Res.string.say_chat_gone
     Say.Gone -> Res.string.say_gone
     Say.Busy -> Res.string.say_busy
     Say.Elsewhere -> Res.string.say_elsewhere

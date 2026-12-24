@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { choiceMessage, computeBoard, PHONE_LIMITS, ProjectFileSchema, readPhoneBoard, WINDOW_ANSWER, WINDOW_ASKS, wordsMessage, type PhoneBoard, type TaskIssue, type TrackEvent } from "@aitrack/core";
 import { boardDoc, waitingNow, type BoardState } from "../src/cloud/board.ts";
+import { DEFAULT_POLICY } from "../src/cloud/node.ts";
 import { taskActions } from "../src/cloud/tasks.ts";
 import { HIDDEN, words } from "../src/cloud/words.ts";
 import type { WindowQuestion } from "../src/runners/terminal.ts";
@@ -30,12 +31,12 @@ const colour: TaskIssue = { title: "Red or orange?", detail: "Both are in the to
 const blocked = (issues: TaskIssue[], extra: Partial<TrackEvent> = {}): Ev => ({ type: "blocked", reason: "Red or orange?", message: "The form works.", source: "runner", issues, ...extra });
 
 /** The state after these events of T1 (a minute apart), with the app's own state as asked. */
-function state(events: Ev[], more: { chats?: Record<string, object>; manager?: object; log?: object[]; left?: object[]; runs?: object[]; windows?: object[]; settings?: object; asks?: WindowQuestion; allow?: BoardState["allow"] } = {}): BoardState {
+function state(events: Ev[], more: { chats?: Record<string, object>; manager?: object; log?: object[]; left?: object[]; runs?: object[]; windows?: object[]; settings?: object; away?: BoardState["runners"]["away"]; computers?: BoardState["runners"]["computers"]; asks?: WindowQuestion; allow?: BoardState["allow"] } = {}): BoardState {
   const all = events.map((e, i) => ({ id: `e${i}`, ts: at(i), task: "T1", agent: "a", source: "runner", ...e })) as TrackEvent[];
   return {
     project,
     board: computeBoard(project, all),
-    runners: { settings: { chats: more.chats ?? { a: { provider: "codex", sessionId: "s1" }, b: { provider: "claude" } }, ...more.settings }, runs: more.runs ?? [], windows: more.windows ?? [] } as unknown as BoardState["runners"],
+    runners: { settings: { chats: more.chats ?? { a: { provider: "codex", sessionId: "s1" }, b: { provider: "claude" } }, ...more.settings }, runs: more.runs ?? [], windows: more.windows ?? [], ...(more.away && { away: more.away }), ...(more.computers && { computers: more.computers }) } as unknown as BoardState["runners"],
     manager: { settings: { enabled: false, ...more.manager }, log: more.log ?? [], left: more.left ?? [] } as unknown as BoardState["manager"],
     ...(more.asks && { windowAsks: (agent: string) => (agent === "a" ? more.asks : undefined) }),
     ...(more.allow && { allow: more.allow }),
@@ -210,6 +211,45 @@ describe("the board for the phone", () => {
     expect(same.text).toBe(true);
   });
 
+  it("offers nothing for a task that a chat on another computer has, and says which one", () => {
+    const there = (type: TrackEvent["type"]): Ev => ({ type, origin: "d_x" });
+    for (const [status, ...events] of [["in_progress", there("started")], ["blocked", there("started"), there("blocked")], ["review", there("started"), there("done")]] as const) {
+      const s = state([...events]);
+      expect(task(s)).toMatchObject({ status, computer: "d_x" });
+      expect(task(s).can).toBeUndefined();
+      expect(doc(s).waiting).toEqual([]);
+      expect(readPhoneBoard(JSON.parse(JSON.stringify(doc(s))))).toEqual(doc(s));
+      // Let go, it is this computer's as before.
+      const free = state([...events, { type: "reopened", source: "ui" }]);
+      expect(task(free).computer).toBeUndefined();
+      expect(task(free).can).toContain("task.run");
+    }
+  });
+
+  it("says why a ready task waits for other computers, by their names and not their ids", () => {
+    const computers = [{ id: "d_x", name: "Mac Studio" }, { id: "d_y", name: "Air of /Users/mitra/desk" }, { id: "d_z" }];
+    const away = { T1: [{ computer: "d_x", why: "limit" as const, until: "2026-01-15T14:00:00Z" }, { computer: "d_y", why: "off" as const }, { computer: "d_z", why: "main" as const }] };
+    const s = state([], { away, computers });
+    expect(task(s).away).toEqual([{ why: "limit", name: "Mac Studio", until: "2026-01-15T14:00:00.000Z" }, { why: "off", name: "Air of desk" }, { why: "main" }]);
+    // It can still be begun here, or held back.
+    expect(task(s).can).toEqual(["task.run", "task.later"]);
+    expect(JSON.stringify(doc(s))).not.toContain("d_x");
+    expect(readPhoneBoard(JSON.parse(JSON.stringify(doc(s))))).toEqual(doc(s));
+    // The others have no such field, nor has one that is not ready any more.
+    for (const id of ["T2", "T3"]) expect(task(s, id)).not.toHaveProperty("away");
+    expect(task(state([{ type: "started" }], { away, computers }))).not.toHaveProperty("away");
+    expect(task(state([], { away: { T1: [] } }))).not.toHaveProperty("away");
+    const many = Array.from({ length: 30 }, () => ({ computer: "d_x", why: "busy" as const }));
+    expect(task(state([], { away: { T1: many }, computers })).away).toHaveLength(PHONE_LIMITS.away);
+  });
+
+  it("offers nothing for a task that was sent to another computer, until it is known what became of it", () => {
+    for (const why of ["asked", "sent"] as const) {
+      const t = task(state([], { away: { T1: [{ computer: "d_x", why }] }, computers: [{ id: "d_x", name: "Mac Studio" }] }));
+      expect([t.away, t.can]).toEqual([[{ why, name: "Mac Studio" }], undefined]);
+    }
+  });
+
   it("names only commands that work now and that this computer takes", () => {
     const can = (s: BoardState, id = "T1") => task(s, id).can;
     const fresh = state([]);
@@ -238,6 +278,44 @@ describe("the board for the phone", () => {
     expect(windowed({ task: "T3", busy: true })).toBeUndefined();
     // Held back: it can be let go, also when it is finished meanwhile.
     expect(can(state([{ type: "done", message: "Ready.", source: "http" }], { settings: { later: { T1: { at: "2026-01-16T09:00:00Z", by: "person" } } } }))).toContain("task.later");
+  });
+
+  it("says how much each chat may do, and that it can be changed only where the policy names that", () => {
+    const chats = (chat: object | undefined, allow?: BoardState["allow"]) => doc(state([], { chats: { ...(chat && { a: chat }) }, ...(allow && { allow }) })).chats!.find((c) => c.id === "a");
+    const a = { id: "a", name: "Codex A" };
+    for (const access of ["readonly", "edit", "full"]) expect(chats({ provider: "codex", access }, ["access.set"])).toEqual({ ...a, access, can: ["access.set"] });
+    // Not named: off, also when nobody said what the policy is.
+    for (const allow of [undefined, [], DEFAULT_POLICY.allow]) expect(chats({ provider: "codex", access: "edit" }, allow)).toEqual({ ...a, access: "edit" });
+    // The setting is kept for these too, and does nothing: its value is not told, nor offered.
+    for (const provider of ["manual", "custom"]) expect(chats({ provider, access: "full" }, ["access.set"])).toEqual({ ...a, runs: provider });
+    expect(chats(undefined, ["access.set"])).toEqual({ ...a, runs: "manual" });
+  });
+
+  it("says of a chat at work on another computer only that, and offers no change of its access", () => {
+    const chat = (events: Ev[], a: object, id = "a") => doc(state(events, { chats: { a, b: { provider: "claude", access: "edit" } }, allow: ["access.set"] })).chats!.find((c) => c.id === id);
+    const there = (type: TrackEvent["type"], task = "T1"): Ev => ({ type, task, origin: "d_x" });
+    const elsewhere = { id: "a", name: "Codex A", runs: "elsewhere" };
+    const here = { id: "a", name: "Codex A", access: "full", can: ["access.set"] };
+    const codex = { provider: "codex", access: "full" };
+    // Whatever is set here: it is not what the chat has there.
+    for (const a of [codex, { provider: "custom" }, { provider: "manual" }]) {
+      for (const events of [[there("dispatched")], [there("started")], [there("started"), there("blocked")]]) expect(chat(events, a)).toEqual(elsewhere);
+    }
+    // The other chats of the project are told as before.
+    expect(chat([there("started")], codex, "b")).toMatchObject({ access: "edit", can: ["access.set"] });
+    // It has nothing there any more: what is set here holds for its next run. One that nothing here runs is still the other computer's.
+    for (const over of ["done", "failed"] as const) {
+      expect(chat([there("started"), there(over)], codex)).toEqual(here);
+      expect(chat([there("started"), there(over)], { provider: "manual" })).toEqual(elsewhere);
+    }
+    // At work here, also with a task there; and let go in the app.
+    expect(chat([{ type: "started" }], codex)).toEqual(here);
+    expect(chat([{ type: "started" }, there("started", "T2")], codex)).toEqual(here);
+    expect(chat([there("started"), { type: "reopened", source: "ui" }], codex)).toEqual(here);
+    expect(chat([there("started"), { type: "reopened", source: "ui" }], { provider: "manual" })).toEqual({ id: "a", name: "Codex A", runs: "manual" });
+    // What is written can be read again.
+    const written = doc(state([there("started")]));
+    expect(readPhoneBoard(JSON.parse(JSON.stringify(written)))).toEqual(written);
   });
 
   it("closes only the question that an answer names, and keeps the others with their ids", () => {

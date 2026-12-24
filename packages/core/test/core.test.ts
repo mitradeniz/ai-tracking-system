@@ -5,6 +5,7 @@ import {
   modelLabel,
   modelVersion,
   neededPermission,
+  needsPerson,
   permissionGrant,
   parsePlan,
   parseProjectFile,
@@ -14,11 +15,13 @@ import {
   renderTaskPrompt,
   sameModel,
   reportToEvent,
+  serializeBoard,
   serializeProject,
   type ProjectFile,
   type TrackEvent,
   asksStatus,
   handsToManager,
+  onlyPersonGives,
   waitsForPerson,
   watchKind,
 } from "../src/index.ts";
@@ -214,6 +217,69 @@ describe("board", () => {
     b = computeBoard(p, [...events, ev("T2", "dispatched", { agent: "b" }), ev("T2", "done")]);
     expect(b.byId.get("T3")).toMatchObject({ status: "ready", resumes: ["T2"], candidates: ["b"] });
     expect(b.agents.find((x) => x.agent.id === "b")!.dispatchable[0]).toBe("T3");
+  });
+});
+
+describe("a task on another computer", () => {
+  const X = "d_x";
+  const Y = "d_y";
+  const statuses = (events: TrackEvent[], approval = false) => {
+    const board = computeBoard(project({ settings: { requireApproval: approval } } as never), events);
+    return Object.fromEntries(["T1", "T3"].map((id) => [id, [board.byId.get(id)!.status, board.byId.get(id)!.runtime.computer]]));
+  };
+
+  it("goes by the events of the computer that began it, and by no other's", () => {
+    const began = [ev("T1", "dispatched", { origin: X, source: "runner", agent: "a" }), ev("T1", "started", { origin: X, source: "runner" })];
+    expect(statuses(began)).toEqual({ T1: ["in_progress", X], T3: ["ready", undefined] });
+    for (const type of ["blocked", "failed", "done", "review", "dispatched", "started", "progress", "approved", "reopened"] as const) {
+      for (const origin of [undefined, Y]) expect(statuses([...began, ev("T1", type, { origin, source: "runner" })]).T1, `${type} from ${origin}`).toEqual(["in_progress", X]);
+    }
+    const board = computeBoard(project(), [...began, ev("T1", "failed", { source: "runner", reason: "not mine" })]);
+    expect(board.byId.get("T1")!.runtime.history).toHaveLength(2);
+    expect(statuses([...began, ev("T1", "done", { origin: X, source: "runner" })]).T1).toEqual(["done", X]);
+  });
+
+  it("comes to the same board on each of them", () => {
+    const events = [
+      ev("T1", "dispatched", { origin: X, source: "runner" }), ev("T1", "dispatched", { origin: Y, source: "runner" }), ev("T1", "failed", { origin: Y, source: "runner" }),
+      ev("T1", "done", { origin: X, source: "runner" }), ev("T3", "started", { origin: Y, source: "runner" }), ev("T3", "reopened", { origin: X }), ev("T3", "started", { origin: X, source: "runner" }),
+    ];
+    const seenBy = (me: string) => events.map(({ origin, ...e }) => ({ ...e, ...(origin !== me && { origin }) }));
+    const named = (me: string) => Object.values(statuses(seenBy(me))).map(([status, c]) => [status, c ?? me]);
+    expect(named(X)).toEqual([["done", X], ["in_progress", X]]);
+    expect(named(Y)).toEqual(named(X));
+  });
+
+  it("is let go or approved from any of them, by the person", () => {
+    const began = ev("T1", "started", { origin: X, source: "runner" });
+    expect(statuses([began, ev("T1", "reopened")]).T1).toEqual(["ready", undefined]);
+    expect(statuses([began, ev("T1", "reopened"), ev("T1", "started", { source: "runner" }), ev("T1", "done", { origin: X, source: "runner" })]).T1).toEqual(["in_progress", undefined]);
+    const review = [began, ev("T1", "done", { origin: X, source: "runner" })];
+    expect(statuses(review, true).T1).toEqual(["review", X]);
+    expect(statuses([...review, ev("T1", "approved", { source: "manager" })], true).T1).toEqual(["review", X]);
+    expect(statuses([...review, ev("T1", "approved")], true).T1).toEqual(["done", X]);
+    // Given up there, it may be begun anywhere.
+    expect(statuses([began, ev("T1", "failed", { origin: X, source: "runner" }), ev("T1", "started", { source: "runner" })]).T1).toEqual(["in_progress", undefined]);
+  });
+
+  it("is sent to nobody here, keeps its chat busy, and says where the chat is", () => {
+    const board = computeBoard(project(), [ev("T3", "blocked", { origin: X, source: "runner", agent: "b", waitingFor: ["T1"] }), ev("T1", "done", { source: "runner", agent: "a" })]);
+    const t3 = board.byId.get("T3")!;
+    expect([t3.status, t3.dispatchable, t3.candidates, t3.resumes]).toEqual(["ready", false, [], ["T1"]]);
+    expect(board.agents.map((a) => [a.agent.id, a.computer])).toEqual([["a", undefined], ["b", X]]);
+    const busy = computeBoard(project(), [ev("T3", "started", { origin: X, source: "runner", agent: "b" }), ev("T1", "done", { source: "runner", agent: "a" })]);
+    expect([busy.agents[1]!.holding, busy.agents[1]!.hasRoom, busy.byId.get("T2")!.dispatchable]).toEqual([["T3"], false, false]);
+    const [snap] = serializeBoard(busy).tasks.filter((t) => t.id === "T3");
+    expect(snap).toMatchObject({ computer: X, elsewhere: true });
+    expect(serializeBoard(busy).tasks.find((t) => t.id === "T1")).not.toHaveProperty("computer");
+  });
+
+  it("asks nothing of the person here, but for one that was given up", () => {
+    const needs = (type: TrackEvent["type"]) => {
+      const { tasks } = serializeBoard(computeBoard(project({ settings: { requireApproval: true } } as never), [ev("T1", type, { origin: X, source: "runner", agent: "a" })]));
+      return [...needsPerson({ tasks, planned: new Map([["T1", "a"]]), runs: [], chats: {} }).values()].map((n) => [n.task, n.why]);
+    };
+    expect([needs("blocked"), needs("done"), needs("failed")]).toEqual([[], [], [["T1", "waits"]]]);
   });
 });
 
@@ -512,6 +578,121 @@ describe("what a chat says about the person", () => {
       expect(handsToManager(text), text).toBe(true);
     }
     for (const text of ["yönetici ne dedi?", "yöneticinin notuna bak", "done yap"]) expect(handsToManager(text), text).toBe(false);
+  });
+
+  it("knows a question about what only the person gives: a permission, an account, a sign-in, a secret", () => {
+    for (const text of [
+      "May I have full access?",
+      "Do you give me permission to delete the branch?",
+      "Do you trust the files in this folder?",
+      "Please log in to the store",
+      "Is the login ready?",
+      "Which Google account?",
+      "What is the API key?",
+      "Send me the verification code",
+      "GİRİŞ YAPMAN GEREKİYOR",
+      "Oturumu açar mısın?",
+      "Hesabın var mı?",
+      "Hangi hesapla yayımlayayım?",
+      "Hangi hesaptan gönderelim?",
+      "Hesapların hangisi kullanılacak?",
+      "GitHub hesabını bağlar mısın?",
+      "Girişi sen yapar mısın?",
+      "Giriş yapmam gerekiyor",
+      "Google ile giriş yapayım mı?",
+      "Oturum açar mısın?",
+      "Oturumun açılması gerekiyor",
+      "Parolayı yazar mısın?",
+      "Bana izin verir misin?",
+      "İzin veriyor musun?",
+      "Komut için iznin var mı?",
+      "npm ci için izin lazım",
+      "Bu komutu çalıştırma izni gerekiyor",
+      "Yetki verir misin?",
+      "Yazma yetkim yok, verir misin?",
+      "Tam erişim açılsın mı?",
+      "Tam erişime geçeyim mi?",
+      "Bu klasöre güveniyor musun?",
+      "Klasöre güvenilsin mi?",
+      "API anahtarını nereye koyayım?",
+      "Token'ı girer misin?",
+      "SMS ile gelen kodu yazar mısın?",
+      "Doğrulama kodunu girer misin?",
+      "Which account should I publish with?",
+      "Please log in to npm",
+      "Can you sign in?",
+      "Shall I sign you in with GitHub?",
+      "I need you to authenticate",
+      "Run gh auth login for me?",
+      "May I have permission to run npm ci?",
+      "Do I have your permission?",
+      "Allow me to run npm ci?",
+      "Can you grant access to the repo?",
+      "Need full access, ok?",
+      "Give me write access?",
+      "Do you trust this folder?",
+      "Is this workspace trusted?",
+      "Enter the 6-digit code",
+      "Paste the token here",
+      "Should I use sudo?",
+      "Hesaplardan hangisi?",
+      "İZİN VER",
+      "Yazma izni ver",
+      "Projeye güveniyor musun?",
+      "npm'e giriş yap",
+      "İki faktörlü kodu",
+      "GitHub token gerekiyor",
+      "Ağa erişim gerekiyor",
+      "erişim verir misin",
+      "Can I log you in?",
+      "May I run it with admin rights?",
+      "Network access is needed",
+      "Kimlik doğrulaması gerekiyor",
+      "Şifre ne?",
+      "Tam erişim lazım",
+      "Silmem için izin verir misin?",
+      "İznin var mı?",
+      "Klasöre güveniyor musun?",
+    ])
+      expect(onlyPersonGives(text), text).toBe(true);
+    for (const text of [
+      "Red or orange?",
+      "Should the login page be blue?",
+      "Is the sign-in button on the left?",
+      "Does the accounts table keep the old rows?",
+      "Do I go on with the second page?",
+      "Giriş sayfası mavi mi olsun?",
+      "Toplamı burada mı hesaplayayım?",
+      "Hesap sayfası ayrı mı dursun?",
+      "Planı uygulayayım mı?",
+      "Başlık rengi hangisi olsun?",
+      "Toplamı sunucuda mı hesaplayayım?",
+      "KDV nasıl hesaplansın?",
+      "Hesaplamayı ekrana ekleyeyim mi?",
+      "Hesap sayfası hangi renkte olsun?",
+      "Giriş sayfasının başlığı ne olsun?",
+      "Form kaç alanlı olsun?",
+      "İkinci sayfayla devam edeyim mi?",
+      "Shall I go on with the second page?",
+      "Should the login page have a logo?",
+      "Which font?",
+      "Two or three columns?",
+      "Should the account page show the plan?",
+      "Should the footer sign off with a slogan?",
+      "Should the design tokens go into tokens.css?",
+      "Both are in tokens.css.",
+      "Trusted by 500 companies: keep this line?",
+      "Proje güvenliği için test yazayım mı?",
+      "Kodu yazayım mı?",
+      "Which of the two should I sign off first?",
+      "Let me know which one you like",
+      "Logo solda mı ortada mı?",
+      "Hesaplanan tutar yuvarlansın mı?",
+      "Girişteki görsel büyük mü olsun?",
+      "",
+      undefined,
+    ])
+      expect(onlyPersonGives(text), text).toBe(false);
   });
 
   it("tells a question that only asks how it goes from what tells the chat what to do", () => {

@@ -11,24 +11,36 @@ import { createHash } from "node:crypto";
 import {
   askedAt,
   askKey,
+  givesRight,
   goesOnByItself,
+  heldElsewhere,
   hubProjectId,
   lastQuestion,
+  leftThere,
+  MANAGER_LAST,
   needsPerson,
+  onlyPersonGives,
   PHONE_LIMITS,
+  plainQuestion,
+  problemsOfTask,
   serializeBoard,
   shownAs,
+  stoppedBy,
   WAITING_FOR_REPLY,
   waitsForTasks,
+  waitsThere,
   windowAnswer,
   WINDOW_ANSWER,
   WINDOW_ASKS,
   type Asked,
   type Board,
+  type ChatsDoc,
   type CommandAction,
   type PersonAsk,
   type PersonNeed,
+  type PhoneAway,
   type PhoneBoard,
+  type PhoneChat,
   type PhoneTask,
   type ProjectFile,
   type TaskIssue,
@@ -40,13 +52,16 @@ import {
 import type { RunnerState } from "../runners/runs.ts";
 import type { ManagerState } from "../runners/supervisor.ts";
 import type { WindowQuestion } from "../runners/terminal.ts";
-import { words, type Words } from "./words.ts";
+import { HIDDEN, words, type Words } from "./words.ts";
 
 export interface BoardState {
   project: ProjectFile;
   board: Board;
-  runners: Pick<RunnerState, "settings" | "runs" | "windows">;
+  /** "lead": only when this computer does not manage the project. "asks": what the chats on the others ask (asks.ts). */
+  runners: Pick<RunnerState, "settings" | "runs" | "windows" | "lead" | "asks" | "away" | "computers">;
   manager: Pick<ManagerState, "settings" | "log" | "left">;
+  /** The person just asked the task's chat how it goes: it is left alone while they read the answer. */
+  glancing?: (task: string) => boolean;
   /** What a chat's Terminal window asks now, as the app read it from the window itself. */
   windowAsks?: (agent: string) => WindowQuestion | undefined;
   /** The commands this computer takes (its policy). Left out: the ones it knows. */
@@ -254,8 +269,27 @@ export function canStart(r: Runners, view: TaskView): boolean {
 /** An option that is picked in the chat's Terminal window itself, not told to the chat. */
 export const inWindow = (from: WaitingItem["from"]): boolean => from.from === "issue" && from.issue.title.startsWith(WINDOW_ASKS);
 
+/** Whether a task was sent to another computer, and may have begun there: nothing here moves it on until that is known. */
+const wasSent = (state: BoardState, task: string): boolean => state.runners.away?.[task]?.some((w) => w.why === "asked" || w.why === "sent") === true;
+
+/** Why a ready task waits for other computers, by the names the person knows them by. */
+function awayOf(state: BoardState, view: TaskView): PhoneAway[] {
+  if (view.status !== "ready") return [];
+  return (state.runners.away?.[view.task.id] ?? []).slice(0, PHONE_LIMITS.away).map((w) => {
+    const name = words(state.runners.computers?.find((c) => c.id === w.computer)?.name, PHONE_LIMITS.title).text;
+    const until = iso(w.until);
+    return { why: w.why, ...(name && { name }), ...(until && { until }) };
+  });
+}
+
 /** The commands that do something for a task now. */
 function commandsFor(state: BoardState, view: TaskView, waiting: readonly WaitingItem[]): CommandAction[] {
+  // Its chat is on another computer, which says whether it takes an answer: that goes there. No more can be done for it.
+  if (heldElsewhere(view.runtime)) {
+    const asked = state.runners.asks?.[view.task.id];
+    return asked?.answer && waitsThere(view.task.id, asked, managerHere(state)) ? ["task.answer"] : [];
+  }
+  if (wasSent(state, view.task.id)) return [];
   const { settings, windows } = state.runners;
   const task = view.task.id;
   const agent = view.runtime.agent ?? view.task.agent;
@@ -276,7 +310,52 @@ function commandsFor(state: BoardState, view: TaskView, waiting: readonly Waitin
   return state.allow ? out.filter((a) => state.allow!.includes(a)) : out;
 }
 
-/** What waits for the person and the tasks they are about, before they become a document. */
+/**
+ * Whether a chat runs on another computer, where the settings it has here say nothing: the tasks it has now are all
+ * there, or it has none, its last one was there and nothing here runs it.
+ */
+export function runsElsewhere(board: BoardState["board"], chat: string, provider: string): boolean {
+  const view = board.agents.find((a) => a.agent.id === chat);
+  if (view?.computer === undefined) return false;
+  return view.holding.length ? view.holding.every((id) => heldElsewhere(board.byId.get(id)!.runtime)) : provider === "manual";
+}
+
+/** A chat's access here, by the rules of the command that changes it (access in tasks.ts). */
+function accessOf(state: BoardState, chat: string): Pick<PhoneChat, "access" | "runs" | "can"> {
+  const runner = state.runners.settings.chats[chat];
+  const provider = runner?.provider ?? "manual";
+  if (runsElsewhere(state.board, chat, provider)) return { runs: "elsewhere" };
+  if (provider === "manual" || provider === "custom") return { runs: provider };
+  // Named only when the policy does: unlike the others, no computer takes this one by itself.
+  return runner?.access ? { access: runner.access, ...(state.allow?.includes("access.set") && { can: ["access.set"] }) } : {};
+}
+
+/** How the chats run, for the rules about what a task asks. */
+const howItRuns = (state: BoardState) => ({
+  planned: new Map(state.board.tasks.map((v) => [v.task.id, v.task.agent])),
+  runs: state.runners.runs,
+  chats: state.runners.settings.chats,
+});
+
+/**
+ * Whether a chat asks for a right in any of its tasks that are not done. From their open problems themselves, not from
+ * what waits for the person: that list leaves out what the manager may give, and it ends somewhere. Refused steps
+ * are none of these: they stay refused whatever is written.
+ */
+export function asksForRight(state: BoardState, agent: string): boolean {
+  const view = howItRuns(state);
+  return serializeBoard(state.board).tasks.some(
+    (s) =>
+      s.status !== "done" &&
+      (s.agent ?? view.planned.get(s.id)) === agent &&
+      problemsOfTask(view, s).some((p) => (p.from === "issue" && (p.permission || givesRight(p.issue))) || (p.from === "reason" && p.permission)),
+  );
+}
+
+/** The manager, when it looks at this project: elsewhere nobody but the person answers these chats, or a manager that says so (task.decide). */
+const managerHere = (state: BoardState): BoardState["manager"] | undefined => (state.runners.lead?.here === false ? undefined : state.manager);
+
+/** What waits for the person here and the tasks they are about, before they become a document. */
 function worked(state: BoardState) {
   const snaps = new Map(serializeBoard(state.board).tasks.map((s) => [s.id, s]));
   const times = new Map<string, Asked>();
@@ -287,11 +366,9 @@ function worked(state: BoardState) {
   };
   const needs = needsPerson({
     tasks: [...snaps.values()],
-    planned: new Map(state.board.tasks.map((v) => [v.task.id, v.task.agent])),
-    runs: state.runners.runs,
-    chats: state.runners.settings.chats,
+    ...howItRuns(state),
     withPerson: state.runners.settings.withPerson,
-    manager: state.manager,
+    manager: managerHere(state),
   });
   return { snaps, needs, waiting: waitingItems(state, needs, snaps, askedOf) };
 }
@@ -299,16 +376,92 @@ function worked(state: BoardState) {
 /** What waits for the person now, with what each entry was made from. */
 export const waitingNow = (state: BoardState): WaitingItem[] => worked(state).waiting;
 
+/** The words of a question as the chat wrote them, with what its options tell it. "last": when it is only in what the chat wrote last. */
+const rawWords = (from: WaitingItem["from"], last: string): Array<string | undefined> =>
+  from.from === "issue" ? [from.issue.title, from.issue.detail, ...(from.issue.choices ?? []).flatMap((c) => [c.label, c.reply])] : [last];
+
+/**
+ * Why the manager of the project, on another computer, may not answer what a task's chat asks here; undefined when it
+ * may. It says so in the document for the others, and looks again when an answer comes. A task is the manager's only when
+ * all it asks are plain questions, and the person neither stopped it, nor talks with its chat, nor put it off.
+ */
+export function notForManager(state: BoardState, task: string, { needs, waiting } = worked(state)): string | undefined {
+  const view = state.board.byId.get(task);
+  const asks = waiting.filter((w) => w.entry.task === task);
+  if (!view || heldElsewhere(view.runtime) || (view.status !== "blocked" && view.status !== "in_progress") || !asks.length) return "its chat asks nothing here";
+  if (state.allow && !state.allow.includes("task.decide")) return "this computer takes no answers of a manager";
+  if (needs.get(task)?.why === "talking") return "they talk with its chat about it themselves";
+  if (state.glancing?.(task)) return "they just asked its chat how it goes";
+  if (stoppedBy(view.runtime.reason) === "person") return "they stopped it";
+  if (Date.parse(state.runners.settings.later?.[task]?.at ?? "") > Date.now()) return "it is held back until a time";
+  if (asksForRight(state, view.runtime.agent ?? view.task.agent)) return "its chat asks for a right";
+  const last = lastOfChat(view.runtime.history) ?? "";
+  if (onlyPersonGives(view.runtime.reason) || !asks.every(({ entry, from }) => plainQuestion(entry) && !rawWords(from, last).some(onlyPersonGives))) return "it is about a right, an account or a sign-in";
+  // What was cut out of its words may be what it is about.
+  const texts = asks.flatMap(({ entry }) => [entry.question, entry.detail, ...(entry.choices ?? []).map((c) => c.label)]);
+  if (texts.some((t) => t?.includes(HIDDEN)) || asks.some(({ from }) => cutShort(from)) || last.length > MANAGER_LAST) return "it is too long, or has a secret in it";
+  return undefined;
+}
+
+/** A question that is longer than what the others get of it. */
+const cutShort = (from: WaitingItem["from"]): boolean =>
+  from.from === "issue" && (from.issue.title.length > PHONE_LIMITS.question || (from.issue.detail?.length ?? 0) > PHONE_LIMITS.detail || (from.issue.choices ?? []).some((c) => c.label.length > PHONE_LIMITS.label));
+
+/**
+ * What the chats on this computer ask, for the person's other computers: the same words as on the board. What would
+ * give a chat a right comes without its options: it is answered here only, as whoever shows it elsewhere could write
+ * something else above them (docs/cloud/security.md).
+ */
+export function chatsDoc(state: BoardState): ChatsDoc {
+  const now = worked(state);
+  const { waiting } = now;
+  const theirs = waiting.filter((w) => !w.entry.strong);
+  return {
+    v: 1,
+    // Each with when something last happened to it. So this changes with all that the chats do, not only when one asks.
+    tasks: state.board.tasks
+      .filter((view) => HAS_CHAT.has(view.status) && view.runtime.computer === undefined)
+      .map((view) => {
+        const agent = view.runtime.agent ?? view.task.agent;
+        const at = iso(view.runtime.updatedAt);
+        // One that failed may begin on any computer by now: which one, is for whoever manages the project.
+        const answer = view.status !== "failed" && commandsFor(state, view, theirs).includes("task.answer");
+        const manager = answer && notForManager(state, view.task.id, now) === undefined;
+        const last = manager ? words(lastOfChat(view.runtime.history), MANAGER_LAST).text : "";
+        return { id: view.task.id, status: view.status, ...(agent && { agent }), ...(at && { at }), ...(answer && { answer }), ...(manager && { manager, ...(last && { last }) }) };
+      }),
+    waiting: waiting.map(({ entry: { choices, ...entry } }) => ({ ...entry, ...(choices && !entry.strong && { choices }) })),
+  };
+}
+
+/** What waits, with what the chats on other computers ask and the manager here does not answer, oldest first. */
+function withTheirs(own: Waiting[], state: BoardState): Waiting[] {
+  const out = own.map((w) => {
+    // It gave up there, and this board only knew that it did.
+    const there = w.kind === "failed" && !w.question && state.runners.asks?.[w.task]?.waiting[0];
+    return there ? { ...w, kind: there.kind, ...(there.question && { question: there.question }), ...(there.detail && { detail: there.detail }) } : w;
+  });
+  for (const [task, asked] of Object.entries(state.runners.asks ?? {})) {
+    const view = state.board.byId.get(task);
+    if (!view || !heldElsewhere(view.runtime) || !waitsThere(task, asked, managerHere(state))) continue;
+    const note = words(leftThere(task, managerHere(state)), PHONE_LIMITS.note).text;
+    out.push(...asked.waiting.map((w) => (note ? { ...w, note } : w)));
+  }
+  return out.sort((a, b) => (a.since < b.since ? -1 : a.since > b.since ? 1 : 0)).slice(0, PHONE_LIMITS.waiting);
+}
+
 /** The document. The same state gives the same document, so it is published only when something changed. */
 export function boardDoc(state: BoardState, now = Date.now()): PhoneBoard {
   const { project, board, runners } = state;
   const { snaps, needs, waiting } = worked(state);
+  const all = withTheirs(waiting.map((w) => w.entry), state);
+  const mine = new Map([...needs.keys(), ...all.map((w) => w.task)].map((id) => [id, true]));
   const one = (text: string | undefined, max: number) => words(text, max).text;
   return {
     v: 1,
     project: { id: hubProjectId(project.project.id), name: one(project.project.name, PHONE_LIMITS.title) },
     counts: { ...board.counts },
-    chats: project.agents.map((a) => ({ id: a.id, name: one(a.name, PHONE_LIMITS.title) })),
+    chats: project.agents.map((a) => ({ id: a.id, name: one(a.name, PHONE_LIMITS.title), ...accessOf(state, a.id) })),
     tasks: board.tasks.map((view): PhoneTask => {
       const s = snaps.get(view.task.id)!;
       const agent = view.runtime.agent ?? view.task.agent;
@@ -320,21 +473,24 @@ export function boardDoc(state: BoardState, now = Date.now()): PhoneBoard {
       const held = runners.settings.later?.[view.task.id];
       const until = iso(held?.at);
       const note = one(held?.note, PHONE_LIMITS.reason);
+      const away = awayOf(state, view);
       const can = commandsFor(state, view, waiting);
       return {
         id: view.task.id,
         title: one(view.task.title, PHONE_LIMITS.title),
         status: view.status,
-        shown: shownAs(s, needs),
+        shown: shownAs(s, mine),
         ...(agent && { agent }),
+        ...(s.elsewhere && { computer: s.computer }),
         ...(waitsFor.length && { waitsFor: waitsFor.slice(0, PHONE_LIMITS.waitsFor) }),
         ...(reason && { reason }),
         ...(last && { last }),
         ...(at && { at }),
         ...(held && until && Date.parse(until) > now && { later: { at: until, by: held.by, ...(note && { note }) } }),
+        ...(away.length && { away }),
         ...(can.length && { can }),
       };
     }),
-    waiting: waiting.map((w) => w.entry),
+    waiting: all,
   };
 }

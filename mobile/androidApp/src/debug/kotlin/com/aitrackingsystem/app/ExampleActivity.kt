@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.aitrackingsystem.shared.Access
 import com.aitrackingsystem.shared.Attached
 import com.aitrackingsystem.shared.Biometry
 import com.aitrackingsystem.shared.BoardDoc
@@ -18,6 +19,8 @@ import com.aitrackingsystem.shared.DeviceView
 import com.aitrackingsystem.shared.Earlier
 import com.aitrackingsystem.shared.Jwk
 import com.aitrackingsystem.shared.KeyGone
+import com.aitrackingsystem.shared.KeyPlace
+import com.aitrackingsystem.shared.KeyPlaces
 import com.aitrackingsystem.shared.KeystorePersonKey
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.ManagerDoc
@@ -38,7 +41,9 @@ import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.Waiting
 import com.aitrackingsystem.shared.Writing
+import com.aitrackingsystem.shared.accessKey
 import com.aitrackingsystem.shared.busyKey
+import com.aitrackingsystem.shared.called
 import com.aitrackingsystem.shared.confirm
 import com.aitrackingsystem.shared.epochMs
 import com.aitrackingsystem.shared.nowMillis
@@ -70,11 +75,14 @@ class ExampleActivity : ComponentActivity() {
         val reader = Reader()
         // The system's real dialog, with a key of the example's own that nobody trusts.
         val finger = KeystorePersonKey(this, reader, { wasRead(settings) }, "aitrack-example-person") { personWords(it, settings) }
-        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"), asked("long") != null, finger)
+        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"), asked("long") != null, asked("access") != "off", finger)
         val drafts = Drafts()
         // --es alerts all|missing: with the notifications' part, everything in place or not.
         val alerts = asked("alerts")?.let { ExampleAlerts(settings, it == "all") }
-        setContent { App(phone, settings, drafts, alerts = alerts, reader = reader) }
+        // --es keys hardware|software|unknown, or two of them with a comma: the key that signs, the one that opens. "phone": where the app's own are.
+        val keys = if (asked("keys") == "phone") (application as TrackerApp)::keyPlaces
+        else asked("keys")?.split(',')?.map { n -> KeyPlace.entries.first { it.name.equals(n, ignoreCase = true) } }?.let { { KeyPlaces(it.first(), it.last()) } }
+        setContent { App(phone, settings, drafts, alerts = alerts, reader = reader, keys = keys) }
     }
 }
 
@@ -92,9 +100,9 @@ private class ExampleAlerts(private val settings: Settings, all: Boolean) : Aler
 
 /**
  * "strong": none|notsetup|off|waiting|on|doubt|gone, the key that asks for a fingerprint. "clock": ahead|behind, the phone's is wrong.
- * "long": the permission is for a command, and the devices have names, that the system's dialog has no room for.
+ * "access" false: the computer takes no change of a chat's access. "long": the permission is for a command, and the devices have names, that the system's dialog has no room for.
  */
-private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?, private val long: Boolean, private val finger: PersonKey) : Phone {
+private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?, private val long: Boolean, access: Boolean, private val finger: PersonKey) : Phone {
     override val state: MutableStateFlow<UiState>
 
     init {
@@ -105,7 +113,7 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
         val written = readBoard(example)!!
         val last = (written.tasks.mapNotNull { t -> t.at?.let(::epochMs) } + written.waiting.orEmpty().map { it.since }).maxOrNull() ?: now
         val moved = iso.replace(example.toString()) { Instant.fromEpochMilliseconds(epochMs(it.value)!! - last + now - 4 * 60_000).toString() }
-        val board = readBoard(Json.parseToJsonElement(moved))!!
+        val board = readBoard(Json.parseToJsonElement(moved))!!.let { b -> if (access) b else b.copy(chats = b.chats.map { it.copy(changes = false) }) }
         fun view(id: String, name: String, board: BoardDoc, busy: Boolean, computer: String) =
             ProjectView(id, name, board, if (id == "landing-page") talks(now) else ManagerDoc(enabled = true, running = busy), id, computer, now - if (away == null) 60_000 else 3 * 3_600_000, on = away != "computer")
         val calm = readBoard(Json.parseToJsonElement("""{"v":1,"waiting":[],"tasks":[{"id":"N-01","title":"Taslak","status":"done"},{"id":"N-02","title":"Kapak","status":"in_progress","agent":"claude-a","can":[]},{"id":"N-03","title":"Baskı","status":"waiting","can":[]}]}"""))!!
@@ -148,6 +156,14 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
     override suspend fun act(project: String, task: String, action: String) = play(busyKey(project, task, action), Say.Done, of(action, project, task))
     override suspend fun reply(project: String, task: String, text: String) = play(busyKey(project, task, "task.reply"), Say.Sent, of("task.reply", project, task))
     override suspend fun later(project: String, task: String, at: Long?) = play(busyKey(project, task, "task.later"), Say.Done, of("task.later", project, task))
+    override suspend fun setAccess(project: String, chat: String, access: Access): Boolean {
+        val view = state.value.projects.first { it.id == project }
+        val now = view.board!!.chats.first { it.id == chat }
+        if (!confirmed(view.confirm(now, now.access!!, access))) return false
+        return play(accessKey(project, chat), Say.AccessSet, of("access.set", project, now.called())) { s ->
+            s.copy(projects = s.projects.map { p -> if (p.id != project) p else p.copy(board = p.board!!.copy(chats = p.board!!.chats.map { if (it.id == chat) it.copy(access = access) else it })) })
+        }
+    }
     override suspend fun stopAll(projects: List<String>) = play("stop", Say.Done, of("stop.all", projects.singleOrNull().orEmpty()))
 
     /** A conversation with one of each: answered, stopped, being read, waiting. */

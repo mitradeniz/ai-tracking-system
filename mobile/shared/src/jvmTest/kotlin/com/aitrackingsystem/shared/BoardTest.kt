@@ -35,6 +35,8 @@ class BoardTest {
         assertEquals(listOf("T-05", "T-06"), task("T-07").waitsFor)
         assertEquals(Later("2026-01-16T06:00:00.000Z", "person", "With the client on the call"), task("T-09").later)
         assertEquals("d_-sxyiIdb8qMCLU2KbNMK4A", task("T-12").computer)
+        assertEquals(listOf(AwayWait(AwayWhy.Off, "MacBook Air"), AwayWait(AwayWhy.Limit, "Mac Studio", 1768474800000), AwayWait(AwayWhy.Main)), task("T-14").away)
+        assertTrue(board.tasks.filter { it.id != "T-14" }.all { it.away.isEmpty() })
         val w = waits("T-06")
         assertEquals(WaitingKind.Decision, w.kind)
         assertEquals(listOf(Choice("Kırmızı", recommended = true), Choice("Turuncu")), w.choices)
@@ -44,6 +46,59 @@ class BoardTest {
         assertEquals(Need.Command, waits("T-05").need)
         assertTrue(waits("T-05").strong)
         assertEquals(listOf(WaitingKind.SignIn, WaitingKind.Failed, WaitingKind.Review, WaitingKind.Approval, WaitingKind.Decision, WaitingKind.Decision), board.waiting!!.map { it.kind })
+    }
+
+    @Test
+    fun knowsEveryReasonToWaitForAnotherComputer() {
+        assertEquals(v.getValue("awayWhy").jsonArray.map { it.jsonPrimitive.content }, AwayWhy.entries.map { it.wire })
+    }
+
+    @Test
+    fun aReasonItCannotReadDoesNotTakeTheTaskWithIt() {
+        fun away(value: String) = readBoard(Json.parseToJsonElement("""{"v":1,"tasks":[{"id":"A","title":"a","status":"ready","away":$value}]}"""))!!.tasks.single().away
+        assertEquals(listOf(AwayWait(null, "Mac Studio")), away("""[{"why":"asleep","name":"Mac Studio","until":"soon"}]"""))
+        assertEquals(listOf(AwayWait(null), AwayWait(AwayWhy.Off)), away("""[{},7,null,"off",{"why":"off","name":7,"until":7}]"""))
+        for (none in listOf("null", "7", "\"off\"", "{}", "[]")) assertEquals(emptyList(), away(none), none)
+    }
+
+    @Test
+    fun saysWhatEachChatMayDo() {
+        assertEquals(
+            listOf(
+                BoardChat("claude-a", "Claude A", Access.Edit, changes = true),
+                BoardChat("codex-a", "Codex A", Access.Full, changes = true),
+                BoardChat("codex-b", "Codex B", without = NoAccess.Custom),
+                BoardChat("claude-b", "Claude B", without = NoAccess.Elsewhere),
+                BoardChat("claude-c", "Claude C", without = NoAccess.Manual),
+            ),
+            board.chats,
+        )
+        // From an older computer, and one that is off there: the names, and nothing to change.
+        fun chats(all: String) = readBoard(Json.parseToJsonElement("""{"v":1,"tasks":[],"chats":$all}"""))!!.chats
+        assertEquals(listOf(BoardChat("a", "A")), chats("""[{"id":"a","name":"A"}]"""))
+        assertEquals(listOf(BoardChat("a", "A", Access.Edit)), chats("""[{"id":"a","name":"A","access":"edit"}]"""))
+        // A level it does not know, one that has no effect, an id no command could name: nothing is offered.
+        for (no in listOf(""""access":"dream"""", """"access":7""", """"runs":"manual"""", """"access":"full","runs":"custom"""", """"access":"full","runs":"elsewhere"""", """"x":1""")) {
+            assertFalse(chats("""[{"id":"a","name":"A",$no,"can":["access.set"]}]""").single().changes, no)
+        }
+        assertFalse(chats("""[{"id":"../a","name":"A","access":"edit","can":["access.set"]}]""").single().changes)
+        assertEquals(listOf("A"), chats("""[{"id":"a","name":"A"},7,{"id":"a","name":"another"},{"name":"no id"}]""").map { it.name }.filter { it != "no id" })
+    }
+
+    @Test
+    fun writesTheChangeOfAnAccess() {
+        val examples = v.getValue("access").jsonObject.getValue("commands").jsonArray.map { it.jsonObject.getValue("body").jsonObject }
+        assertEquals(examples.map { it.getValue("args") }, Access.entries.map { TaskArgs.access("claude-a", it) })
+        assertEquals(setOf("access.set"), examples.map { it.getValue("action").jsonPrimitive.content }.toSet())
+    }
+
+    @Test
+    fun aChatIsCalledByItsNameAndItsId() {
+        assertEquals("Claude A · claude-a", BoardChat("claude-a", "Claude A").called())
+        assertEquals("claude-a", BoardChat("claude-a", "claude-a").called())
+        // Nothing in a name that cannot be seen, turns the line around or starts another one.
+        assertEquals("Claude A x · claude-a", BoardChat("claude-a", "\u202EClaude\u200B A\nx").called())
+        assertEquals("claude-a", BoardChat("claude-a", "\u200B").called())
     }
 
     @Test
@@ -76,7 +131,8 @@ class BoardTest {
     fun whatItDoesNotKnowIsLeftOut() {
         val b = assertNotNull(readBoard(v.getValue("newer")))
         assertEquals(readBoard(v.getValue("newerRead")), b)
-        assertEquals(listOf("T-06", "T-07"), b.tasks.map { it.id })
+        assertEquals(listOf("T-06", "T-07", "T-08"), b.tasks.map { it.id })
+        assertEquals(listOf(emptyList(), listOf(AwayWait(null, "Mac Studio"), AwayWait(AwayWhy.Busy)), emptyList()), b.tasks.map { it.away })
         assertEquals(setOf("task.answer"), b.tasks[0].can)
         assertEquals("paused", b.tasks[1].status)
         assertEquals(2, b.waiting?.size)

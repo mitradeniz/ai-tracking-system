@@ -11,7 +11,11 @@ import {
   choiceMessage,
   handsToManager,
   windowAnswer,
+  withinAccess,
   wordsMessage,
+  type AccessArgs,
+  type AccessLevel,
+  type NotTaken,
   type ResultCode,
   type TaskCommandArgs,
   type TaskView,
@@ -19,15 +23,24 @@ import {
 import { HttpError, type ProjectManager } from "../manager.ts";
 import type { PersonKey, RunManager } from "../runners/runs.ts";
 import { asRemoteMessage } from "../runners/terminal.ts";
-import { atWorkOn, canStart, chatBusy, inWindow, takesReply, waitingNow, type BoardState } from "./board.ts";
+import { asksForRight, atWorkOn, canStart, chatBusy, inWindow, notForManager, runsElsewhere, takesReply, waitingNow, type BoardState } from "./board.ts";
 
 /** A command that is not done, with why for the phone to say in its own language. */
 export class Refusal extends Error {
   constructor(
     readonly code: ResultCode,
     message: string,
+    /** The chat that has the task is on this computer: no other one has what is "gone" here. */
+    readonly here = false,
   ) {
     super(message);
+  }
+}
+
+/** A task another computer sent is not begun here: why, for its app to say. */
+export class NotTakenError extends Refusal {
+  constructor(why: NotTaken, until?: number) {
+    super("busy", JSON.stringify({ why, ...(until !== undefined && { until: new Date(until).toISOString() }) }));
   }
 }
 
@@ -39,19 +52,30 @@ export interface TaskActions {
   reply(key: string, task: string, text: string, strong: boolean): Promise<string>;
   /** Answers what waits for the person. */
   answer(key: string, args: TaskCommandArgs<"task.answer">, strong: boolean): Promise<string>;
+  /**
+   * The manager of the project answers from the computer that manages it: plain questions only, whatever it sends. The
+   * caller has checked that it comes from that computer.
+   */
+  decide(key: string, args: TaskCommandArgs<"task.answer">): Promise<string>;
   /** Brings the Terminal window of the task's chat to the front. */
   show(key: string, task: string): Promise<string>;
   /** Holds the task back until a time, or lets it go. */
   later(key: string, args: TaskCommandArgs<"task.later">, strong: boolean): Promise<string>;
   /** Stops the chat of this task, and no other. */
   stop(key: string, task: string): Promise<string>;
+  /** Sets how much a chat may do on this computer. The caller has checked that the key asked for the person. */
+  access(key: string, args: AccessArgs): Promise<string>;
 }
 
 interface App {
   manager: Pick<ProjectManager, "context" | "addEvent" | "setIssueStates">;
-  runs: Pick<RunManager, "reply" | "start" | "answerWindow" | "showWindow" | "holdUntil" | "stop" | "terminals">;
+  runs: Pick<RunManager, "reply" | "start" | "answerWindow" | "showWindow" | "holdUntil" | "stop" | "terminals" | "saveChat" | "store" | "isBusy">;
   /** What the board for the phone is made from. */
   state: (key: string) => BoardState;
+  /** Notes what the person changed in the settings, where the changes made in the app are. */
+  changed: (key: string, lines: string[]) => void;
+  /** The most the person lets another device set a chat here to (here.ts). Left out: anything. */
+  limit?: () => Promise<AccessLevel>;
 }
 
 /** An error of the app, with the code its status stands for here. */
@@ -60,7 +84,7 @@ const coded = (e: unknown, codes: Record<number, ResultCode>): unknown => {
   return code ? new Refusal(code, (e as Error).message) : e;
 };
 
-export function taskActions({ manager, runs, state }: App): TaskActions {
+export function taskActions({ manager, runs, state, changed, limit }: App): TaskActions {
   const viewOf = (key: string, task: string): TaskView => {
     const view = manager.context(key).board.byId.get(task);
     if (!view) throw new Refusal("gone", `there is no task ${task} here`);
@@ -84,14 +108,11 @@ export function taskActions({ manager, runs, state }: App): TaskActions {
 
   /**
    * A chat that asks for a right in the background goes on with a "yes" in any words, about any of its tasks.
-   * So while it asks, words need the key its options need. (Refused steps stay refused whatever is written, and
-   * a Terminal window that asks takes no words.)
+   * So while it asks, words need the key its options need, also when the manager may give that right by itself.
+   * (Refused steps stay refused whatever is written, and a Terminal window that asks takes no words.)
    */
   const mayWrite = (key: string, agent: string, strong: boolean) => {
-    if (strong) return;
-    const now = state(key);
-    const asks = waitingNow(now).some(({ entry, from }) => entry.strong && (from.from === "issue" || from.from === "reason") && entry.agent === agent);
-    if (asks) throw new Refusal("strong", `${agent} asks for a right: answer it at the computer, or with a key that asks for the person (Face ID, fingerprint)`);
+    if (!strong && asksForRight(state(key), agent)) throw new Refusal("strong", `${agent} asks for a right: answer it at the computer, or with a key that asks for the person (Face ID, fingerprint)`);
   };
   const personKey = (strong: boolean) => (strong ? "strong" : "everyday") as PersonKey;
 
@@ -110,18 +131,30 @@ export function taskActions({ manager, runs, state }: App): TaskActions {
     if (run.state === "failed") throw new Error(run.error ?? `${agent} did not take it`);
   };
 
-  const answer = async (key: string, args: TaskCommandArgs<"task.answer">, strong: boolean): Promise<string> => {
+  /** The question an answer names, with the others that wait: by its id, so an answer to one that is closed or has changed finds none. */
+  const asked = (key: string, args: TaskCommandArgs<"task.answer">) => {
     const now = waitingNow(state(key));
     const item = now.find((w) => w.entry.id === args.id && w.entry.task === args.task);
-    if (!item) throw new Refusal("gone", "that question is not open any more: it was answered, or it changed");
-    const { entry, from } = item;
-    const view = viewOf(key, args.task);
-    const agent = chatOf(view);
-    const { language } = manager.context(key).project.settings;
+    if (!item) {
+      const runtime = state(key).board.byId.get(args.task)?.runtime;
+      throw new Refusal("gone", "that question is not open any more: it was answered, or it changed", Boolean(runtime?.agent) && runtime!.computer === undefined);
+    }
+    const { from } = item;
     const close = async () => {
       // The chat may have written new problems meanwhile: then this one is not there to close.
       if (from.from === "issue") await manager.setIssueStates(key, args.task, [{ index: from.index, title: from.issue.title }], "resolved").catch(() => undefined);
     };
+    // Named when the chat asks other things too (not by words of its own that would hand the task back).
+    const title = from.from === "issue" ? from.issue.title : from.from === "reason" ? from.reason.replace(/^Needs you: /, "") : "";
+    const others = now.some((w) => w !== item && w.entry.task === args.task && w.entry.text);
+    return { ...item, close, title, name: others && title && !handsToManager(title) ? title : "" };
+  };
+
+  const answer = async (key: string, args: TaskCommandArgs<"task.answer">, strong: boolean): Promise<string> => {
+    const { entry, from, close, name } = asked(key, args);
+    const view = viewOf(key, args.task);
+    const agent = chatOf(view);
+    const { language } = manager.context(key).project.settings;
 
     if (args.choice !== undefined) {
       if (entry.strong && !strong) throw new Refusal("strong", "this gives the chat a right: answer it at the computer, or with a key that asks for the person (Face ID, fingerprint)");
@@ -150,12 +183,30 @@ export function taskActions({ manager, runs, state }: App): TaskActions {
     mayWrite(key, agent, strong);
     // "How is it going?" is no answer, and "go on with the manager" leaves the question to it.
     const answers = !asksStatus(text) && !handsToManager(text);
-    // Named when the chat asks other things too (not by words of its own that would hand the task back).
-    const title = from.from === "issue" ? from.issue.title : from.from === "reason" ? from.reason.replace(/^Needs you: /, "") : "";
-    const named = title && !handsToManager(title);
-    const others = now.some((w) => w !== item && w.entry.task === args.task && w.entry.text);
-    await deliver(key, view, answers && others && named ? wordsMessage(title, text, language) : text, personKey(strong));
+    await deliver(key, view, answers && name ? wordsMessage(name, text, language) : text, personKey(strong));
     if (answers) await close();
+    return `sent to ${agent}`;
+  };
+
+  const decide = async (key: string, args: TaskCommandArgs<"task.answer">): Promise<string> => {
+    const { entry, from, close, title, name } = asked(key, args);
+    // By what waits here now, not by what this computer told the other one before.
+    const not = notForManager(state(key), args.task);
+    if (not) throw new Refusal("refused", `the person answers this themselves: ${not}`);
+    const view = viewOf(key, args.task);
+    const agent = chatOf(view);
+    const { language } = manager.context(key).project.settings;
+    const option = args.choice !== undefined && from.from === "issue" ? from.issue.choices?.[args.choice] : undefined;
+    if (args.choice === undefined ? !entry.text : !option || !entry.choices?.[args.choice]) throw new Refusal("invalid", "that question has no such answer");
+    const text = plain(option ? choiceMessage(title, option, language) : name ? wordsMessage(name, args.text!, language) : args.text!);
+    free(key, agent);
+    // As the manager's words, not the person's: the task does not become theirs by it.
+    const run = await runs.reply(key, agent, text, args.task).catch((e) => {
+      throw coded(e, { 409: "busy" });
+    });
+    if (run.state === "failed") throw new Error(run.error ?? `${agent} did not take it`);
+    await close();
+    await manager.addEvent(key, { type: "note", task: args.task, message: `Manager: ${option ? `chose "${option.label}" for "${title}"` : `replied — ${args.text}`}`.slice(0, 2000) }, "manager").catch(() => undefined);
     return `sent to ${agent}`;
   };
 
@@ -179,6 +230,7 @@ export function taskActions({ manager, runs, state }: App): TaskActions {
         return `sent to ${agent}`;
       }),
     answer: (key, args, strong) => inTurn(() => answer(key, args, strong)),
+    decide: (key, args) => inTurn(() => decide(key, args)),
     show: async (key, task) => {
       const view = viewOf(key, task);
       const agent = chatOf(view);
@@ -204,5 +256,24 @@ export function taskActions({ manager, runs, state }: App): TaskActions {
       runs.stop(id);
       return `${task} was stopped`;
     },
+    access: (key, { chat, access }) =>
+      inTurn(async () => {
+        const { project, board } = manager.context(key);
+        if (!project.agents.some((a) => a.id === chat)) throw new Refusal("gone", `there is no chat ${chat} here`);
+        const { store } = runs;
+        const { provider, access: before } = store.chat(key, chat);
+        // Said, not saved: the person would take a chat for held back that this setting does not reach.
+        if (runsElsewhere(board, chat, provider)) throw new Refusal("elsewhere", `${chat} runs on another computer: its access is set there`);
+        if (provider === "manual") throw new Refusal("refused", `${chat} is not run by the app on this computer: its access is set where it runs`);
+        if (provider === "custom") throw new Refusal("refused", `${chat} runs with a command of its own, which has no access levels`);
+        if (before === access) return `${chat} has this access already: ${access}`;
+        const most = (await limit?.()) ?? "full";
+        if (!withinAccess(access, most)) throw new Refusal("refused", `this computer lets no other device allow a chat more than ${most}: that is changed at this computer only`);
+        // As the person: what they locked is locked against the manager, not against them.
+        await runs.saveChat(key, chat, { access });
+        changed(key, [`${chat}: access ${before} → ${access} (from the phone, confirmed there)`]);
+        const until = runs.terminals.of(key, chat) ? "; its open Terminal window keeps the one before until it closes" : runs.isBusy(key, chat) ? "; what it does now goes on with the one before" : "";
+        return `${chat}: access ${before} → ${access}${until}`;
+      }),
   };
 }

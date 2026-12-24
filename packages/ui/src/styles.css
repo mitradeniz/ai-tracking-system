@@ -5936,6 +5936,18 @@ details.advanced[open] {
   min-width: 0;
 }
 
+/* What the person changed in the settings, newest first. */
+.facts.changes {
+  max-height: 260px;
+}
+.facts.changes time {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.facts.changes .grow {
+  overflow-wrap: anywhere;
+}
+
 /* Tasks put first for automatic dispatch, in order. */
 .first-up {
   list-style: none;
@@ -6930,6 +6942,71 @@ details.advanced[open] {
   color: var(--muted);
   white-space: nowrap;
 }
+.computer-mark {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  max-width: 190px;
+  white-space: nowrap;
+}
+.computer-mark .ellipsis {
+  min-width: 0;
+}
+.computer-mark.off {
+  color: var(--text);
+}
+.badge.computer-mark.off {
+  border-style: dashed;
+}
+/* Changes to the shared plan that wait for the person: both versions beside each other. */
+.plan-note {
+  cursor: pointer;
+}
+.plan-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.plan-change {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-sm);
+}
+.plan-change h3,
+.plan-change h4,
+.plan-change p {
+  margin: 0;
+}
+.plan-sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+.plan-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.plan-side p {
+  display: flex;
+  flex-direction: column;
+}
+.plan-value {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.plan-side .differs .plan-value {
+  font-weight: 600;
+}
 .with-you-strip {
   border-color: var(--needs-line, rgba(240, 180, 76, 0.6));
   background: var(--needs-bg, rgba(240, 180, 76, 0.1));
@@ -7064,6 +7141,25 @@ details.advanced[open] {
 .cloud-nokey .mono {
   overflow-wrap: anywhere;
   user-select: text;
+}
+.hub-link {
+  margin-top: 16px;
+}
+.hub-projects {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.hub-projects li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--edge);
+}
+.hub-projects .field {
+  margin-top: 8px;
+}
+.hub-why {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
 }
 .cloud-devices {
   list-style: none;

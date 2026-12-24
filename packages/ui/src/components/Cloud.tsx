@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ACCESS_LEVELS, type AccessLevel } from "@aitrack/core";
 import { api, ApiError, type CloudDevice, type CloudView, type DeviceSays, type LeadRole } from "../api.ts";
 import { useI18n, type T } from "../i18n.ts";
-import { clockNote, cloudNotes, keyNote, localError, type Model } from "../model.ts";
+import { clockNote, cloudNotes, computerOf, keyNote, localError, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
 import { Segmented } from "./Settings.tsx";
 
 /** The hub: setting this computer up for it, the devices it trusts, and which computer manages. */
-export function CloudDialog({ onClose, onInfo }: { onClose: () => void; onInfo: (message: string) => void }) {
+export function CloudDialog({ onClose, onInfo, onProjects }: { onClose: () => void; onInfo: (message: string) => void; onProjects: () => void }) {
   const { t } = useI18n();
   const [view, setView] = useState<CloudView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -68,6 +69,14 @@ export function CloudDialog({ onClose, onInfo }: { onClose: () => void; onInfo: 
       {view?.configBroken && <SettingsBroken />}
       {view && !view.configured && (keyNote(view, t) ? <NoKey view={view} busy={busy} act={act} /> : <Setup busy={busy} act={act} />)}
       {view?.configured ? <Connected view={view} busy={busy} act={act} error={said} /> : said}
+      {view?.configured && view.enabled && (
+        <div className="row hub-link">
+          <span className="small muted grow">{t("hub_intro")}</span>
+          <button className="btn" onClick={onProjects}>
+            {t("hub_title")}
+          </button>
+        </div>
+      )}
     </Dialog>
   );
 }
@@ -337,6 +346,29 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
           { value: "never", label: t("cloud_lead_never") },
         ]}
       />
+
+      <h3 className="settings-h">
+        {t("cloud_access")} <InfoTip text={t("cloud_accessHint")} />
+      </h3>
+      <Segmented<AccessLevel>
+        label={t("cloud_access")}
+        value={view.access ?? "full"}
+        onChange={(access) => void act(async () => void (await api.cloudSettings({ access })))}
+        options={ACCESS_LEVELS.map((value) => ({ value, label: t(`cloud_access_${value}`) }))}
+      />
+
+      <h3 className="settings-h">
+        {t("cloud_main")} <InfoTip text={t("cloud_mainHint")} />
+      </h3>
+      <Segmented<"yes" | "no">
+        label={t("cloud_main")}
+        value={view.main ? "yes" : "no"}
+        onChange={(main) => void act(async () => void (await api.cloudSettings({ main: main === "yes" })))}
+        options={[
+          { value: "yes", label: t("cloud_main_yes") },
+          { value: "no", label: t("cloud_main_no") },
+        ]}
+      />
       <p className="small muted">{t("cloud_private")}</p>
     </>
   );
@@ -430,14 +462,39 @@ function DeviceRow({ device: d, others, signs, busy, act }: { device: CloudDevic
   );
 }
 
-/** In the header, when another computer manages the project: why nothing starts here by itself. */
+/**
+ * In the header: when another computer manages the project, why nothing starts here by itself; and when some of what
+ * another one did is missing, that the board may be behind.
+ */
 export function LeadNote({ model }: { model: Model }) {
   const { t } = useI18n();
   const lead = model.runners?.lead;
-  if (!lead || lead.here) return null;
+  const missing = (model.runners?.computers ?? []).filter((c) => c.missing).map((c) => computerOf(model, c.id, t)!.name);
   return (
-    <span className="count lead-note" title={t("cloud_leadNoteHint")}>
-      ☁ {lead.name ? t("cloud_leadNote", { name: lead.name }) : t("cloud_leadUnknown")}
+    <>
+      {lead && !lead.here && (
+        <span className="count lead-note" title={t("cloud_leadNoteHint")}>
+          ☁ {lead.name ? t("cloud_leadNote", { name: lead.name }) : t("cloud_leadUnknown")}
+        </span>
+      )}
+      {missing.length > 0 && (
+        <span className="count lead-note" role="status" title={t("computer_missingHint", { name: missing.join(", ") })}>
+          ⚠ {t("computer_missing", { name: missing.join(", ") })}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** The other computer a chat or a task is on, and that it is off; "last": the chat has nothing there now. Nothing for this one. */
+export function ComputerMark({ model, id, last = false, className = "badge" }: { model: Model; id: string | undefined; last?: boolean; className?: string }) {
+  const { t } = useI18n();
+  const c = computerOf(model, id, t);
+  if (!c) return null;
+  return (
+    <span className={`${className} computer-mark ${c.off && !last ? "off" : ""}`} title={t(last ? "computer_lastHint" : c.off ? "computer_offHint" : "computer_hint", { name: c.name })}>
+      🖥 <span className="ellipsis">{last ? t("computer_last", { name: c.name }) : c.name}</span>
+      {c.off && !last && <> · {t("computer_off")}</>}
     </span>
   );
 }

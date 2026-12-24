@@ -89,6 +89,10 @@ export const COMMAND_ACTIONS = {
   "manager.image": "low",
   "stop.all": "low",
   "access.set": "high",
+  // From one computer to another: a chat there begins a task (computers.ts).
+  "task.take": "low",
+  // From the computer that manages a project: its manager answers a plain question of a chat there (asks.ts).
+  "task.decide": "low",
 } as const;
 export type CommandAction = keyof typeof COMMAND_ACTIONS;
 

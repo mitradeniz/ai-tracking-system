@@ -107,3 +107,37 @@ export function asksStatus(text: string | null | undefined): boolean {
   if (!t || t.split(" ").length > 7) return false;
   return ASKS_STATUS.test(t);
 }
+
+/**
+ * Words about what only the person has or gives: a permission, full access, trust in a folder, an account, a sign-in, a
+ * secret. ("account page" and "hesaplayayım" are about something else.) What asks for such a thing with the app's own mark
+ * for it (a permission, a sign-in) is theirs without these words.
+ */
+const PERSONS: RegExp[] = [
+  // A sign-in ("login page" is a page like any other).
+  /\b(?:log|sign)(?:ged|ging|ing|ned|s)?(?:[- ]?| (?:me|you|us|it) )(?:in|on)(?:to)?\b(?![- ](?:page|form|button|screen|field|flow|link|menu)s?\b)/u,
+  /\bauth(?:enticat|ori[sz])\w*/u,
+  /(?:^|[^\p{L}])giriş\p{L}*(?! (?:sayfa|ekran|form|buton|düğme|menü)) (?:[^.?!]{0,25} )?(?:yap|gerek|lazım|bilgi|kod)|oturum\p{L}* (?:[^.?!]{0,15} )?aç|kimlik (?:bilgi|doğrula)/u,
+  // An account.
+  /\baccounts?\b(?! (?:page|form|table|model|menu|screen|list|button)s?\b)/u,
+  /(?:^|[^\p{L}])hesa(?:p(?!la[cdmnsşty])|b(?!a kat))(?!\p{L}* (?:sayfa|ekran|tablo|menü|liste|form))/u,
+  // A secret, or a code that somebody was sent ("design tokens" are none).
+  /\b(?:pass(?:word|phrase|code|key)s?|credentials?|2fa|mfa|otp|two[- ]factor|one[- ]time (?:code|pass\w*)|(?:verification|security|recovery|setup) codes?|(?:api|access|secret|private|license)[- _]?keys?|(?:access|auth|bearer|personal|github|npm) tokens?|secrets)\b/u,
+  /(?<!\b(?:design|css|colou?r|theme|spacing)[- ])\btoken(?!s|i[sz]|\.\w)/u,
+  /\bdigit code\b|\bcode (?:from|sent|that was sent|you (?:got|get|received))\b|\benter (?:the|your|a|that) code\b/u,
+  /şifre|parola|(?:doğrulama|güvenlik|kurtarma|onay) kodu|(?:sms|posta|telefon|gelen|gönderilen|haneli)\p{L}*(?: [^.?!]{0,15})? kod|tek kullanımlık|iki (?:adımlı|aşamalı|faktörlü)|(?:api|erişim|gizli|özel|lisans) (?:anahtar|belirtec)/u,
+  // A right: a permission, access, a folder to trust.
+  /\bpermissions?\b|\b(?:allow|permit) (?:me|us|it|this|that|the (?:chat|command|tool|agent))\b|\bsudo\b|\b(?:admin(?:istrator)?|root) (?:rights?|users?)\b/u,
+  /\baccess (?:to|rights?|levels?)\b|\b(?:full|write|read|admin|root|network|internet|disk|grant|give|need|request|without)\b[^.?!]{0,25}\baccess\b/u,
+  /\btrust\w*\b[^.?!]{0,40}\b(?:folder|directory|workspace|repository|project)\b|\b(?:folder|directory|workspace|repository|project)\b[^.?!]{0,40}\btrust/u,
+  /(?:^|[^\p{L}])(?:izin|izn|yetki)|erişim\p{L}* (?:[^.?!]{0,15} )?(?:ver|gerek|lazım|iste|aç|yok)|tam erişim|(?:klasör|dizin|proje|depo)\p{L}* (?:[^.?!]{0,20} )?güven(?!li)/u,
+];
+
+/**
+ * Whether a question is about something only the person gives: a permission, full access, a folder to trust, an account, a
+ * sign-in or a secret. Rather once too often: the person then answers a question that a manager could have answered.
+ */
+export function onlyPersonGives(text: string | null | undefined): boolean {
+  const t = (text ?? "").replace(/İ/g, "i").toLowerCase().replace(/\s+/g, " ");
+  return PERSONS.some((re) => re.test(t));
+}

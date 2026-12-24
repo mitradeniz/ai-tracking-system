@@ -5,6 +5,7 @@
  * document the phone reads (docs/cloud/protocol.md, "board").
  */
 
+import type { AskedThere } from "./asks.ts";
 import type { BoardStatus } from "./board.ts";
 import { parseLimitReason } from "./limit.ts";
 import { neededPermission, type NeededPermission } from "./permissions.ts";
@@ -223,7 +224,8 @@ export function needsPerson(view: PersonView): Map<string, PersonNeed> {
   const out = new Map<string, PersonNeed>();
   const on = Boolean(view.manager?.settings.enabled);
   const settings = view.manager?.settings;
-  const waits = (s: TaskSnapshot) => s.status === "blocked" || s.status === "failed" || s.status === "review" || asksWhileWatching(s);
+  // What a chat on another computer asks, that one says (asks.ts): here is only that the chat stopped.
+  const waits = (s: TaskSnapshot) => !s.elsewhere && (s.status === "blocked" || s.status === "failed" || s.status === "review" || asksWhileWatching(s));
   const left = new Map<string, string>();
   if (on) {
     // The newest message about a task is the one that counts.
@@ -247,6 +249,11 @@ export function needsPerson(view: PersonView): Map<string, PersonNeed> {
     // The person talks with its chat themselves: its question or its report waits for them.
     if (talksWithChat(view, s)) {
       add("talking", asks);
+      continue;
+    }
+    // Given up on another computer. What the manager here has of it is only that: it cannot tell what to do about it.
+    if (s.status === "failed" && s.computer !== undefined) {
+      add("waits", asks);
       continue;
     }
     if (on) {
@@ -274,6 +281,17 @@ export function needsPerson(view: PersonView): Map<string, PersonNeed> {
   for (const w of warnings) out.set(w.task, w);
   return out;
 }
+
+/**
+ * Whether what a chat on another computer asks waits for the person: not while the manager here answers it, unless it left
+ * it to them. "manager": only when it manages the project here.
+ */
+export const waitsThere = (task: string, asked: AskedThere, manager?: Pick<NonNullable<PersonView["manager"]>, "settings" | "left">): boolean =>
+  !(asked.manager && manager?.settings.enabled) || leftThere(task, manager) !== undefined;
+
+/** What the manager wrote to the person when it left them such a question. */
+export const leftThere = (task: string, manager?: Pick<NonNullable<PersonView["manager"]>, "settings" | "left">): string | undefined =>
+  manager?.settings.enabled ? manager.left?.find((l) => l.task === task)?.message : undefined;
 
 /** In progress, but it watches what it started (a gate, a build) and goes on by itself when that ends. */
 export const watching = (s: Pick<TaskSnapshot, "status" | "lastMessage">): boolean => s.status === "in_progress" && /^Watching:/.test(s.lastMessage ?? "");

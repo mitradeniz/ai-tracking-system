@@ -14,8 +14,11 @@ import path from "node:path";
 import { defaultDataDir, Store, sweepTempFiles } from "./store.ts";
 import { writeTell } from "./tell.ts";
 import { CloudAdmin } from "./cloud/admin.ts";
-import { boardDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type BoardState, type NodeActions } from "./cloud/node.ts";
+import { readHere } from "./cloud/here.ts";
+import { askedThere } from "./cloud/asks.ts";
+import { boardDoc, chatsDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type BoardState, type NodeActions } from "./cloud/node.ts";
 import { taskActions } from "./cloud/tasks.ts";
+import type { TrustStore } from "./cloud/trust.ts";
 
 export { createHttpServer, VERSION } from "./http.ts";
 export { HttpError, ProjectManager } from "./manager.ts";
@@ -98,7 +101,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   // First of all: what an older version wrote may be readable for others. The app starts either way.
   const stillOpen = await closeDataFolder(dataDir);
   if (stillOpen.length) console.warn(`Other users of this computer may still read ${stillOpen.length > 1 ? `${stillOpen.length} files or folders of the tracker, among them ` : ""}${stillOpen[0]}: its rights could not be changed.`);
-  await sweepTempFiles([dataDir, path.join(dataDir, "manager"), path.join(dataDir, "runs"), path.join(dataDir, "events"), path.join(dataDir, "cloud")]);
+  await sweepTempFiles([dataDir, path.join(dataDir, "manager"), path.join(dataDir, "runs"), path.join(dataDir, "events"), path.join(dataDir, "cloud"), path.join(dataDir, "cloud", "plans")]);
   const manager = new ProjectManager(new Store(dataDir));
   await manager.init();
   for (const p of options.projects ?? []) await manager.addProject(p);
@@ -118,10 +121,10 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   });
   supervisor.on("warning", (e: unknown) => manager.emit("warning", e));
   // Filled in below, once the node can be started.
-  const admin = { node: (): CloudNode | null => null, restart: async (): Promise<void> => undefined };
+  const admin = { node: (): CloudNode | null => null, plans: (): CloudNode | null => null, restart: async (): Promise<void> => undefined };
   const cloudFiles = new NodeFiles(path.join(dataDir, "cloud"), options.keychain);
   const cloudAdmin = options.cloud === false ? undefined : new CloudAdmin(dataDir, { node: () => admin.node(), restart: () => admin.restart() }, cloudFiles);
-  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin });
+  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin, plans: () => admin.plans(), away: () => admin.node() });
   const preferred = options.port ?? 4317;
   let port = -1;
   let lastError: unknown;
@@ -142,7 +145,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   /** What the phone's board is made from, and what an answer from the phone is compared with. */
   const boardState = (key: string): BoardState => {
     const { project, board } = manager.context(key);
-    return { project, board, runners: runs.state(key), manager: supervisor.state(key), windowAsks: (agent) => runs.terminals.of(key, agent)?.question };
+    return { project, board, runners: runs.state(key), manager: supervisor.state(key), windowAsks: (agent) => runs.terminals.of(key, agent)?.question, glancing: (task) => runs.glancing(key).has(task) };
   };
   const actions: NodeActions = {
     projects: () => hubProjects(manager.list().map((p) => ({ key: p.key, id: p.id ?? undefined, name: p.name }))),
@@ -150,7 +153,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       const r = await runs.start(key, task);
       return `started ${task} (${r.id})`;
     },
-    tasks: taskActions({ manager, runs, state: boardState }),
+    tasks: taskActions({ manager, runs, state: boardState, changed: (key, lines) => supervisor.personChanged(key, lines), limit: async () => (await readHere(cloudFiles.here)).access }),
     handBack: async (key, task) => ((await runs.handBack(key, task, "app")) ? `${task} is the manager's again` : `${task} was not with you`),
     stopRuns: async (key) => `stopped ${(await runs.stopAll(key)).stopped}`,
     stopLook: async (key, then) => {
@@ -178,6 +181,13 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         return null;
       }
     },
+    chats: (key, allow) => {
+      try {
+        return chatsDoc({ ...boardState(key), allow });
+      } catch {
+        return null;
+      }
+    },
     manager: (key) => {
       try {
         return managerDoc(supervisor.state(key));
@@ -185,22 +195,48 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         return null;
       }
     },
+    others: (key, events) => manager.addOthers(key, events),
+    plans: { read: (key) => manager.planText(key), edit: (key, work) => manager.editPlan(key, work), busy: (key) => manager.busyTasks(key) },
+    take: (key, args, here, told) => runs.take(key, args, here, told),
+    shop: {
+      wanted: (key, asked) => runs.wanted(key, asked),
+      free: (key, task) => runs.free(key, task),
+      settled: (key, task, event) => {
+        const status = manager.context(key).board.byId.get(task)?.status;
+        return (event !== undefined && manager.hasEvent(key, event)) || (status !== "ready" && status !== "waiting");
+      },
+      began: (key, task) => runs.began(key, task),
+      lastAt: (key, chat) => manager.context(key).board.agents.find((a) => a.agent.id === chat)?.computer,
+    },
   };
   // The cloud hub: only on a computer set up for it. Its events go up as they are written.
   let cloud: CloudNode | null = null;
   /** Set up, but it could not start (its key cannot be read): it still knows whether another computer wants a project. */
   let failed: CloudNode | null = null;
+  /** The one that was started last, also when the cloud is off: what the person has to decide about a plan stays there. */
+  let latest: CloudNode | null = null;
+  /** The devices trusted here, by name: what other computers did stays on the board when the cloud is off. */
+  let trusted: TrustStore | undefined;
   let closing = false;
   const restartCloud = async (): Promise<void> => {
     cloud?.stop();
     failed?.stop();
     cloud = failed = null;
     if (options.cloud === false || closing) return;
-    const node = new CloudNode(cloudFiles, path.join(dataDir, "events"), actions, (m) => manager.emit("warning", new Error(m)));
+    const node = (latest = await new CloudNode(cloudFiles, path.join(dataDir, "events"), actions, (m) => manager.emit("warning", new Error(m))).prepare());
+    if (closing) return;
     node.onLead = (key) => {
       runs.leadChanged(key);
       if (runs.lead(key).here) supervisor.schedule(key);
     };
+    node.onComputers = () => {
+      for (const p of manager.list()) {
+        runs.emit("runners", { key: p.key });
+        // A chat there may ask something that the manager here answers.
+        supervisor.schedule(p.key);
+      }
+    };
+    trusted = await node.trust.load().catch(() => node.trust);
     const started = await node.start().catch((e: Error) => {
       manager.emit("warning", new Error(`cloud: ${e.message}`));
       failed = node;
@@ -210,6 +246,19 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     for (const p of manager.list()) runs.leadChanged(p.key);
   };
   runs.lead = (key) => (cloud ?? failed)?.leadOf(key) ?? { here: true };
+  runs.computer = (key, id) => cloud?.computer(key, id) ?? { name: trusted?.get(id)?.name };
+  runs.missing = (key) => cloud?.missing(key) ?? [];
+  runs.plan = (key) => latest?.plan(key);
+  runs.mainHere = () => (cloud ?? failed)?.mainHere() ?? true;
+  runs.away = (key) => latest?.away(key) ?? {};
+  runs.asks = (key, board) => (cloud ? askedThere(board, cloud.theirChats(key)) : {});
+  runs.answerThere = async (key, computer, args) => (cloud ? cloud.answerThere(key, computer, args, "manager") : "hub");
+  runs.others = (key) => cloud?.canSend(key) === true;
+  runs.onSpare = (key) => cloud?.offer(key);
+  // Also when the cloud is off: it may have begun there.
+  manager.sentTo = (key, task) => latest?.sentTo(key, task);
+  manager.takenBack = async (key, task) => latest?.takeBack(key, task);
+  admin.plans = () => latest;
   admin.node = () => cloud;
   admin.restart = restartCloud;
   let timer: NodeJS.Timeout | null = null;
@@ -225,11 +274,16 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   // is busy, a task is the person's or was handed back, held back until a time): published at most every
   // 3 seconds, and only what changed.
   let stateTimer: NodeJS.Timeout | null = null;
+  let readTimer: NodeJS.Timeout | undefined;
   const stateChanged = () => {
     if (stateTimer || !cloud) return;
     stateTimer = setTimeout(() => {
       stateTimer = null;
       void cloud?.publishAll();
+      // Nothing says when the person has read how a chat gets on: from then on a manager elsewhere may answer it again.
+      const read = manager.list().flatMap((p) => [...runs.glancing(p.key).values()].map((g) => g.until));
+      clearTimeout(readTimer);
+      if (read.length) readTimer = setTimeout(stateChanged, Math.max(0, Math.min(...read) - Date.now()) + 500).unref();
     }, 3000);
     stateTimer.unref?.();
   };
@@ -260,12 +314,12 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         closing = true;
         cloud?.stop();
         failed?.stop();
-        supervisor.close();
+        const written = supervisor.close();
         void runs.close();
         generator.close();
         manager.stopWatching();
         server.closeAllConnections?.();
-        server.close(() => resolve());
+        server.close(() => void written.then(resolve));
       }),
   };
 }

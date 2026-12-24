@@ -7,7 +7,10 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { createInterface } from "node:readline";
-import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, handsToManager, limitReason, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, STOPPED_BY_PERSON, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, type Report, type TaskIssue, type TaskView } from "@aitrack/core";
+import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, handsToManager, heldElsewhere, limitReason, needsSignIn, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, STOPPED_BY_PERSON, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, withinAccess, type AgentView, type Answered, type AskedThere, type AwayWait, type Board, type Report, type TaskCommandArgs, type TaskIssue, type TaskView } from "@aitrack/core";
+import type { Here } from "../cloud/here.ts";
+import type { Wish } from "../cloud/offers.ts";
+import { NotTakenError } from "../cloud/tasks.ts";
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
@@ -77,6 +80,12 @@ interface Run extends RunSummary {
   file: WriteStream | null;
   stopRequested: boolean;
   stopNote?: string;
+  /**
+   * Of a task that another computer sent here, and on the disk with the list of runs: its program did not start yet,
+   * or it may have. Left out for one that was stopped, and for every run of this computer's own: that waits for the
+   * person either way when the app closes.
+   */
+  begun?: "no" | "maybe";
   /** The session this run started (not resumed), and the chat's session before it. */
   freshSession?: string;
   priorSession?: string;
@@ -337,6 +346,37 @@ export interface RunnerState {
   hooks?: ReturnType<typeof hookSnippets>;
   /** Another computer manages the project now, or it is not known yet which one does (cloud version). */
   lead?: LeadInfo;
+  /** Other computers whose chats did something in the project (cloud version). */
+  computers?: Array<{ id: string } & ComputerInfo>;
+  /** The plan that several computers share: changes that wait for the person, and why it is not brought together now (cloud version). */
+  plan?: PlanInfo;
+  /** Ready tasks that no chat here can take, and why no other computer has them yet (cloud version). */
+  away?: Record<string, AwayWait[]>;
+  /** The person can send a ready task to a chat on another computer from here (cloud version). */
+  others?: true;
+  /** What chats on other computers ask, by task (cloud version). */
+  asks?: Record<string, AskedThere>;
+}
+
+interface StartOptions {
+  auto?: boolean;
+  extra?: string;
+  person?: PersonKey;
+  retried?: boolean;
+  /** Called when the board says that it began and before its chat does; the chat does not begin when this fails. */
+  told?: () => Promise<void>;
+}
+
+export interface PlanInfo {
+  questions: number;
+  trouble?: { why: "closed" | "errors" | "other" | "refused"; by?: string; name?: string; detail?: string };
+}
+
+/** Another computer: its name, when it is trusted here; whether it is on, when that is known; whether some of what it did is missing here. */
+export interface ComputerInfo {
+  name?: string;
+  on?: boolean;
+  missing?: true;
 }
 
 /** Who manages a project: this computer, or another one (its name). */
@@ -352,6 +392,10 @@ const MODEL_FIRST_MS = 5_000;
 const MAX_LOG = 1500;
 const PROGRESS_EVERY_MS = 90_000;
 const HOLDING = new Set(["dispatched", "in_progress", "blocked"]);
+
+/** The tasks a chat has on this computer: a session here works on none that it has on another one. */
+const holdsHere = (board: Board, agent: string): string[] =>
+  (board.agents.find((a) => a.agent.id === agent)?.holding ?? []).filter((id) => !heldElsewhere(board.byId.get(id)!.runtime));
 
 /** What the person's words count for. "strong": written at this computer, or signed with a key that asks for them. "everyday": from a phone without their fingerprint. */
 export type PersonKey = "strong" | "everyday";
@@ -489,6 +533,8 @@ export function runnerPreamble(taskId: string, runner: ChatRunner, language = "E
 export class RunManager extends EventEmitter {
   private runs = new Map<string, Run>();
   private autoTimers = new Map<string, NodeJS.Timeout>();
+  /** Tasks that are being started: not on the board yet. */
+  private readonly starting = new Map<string, number>();
   private autoBusy = new Set<string>();
   private errors = new Map<string, string>();
   /**
@@ -582,11 +628,22 @@ export class RunManager extends EventEmitter {
     if (this.terminals.restore().length) this.watchWindows();
     // Runs that were going when the app last quit: tell the board they stopped.
     try {
-      const stale = JSON.parse(await readFile(this.activeFile, "utf8")) as RunSummary[];
+      const stale = JSON.parse(await readFile(this.activeFile, "utf8")) as Array<RunSummary & Pick<Run, "begun">>;
       for (const r of Array.isArray(stale) ? stale : []) {
         try {
-          const status = this.manager.context(r.key).board.byId.get(r.task)?.status;
-          if (status && HOLDING.has(status) && status !== "blocked") {
+          const view = this.manager.context(r.key).board.byId.get(r.task);
+          const window = this.terminals.list().find((w) => w.current === r.id);
+          // Terminal did not start its window yet: it does not open by itself later (see tickWindows).
+          if (window && this.terminals.neverStarted(window)) this.terminals.drop(window);
+          // It opened, and the app ended before that was written: its chat is at work there.
+          else if (window && !r.begun) continue;
+          // Another computer sent it and its program did not start: it can go to a chat again. Only when nothing came after that.
+          const sent = view?.runtime.history.findLast((e) => e.type === "dispatched");
+          if (r.begun === "no" && view?.status === "dispatched" && !heldElsewhere(view.runtime) && sent?.message?.includes(`(${r.id})`)) {
+            await this.letGo(r, "It did not begin here after all: the app closed first.");
+            continue;
+          }
+          if (view && HOLDING.has(view.status) && view.status !== "blocked" && !heldElsewhere(view.runtime)) {
             await this.manager.addEvent(
               r.key,
               { type: "blocked", task: r.task, agent: r.agent, reason: APP_HAD_CLOSED },
@@ -666,7 +723,16 @@ export class RunManager extends EventEmitter {
         })),
       hooks: this.manager.chats && hookSnippets(this.manager.serverUrl, this.manager.chats),
       ...(!this.lead(key).here && { lead: this.lead(key) }),
+      ...this.elsewhere(key, ctx.board),
+      ...(this.plan(key) && { plan: this.plan(key) }),
     };
+  }
+
+  private elsewhere(key: string, board: Board): Pick<RunnerState, "computers" | "away" | "others" | "asks"> {
+    const away = this.away(key);
+    const asks = this.asks(key, board);
+    const ids = new Set([...board.tasks.flatMap((v) => v.runtime.computer ?? []), ...this.missing(key), ...Object.values(away).flatMap((w) => w.flatMap((x) => x.computer ?? []))]);
+    return { ...(ids.size && { computers: [...ids].map((id) => ({ id, ...this.computer(key, id) })) }), ...(Object.keys(away).length && { away }), ...(Object.keys(asks).length && { asks }), ...(this.others(key) && { others: true as const }) };
   }
 
   /**
@@ -696,7 +762,7 @@ export class RunManager extends EventEmitter {
   }
 
   private summary(r: Run): RunSummary {
-    const { child: _c, log: _l, logBase: _b, file: _f, stopRequested: _s, stopNote: _n, lastProgressAt: _p, lastUsageEmit: _u, usageBase: _ub, fresh: _fr, retried: _rt, extra: _ex, pidFile: _pf, lastOutputAt: _lo, ...rest } = r;
+    const { child: _c, log: _l, logBase: _b, file: _f, stopRequested: _s, stopNote: _n, lastProgressAt: _p, lastUsageEmit: _u, usageBase: _ub, fresh: _fr, retried: _rt, extra: _ex, pidFile: _pf, lastOutputAt: _lo, begun: _be, ...rest } = r;
     return { ...rest, lines: r.logBase + r.log.length };
   }
 
@@ -782,7 +848,7 @@ export class RunManager extends EventEmitter {
   /**
    * Tasks the person works on with their chat themselves: they wrote to it, in its Terminal window or
    * from the app. The manager leaves them alone until the person hands them back; a task that is done,
-   * or that went to another chat, is no longer theirs.
+   * or that went to another chat or computer, is no longer theirs.
    */
   withPerson(key: string): Map<string, WithPerson> {
     const out = new Map<string, WithPerson>();
@@ -796,7 +862,7 @@ export class RunManager extends EventEmitter {
     }
     for (const [task, w] of all) {
       const view = board.byId.get(task);
-      if (!view || view.status === "done" || (view.runtime.agent ?? view.task.agent) !== w.agent) {
+      if (!view || view.status === "done" || heldElsewhere(view.runtime) || (view.runtime.agent ?? view.task.agent) !== w.agent) {
         void this.store.setWithPerson(key, task, null).catch(() => undefined);
         continue;
       }
@@ -879,6 +945,7 @@ export class RunManager extends EventEmitter {
     const view = this.manager.context(key).board.byId.get(task);
     if (!view) throw new HttpError(404, `Unknown task "${task}"`);
     if (yours) {
+      this.manager.refuseElsewhere(key, task);
       if (view.status === "done") throw new HttpError(409, `${task} is done.`);
       await this.personTakes(key, task, view.runtime.agent ?? view.task.agent, "app");
     } else await this.handBack(key, task, "app");
@@ -958,6 +1025,7 @@ export class RunManager extends EventEmitter {
       if (Number.isNaN(when)) throw new HttpError(400, `"${at}" is not a date and time.`);
       if (when <= Date.now()) throw new HttpError(400, "That time has passed already.");
       if (when > Date.now() + 366 * 86_400_000) throw new HttpError(400, "At most a year ahead.");
+      this.manager.refuseElsewhere(key, task);
       if (view.status === "dispatched" || view.status === "in_progress") throw new HttpError(409, `${task} is with a chat at work now: stop it first, or let it finish.`);
       if (view.status === "done" || view.status === "review") throw new HttpError(409, `${task} is finished.`);
       const agent = view.runtime.agent ?? view.task.agent;
@@ -1157,11 +1225,29 @@ export class RunManager extends EventEmitter {
   }
 
   /** Sends a task to a chat: starts or continues the chat's session with the task prompt. */
-  async start(key: string, taskId: string, agentId?: string, options: { auto?: boolean; extra?: string; person?: PersonKey; retried?: boolean } = {}): Promise<RunSummary> {
+  async start(key: string, taskId: string, agentId?: string, options: StartOptions = {}): Promise<RunSummary> {
+    const { board } = this.manager.context(key);
+    if (!board.byId.has(taskId)) throw new HttpError(404, `Unknown task "${taskId}"`);
+    this.manager.refuseElsewhere(key, taskId);
+    // From here on it is not sent to another computer: that is looked up in the same moment (see "free").
+    const place = `${key}\u0000${taskId}`;
+    this.starting.set(place, (this.starting.get(place) ?? 0) + 1);
+    try {
+      return await this.begin(key, taskId, agentId, options);
+    } finally {
+      const left = this.starting.get(place)! - 1;
+      if (left) this.starting.set(place, left);
+      else this.starting.delete(place);
+    }
+  }
+
+  private async begin(key: string, taskId: string, agentId: string | undefined, options: StartOptions): Promise<RunSummary> {
     const { project, board } = this.manager.context(key);
     const stops = this.stops.get(key);
-    const view = board.byId.get(taskId);
-    if (!view) throw new HttpError(404, `Unknown task "${taskId}"`);
+    const view = board.byId.get(taskId)!;
+    if (!HOLDING.has(view.status) && !view.resumes && needsSignIn(view.task) && !this.mainHere(key)) {
+      throw new HttpError(409, `${taskId} needs your own sign-ins, so it goes to a chat on your main computer only, and this one is not it (Settings → Cloud).`);
+    }
     const settings = this.store.project(key);
     const runnable = (a: string) => (settings.chats[a]?.provider ?? "manual") !== "manual";
     const eligible = [view.task.agent, ...view.task.alsoAgents];
@@ -1179,9 +1265,7 @@ export class RunManager extends EventEmitter {
     }
     const runner = this.store.chat(key, agent);
     if (runner.provider === "manual") throw new HttpError(409, "This chat is run by hand. Set up how it runs first, or copy the prompt.");
-    if ([...this.runs.values()].some((r) => r.key === key && r.task === taskId && r.state === "running")) {
-      throw new HttpError(409, `Task ${taskId} is already running.`);
-    }
+    this.refuseRunning(key, taskId);
     if (this.activeFor(key, agent)) throw new HttpError(409, "This chat is busy with another run.");
     const heldByOther = HOLDING.has(view.status) && view.runtime.agent && view.runtime.agent !== agent;
     if (view.status === "done" || view.status === "review" || heldByOther) {
@@ -1246,13 +1330,81 @@ export class RunManager extends EventEmitter {
     await this.releaseTask(key, taskId, agent);
     const prompt = parts.join("\n\n---\n\n");
     const started = await this.spoken(key, taskId, extra ? options.person : undefined, extra ?? "", () =>
-      this.launch({ key, task: taskId, agent, runner, prompt, resume, kind: "task", auto: options.auto === true, sessionPrompt, retried: options.retried, extra, stops }),
+      this.launch({ key, task: taskId, agent, runner, prompt, resume, kind: "task", auto: options.auto === true, sessionPrompt, retried: options.retried, extra, stops, told: options.told }),
     );
-    // A task put first leaves that list once it starts; so does one held back until a time.
-    const first = this.store.firstUp(key);
-    if (first.includes(taskId)) await this.store.setFirstUp(key, first.filter((id) => id !== taskId)).catch(() => undefined);
-    if (taskId in this.store.later(key)) await this.store.setLater(key, taskId, null).catch(() => undefined);
+    await this.began(key, taskId);
     return started;
+  }
+
+  private refuseRunning(key: string, task: string): void {
+    if ([...this.runs.values()].some((r) => r.key === key && r.task === task && r.state === "running")) throw new HttpError(409, `Task ${task} is already running.`);
+  }
+
+  /** A task put first leaves that list once it starts; so does one held back until a time. */
+  async began(key: string, task: string): Promise<void> {
+    const first = this.store.firstUp(key);
+    if (first.includes(task)) await this.store.setFirstUp(key, first.filter((id) => id !== task)).catch(() => undefined);
+    if (task in this.store.later(key)) await this.store.setLater(key, task, null).catch(() => undefined);
+  }
+
+  /**
+   * Another computer sent the task here: the others have to know that it began here before the chat does anything. When
+   * they cannot be told, or one of them began it first, the chat does not begin, and the task is let go again.
+   */
+  private async tellOthers(run: Run, told: () => Promise<void>): Promise<void> {
+    // Not any more when another computer began it first, or the person took it back meanwhile.
+    const ours = () => {
+      const v = this.manager.context(run.key).board.byId.get(run.task);
+      return v !== undefined && HOLDING.has(v.status) && !heldElsewhere(v.runtime) && v.runtime.agent === run.agent;
+    };
+    try {
+      await told();
+      if (!ours()) throw new Error(`${run.task} is not with this computer any more`);
+    } catch (e) {
+      // The app closes: it is let go when it starts again (see init), as its process may end before that is written.
+      if (this.closed && run.begun === "no") throw e;
+      this.runs.delete(run.id);
+      run.file?.end();
+      if (ours()) await this.letGo(run, "It did not begin here after all: the other computers could not be told.");
+      this.emit("runners", { key: run.key });
+      throw e;
+    }
+  }
+
+  /**
+   * A task that another computer sent here, and that did not begin, is free again: from right after it was sent. By
+   * the time this is known, the person may have begun it on another computer, and that comes after it.
+   */
+  private async letGo({ key, task }: Pick<Run, "key" | "task">, message: string): Promise<void> {
+    const sent = this.manager.context(key).board.byId.get(task)?.runtime.history.findLast((e) => e.type === "dispatched");
+    await this.manager.addEvent(key, { type: "reopened", task, message }, "runner", sent && new Date(Date.parse(sent.ts) + 1));
+  }
+
+  /**
+   * The last look before a run's program starts: false when it was stopped since the task was marked as sent (by the
+   * person, the manager, or the app that closed). Its program does not start then, and the task waits, as with a run
+   * that is stopped later. One that another computer sent is let go when the app starts again.
+   */
+  private async mayStart(run: Run): Promise<boolean> {
+    if (run.begun && !run.stopRequested) {
+      // On the disk before it starts: from here on nobody can say that it did not, and it is never let go by itself.
+      run.begun = "maybe";
+      try {
+        await this.writeActive();
+      } catch (e) {
+        await this.finish(run, { ok: false, error: `It did not start, as that could not be written down: ${(e as Error).message}`, final: "" });
+        return false;
+      }
+      // The app closed meanwhile. Not when the person stopped it: that took the mark away.
+      if (this.closed && run.begun) {
+        run.begun = "no";
+        await this.persistActive();
+      }
+    }
+    if (!run.stopRequested) return true;
+    if (run.begun) await this.forgetDeadSession(run, "").catch((e) => this.emit("warning", e));
+    else await this.finishUnstarted(run);
+    return false;
   }
 
   /**
@@ -1271,9 +1423,10 @@ export class RunManager extends EventEmitter {
     if (this.activeFor(key, agentId)) throw new HttpError(409, "This chat is still working.");
     this.held.delete(`${key}:${agentId}`);
     const last = [...this.runs.values()].reverse().find((r) => r.key === key && r.agent === agentId);
-    const holding = board.agents.find((a) => a.agent.id === agentId)?.holding ?? [];
+    const holding = holdsHere(board, agentId);
     const task = taskId ?? (holding.length === 1 ? holding[0] : last?.task) ?? holding[0];
     if (!task) throw new HttpError(409, "This chat holds no task to reply about.");
+    this.manager.refuseElsewhere(key, task);
     const sameTask = last?.task === task && last.sessionId ? last.sessionId : undefined;
     // Saving mode: the task's own conversation; otherwise the chat's one conversation.
     const ownSession = this.store.project(key).saving === true || runner.session === "perTask";
@@ -1314,6 +1467,7 @@ export class RunManager extends EventEmitter {
     extra?: string;
     /** How many times everything was stopped when it was asked for (see `stops`). */
     stops: number | undefined;
+    told?: () => Promise<void>;
   }): Promise<RunSummary> {
     const { key, task, agent, runner, prompt, resume, kind, auto, sessionPrompt } = input;
     // Once the session is known: the prompt it read, and the conversation this task has.
@@ -1393,6 +1547,10 @@ export class RunManager extends EventEmitter {
     if (this.closed) throw new HttpError(409, "The app is closing.");
     // Everything was stopped meanwhile: it has no run yet that could be stopped, so it does not start.
     if (this.stops.get(key) !== input.stops) throw new HttpError(409, "Everything was stopped before it started.");
+    // Asked for twice in the same moment (the person, another computer, by itself): the first one has it. Nothing is
+    // waited for from here until it is in the list.
+    this.refuseRunning(key, task);
+    if (this.activeFor(key, agent)) throw new HttpError(409, "This chat is busy with another run.");
 
     const id = `r-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`;
     const run: Run = {
@@ -1423,6 +1581,7 @@ export class RunManager extends EventEmitter {
       retried: input.retried === true,
       ...(input.extra && { extra: input.extra }),
       limitKey: limitKeyOf(runner),
+      ...(input.told && { begun: "no" as const }),
     };
     // The first run on a CLI after its window reset starts a new 5-hour window.
     const windowStart = this.windows.get(run.limitKey);
@@ -1444,6 +1603,9 @@ export class RunManager extends EventEmitter {
     this.append(run, `  ${path.basename(binary)} ${invocation.args.map((a) => (a.trimStart() === prompt ? "<prompt>" : a.length > 80 ? `${a.slice(0, 77)}…` : a)).join(" ")}`);
     if (invocation.permissionMode === "auto") this.append(run, "  permissions: auto mode (Claude Code approves routine steps itself and blocks risky ones)");
 
+    // On the disk before the task is marked: when the app's process ends from here on, also before the program starts,
+    // the next start finds the run and the task waits for the person (see init).
+    await this.persistActive();
     try {
       if (kind === "task") {
         await this.manager.addEvent(key, { type: "dispatched", task, agent, message: `${auto ? "Auto-sent" : "Sent"} to ${name} (${id}).` }, "runner");
@@ -1453,8 +1615,10 @@ export class RunManager extends EventEmitter {
     } catch (e) {
       this.runs.delete(id);
       run.file?.end();
+      await this.persistActive();
       throw e;
     }
+    if (input.told) await this.tellOthers(run, input.told);
     if (runner.session === "keep" && invocation.sessionId && invocation.sessionId !== runner.sessionId) {
       await this.store.setSession(key, agent, invocation.sessionId);
     }
@@ -1476,12 +1640,9 @@ export class RunManager extends EventEmitter {
     };
     delete env.ELECTRON_RUN_AS_NODE;
 
-    // Stopped since the task was marked as sent (by the person, the manager, or the app that closed): it
-    // waits, as a run stopped later does, and its program does not start.
-    if (run.stopRequested) {
-      await this.finishUnstarted(run);
-      return this.summary(run);
-    }
+    // One that opens a window looks once more right before that.
+    const opens = invocation.interactive && !liveWindow;
+    if ((run.stopRequested || !opens) && !(await this.mayStart(run))) return this.summary(run);
 
     if (invocation.interactive) {
       if (liveWindow) await this.writeToWindow(run, liveWindow, prompt);
@@ -1658,9 +1819,8 @@ export class RunManager extends EventEmitter {
         opened.openedAt = now();
         this.terminals.save(opened);
       }
-      if (run.stopRequested) {
+      if (!(await this.mayStart(run))) {
         this.terminals.drop(opened);
-        await this.finishUnstarted(run);
         return;
       }
       await this.openTerminal(input.app, script);
@@ -2065,6 +2225,8 @@ export class RunManager extends EventEmitter {
       }
       for (const view of board.tasks) {
         if (view.status !== "dispatched" && view.status !== "in_progress") continue;
+        // Its window is on the other computer.
+        if (heldElsewhere(view.runtime)) continue;
         const agent = view.runtime.agent ?? view.task.agent;
         if (!opensInTerminal(this.store.chat(key, agent)) || this.activeFor(key, agent) || open.has(`${key}\u0000${agent}\u0000${view.task.id}`)) continue;
         await this.manager
@@ -2737,6 +2899,11 @@ export class RunManager extends EventEmitter {
     if (note) run.stopNote = clip(note, 1000);
     else this.held.add(`${run.key}:${run.agent}`);
     run.stopRequested = true;
+    // It waits for the person from now on, also when the app closes before that is written.
+    if (run.begun) {
+      run.begun = undefined;
+      void this.persistActive();
+    }
     const child = run.child;
     if (!child) return this.summary(run);
     this.kill(run, "SIGTERM");
@@ -2790,6 +2957,26 @@ export class RunManager extends EventEmitter {
    */
   lead: (key: string) => LeadInfo = () => ({ here: true });
 
+  /** Whether tasks that need the person's sign-ins are for the chats of this computer (cloud version: its main one). */
+  mainHere: (key: string) => boolean = () => true;
+
+  /** Why ready tasks wait for another computer; and called when some may go to one: after what the chats here took (cloud version). */
+  away: (key: string) => Record<string, AwayWait[]> = () => ({});
+  onSpare: (key: string) => void = () => undefined;
+  /** Whether the person can send a task to another computer from here (cloud version). */
+  others: (key: string) => boolean = () => false;
+  /** What the chats on other computers ask about the tasks of this board (cloud version). */
+  asks: (key: string, board: Board) => Record<string, AskedThere> = () => ({});
+  /** The manager answers a question of a chat on another computer, which looks itself whether it may (cloud version). */
+  answerThere: (key: string, computer: string, args: TaskCommandArgs<"task.answer">) => Promise<Answered> = async () => "hub";
+
+  /** What is known of another computer, and which ones did something that is missing here (cloud version). */
+  computer: (key: string, id: string) => ComputerInfo = () => ({});
+  missing: (key: string) => string[] = () => [];
+
+  /** What waits for the person about the plan that several computers share (cloud version). */
+  plan: (key: string) => PlanInfo | undefined = () => undefined;
+
   /** This computer started or stopped managing a project. */
   leadChanged(key: string): void {
     this.emit("runners", { key });
@@ -2836,6 +3023,7 @@ export class RunManager extends EventEmitter {
       }
       const taken = new Set<string>();
       const held = this.heldBack(key);
+      const main = this.mainHere(key);
       const stops = this.stops.get(key);
       // Chats the person talks with about a task: no other work goes to them until it is done or handed back.
       const withPerson = new Set([...this.withPerson(key).values()].map((w) => w.agent));
@@ -2852,14 +3040,11 @@ export class RunManager extends EventEmitter {
         // A Terminal chat gets its next task when its window is free (or closed) and the tracker can type in it.
         if (this.terminalBlocker(key, agent)) continue;
         if (this.limits.has(limitKeyOf(runner))) continue;
-        // Tasks put first come before the board's own order: those whose "later" came first of all;
-        // tasks held back until a time that has not come stay where they are.
-        const due = Object.entries(settings.later ?? {})
-          .filter(([, l]) => Date.parse(l.at) <= Date.now())
-          .sort((a, b) => Date.parse(a[1].at) - Date.parse(b[1].at))
-          .map(([id]) => id);
-        const first = [...due, ...(settings.firstUp ?? [])].filter((id) => view.dispatchable.includes(id));
-        const next = [...first, ...view.dispatchable].find((id) => !taken.has(id) && !held.has(id) && board.byId.get(id)?.status === "ready");
+        const next = this.inOrder(key, view).find((id) => {
+          const task = board.byId.get(id);
+          // One that another computer was asked to begin waits for its answer.
+          return !taken.has(id) && !held.has(id) && task?.status === "ready" && this.manager.sentTo(key, id) === undefined && (main || !needsSignIn(task.task));
+        });
         if (!next) continue;
         taken.add(next);
         try {
@@ -2874,7 +3059,109 @@ export class RunManager extends EventEmitter {
     } finally {
       this.autoBusy.delete(key);
     }
+    this.onSpare(key);
     return started;
+  }
+
+  /**
+   * The tasks a chat can take now, as they are given out. Tasks put first come before the board's own order: those
+   * whose "later" came first of all; tasks held back until a time that has not come stay where they are.
+   */
+  private inOrder(key: string, view: AgentView): string[] {
+    const settings = this.store.project(key);
+    const due = Object.entries(settings.later ?? {})
+      .filter(([, l]) => Date.parse(l.at) <= Date.now())
+      .sort((a, b) => Date.parse(a[1].at) - Date.parse(b[1].at))
+      .map(([id]) => id);
+    return [...new Set([...[...due, ...(settings.firstUp ?? [])].filter((id) => view.dispatchable.includes(id)), ...view.dispatchable])];
+  }
+
+  // ---- tasks for chats on other computers (cloud version, cloud/offers.ts) --------------------------
+
+  /**
+   * The ready tasks that no chat here can take now, each with a chat of the plan that may have it: the chat is not set
+   * up here, its account waits for its limit, or as many work here as may at once. "asked": also with automatic
+   * dispatch off, as the person asks for it.
+   */
+  wanted(key: string, asked = false): Wish[] {
+    const settings = this.store.project(key);
+    if (this.closed || this.deciding.has(key) || !(settings.autoDispatch || asked)) return [];
+    let board: Board;
+    try {
+      ({ board } = this.manager.context(key));
+    } catch {
+      return [];
+    }
+    const held = this.heldBack(key);
+    const main = this.mainHere(key);
+    const full = this.activeCount(key) >= settings.maxConcurrent;
+    const withPerson = new Set([...this.withPerson(key).values()].map((w) => w.agent));
+    const out: Wish[] = [];
+    // What its chat waited for is done: it goes on where that chat has it, and the computer that manages says when.
+    for (const v of board.tasks) {
+      if (v.resumes && heldElsewhere(v.runtime) && v.runtime.agent && !held.has(v.task.id)) out.push({ task: v.task.id, chat: v.runtime.agent, at: v.runtime.computer! });
+    }
+    for (const view of board.agents) {
+      const chat = view.agent.id;
+      if (!view.hasRoom || withPerson.has(chat) || this.held.has(`${key}:${chat}`) || this.activeFor(key, chat)) continue;
+      const runner = settings.chats[chat];
+      const here = Boolean(runner && runner.provider !== "manual");
+      // Its open window here is where it works.
+      if (here && this.terminals.of(key, chat) && this.terminalBlocker(key, chat)) continue;
+      const spare = !here || full || this.limits.has(limitKeyOf(runner!));
+      for (const id of this.inOrder(key, view)) {
+        const v = board.byId.get(id)!;
+        const marked = needsSignIn(v.task);
+        // One that goes on belongs to the chat that has it here.
+        if (held.has(id) || v.status !== "ready" || v.resumes || (marked ? main : !spare)) continue;
+        out.push({ task: id, chat, ...(marked && { main: true as const }) });
+      }
+    }
+    return out;
+  }
+
+  /** Whether a ready task is with nobody here, not even about to be. */
+  free(key: string, task: string): boolean {
+    return !this.starting.has(`${key}\u0000${task}`) && this.manager.context(key).board.byId.get(task)?.status === "ready";
+  }
+
+  /**
+   * Another computer, which manages the project, gives a chat here a task. By what is set here: which chats run and
+   * with which access, how many at once, whether they get tasks by themselves. The command changes none of that, and
+   * what the chat is told is this computer's own plan. Returns the event that says that it began, as computers.ts has it.
+   */
+  async take(key: string, { task, chat }: { task: string; chat: string }, here: Here, told: () => Promise<void>): Promise<string> {
+    const { board } = this.manager.context(key);
+    const view = board.byId.get(task);
+    const agent = board.agents.find((a) => a.agent.id === chat);
+    const began = () => {
+      const id = this.manager.context(key).board.byId.get(task)?.runtime.history.findLast((e) => e.type === "dispatched" && e.origin === undefined)?.id;
+      return id === undefined ? undefined : JSON.stringify({ event: id });
+    };
+    // Asked again because the answer was lost: it is here already.
+    if (view && view.status !== "ready" && view.runtime.computer === undefined && view.runtime.agent === chat && began()) return began()!;
+    if (view?.status !== "ready" || !agent || heldElsewhere(view.runtime)) throw new NotTakenError("apart");
+    const settings = this.store.project(key);
+    const runner = settings.chats[chat];
+    if (!runner || runner.provider === "manual") throw new NotTakenError("setup");
+    if (!settings.autoDispatch) throw new NotTakenError("auto");
+    if (!withinAccess(runner.provider === "custom" ? undefined : runner.access, here.access)) throw new NotTakenError("access");
+    if (needsSignIn(view.task) && !view.resumes && !here.main) throw new NotTakenError("main");
+    const limit = this.limits.get(limitKeyOf(runner));
+    if (limit) throw new NotTakenError("limit", limit.until);
+    const withPerson = [...this.withPerson(key).values()].some((w) => w.agent === chat);
+    if (!agent.hasRoom || withPerson || this.heldBack(key).has(task) || this.held.has(`${key}:${chat}`) || this.activeFor(key, chat) || this.terminalBlocker(key, chat)) throw new NotTakenError("busy");
+    if (!view.candidates.includes(chat)) throw new NotTakenError("apart");
+    if (this.activeCount(key) >= settings.maxConcurrent) throw new NotTakenError("full");
+    try {
+      await this.start(key, task, chat, { auto: true, ...(!view.resumes && { told }) });
+    } catch (e) {
+      // Why is for the person at this computer: it may name a folder.
+      this.errors.set(`${key}:${chat}`, (e as Error).message);
+      this.emit("runners", { key });
+      throw new NotTakenError("failed");
+    }
+    return began() ?? "{}";
   }
 
   // ---- hooks from sessions opened by hand -------------------------------------------------------
@@ -3038,7 +3325,7 @@ export class RunManager extends EventEmitter {
     let pick: Match | undefined = strong.length === 1 ? strong[0] : undefined;
     if (!pick && strong.length === 0) {
       // Among chats that share the folder, prefer the one that holds a task.
-      const holdingOnes = matches.filter((m) => (this.manager.context(m.key).board.agents.find((a) => a.agent.id === m.agent)?.holding.length ?? 0) > 0);
+      const holdingOnes = matches.filter((m) => holdsHere(this.manager.context(m.key).board, m.agent).length > 0);
       if (holdingOnes.length === 1) pick = holdingOnes[0];
       else if (matches.length === 1) pick = matches[0];
     }
@@ -3055,7 +3342,7 @@ export class RunManager extends EventEmitter {
       this.emit("runners", { key });
     }
     const board = this.manager.context(key).board;
-    const holding = board.agents.find((a) => a.agent.id === agent)?.holding ?? [];
+    const holding = holdsHere(board, agent);
     // A Terminal window the tracker opened knows its task, even when the chat holds others.
     const windowTask = signal.sessionId ? this.terminals.list().find((w) => w.key === key && w.agent === agent && w.sessionId === signal.sessionId)?.task : undefined;
     if (!windowTask && holding.length !== 1) return { handled: false, detail: holding.length ? "The chat holds several tasks." : "The chat holds no task." };
@@ -3333,14 +3620,15 @@ export class RunManager extends EventEmitter {
     }
   }
 
-  private async persistActive(): Promise<void> {
-    const active = [...this.runs.values()].filter((r) => r.state === "running").map((r) => this.summary(r));
-    try {
-      // One after another: a run that ends at once does not leave the list from its start behind.
-      await writePrivateAtomic(this.activeFile, JSON.stringify(active, null, 2) + "\n");
-    } catch {
-      // Best effort.
-    }
+  private async writeActive(): Promise<void> {
+    const active = [...this.runs.values()].filter((r) => r.state === "running").map((r) => ({ ...this.summary(r), ...(r.begun && { begun: r.begun }) }));
+    // One after another: a run that ends at once does not leave the list from its start behind.
+    await writePrivateAtomic(this.activeFile, JSON.stringify(active, null, 2) + "\n");
+  }
+
+  /** The same, as well as it can be done. */
+  private persistActive(): Promise<void> {
+    return this.writeActive().catch(() => undefined);
   }
 
   /** Stops every run; used when the app quits. */

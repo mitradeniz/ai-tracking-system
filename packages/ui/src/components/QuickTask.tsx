@@ -24,6 +24,7 @@ import { useNow } from "./Info.tsx";
 import { Markdown, splitReport } from "./Markdown.tsx";
 import { StopButton, stopRun } from "./Runners.tsx";
 import { StepList } from "./StepList.tsx";
+import { TheirAsks } from "./TheirAsks.tsx";
 import { needsYou } from "../waiting.ts";
 
 /**
@@ -63,7 +64,7 @@ export function QuickTask({
   const lastRun = lastRunOf(model, taskId);
   const hasSession = Boolean(lastRun?.sessionId || runner?.sessionId);
   const sendable = snap.dispatchable || s === "ready" || s === "failed";
-  const canReply = Boolean(runner) && hasSession && !running && !snap.dispatchable && s !== "waiting";
+  const canReply = Boolean(runner) && hasSession && !running && !snap.dispatchable && s !== "waiting" && !snap.elsewhere;
   const problems = problemsOf(model, snap, t);
   const said = s === "blocked" && snap.lastMessage ? splitReport(localMessage(snap.lastMessage, t)) : null;
   const unreadReport = said?.report && snap.reason === "Waiting for your reply." ? said.report : null;
@@ -207,6 +208,7 @@ export function QuickTask({
         </div>
       )}
 
+      <TheirAsks model={model} taskId={taskId} compact onInfo={onInfo} onError={(m) => onInfo(`⚠ ${m}`)} />
       {problems.map((p, i) => (
         <div className={`mini-problem ${p.kind}`} key={`${p.title}-${i}`}>
           <div className="mini-problem-title">
@@ -359,7 +361,7 @@ export function QuickTask({
             {t("approve")}
           </button>
         )}
-        {(s === "dispatched" || s === "in_progress" || s === "blocked") && !runHere && (
+        {(s === "dispatched" || s === "in_progress" || s === "blocked") && !runHere && !snap.elsewhere && (
           <button className="btn tiny" disabled={busy} onClick={() => void event("done")}>
             {t("markDone")}
           </button>

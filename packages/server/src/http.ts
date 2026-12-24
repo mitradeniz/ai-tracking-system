@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Socket } from "node:net";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { authoringPrompt, parsePlan, readGeneratedProject, ReportSchema, type AuthoringInput, type IntegrationPlan } from "@aitrack/core";
+import { authoringPrompt, EditError, parsePlan, parseTaskCommand, readGeneratedProject, ReportSchema, type AccessLevel, type Answered, type AuthoringInput, type IntegrationPlan } from "@aitrack/core";
 import type { CallerCheck } from "./callers.ts";
 import { chatTalk, NONCE, tokenMatches, type TrackerRun } from "./control.ts";
 import { HttpError, type ProjectManager } from "./manager.ts";
@@ -16,6 +16,7 @@ import { applyPlan, checkPlan, integrationPrompt, openNotes, taskFromProposal } 
 import { planFolder, type RunManager } from "./runners/runs.ts";
 import type { Supervisor } from "./runners/supervisor.ts";
 import type { CloudAdmin } from "./cloud/admin.ts";
+import type { CloudNode } from "./cloud/node.ts";
 import { MAX_IMAGE_BYTES } from "./runners/images.ts";
 
 export const VERSION = "0.3.0";
@@ -71,6 +72,10 @@ export interface HttpOptions {
   supervisor?: Supervisor;
   /** This computer and the cloud hub: setting it up, and which devices it trusts. */
   cloud?: CloudAdmin;
+  /** The plan that several computers share: what waits for the person. Null when there is no cloud version here. */
+  plans?: () => Pick<CloudNode, "planQuestions" | "planDecide" | "planJoin"> | null;
+  /** Sends a task to a chat on another computer. Null while the cloud is off. */
+  away?: () => Pick<CloudNode, "sendAway" | "answerThere"> | null;
 }
 
 interface Ctx {
@@ -915,6 +920,29 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     const extra = typeof body.extra === "string" ? body.extra.slice(0, 20000) : undefined;
     send(ctx.res, 201, await runs().start(key!, decodeURIComponent(task!), agent, { extra, person: "strong" }));
   });
+  // To a chat on another of the person's computers: which one took it, and why the others did not.
+  route("POST", "/api/projects/:key/tasks/:task/away", async (ctx, [key, task]) => {
+    const body = await readJson(ctx.req);
+    const id = decodeURIComponent(task!);
+    if (!manager.context(key!).board.byId.has(id)) throw new HttpError(404, `Unknown task "${id}"`);
+    manager.refuseElsewhere(key!, id);
+    const node = options.away?.();
+    if (!node) throw new HttpError(409, "This computer is not connected to your others.");
+    if (!runs().lead(key!).here) throw new HttpError(409, "Another computer manages this project now: send the task from there.");
+    send(ctx.res, 200, await node.sendAway(key!, id, typeof body.agent === "string" && body.agent ? body.agent : undefined));
+  });
+  // To a chat on another of the person's computers that asks something: an option by its place, or words.
+  route("POST", "/api/projects/:key/tasks/:task/answer", async (ctx, [key, task]) => {
+    const body = await readJson(ctx.req);
+    const id = decodeURIComponent(task!);
+    const args = parseTaskCommand("task.answer", { task: id, id: body.id, choice: body.choice, text: body.text });
+    if (!args) throw new HttpError(400, "An answer names its question, and is one of its options or words.");
+    const asked = runs().state(key!).asks?.[id];
+    const question = asked?.answer && asked.waiting.find((w) => w.id === args.id);
+    const node = options.away?.();
+    const answered: Answered = !node ? "hub" : !question ? "gone" : question.strong ? "strong" : await node.answerThere(key!, asked.computer, args);
+    send(ctx.res, 200, { answered });
+  });
   // The person works on a task with its chat themselves (yours: true), or hands it back to the manager.
   route("POST", "/api/projects/:key/tasks/:task/person", async (ctx, [key, task]) => {
     const body = await readJson(ctx.req);
@@ -946,6 +974,39 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     if (!words(b.hub, 500) || !words(b.name, 80)) throw new HttpError(400, "Give the hub's address and a name for this computer.");
     send(ctx.res, 200, await admin.connect({ hub: words(b.hub, 500), name: words(b.name, 80), hubId: words(b.hubId, 253), setupCode: words(b.setupCode, 100) }));
   });
+  // Changes to the shared plan that did not go together with another computer's.
+  const shared = async <T>(work: (plans: Pick<CloudNode, "planQuestions" | "planDecide" | "planJoin">) => Promise<T>): Promise<T> => {
+    const plans = options.plans?.();
+    if (!plans) throw new HttpError(404, "Not available.");
+    return work(plans).catch((e: unknown) => {
+      throw e instanceof EditError ? new HttpError(e.code === "not_found" ? 404 : 409, e.message) : e;
+    });
+  };
+  route("GET", "/api/projects/:key/plan-changes", async (ctx, [key]) => {
+    manager.context(key!);
+    send(ctx.res, 200, { changes: await shared((p) => p.planQuestions(key!)) });
+  });
+  route("POST", "/api/projects/:key/plan-changes/join", async (ctx, [key]) => {
+    manager.context(key!);
+    await shared((p) => p.planJoin(key!));
+    send(ctx.res, 200, { ok: true });
+  });
+  route("POST", "/api/projects/:key/plan-changes/:change", async (ctx, [key, change]) => {
+    manager.context(key!);
+    const { take } = await readJson(ctx.req);
+    if (take !== "mine" && take !== "theirs" && take !== "both") throw new HttpError(400, '"take" must be mine, theirs or both.');
+    await shared((p) => p.planDecide(key!, change!, take));
+    send(ctx.res, 200, { changes: await shared((p) => p.planQuestions(key!)) });
+  });
+  // Projects that are on the hub and not here: the person picks one and shows its code folder.
+  route("GET", "/api/cloud/projects", async (ctx) => send(ctx.res, 200, { projects: await cloud().elsewhere() }));
+  route("POST", "/api/cloud/projects/open", async (ctx) => {
+    const admin = cloud();
+    const b = await readJson(ctx.req);
+    const folder = inspectFolder(words(b.folder, 4000));
+    if (!folder.isDir) throw new HttpError(400, "Choose the project's code folder: a folder that is on this computer.");
+    send(ctx.res, 201, await admin.openHere(words(b.id, 64), folder.path, (file) => manager.addProject(file)));
+  });
   route("POST", "/api/cloud/new-key", async (ctx) => send(ctx.res, 200, await cloud().newKey()));
   // "strong" and "computer" are the person's word about the device; anything but true is a no.
   route("POST", "/api/cloud/approve", async (ctx) => {
@@ -971,7 +1032,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   route("POST", "/api/cloud/settings", async (ctx) => {
     const admin = cloud();
     const b = await readJson(ctx.req);
-    await admin.change({ ...(typeof b.enabled === "boolean" && { enabled: b.enabled }), ...(b.lead !== undefined && { lead: b.lead as "first" | "backup" | "never" }) });
+    await admin.change({ ...(typeof b.enabled === "boolean" && { enabled: b.enabled }), ...(b.lead !== undefined && { lead: b.lead as "first" | "backup" | "never" }), ...(typeof b.main === "boolean" && { main: b.main }), ...(b.access !== undefined && { access: b.access as AccessLevel }) });
     send(ctx.res, 200, await admin.view());
   });
 

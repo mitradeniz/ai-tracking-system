@@ -14,12 +14,15 @@ import {
   type CommandResult,
   type Envelope,
   type PhoneBoard,
+  type PhoneChat,
   type TaskIssue,
   type TrackEvent,
   type Waiting,
+  PHONE_LIMITS,
   PHONE_REPLY,
   REFUSED,
   replyWords,
+  WINDOW_ASKS,
 } from "@aitrack/core";
 import type { BoardState } from "../src/cloud/board.ts";
 import { waitingNow } from "../src/cloud/board.ts";
@@ -392,6 +395,78 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     for (const s of spies) s.mockRestore();
   });
 
+  it("access.set: only with a key that asks for the person, only when the policy names it, and kept among the settings the person changed", { timeout: 60_000 }, async () => {
+    const access = (chat: string) => app.runs.store.chat(key, chat).access;
+    // What the manager is told of the settings the person changed, and what is on the disk a moment later.
+    const changes = () => (app.supervisor as unknown as { settingsChanges(key: string): Array<{ text: string }> }).settingsChanges(key).map((c) => c.text);
+    const onDisk = async () => (JSON.parse(await readFile(path.join(dir, "studio", "manager", `${key}.json`), "utf8")) as { changes: Array<{ text: string }> }).changes.map((c) => c.text);
+    await post(`/api/projects/${key}/runners/codex-a`, { runner: { provider: "codex", binary: FAKE, access: "edit", locks: ["access"] } });
+    const settings = app.runs.store.chat(key, "codex-a");
+    const known = changes();
+    // What the phone is told of the chat, from the board on the hub.
+    const told = async (chat: string, ok: (c: PhoneChat) => boolean) => {
+      await app.cloud!.publishAll();
+      return (await seen((b) => ok(b.chats!.find((c) => c.id === chat)!))).chats!.find((c) => c.id === chat);
+    };
+    expect(await told("codex-a", (c) => c.access === "edit")).toEqual({ id: "codex-a", name: expect.any(String), access: "edit" });
+    const full = { chat: "codex-a", access: "full" };
+    // Without a policy file nobody may, not with the fingerprint either.
+    expect(await send("access.set", full, strong)).toEqual({ ok: false, code: "refused", detail: "refused: access.set is not allowed on this computer" });
+    await writeFile(files.policy, JSON.stringify({ allow: ["access.set"] }));
+    expect(await told("codex-a", (c) => Boolean(c.can))).toMatchObject({ access: "edit", can: ["access.set"] });
+    expect(await send("access.set", full)).toMatchObject({ ok: false, code: "strong" });
+    expect(await send("access.set", full, stranger)).toMatchObject({ ok: false, code: "refused" });
+    expect(await send("access.set", { ...full, access: "admin" }, strong)).toMatchObject({ ok: false, code: "invalid" });
+    expect(await send("access.set", { access: "full" }, strong)).toMatchObject({ ok: false, code: "invalid" });
+    for (const chat of ["nobody", "constructor"]) expect(await send("access.set", { chat, access: "full" }, strong), chat).toMatchObject({ ok: false, code: "gone" });
+    expect(app.runs.store.chat(key, "codex-a")).toEqual(settings);
+    expect(changes()).toEqual(known);
+
+    // Not above the limit of this computer, whatever the key is; and the limit is set at this computer only.
+    await cloudCommand(["access", "edit", "--data-dir", path.join(dir, "studio")]);
+    expect(await send("access.set", full, strong)).toMatchObject({ ok: false, code: "refused", detail: expect.stringContaining("no other device allow a chat more than edit") });
+    expect(app.runs.store.chat(key, "codex-a")).toEqual(settings);
+    await cloudCommand(["access", "full", "--data-dir", path.join(dir, "studio")]);
+
+    // The lock is against the manager; this is the person. Nothing but the access changes, once.
+    expect(await sendTwice("access.set", full, strong)).toEqual({ ok: true, detail: "codex-a: access edit → full" });
+    expect(await told("codex-a", (c) => c.access !== "edit")).toMatchObject({ access: "full", can: ["access.set"] });
+    expect(app.runs.store.chat(key, "codex-a")).toEqual({ ...settings, access: "full" });
+    expect(changes()).toEqual([...known, "codex-a: access edit → full (from the phone, confirmed there)"]);
+    expect(await send("access.set", full, strong)).toEqual({ ok: true, detail: "codex-a has this access already: full" });
+    expect(await send("access.set", { chat: "codex-a", access: "readonly" }, strong)).toMatchObject({ ok: true });
+    expect(access("codex-a")).toBe("readonly");
+    expect(changes().slice(known.length)).toHaveLength(2);
+    await until(async () => (await onDisk()).at(-1) === "codex-a: access full → readonly (from the phone, confirmed there)");
+
+    // A chat that this setting does not reach: said, so that nobody takes it for held back.
+    await post(`/api/projects/${key}/runners/codex-b`, { runner: { provider: "manual" } });
+    expect(await send("access.set", { chat: "codex-b", access: "readonly" }, strong)).toMatchObject({ ok: false, code: "refused", detail: expect.stringContaining("not run by the app") });
+    await post(`/api/projects/${key}/runners/codex-b`, { runner: { provider: "custom", command: "true" } });
+    expect(await send("access.set", { chat: "codex-b", access: "readonly" }, strong)).toMatchObject({ ok: false, code: "refused", detail: expect.stringContaining("no access levels") });
+    expect(await told("codex-b", (c) => c.runs === "custom")).toEqual({ id: "codex-b", name: expect.any(String), runs: "custom" });
+    // At work on another computer, which has settings of its own: also when the phone's board does not say so yet.
+    const context = app.manager.context.bind(app.manager);
+    const there = vi.spyOn(app.manager, "context").mockImplementation((k) => {
+      const c = context(k);
+      const agents = c.board.agents.map((a) => (a.agent.id === "codex-a" ? { ...a, computer: "d_x", holding: ["T-90"] } : a));
+      return { ...c, board: { ...c.board, agents, byId: new Map(c.board.byId).set("T-90", { runtime: { status: "in_progress", computer: "d_x" } } as never) } };
+    });
+    expect(await send("access.set", { chat: "codex-a", access: "full" }, strong)).toEqual({ ok: false, code: "elsewhere", detail: "codex-a runs on another computer: its access is set there" });
+    there.mockRestore();
+    expect(access("codex-a")).toBe("readonly");
+    // What goes on now keeps the access it began with, and the answer says so.
+    const busy = vi.spyOn(app.runs, "isBusy").mockReturnValue(true);
+    expect((await send("access.set", { chat: "codex-a", access: "edit" }, strong)).detail).toBe("codex-a: access readonly → edit; what it does now goes on with the one before");
+    busy.mockRestore();
+    const open = vi.spyOn(app.runs.terminals, "of").mockReturnValue({} as ReturnType<typeof app.runs.terminals.of>);
+    expect((await send("access.set", { chat: "codex-a", access: "readonly" }, strong)).detail).toMatch(/its open Terminal window keeps the one before until it closes$/);
+    open.mockRestore();
+    await rm(files.policy);
+    await post(`/api/projects/${key}/runners/codex-a`, { runner: { access: "edit", locks: [] } });
+    await post(`/api/projects/${key}/runners/codex-b`, { runner: { provider: "codex", binary: FAKE, sessionId: "fake-session" } });
+  });
+
   it("manager.message: a right, a setting, a chat and an approval only from a strong key, whoever changed the message last", { timeout: 60_000 }, async () => {
     // The manager's CLI: it does whatever it was asked, and says so.
     const job = (state: GenerateJob["state"], more: object = {}) => ({ id: "look", provider: "claude", state, startedAt: new Date().toISOString(), activity: [], tools: 0, ...more }) as GenerateJob;
@@ -454,11 +529,15 @@ describe("an answer from the phone", () => {
   const shape: TaskIssue = { title: "Round or square?", kind: "needs-you" };
 
   /** The app after this event, with stand-ins for what it does. */
-  function setup(event: Partial<TrackEvent>, more: { language?: "tr"; session?: boolean; runs?: object[]; windows?: object[] } = {}) {
+  function setup(event: Partial<TrackEvent>, more: { language?: "tr"; session?: boolean; runs?: object[]; windows?: object[]; manager?: object; others?: Array<Partial<TrackEvent>> } = {}) {
     const p = project(more.language);
-    const board = computeBoard(p, [{ id: "e1", ts: "2026-01-15T09:00:00.000Z", task: "T1", agent: "a", source: "runner", type: "blocked", reason: "Which?", ...structuredClone(event) } as TrackEvent]);
+    const others = (more.others ?? []).map((e, i) => {
+      p.tasks.push({ ...p.tasks[0]!, id: `O${i}`, title: `Other ${i}` });
+      return { id: `o${i}`, ts: "2026-01-14T09:00:00.000Z", task: `O${i}`, agent: "a", source: "runner", type: "blocked", reason: "Which?", ...structuredClone(e) } as TrackEvent;
+    });
+    const board = computeBoard(p, [...others, { id: "e1", ts: "2026-01-15T09:00:00.000Z", task: "T1", agent: "a", source: "runner", type: "blocked", reason: "Which?", ...structuredClone(event) } as TrackEvent]);
     const session = more.session === false ? {} : { sessionId: "s" };
-    const state = { project: p, board, runners: { settings: { chats: { a: { provider: "codex", ...session }, b: { provider: "codex", ...session } } }, runs: more.runs ?? [], windows: more.windows ?? [] }, manager: { settings: { enabled: false }, log: [], left: [] } } as unknown as BoardState;
+    const state = { project: p, board, runners: { settings: { chats: { a: { provider: "codex", ...session }, b: { provider: "codex", ...session } } }, runs: more.runs ?? [], windows: more.windows ?? [] }, manager: { settings: more.manager ?? { enabled: false }, log: [], left: [] } } as unknown as BoardState;
     const reply = vi.fn(async (..._a: unknown[]): Promise<object> => ({ state: "running" }));
     const start = vi.fn(async (..._a: unknown[]): Promise<object> => ({ state: "running" }));
     const setIssueStates = vi.fn(async (..._a: unknown[]) => ({}));
@@ -469,7 +548,8 @@ describe("an answer from the phone", () => {
     const actions = taskActions({ manager: { context: () => ({ project: p, board }), setIssueStates, addEvent }, runs, state: () => state } as unknown as Parameters<typeof taskActions>[0]);
     const ids = waitingNow(state).map((w) => w.entry.id);
     const answer = (args: { choice?: number; text?: string }, strong = false, n = 0) => actions.answer("p", { task: "T1", id: ids[n]!, ...args }, strong);
-    return { actions, board, answer, reply, start, setIssueStates, holdUntil, showWindow };
+    const decide = (args: { choice?: number; text?: string }, n = 0) => actions.decide("p", { task: "T1", id: ids[n]!, ...args });
+    return { actions, board, state, answer, decide, reply, start, setIssueStates, addEvent, holdUntil, showWindow };
   }
   const refused = async (work: Promise<unknown>) => {
     const e = await work.then(() => null, (x: unknown) => x);
@@ -513,6 +593,56 @@ describe("an answer from the phone", () => {
     expect(first).toMatchObject({ status: "fulfilled" });
     expect(second).toMatchObject({ status: "rejected", reason: { code: "gone" } });
     expect(s.reply).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the chat a manager's answer as the manager's, closes that question only, and says so in the history", async () => {
+    const s = setup({ issues: [colour, shape] });
+    await s.decide({ choice: 0 });
+    // Without a person in it: the task does not become theirs.
+    expect(s.reply.mock.calls).toEqual([["p", "a", 'About "Red or orange?", I choose: "Red".\nUse the dark one\nGo on with this and report again.', "T1"]]);
+    expect(s.setIssueStates.mock.calls).toEqual([["p", "T1", [{ index: 0, title: colour.title }], "resolved"]]);
+    expect(s.addEvent).toHaveBeenCalledWith("p", { type: "note", task: "T1", message: 'Manager: chose "Red" for "Red or orange?"' }, "manager");
+    const words = setup({ issues: [colour, shape] });
+    await words.decide({ text: "Round" }, 1);
+    expect(words.reply.mock.calls).toEqual([["p", "a", 'About "Round or square?", my answer: Round', "T1"]]);
+    expect(words.setIssueStates.mock.calls).toEqual([["p", "T1", [{ index: 1, title: shape.title }], "resolved"]]);
+  });
+
+  it("takes no manager's answer that is none, that did not get there, or to what is the person's", async () => {
+    const s = setup({ issues: [shape] });
+    expect(await refused(s.decide({ choice: 0 }))).toBe("invalid");
+    expect(await refused(s.decide({ text: "⧉ answer 0" }))).toBe("refused");
+    expect(await refused(s.actions.decide("p", { task: "T1", id: "w_other", text: "Round" }))).toBe("gone");
+    expect(await refused(setup({ issues: [colour] }).decide({ choice: 7 }))).toBe("invalid");
+    expect(await refused(setup({ issues: [colour] }, { runs: [{ agent: "a", task: "T1", state: "running" }] }).decide({ choice: 0 }))).toBe("busy");
+    const right: TaskIssue = { title: "May I run npm ci?", kind: "needs-you", permission: { kind: "command", value: "npm ci" }, choices: [{ label: "Yes" }, { label: "No" }] };
+    for (const [issues, n] of [[[right], 0], [[right, colour], 1], [[{ title: "Which account?", kind: "needs-you" }], 0]] as Array<[TaskIssue[], number]>) {
+      const own = setup({ issues });
+      expect(await refused(own.decide({ text: "Yes" }, n))).toBe("refused");
+      expect(own.reply).not.toHaveBeenCalled();
+    }
+    // Its chat asks for a right about another task: it would take the "yes" for that too.
+    const beside = setup({ issues: [colour] }, { others: [{ issues: [right] }] });
+    expect(beside.board.byId.get("O0")!.runtime.issues).toHaveLength(1);
+    const { id } = waitingNow(beside.state).find((w) => w.entry.task === "T1")!.entry;
+    expect(await refused(beside.actions.decide("p", { task: "T1", id, choice: 0 }))).toBe("refused");
+    expect(beside.reply).not.toHaveBeenCalled();
+    expect(s.reply).not.toHaveBeenCalled();
+    s.reply.mockResolvedValueOnce({ state: "failed", error: "Could not write into the Terminal window" });
+    await expect(s.decide({ text: "Round" })).rejects.toThrow("Could not write into the Terminal window");
+    expect([s.setIssueStates.mock.calls, s.addEvent.mock.calls]).toEqual([[], []]);
+  });
+
+  it("takes one answer of the person's and the manager's, whichever is first", async () => {
+    for (const order of [["answer", "decide"], ["decide", "answer"]] as const) {
+      const s = setup({ issues: [colour] });
+      s.reply.mockImplementation(async () => (await new Promise((r) => setTimeout(r, 20)), { state: "running" }));
+      s.setIssueStates.mockImplementation(async () => (s.board.byId.get("T1")!.runtime.issues[0]!.state = "resolved"));
+      const [first, second] = await Promise.allSettled(order.map((by, choice) => s[by]({ choice })));
+      expect(first).toMatchObject({ status: "fulfilled" });
+      expect(second).toMatchObject({ status: "rejected", reason: { code: "gone" } });
+      expect(s.reply).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("shows a window only while it is on that task", async () => {
@@ -566,6 +696,39 @@ describe("an answer from the phone", () => {
     const steps = setup({ issues: [{ title: `${REFUSED}Bash npm test`, kind: "error" }] });
     await steps.actions.reply("p", "T1", "Go on without the tests", false);
     expect(steps.reply).toHaveBeenCalledTimes(1);
+  });
+
+  it("sees that a chat asks for a right also when its question is not in the list of what waits for the person", async () => {
+    const right: TaskIssue = { title: "May I run npm ci?", kind: "needs-you", permission: { kind: "command", value: "npm ci" }, choices: [{ label: "Yes" }, { label: "No" }] };
+    const window: TaskIssue = { title: `${WINDOW_ASKS}May I?`, kind: "needs-you", choices: [{ label: "Yes", reply: "⧉ answer 0" }, { label: "No", reply: "⧉ answer 1" }] };
+    const authority = { manager: { enabled: true, fullAuthority: true } };
+    const open = Array.from({ length: PHONE_LIMITS.waiting }, () => ({ issues: [colour] }));
+    const cases: Array<[string, ReturnType<typeof setup>]> = [
+      ["the manager may give it", setup({ issues: [right] }, authority)],
+      ["the manager may give it, and it is why the chat stopped", setup({ reason: "Needs you: the network is off, npm ci: getaddrinfo ENOTFOUND" }, authority)],
+      ["a text that would pick an option in a window", setup({ issues: [window] }, authority)],
+      ["about another of its tasks, which the manager may answer", setup({ issues: [colour] }, { ...authority, others: [{ issues: [right] }] })],
+      ["more questions are open than the phone's list holds", setup({ issues: [right] }, { others: open })],
+      ["it waits for another task as well", setup({ issues: [right], waitingFor: ["O0"] }, { others: [{ issues: [colour] }] })],
+    ];
+    for (const [what, s] of cases) {
+      expect(await refused(s.actions.reply("p", "T1", "Yes, go on", false)), what).toBe("strong");
+      expect(s.reply).not.toHaveBeenCalled();
+      await s.actions.reply("p", "T1", "Yes, go on", true);
+      expect(s.reply, what).toHaveBeenCalledTimes(1);
+    }
+    // What asks for none, was answered, is over or another chat's holds nobody up.
+    const free: Array<[string, ReturnType<typeof setup>]> = [
+      ["a decision", setup({ issues: [colour] }, authority)],
+      ["given already", setup({ issues: [{ ...right, state: "resolved" }, colour] }, authority)],
+      ["a finished task", setup({ issues: [colour] }, { ...authority, others: [{ type: "approved", issues: [right] }] })],
+      ["another chat", setup({ issues: [colour] }, { ...authority, others: [{ agent: "b", issues: [right] }] })],
+      ["refused steps", setup({ issues: [{ title: `${REFUSED}Bash npm test`, kind: "error" }] }, authority)],
+    ];
+    for (const [what, s] of free) {
+      await s.actions.reply("p", "T1", "Go on", false);
+      expect(s.reply, what).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("starts a failed task again with the words when there is no conversation to go on with", async () => {

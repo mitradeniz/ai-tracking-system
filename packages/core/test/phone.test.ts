@@ -3,9 +3,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  ACCESS_LEVELS,
+  AWAY_WHY,
   COMMAND_ACTIONS,
   CommandResultSchema,
   MAX_ANSWER_CHARS,
+  parseAccessCommand,
   parseCommand,
   parseTaskCommand,
   PHONE_LIMITS,
@@ -99,6 +102,22 @@ describe("what the phone reads (protocol/vectors/phone.json, Kotlin reads the sa
     expect(readPhoneBoard(null)).toBeNull();
   });
 
+  it("says of each chat what it may do, or why that setting has no effect", () => {
+    for (const c of board.chats!) expect([c.id, Boolean(c.access)]).toEqual([c.id, !c.runs]);
+    expect(new Set(board.chats!.map((c) => c.runs))).toEqual(new Set([undefined, "manual", "custom", "elsewhere"]));
+    // Offered only where there is something to change.
+    for (const c of board.chats!) if (c.can) expect([c.can, Boolean(c.access)]).toEqual([["access.set"], true]);
+    // One value that cannot be read does not take the chat's name with it.
+    expect(readPhoneBoard({ ...vectors.older, chats: [{ id: "a", name: "A", access: 7, runs: {}, can: [3] }] })!.chats).toEqual([{ id: "a", name: "A" }]);
+  });
+
+  it("says why a ready task waits for another computer, and names every reason for the phone", () => {
+    // Kotlin reads the same list: a new reason fails there until the phone has words for it.
+    expect(vectors.awayWhy).toEqual([...AWAY_WHY]);
+    expect(board.tasks.filter((t) => t.away).map((t) => [t.status, t.away!.length <= PHONE_LIMITS.away])).toEqual([["ready", true]]);
+    for (const why of AWAY_WHY) expect(readPhoneBoard({ ...vectors.older, tasks: [{ id: "T-1", title: "x", status: "ready", away: [{ why }] }] })!.tasks[0]!.away).toEqual([{ why }]);
+  });
+
   it("never moves an option up into the place of one it cannot read", () => {
     const item = { id: "w_0123456789012345678901", task: "T-06", kind: "decision", since: "2026-01-15T09:00:00Z", question: "Delete it?", text: true };
     const read = (choices: unknown) => readPhoneBoard({ ...vectors.older, waiting: [{ ...item, choices }] })!.waiting![0]!;
@@ -130,6 +149,18 @@ describe("the commands of the task screen", () => {
     expect(words("a".repeat(MAX_ANSWER_CHARS))).not.toBeNull();
     // Refused, not cut: "do it, but not …" must not become "do it".
     expect(words("a".repeat(MAX_ANSWER_CHARS + 1))).toBeNull();
+  });
+
+  it("takes a chat's access only as one of the three levels", () => {
+    for (const c of vectors.access.commands) {
+      const cmd = parseCommand(c.body)!;
+      expect(cmd, c.name).toEqual(c.body);
+      expect(COMMAND_ACTIONS[cmd.action]).toBe("high");
+      expect(parseAccessCommand(cmd.args), c.name).toEqual(c.body.args);
+    }
+    expect((vectors.access.commands as Array<{ body: { args: { access: string } } }>).map((c) => c.body.args.access)).toEqual([...ACCESS_LEVELS]);
+    for (const c of vectors.access.invalid) expect(parseAccessCommand(c.body.args), c.name).toBeNull();
+    for (const args of [undefined, null, [], "full"]) expect(parseAccessCommand(args)).toBeNull();
   });
 
   it("a name every object has is not a command", () => {

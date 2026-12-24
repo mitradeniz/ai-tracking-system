@@ -2,6 +2,7 @@
  * `aitrack cloud …`: set this computer up for the cloud hub, and manage which devices it trusts.
  * Nothing here sends a command; it registers, approves, trusts and revokes.
  */
+import { ACCESS_LEVELS } from "@aitrack/core";
 import { defaultDataDir } from "../store.ts";
 import { CloudAdmin } from "./admin.ts";
 
@@ -26,6 +27,11 @@ export const CLOUD_HELP = `aitrack cloud — this computer and the cloud hub
   aitrack cloud lead first | backup | never
       Which computer manages a project (the manager and automatic dispatch) when several have it:
       this one before the others, only when no other does, or never.
+  aitrack cloud access readonly | edit | full
+      The most a chat on this computer may be allowed for another computer to give it a task, and for
+      a phone to set it to. No command from another device changes this.
+  aitrack cloud main yes | no
+      Whether this is your main computer: tasks marked as needing your sign-ins go to its chats only.
   aitrack cloud off | on                  Stop or start using the hub on this computer.
 
   --data-dir <dir>  The app's data folder (default ~/.aitrack).
@@ -73,6 +79,7 @@ export async function cloudCommand(args: string[]): Promise<void> {
       out(`Hub: ${v.hub}${v.enabled ? "" : " — off"}${v.error ? ` — ${v.error}` : ""}`);
       if (v.clockOff !== undefined) out(`This computer's clock is ${Math.round(Math.abs(v.clockOff) / 60_000)} min ${v.clockOff > 0 ? "ahead of" : "behind"} the hub's: commands are refused until it is right. Let the system set the date and time automatically.`);
       if (v.kid) out(`This computer: ${v.kid} (${v.name}), code ${v.code}`);
+      out(`Other devices reach at most this access here: ${v.access}${v.main ? "; your main computer" : ""}`);
       out(`Its keys: ${v.keys === "keychain" ? "in this Mac's Keychain" : "in a file only this user can read"}`);
       if (v.trustBroken) out("The list of trusted devices is damaged and cannot be read: nobody is trusted now. For each device you still use: aitrack cloud trust <the code on its screen>. The damaged file is kept.");
       const trusted = (v.devices ?? []).filter((d) => d.trusted);
@@ -117,6 +124,18 @@ export async function cloudCommand(args: string[]): Promise<void> {
       out(`Manages projects: ${role}. Restart the app.`);
       return;
     }
+    case "access": {
+      const access = ACCESS_LEVELS.find((a) => a === rest[0]);
+      if (!access) throw new Error("Give readonly, edit or full.");
+      await admin.change({ access });
+      out(`Other devices reach at most this access here: ${access}.`);
+      return;
+    }
+    case "main":
+      if (rest[0] !== "yes" && rest[0] !== "no") throw new Error("Give yes or no.");
+      await admin.change({ main: rest[0] === "yes" });
+      out(rest[0] === "yes" ? "This is your main computer." : "This is not your main computer.");
+      return;
     case "off":
     case "on":
       await admin.change({ enabled: sub === "on" });

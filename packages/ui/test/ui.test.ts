@@ -12,7 +12,7 @@ import { ApiError, type CloudDevice, type CloudView, type RunSummary } from "../
 import { I18nContext, translator, type Lang } from "../src/i18n.ts";
 import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy, windowPick } from "../src/problemActions.ts";
-import { needsYou, waitingForYou } from "../src/waiting.ts";
+import { managerAnswersThere, needsYou, needsYouNote, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
 
 describe("permission rules", () => {
@@ -704,6 +704,62 @@ describe("refused steps and decisions", () => {
       ["iu8zh", "R", 0],
       ["1fo2gbu", null, 0],
     ]);
+  });
+
+  it("has what a chat on another computer asks, and only the person answers the chats here while another computer manages", () => {
+    const tr = translator("tr");
+    const project = ProjectFileSchema.parse({ format: "aitrack", version: 1, project: { id: "p", name: "Example" }, agents: [{ id: "a", name: "A" }, { id: "b", name: "B" }], tasks: [{ id: "T1", title: "One", agent: "a" }, { id: "T2", title: "Two", agent: "b" }, { id: "T3", title: "Three", agent: "b" }] });
+    const at = (minute: number) => new Date(Date.UTC(2026, 0, 15, 9, minute)).toISOString();
+    const events = [
+      { task: "T1", agent: "a", type: "started", origin: "d_x" },
+      { task: "T1", agent: "a", type: "blocked", origin: "d_x" },
+      { task: "T2", agent: "b", type: "started" },
+      { task: "T2", agent: "b", type: "blocked", reason: "Which font?" },
+      { task: "T3", agent: "b", type: "started", origin: "d_x" },
+      { task: "T3", agent: "b", type: "failed", origin: "d_x" },
+    ].map((e, i) => ({ id: `e${i}`, ts: at(i), source: "runner", ...e })) as TrackEvent[];
+    const entry = (id: string, more: object) => ({ id: `w_${id.repeat(22)}`, since: at(1), agent: "a", ...more });
+    const asks = {
+      T1: { computer: "d_x", answer: true, waiting: [entry("1", { task: "T1", kind: "decision", question: "Red or orange?" }), entry("2", { task: "T1", kind: "approval", strong: true })] },
+      T3: { computer: "d_x", waiting: [entry("3", { task: "T3", kind: "failed", question: "Tests are red" })] },
+    };
+    const manager = { settings: { enabled: true }, log: [], left: [], approvals: [], notes: [], running: false, unseen: 0 };
+    const model = (more: object) => buildModel({ key: "k", project, board: serializeBoard(computeBoard(project, events)), events: [], issues: [] } as never, { settings: { chats: { a: { provider: "claude" }, b: { provider: "claude" } } }, runs: [], windows: [], manager, ...more } as never)!;
+    const away = { lead: { here: false, name: "Studio" } };
+    // It manages: the chat here is the manager's to answer, those of the other computer are the person's.
+    expect([...needsYou(model({ asks }), tr)].sort()).toEqual([["T1", "Red or orange?"], ["T3", "Tests are red"]]);
+    expect(shownStatus(model({ asks }).snap.get("T1")!, needsYou(model({ asks }), tr))).toBe("needs_you");
+    expect(needsYouNote(model({ asks }), "T1", "blocked", tr)).toBe("Red or orange?");
+    // Another computer manages: with the manager on here, nobody else answers the chat here.
+    expect([...needsYou(model({ asks, ...away }), tr)].sort()).toEqual([["T1", "Red or orange?"], ["T2", "Which font?"], ["T3", "Tests are red"]]);
+    expect([...needsYou(model(away), tr)].sort()).toEqual([["T2", "Which font?"], ["T3", tr("status_failed")]]);
+    // The eye has them with their words, once each, and a new question has a new id.
+    const eye = (a: object) => waitingForYou(model({ asks: a, ...away }), [], manager.settings as never, tr);
+    const items = eye(asks);
+    // The one here has its card as before.
+    expect(items.map((w) => [w.task, w.what ?? w.problems.map((p) => p.detail)]).sort()).toEqual([["T1", "Red or orange?"], ["T2", ["Which font?"]], ["T3", "Tests are red"]]);
+    const next = eye({ ...asks, T1: { ...asks.T1, waiting: [entry("4", { task: "T1", kind: "decision" })] } });
+    expect(next.find((w) => w.task === "T1")!.what).toBe(tr("asks_decision"));
+    expect(next.find((w) => w.task === "T1")!.id).not.toBe(items.find((w) => w.task === "T1")!.id);
+    // A task that came back here since is not theirs any more.
+    expect(needsYou(model({ asks: { T2: asks.T1 } }), tr).has("T2")).toBe(false);
+
+    // A plain question that the manager here answers is nobody's to look at, until it leaves it to the person.
+    const plain = { T1: { computer: "d_x", answer: true, manager: true, waiting: [asks.T1.waiting[0]] } };
+    const left = { ...manager, left: [{ task: "T1", message: "Which red is yours to say." }] };
+    expect(needsYou(model({ asks: plain }), tr).has("T1")).toBe(false);
+    expect(managerAnswersThere(model({ asks: plain }), "T1")).toBe(true);
+    // Its card says what is asked all the same.
+    expect(cardNote(model({ asks: plain }), model({ asks: plain }).snap.get("T1")!, tr)).toBe("Soruyor: Red or orange?");
+    expect(waitingForYou(model({ asks: plain }), [], manager.settings as never, tr).map((w) => w.task)).not.toContain("T1");
+    expect(needsYou(model({ asks: plain, manager: left }), tr).get("T1")).toBe("Which red is yours to say.");
+    expect(waitingForYou(model({ asks: plain }), [], manager.settings as never, tr, left.left).find((w) => w.task === "T1")).toMatchObject({ message: "Which red is yours to say.", what: "Red or orange?" });
+    expect(managerAnswersThere(model({ asks: plain, manager: left }), "T1")).toBe(false);
+    // Nor with the manager off, or while another computer manages the project.
+    for (const more of [{ manager: { ...left, settings: { enabled: false } } }, away]) {
+      expect(needsYou(model({ asks: plain, ...more }), tr).get("T1")).toBe("Red or orange?");
+      expect(managerAnswersThere(model({ asks: plain, ...more }), "T1")).toBe(false);
+    }
   });
 
   it("lists a task the person talks about with its chat without its problems: the talk is there", () => {

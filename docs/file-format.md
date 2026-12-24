@@ -60,7 +60,7 @@ Chats can also be added, edited and removed in the app (**Add chat** at the end 
 | `acceptance` | string | — | How to tell the task is done. |
 | `milestone` | string | — | Milestone id. |
 | `estimateDays` | number | `1` for the critical path | Used to compute the critical path. |
-| `tags` | string[] | `[]` | Free-form, filterable in the list view. |
+| `tags` | string[] | `[]` | Free-form, filterable in the list view. One has a meaning: `needs-sign-in` marks a task that needs the person's own sign-ins; with [several computers](cloud/protocol.md#a-task-for-another-computer) it goes only to the main one. |
 
 A task needs at least one of `prompts` or `instructions` (otherwise a warning is shown).
 

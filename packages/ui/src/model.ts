@@ -1,6 +1,6 @@
-import type { Agent, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
+import type { Agent, AwayWait, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
 import { modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
-import type { ChatRunner, CloudView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
+import type { ChatRunner, CloudView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, PlanQuestion, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
 export interface Model {
@@ -16,9 +16,12 @@ export interface Model {
 
 export function buildModel(detail: ProjectDetail, runners: RunnerState | null = null): Model | null {
   if (!detail.project || !detail.board) return null;
-  // Tasks held back until a time are not to be sent now.
+  // Tasks held back until a time are not to be sent now; nor is one that another computer was sent and may have begun.
   const now = Date.now();
-  const held = new Set(Object.entries(runners?.settings.later ?? {}).filter(([, l]) => Date.parse(l.at) > now).map(([id]) => id));
+  const held = new Set([
+    ...Object.entries(runners?.settings.later ?? {}).filter(([, l]) => Date.parse(l.at) > now).map(([id]) => id),
+    ...Object.entries(runners?.away ?? {}).filter(([, w]) => isAsked(w)).map(([id]) => id),
+  ]);
   const project = detail.project;
   if (held.size) {
     const board = detail.board;
@@ -94,6 +97,86 @@ export function agentName(model: Model, id: string | null | undefined): string {
   return model.agent.get(id)?.name ?? id;
 }
 
+/** Another computer that has a task or a chat (its device id on the board), as it is shown; null for this one. "off": it is known not to be there. */
+export function computerOf(model: Model, id: string | undefined, t: T): { name: string; off: boolean } | null {
+  if (id === undefined) return null;
+  const c = model.runners?.computers?.find((x) => x.id === id);
+  return { name: c?.name ?? t("computer_other"), off: c?.on === false };
+}
+
+/** Why a ready task waits for another computer, one line for each; "asked": one has it, or may have it. */
+export function awayLines(model: Model, waits: AwayWait[] | undefined, t: T): Array<{ why: AwayWait["why"]; name: string; text: string }> {
+  return (waits ?? []).map((w) => {
+    const { name } = computerOf(model, w.computer ?? "", t)!;
+    return { why: w.why, name, text: w.why === "limit" ? t(w.until ? "away_limit" : "away_limitOpen", { name, time: w.until ? untilText(Date.parse(w.until)) : "" }) : t(`away_${w.why}`, { name }) };
+  });
+}
+export const isAsked = (waits: AwayWait[] | undefined): boolean => waits?.some((w) => w.why === "asked" || w.why === "sent") === true;
+
+/** One field of what a side of a plan change has. Without a label: it is the only one. */
+export interface PlanLine {
+  label: string;
+  text: string;
+  differs: boolean;
+}
+
+const PLAN_FIELDS: Record<string, Key> = {
+  title: "plan_field_title",
+  name: "plan_field_name",
+  agent: "plan_field_agent",
+  role: "plan_field_role",
+  body: "plan_field_body",
+  milestone: "plan_field_milestone",
+  language: "plan_field_language",
+  requireApproval: "plan_field_requireApproval",
+  description: "te_description",
+  instructions: "te_instructions",
+  acceptance: "te_acceptance",
+  allowedPaths: "te_paths",
+  dependsOn: "te_deps",
+  prompts: "te_prompts",
+  bootstrapPrompts: "te_prompts",
+  alsoAgents: "te_also",
+  estimateDays: "te_estimate",
+  tags: "te_tags",
+  scope: "te_scope",
+};
+
+/** A change to the shared plan that waits for the person, in words: what it is about, why it waits, and what each side has. */
+export function planChangeText(change: PlanQuestion, project: ProjectDetail["project"], t: T): { what: string; why: string; mine: PlanLine[]; theirs: PlanLine[] } {
+  const { at, was, now, there, why, needs, detail } = change;
+  const field = (name: string) => (Object.hasOwn(PLAN_FIELDS, name) ? t(PLAN_FIELDS[name]!) : name);
+  const chat = (id: unknown) => project?.agents.find((a) => a.id === id)?.name ?? String(id);
+  const say = (name: string | undefined, v: unknown): string => {
+    if (Array.isArray(v)) return v.map((x) => (name === "alsoAgents" ? chat(x) : typeof x === "object" ? JSON.stringify(x) : String(x))).join(", ");
+    if (typeof v === "boolean") return v ? "✓" : "✕";
+    return v !== null && typeof v === "object" ? JSON.stringify(v, null, 1) : name === "agent" ? chat(v) : String(v);
+  };
+  const empty = (v: unknown) => v === undefined || v === "" || (Array.isArray(v) && !v.length);
+  const whole = at.id !== undefined && at.field === undefined;
+  /** "alone": the other side does not have it. Then what changed comes first, also what was emptied, against how it was. */
+  const lines = (side: unknown, other: unknown, alone = false): PlanLine[] => {
+    if (!whole) return empty(side) ? [] : [{ label: "", text: say(at.field, side), differs: false }];
+    if (side === undefined) return [];
+    const [a, b] = [side as Record<string, unknown>, (other ?? {}) as Record<string, unknown>];
+    const all = Object.keys(alone ? { ...a, ...b } : a)
+      .filter((k) => k !== "id" && !(empty(a[k]) && (!alone || empty(b[k]))))
+      .map((k) => ({ label: field(k), text: empty(a[k]) ? "—" : say(k, a[k]), differs: other !== undefined && (empty(a[k]) || say(k, a[k]) !== say(k, b[k])) }));
+    return alone ? [...all.filter((l) => l.differs), ...all.filter((l) => !l.differs)] : all;
+  };
+  const named = (v: unknown) => (v && typeof v === "object" ? ((v as { title?: string; name?: string }).title ?? (v as { name?: string }).name) : undefined);
+  const part = at.part === "plan" ? "project" : at.part;
+  let what: string;
+  if (at.id !== undefined) {
+    const list = { tasks: project?.tasks, agents: project?.agents, milestones: project?.milestones, prompts: undefined }[at.part as "tasks"] as Array<{ id: string; title?: string; name?: string }> | undefined;
+    const name = whole ? (named(now) ?? named(there) ?? named(was)) : named(list?.find((x) => x.id === at.id));
+    what = `${t(`plan_what_${part.slice(0, -1)}` as Key, { id: at.id })}${name ? ` · ${name}` : ""}${at.field ? ` · ${field(at.field)}` : ""}`;
+  } else if (at.field === "order") what = t(`plan_what_order_${part}` as Key);
+  else what = `${t(`plan_what_${part}` as Key)}${at.field ? ` · ${field(at.field)}` : ""}`;
+  const reason = why === "both" && whole && now === undefined ? "removed" : why;
+  return { what, why: t(`plan_why_${reason}` as Key, { id: (why === "sameId" ? at.id : needs?.[0]?.id) ?? "", detail: detail ?? "" }), mine: lines(now, there ?? was, there === undefined), theirs: lines(there, now ?? was, now === undefined) };
+}
+
 /** When a CLI's usage limit resets, as a short local time: "15:00", or "Mon 09:00" on another day. */
 export function untilText(until: number): string {
   const d = new Date(until);
@@ -144,8 +227,26 @@ export function localError(message: string, t: T): string {
   if (message === "The manager is off.") return t("err_managerOff");
   if (message === "The manager is not looking at this project now.") return t("err_notLooking");
   if (message === "The manager is carrying out what it decided; it ends in a moment.") return t("err_lookActing");
+  const elsewhere = /^(\S+) is with a chat on another computer\./.exec(message);
+  if (elsewhere) return t("err_elsewhere", { task: elsewhere[1]! });
+  const sentAway = /^(\S+) was sent to another computer \((.*)\), and it is not known yet/.exec(message);
+  if (sentAway) return t("err_sentAway", { task: sentAway[1]!, name: sentAway[2]! });
+  const signIn = /^(\S+) needs your own sign-ins/.exec(message);
+  if (signIn) return t("err_signIn", { task: signIn[1]! });
+  if (message.startsWith("This computer is not connected to your others")) return t("away_hub");
+  if (message.startsWith("Another computer manages this project now")) return t("err_awayLead");
+  if (message === "This project is not shared with another computer.") return t("err_awayAlone");
+  if (message === "This was decided already.") return t("err_planDecided");
+  const breaks = /^The plan does not allow it now: ([\s\S]+)$/.exec(message);
+  if (breaks) return t("err_planRules", { why: breaks[1]! });
   if (/ has a key with that code\./.test(message)) return t("err_cloudCode");
   if (message.startsWith("The hub cannot be reached")) return t("err_cloudUnreachable");
+  if (message.startsWith("This computer is not connected to the hub now")) return t("hub_offline");
+  if (message.startsWith("This computer's policy.json cannot be read")) return t("hub_noPolicy");
+  if (message.startsWith("This project cannot be opened here now") || message === "This project is on this computer already.") return t("hub_changed");
+  if (message.startsWith("Choose the project's code folder")) return t("hub_noFolder");
+  const taken = /^(The project's file is in this folder already|Another file has this name already): ([\s\S]+)$/.exec(message);
+  if (taken) return t(taken[1]!.startsWith("Another") ? "hub_nameTaken" : "hub_fileThere", { path: taken[2]! });
   if (message.startsWith("The hub must be https") || message.startsWith("Give the hub's address")) return t("err_cloudHttps");
   if (message.includes("wrong or used setup code")) return t("err_cloudSetupCode");
   if (message.startsWith("This computer's settings for the hub are damaged")) return t("cloud_configBroken");
@@ -419,7 +520,12 @@ export function blockedNote(s: TaskSnapshot, t: T): string {
 export function cardNote(model: Model, s: TaskSnapshot, t: T): string {
   const wait = waitsForTasks(s);
   if (wait) return t("card_waitingFor", { tasks: wait.join(", ") });
+  const away = s.status === "ready" ? awayLines(model, model.runners?.away?.[s.id], t)[0] : undefined;
+  if (away) return `🖥 ${away.text}`;
   if (s.resumes?.length) return t("card_resumes", { tasks: s.resumes.join(", ") });
+  // A chat on another computer: its reason stays there, and what it asks comes here.
+  const theirs = s.elsewhere ? model.runners?.asks?.[s.id]?.waiting[0]?.question : undefined;
+  if (theirs) return t("card_asks", { text: theirs });
   if (s.status === "blocked" || s.status === "failed") return blockedNote(s, t);
   if (s.status === "waiting") {
     const open = s.reasons.filter((r) => r.kind === "dependency").map((r) => (r.kind === "dependency" ? r.task : ""));

@@ -26,7 +26,7 @@ $ cat /etc/manifesto
   sleep. ra keeps watch.       an AI CLI answers, approves and re-plans while you are away.
   you speak, ra goes quiet.    write to a chat yourself and its task is yours until you hand it back.
   127.0.0.1 by default.        no account. no telemetry. the plan is a file you commit.
-  a phone? your own hub.       a small server of yours carries it, closed. it cannot read a word.
+  leave the desk.              your phone shows what waits. the hub between cannot read a word.
 ```
 
 <details>
@@ -160,7 +160,7 @@ Switch on **Auto-dispatch** and free chats start their ready tasks on their own;
 | 🪟 **Floating window** | The swarm on top of every app, one click to act. |
 | 🧩 **Panels and layouts** | Build your own screens; black and white, colour only where status speaks. |
 | 🔄 **One-click updates** | On macOS the app updates itself from your clone. |
-| 📱 **Your phone** | An Android app shows what waits for you and takes your answer, over a small server of your own that cannot read it — [below](#-on-your-phone). Optional. |
+| 📱 **Your phone** | An Android app shows what waits for you and takes your answer, over a small server of your own that cannot read it — [below](#-on-your-phone). Optional; setup: [the website](https://aitrackingsystem.com). |
 | 🔌 **Works with any chat** | Chats you run by hand report over HTTP, a CLI, an inbox file, a pasted block or a hook. |
 
 ## 📦 Jack in
@@ -169,6 +169,7 @@ Switch on **Auto-dispatch** and free chats start their ready tasks on their own;
 
 | You need | Why |
 | --- | --- |
+| **macOS 13, Windows 10** or newer, or a 64-bit **Linux** desktop | The app runs there. |
 | **Node.js 22.12+** | To build the app. The installed app does not need it. |
 | **git** | To clone and to update. On macOS: `xcode-select --install`. |
 | An AI CLI *(optional)* | `codex`, `claude`, `copilot` or `gemini`, signed in, for chats that run themselves. Without one, chats work by copy and paste. |
@@ -338,7 +339,7 @@ Everything else: **[docs/agent-runners.md](docs/agent-runners.md)**.
 
 `>_ leave the desk. keep the swarm.`
 
-An **Android app** shows what waits for you and takes your answer. Between it and your computer is the **hub**: a small server that you run yourself. No Google push, no other service. All of this is optional: without a hub the app works as it always did.
+The **cloud version** takes the swarm with you. An **Android app** shows what waits for you and takes your answer; between it and your computer is the **hub**, a small server of your own that passes on what it cannot read. No Google push, no other service. All of this is optional: without it the desktop app works as it always did. [Get it](#get-it).
 
 <img src="docs/images/phone.png" alt="Four screens of the phone app with the example project: the eye with a question and its options as buttons; the task with that question, why it waits and what its chat wrote; the project's board; the conversation with the manager" width="100%">
 
@@ -367,102 +368,40 @@ flowchart LR
 
 The AI chats and the manager run on your computers, never on the server. Everything on the arrows is signed by the device that sent it and closed for the devices you approved.
 
-### Set it up
+### On your computer
 
-| You need | |
-| --- | --- |
-| **A server and a domain name** | Any Ubuntu 24.04 server with 1 GB of memory: at AWS Lightsail about 7 dollars a month. |
-| **The desktop app** | [Installed](#-jack-in) on your computer. |
-| **An Android phone** | Android 12 or newer, and a USB cable that carries data. The app is in no store: you build it and put it on the phone. |
-| **To build it** | A Mac or Linux terminal, JDK 17 or newer and the Android SDK with platform 37.1. [Android Studio](https://developer.android.com/studio) installs both. |
+One screen in the desktop app, **Settings → Cloud**, shows the devices that you let in. Each has a code of its own; you type it once, and there you also take a device out again.
 
-**1 · The hub.** Create the server with these lines as its launch script, with your own name in place of `hub.example.com`, or run them on it as root. Without a name the script stops and changes nothing:
+<img src="docs/images/cloud.png" alt="Settings → Cloud: connected to the hub, the code of this computer, the field to approve a device, an approved computer and phone in the list of devices, and the settings for several computers" width="560">
 
-```sh
-#!/bin/sh
-export HUB_HOST=hub.example.com
-curl -fsSL --retry 10 --retry-all-errors -o /root/aitrack-setup.sh \
-  https://raw.githubusercontent.com/mitradeniz/ai-tracking-system/main/deploy/server-setup.sh &&
-  bash /root/aitrack-setup.sh
-```
+### Several computers, one project
 
-Point a DNS `A` record with that name at the server's address, open its ports 80 and 443 to everyone, and SSH only to yourself. After 5 to 10 minutes `https://hub.example.com/v1/health` answers `{"ok":true,…}`; if the DNS record came later than the hub, run `sudo docker restart aitrack-caddy-1` once. On the server, `sudo aitrack-hub-code` prints the code for your first device; it works once. Every click at Lightsail, updates and backups: [docs/cloud/deploy.md](docs/cloud/deploy.md).
+Open the project on a second computer too, and both work on it, over the same hub.
 
-**2 · Your computer.** In the desktop app: **Settings → Cloud → Open**. Type the hub's address (`https://hub.example.com`), a name for this computer and the setup code, then **Connect**. The screen now shows this computer's own code.
+<img src="docs/images/computers.png" alt="Two lanes of the board: Claude A works on a MacBook Air and its task needs you, with its question; Codex A works on this computer" width="560">
 
-<img src="docs/images/cloud.png" alt="Settings → Cloud: connected to the hub, the code of this computer, the field to approve a device, and the approved phone in the list of devices" width="560">
+- **One plan.** A task you add or change on one is changed on the other, also when that one was off. If both changed the same thing, you see both versions and choose.
+- **One board.** Each task says on which computer its chat works. What is finished on one is finished on all.
+- **Work goes where there is room.** With auto-dispatch, a ready task goes to the other computer when its chat is not set up here, has reached its usage limit, or enough chats run. That computer decides by its own settings.
+- **Answer from any of them.** What a chat asks shows on your other computers, and the manager answers the plain questions. A right is given at the computer the chat runs on.
 
-**3 · Your phone.** You sign the app with a key of your own. Make it once; it asks for a new password. Keep the file and the password safe and out of the repository ([how](mobile/README.md#on-your-own-phone)):
+This comes with the version after 0.3.0. It was tried with two copies of the app on one Mac and a real hub, not yet with two Macs. How it works: [docs/cloud/protocol.md](docs/cloud/protocol.md#the-plan).
 
-```bash
-umask 077
-mkdir -p "$HOME/aitrack-phone-key"
-"$JAVA_HOME/bin/keytool" -genkeypair -storetype PKCS12 -keystore "$HOME/aitrack-phone-key/phone.p12" \
-  -alias phone -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=AI Tracking System"
-```
+### Get it
 
-Build the app and sign it; the signing tool asks for that password:
+**For download and setup, see the website: [aitrackingsystem.com](https://aitrackingsystem.com).** You need the desktop app and a phone with Android 12 or newer.
 
-```bash
-git clone https://github.com/mitradeniz/ai-tracking-system.git
-cd ai-tracking-system/mobile
-./release.sh "$HOME/aitrack-phone-key/phone.p12"
-```
-
-Turn on USB debugging on the phone, plug it in ([how](mobile/README.md#on-your-own-phone)) and install:
-
-```bash
-adb install -r androidApp/build/outputs/apk/release/androidApp-release.apk
-```
-
-> [!IMPORTANT]
-> **Now turn USB debugging off again, before you pair.** While it is on, a program on a computer that the phone allows can read its screen and press its buttons. `adb devices` must not name the phone any more.
-
-An app signed with another key, such as a debug build from before, has to be uninstalled first, and the phone is then [paired anew](mobile/README.md#changing-the-key).
-
-If Gradle finds no Java or no SDK: `JAVA_HOME` is Android Studio's own Java (on a Mac `/Applications/Android Studio.app/Contents/jbr/Contents/Home`), `ANDROID_HOME` the SDK (on a Mac `~/Library/Android/sdk`), and `adb` is in its `platform-tools`.
-
-Open **AI Tracking System** on the phone. Under *Hub address* type **your** hub's address. Type the computer's code and press **Connect**. Now type the phone's code on the computer, under **Approve a device**, leave *That device is a computer* unticked, and press **Approve**. The eye opens. Take each code only from the screen of the device it belongs to.
-
-<details>
-<summary><b>See it first, without a server</b></summary>
-
-With [Go](https://go.dev/dl/) on your computer, the hub runs there and an Android emulator on the same computer (Android Studio has one) reaches it:
-
-```bash
-git clone https://github.com/mitradeniz/ai-tracking-system.git
-cd ai-tracking-system
-(cd hub && go run . -data /tmp/aitrack-hub)       # leave it running; the setup code is in /tmp/aitrack-hub/setup-code
-```
-
-In a second terminal, in the same folder:
-
-```bash
-npm install && npm run desktop:test               # the test version: data of its own, only the example project
-```
-
-And in a third one, with an emulator running. The debug build is for trying only: the app from step 3 takes nothing but https, and this one does not belong on the phone you use:
-
-```bash
-cd ai-tracking-system/mobile
-./gradlew :androidApp:assembleDebug
-adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
-adb reverse tcp:8080 tcp:8080
-```
-
-Then connect the computer (step 2) and pair the app as at the end of step 3, with `http://localhost:8080` as the hub's address on both. It works for as long as the hub runs.
-
-</details>
+The source of the hub and of the phone app is in this repository, in [`hub/`](hub) and [`mobile/`](mobile), under the same [license](#-license) as the rest.
 
 ### Security in short
 
 - **The hub cannot read** your tasks, conversations, images or commands: they are encrypted for the devices you approved (P-256, AES-256-GCM).
 - **The hub cannot give orders.** Your computer does only what a device it trusts has signed, once, and nothing older than five minutes. Trust comes from the code you typed, never from the hub.
 - **A lost phone** is taken out on the computer (**Revoke**). The key it signs with cannot be copied off the phone, and what is written afterwards is closed without it.
-- **Risky things ask for a finger.** Giving a chat a right and letting a device in or out take the computer, or a second key on the phone that wants your fingerprint each time. A message to the manager can be sent with it too, and then counts like one written at the computer.
+- **Risky things ask for a finger.** Giving a chat a right and letting a device in or out take the computer, or a second key on the phone that wants your fingerprint each time. A message to the manager can be sent with it too, and then counts like one written at the computer. After 0.3.0 that key also changes how much a chat may do, once you [allow it at the computer](docs/cloud/protocol.md#a-chats-access).
 - **What the hub does see**: device names, project ids, when and how much is sent, and from which address.
 - **What this does not stop**: a chat with full access runs as you, and could take your computer's keys.
-- **How far to trust it**: **no security expert has reviewed it.** A separate AI chat did, in four rounds in December 2026. What it rated critical, high or medium is closed; some small points are still open, and [written down](SECURITY.md#how-far-to-trust-it).
+- **How far to trust it**: **no security expert has reviewed it.** A separate AI chat did, in four rounds in December 2026. What it rated critical, high or medium is closed; some small points are still open, and [written down](SECURITY.md#how-far-to-trust-it). It has not seen what is newer, such as several computers on one project.
 
 More: [docs/cloud/security.md](docs/cloud/security.md) · [the protocol](docs/cloud/protocol.md).
 
@@ -470,11 +409,11 @@ More: [docs/cloud/security.md](docs/cloud/security.md) · [the protocol](docs/cl
 
 | | |
 | --- | --- |
-| **These steps** | Followed from an empty folder on 23 December 2026: the server's script on a fresh Ubuntu 24.04 in a container, with a certificate of its own instead of a public one; the way without a server with the desktop app's test version on a Mac and an Android 15 emulator. Making the key, `release.sh`, installing over another key and opening the app came later, on the same day: on a Mac and that emulator, with throwaway keys. |
-| **A real phone** | A Xiaomi with Android 12 and a real server: pairing, answering, writing to the manager with an image, stopping, changing networks, notifications with the phone locked. [The whole list](mobile/README.md). |
+| **Setting it up** | From an empty folder on 23 December 2026: the server's script on a fresh Ubuntu 24.04 in a container, with a certificate of its own instead of a public one; the way without a server with the desktop app's test version on a Mac and an Android 15 emulator. Making the key, `release.sh`, installing over another key and opening the app came later, on the same day: on a Mac and that emulator, with throwaway keys. |
+| **A real phone** | A Xiaomi with Android 12 and a real server: pairing, answering, writing to the manager with an image, stopping, changing networks, notifications with the phone locked, giving a permission with the fingerprint. [The whole list](mobile/README.md). |
 | **When things go wrong** | [Eleven scenarios](docs/cloud/trial.md) with a real hub: it dies, the computer sleeps, clocks are wrong, the network is slow, a disk is full, a command comes twice. |
-| **Not tried** | A computer with Windows or Linux on the hub, beyond the automatic tests. A Mac that really sleeps (the trial stands in for it). The way over Tailscale. The phone app with a screen reader, and its use of the battery over a night. The signed release build with a real hub and on a real phone (the phone above had a debug build), and `release.sh` on Linux. |
-| **Not there yet** | An iPhone app: its code has never been compiled. One board for several computers: today each has its own, and they agree on who manages. |
+| **Not tried** | Two real Macs on one project. A computer with Windows or Linux on the hub, beyond the automatic tests. A Mac that really sleeps (the trial stands in for it). The way over Tailscale. The phone app with a screen reader, and its use of the battery over a night. The signed release build with a real hub and on a real phone (the phone above had a debug build), and `release.sh` on Linux. |
+| **Not there yet** | An iPhone app: its code has never been compiled. |
 
 ## 🧭 How it works
 
@@ -612,6 +551,7 @@ apps/desktop        Electron shell: windows, floating window, the eye, in-app up
 hub/ deploy/        the hub (Go, standard library only) and what puts it on a server
 mobile/             the Android app (Kotlin, Compose Multiplatform)
 protocol/           examples that the TypeScript, Go and Kotlin code are all tested against
+site/               the website: plain pages in two languages
 schema/ examples/ scripts/ docs/
 ```
 
@@ -680,7 +620,7 @@ No. **Send** runs the `claude` CLI (Claude Code) in the project's folder with th
 <details>
 <summary><b>Do I need the hub? Can you see my projects?</b></summary>
 
-No, and no. Without a hub the app works as it always did, on this computer. The hub is only for the phone and for further computers, it runs on a server of yours, and we run none for you. What passes through it is closed for the devices you approved.
+You need no hub to work on this computer: without one the app works as it always did. The hub is for the phone and for further computers, and runs on a server of your own. Your tasks and conversations pass through it closed for the devices you approved, so whoever runs a hub cannot read them; [what it does see](#security-in-short). How to get it: [the website](https://aitrackingsystem.com).
 
 </details>
 
@@ -758,7 +698,7 @@ Many minds, one plan, no master. **Autonomy for the work. Sovereignty for the hu
 - [x] Computer use in Terminal windows, usage limits, look at it later
 - [x] One-click updates on macOS, new project wizard, plan editor, disk image
 - [x] Show window, have the manager check, watch and ask at once
-- [x] The phone: an Android app over a hub of your own, end-to-end encrypted
+- [x] The cloud version: an Android app over a hub of your own, end-to-end encrypted
 - [ ] Several computers on one board (0.4.0)
 - [ ] The phone app on an iPhone
 - [ ] Signed and notarized releases on GitHub Releases (no clone, no Node.js)

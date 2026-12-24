@@ -1,6 +1,6 @@
 # Mobile app (Kotlin Multiplatform: iOS and Android)
 
-> **Status: part of 0.3.0, for Android.** Setting it up from the start: [the README](../README.md#-on-your-phone). Tried on an Android 15 emulator
+> **Status: part of 0.3.0, for Android.** Setting it up from the start: [the whole way](../docs/cloud/deploy.md#the-whole-way-from-the-start). Tried on an Android 15 emulator
 > against the real hub and the test version of the desktop app: pairing, a wrong code refused, the hub and
 > the computer going away and coming back, both languages, the three looks, type twice as large, what waits for
 > the person coming and going, approving finished work, holding a task back, stopping everything; the chat with the manager (with a stand-in
@@ -43,7 +43,7 @@ What it does now:
   taking its key; then it deletes its keys, the devices it believes, the hub's address and the last board,
   and starts again with a new code. When the hub cannot be told nothing is removed, unless you choose to delete
   on the phone only; the computer then still lists it. A phone that was removed on the computer does the same.
-- **The fingerprint key** (Settings, Android): a second key for giving a chat a right, for approving and removing
+- **The fingerprint key** (Settings, Android): a second key for giving a chat a right, for changing its access, for approving and removing
   devices, and for a message to the manager when you choose so. It asks for a fingerprint each time; the dialog says what
   is confirmed. It is approved on the computer with a code of its own and the box "asks for Face ID or a fingerprint". A phone
   without a safe enough sensor says what
@@ -64,6 +64,9 @@ What it does now:
   up to three such notices stand one below the other: "done" for one does not cover that nothing is known of another. An answer that comes
   later also says when the request was made, and is shown as long as you have asked for nothing else or its "not known" still
   stands; six minutes after the request none is taken any more.
+- **What each chat may do**, on the project's page: read only, edit files or full access, as the computer's board says. *Change* is there only
+  when the computer's `policy.json` names `access.set` ([how](../docs/cloud/protocol.md#a-chats-access)) and this phone has its fingerprint key; a chat run by hand or
+  with a command of its own has no such setting. What the chat does now goes on with the old access.
 - **Old and new versions**: the app reads the board entry by entry (`shared/…/Board.kt`), leaves out what it
   does not know and shows the rest; a board from a later version asks you to update the app.
 - **The manager**: its conversation, as in the eye on the desktop and by the same rules (`shared/…/Talks.kt`).
@@ -76,7 +79,8 @@ What it does now:
 - **Images** in the conversation: up to 6 in a message, from the system's photo picker or the camera app; neither needs
   a permission. The phone makes them anew from their pixels, upright and at most 2000 long (`Photos.android.kt`), and
   takes out whatever else is in the file, such as where it was taken, before it is sent (`shared/…/Pictures.kt`): an
-  image that cannot be cleaned is not sent. Tapped, an image is shown large. They are kept in memory only.
+  image that cannot be cleaned is not sent. Tapped, an image is shown large. They are kept in memory only: the file the camera writes
+  is deleted as soon as the camera closes, with a photo or without, and one that was left when the system ended the app goes with the next start.
 - **What is written stays** until the computer took it (`Drafts.kt`), one draft for each project, also when a message is
   changed in between. When the system ends the app in the background the words come back, the images do not. The
   field says how far a message is; when the computer does not answer it says that it is not known whether it arrived.
@@ -92,7 +96,7 @@ Not yet, on iOS: the key that asks for the person, and notifications.
 |--------|------|
 | `shared/` | protocol (base64url, SHA-256, DER → r‖s, envelopes, device id), the hub client (Ktor, server-sent events), the app's state. Platform parts: Android Keystore signer, iOS preferences, HTTP engines |
 | `shared/src/commonTest`, `jvmTest` | tests against the values in `protocol/vectors/` (envelopes, sealed content, the board and its commands): `./gradlew :shared:jvmTest` |
-| `composeApp/src/androidHostTest` | tests of what needs Android, on the computer with Robolectric (the notifications): `./gradlew :composeApp:testAndroidHostTest`. The first run loads Android's own code, about 300 MB |
+| `composeApp/src/androidHostTest` | tests of what needs Android, on the computer with Robolectric (the notifications, the camera's file, the page that gives no screenshot): `./gradlew :composeApp:testAndroidHostTest`. The first run loads Android's own code, about 300 MB |
 | `composeApp/` | the screens (Compose Multiplatform), iOS `MainViewController` |
 | `androidApp/` | the installable Android app: `MainActivity` and the manifest. A module of its own because the Android Gradle plugin 9 no longer builds an app out of a multiplatform module |
 | `iosApp/iosApp/` | the Swift entry and the Secure Enclave signer (CryptoKit) |
@@ -158,6 +162,9 @@ the key in its folder, so that it can still open what computers close for it; re
 Keystore (`PhoneCrypto.kt`)
 ([what that risks, and why](../docs/cloud/security.md#android-12-the-encryption-key-is-in-the-app)).
 
+**Whether secure hardware keeps them** stands in the settings under *This phone*, for the key it signs with and the one it reads with
+(`KeystorePlaces.kt`; Android's own word, `KeyInfo.securityLevel`). A phone without such hardware works all the same; the settings then say what that means.
+
 ## Looks and the eye
 
 `composeApp/…/Look.kt` has the three looks (green, Ra, liquid glass): colors, corners and font, in one place.
@@ -184,6 +191,8 @@ A debug build has the whole app on the contract's example board (`protocol/vecto
 Nothing is sent: a command only looks as if a computer did it. `--es board board|older|newer` (a computer of today,
 from before, from after), `--es away hub|computer`, `--es clock ahead|behind`, `--es look …`, `--es language tr|en`,
 `--es alerts all|missing` (the notifications' part, with the phone's permissions in place or not),
+`--es keys hardware|software|unknown|phone` (where the keys are; two with a comma: the one that signs, the one that opens; `phone`: where the app's own are),
+`--es access off` (the computer takes no change of a chat's access),
 `--es strong none|notsetup|off|waiting|on|doubt|gone` (the fingerprint key; `on` opens the system's real dialog, with a key of the
 example's own) and `--es long yes` (words that the dialog has no room for).
 
@@ -220,9 +229,11 @@ apps, read the screen and press buttons, whichever app is there. So **turning it
    Put a copy of the file and the password in your password manager or on an encrypted disk. Send it to nobody, also not to an AI chat:
    whoever has both can make an app that your phone takes for an update of this one. **When it is lost** nothing is locked: make a
    new one and follow [Changing the key](#changing-the-key).
-2. **Build and sign** (from `mobile/`):
+2. **Build and sign.** Clone the repository if you have not yet; this and the next steps are run in its folder `mobile/`:
 
    ```sh
+   git clone https://github.com/mitradeniz/ai-tracking-system.git
+   cd ai-tracking-system/mobile
    ./release.sh "$HOME/aitrack-phone-key/phone.p12"
    ```
 
@@ -245,10 +256,13 @@ apps, read the screen and press buttons, whichever app is there. So **turning it
 6. **Turn USB debugging off, before you pair.** In *Developer options*: *Revoke USB debugging authorizations*, then turn **USB debugging** off, and *Wireless debugging* and
    *Install via USB* too if they are on. To be sure: with the cable still in, `adb devices` does not name the phone any more. Do not go on while it does.
 7. **Pair.** Open *AI Tracking System* on the phone and type your own
-   hub's address. Type the computer's code (on the computer: Settings → Cloud), then type the phone's code on the computer,
-   under *Approve a device*. Type each code from the screen of the device it belongs to. The eye opens. Once the
+   hub's address under *Hub address*. Type the computer's code (on the computer: Settings → Cloud) and press *Connect*. Then type the phone's code on the computer,
+   under *Approve a device*, leave *That device is a computer* unticked and press *Approve*. Type each code from the screen of the device it belongs to. The eye opens. Once the
    computer shows *Revoke* next to the phone, it is approved: do not press it. When the phone says that the hub has
    too many requests, wait: it goes on by itself (the phone and the computer at home share the hub's limit).
+
+Steps 1, 2 and 5, installing over another key and opening the app were tried on 23 December 2026 on a Mac and an Android 15 emulator, with
+throwaway keys. `release.sh` was not tried on Linux.
 
 **An update** is steps 2 to 6 again, with the same key: the phone stays paired and the last board stays. The version stands in
 `androidApp/build.gradle.kts`: with each release of the project `versionName` becomes its version, and `versionCode` grows with it.
@@ -269,7 +283,7 @@ keys, its pairing and its settings go with it. The phone is then a new device fo
 
 What is needed: JDK 17 or newer (Android Studio's own does: `JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`)
 and the Android SDK with platform 37.1, found through `ANDROID_HOME` or `sdk.dir` in `mobile/local.properties`
-(not committed). Android Studio installs both. Gradle comes with the wrapper.
+(not committed). [Android Studio](https://developer.android.com/studio) installs both; on a Mac the SDK is then in `~/Library/Android/sdk`. `adb` is in its `platform-tools`. Gradle comes with the wrapper.
 
 ```sh
 cd mobile
@@ -308,6 +322,29 @@ In Android Studio: open `mobile/` and run the `androidApp` configuration.
 Kotlin plugin names the newest Gradle and Android plugin it works with
 ([table](https://kotlinlang.org/docs/gradle-configure-project.html)), so do not take a newer one that
 Android Studio offers without looking there.
+
+### Updating a library
+
+Gradle takes a library only when its SHA-256 is the one in `gradle/verification-metadata.xml`, so that nobody can exchange it on the way or
+at its source later. Another version is refused until its checksums are there too:
+
+1. Change the version in `gradle/libs.versions.toml` (which ones go together: above) and build. It stops with *Dependency verification failed*
+   and names the files. When you changed **no** version, do not go on: a file is not what it was.
+2. Let Gradle add the checksums of what it loads now:
+
+   ```sh
+   ./gradlew --write-verification-metadata sha256 :shared:jvmTest :composeApp:testAndroidHostTest :androidApp:assembleDebug :androidApp:assembleRelease
+   ```
+
+3. Look at `git diff gradle/verification-metadata.xml`. Only libraries that belong to the update may be new, and no line that was there may have
+   changed. Gradle believes what it loaded at that moment: for a library that matters, compare with the checksum its maker publishes.
+   Commit the file with the version. Entries of old versions do no harm; Gradle never removes them.
+
+The file has what the Android app, its tests and the release build load. The Android build's own tool `aapt2` is another file on each system; those
+for macOS, Linux and Windows are in it for the version used now. After an update of the Android plugin on one system, the first build on
+another asks for step 2 there. Not in it: the iOS targets (step 2 with `-Paitrack.ios=true`), and what does not come through Gradle's libraries, which are the
+Android SDK and the copy of Android that Robolectric loads for the tests. Android Studio's sources and descriptions are let through unchecked, as they never go into the app.
+Gradle itself is checked by `distributionSha256Sum` in `gradle/wrapper/gradle-wrapper.properties`.
 
 **iOS** is behind a Gradle property, as it needs Xcode and a large compiler download:
 `./gradlew -Paitrack.ios=true …` adds the iOS targets. Create the Xcode project with Android Studio's KMP

@@ -1,5 +1,5 @@
 import { answeredInWords } from "./asked.ts";
-import type { Board, BoardStatus, Proposal, Reason } from "./board.ts";
+import { heldElsewhere, type Board, type BoardStatus, type Proposal, type Reason } from "./board.ts";
 import type { TaskIssue } from "./schema.ts";
 
 /** JSON-friendly view of a board, sent to the UI. Task definitions come from the project itself. */
@@ -7,6 +7,9 @@ export interface TaskSnapshot {
   id: string;
   status: BoardStatus;
   agent: string | null;
+  /** The other computer whose chat has it, or had it last (its device id), and whether one there has it now. Left out: this computer. */
+  computer?: string;
+  elsewhere?: true;
   summary: string | null;
   reason: string | null;
   pr: string | null;
@@ -35,6 +38,8 @@ export interface AgentSnapshot {
   holding: string[];
   hasRoom: boolean;
   dispatchable: string[];
+  /** The other computer this chat works on, or worked on last (its device id). */
+  computer?: string;
 }
 
 export interface BoardSnapshot {
@@ -54,6 +59,8 @@ export function serializeBoard(board: Board): BoardSnapshot {
       id: v.task.id,
       status: v.status,
       agent: v.runtime.agent ?? null,
+      ...(v.runtime.computer !== undefined && { computer: v.runtime.computer }),
+      ...(heldElsewhere(v.runtime) && { elsewhere: true as const }),
       summary: v.runtime.summary ?? null,
       reason: v.runtime.reason ?? null,
       pr: v.runtime.pr ?? null,
@@ -82,6 +89,7 @@ export function serializeBoard(board: Board): BoardSnapshot {
       holding: a.holding,
       hasRoom: a.hasRoom,
       dispatchable: a.dispatchable,
+      ...(a.computer !== undefined && { computer: a.computer }),
     })),
     counts: board.counts,
     order: board.graph.order,

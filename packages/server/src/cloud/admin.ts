@@ -5,12 +5,14 @@
 
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { deviceCode, encKeyOf, parseDeviceCode, type DeviceKind } from "@aitrack/core";
+import { ACCESS_LEVELS, deviceCode, encKeyOf, parseDeviceCode, type AccessLevel, type DeviceKind } from "@aitrack/core";
 import { HttpError } from "../manager.ts";
+import { readHere } from "./here.ts";
 import { lastRole, LEAD_ROLES, type LeadRole } from "./lead.ts";
 import { giveUpKey, keyProblem, keysIn } from "./device-key.ts";
 import type { KeyProblem } from "./keychain.ts";
 import { deviceKey, HubClient, HubError, hubProblem, NodeFiles, readConfig, readPolicy, type CloudConfig, type CloudNode, type CloudStatus, type DeviceKey, type HubProblem, type Policy } from "./node.ts";
+import { openElsewhere, projectsElsewhere, type Elsewhere, type HubProject } from "./open-project.ts";
 import { goesWith, plainName, putAside, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 
 const BROKEN = "This computer's settings for the hub are damaged and cannot be read";
@@ -48,6 +50,10 @@ export interface CloudView {
   /** Where this computer's keys are: the Mac's Keychain, or a file only its user can read. */
   keys?: "keychain" | "file";
   lead?: LeadRole;
+  /** The most a chat here may be allowed for another computer to start it, and for a phone to set it to. */
+  access?: AccessLevel;
+  /** This is the main computer: tasks that need the person's sign-ins go to its chats. */
+  main?: boolean;
   policy?: Policy;
   status?: CloudStatus;
   devices?: DeviceView[];
@@ -105,6 +111,23 @@ export class CloudAdmin {
 
   trust(): Promise<TrustStore> {
     return new TrustStore(this.files.trust).load();
+  }
+
+  /** The projects on the hub that are not on this computer; needs the running node, as it has the keys to their plans. */
+  async elsewhere(): Promise<HubProject[]> {
+    return projectsElsewhere(this.running());
+  }
+
+  /** Opens one of them in a code folder ("add": puts its file in the list). */
+  async openHere<T>(id: string, folder: string, add: (file: string) => Promise<T>): Promise<T> {
+    return openElsewhere(this.running(), id, folder, add);
+  }
+
+  private running(): Elsewhere {
+    const hub = this.app?.node()?.elsewhere();
+    if (!hub) throw new HttpError(409, "This computer is not connected to the hub now.");
+    // Only what is asked there: a folder that cannot be read is not the hub's fault.
+    return { ...hub, list: () => this.hub(() => hub.list()), read: (p) => this.hub(() => hub.read(p)) };
   }
 
   async client(): Promise<HubClient> {
@@ -238,6 +261,7 @@ export class CloudAdmin {
       ...(key instanceof Error ? this.noKey(key) : { kid: key.kid, code: await deviceCode(key.jwk) }),
       keys: await keysIn(this.files),
       lead: config.lead ?? "first",
+      ...(await readHere(this.files.here)),
       policy: await readPolicy(this.files.policy),
       ...(trust.broken !== undefined && { trustBroken: true }),
     };
@@ -363,12 +387,16 @@ export class CloudAdmin {
     }
   }
 
-  async change(patch: { enabled?: boolean; lead?: LeadRole }): Promise<void> {
+  async change(patch: { enabled?: boolean; lead?: LeadRole; access?: AccessLevel; main?: boolean }): Promise<void> {
     const config = await this.config();
     if (!config) throw new HttpError(409, "This computer is not set up for a hub yet.");
     if (patch.lead !== undefined && !LEAD_ROLES.includes(patch.lead)) throw new HttpError(400, `"lead" is one of ${LEAD_ROLES.join(", ")}.`);
-    await writeSecretJson(this.files.config, { ...config, ...(patch.enabled !== undefined && { enabled: patch.enabled === true }), ...(patch.lead && { lead: patch.lead }) }, true);
-    await this.app?.restart();
+    if (patch.access !== undefined && !ACCESS_LEVELS.includes(patch.access)) throw new HttpError(400, `"access" is one of ${ACCESS_LEVELS.join(", ")}.`);
+    if (patch.access !== undefined || patch.main !== undefined) await writeSecretJson(this.files.here, { ...(await readHere(this.files.here)), ...(patch.access && { access: patch.access }), ...(patch.main !== undefined && { main: patch.main }) }, true);
+    if (patch.enabled !== undefined || patch.lead) {
+      await writeSecretJson(this.files.config, { ...config, ...(patch.enabled !== undefined && { enabled: patch.enabled === true }), ...(patch.lead && { lead: patch.lead }) }, true);
+      await this.app?.restart();
+    } else await this.app?.node()?.hereChanged();
     this.changed();
   }
 

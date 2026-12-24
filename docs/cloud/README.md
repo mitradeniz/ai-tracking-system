@@ -2,7 +2,7 @@
 
 Since 0.3.0. A phone follows the projects on your computers, answers what waits for you and talks to the manager.
 Everything goes through a hub that you run yourself and that cannot read it. It is optional: a computer without a
-hub works as before. How to set it up: [the README](../../README.md#-on-your-phone).
+hub works as before. What it does, with pictures: [the README](../../README.md#-on-your-phone). How to set it up: [the whole way](deploy.md#the-whole-way-from-the-start).
 
 | part | where | state |
 |------|-------|-------|
@@ -10,10 +10,13 @@ hub works as before. How to set it up: [the README](../../README.md#-on-your-pho
 | End-to-end encryption | `packages/core/src/seal.ts`, `mobile/shared` | done: events, documents, commands and results; tested in TypeScript and Kotlin |
 | Hub (Go, standard library only) | `hub/` | done: devices and pairing, sign-in, events, documents with revisions, signed commands and results, leases, stream |
 | A computer on the hub | `packages/server/src/cloud/` | done: key (on a Mac in the Keychain), trust list, policy, events, commands, what the phone shows; Settings → Cloud in the app and `aitrack cloud …`; tested against the real hub |
-| What the phone shows and may ask for | `packages/core/src/phone.ts`, `protocol/vectors/phone.json` | done; `access.set` is described, and a computer refuses it for now |
+| What the phone shows and may ask for | `packages/core/src/phone.ts`, `protocol/vectors/phone.json` | done; a computer does `access.set` only when its `policy.json` names it, and the phone offers it only then |
 | Phone app, Android | `mobile/` | done: pairing, the eye, projects, tasks, the manager with images, notifications, a second key that asks for a fingerprint. Tried on an emulator (Android 15) and on a phone (Android 12); [what exactly](../../mobile/README.md) |
 | Phone app, iPhone | `mobile/iosApp`, `iosMain` | the code is there and has never been compiled |
-| One computer manages a project (lease) | `packages/server/src/cloud/lead.ts` | done; the computers do not share one board yet (0.4.0) |
+| One computer manages a project (lease) | `packages/server/src/cloud/lead.ts` | done |
+| The computers of a project share its board | `packages/server/src/cloud/others.ts` | done for what happens to tasks: a task finished on one is finished on all, and each shows where a chat is. What a chat asks is shown on the others and on the phone, and can be answered there (`cloud/asks.ts`), but for what gives it a right: that is answered on its own computer. The manager of the project answers the plain ones ([which](protocol.md#the-managers-answer)). What else chats write is not shared, but for what stands before a question the manager answers |
+| A task goes to a chat on another computer | `packages/server/src/cloud/offers.ts` | done: the computer that manages the project sends it, the other one decides by its own settings ([how](protocol.md#a-task-for-another-computer)). Tried with two data folders on one Mac, not yet with two Macs |
+| The computers of a project share its plan | `packages/server/src/cloud/plans.ts`, `packages/core/src/plan-merge.ts` | done: changes from all of them go together, also those made without a connection, and what does not is asked ([how](protocol.md#the-plan)). A computer without the project opens it from the hub (`cloud/open-project.ts`, [how](protocol.md#opening-a-project-that-is-not-here)) |
 | The server | `hub/Dockerfile`, `deploy/` | one script for Ubuntu 24.04 behind Caddy; it runs on a server at AWS Lightsail. The way over Tailscale is written and was not tried |
 | Passkeys, a separate macOS user for chats | — | planned |
 

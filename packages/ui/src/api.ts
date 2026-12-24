@@ -1,4 +1,15 @@
-import type { Architecture, BoardSnapshot, IntegrationPlan, Issue, ProjectFile, Suggestion, TrackEvent } from "@aitrack/core";
+import type { AccessLevel, Answered, Architecture, AskedThere, AwayWait, BoardSnapshot, HeldChange, IntegrationPlan, Issue, ProjectFile, Suggestion, TrackEvent } from "@aitrack/core";
+
+export type PlanChoice = "mine" | "theirs" | "both";
+/** A change to the shared plan made here that did not go together with another computer's: "now" is this one's, "there" what is in the plan. */
+export interface PlanQuestion extends HeldChange {
+  id: string;
+  since: string;
+  /** The other computer, when it is trusted here. */
+  name?: string;
+  there?: unknown;
+  choices: PlanChoice[];
+}
 
 export interface ProjectSummary {
   key: string;
@@ -211,6 +222,12 @@ export interface ManagerLive {
 /** After stopping a look: leave things as they are, look again now, or answer what the person wrote. */
 export type AfterStop = "leave" | "again" | "answer";
 
+/** A setting of the project the person changed, as the tracker wrote it down for the manager (settingsChanges.ts reads it). */
+export interface SettingsChange {
+  at: string;
+  text: string;
+}
+
 export interface ManagerState {
   settings: ManagerSettings;
   running: boolean;
@@ -220,6 +237,8 @@ export interface ManagerState {
   unseen?: number;
   /** What it keeps across its looks (the person's decisions and rules, facts), oldest first. */
   notes?: Array<{ text: string; at: string; from: "manager" | "person" }>;
+  /** What the person changed in the settings lately, newest first. */
+  changes?: SettingsChange[];
   /** Tasks it left for the person that still wait as it left them, with what it wrote. */
   left?: Array<{ task: string; message: string }>;
   /** The look going on now. */
@@ -281,6 +300,16 @@ export interface RunnerState {
   hooks: { claude: string; codex: string; generic: string };
   /** Another computer manages the project now, or it is not known yet which one does (cloud version). */
   lead?: { here: boolean; name?: string; waiting?: boolean };
+  /** Other computers whose chats did something in the project: whether they are on, and whether some of it is missing here. */
+  computers?: Array<{ id: string; name?: string; on?: boolean; missing?: boolean }>;
+  /** What chats on other computers ask, by task. */
+  asks?: Record<string, AskedThere>;
+  /** Ready tasks that no chat here can take, and why no other computer has them yet. */
+  away?: Record<string, AwayWait[]>;
+  /** The person can send a ready task to a chat on another computer from here. */
+  others?: true;
+  /** The plan that several computers share: how many changes wait for the person, and why it is not brought together now. */
+  plan?: { questions: number; trouble?: { why: "closed" | "errors" | "other" | "refused"; by?: string; name?: string; detail?: string } };
   /** Chats whose Terminal window is open: the task in it, whether it works, and the question it asks. */
   windows?: Array<{
     agent: string;
@@ -337,6 +366,10 @@ export interface CloudView {
   /** Where this computer's keys are. */
   keys?: "keychain" | "file";
   lead?: LeadRole;
+  /** The most a chat here may be allowed for another computer to start it, and for a phone to set it to. */
+  access?: AccessLevel;
+  /** The main computer: tasks that need the person's sign-ins go to its chats. */
+  main?: boolean;
   /** "sameId": projects here that would be one project on the hub, so none of them is on it. */
   status?: { connected: boolean; error?: string; problem?: HubProblem; sameId?: string[] };
   devices?: CloudDevice[];
@@ -497,6 +530,18 @@ export interface Activity {
   key: string;
   projectName?: string;
   event: TrackEvent;
+}
+
+/** A project on the hub that is not on this computer; "why": it cannot be opened here, and for what reason. */
+export interface HubProject {
+  id: string;
+  name?: string;
+  tasks?: number;
+  /** The computer that wrote its newest plan; "mine": this one, before the project was taken off its list. */
+  by?: string;
+  mine?: true;
+  why?: "policy" | "none" | "untrusted" | "closed" | "errors";
+  detail?: string;
 }
 
 /** Native helpers exposed by the desktop app's preload script. Absent in a plain browser. */
@@ -731,6 +776,10 @@ export const api = {
   /** A chat of a new project starts from the template for new chats, or with its CLI. */
   startRunner: (key: string, agent: string, tool?: string) =>
     request<ChatRunner>("POST", `/api/projects/${enc(key)}/runners/${enc(agent)}/start`, { tool }),
+  /** Sends a task to a chat on another computer: which one took it, or why none did. */
+  /** Answers what a chat on another computer asks: an option by its place, or words. */
+  answerThere: (key: string, task: string, answer: { id: string } & ({ choice: number } | { text: string })) => request<{ answered: Answered }>("POST", `/api/projects/${enc(key)}/tasks/${enc(task)}/answer`, answer),
+  sendAway: (key: string, task: string, agent?: string) => request<{ to?: string; waits: AwayWait[] }>("POST", `/api/projects/${enc(key)}/tasks/${enc(task)}/away`, { agent }),
   runTask: (key: string, task: string, agent?: string, extra?: string) =>
     request<RunSummary>("POST", `/api/projects/${enc(key)}/tasks/${enc(task)}/run`, { agent, extra }),
   reply: (key: string, agent: string, text: string, task?: string) =>
@@ -754,7 +803,13 @@ export const api = {
   cloudTrust: (code: string, says: DeviceSays) => request<CloudDevice>("POST", "/api/cloud/trust", { code, ...says }),
   cloudUntrust: (kid: string) => request<{ had: boolean }>("POST", "/api/cloud/untrust", { kid }),
   cloudRevoke: (kid: string) => request<{ hub: boolean; error?: string }>("POST", "/api/cloud/revoke", { kid }),
-  cloudSettings: (patch: { enabled?: boolean; lead?: LeadRole }) => request<CloudView>("POST", "/api/cloud/settings", patch),
+  planChanges: (key: string) => request<{ changes: PlanQuestion[] }>("GET", `/api/projects/${enc(key)}/plan-changes`).then((r) => r.changes),
+  decidePlanChange: (key: string, id: string, take: PlanChoice) => request<{ changes: PlanQuestion[] }>("POST", `/api/projects/${enc(key)}/plan-changes/${enc(id)}`, { take }).then((r) => r.changes),
+  joinPlans: (key: string) => request<{ ok: true }>("POST", `/api/projects/${enc(key)}/plan-changes/join`, {}),
+  /** The projects on the hub that are not on this computer. */
+  hubProjects: () => request<{ projects: HubProject[] }>("GET", "/api/cloud/projects").then((r) => r.projects),
+  openHubProject: (id: string, folder: string) => request<ProjectSummary>("POST", "/api/cloud/projects/open", { id, folder }),
+  cloudSettings: (patch: { enabled?: boolean; lead?: LeadRole; access?: AccessLevel; main?: boolean }) => request<CloudView>("POST", "/api/cloud/settings", patch),
   // The manager: a CLI that answers waiting chats and keeps the plan up to date while the person is away.
   saveManager: (key: string, patch: Partial<ManagerSettings>) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager`, patch),
   runManager: (key: string) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/run`, {}),

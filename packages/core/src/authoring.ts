@@ -2,6 +2,7 @@
  * Turning a plan into a project file with an AI. The same instructions are in
  * docs/authoring-with-ai.md for people who use another AI by hand; a test keeps both in sync.
  */
+import { SIGN_IN_TAG } from "./computers.ts";
 import { parseProjectFile, type ParseResult } from "./io.ts";
 import { fencedBlocks } from "./text.ts";
 
@@ -55,6 +56,17 @@ HOW TO ASSIGN CHATS
 - Balance the load: look at the tasks that can run at the same time and spread them across chats.
 - When another chat could also do a task well, list it in alsoAgents so work moves when the owner is busy.
 - maxParallel is 1 unless the inputs say a chat can handle more.
+
+TASKS THAT NEED THE PERSON'S SIGN-INS
+- Add the tag "${SIGN_IN_TAG}" to tags of a task whose chat has to work in an account the person is
+  signed in to on their computer: an app store or a developer console, a bank or a payment provider's
+  dashboard, a cloud, domain or admin console in the browser. When the person uses several computers,
+  such a task goes only to their main one, where they are signed in.
+- Do not add it for ordinary work: writing code, tests and builds, git and pull requests, reading public
+  pages, the sign-in screen of the product itself or its test accounts, an API whose key the project
+  already has, or the AI chat's own sign-in. A task marked without need waits for that one computer.
+- When only one step of a task needs it, make that step a small task of its own and mark only that one.
+- The tag is only a mark: never write a password, a code or an account name into the task.
 
 PROMPTS
 - Make one shared context prompt (product, stack, repository layout, conventions, rules for parallel

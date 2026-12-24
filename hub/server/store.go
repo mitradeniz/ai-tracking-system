@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -121,6 +122,7 @@ func keyOfOid(origin, oid string) oidKey {
 }
 
 type eventLog struct {
+	made int64 // the later the project was opened here the larger: one that is made again is another
 	file *lineFile
 	recs []eventAt // numbered upwards, with gaps where older ones were dropped
 	has  map[oidKey]struct{}
@@ -196,6 +198,7 @@ type Store struct {
 	projects map[string]*Project
 	events   map[string]*eventLog
 	docs     map[string]map[string]*docLog
+	made     int64 // projects opened so far
 
 	// keysTurn: one change of the keys after another, each with its write. The grants change only under both locks,
 	// so either of them is enough to read them.
@@ -225,6 +228,7 @@ func OpenStore(dir string) (*Store, error) {
 	if err := readJSON(filepath.Join(dir, "devices.json"), &s.devices); err != nil {
 		return nil, err
 	}
+	lighten(s.devices)
 	if err := readJSON(filepath.Join(dir, "projects.json"), &s.projects); err != nil {
 		return nil, err
 	}
@@ -518,7 +522,8 @@ func (s *Store) loadEvents(id string) error {
 	if err != nil {
 		return err
 	}
-	l.file = f
+	s.made++
+	l.file, l.made = f, s.made
 	s.events[id] = l
 	return nil
 }
@@ -719,27 +724,106 @@ func (s *Store) Revoke(kid, by string, env envelope.Envelope, now int64) ([]stri
 	if len(taken) > 0 && !change {
 		return nil, errLastToChange
 	}
-	before := map[string]*Device{kid: target}
-	for _, id := range taken {
-		before[id] = s.devices[id]
-	}
-	for id, d := range before {
-		next := *d
+	devices := maps.Clone(s.devices)
+	for _, id := range append([]string{kid}, taken...) {
+		next := *s.devices[id]
 		next.State = Revoked
 		next.RevokedAt = now
 		if id == kid {
 			next.Revocation = &env
 		}
-		s.devices[id] = &next
+		devices[id] = &next
 	}
-	if err := writeJSON(filepath.Join(s.dir, "devices.json"), s.devices); err != nil {
-		for id, d := range before {
-			s.devices[id] = d
-		}
+	if err := s.saveDevices(devices); err != nil {
 		return nil, err
 	}
 	sort.Strings(taken)
 	return taken, nil
+}
+
+// saveDevices writes the list of devices as it will be, and then has it so; with an error it stays as it was. The
+// caller holds the devices' lock.
+func (s *Store) saveDevices(devices map[string]*Device) error {
+	lighten(devices)
+	if err := writeJSON(filepath.Join(s.dir, "devices.json"), devices); err != nil {
+		return err
+	}
+	s.devices = devices
+	return nil
+}
+
+// lighten takes out of the rows of devices that are out what nobody needs any more: the encryption key, and the
+// approval. The approval stays when the device signed something that still counts, its own revocation too: a computer
+// that was off meanwhile knows only by it that the signature was good.
+func lighten(devices map[string]*Device) {
+	signed := map[string]bool{}
+	for _, d := range devices {
+		followSigners(devices, d.Revocation, signed, false)
+		if d.State != Revoked {
+			followSigners(devices, d.Approval, signed, false)
+		}
+	}
+	for id, d := range devices {
+		if d.State != Revoked || (d.Enc == nil && (d.Approval == nil || signed[id])) {
+			continue
+		}
+		next := *d
+		next.Enc = nil
+		if !signed[id] {
+			next.Approval = nil
+		}
+		devices[id] = &next
+	}
+}
+
+// followSigners notes who signed this, who signed the approval of that one, and so on; "out": also who took them out.
+func followSigners(devices map[string]*Device, env *envelope.Envelope, signed map[string]bool, out bool) {
+	if env == nil || signed[env.Kid] {
+		return
+	}
+	signed[env.Kid] = true
+	if d, ok := devices[env.Kid]; ok {
+		followSigners(devices, d.Approval, signed, out)
+		if out {
+			followSigners(devices, d.Revocation, signed, out)
+		}
+	}
+}
+
+// fitDevices forgets devices that are out, those that went first before the others, until there are no more than max
+// besides those that wait for approval. A device that is not in the list is not in either, and a computer that heard
+// that it was taken out has noted that itself. One stays as long as somebody who is in goes back to it, so that a new
+// computer can follow who let whom in. False: too many are left all the same.
+func fitDevices(devices map[string]*Device, max int) bool {
+	n, out, needed := 0, []*Device{}, map[string]bool{}
+	for _, d := range devices {
+		if d.State != Pending {
+			n++
+		}
+		if d.State == Revoked {
+			out = append(out, d)
+		} else {
+			followSigners(devices, d.Approval, needed, true)
+		}
+	}
+	// Of those that went together first whoever only went along: the one with the revocation speaks for all.
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.RevokedAt != b.RevokedAt {
+			return a.RevokedAt < b.RevokedAt
+		}
+		if (a.Revocation == nil) != (b.Revocation == nil) {
+			return a.Revocation == nil
+		}
+		return a.Kid < b.Kid
+	})
+	for _, d := range out {
+		if n > max && !needed[d.Kid] {
+			delete(devices, d.Kid)
+			n--
+		}
+	}
+	return n <= max
 }
 
 // signedAnew keeps this revocation of a device that is out already when there is none that the others can go by: it
@@ -750,9 +834,9 @@ func (s *Store) signedAnew(d *Device, env envelope.Envelope) error {
 	}
 	next := *d
 	next.Revocation = &env
-	s.devices[d.Kid] = &next
-	if err := writeJSON(filepath.Join(s.dir, "devices.json"), s.devices); err != nil {
-		s.devices[d.Kid] = d
+	devices := maps.Clone(s.devices)
+	devices[d.Kid] = &next
+	if err := s.saveDevices(devices); err != nil {
 		return err
 	}
 	return errAlready
@@ -762,19 +846,13 @@ func (s *Store) signedAnew(d *Device, env envelope.Envelope) error {
 func (s *Store) PutDevice(d Device) error {
 	s.devicesMu.Lock()
 	defer s.devicesMu.Unlock()
-	before, had := s.devices[d.Kid]
-	next := d
-	s.devices[d.Kid] = &next
-	err := writeJSON(filepath.Join(s.dir, "devices.json"), s.devices)
-	if err != nil && had {
-		s.devices[d.Kid] = before
-	} else if err != nil {
-		delete(s.devices, d.Kid)
-	}
-	return err
+	devices := maps.Clone(s.devices)
+	devices[d.Kid] = &d
+	return s.saveDevices(devices)
 }
 
 // UpdateDevice changes a device under the lock, for an active one ("by"); change returns an error to leave it as it was.
+// ErrFull: one that is in now would be one too many.
 func (s *Store) UpdateDevice(kid, by string, change func(*Device) error) (Device, error) {
 	s.devicesMu.Lock()
 	defer s.devicesMu.Unlock()
@@ -789,9 +867,12 @@ func (s *Store) UpdateDevice(kid, by string, change func(*Device) error) (Device
 	if err := change(&next); err != nil {
 		return Device{}, err
 	}
-	s.devices[kid] = &next
-	if err := writeJSON(filepath.Join(s.dir, "devices.json"), s.devices); err != nil {
-		s.devices[kid] = d
+	devices := maps.Clone(s.devices)
+	devices[kid] = &next
+	if d.State == Pending && next.State == Active && !fitDevices(devices, s.max.devices) {
+		return Device{}, ErrFull
+	}
+	if err := s.saveDevices(devices); err != nil {
 		return Device{}, err
 	}
 	return next, nil
@@ -801,15 +882,10 @@ func (s *Store) UpdateDevice(kid, by string, change func(*Device) error) (Device
 func (s *Store) DropExpiredPending(now int64) {
 	s.devicesMu.Lock()
 	defer s.devicesMu.Unlock()
-	changed := false
-	for kid, d := range s.devices {
-		if d.State == Pending && d.PairUntil < now {
-			delete(s.devices, kid)
-			changed = true
-		}
-	}
-	if changed {
-		_ = writeJSON(filepath.Join(s.dir, "devices.json"), s.devices)
+	devices := maps.Clone(s.devices)
+	maps.DeleteFunc(devices, func(_ string, d *Device) bool { return d.State == Pending && d.PairUntil < now })
+	if len(devices) < len(s.devices) && s.saveDevices(devices) != nil {
+		s.devices = devices // their time is over, whatever the file says
 	}
 }
 
@@ -1030,13 +1106,16 @@ func (s *Store) AppendEvents(id, origin string, events []NewEvent, now int64) (a
 // eventsPage is about how much of a project's events is read at once: whoever wants more asks again.
 const eventsPage = 2 << 20
 
-// LastEvents tells the number of the newest event of each project (0: it has none).
-func (s *Store) LastEvents() map[string]int64 {
+// place is how far somebody is in the events of a project: up to this number, of the project that had this id then.
+type place struct{ made, seq int64 }
+
+// LastEvents tells the place of the newest event of each project (0: it has none).
+func (s *Store) LastEvents() map[string]place {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make(map[string]int64, len(s.events))
+	out := make(map[string]place, len(s.events))
 	for id, l := range s.events {
-		out[id] = l.last()
+		out[id] = place{l.made, l.last()}
 	}
 	return out
 }
@@ -1044,16 +1123,36 @@ func (s *Store) LastEvents() map[string]int64 {
 // EventsAfter returns the next events after seq, up to limit and to eventsPage but at least one, and the
 // last seq. Those that were dropped are left out.
 func (s *Store) EventsAfter(id string, after int64, limit int) ([]EventRecord, int64, error) {
-	return s.eventsAfter(id, after, limit, eventsPage)
-}
-
-func (s *Store) eventsAfter(id string, after int64, limit int, page int64) ([]EventRecord, int64, error) {
 	s.mu.Lock() // one page is read at a time
 	defer s.mu.Unlock()
 	l, ok := s.events[id]
 	if !ok {
 		return nil, 0, errNotFound
 	}
+	out, err := l.after(after, limit, eventsPage)
+	return out, l.last(), err
+}
+
+// eventsFrom is EventsAfter for who goes on from a place, up to about this many bytes; with where they are then. In a
+// project that was made again since, they begin with its first event.
+func (s *Store) eventsFrom(id string, at place, limit int, page int64) ([]EventRecord, place, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, ok := s.events[id]
+	if !ok {
+		return nil, at, errNotFound
+	}
+	if l.made != at.made {
+		at = place{made: l.made}
+	}
+	out, err := l.after(at.seq, limit, page)
+	if len(out) > 0 {
+		at.seq = out[len(out)-1].Seq
+	}
+	return out, at, err
+}
+
+func (l *eventLog) after(after int64, limit int, page int64) ([]EventRecord, error) {
 	out, size := []EventRecord{}, int64(0)
 	for i := sort.Search(len(l.recs), func(i int) bool { return l.recs[i].seq > after }); i < len(l.recs) && len(out) < limit; i++ {
 		if size += l.recs[i].n; size > page && len(out) > 0 {
@@ -1061,15 +1160,15 @@ func (s *Store) eventsAfter(id string, after int64, limit int, page int64) ([]Ev
 		}
 		raw, err := l.file.read(l.recs[i].span)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		var r EventRecord
 		if err := json.Unmarshal(raw, &r); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		out = append(out, r)
 	}
-	return out, l.last(), nil
+	return out, nil
 }
 
 // --- documents -----------------------------------------------------------------------------

@@ -29,6 +29,12 @@ suspend fun personWords(what: Confirm, settings: Settings): PersonWords {
                 brief = listOfNotNull(images, what.text.ifEmpty { null }?.let { getString(Res.string.finger_begins, it.replace(Regex("\\s+"), " ")) }).joinToString("\n"),
             )
         }
+        is Confirm.Access -> PersonWords(
+            getString(Res.string.access_title), what.project,
+            // The new one first: it is what counts, and a chat's long name must not push it out.
+            getString(Res.string.finger_access, getString(accessName(what.to)), getString(accessName(what.from))) + "\n" + what.chat,
+            getString(accessWords(what.to)) + "\n" + getString(Res.string.access_goes_on), cancel,
+        )
         is Confirm.LetIn -> PersonWords(
             getString(if (what.computer) Res.string.finger_let_in_computer else Res.string.finger_let_in), what.name, what.code,
             listOfNotNull(

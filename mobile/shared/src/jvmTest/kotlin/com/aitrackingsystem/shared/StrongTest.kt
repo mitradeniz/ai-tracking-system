@@ -108,9 +108,11 @@ class StrongTest {
         }, nowMillis()))
     }
 
+    @Volatile private var chats = """[{"id":"claude-a","name":"Claude A","access":"edit","can":["access.set"]},{"id":"codex-a","name":"Codex A","access":"full"},{"id":"codex-b","name":"Codex B","runs":"manual"},{"id":"claude-b","name":"Claude B","runs":"elsewhere"}]"""
+
     /** The Mac's board: closed and signed by it. */
     private fun board(): JsonObject {
-        val body = Json.parseToJsonElement("""{"v":1,"waiting":[],"tasks":[{"id":"T-05","title":"x","status":"blocked","can":["task.answer","task.reply"]}]}""")
+        val body = Json.parseToJsonElement("""{"v":1,"waiting":[],"tasks":[{"id":"T-05","title":"x","status":"blocked","can":["task.answer","task.reply"]}],"chats":$chats}""")
         val n = Base64Url.encode(mac.random(12))
         val header = listOf("aitrack-seal-v1", "landing-page", "doc:board", macSigner.kid, contentId, n).joinToString("\n")
         val plain = buildJsonObject { put("at", nowMillis()); put("seq", 1); put("body", body) }.toString().encodeToByteArray()
@@ -135,6 +137,8 @@ class StrongTest {
         @Volatile var afterwards: (() -> HttpAnswer)? = null
         /** What it says to a request after it has done it; null: the usual. */
         @Volatile var lies: (String) -> HttpAnswer? = { null }
+        /** What the computer says to a change of an access instead of doing it. */
+        @Volatile var afterAll: JsonObject? = null
         /** The images put here, and what is done while one is on its way. */
         val files = CopyOnWriteArrayList<String>()
         var uploading: () -> Unit = {}
@@ -182,6 +186,10 @@ class StrongTest {
 
         /** packages/server/src/cloud/node.ts and tasks.ts: from the note, not from what the command says. */
         private fun computerDoes(from: String, command: JsonObject): JsonObject {
+            if (text(command, "action") == "access.set") {
+                if (from !in notedStrong) return buildJsonObject { put("ok", false); put("code", "strong"); put("detail", "x") }
+                afterAll?.let { return it }
+            }
             val answersARight = text(command, "action") == "task.answer" && command.getValue("args").jsonObject["choice"] != null
             if (answersARight && from !in notedStrong) return buildJsonObject { put("ok", false); put("code", "strong"); put("detail", "this gives the chat a right") }
             if (text(command, "action") in setOf("manager.message", "manager.edit")) counted += text(command.getValue("args").jsonObject, "text") to (from in notedStrong)
@@ -396,7 +404,7 @@ class StrongTest {
         finger.answer = {}
         finger.asked.clear()
         assertTrue(app.answers(right, choice = 0))
-        assertEquals(listOf<Confirm>(Confirm.Answer("landing-page", "claude-a", "T-05", Need.Command, "May it?", "npm publish", "Yes")), finger.asked.toList(), "signed in already: asked once, with what is shown")
+        assertEquals(listOf<Confirm>(Confirm.Answer("landing-page", "Claude A", "T-05", Need.Command, "May it?", "npm publish", "Yes")), finger.asked.toList(), "signed in already: asked once, with what is shown")
         assertEquals(strong, hub.commands.single().first)
         assertNull(app.state.value.notice, "that nothing was sent is not said of the one that was")
         // Each one asks again.
@@ -408,6 +416,53 @@ class StrongTest {
         assertTrue(app.answers(right.copy(strong = false), text = "yes"))
         assertEquals(2, finger.asked.size)
         assertEquals(EnvelopeSigner(phone, phone).kid, hub.commands.last().first)
+    }
+
+    @Test
+    fun anAccessIsChangedWithTheFingerOnly() = runBlocking {
+        val app = withKey()
+        app.wait("the Mac's board") { it.projects.singleOrNull()?.board != null }
+        val strong = deviceId(PersonSigner(finger, phone).jwk)
+        suspend fun set(chat: String, to: Access) = app.also { it.dismissNotice() }.setAccess("landing-page", chat, to)
+        // Not confirmed: nothing leaves the phone.
+        finger.answer = { if (it is Confirm.Access) throw NoticeException(Say.NotConfirmed) }
+        assertFalse(set("claude-a", Access.Full))
+        assertEquals(Say.NotConfirmed, app.state.value.notice!!.say)
+        assertTrue(hub.commands.isEmpty())
+        finger.answer = {}
+        finger.asked.clear()
+        finger.shown.clear()
+        assertTrue(set("claude-a", Access.Full))
+        val said = Confirm.Access("landing-page", "Claude A · claude-a", Access.Edit, Access.Full)
+        assertEquals(listOf<Confirm>(said), finger.asked.toList())
+        assertEquals(listOf<Confirm>(said), finger.shown.toList(), "it is there to be read before the finger")
+        val (by, command) = hub.commands.single()
+        assertEquals(strong, by)
+        assertEquals("access.set", command.getValue("action").jsonPrimitive.content)
+        assertEquals(TaskArgs.access("claude-a", Access.Full), command.getValue("args"))
+        val notice = app.state.value.notice!!
+        assertEquals(listOf(Say.AccessSet, "access.set", "Claude A · claude-a"), listOf(notice.say, notice.of!!.action, notice.of!!.task))
+        assertTrue(app.state.value.busy.isEmpty())
+        // Off there, without effect, or not there: nobody is asked, and nothing goes.
+        for ((chat, say) in listOf("codex-a" to Say.Refused, "codex-b" to Say.Refused, "claude-b" to Say.Refused, "nobody" to Say.ChatGone)) {
+            assertFalse(set(chat, Access.ReadOnly))
+            assertEquals(say, app.state.value.notice!!.say, chat)
+        }
+        assertEquals(1, finger.asked.size)
+        assertEquals(1, hub.commands.size)
+        // It went from the project meanwhile: not "settled already", which would pass for done.
+        hub.afterAll = buildJsonObject { put("ok", false); put("code", "gone"); put("detail", "x") }
+        assertFalse(set("claude-a", Access.ReadOnly))
+        assertEquals(Say.ChatGone, app.state.value.notice!!.say)
+    }
+
+    @Test
+    fun withoutTheFingerKeyNoAccessIsChanged() = runBlocking {
+        val app = paired()
+        app.wait("the Mac's board") { it.projects.singleOrNull()?.board != null }
+        assertFalse(app.setAccess("landing-page", "claude-a", Access.ReadOnly))
+        assertEquals(Say.NoFingerKey, app.state.value.notice!!.say)
+        assertTrue(hub.commands.isEmpty(), "not with the everyday key either")
     }
 
     private val everyday get() = EnvelopeSigner(phone, phone).kid

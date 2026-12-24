@@ -11,6 +11,7 @@
 import { z } from "zod";
 import type { CommandAction } from "./cloud.ts";
 import { COMMAND_ACTIONS } from "./cloud.ts";
+import { AWAY_WHY } from "./computers.ts";
 import { ID_PATTERN, PERMISSION_KINDS } from "./schema.ts";
 
 /**
@@ -38,6 +39,7 @@ export const PHONE_LIMITS = {
   choices: 5,
   waiting: 50,
   waitsFor: 20,
+  away: 10,
 } as const;
 
 /** An entry that cannot be read is left out; the others still count. */
@@ -60,6 +62,29 @@ export const PhoneChoiceSchema = z.object({
   recommended: z.boolean().optional(),
   /** An option of the app's own, not of the chat: the phone says it in its own language. */
   act: z.enum(["approve"]).optional().catch(undefined),
+});
+
+/** How much a chat may do without asking: only look, change files, or everything this user can do. */
+export const ACCESS_LEVELS = ["readonly", "edit", "full"] as const;
+export type AccessLevel = (typeof ACCESS_LEVELS)[number];
+
+/** A chat of the project, and how much it may do on the computer that wrote the board. */
+export const PhoneChatSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** What its next run may do. Missing: the setting has no effect ("runs" says why), or the computer's app is older. */
+  access: z.enum(ACCESS_LEVELS).optional().catch(undefined),
+  /**
+   * In place of "access", why this computer's setting says nothing: nothing here runs the chat, a command of its own does,
+   * which has no levels, or it runs on another computer, which has settings of its own.
+   */
+  runs: z.enum(["manual", "custom", "elsewhere"]).optional().catch(undefined),
+  /** The commands that do something for this chat now, of the ones this computer takes: "access.set", or nothing. */
+  can: z
+    .array(z.string())
+    .transform((all) => all.filter(isAction))
+    .optional()
+    .catch(undefined),
 });
 
 /** One question, piece of work or problem that only the person can move on. */
@@ -89,6 +114,16 @@ export const WaitingSchema = z.object({
   need: z.enum(PERMISSION_KINDS).optional().catch(undefined),
 });
 
+/** One computer that a ready task waits for. */
+export const PhoneAwaySchema = z.object({
+  /** Missing: a reason this version does not know. (Lazy: computers.ts reads this file too.) */
+  why: z.lazy(() => z.enum(AWAY_WHY)).optional().catch(undefined),
+  /** What the computer that wrote the board calls it. */
+  name: z.string().optional().catch(undefined),
+  /** With "limit": until when, if that is known. */
+  until: time.optional().catch(undefined),
+});
+
 export const PhoneTaskSchema = z.object({
   id: taskId,
   title: z.string(),
@@ -109,6 +144,8 @@ export const PhoneTaskSchema = z.object({
   later: z.object({ at: time, by: z.enum(["person", "manager"]).catch("person"), note: z.string().optional() }).optional(),
   /** The device id of the computer its chat is on, when that is not the one that wrote the board. */
   computer: z.string().optional(),
+  /** Why it is ready and waits for another computer, one entry for each. Missing: it does not, or the computer's app is older. */
+  away: list(PhoneAwaySchema).optional().catch(undefined),
   /** The commands that do something for this task now. The computer checks again when one comes. */
   can: z
     .array(z.string())
@@ -121,7 +158,7 @@ export const PhoneBoardSchema = z.object({
   v: z.number(),
   project: z.object({ id: z.string(), name: z.string() }),
   counts: z.record(z.string(), z.number()),
-  chats: list(z.object({ id: z.string(), name: z.string() })).optional(),
+  chats: list(PhoneChatSchema).optional(),
   tasks: list(PhoneTaskSchema),
   /** Missing: the computer's app is older and cannot tell. Empty: nothing waits for the person. */
   waiting: list(WaitingSchema).optional(),
@@ -129,7 +166,9 @@ export const PhoneBoardSchema = z.object({
 
 export type PhoneChoice = z.infer<typeof PhoneChoiceSchema>;
 export type Waiting = z.infer<typeof WaitingSchema>;
+export type PhoneChat = z.infer<typeof PhoneChatSchema>;
 export type PhoneTask = z.infer<typeof PhoneTaskSchema>;
+export type PhoneAway = z.infer<typeof PhoneAwaySchema>;
 export type PhoneBoard = z.infer<typeof PhoneBoardSchema>;
 
 /** The document "board" as this version understands it; null when it is not one. */
@@ -172,6 +211,16 @@ export type TaskCommandArgs<A extends TaskCommand> = z.infer<(typeof TASK_COMMAN
 export function parseTaskCommand<A extends TaskCommand>(action: A, args: unknown): TaskCommandArgs<A> | null {
   const r = TASK_COMMAND_ARGS[action].safeParse(args);
   return r.success ? (r.data as TaskCommandArgs<A>) : null;
+}
+
+/** What "access.set" takes. A level this version does not know is refused, never read as another one. */
+const AccessArgsSchema = z.object({ chat: z.string().max(80).regex(ID_PATTERN), access: z.enum(ACCESS_LEVELS) });
+export type AccessArgs = z.infer<typeof AccessArgsSchema>;
+
+/** The arguments of "access.set", checked; null when they are not what it takes. */
+export function parseAccessCommand(args: unknown): AccessArgs | null {
+  const r = AccessArgsSchema.safeParse(args);
+  return r.success ? r.data : null;
 }
 
 /**

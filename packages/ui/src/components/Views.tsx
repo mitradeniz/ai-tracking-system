@@ -5,6 +5,7 @@ import { api, copyText } from "../api.ts";
 import { useI18n } from "../i18n.ts";
 import {
   heldUntil,
+  isAsked,
   activeRun,
   agentName,
   cardNote,
@@ -20,6 +21,7 @@ import {
   waitingFor,
   type Model,
 } from "../model.ts";
+import { ComputerMark } from "./Cloud.tsx";
 import { Bang, InfoTip, useNow } from "./Info.tsx";
 import { RunnerBadge, StopButton, stopRun } from "./Runners.tsx";
 import { TaskCard } from "./TaskCard.tsx";
@@ -111,12 +113,14 @@ export function LanesView({
     <div className="lanes" style={{ gridTemplateColumns: `repeat(${shown.length}, minmax(276px, 1fr)) 150px` }}>
       {shown.map((agent) => {
         const av = board.agents.find((a) => a.id === agent.id);
-        const holding = (av?.holding ?? []).map((id) => model.snap.get(id)).filter((s): s is TaskSnapshot => Boolean(s));
+        // With what another computer was sent for this chat, and has not answered yet.
+        const sent = board.tasks.filter((s) => model.task.get(s.id)?.agent === agent.id && s.status === "ready" && isAsked(model.runners?.away?.[s.id]));
+        const holding = [...(av?.holding ?? []).map((id) => model.snap.get(id)).filter((s): s is TaskSnapshot => Boolean(s)), ...sent];
         const sendable = (av?.dispatchable ?? []).map((id) => model.snap.get(id)).filter((s): s is TaskSnapshot => Boolean(s));
         const own = board.tasks.filter((s) => model.task.get(s.id)?.agent === agent.id);
         // Held back until a time ("we look at it tomorrow"): apart from what waits for a free chat.
         const later = own.filter((s) => (s.status === "ready" || s.status === "waiting") && heldUntil(model, s.id)).sort((a, b) => Date.parse(heldUntil(model, a.id)!.at) - Date.parse(heldUntil(model, b.id)!.at));
-        const readyBusy = own.filter((s) => s.status === "ready" && !s.dispatchable && !later.includes(s)).sort(urgency);
+        const readyBusy = own.filter((s) => s.status === "ready" && !s.dispatchable && !later.includes(s) && !sent.includes(s)).sort(urgency);
         const waiting = own.filter((s) => s.status === "waiting").sort(step);
         const review = own.filter((s) => s.status === "review");
         // Parked until other tasks are done: the chat is free for other work meanwhile.
@@ -185,6 +189,7 @@ export function LanesView({
                 ) : (
                   agent.tool && <span className="badge">{agent.tool}</span>
                 )}
+                <ComputerMark model={model} id={av?.computer} last={!av?.holding.length} />
                 {(() => {
                   const ctxRun = lastContextRun(model, agent.id);
                   const pct = contextPercent(ctxRun);

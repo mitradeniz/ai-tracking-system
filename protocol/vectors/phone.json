@@ -4,12 +4,13 @@
   "board": {
     "v": 1,
     "project": {"id": "landing-page", "name": "Example: SaaS landing page"},
-    "counts": {"waiting": 4, "ready": 0, "dispatched": 0, "in_progress": 1, "blocked": 2, "review": 1, "done": 3, "failed": 2, "total": 13},
+    "counts": {"waiting": 4, "ready": 1, "dispatched": 0, "in_progress": 1, "blocked": 2, "review": 1, "done": 3, "failed": 2, "total": 14},
     "chats": [
-      {"id": "claude-a", "name": "Claude A"},
-      {"id": "codex-a", "name": "Codex A"},
-      {"id": "codex-b", "name": "Codex B"},
-      {"id": "claude-b", "name": "Claude B"}
+      {"id": "claude-a", "name": "Claude A", "access": "edit", "can": ["access.set"]},
+      {"id": "codex-a", "name": "Codex A", "access": "full", "can": ["access.set"]},
+      {"id": "codex-b", "name": "Codex B", "runs": "custom"},
+      {"id": "claude-b", "name": "Claude B", "runs": "elsewhere"},
+      {"id": "claude-c", "name": "Claude C", "runs": "manual"}
     ],
     "tasks": [
       {
@@ -139,6 +140,19 @@
         "at": "2026-01-15T08:58:00.000Z",
         "computer": "d_-sxyiIdb8qMCLU2KbNMK4A",
         "can": ["task.reply", "task.later"]
+      },
+      {
+        "id": "T-14",
+        "title": "Store listing texts",
+        "status": "ready",
+        "shown": "ready",
+        "agent": "claude-c",
+        "away": [
+          {"why": "off", "name": "MacBook Air"},
+          {"why": "limit", "name": "Mac Studio", "until": "2026-01-15T11:00:00.000Z"},
+          {"why": "main"}
+        ],
+        "can": ["task.later"]
       }
     ],
     "waiting": [
@@ -204,6 +218,7 @@
       }
     ]
   },
+  "awayWhy": ["setup", "auto", "busy", "full", "limit", "access", "main", "apart", "failed", "asked", "sent", "off", "refused", "old", "hub"],
   "older": {
     "v": 1,
     "project": {"id": "landing-page", "name": "Example: SaaS landing page"},
@@ -223,9 +238,13 @@
   "newer": {
     "v": 1,
     "project": {"id": "landing-page", "name": "Example: SaaS landing page", "colour": "green"},
-    "counts": {"waiting": 0, "paused": 1, "blocked": 1, "total": 2},
+    "counts": {"waiting": 0, "ready": 1, "paused": 1, "blocked": 1, "total": 3},
     "weather": {"sunny": true},
-    "chats": [{"id": "codex-a", "name": "Codex A", "mood": "calm"}],
+    "chats": [
+      {"id": "codex-a", "name": "Codex A", "mood": "calm", "access": "edit", "can": ["access.set", "chat.teleport"]},
+      {"id": "claude-a", "name": "Claude A", "access": "dream", "can": ["access.set"]},
+      {"id": "claude-b", "name": "Claude B", "runs": "remote", "can": "everything"}
+    ],
     "tasks": [
       {
         "id": "T-06",
@@ -236,7 +255,13 @@
         "energy": 3,
         "can": ["task.answer", "task.teleport"]
       },
-      {"id": "T-07", "title": "Switch the form to the real API", "status": "paused"},
+      {
+        "id": "T-07",
+        "title": "Switch the form to the real API",
+        "status": "paused",
+        "away": [{"why": "asleep", "name": "Mac Studio", "until": "soon", "mood": "calm"}, {"why": "busy", "name": 7}, "MacBook Air"]
+      },
+      {"id": "T-08", "title": "Browser QA and Lighthouse", "status": "ready", "away": "everywhere"},
       {"title": "A task without an id cannot be read"}
     ],
     "waiting": [
@@ -264,8 +289,12 @@
   "newerRead": {
     "v": 1,
     "project": {"id": "landing-page", "name": "Example: SaaS landing page"},
-    "counts": {"waiting": 0, "paused": 1, "blocked": 1, "total": 2},
-    "chats": [{"id": "codex-a", "name": "Codex A"}],
+    "counts": {"waiting": 0, "ready": 1, "paused": 1, "blocked": 1, "total": 3},
+    "chats": [
+      {"id": "codex-a", "name": "Codex A", "access": "edit", "can": ["access.set"]},
+      {"id": "claude-a", "name": "Claude A", "can": ["access.set"]},
+      {"id": "claude-b", "name": "Claude B"}
+    ],
     "tasks": [
       {
         "id": "T-06",
@@ -275,7 +304,8 @@
         "agent": "codex-a",
         "can": ["task.answer"]
       },
-      {"id": "T-07", "title": "Switch the form to the real API", "status": "paused"}
+      {"id": "T-07", "title": "Switch the form to the real API", "status": "paused", "away": [{"name": "Mac Studio"}, {"why": "busy"}]},
+      {"id": "T-08", "title": "Browser QA and Lighthouse", "status": "ready"}
     ],
     "waiting": [
       {
@@ -350,6 +380,21 @@
     {"name": "no task to stop", "body": {"project": "landing-page", "action": "task.stop", "args": {}}},
     {"name": "a path for a task", "body": {"project": "landing-page", "action": "task.show", "args": {"task": "../../etc"}}}
   ],
+  "access": {
+    "commands": [
+      {"name": "a chat only looks", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "claude-a", "access": "readonly"}}},
+      {"name": "a chat changes files", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "claude-a", "access": "edit"}}},
+      {"name": "a chat may do everything", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "claude-a", "access": "full"}}}
+    ],
+    "invalid": [
+      {"name": "no chat", "body": {"project": "landing-page", "action": "access.set", "args": {"access": "readonly"}}},
+      {"name": "no access", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "claude-a"}}},
+      {"name": "a level nobody knows", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "claude-a", "access": "admin"}}},
+      {"name": "a level in other letters", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "claude-a", "access": "Full"}}},
+      {"name": "a list of levels", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "claude-a", "access": ["full"]}}},
+      {"name": "a path for a chat", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "../../etc", "access": "full"}}}
+    ]
+  },
   "results": [
     {"name": "done", "body": {"ok": true, "detail": "sent to codex-a"}, "read": {"ok": true, "detail": "sent to codex-a"}},
     {

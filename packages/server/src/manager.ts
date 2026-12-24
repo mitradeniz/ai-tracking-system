@@ -15,6 +15,7 @@ import {
   upsertTaskInFile,
   EventSchema,
   FILE_EXTENSION,
+  heldElsewhere,
   newEventId,
   nextTasksFor,
   parseProjectFile,
@@ -46,9 +47,15 @@ export interface ProjectHandle extends RegistryEntry {
   project: ProjectFile | null;
   issues: Issue[];
   mtimeMs: number;
+  /** What happened on this computer. */
   events: TrackEvent[];
+  /** What happened on other computers that have the project, as they signed it (cloud version). */
+  others: TrackEvent[];
   inboxDirs: string[];
 }
+
+/** All that happened to a project's tasks, wherever it did. */
+const allEvents = (h: ProjectHandle): TrackEvent[] => (h.others.length ? [...h.events, ...h.others] : h.events);
 
 export interface ProjectSummary {
   key: string;
@@ -93,6 +100,9 @@ export interface ChatFiles {
   tell: string;
   keyFile: string;
 }
+
+/** A task with this status is with a chat. */
+const isBusy = (status: string | undefined) => status === "dispatched" || status === "in_progress" || status === "blocked" || status === "review";
 
 export class ProjectManager extends EventEmitter {
   private handles = new Map<string, ProjectHandle>();
@@ -141,7 +151,7 @@ export class ProjectManager extends EventEmitter {
     this.timer = null;
   }
 
-  private async load(entry: RegistryEntry, existingEvents?: TrackEvent[]): Promise<ProjectHandle> {
+  private async load(entry: RegistryEntry, known?: Pick<ProjectHandle, "events" | "others">): Promise<ProjectHandle> {
     let text = "";
     let mtimeMs = 0;
     try {
@@ -153,13 +163,17 @@ export class ProjectManager extends EventEmitter {
         project: null,
         issues: [{ level: "error", path: "", message: `Cannot read ${entry.filePath}: ${(e as Error).message}` }],
         mtimeMs: 0,
-        events: existingEvents ?? (await this.store.readEvents(entry.key)),
+        ...(await this.happened(entry.key, known)),
         inboxDirs: [],
       };
     }
     const { project, issues } = parseProjectFile(text);
-    const events = existingEvents ?? (await this.store.readEvents(entry.key));
-    return { ...entry, project, issues, mtimeMs, events, inboxDirs: [] };
+    return { ...entry, project, issues, mtimeMs, ...(await this.happened(entry.key, known)), inboxDirs: [] };
+  }
+
+  /** The events of a project: the ones in memory, or what the files say. */
+  private async happened(key: string, known?: Pick<ProjectHandle, "events" | "others">): Promise<Pick<ProjectHandle, "events" | "others">> {
+    return known ? { events: known.events, others: known.others } : { events: await this.store.readEvents(key), others: await this.store.readOthers(key) };
   }
 
   private async checkFiles(): Promise<void> {
@@ -249,7 +263,7 @@ export class ProjectManager extends EventEmitter {
   }
 
   private summary(h: ProjectHandle): ProjectSummary {
-    const board = h.project ? computeBoard(h.project, h.events) : null;
+    const board = h.project ? computeBoard(h.project, allEvents(h)) : null;
     return {
       key: h.key,
       filePath: h.filePath,
@@ -283,12 +297,12 @@ export class ProjectManager extends EventEmitter {
   context(key: string): { key: string; filePath: string; project: ProjectFile; board: Board } {
     const h = this.get(key);
     const project = this.requireProject(h);
-    return { key, filePath: h.filePath, project, board: computeBoard(project, h.events) };
+    return { key, filePath: h.filePath, project, board: computeBoard(project, allEvents(h)) };
   }
 
   detail(key: string): ProjectDetail {
     const h = this.get(key);
-    const board = h.project ? computeBoard(h.project, h.events) : null;
+    const board = h.project ? computeBoard(h.project, allEvents(h)) : null;
     let project: Omit<ProjectFile, "state"> | null = null;
     if (h.project) {
       const { state: _state, ...rest } = h.project;
@@ -299,7 +313,7 @@ export class ProjectManager extends EventEmitter {
       project,
       issues: h.issues,
       board: board ? serializeBoard(board) : null,
-      events: [...h.events].sort((a, b) => (a.ts < b.ts ? -1 : 1)).slice(-2000),
+      events: [...allEvents(h)].sort((a, b) => (a.ts < b.ts ? -1 : 1)).slice(-2000),
       inboxDirs: h.inboxDirs,
       serverUrl: this.serverUrl,
     };
@@ -314,7 +328,7 @@ export class ProjectManager extends EventEmitter {
       const handle = await this.load(entry);
       // Import events embedded in the file (an exported snapshot) that the log does not have yet.
       if (handle.project?.state?.events.length) {
-        const known = new Set(handle.events.map((e) => e.id));
+        const known = new Set(allEvents(handle).map((e) => e.id));
         const fresh = handle.project.state.events.filter((e) => !known.has(e.id)).map((e) => ({ ...e }));
         await this.store.appendEvents(key, fresh);
         handle.events.push(...fresh);
@@ -369,12 +383,12 @@ export class ProjectManager extends EventEmitter {
 
   async reload(key: string): Promise<void> {
     const h = this.get(key);
-    let next = await this.load(h, h.events);
+    let next = await this.load(h, h);
     // An editor or another program may still be writing the file: read it again a moment later
     // before replacing a good plan with errors, so the board does not vanish for a second.
     if (h.project && !next.project) {
       await new Promise((resolve) => setTimeout(resolve, 300));
-      next = await this.load(h, h.events);
+      next = await this.load(h, h);
     }
     next.inboxDirs = h.inboxDirs;
     this.handles.set(key, next);
@@ -394,7 +408,7 @@ export class ProjectManager extends EventEmitter {
   async removeAgent(key: string, agentId: string, reassignTo?: string): Promise<ProjectSummary> {
     const h = this.get(key);
     const project = this.requireProject(h);
-    const board = computeBoard(project, h.events);
+    const board = computeBoard(project, allEvents(h));
     const holding = board.agents.find((a) => a.agent.id === agentId)?.holding ?? [];
     if (holding.length > 0) {
       throw new HttpError(409, `This chat is still working on ${holding.join(", ")}. Mark those tasks done, failed or reopened first.`);
@@ -413,8 +427,8 @@ export class ProjectManager extends EventEmitter {
   async removeTask(key: string, taskId: string): Promise<ProjectSummary> {
     const h = this.get(key);
     const project = this.requireProject(h);
-    const status = computeBoard(project, h.events).byId.get(taskId)?.status;
-    if (status === "dispatched" || status === "in_progress" || status === "blocked" || status === "review") {
+    const status = computeBoard(project, allEvents(h)).byId.get(taskId)?.status;
+    if (isBusy(status)) {
       throw new HttpError(409, `${taskId} is with a chat right now. Mark it done, failed or reopen it before removing it.`);
     }
     await this.editFile(key, (text) => removeTaskFromFile(text, taskId));
@@ -435,7 +449,11 @@ export class ProjectManager extends EventEmitter {
    * Replaces the plan of a project that has no tasks yet with a new file (the "Plan with AI" step
    * for an empty project). The project keeps its id and name.
    */
-  async replacePlan(key: string, text: string): Promise<ProjectSummary> {
+  replacePlan(key: string, text: string): Promise<ProjectSummary> {
+    return this.oneByOne(key, () => this.replaced(key, text));
+  }
+
+  private async replaced(key: string, text: string): Promise<ProjectSummary> {
     const h = this.get(key);
     const current = this.requireProject(h);
     if (current.tasks.length > 0) throw new HttpError(409, "This project already has tasks; add new ones one by one instead.");
@@ -460,7 +478,56 @@ export class ProjectManager extends EventEmitter {
     return this.summary(this.get(key));
   }
 
-  private async editFile(key: string, edit: (text: string) => string): Promise<void> {
+  private editFile(key: string, edit: (text: string) => string): Promise<void> {
+    return this.oneByOne(key, () => this.edited(key, edit));
+  }
+
+  private readonly edits = new Map<string, Promise<unknown>>();
+  /** One change of a project's file after the other: each is made to what the one before it wrote. */
+  private oneByOne<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const next = (this.edits.get(key) ?? Promise.resolve()).then(work);
+    this.edits.set(key, next.catch(() => undefined));
+    return next;
+  }
+
+  /** The project's file as it is on the disk. */
+  planText(key: string): Promise<string> {
+    return readFile(this.get(key).filePath, "utf8");
+  }
+
+  /**
+   * Writes a plan that another computer changed too (cloud/plans.ts). "work" makes it of the text that is there, or
+   * undefined: nothing to write. It is asked again when the file changed meanwhile, in an editor or by a chat.
+   */
+  editPlan(key: string, work: (text: string) => Promise<string | undefined>): Promise<void> {
+    return this.oneByOne(key, async () => {
+      const { filePath } = this.get(key);
+      for (let text = await readFile(filePath, "utf8"); ; ) {
+        const next = await work(text);
+        const now = await readFile(filePath, "utf8");
+        if (now !== text) {
+          text = now;
+          continue;
+        }
+        if (next === undefined || next === text) return;
+        await writeFileAtomic(filePath, next);
+        return this.reload(key);
+      }
+    });
+  }
+
+  /** Whether an event is here, of this computer or another. */
+  hasEvent(key: string, id: string): boolean {
+    return allEvents(this.get(key)).some((e) => e.id === id);
+  }
+
+  /** The tasks that are with a chat: they are not taken out of the plan. */
+  busyTasks(key: string): Set<string> {
+    const h = this.get(key);
+    return new Set(h.project ? computeBoard(h.project, allEvents(h)).tasks.filter((v) => isBusy(v.status)).map((v) => v.task.id) : []);
+  }
+
+  private async edited(key: string, edit: (text: string) => string): Promise<void> {
     const h = this.get(key);
     const text = await readFile(h.filePath, "utf8");
     let next: string;
@@ -552,19 +619,34 @@ export class ProjectManager extends EventEmitter {
     return this.addEvent(key, { type: "note", task: taskId, message: message.slice(0, 2000), issues }, "ui");
   }
 
-  async addEvent(key: string, input: Record<string, unknown>, source: EventSource): Promise<TrackEvent> {
+  /** The name of the computer a task was sent to that has not said yet whether its chat began it (cloud version). */
+  sentTo: (key: string, task: string) => string | undefined = () => undefined;
+  /** The person lets such a task go: they reopened it here. */
+  takenBack: (key: string, task: string) => Promise<void> = async () => undefined;
+
+  /** Refused while a chat on another computer has the task, or may have it: only that computer moves it on. Reopening it lets it go. */
+  refuseElsewhere(key: string, task: string): void {
+    const view = this.context(key).board.byId.get(task);
+    const asked = this.sentTo(key, task);
+    if (asked !== undefined) throw new HttpError(409, `${task} was sent to another computer (${asked}), and it is not known yet whether it began there. Wait for its answer, or take the task back first.`);
+    if (view && heldElsewhere(view.runtime)) throw new HttpError(409, `${task} is with a chat on another computer. Go on with it there, or reopen it here first: then this computer can take it.`);
+  }
+
+  /** "now": when it was, for one that is written down later than it happened. */
+  async addEvent(key: string, input: Record<string, unknown>, source: EventSource, now = new Date()): Promise<TrackEvent> {
     const h = this.get(key);
     const project = this.requireProject(h);
     const type = String(input.type ?? "");
     if (!UI_EVENT_TYPES.has(type)) throw new HttpError(400, `Unknown event type "${type}"`);
     const task = String(input.task ?? "");
     if (!project.tasks.some((t) => t.id === task)) throw new HttpError(400, `Unknown task "${task}"`);
+    // The person sets a status by hand. Another computer's chat has the task: what is written here would not count.
+    if (source === "ui" && !["note", "reopened", "approved"].includes(type)) this.refuseElsewhere(key, task);
     // Waiting for tasks that wait for it (through their waits or the plan) would leave all of them stuck.
     if (type === "blocked" && Array.isArray(input.waitingFor) && input.waitingFor.length) {
       const round = this.waitCycle(key, task, input.waitingFor.map(String));
       if (round) throw new HttpError(409, `${task} would wait in a circle: ${round.join(" → ")}. None of these would go on by itself; let the task that comes first in the plan go on instead.`);
     }
-    const now = new Date();
     const parsed = EventSchema.safeParse({
       id: newEventId(now),
       ts: now.toISOString(),
@@ -581,11 +663,28 @@ export class ProjectManager extends EventEmitter {
       source,
     });
     if (!parsed.success) throw new HttpError(400, parsed.error.issues.map((i) => i.message).join("; "));
+    if (source === "ui" && type === "reopened") await this.takenBack(key, task);
     await this.store.appendEvents(key, [parsed.data]);
     h.events.push(parsed.data);
     this.changed(key);
     this.emit("activity", { key, event: parsed.data, projectName: project.project.name });
     return parsed.data;
+  }
+
+  /**
+   * Takes what other computers did, as they signed it (cloud/others.ts). An event that is here already, from this
+   * computer or another, is not taken again. Returns how many were new.
+   */
+  async addOthers(key: string, events: TrackEvent[]): Promise<number> {
+    const h = this.get(key);
+    const known = new Set(allEvents(h).map((e) => e.id));
+    const fresh = events.filter((e) => e.origin !== undefined && !known.has(e.id) && known.add(e.id));
+    if (!fresh.length) return 0;
+    await this.store.appendOthers(key, fresh);
+    // Looked up again: the plan may have been read anew meanwhile.
+    this.handles.get(key)?.others.push(...fresh);
+    this.changed(key);
+    return fresh.length;
   }
 
   /** Records a report from an agent. Finds the project by id, by key, or by the task id. */
@@ -635,7 +734,7 @@ export class ProjectManager extends EventEmitter {
     }
 
     const project = target.project as ProjectFile;
-    const board = computeBoard(project, target.events);
+    const board = computeBoard(project, allEvents(target));
     const agent = report.agent ?? board.byId.get(report.task)?.runtime.agent ?? project.tasks.find((t) => t.id === report.task)?.agent;
     const next = agent ? nextTasksFor(board, agent).map((v) => ({ id: v.task.id, title: v.task.title })) : [];
     return { key: target.key, task: report.task, status: board.byId.get(report.task)?.status ?? "unknown", next };
@@ -734,7 +833,7 @@ export class ProjectManager extends EventEmitter {
 
   next(key: string, agentId: string): { tasks: { id: string; title: string }[]; prompt: string | null } {
     const project = this.requireProject(this.get(key));
-    const board = computeBoard(project, this.get(key).events);
+    const board = computeBoard(project, allEvents(this.get(key)));
     const tasks = nextTasksFor(board, agentId).map((v) => ({ id: v.task.id, title: v.task.title }));
     const first = tasks[0];
     return { tasks, prompt: first ? this.taskPrompt(key, first.id, agentId) : null };
@@ -743,7 +842,8 @@ export class ProjectManager extends EventEmitter {
   exportText(key: string, includeState: boolean): { fileName: string; text: string } {
     const h = this.get(key);
     const project = this.requireProject(h);
-    const text = serializeProject(project, includeState ? { events: h.events } : {});
+    // Whoever opens it has none of these computers: there it is all what happened.
+    const text = serializeProject(project, includeState ? { events: allEvents(h).map(({ origin: _origin, ...e }) => e) } : {});
     return { fileName: `${project.project.id}${FILE_EXTENSION}`, text };
   }
 

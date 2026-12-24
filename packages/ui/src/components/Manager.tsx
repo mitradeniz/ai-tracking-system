@@ -2,13 +2,14 @@ import { useEffect, useState } from "react";
 import { managerReviews } from "@aitrack/core";
 import { api, type ManagerApproval, type ManagerProvider, type ManagerRun, type ManagerSettings, type ManagerState } from "../api.ts";
 import { useI18n, type Key } from "../i18n.ts";
-import { askedOfManager, formatTime, localError, modelName, modelOption, type Model } from "../model.ts";
+import { agentName, askedOfManager, formatTime, localError, modelName, modelOption, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
 import { NewChatSettings } from "./NewChatSettings.tsx";
 import { useEyeHidden } from "./ManagerEye.tsx";
 import { CLI_NAME, GENERATORS, useProviders } from "./NewProject.tsx";
 import { waitingForYou } from "../waiting.ts";
+import { SettingsChanges } from "./SettingsChanges.tsx";
 import { ACTIONS, NotDone, Skipped } from "./ManagerNotDone.tsx";
 import { MessageImage } from "./ManagerChat.tsx";
 import { ManagerLook, RunTrail, runErrorText } from "./ManagerLook.tsx";
@@ -536,6 +537,7 @@ export function ManagerDialog({
       )}
       <ManagerNotes projectKey={key} notes={state.notes ?? []} onError={onError} />
       <FirstUp projectKey={key} tasks={model.runners?.settings.firstUp ?? []} onOpenTask={onOpenTask} onError={onError} />
+      <SettingsChanges changes={state.changes ?? []} nameOf={(chat) => agentName(model, chat)} />
       {(state.approvals?.length ?? 0) > 0 && (
         <section className="section">
           <h3 className="row">

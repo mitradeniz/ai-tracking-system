@@ -6,9 +6,10 @@
  * which is closed too when this computer's own keys are in the Keychain.
  */
 
-import { newContentKey, openContent, openGrant, parseSealed, sealContent, type Content, type ContentKey, type CryptoKeyLike, type PublicJwk } from "@aitrack/core";
+import { newContentKey, openContent, openGrant, parseSealed, sealContent, trustedSeal, type Content, type ContentKey, type CryptoKeyLike, type PublicJwk } from "@aitrack/core";
 import type { DeviceKey } from "./device-key.ts";
-import { readJson, writeSecretJson, type TrustStore } from "./trust.ts";
+import type { Revision } from "./plans.ts";
+import { isComputer, readJson, writeSecretJson, type TrustStore } from "./trust.ts";
 
 interface Own extends ContentKey {
   /** Every device this key was ever on its way to: whoever may have it. It only grows. */
@@ -27,6 +28,9 @@ interface Saved {
   /** Keys other devices gave this one: by project, then by the device whose content they open. */
   theirs?: Record<string, Record<string, ContentKey[]>>;
 }
+
+/** Where this computer's key for a project's plan stands: another one than for the board, as only computers get it. */
+export const planKey = (project: string) => `${project}/plan`;
 
 /** The place the file is closed for: no project of the hub's, so it opens as nothing else. */
 const HERE = "this-computer";
@@ -124,6 +128,12 @@ export class ContentKeys {
     await this.save();
   }
 
+  /** This computer's key as it is now, for what it wrote itself. */
+  async own(project: string): Promise<ContentKey[]> {
+    const m = (await this.all()).own?.[project];
+    return m ? [m] : [];
+  }
+
   /** A key another device gave this one. */
   async add(from: string, project: string, key: ContentKey): Promise<void> {
     const s = await this.all();
@@ -142,6 +152,9 @@ export class ContentKeys {
 interface Caller {
   call<T>(method: string, p: string, body?: unknown): Promise<T>;
 }
+
+/** An event as the hub gave it, opened. "seq" is its writer's own number, which the writer signed; "place" the hub's. */
+export type OpenedEvent<T> = Content<T> & { by: string; oid: string; place: number };
 
 /** Reads what the devices this one trusts published: opened, or not there at all. */
 export class HubReader {
@@ -186,18 +199,66 @@ export class HubReader {
     return got;
   }
 
-  /** Events after a number, opened; one that does not open is left out, and "last" goes past it. */
-  async events<T = unknown>(project: string, after = 0): Promise<{ events: Array<Content<T> & { by: string; oid: string }>; last: number }> {
+  /**
+   * A revision of the plan, the newest one or a certain one: opened when a computer that is trusted here wrote it, or
+   * this one. Null when the hub does not have it.
+   */
+  async plan(project: string, rev?: number): Promise<Revision | null> {
+    await this.trust.load();
+    const r = await this.client.call<{ rev?: unknown; body?: unknown }>("GET", `v1/projects/${project}/docs/plan${rev === undefined ? "" : `?rev=${rev}`}`).catch((e: unknown) => {
+      if (rev !== undefined && (e as { status?: unknown }).status === 404) return null;
+      throw e;
+    });
+    if (!r?.rev) return null;
+    if (!Number.isSafeInteger(r.rev) || (r.rev as number) < 0) throw new Error("the hub's answer about the plan makes no sense");
+    const s = parseSealed(r.body);
+    const at = { rev: r.rev as number, ...(s && { by: s.kid, n: s.n }) };
+    const mine = s?.kid === this.me.kid;
+    const known = s ? this.trust.get(s.kid) : undefined;
+    if (!s || !(mine || isComputer(known))) return { ...at, got: null };
+    const open = async () => {
+      const keys = mine ? await this.keys.own(planKey(project)) : await this.keys.theirs(project, s.kid);
+      return openContent(r.body, project, "doc:plan", (k) => (k === this.me.kid ? this.me.jwk : k === s.kid ? known?.jwk : undefined), (_k, id) => keys.find((x) => x.id === id));
+    };
+    let got = await open();
+    if (!got && !mine) {
+      await this.takeKeys(project);
+      got = await open();
+    }
+    return { ...at, got };
+  }
+
+  /**
+   * The next events after a place, opened; "last" is the place this page ends at, "end" the newest one the hub has.
+   * One that does not open is left out, and "last" goes past it. "closed": those that a device trusted here signed, and
+   * closed with a key this one does not have (yet).
+   */
+  async events<T = unknown>(project: string, after = 0): Promise<{ events: OpenedEvent<T>[]; closed: Array<{ by: string; key: string; place: number }>; last: number; end: number }> {
     await this.trust.load();
     const r = await this.client.call<{ events: Array<{ seq: number; oid: string; event: unknown }>; last: number }>("GET", `v1/projects/${project}/events?after=${after}`);
-    if (r.events.length) await this.takeKeys(project);
-    const events: Array<Content<T> & { by: string; oid: string }> = [];
+    let asked = false;
+    const events: OpenedEvent<T>[] = [];
+    const closed: Array<{ by: string; key: string; place: number }> = [];
     let last = after;
     for (const e of r.events) {
-      const got = await this.open<T>(e.event, project, `event:${e.oid}`);
-      if (got) events.push({ ...got, oid: e.oid });
+      if (!Number.isSafeInteger(e?.seq)) continue;
       last = Math.max(last, e.seq);
+      const slot = `event:${e.oid}`;
+      const s = await trustedSeal(e.event, project, slot, (k) => this.trust.get(k)?.jwk);
+      if (!s) continue;
+      if (!asked && !(await this.has(project, s.kid, s.key))) {
+        asked = true;
+        await this.takeKeys(project);
+      }
+      const got = await this.open<T>(e.event, project, slot);
+      if (got) events.push({ ...got, oid: e.oid, place: e.seq });
+      else if (!(await this.has(project, s.kid, s.key))) closed.push({ by: s.kid, key: s.key, place: e.seq });
     }
-    return { events, last };
+    return { events, closed, last, end: r.last };
+  }
+
+  /** Whether this device has a key another one closed something with. */
+  async has(project: string, from: string, key: string): Promise<boolean> {
+    return (await this.keys.theirs(project, from)).some((k) => k.id === key);
   }
 }

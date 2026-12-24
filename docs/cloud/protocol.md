@@ -131,7 +131,8 @@ place is refused by a reader that saw the newer one, and `at` is shown to the pe
 Each device has its own content key per project. It gives it to every device it trusts (`key.grant`
 records, kept by the hub) and makes a new one when one of them is no longer trusted. Whom it gave the key
 it writes down itself, before the grant goes out; the hub's list (`?given=1`) only says which grants to send
-again ([why](security.md#who-has-a-content-key)).
+again ([why](security.md#who-has-a-content-key)). For the [plan](#the-plan) and [what its chats ask](#what-the-chats-on-a-computer-ask)
+it has a second key, made and given in the same way, which only the computers among those devices get.
 
 Test vectors for records, boxes, content and files: `protocol/vectors/seal.json`.
 
@@ -170,7 +171,9 @@ The envelope's `body` is `{"box": …}`; in the box:
 | `manager.edit` | `id`, `text`, `images?`: changes a message the manager has not answered (one it is reading: its look starts over); it then counts as this key's | low |
 | `manager.unsend` | `id`: takes back a message it has not read | low |
 | `manager.image` | `id`: puts an image of the conversation on the hub for the asker; the result's `detail` is `{"file", "key"}` | low |
-| `access.set` | `access` | **high**: only from a *strong* key (one that asks for Face ID or a fingerprint each time it signs) |
+| `access.set` | `chat`, `access`: sets how much this chat may do, `readonly`, `edit` or `full` ([below](#a-chats-access)) | **high**: only from a *strong* key (one that asks for Face ID or a fingerprint each time it signs), and only where `policy.json` names it |
+| `task.take` | `task`, `chat`, and nothing else: a chat on this computer begins a ready task ([below](#a-task-for-another-computer)) | low; only from the **computer** that manages the project |
+| `task.decide` | as `task.answer`: the manager of the project answers a plain question of a chat on this computer ([below](#the-managers-answer)) | low; only from the **computer** that manages the project |
 
 `images` is a list of at most 6: `{"file", "key"}` for a new image (see *Files*), `{"id"}` for one the
 message already had.
@@ -186,6 +189,95 @@ computer takes, so newer commands are taken only when the file names them. A fil
 `projects`, or cannot be read, allows nothing but `ping`. `projects` also says [what the devices are told
 about](#which-projects-go-out). The outcome goes back to the sender and into the computer's own log
 (`~/.aitrack/cloud/commands.jsonl`).
+
+### A chat's access
+
+`access.set` sets the *Access* of a chat's run settings, as the person does it in the desktop app: `readonly` (it only looks),
+`edit` (it changes files in its folder) or `full` (everything this user can do on the computer). Examples, right and wrong ones: `access` in
+`protocol/vectors/phone.json`.
+
+- It goes to the computer the chat runs on: each computer has run settings of its own.
+- **Not in the default policy.** A computer takes it only when its `policy.json` names it. The file then has to name all that this
+  computer takes, as `allow` stands for the whole list:
+
+  ```json
+  {"allow": ["ping", "task.run", "task.reply", "task.handBack", "task.answer", "task.show", "task.later", "task.stop", "run.stop", "stop.all",
+    "manager.message", "manager.edit", "manager.unsend", "manager.image", "manager.stop", "task.take", "task.decide", "access.set"]}
+  ```
+
+- Without a *strong* key the answer is `strong`, also for less access than the chat has. A level that is none of the three, or no
+  `chat`, is `invalid`: it is never read as another level. A chat the project does not have is `gone`. One that the app does not run on this
+  computer, or that runs with a command of its own, is `refused`: the setting would change nothing there. One that runs on another computer (`runs: "elsewhere"` on the board) is `elsewhere`.
+- What the person locked in the chat's settings is locked against the manager, not against this command. Nothing but the access changes.
+- **What goes on now keeps the access it began with**: a run in the background until it ends, a Terminal window until it closes. The
+  answer's `detail` says so. Whoever takes a right away from a chat at work stops it too (`task.stop`), or closes its window.
+- **The phone** shows each chat's access from the [board](#board) and offers a change only where the board says `can` and the phone has its
+  *strong* key. Before the signature it says the project, the chat by name and id, the access now and the new one, and that what goes on now keeps
+  the one before. The access it names as the one now is the board's; what is signed is only the new one.
+- The change stands with those the person made in the app, marked as made from the phone, and the manager is told of it at its next looks.
+
+- **Not above the computer's own limit** ([below](#the-limit-of-a-computer)): more than that is `refused`, whatever the key is.
+
+### A task for another computer
+
+The computer that manages a project gives a ready task to a chat on another computer with `task.take`, when no chat of its own can have it
+now: the chat is not set up there, its account waits for a usage limit, or as many chats work there as may at once. A task that was begun stays with its
+computer: when what it waited for is done, only that computer is asked to go on with it.
+
+- **The command says which task and which chat, and no more.** One with anything else in it (an access, a folder, a text) is `invalid`. What the chat is
+  told is the plan that the computer it runs on has; which program, folder and access it runs with is set there.
+- **The other computer decides.** It takes the command only from a device that the person let in as a computer, and only from the one that, by its own look at
+  the lease, manages the project; else it is `refused` or `elsewhere`. It first takes the newest events and the newest plan. Then the task has to be ready and the chat
+  free, set up and within the limit, and automatic dispatch has to be on there. *Stop everything* on that computer turns that off, so nothing begins there after it.
+- **The answer** is signed like every result. `detail` is JSON: `{"event": "<id>"}`, the event with which it began there, or, with the code `busy`,
+  `{"why": "…", "until"?: "<time>"}`:
+
+  | why | |
+  |-----|---|
+  | `setup` | the chat is not set up to run there |
+  | `auto` | automatic dispatch is off there |
+  | `busy`, `full` | the chat is at work; as many chats work there as may at once |
+  | `limit` | its account waits for its usage limit, until then |
+  | `access` | the chat may do more than that computer lets other devices start |
+  | `main` | the task needs the person's sign-ins, and that is not the main computer |
+  | `apart` | it does not have the same plan or the same news, or the task is not ready there |
+  | `failed` | the chat could not be started; why stands in the app there |
+
+**One task, one computer.** Three things see to it:
+
+1. The managing computer writes down that it sent a task, and to whom, before the command goes out (`sent.json`). From then on it gives the task to nobody else and to no chat
+   of its own, also after a restart.
+2. An answer that does not come frees nothing: the other computer may have begun and gone off. The task goes on when that computer says no, when its events show what became
+   of it, or when the person takes it back. When the command can no longer be taken (a minute, and a minute for the clocks), the same computer is asked again; one that has begun says so and does
+   not begin twice.
+3. The other computer writes down that the task begins, puts that event on the hub, and reads what is new of the others, all before its chat starts. When the hub does not
+   take it within 15 seconds, or another computer had begun first, the chat does not start and the task is let go again.
+   When the app there closes before the chat starts, the task is let go at its next start; when the chat may have
+   started, it waits for the person.
+
+When another computer begins to manage the project meanwhile, there is no gap either: the one that begins a task asks the hub once more, after its event is there, whether
+the sender still manages the project, and does not begin when it does not. And whoever takes over reads what the others did up to that moment before it gives anything out.
+
+**When no computer takes it**, it waits in the plan as before, and the card and the task say why, for each computer; the phone too, from [`away`](#board) in the board. One that is off, or does not answer a signed `ping` within 8 seconds, is
+sent nothing. It is asked again when it is on; one that said no after a minute, then less and less often, up to every five minutes, and at once when something happens there.
+
+**Tasks that need the person's sign-ins** (a store, a console in the browser) have the tag `needs-sign-in`. Only the *main* computer takes them: the person chooses it in Settings → Cloud, or with
+`aitrack cloud main yes`. A computer that is not the main one does not start them itself either, as long as it trusts another computer. Without another computer the tag changes nothing.
+
+### The limit of a computer
+
+`computer.json` in the cloud folder says the most that other devices may let a chat do there, `access`: `readonly`, `edit` or `full` (the default), and whether it is the `main` computer. It is set at the computer:
+in Settings → Cloud, or with `aitrack cloud access edit`. **No command changes it**, and it is not told to others. A file that cannot be read, or says something else, is taken as `readonly`
+and not the main computer.
+
+| what comes from another device | with the limit |
+|---|---|
+| `task.take` from another computer | a chat whose access is above the limit does not begin (`access`); one that runs with a command of its own counts as `full`. It is never started with less than it has: the person set that for a reason |
+| [`access.set`](#a-chats-access) from the phone | sets a chat to the limit at most. So the phone cannot lift a chat over the limit; nor can it lift one that is within it to make another computer's task do more than the limit |
+| `access.set` from another computer | never taken: it asks for a *strong* key, and a computer has none |
+| `task.run`, `task.reply` and the others from the phone | as before: the chat works with the access it has. The person who set the chat up decided about that |
+
+Together: the phone can change a chat's access up to the limit, and from then on tasks that other computers send run with that. The limit is what holds for both, and only the person at that computer changes it.
 
 ### A message to the manager
 
@@ -224,7 +316,8 @@ answers `elsewhere` and does nothing.
 - `busy` while the chat is at work or its window asks something: the question is still there afterwards.
   Finished work is approved, and an option of a window picked, also then.
 - What waits with `strong` gives a chat a right it does not have. Picking an option there needs a *strong* key,
-  like `access.set`; the computer decides that from the question, never from the command.
+  like `access.set`; the computer decides that from the question, never from the command. It takes one only while it manages the
+  project itself, so that what the person read came from it ([why](#what-the-chats-on-a-computer-ask)); else the answer is `strong`.
 - While a chat asks for a right in the background, words to it need a *strong* key too (`strong`): in `task.reply`, and in
   `task.answer` to any of its questions. It would go on with a "yes" in any words. Refused steps do not count here: they stay
   refused whatever is written.
@@ -294,7 +387,8 @@ the person wrote, and shows the next board. Sending `task.answer` again is safe.
   says which ones).
 - An approval from a computer passes on that the new device may change devices, but not `strong` itself: a
   key that is not strong cannot bring in a strong one. For `access.set` and strong answers on another
-  computer the person confirms the phone's key there (`aitrack cloud trust <code> --strong`).
+  computer the person confirms the phone's key there (`aitrack cloud trust <code> --strong`). Strong answers count there while it
+  manages the project ([why](#what-the-chats-on-a-computer-ask)).
 - The hub applies the same rule to its registry (by the `kind` and `strong` of the signed approval), so it
   does not carry out what the computers would refuse. The computers do not rely on that. A refused envelope
   is not kept and not passed on.
@@ -313,7 +407,7 @@ the person wrote, and shows the next board. Sending `task.answer` again is safe.
 - **A revocation is stronger than an approval, whatever the times in them.** They are from the clocks of
   different devices, up to 6 minutes from the order they were signed in. So a key that was taken out, by a revocation or
   by the person, is never brought back by an approval, whenever that was signed; the hub does not let such a key
-  in again either. Only the person brings it back on this computer, with its code. A revocation then leaves it
+  in again either, as long as it [lists it](#what-the-hub-keeps). Only the person brings it back on this computer, with its code. A revocation then leaves it
   only when it is more than 6 minutes older than that. One that is signed "in the future" counts at once.
 - **A trust list that cannot be read** (`trust.json`, or the phone's) is not an empty one: it would no longer
   know who was taken out. Nobody is trusted then and nothing changes the file by itself; `aitrack cloud status`,
@@ -342,8 +436,9 @@ The manager and automatic dispatch of a project run on the device that holds its
 by a clock that never goes back. Without the hub, a computer goes on only when no other device asked for
 the lease in the last day (the hub names them as `seekers`). A computer whose key or settings for the hub (`config.json`)
 cannot be read does the same: it was set up, so it does not take itself for the only one. Its role stands in `lead.json` too, and
-counts then. Only the lead publishes the project's
-documents; events come from the computer they happened on. The hub writes down who holds a lease: after a restart
+counts then. While other computers are trusted and the hub is there, a computer also has to know
+[what they did](#events-of-other-computers), and the newest [plan](#the-plan), before it goes on as the lead: else it would send
+out again what is done there, or by an older plan. Only the lead publishes `board` and `manager`; each computer writes the plan, and events come from the computer they happened on. The hub writes down who holds a lease: after a restart
 the holder has it for its 30 seconds once more, so that no other computer gets it while the first still counts on it.
 
 ## Documents a computer publishes
@@ -353,12 +448,15 @@ Closed as above. A computer publishes, when they change:
 - `board`: what every task is doing and what waits for the person, computed by the app's own rules, so the
   phone shows it without them (below).
 - `manager`: `{v, enabled, provider, running, live?: {startedAt, acting?}, log: [{id, state, trigger, startedAt, endedAt?, message?, reply?, summary?, error?}], left: [{task, message}], queued?}`; a run has `messages: [{id, text, at, images?, edited?, brief?}]`, and `queued` lists the messages it has not read.
-- `plan`: the plan itself (next step). Its full history is kept; other documents keep their last 10 revisions.
+- `plan`: [the plan itself](#the-plan), when another computer has the project too. Its full history is kept, as far as there
+  is [room](#what-the-hub-keeps); other documents keep their last 10 revisions.
+- `chats-…`: [what its own chats ask](#what-the-chats-on-a-computer-ask), when it trusts another computer. `board` and `manager`
+  come from the computer that manages the project; this one comes from each.
 
 ### Which projects go out
 
 Every project the computer has, unless `policy.json` names some in `projects`: then only these, by the same list
-that commands go by. Of the others no event, board or conversation goes out. What a phone would go on showing of
+that commands go by. Of the others no event, board, conversation or plan goes out, and no plan is taken from the hub. What a phone would go on showing of
 one that was left out later is replaced, by the computer that manages it, with an empty `board` and `manager`,
 within about 10 seconds; the revisions before that go when the hub [drops them](#what-the-hub-keeps), and its
 earlier events stay. The hub still learns the project's id, for the lease that keeps two computers from managing it
@@ -367,19 +465,176 @@ the hub stays, and the app says so.
 
 ### Events
 
-An event is `{id, type, task?, agent?, ts?, source?}`: what happened to which task, when, by which chat, and
-whether a run, a hook or the app wrote it. **Nothing that anybody wrote is in it**: every device the
+An event is `{id, type, task?, agent?, ts?, source?, waitsFor?, prev?}`: what happened to which task, when, by which
+chat, whether a run, a hook or the app wrote it, and the tasks a blocked one waits for (their ids). **Nothing that anybody wrote is in it**: every device the
 computer trusts can open events, and no device shows them today; the phone has its texts from `board`, cleaned. The
 fields are named one by one in `eventDoc` (`packages/server/src/cloud/node.ts`), so one that comes later stays on the
-computer until somebody lets it out. A computer that needs more of another one's events will need a key that only
-computers get. Versions until December 2026 sent events whole:
+computer until somebody lets it out. Versions until December 2026 sent events whole:
 [what to do about those](deploy.md#events-of-earlier-versions).
+
+`seq` in the closed part is the computer's own number of the event (it grows, with gaps), and `prev` the number of the
+one it sent before: `0` for the first, left out when it does not know. `oid` is the event's `id`. When a computer is
+trusted that cannot open what was closed with an earlier key, the project's events go again, with `oid`
+`<how often>.<id>`; `id` stays, so whoever has the event knows it.
+
+### Events of other computers
+
+A computer takes the events of the other computers it trusts into its own board (`packages/server/src/cloud/others.ts`),
+after each connection before it manages anything, and when the stream says `event` or `key`:
+
+- **Whose**: of keys the person said are computers (`kind: "node"`, by a typed code or a signed approval). Not a phone's,
+  nor those of a computer that was not confirmed as one or was taken out. What came before it was taken out stays.
+- **What**: only the fields above; `ts` counts at the latest as when the event was signed. An `id` that is there already
+  is passed over. They are kept beside this computer's own (`events/<project>.others.jsonl`) and never sent on.
+- **Which count**: a task is with the computer that began it until it is done, failed or reopened. Meanwhile only that
+  computer's events say how it goes, but for `reopened` and `approved` of the person in the app (`source: "ui"`), from
+  any computer. After that any may begin it. The rule is `counts` in `packages/core/src/board.ts`; each computer comes
+  to the same board by it. To go on with a task elsewhere: reopen it, then send it there.
+- **Gaps**: when `prev` names a number that did not come, events are missing. They are asked for again from the last one
+  before the gap: at once, with each connection and every hour. What stays missing, or closed, is said in the app.
+  When the hub's `last` is lower than what was read, its numbers began anew and all is read again.
+- **Who is on**: the hub does not list who is connected. A computer sends the ones whose events it has a `ping` a
+  minute and shows by `delivered` whether they are.
+
+Events have no words in them. What a chat asks comes in a document (next), with what it wrote last when the manager may answer it;
+what else it writes stays on the computer it was written on.
+
+### What the chats on a computer ask
+
+Each computer writes one document per project for the person's other computers (`packages/core/src/asks.ts`,
+`packages/server/src/cloud/asks.ts`):
+
+`{v: 1, tasks: [{id, status, agent?, at?, answer?, manager?, last?}], waiting: […], fill}`
+
+- **Name**: `chats-` and the first 32 hex digits of the SHA-256 of its device id. It counts only when that device signed it
+  and is a computer trusted by the reader.
+- **Key**: the writer's second key, the one of the [plan](#the-plan), which no phone gets. A computer that is taken out opens
+  nothing that is written afterwards.
+- `tasks`: the tasks its own chats have (`dispatched`, `in_progress`, `blocked`, `review`, `failed`). `answer`: this computer
+  takes `task.answer` for it now, by its state and its `policy.json`. `manager`: it takes `task.decide` too
+  ([which questions](#the-managers-answer)); only then `last` has what the chat wrote last, cleaned, as the question may be about that.
+- `waiting`: entries as in [`board`](#board), by the same rule and cleaned in the same way. **What is `strong` comes without
+  `choices`, always**: it is seen everywhere and answered on the computer the chat runs on.
+- **When**: as the board, about 3 seconds after something changed. `at` is in it, so it changes with all that its chats do and not only
+  when one asks; `fill` makes it as long as the next 4 KB. Nothing is written while no other computer is trusted. For a project that
+  `policy.json` leaves out, an empty one takes the place of what was there.
+- **Who reads it**: the other computers, with each connection, when the stream says that it changed, and when a `key` comes.
+
+A reader shows an entry only while its own board says the same: the task is with that computer, with that chat and in that status.
+It cleans the texts once more, and leaves out the `choices` of what is `strong` whatever the document says. Of a task that `failed`
+there it takes only why.
+
+The computer that manages the project puts the entries into its `board`, but those that its manager answers. Such a task has `computer`,
+`shown: "needs_you"` and `can: ["task.answer"]`, and the phone sends the answer to that computer, not to the writer of the board.
+
+**The answer** is [`task.answer`](#the-task-screen), from the phone or from another computer, signed for the computer the chat runs on.
+It names the question by its `id`, so an answer to one that was closed or has changed does nothing (`gone`). Another computer
+sends a `ping` first and nothing more when no answer comes within 8 seconds: nothing waits on the hub for a computer that is off.
+When it does not hear what became of an answer it says so; sent again, the same answer is still taken once.
+On a computer that does not manage the project no key counts as *strong* for a question or a message: what the person read there
+came from another computer's board.
+
+#### The manager's answer
+
+The manager works on the computer that manages the project. There it is also shown the plain questions of chats on the other computers. It
+answers one with `task.decide`, which takes what `task.answer` takes and is sent in the same way, and does nothing else about such a task.
+
+- **Only plain questions**: `decision`, answered in words or with an option. Not what is `strong` or has a `need`, a sign-in, finished
+  work, a failure, or a question whose words are about a permission, full access, a folder to trust, an account, a sign-in or a secret
+  (`onlyPersonGives` in `packages/core/src/person.ts`; rather once too often). A task is the manager's only when all it asks is plain, its chat asks for
+  no right in any task, and nothing of it was cut or taken out.
+- **Not what the person keeps**: a task they work on with its chat themselves, one they stopped or put off, one whose chat they just
+  asked how it goes.
+- **Both computers check.** The one the chat runs on marks such a task with `manager`. The other one looks at the question again before its
+  manager sees it. When the answer comes, the first one goes by what waits there then: `refused` when it is not such a question.
+- **Only the manager of the project.** The command counts from a device that the person let in as a computer, and only while that one holds
+  the lease, by what this computer knows and by what the hub says at that moment; else it is `elsewhere`. From a phone it is `refused`.
+- **Once.** It names the question by its `id`. Whoever answers first, the person or the manager, closes it; the other answer finds nothing (`gone`).
+- The chat gets it as the manager's words: the task does not become the person's, and its history says what the manager answered.
+- The question waits for the person when the manager leaves it to them (`note` says why), when three answers in a row did not arrive, when the manager
+  is off, and with a computer whose version or `policy.json` does not know `task.decide`. Whether the manager is on is the setting of the computer that manages the project.
+
+### The plan
+
+The plan of a project is one document that all its computers write (`packages/server/src/cloud/plans.ts`,
+`packages/core/src/plan-merge.ts`). Each has a copy, its `.aitrack` file. Without another computer that is trusted here nothing
+goes out, and without a hub the file is all there is.
+
+A revision holds `{v: 1, has, to, plan}`:
+
+- `plan`: the project file without what belongs to one computer: `$schema`, `state`, `project.id`, `settings.repoPath` and
+  `settings.inboxDir`. Those stay in each computer's file as they are.
+- `has`: `{<device id>: seq}`, for each computer the newest of its revisions that is in this one, its writer's own too.
+- `to`: the computers its writer gave the key to.
+
+**Reading.** Only a revision signed by a computer counts (the rule for [events](#events-of-other-computers)), closed with a key
+that only computers get. What is in the file here, compared with the newest revision both sides had, is what changed here:
+also a change made in an editor, by a chat or without a connection. It is put on top of the new revision and sent with that as
+its `base`; on `409` the same again. The rules of the plan are checked by the computer that changes it, never by the hub.
+
+**What goes together**: changes of different things, of different fields of one thing, and what either added to or took out of a list
+(what a task waits for, its prompts). **What is asked**: one field in two ways, something changed here and removed there, a new
+thing under an id that is taken, and what would break a rule of the plan. The other version stays in the plan then, on both
+computers, and the change made here waits, with both versions, on the computer it was made on until the person chooses there. It is kept in
+`cloud/plans/<project>.json` and shown without a connection too. A task that a chat works on is not taken out by another computer's change; it goes
+back to the others.
+
+**Which one is newer** `has` says, not the hub's number:
+
+- It has what this computer sent or took last: a change on top of that.
+- This computer has it already: an older one that was put back. Nothing is taken from it, and the plan here is written again.
+- Neither: its writer could not read what is here, or the hub kept it back. The newest earlier revision that both have is
+  the common one then. If there is none, everything in either stays in, and only what differs is asked. So nothing that is
+  missing in a revision is taken for removed.
+
+A revision that cannot be opened, or whose plan has errors here, is not written over: the app says so and waits. One of a
+device that was taken out is passed over, and the change goes on top. The newest revision is written once more by a computer that can
+read it when its writer was taken out, or when a computer that is trusted here is not in `to`. Two plans of one id that
+share no task are left alone until the person says that they are one project.
+
+### Opening a project that is not here
+
+A computer without a copy of the project file makes one from the hub (`packages/server/src/cloud/open-project.ts`; *Projects
+on your other computers* in the app). There is no message for it: it reads `GET /v1/projects` and of each project that is
+not open here the newest [plan](#the-plan). The hub gives an id and no more; the name shown is the one in the plan.
+
+It can be opened only when the plan counts and opens here, by the rules above. Otherwise the app says which it is, and
+what to do:
+
+| | |
+| --- | --- |
+| `policy` | `policy.json` [names other projects](#which-projects-go-out). Its plan is not asked for. With one that cannot be read there is no list at all |
+| `none` | no computer has put its plan there: one does once it trusts another computer |
+| `untrusted` | the newest plan is not from a computer trusted here. An older one is not used in its place |
+| `closed` | it is, but does not open: its key was not given to this computer (yet) |
+| `errors` | it has errors here, or parts this version does not know |
+
+The person shows the code folder, and the file `<id>.aitrack` is written into it, with this folder as `settings.repoPath` and
+the id on the hub as `project.id`; nothing else in it is from a computer. All of the above is looked at again in that
+moment. A file is only ever made: when that name is taken, or a file in the folder is this project already, nothing is
+written and the app says which file it is. From then on it is a copy like every other. The code does not come with it.
+
+A hub that keeps the newest plan back can have an older one opened, as this computer has nothing to compare it with. It
+is replaced once the hub shows the newer one, and nothing goes out in between unless something is changed here.
 
 ### `board`
 
-`{v, project: {id, name}, counts, chats?: [{id, name}], tasks: […], waiting?: […]}`. Example with every field:
+`{v, project: {id, name}, counts, chats?: […], tasks: […], waiting?: […]}`. Example with every field:
 `protocol/vectors/phone.json`. Written by `packages/server/src/cloud/board.ts`, by the rule in
-`packages/core/src/needs.ts`. Not there yet: a task's `computer` (computers do not share one board).
+`packages/core/src/needs.ts`. A task whose chat is on another computer has `computer`, and in `can` at most `task.answer`. What it
+asks is in `waiting` when that computer [says it](#what-the-chats-on-a-computer-ask); an older version does not.
+
+A chat:
+
+| field | what |
+|-------|------|
+| `id`, `name` | as in the plan |
+| `access?` | what it may do from its next run on, on the computer that wrote the board: `readonly`, `edit` or `full` |
+| `runs?` | in place of `access`, why that computer's setting says nothing of the chat: `manual` (nothing on that computer runs it), `custom` (a command of its own does, which has no levels) or `elsewhere` (it runs on another computer: the tasks it has now are all there, or it has none, its last one was there and nothing on this one runs it) |
+| `can?` | `["access.set"]` where this computer's policy names [that command](#a-chats-access) and the setting has an effect. Left out: the phone shows no button |
+
+With neither `access` nor `runs` the computer's app is older: the phone shows nothing about access then. A level or a reason the reader does
+not know is left out, the chat's name stays, and nothing is offered. So an app from before `elsewhere` shows nothing about the access of such a chat.
 
 A task:
 
@@ -394,7 +649,24 @@ A task:
 | `at?` | when something last happened to it |
 | `later?` | `{at, by: person\|manager, note?}`: held back until then |
 | `computer?` | the device id of the computer its chat is on, when it is not the writer |
+| `away?` | why it is `ready` and waits for a chat on another computer: `[{why?, name?, until?}]`, one for each computer (at most 10), the one its chat worked on last first. More below |
 | `can?` | the commands that do something for this task now, of the ones this computer's policy lets through. The phone shows buttons for these and no others; the computer checks again when one comes |
+
+In `away`, `why` is one of `AWAY_WHY` (`packages/core/src/computers.ts`): what the other computer [answered](#a-task-for-another-computer) (`setup`, `auto`,
+`busy`, `full`, `limit`, `access`, `main`, `apart`, `failed`), or what the one that manages the project knows itself:
+
+| why | |
+|-----|---|
+| `asked` | it was sent there, and no answer has come yet |
+| `sent` | it began there, and the news of it are on their way |
+| `off` | that computer is off, or does not answer |
+| `refused`, `old` | it takes no tasks from this one; its app does not know the command |
+| `hub` | the computer that manages the project had no connection. It has no `name` |
+
+`name` is what the person calls that computer on the one that wrote the board (no device id goes in), `until` the time of a `limit` when it is known. With `asked` or
+`sent` the task has no `can`: the computer would refuse to begin it here or to hold it back until it is known what became of it. The field is only shown; no command goes
+with it. A `why` that the reader does not know is left out and the entry stays: the phone says then that this computer cannot take the task now. An entry or a field that
+cannot be read does not take the task with it. Without `away` nothing is said: the task waits for no other computer, or the computer's app is older. A phone from before it leaves it out.
 
 `waiting` is what only the person can move on, oldest first, at most 50. It is the desktop app's *Needs you*:
 one rule, worked out by the computer and never by the phone. A task may be in it more than once (a question
@@ -424,12 +696,12 @@ app goes by the same (`packages/core/src/asked.ts`), also with the cloud off.
 
 **No blind yes.** What is `strong` has `choices` only when `question` or `detail` says exactly what they allow.
 When that is cut, or cannot be said without something that never goes in, there are none, and it is answered at
-the computer. Today only two sorts have them: the command that a chat's Terminal window asks for, when the app
+the computer. On another computer's board it never has them. Today only two sorts have them: the command that a chat's Terminal window asks for, when the app
 reads that question in the window itself, and a permission that the chat named with its value. Refused steps, a
 sandbox the app only guessed, full access and trust in a folder have none. Options that would read the same
 once a path is cut are left out too, also when nothing is `strong`.
 
-**What never goes in**, here, in the texts of `manager` and in the `detail` of a command's result: prompts, the plan's texts (a task's description, instructions, acceptance), the `fix` of
+**What never goes in**, here (what a phone can open), in the texts of `manager` and in the `detail` of a command's result: prompts, the plan's texts (a task's description, instructions, acceptance), the `fix` of
 a problem, what an option tells the chat (`reply`), environment variables and keys. A path on the computer in
 somebody's words is cut to its last part, and `•••` stands where a value or a key was. They are found by how they
 look (`packages/server/src/cloud/words.ts`), before the text is cut to its length: a second line behind the
@@ -438,7 +710,7 @@ encryption, not a promise that every secret is known as one. Only what the perso
 
 What waits is part of `board` and not a document of its own: a question and its task are always of the same
 moment and under one signature, and the hub, which sees documents' names and when they change, does not learn
-when something waits for the person.
+when something waits for the person. The same goes for the document each computer writes for the others.
 
 ### Old and new versions
 
@@ -475,13 +747,13 @@ device taken out meanwhile gets none.
 | method and path | who | what |
 |-----------------|-----|------|
 | `GET /health` | anyone | `{ok, hub, version}` |
-| `POST /devices` | anyone (rate limited) | register `{name, kind: node\|app\|browser, jwk, enc, strong?, setupCode?}` (`enc`: its `device.enc` record). With the setup code (first device only, a computer or a strong key; 409 for others, and the code stays valid): active owner. Otherwise pending until `pairUntil` (10 minutes); 429 when 5 from this address wait, or 20 in all; where a device of this hub is signed in from, only the 5 count. A network of IPv6 (/48) is one address. The body of this and the two below: at most 16 KB |
+| `POST /devices` | anyone (rate limited) | register `{name, kind: node\|app\|browser, jwk, enc, strong?, setupCode?}` (`enc`: its `device.enc` record). A name has at most 80 characters, the record 4 KB. With the setup code (first device only, a computer or a strong key; 409 for others, and the code stays valid): active owner. Otherwise pending until `pairUntil` (10 minutes); 429 when 5 from this address wait, or 20 in all; where a device of this hub is signed in from, only the 5 count. A network of IPv6 (/48) is one address. The body of this and the two below: at most 16 KB |
 | `POST /auth/challenge` | active device | `{kid}` → `{challenge}` (1 minute) |
 | `POST /auth/session` | active device | `{envelope}` of type `auth` for the hub's id with `{challenge}` → `{token, exp}` |
 | `DELETE /auth/session` | session | sign out: its streams end too |
-| `GET /devices` | session | the registry, with each approval and revocation envelope and who approved it (`approvedBy`, the hub's word) |
-| `POST /devices/approve` | session | `{envelope}` of type `device.trust` signed by the session's device; must match the key, kind and strength that registered. 403 unless the signer is a computer or has a strong key |
-| `POST /devices/revoke` | session | `{envelope}` of type `device.revoke`. 403 unless the signer is a computer, has a strong key or names itself; 409 when no active device, or none that may approve others, would be left. → `{kid, state, revoked: [ids]}`: those it let in go with it, each with a `device` event of its own that carries this envelope. For a device that is out already nobody goes (`revoked: []`): the others are told, and the hub keeps this envelope only when it has none for that device, or one whose signer was taken out since |
+| `GET /devices` | session | the registry, with the approval and revocation envelopes that [it keeps](#what-the-hub-keeps) and who approved each device (`approvedBy`, the hub's word) |
+| `POST /devices/approve` | session | `{envelope}` of type `device.trust` signed by the session's device; must match the key, kind and strength that registered; at most 4 KB, with a name of at most 80 characters. 403 unless the signer is a computer or has a strong key; `507` when [too many devices](#what-the-hub-keeps) are in |
+| `POST /devices/revoke` | session | `{envelope}` of type `device.revoke`, at most 4 KB. 403 unless the signer is a computer, has a strong key or names itself; 409 when no active device, or none that may approve others, would be left. → `{kid, state, revoked: [ids]}`: those it let in go with it, each with a `device` event of its own that carries this envelope. For a device that is out already nobody goes (`revoked: []`): the others are told, and the hub keeps this envelope only when it has none for that device, or one whose signer was taken out since. Commands of the devices that go, and those that wait for them, are deleted |
 | `GET /projects`, `PUT /projects/{id}` | session | list; create or rename `{name}` (`id`: `[a-z0-9][a-z0-9-]{0,63}`, the plan's `project.id`); `507` past 200 projects ([some make room](#what-the-hub-keeps)), or 100 made by this device |
 | `POST /projects/{id}/events` | session | `{events: [{oid, event}]}` (≤ 500, each ≤ 128 KB, closed and signed by the sender for `event:<oid>` of this project: anything else is refused); numbered in arrival order and saved together, all or none; the same `oid` from the same device is kept once, as long as it is there. `429` past 6,000 events of a device at once, or 3,000 a minute: the rest later |
 | `GET /projects/{id}/events?after=&limit=` | session | `{events: [{seq, at, origin, oid, event}], last}`: about 2 MB at a time, ask again until `last`. `seq` grows, with gaps where [older ones were dropped](#what-the-hub-keeps) |
@@ -503,12 +775,21 @@ Copies, up to a limit: the computers have the events, and write the documents an
 
 | what | at most |
 |------|---------|
+| devices | 500, besides those that wait for approval. When all places are taken, the devices that were taken out first make room, but for those that a device which is still in goes back to: who let it in, who let in or took out that one, and so on. When only such are left, no more are let in (`507`) until some are taken out |
 | projects | 200, and 100 made by one device. When all places are taken, a project makes room in which only devices that were taken out have anything (made it, wrote an event or a revision, gave a key), the one with the least in it first |
 | events of a project | 64 MB and 50,000; past that the oldest go, first of the device that wrote the most |
 | documents of a project | 16, with 32 MB of revisions; past that the older revisions go, never the last one of a document. Of all but `plan`, 10 to 100 revisions in any case |
 | all projects together | 1 GB and 400,000 events; the project that takes the most gives first |
 | files that wait to be taken | a day; 50 and 64 MB of one device, 200 and 256 MB in all. Nothing makes room for a new one: the answer is `507` until some are taken |
 | a device at a time | 8 streams (the oldest ends for a new one), 64 MB of memory for its streams and the requests being answered (`429`; one request alone always passes), 16 MB of commands, 4,000 keys given. What is sent or read counts four times, which is about what the hub needs to check and save it; a stream counts 512 KB, and what waits for it |
+
+Of a device that was taken out the list keeps its id, key, name, times and its revocation; not its `enc`, and its approval only
+as long as something that it signed still counts (it let in a device that is in, or took one out). So a computer that was off
+meanwhile can still check each signature that counts, and trusts nobody that it would not trust by the whole list. A device that is
+no longer in the list is not in: it can register like any stranger, and needs an approval with its code like one. A computer that did
+not hear in time that it was taken out may go on listing it; it gets nothing from the hub all the same.
+
+A project that made room and is made again is a new one: its events begin at 1. A stream that is open sends them from the first on.
 
 A document whose last revision is from a device that was taken out also makes room: nobody takes it from there any
 more. When nothing older is left, the answer is `507` and what is there stays.

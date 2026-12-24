@@ -9,7 +9,7 @@ import { waitingNow } from "../src/cloud/board.ts";
 import { taskActions } from "../src/cloud/tasks.ts";
 import { startServer, type GenerateJob, type RunningServer } from "../src/index.ts";
 import type { DetectedProvider } from "../src/runners/env.ts";
-import { ACTION_KEYS, localTime, MAX_NOTES, Supervisor, type ManagerActionType, type ManagerRun } from "../src/runners/supervisor.ts";
+import { ACTION_KEYS, localTime, MAX_NOTES, namesId, namesTask, Supervisor, type ManagerActionType, type ManagerRun } from "../src/runners/supervisor.ts";
 import { until } from "./hub.ts";
 
 // What a message to the manager may ask for, by the key that signed it: every action of the manager, asked for
@@ -57,7 +57,7 @@ let stopped: Set<string>;
 let reply: ReturnType<typeof vi.spyOn>;
 let start: ReturnType<typeof vi.spyOn>;
 
-const tasks = () => taskActions({ manager: app.manager, runs: app.runs, state: (k) => ({ ...app.manager.context(k), runners: app.runs.state(k), manager: app.supervisor.state(k) }) });
+const tasks = () => taskActions({ manager: app.manager, runs: app.runs, state: (k) => ({ ...app.manager.context(k), runners: app.runs.state(k), manager: app.supervisor.state(k) }), changed: (k, lines) => app.supervisor.personChanged(k, lines) });
 /** The commands of a phone, done by the app as `src/index.ts` does them. */
 const actions = (): NodeActions => {
   const none = async () => "ok";
@@ -683,6 +683,19 @@ describe("what the person says to a chat from the phone", () => {
     expect(did((await own({ actions: [{ type: "approve", task: "T4" }, { type: "settings", atOnce: 1 }, { type: "tune", chat: "a", effort: "low" }, { type: "tune", chat: "b", effort: "low" }] })).run)).toEqual(["approve:true", "settings:true", "tune:false", "tune:true"]);
   });
 
+  it("nor on a task they name in small letters, or by its title", async () => {
+    await app.manager.saveTask(key, { id: "T4", title: "Giriş Sayfası", agent: "b" } as never, "update");
+    const { done: _d, ...rest } = STRONG.approve!;
+    for (const words of ["t4 tamam, onayla", "GİRİŞ SAYFASINI onayla", "giris sayfasi is fine, approve it"]) {
+      await finished("T4", "b");
+      await blocked("T1", "a", colour);
+      await tells(everyday, "T1", words);
+      expect(did((await own({ actions: [{ type: "approve", ...rest.action }] })).run), words).toEqual(["approve:false"]);
+      expect(app.manager.context(key).board.byId.get("T4")!.status).toBe("review");
+      await event({ type: "blocked", task: "T1", agent: "a", reason: "Which size?", message: "The colour is in." });
+    }
+  });
+
   it("what the work itself needs goes on: the manager answers, waits and sends as before", async () => {
     await toldAndBack(everyday, "Red");
     expect(did((await own({ actions: [{ type: "reply", task: "T1", text: "Take the dark one." }, { type: "send", task: "T3" }] })).run)).toEqual(["reply:true", "send:true"]);
@@ -694,6 +707,8 @@ describe("what the person says to a chat from the phone", () => {
     await mark();
     await look("everyday key", {}, "T1 is fine");
     await look("computer", {}, "how is T1-F2 going?");
+    // What ends it is the task's own id: a title may be a word of any sentence.
+    await look("computer", {}, "one more thing: is that one done?");
     expect(marked()).toEqual(["T1", "T4"]);
     await look("strong key", {}, "T1 is fine");
     expect(marked()).toEqual(["T4"]);
@@ -701,5 +716,22 @@ describe("what the person says to a chat from the phone", () => {
     await app.manager.addEvent(key, { type: "approved", task: "T4" } as never, "ui");
     expect(marked()).toEqual([]);
     await quiet();
+  });
+});
+
+describe("a message that names a task", () => {
+  const page = { id: "T-F145", title: "Giriş  Sayfası (yeni)" };
+
+  it("by its id in any case, or by its title with or without its accents and an ending", () => {
+    for (const text of ["T-F145", "t-f145 ne durumda?", "bitti mi: T-f145.", "GİRİŞ SAYFASI (YENİ) hazır mı", "giris sayfasi (yeni) onayla", "Giriş\nSayfası (yeni)ni onayla", "\"giriş sayfası (yeni)\"", "giris\u0327 sayfası (yeni)"]) expect(namesTask(text, page), text).toBe(true);
+    for (const text of ["", "T-F145-F1", "xT-F145", "T-F14", "sayfası (yeni)", "yenigiriş sayfası (yeni)", "giriş sayfası"]) expect(namesTask(text, page), text).toBe(false);
+    // A short title only as a word of its own, none at all never.
+    expect([namesTask("the UI is fine", { id: "T1", title: "UI" }), namesTask("build it", { id: "T1", title: "bu" }), namesTask("anything", { id: "T1", title: " " }), namesTask("anything", { id: "T1" })]).toEqual([true, false, false, false]);
+    // Signs of a title are only signs.
+    expect([namesTask("fix a+b (c)", { id: "T1", title: "a+b (c)" }), namesTask("fix aab c", { id: "T1", title: "a+b (c)" })]).toEqual([true, false]);
+  });
+
+  it("what ends a wait: only its id as it is written", () => {
+    expect(["T-F145 is fine", "t-f145 is fine", "T-F145-F1 is fine", "giriş sayfası (yeni) is fine"].map((text) => namesId(text, page.id))).toEqual([true, false, false, false]);
   });
 });

@@ -12,6 +12,8 @@ import { HandBackAll, tasksWithPerson } from "./components/PersonControl.tsx";
 import { useEyeOverview } from "./eyeOverview.ts";
 import { ProposalsDialog, ProposalsStrip } from "./components/Proposals.tsx";
 import { CloudDialog, LeadNote } from "./components/Cloud.tsx";
+import { HubProjects } from "./components/HubProjects.tsx";
+import { PlanChanges, PlanNote } from "./components/PlanChanges.tsx";
 import { Locked } from "./components/Locked.tsx";
 import { SettingsDialog } from "./components/Settings.tsx";
 import { TaskDrawer } from "./components/TaskDrawer.tsx";
@@ -71,6 +73,8 @@ export function App() {
     | "removeProject"
     | "proposals"
     | "manager"
+    | "planChanges"
+    | "hubProjects"
     | null
   >(null);
   const [taskEdit, setTaskEdit] = useState<{ taskId?: string; agentId?: string }>({});
@@ -423,6 +427,7 @@ export function App() {
                         </b>
                       </span>
                       {model && <LeadNote model={model} />}
+                      {model && <PlanNote model={model} onOpen={() => setDialog("planChanges")} />}
                     </div>
                   )}
                   <span className="spacer" />
@@ -677,6 +682,7 @@ export function App() {
           onClose={() => setDialog(null)}
           onAdded={selectNew}
           onNew={() => setDialog("wizard")}
+          onHub={() => setDialog("hubProjects")}
         />
       )}
       {dialog === "wizard" && (
@@ -779,7 +785,19 @@ export function App() {
           onCloud={() => setDialog("cloud")}
         />
       )}
-      {dialog === "cloud" && <CloudDialog onClose={() => setDialog(null)} onInfo={(m) => toast(m, "done")} />}
+      {dialog === "cloud" && <CloudDialog onClose={() => setDialog(null)} onInfo={(m) => toast(m, "done")} onProjects={() => setDialog("hubProjects")} />}
+      {dialog === "hubProjects" && (
+        <HubProjects
+          onClose={() => setDialog(null)}
+          onCloud={() => setDialog("cloud")}
+          onOpened={(key, message) => {
+            setDialog(null);
+            selectNew(key);
+            toast(message, "done");
+          }}
+        />
+      )}
+      {dialog === "planChanges" && model && <PlanChanges model={model} onClose={() => setDialog(null)} onInfo={(m) => toast(m, "done")} />}
       {dialog === "paste" && detail && <PasteDialog projectKey={detail.key} onClose={() => setDialog(null)} />}
       {dialog === "export" && detail?.project && (
         <ExportDialog

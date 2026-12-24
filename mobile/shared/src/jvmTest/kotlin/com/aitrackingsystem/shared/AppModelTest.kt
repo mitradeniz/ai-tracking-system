@@ -292,9 +292,11 @@ class AppModelTest {
 
         override suspend fun events(url: String, token: String, onEvent: suspend (HubEvent) -> Unit) {
             if (!up) throw IOException("no hub")
+            // The one that is open now: after "hello" the hub may be down already, and the next one is not this connection's.
+            val mine = stream
             opening()
             if (!silent) onEvent(HubEvent("hello", hello()))
-            for (e in stream) onEvent(e)
+            for (e in mine) onEvent(e)
         }
     }
 
@@ -332,6 +334,20 @@ class AppModelTest {
     }
 
     @Test
+    fun onlyTheseThreeAreLocal() {
+        for (host in listOf("localhost", "127.0.0.1", "10.0.2.2")) {
+            for (end in listOf("", "/", ":8080", ":8080/", "/hub")) assertTrue(isLocal("http://$host$end"), host + end)
+            for (end in listOf(".example.com", ".example.com:8080", "x", "-x.example.com", ".", "@example.com", ":80@example.com", ":8080x", ":", "\\@example.com", "?@example.com", "#@example.com", "%2eexample.com", " .example.com", "\n.example.com")) {
+                assertFalse(isLocal("http://$host$end"), host + end)
+            }
+            assertFalse(isLocal("http://example.com/$host"))
+            assertFalse(isLocal("http://$host@example.com"))
+            assertFalse(isLocal("ftp://$host"))
+        }
+        for (url in listOf("http://127.0.0.10", "http://127x0x0x1", "http://10.0.2.20", "http://110.0.2.2", "http://", "")) assertFalse(isLocal(url), url)
+    }
+
+    @Test
     fun pairsWithTheRightCodeOnly() {
         val app = app()
         app.register("", "Phone", macCode)
@@ -340,6 +356,10 @@ class AppModelTest {
         app.dismissNotice()
         app.register("http://hub.test", "Phone", macCode)
         assertEquals(Say.HttpsOnly, app.state.value.notice?.say)
+        app.dismissNotice()
+        app.register("http://localhost.example.com", "Phone", macCode)
+        assertEquals(Say.HttpsOnly, app.state.value.notice?.say, "a name that only begins like a local one")
+        assertEquals("", app.state.value.hubUrl)
         app.register("https://hub.test", "Phone", "1234")
         assertEquals(Say.NotACode, app.state.value.notice?.say)
         app.register("https://hub.test", "Phone", app.state.value.code)
