@@ -30,6 +30,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Security
 
+- **A Codex or DeepSeek chat in a git worktree can commit, and no longer change the repository's hooks and settings.** It got the whole shared `.git` folder; now it gets what a commit needs. Commits in a worktree also work again with Codex 0.169, which refused them. What is lost, and what DeepSeek's sandbox cannot guard, is in [agent-runners.md](docs/agent-runners.md#commits-in-a-worktree) and [SECURITY.md](SECURITY.md).
 - **What lies in a project's folder can no longer make the app touch files outside it.** The inbox for report files is always inside the project's repository, no link is followed, and files that were read are put away as `<name>.json.txt`. A chat with limited access gets a shared git folder only when that folder names the chat's folder too. **Update before you open a project somebody else made.**
 - Project info: a workflow file of more than 64 KB is named and not read, so that a very long one does not hold up the app.
 - The app's window is refused every permission it does not need, also those that are only looked up.
