@@ -208,6 +208,9 @@ about](#which-projects-go-out). The outcome goes back to the sender and into the
 - What the person locked in the chat's settings is locked against the manager, not against this command. Nothing but the access changes.
 - **What goes on now keeps the access it began with**: a run in the background until it ends, a Terminal window until it closes. The
   answer's `detail` says so. Whoever takes a right away from a chat at work stops it too (`task.stop`), or closes its window.
+- **The phone** shows each chat's access from the [board](#board) and offers a change only where the board says `can` and the phone has its
+  *strong* key. Before the signature it says the project, the chat by name and id, the access now and the new one, and that what goes on now keeps
+  the one before. The access it names as the one now is the board's; what is signed is only the new one.
 - The change stands with those the person made in the app, marked as made from the phone, and the manager is told of it at its next looks.
 
 ### A message to the manager
@@ -400,9 +403,21 @@ computers get. Versions until December 2026 sent events whole:
 
 ### `board`
 
-`{v, project: {id, name}, counts, chats?: [{id, name}], tasks: […], waiting?: […]}`. Example with every field:
+`{v, project: {id, name}, counts, chats?: […], tasks: […], waiting?: […]}`. Example with every field:
 `protocol/vectors/phone.json`. Written by `packages/server/src/cloud/board.ts`, by the rule in
 `packages/core/src/needs.ts`. Not there yet: a task's `computer` (computers do not share one board).
+
+A chat:
+
+| field | what |
+|-------|------|
+| `id`, `name` | as in the plan |
+| `access?` | what it may do from its next run on, on the computer that wrote the board: `readonly`, `edit` or `full` |
+| `runs?` | in place of `access`, why that setting has no effect there: `manual` (nothing on that computer runs the chat) or `custom` (a command of its own does, which has no levels) |
+| `can?` | `["access.set"]` where this computer's policy names [that command](#a-chats-access) and the setting has an effect. Left out: the phone shows no button |
+
+With neither `access` nor `runs` the computer's app is older: the phone shows nothing about access then. A level or a reason the reader does
+not know is left out, the chat's name stays, and nothing is offered.
 
 A task:
 

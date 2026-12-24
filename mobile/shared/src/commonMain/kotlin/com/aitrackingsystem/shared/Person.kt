@@ -33,6 +33,12 @@ sealed interface Confirm {
      */
     data class Message(val project: String, val text: String, val images: Int, val change: Boolean) : Confirm
 
+    /**
+     * How much a chat may do from its next run on, and what it may do now. "chat": its name, and its id when that is another word:
+     * two chats may have the same name.
+     */
+    data class Access(val project: String, val chat: String, val from: com.aitrackingsystem.shared.Access, val to: com.aitrackingsystem.shared.Access) : Confirm
+
     /** "strong": it says that it asks for its person at each signature. What is signed passes that on, of a computer too. */
     data class LetIn(val name: String, val code: String, val computer: Boolean, val strong: Boolean) : Confirm
 
@@ -46,6 +52,11 @@ sealed interface Confirm {
 /** What the person confirms with an answer, made from what the board says. */
 fun ProjectView.confirm(w: Waiting, option: Choice) =
     Confirm.Answer(name, board?.chat(w.agent) ?: w.agent, w.task, w.need, w.question, w.detail, option.label.takeUnless { option.approve })
+
+fun ProjectView.confirm(chat: BoardChat, from: Access, to: Access) = Confirm.Access(name, chat.called(), from, to)
+
+/** A chat as it is named where its access is changed. */
+fun BoardChat.called(): String = seenText(name).replace(Regex("\\s+"), " ").let { if (it.isEmpty() || it == id) id else "$it · $id" }
 
 /** Where a screen starts a new line, besides "\n". */
 private const val BREAKS = "\u000B\u000C\r\u0085\u2028\u2029"
