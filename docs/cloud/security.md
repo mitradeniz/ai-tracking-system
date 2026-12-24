@@ -225,6 +225,8 @@ An Android phone has one key for every day and, when the person sets it up, a se
 - **The hub's word alone deletes no key.** The phone deletes its fingerprint key when it has the signature of a device that may
   take it out. When the hub only says so, the key stays, the settings say it, and the person can delete it there.
 - **No other app draws over this one** while it is open (`setHideOverlayWindows`): not over a code, nor over what is approved.
+- **No picture of the page that is read before the fingerprint** (`FLAG_SECURE`): no screenshot, no recording, and an empty card in the list of
+  recent apps. It holds for that page only. The question's card and the task's screen, where the same command can be read, can be photographed as before.
 - **Not confirmed means not sent**: nothing leaves the phone, and nothing is tried with the other key.
 - **Only "class 3" biometrics** count, Android's strongest class. Face unlock on most phones is not in it. A phone without it
   says what cannot be done there and that the computer does it; everything else works.

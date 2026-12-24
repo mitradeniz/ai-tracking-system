@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.AssetFileDescriptor
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -11,6 +12,7 @@ import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -31,6 +33,7 @@ import com.aitrackingsystem.shared.MAX_IMAGES
 import com.aitrackingsystem.shared.MAX_IMAGE_SIDE
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -47,12 +50,11 @@ actual fun rememberPhotos(onPicked: (List<Picked>) -> Unit): Photos? {
     val one = rememberLauncherForActivityResult(PickVisualMedia()) { if (it != null) read(listOf(it)) }
     // Kept by name: the system may end this app while the camera is open.
     var taking by rememberSaveable { mutableStateOf<String?>(null) }
-    val folder = remember(context) { File(context.cacheDir, "camera") }
+    val photo = remember(context) { CameraPhoto(context) }
     val camera = rememberLauncherForActivityResult(TakePicture()) { taken ->
-        val file = taking?.let { File(folder, it) }
+        val open = taking?.let(photo::take)
         taking = null
-        if (file != null && !taken) file.delete()
-        if (file != null && taken) onPicked(listOf({ withContext(Dispatchers.IO) { ready(ImageDecoder.createSource(file)).also { file.delete() } } }))
+        if (taken) onPicked(listOf({ withContext(Dispatchers.IO) { open?.let { ready(ImageDecoder.createSource { it }) } } })) else open?.close()
     }
     val hasCamera = remember(context) { Intent(MediaStore.ACTION_IMAGE_CAPTURE).resolveActivity(context.packageManager) != null }
     return Photos(
@@ -61,15 +63,44 @@ actual fun rememberPhotos(onPicked: (List<Picked>) -> Unit): Photos? {
         },
         camera = if (!hasCamera) null else {
             {
-                folder.mkdirs()
-                // What was left when the app was ended in between: a photo is here only until it is attached.
-                folder.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 3_600_000 }?.forEach { it.delete() }
-                val name = "${System.currentTimeMillis()}.jpg"
-                taking = name
-                camera.launch(FileProvider.getUriForFile(context, context.packageName + ".photos", File(folder, name)))
+                val file = photo.next()
+                taking = file.name
+                camera.launch(FileProvider.getUriForFile(context, context.packageName + ".photos", file))
             }
         },
     )
+}
+
+/**
+ * The file the camera app writes its photo into. It is in a folder of this app only while the camera is open: what the photo is
+ * made ready from is read from the open file, which has no name any more and is gone when it is closed.
+ */
+class CameraPhoto(context: Context) {
+    private val folder = File(context.cacheDir, "camera")
+
+    /** For one photo. There is only one camera at a time: whatever else is there was left behind. */
+    fun next(): File {
+        clear()
+        folder.mkdirs()
+        return File(folder, "${System.currentTimeMillis()}.jpg")
+    }
+
+    /** The camera is closed: the file goes at once, whether there is a photo in it or not. Null: there was none. */
+    fun take(name: String): AssetFileDescriptor? {
+        val file = File(folder, name)
+        return try {
+            AssetFileDescriptor(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY), 0, AssetFileDescriptor.UNKNOWN_LENGTH)
+        } catch (e: IOException) {
+            null
+        } finally {
+            file.delete()
+        }
+    }
+
+    /** For when no camera is open: the system may have ended the app behind one, and then nobody took its photo. */
+    fun clear() {
+        folder.listFiles()?.forEach { it.delete() }
+    }
 }
 
 /**

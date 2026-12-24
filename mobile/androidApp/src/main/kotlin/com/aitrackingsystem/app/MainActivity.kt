@@ -152,6 +152,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // While the app is in front nothing of another app is drawn over it: not over a code, nor over what is being approved.
         window.setHideOverlayWindows(true)
+        // Opened anew, so no camera is open for it: a photo that is still there was left when the app was ended behind one.
+        if (savedInstanceState == null) CameraPhoto(this).clear()
         val alerts = PhoneAlerts(this, app).also { alerts = it }
         // Not again when it is made anew, or comes back from the list of recent apps.
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) opening = openingOf(intent)

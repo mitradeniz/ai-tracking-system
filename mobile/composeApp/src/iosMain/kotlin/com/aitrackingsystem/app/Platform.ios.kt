@@ -38,6 +38,10 @@ actual fun SystemBack(enabled: Boolean, onBack: () -> Unit) = Unit
 @Composable
 actual fun SystemBars(dark: Boolean) = Unit
 
+// iOS has no such switch. The page is not reached there yet: it comes before the key that asks for the person.
+@Composable
+actual fun Unpictured() = Unit
+
 @Composable
 actual fun InLanguage(tag: String?, content: @Composable () -> Unit) {
     remember(tag) {
