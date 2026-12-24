@@ -94,6 +94,25 @@ describe("changing something", () => {
     expect((await call("POST", `/api/projects/${key}/info`, app.controlToken, { name: "Demo two" })).status).toBe(200);
   });
 
+  it("finds no project under a name every object has, and changes nothing there", async () => {
+    await start();
+    const all = (await endpoints()).filter((r) => r.at.includes(key));
+    expect(all.length).toBeGreaterThan(50);
+    const body = { autoDispatch: true, maxConcurrent: 3, enabled: true, yours: false, scope: "project", ids: [], at: null, issues: [{ title: "x", index: 0 }], state: "resolved", closeDone: true, extraDirs: "/x" };
+    const names = Object.getOwnPropertyNames(Object.prototype);
+    const taken = new Set<string>();
+    for (const name of ["__proto__", "constructor"]) {
+      await Promise.all(all.map(async ({ method, at }) => {
+        const { status } = await call(method, at.replace(key, name), app.controlToken, body);
+        if (status < 400) taken.add(at.slice(at.lastIndexOf("/") + 1));
+      }));
+    }
+    // That one reads a text for reports, and there is none in it.
+    expect([...taken]).toEqual(["paste"]);
+    expect(Object.getOwnPropertyNames(Object.prototype)).toEqual(names);
+    expect(({} as Record<string, unknown>).autoDispatch).toBeUndefined();
+  });
+
   it("keeps both keys in files only this user can read, and keeps them over a restart", async () => {
     await start();
     const keys = async () => [await readFile(path.join(data, "app-key"), "utf8"), await chatKey()];

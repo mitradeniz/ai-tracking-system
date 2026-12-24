@@ -1,4 +1,5 @@
 import type { TaskIssue } from "./schema.ts";
+import { withoutTrailing } from "./text.ts";
 
 /**
  * Permissions a chat needs to go on: the one it asked for in its report, or, when it did not name
@@ -75,7 +76,7 @@ export function neededPermission(issue: Pick<TaskIssue, "title" | "detail" | "fi
   if (!SANDBOXED.has(provider)) return undefined;
   if (NETWORK.test(text) || LOOPBACK.test(text)) return { kind: "network", inferred: true };
   if (!SANDBOX.test(text)) return undefined;
-  const folder = OUTSIDE.test(text) ? FOLDER.exec(text)?.[1]?.replace(/[.]+$/, "") : undefined;
+  const folder = OUTSIDE.test(text) ? withoutTrailing(FOLDER.exec(text)?.[1] ?? "", ".") : "";
   if (folder) return { kind: "folder", value: folder, inferred: true };
   return { kind: "command", inferred: true };
 }
