@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Cloud: **what a chat on your other Mac asks is on this one too, and on the phone.** The question comes with its options, and your answer goes to the chat that asked, on the Mac it runs on. When a chat asks for a right (a command, a folder), you see that everywhere and answer it on that Mac only. While that Mac is off the question stays, and nothing is sent. The hub cannot read any of it. Both Macs need this version.
 - Cloud: **a ready task goes to your other Mac by itself** when its chat is not set up on the one that manages the project, when the account there waits for its usage limit, or when enough chats work there. The other Mac decides by its own settings, and its report comes to the board. A task never runs on two at once: until it is known what became of it, nobody else gets it. When no Mac takes it, the card says why, and *Send to another Mac* asks at once. In Settings → Cloud each Mac has a limit for what other devices may start there, and you say which one is your main Mac: tasks marked *Needs your sign-in* go only there. For that, automatic dispatch has to be on in the project on both. `docs/cloud/protocol.md`
 - Cloud: **a second computer opens a project straight from the hub.** *Open project file* → *From another computer…* (or Settings → Cloud) lists the projects that are not on this computer. Pick one, show the folder with its code, and it opens with its plan; no file has to be copied. Only a plan that a computer you trust signed is used. If one cannot be opened, the list says why and what to do. No file is ever written over, and `policy.json` limits this list too. `docs/cloud/protocol.md`
 - Cloud: **two computers with one project have one plan.** A task, chat or prompt that you add, change or remove on one is changed on the other too, also when one of them was off or without a connection. If both changed the same thing, nothing is lost: *Plan changes to decide* at the top shows both versions, and you choose. Your folders stay each computer's own. Phones cannot read the plan, and neither can the hub. `docs/cloud/protocol.md`
@@ -22,6 +23,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Cloud: on a Mac that does not manage the project, a chat's question is marked *Needs you* also when the manager is switched on there. That manager does nothing while another Mac manages, so nobody was told.
 - When you close the app, the change you made last to the manager's settings or its log is on the disk first. Several in quick succession are written in their order.
 
 ## [0.3.0] - 2026-12-24

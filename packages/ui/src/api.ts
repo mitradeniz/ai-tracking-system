@@ -1,4 +1,4 @@
-import type { AccessLevel, Architecture, AwayWait, BoardSnapshot, HeldChange, IntegrationPlan, Issue, ProjectFile, Suggestion, TrackEvent } from "@aitrack/core";
+import type { AccessLevel, Answered, Architecture, AskedThere, AwayWait, BoardSnapshot, HeldChange, IntegrationPlan, Issue, ProjectFile, Suggestion, TrackEvent } from "@aitrack/core";
 
 export type PlanChoice = "mine" | "theirs" | "both";
 /** A change to the shared plan made here that did not go together with another computer's: "now" is this one's, "there" what is in the plan. */
@@ -302,6 +302,8 @@ export interface RunnerState {
   lead?: { here: boolean; name?: string; waiting?: boolean };
   /** Other computers whose chats did something in the project: whether they are on, and whether some of it is missing here. */
   computers?: Array<{ id: string; name?: string; on?: boolean; missing?: boolean }>;
+  /** What chats on other computers ask, by task. */
+  asks?: Record<string, AskedThere>;
   /** Ready tasks that no chat here can take, and why no other computer has them yet. */
   away?: Record<string, AwayWait[]>;
   /** The person can send a ready task to a chat on another computer from here. */
@@ -775,6 +777,8 @@ export const api = {
   startRunner: (key: string, agent: string, tool?: string) =>
     request<ChatRunner>("POST", `/api/projects/${enc(key)}/runners/${enc(agent)}/start`, { tool }),
   /** Sends a task to a chat on another computer: which one took it, or why none did. */
+  /** Answers what a chat on another computer asks: an option by its place, or words. */
+  answerThere: (key: string, task: string, answer: { id: string } & ({ choice: number } | { text: string })) => request<{ answered: Answered }>("POST", `/api/projects/${enc(key)}/tasks/${enc(task)}/answer`, answer),
   sendAway: (key: string, task: string, agent?: string) => request<{ to?: string; waits: AwayWait[] }>("POST", `/api/projects/${enc(key)}/tasks/${enc(task)}/away`, { agent }),
   runTask: (key: string, task: string, agent?: string, extra?: string) =>
     request<RunSummary>("POST", `/api/projects/${enc(key)}/tasks/${enc(task)}/run`, { agent, extra }),

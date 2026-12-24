@@ -131,8 +131,8 @@ place is refused by a reader that saw the newer one, and `at` is shown to the pe
 Each device has its own content key per project. It gives it to every device it trusts (`key.grant`
 records, kept by the hub) and makes a new one when one of them is no longer trusted. Whom it gave the key
 it writes down itself, before the grant goes out; the hub's list (`?given=1`) only says which grants to send
-again ([why](security.md#who-has-a-content-key)). For the [plan](#the-plan) it has a second key, made and given in the same
-way, which only the computers among those devices get.
+again ([why](security.md#who-has-a-content-key)). For the [plan](#the-plan) and [what its chats ask](#what-the-chats-on-a-computer-ask)
+it has a second key, made and given in the same way, which only the computers among those devices get.
 
 Test vectors for records, boxes, content and files: `protocol/vectors/seal.json`.
 
@@ -313,7 +313,8 @@ answers `elsewhere` and does nothing.
 - `busy` while the chat is at work or its window asks something: the question is still there afterwards.
   Finished work is approved, and an option of a window picked, also then.
 - What waits with `strong` gives a chat a right it does not have. Picking an option there needs a *strong* key,
-  like `access.set`; the computer decides that from the question, never from the command.
+  like `access.set`; the computer decides that from the question, never from the command. It takes one only while it manages the
+  project itself, so that what the person read came from it ([why](#what-the-chats-on-a-computer-ask)); else the answer is `strong`.
 - While a chat asks for a right in the background, words to it need a *strong* key too (`strong`): in `task.reply`, and in
   `task.answer` to any of its questions. It would go on with a "yes" in any words. Refused steps do not count here: they stay
   refused whatever is written.
@@ -445,6 +446,8 @@ Closed as above. A computer publishes, when they change:
 - `manager`: `{v, enabled, provider, running, live?: {startedAt, acting?}, log: [{id, state, trigger, startedAt, endedAt?, message?, reply?, summary?, error?}], left: [{task, message}], queued?}`; a run has `messages: [{id, text, at, images?, edited?, brief?}]`, and `queued` lists the messages it has not read.
 - `plan`: [the plan itself](#the-plan), when another computer has the project too. Its full history is kept, as far as there
   is [room](#what-the-hub-keeps); other documents keep their last 10 revisions.
+- `chats-…`: [what its own chats ask](#what-the-chats-on-a-computer-ask), when it trusts another computer. `board` and `manager`
+  come from the computer that manages the project; this one comes from each.
 
 ### Which projects go out
 
@@ -489,7 +492,42 @@ after each connection before it manages anything, and when the stream says `even
 - **Who is on**: the hub does not list who is connected. A computer sends the ones whose events it has a `ping` a
   minute and shows by `delivered` whether they are.
 
-What a chat writes stays on the computer it was written on: another one sees that a chat stopped, not what it asks.
+Events have no words in them. What a chat asks comes in a document (next); what else it writes stays on the computer it
+was written on.
+
+### What the chats on a computer ask
+
+Each computer writes one document per project for the person's other computers (`packages/core/src/asks.ts`,
+`packages/server/src/cloud/asks.ts`):
+
+`{v: 1, tasks: [{id, status, agent?, at?, answer?}], waiting: […], fill}`
+
+- **Name**: `chats-` and the first 32 hex digits of the SHA-256 of its device id. It counts only when that device signed it
+  and is a computer trusted by the reader.
+- **Key**: the writer's second key, the one of the [plan](#the-plan), which no phone gets. A computer that is taken out opens
+  nothing that is written afterwards.
+- `tasks`: the tasks its own chats have (`dispatched`, `in_progress`, `blocked`, `review`, `failed`). `answer`: this computer
+  takes `task.answer` for it now, by its state and its `policy.json`.
+- `waiting`: entries as in [`board`](#board), by the same rule and cleaned in the same way. **What is `strong` comes without
+  `choices`, always**: it is seen everywhere and answered on the computer the chat runs on.
+- **When**: as the board, about 3 seconds after something changed. `at` is in it, so it changes with all that its chats do and not only
+  when one asks; `fill` makes it as long as the next 4 KB. Nothing is written while no other computer is trusted. For a project that
+  `policy.json` leaves out, an empty one takes the place of what was there.
+- **Who reads it**: the other computers, with each connection, when the stream says that it changed, and when a `key` comes.
+
+A reader shows an entry only while its own board says the same: the task is with that computer, with that chat and in that status.
+It cleans the texts once more, and leaves out the `choices` of what is `strong` whatever the document says. Of a task that `failed`
+there it takes only why.
+
+The computer that manages the project puts the entries into its `board`. Such a task has `computer`, `shown: "needs_you"` and
+`can: ["task.answer"]`, and the phone sends the answer to that computer, not to the writer of the board.
+
+**The answer** is [`task.answer`](#the-task-screen), from the phone or from another computer, signed for the computer the chat runs on.
+It names the question by its `id`, so an answer to one that was closed or has changed does nothing (`gone`). Another computer
+sends a `ping` first and nothing more when no answer comes within 8 seconds: nothing waits on the hub for a computer that is off.
+When it does not hear what became of an answer it says so; sent again, the same answer is still taken once.
+On a computer that does not manage the project no key counts as *strong* for a question or a message: what the person read there
+came from another computer's board.
 
 ### The plan
 
@@ -558,8 +596,8 @@ is replaced once the hub shows the newer one, and nothing goes out in between un
 
 `{v, project: {id, name}, counts, chats?: […], tasks: […], waiting?: […]}`. Example with every field:
 `protocol/vectors/phone.json`. Written by `packages/server/src/cloud/board.ts`, by the rule in
-`packages/core/src/needs.ts`. A task whose chat is on another computer has `computer` and no `can`, and nothing of it
-is in `waiting`: what it asks is known on that computer only.
+`packages/core/src/needs.ts`. A task whose chat is on another computer has `computer`, and in `can` at most `task.answer`. What it
+asks is in `waiting` when that computer [says it](#what-the-chats-on-a-computer-ask); an older version does not.
 
 A chat:
 
@@ -616,7 +654,7 @@ app goes by the same (`packages/core/src/asked.ts`), also with the cloud off.
 
 **No blind yes.** What is `strong` has `choices` only when `question` or `detail` says exactly what they allow.
 When that is cut, or cannot be said without something that never goes in, there are none, and it is answered at
-the computer. Today only two sorts have them: the command that a chat's Terminal window asks for, when the app
+the computer. On another computer's board it never has them. Today only two sorts have them: the command that a chat's Terminal window asks for, when the app
 reads that question in the window itself, and a permission that the chat named with its value. Refused steps, a
 sandbox the app only guessed, full access and trust in a folder have none. Options that would read the same
 once a path is cut are left out too, also when nothing is `strong`.
@@ -630,7 +668,7 @@ encryption, not a promise that every secret is known as one. Only what the perso
 
 What waits is part of `board` and not a document of its own: a question and its task are always of the same
 moment and under one signature, and the hub, which sees documents' names and when they change, does not learn
-when something waits for the person.
+when something waits for the person. The same goes for the document each computer writes for the others.
 
 ### Old and new versions
 

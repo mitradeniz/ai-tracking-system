@@ -38,6 +38,7 @@ import { InfoTip, PromptPicker, useNow } from "./Info.tsx";
 import { LaterControl } from "./LaterControl.tsx";
 import { PersonControl } from "./PersonControl.tsx";
 import { ShowWindow } from "./ShowWindow.tsx";
+import { TheirAsks } from "./TheirAsks.tsx";
 import { canCheck, ManagerCheck } from "./ManagerCheck.tsx";
 import { Markdown, splitReport } from "./Markdown.tsx";
 import { RunLog, StopButton, stopRun } from "./Runners.tsx";
@@ -610,6 +611,13 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
               </div>
             )}
           </div>
+
+          {model.runners?.asks?.[taskId] && (
+            <section className="section problems">
+              <h3 style={{ margin: 0 }}>{t("asks_title")}</h3>
+              <TheirAsks model={model} taskId={taskId} onInfo={(m) => onInfo?.(m)} onError={onError} />
+            </section>
+          )}
 
           {(problems.length > 0 || closed.length > 0) && (
             <section className="section problems">

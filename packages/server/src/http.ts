@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Socket } from "node:net";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { authoringPrompt, EditError, parsePlan, readGeneratedProject, ReportSchema, type AccessLevel, type AuthoringInput, type IntegrationPlan } from "@aitrack/core";
+import { authoringPrompt, EditError, parsePlan, parseTaskCommand, readGeneratedProject, ReportSchema, type AccessLevel, type Answered, type AuthoringInput, type IntegrationPlan } from "@aitrack/core";
 import type { CallerCheck } from "./callers.ts";
 import { chatTalk, NONCE, tokenMatches, type TrackerRun } from "./control.ts";
 import { HttpError, type ProjectManager } from "./manager.ts";
@@ -75,7 +75,7 @@ export interface HttpOptions {
   /** The plan that several computers share: what waits for the person. Null when there is no cloud version here. */
   plans?: () => Pick<CloudNode, "planQuestions" | "planDecide" | "planJoin"> | null;
   /** Sends a task to a chat on another computer. Null while the cloud is off. */
-  away?: () => Pick<CloudNode, "sendAway"> | null;
+  away?: () => Pick<CloudNode, "sendAway" | "answerThere"> | null;
 }
 
 interface Ctx {
@@ -930,6 +930,18 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     if (!node) throw new HttpError(409, "This computer is not connected to your others.");
     if (!runs().lead(key!).here) throw new HttpError(409, "Another computer manages this project now: send the task from there.");
     send(ctx.res, 200, await node.sendAway(key!, id, typeof body.agent === "string" && body.agent ? body.agent : undefined));
+  });
+  // To a chat on another of the person's computers that asks something: an option by its place, or words.
+  route("POST", "/api/projects/:key/tasks/:task/answer", async (ctx, [key, task]) => {
+    const body = await readJson(ctx.req);
+    const id = decodeURIComponent(task!);
+    const args = parseTaskCommand("task.answer", { task: id, id: body.id, choice: body.choice, text: body.text });
+    if (!args) throw new HttpError(400, "An answer names its question, and is one of its options or words.");
+    const asked = runs().state(key!).asks?.[id];
+    const question = asked?.answer && asked.waiting.find((w) => w.id === args.id);
+    const node = options.away?.();
+    const answered: Answered = !node ? "hub" : !question ? "gone" : question.strong ? "strong" : await node.answerThere(key!, asked.computer, args);
+    send(ctx.res, 200, { answered });
   });
   // The person works on a task with its chat themselves (yours: true), or hands it back to the manager.
   route("POST", "/api/projects/:key/tasks/:task/person", async (ctx, [key, task]) => {

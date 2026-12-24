@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { createInterface } from "node:readline";
-import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, handsToManager, heldElsewhere, limitReason, needsSignIn, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, STOPPED_BY_PERSON, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, withinAccess, type AgentView, type AwayWait, type Board, type Report, type TaskIssue, type TaskView } from "@aitrack/core";
+import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, handsToManager, heldElsewhere, limitReason, needsSignIn, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, STOPPED_BY_PERSON, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, withinAccess, type AgentView, type AskedThere, type AwayWait, type Board, type Report, type TaskIssue, type TaskView } from "@aitrack/core";
 import type { Here } from "../cloud/here.ts";
 import type { Wish } from "../cloud/offers.ts";
 import { NotTakenError } from "../cloud/tasks.ts";
@@ -348,6 +348,8 @@ export interface RunnerState {
   away?: Record<string, AwayWait[]>;
   /** The person can send a ready task to a chat on another computer from here (cloud version). */
   others?: true;
+  /** What chats on other computers ask, by task (cloud version). */
+  asks?: Record<string, AskedThere>;
 }
 
 interface StartOptions {
@@ -709,10 +711,11 @@ export class RunManager extends EventEmitter {
     };
   }
 
-  private elsewhere(key: string, board: Board): Pick<RunnerState, "computers" | "away" | "others"> {
+  private elsewhere(key: string, board: Board): Pick<RunnerState, "computers" | "away" | "others" | "asks"> {
     const away = this.away(key);
+    const asks = this.asks(key, board);
     const ids = new Set([...board.tasks.flatMap((v) => v.runtime.computer ?? []), ...this.missing(key), ...Object.values(away).flatMap((w) => w.flatMap((x) => x.computer ?? []))]);
-    return { ...(ids.size && { computers: [...ids].map((id) => ({ id, ...this.computer(key, id) })) }), ...(Object.keys(away).length && { away }), ...(this.others(key) && { others: true as const }) };
+    return { ...(ids.size && { computers: [...ids].map((id) => ({ id, ...this.computer(key, id) })) }), ...(Object.keys(away).length && { away }), ...(Object.keys(asks).length && { asks }), ...(this.others(key) && { others: true as const }) };
   }
 
   /**
@@ -2895,6 +2898,8 @@ export class RunManager extends EventEmitter {
   onSpare: (key: string) => void = () => undefined;
   /** Whether the person can send a task to another computer from here (cloud version). */
   others: (key: string) => boolean = () => false;
+  /** What the chats on other computers ask about the tasks of this board (cloud version). */
+  asks: (key: string, board: Board) => Record<string, AskedThere> = () => ({});
 
   /** What is known of another computer, and which ones did something that is missing here (cloud version). */
   computer: (key: string, id: string) => ComputerInfo = () => ({});

@@ -551,7 +551,7 @@ export function ManagerEye({
                       <>
                         <span className="holo-ask">?</span>
                         <span className="holo-what">
-                          {w.task && <b>{w.task}</b>} {clip(w.message ?? w.problems[0]?.title ?? "", 90)}
+                          {w.task && <b>{w.task}</b>} {clip(w.message ?? w.problems[0]?.title ?? w.what ?? "", 90)}
                         </span>
                       </>
                     }

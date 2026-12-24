@@ -223,7 +223,7 @@ export function needsPerson(view: PersonView): Map<string, PersonNeed> {
   const out = new Map<string, PersonNeed>();
   const on = Boolean(view.manager?.settings.enabled);
   const settings = view.manager?.settings;
-  // What a chat on another computer asks is answered there: here is only that it stopped, not what it wrote.
+  // What a chat on another computer asks, that one says (asks.ts): here is only that the chat stopped.
   const waits = (s: TaskSnapshot) => !s.elsewhere && (s.status === "blocked" || s.status === "failed" || s.status === "review" || asksWhileWatching(s));
   const left = new Map<string, string>();
   if (on) {
@@ -250,7 +250,7 @@ export function needsPerson(view: PersonView): Map<string, PersonNeed> {
       add("talking", asks);
       continue;
     }
-    // Given up on another computer, which keeps why: the manager here cannot tell what to do about it.
+    // Given up on another computer. What the manager here has of it is only that: it cannot tell what to do about it.
     if (s.status === "failed" && s.computer !== undefined) {
       add("waits", asks);
       continue;

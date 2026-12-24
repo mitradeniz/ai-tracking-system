@@ -28,6 +28,7 @@ import {
   WINDOW_ASKS,
   type Asked,
   type Board,
+  type ChatsDoc,
   type CommandAction,
   type PersonAsk,
   type PersonNeed,
@@ -49,7 +50,8 @@ import { words, type Words } from "./words.ts";
 export interface BoardState {
   project: ProjectFile;
   board: Board;
-  runners: Pick<RunnerState, "settings" | "runs" | "windows">;
+  /** "lead": only when this computer does not manage the project. "asks": what the chats on the others ask (asks.ts). */
+  runners: Pick<RunnerState, "settings" | "runs" | "windows" | "lead" | "asks">;
   manager: Pick<ManagerState, "settings" | "log" | "left">;
   /** What a chat's Terminal window asks now, as the app read it from the window itself. */
   windowAsks?: (agent: string) => WindowQuestion | undefined;
@@ -260,8 +262,8 @@ export const inWindow = (from: WaitingItem["from"]): boolean => from.from === "i
 
 /** The commands that do something for a task now. */
 function commandsFor(state: BoardState, view: TaskView, waiting: readonly WaitingItem[]): CommandAction[] {
-  // Its chat is on another computer: this one can do nothing for it.
-  if (heldElsewhere(view.runtime)) return [];
+  // Its chat is on another computer, which says whether it takes an answer: that goes there. No more can be done for it.
+  if (heldElsewhere(view.runtime)) return state.runners.asks?.[view.task.id]?.answer ? ["task.answer"] : [];
   const { settings, windows } = state.runners;
   const task = view.task.id;
   const agent = view.runtime.agent ?? view.task.agent;
@@ -324,7 +326,7 @@ export function asksForRight(state: BoardState, agent: string): boolean {
   );
 }
 
-/** What waits for the person and the tasks they are about, before they become a document. */
+/** What waits for the person here and the tasks they are about, before they become a document. */
 function worked(state: BoardState) {
   const snaps = new Map(serializeBoard(state.board).tasks.map((s) => [s.id, s]));
   const times = new Map<string, Asked>();
@@ -337,7 +339,8 @@ function worked(state: BoardState) {
     tasks: [...snaps.values()],
     ...howItRuns(state),
     withPerson: state.runners.settings.withPerson,
-    manager: state.manager,
+    // The manager looks only where the project is managed: elsewhere nobody but the person answers these chats.
+    manager: state.runners.lead?.here === false ? undefined : state.manager,
   });
   return { snaps, needs, waiting: waitingItems(state, needs, snaps, askedOf) };
 }
@@ -345,10 +348,50 @@ function worked(state: BoardState) {
 /** What waits for the person now, with what each entry was made from. */
 export const waitingNow = (state: BoardState): WaitingItem[] => worked(state).waiting;
 
+/**
+ * What the chats on this computer ask, for the person's other computers: the same words as on the board. What would
+ * give a chat a right comes without its options: it is answered here only, as whoever shows it elsewhere could write
+ * something else above them (docs/cloud/security.md).
+ */
+export function chatsDoc(state: BoardState): ChatsDoc {
+  const { waiting } = worked(state);
+  const theirs = waiting.filter((w) => !w.entry.strong);
+  return {
+    v: 1,
+    // Each with when something last happened to it. So this changes with all that the chats do, not only when one asks.
+    tasks: state.board.tasks
+      .filter((view) => HAS_CHAT.has(view.status) && view.runtime.computer === undefined)
+      .map((view) => {
+        const agent = view.runtime.agent ?? view.task.agent;
+        const at = iso(view.runtime.updatedAt);
+        // One that failed may begin on any computer by now: which one, is for whoever manages the project.
+        const answer = view.status !== "failed" && commandsFor(state, view, theirs).includes("task.answer");
+        return { id: view.task.id, status: view.status, ...(agent && { agent }), ...(at && { at }), ...(answer && { answer }) };
+      }),
+    waiting: waiting.map(({ entry: { choices, ...entry } }) => ({ ...entry, ...(choices && !entry.strong && { choices }) })),
+  };
+}
+
+/** What waits, with what the chats on other computers ask, oldest first. */
+function withTheirs(own: Waiting[], state: BoardState): Waiting[] {
+  const out = own.map((w) => {
+    // It gave up there, and this board only knew that it did.
+    const there = w.kind === "failed" && !w.question && state.runners.asks?.[w.task]?.waiting[0];
+    return there ? { ...w, kind: there.kind, ...(there.question && { question: there.question }), ...(there.detail && { detail: there.detail }) } : w;
+  });
+  for (const [task, asked] of Object.entries(state.runners.asks ?? {})) {
+    const view = state.board.byId.get(task);
+    if (view && heldElsewhere(view.runtime)) out.push(...asked.waiting);
+  }
+  return out.sort((a, b) => (a.since < b.since ? -1 : a.since > b.since ? 1 : 0)).slice(0, PHONE_LIMITS.waiting);
+}
+
 /** The document. The same state gives the same document, so it is published only when something changed. */
 export function boardDoc(state: BoardState, now = Date.now()): PhoneBoard {
   const { project, board, runners } = state;
   const { snaps, needs, waiting } = worked(state);
+  const all = withTheirs(waiting.map((w) => w.entry), state);
+  const mine = new Map([...needs.keys(), ...all.map((w) => w.task)].map((id) => [id, true]));
   const one = (text: string | undefined, max: number) => words(text, max).text;
   return {
     v: 1,
@@ -371,7 +414,7 @@ export function boardDoc(state: BoardState, now = Date.now()): PhoneBoard {
         id: view.task.id,
         title: one(view.task.title, PHONE_LIMITS.title),
         status: view.status,
-        shown: shownAs(s, needs),
+        shown: shownAs(s, mine),
         ...(agent && { agent }),
         ...(s.elsewhere && { computer: s.computer }),
         ...(waitsFor.length && { waitsFor: waitsFor.slice(0, PHONE_LIMITS.waitsFor) }),
@@ -382,6 +425,6 @@ export function boardDoc(state: BoardState, now = Date.now()): PhoneBoard {
         ...(can.length && { can }),
       };
     }),
-    waiting: waiting.map((w) => w.entry),
+    waiting: all,
   };
 }
