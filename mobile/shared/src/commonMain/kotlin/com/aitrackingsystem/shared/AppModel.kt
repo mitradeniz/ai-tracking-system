@@ -202,13 +202,19 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     /** Images of the conversation this phone has: the ones it sent, and the ones it asked for. */
     private val images = LinkedHashMap<String, ByteArray>()
     private val loading = mutableMapOf<String, Deferred<ByteArray?>>()
-    private val _state = MutableStateFlow(UiState(hubUrl = prefs.get("hub") ?: "", name = prefs.get("name") ?: "", code = envelopes.code, seen = prefs.get("seen")?.toLongOrNull(), computers = computers()))
+    private val _state = MutableStateFlow(UiState(hubUrl = prefs.get("hub") ?: "", name = prefs.get("name") ?: "", code = envelopes.code, seen = prefs.get("seen")?.toLongOrNull(), computers = computers(), strong = strong?.view?.value))
     override val state: StateFlow<UiState> = _state
 
     init {
-        strong?.let { s -> scope.launch { s.view.collect { v -> _state.update { it.copy(strong = v) } } } }
+        strong?.let { s -> scope.launch { s.view.collect { _state.update { it.withKey() } } } }
         if (prefs.get("active") == "1" && _state.value.hubUrl.isNotBlank() && trust.list().isNotEmpty()) connect()
     }
+
+    /**
+     * With the strong key as it is now. The collector above follows a little later, on a busy phone too late: whoever did
+     * something with the key puts it in before saying so. Read anew each time, so none can put back an older one.
+     */
+    private fun UiState.withKey() = copy(strong = this@AppModel.strong?.view?.value)
 
     private fun hubIdOf(url: String) = url.substringAfter("://").substringBefore("/").substringBefore(":")
 
@@ -615,7 +621,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             val along = shown.filter { it.kid in out && it.kid != d.kid }
             d.copy(along = along, stranded = along.any { it.own } && shown.none { it.kid !in out && it.kid != by && (it.computer || it.strong) })
         }
-        _state.update { it.copy(devices = all) }
+        _state.update { it.copy(devices = all).withKey() }
     }
 
     /** While a computer has not let the second key in: it stays registered, and the hub's list is looked at now and then. */
@@ -981,7 +987,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 say(failed(e), what)
                 null
             } finally {
-                _state.update { it.copy(busy = it.busy - STRONG_KEY) }
+                _state.update { it.copy(busy = it.busy - STRONG_KEY).withKey() }
             }
         }.await()
     }
@@ -992,7 +998,11 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     } == true
 
     override suspend fun turnOffStrong(hereOnly: Boolean): Boolean {
-        if (hereOnly) return true.also { strong?.forget() }
+        if (hereOnly) {
+            strong?.forget()
+            _state.update { it.withKey() }
+            return true
+        }
         return withStrong(asks("key.off", "")) { s, h ->
             val along = goWithStrong()
             // They go here at once, as with takeOut: whatever the hub's list says afterwards.

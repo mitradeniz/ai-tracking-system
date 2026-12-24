@@ -89,7 +89,9 @@ class Strong(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val turn = Mutex()
-    private var hub: Pair<PersonSigner, Hub>? = null
+    /** The key as it is used, and its connection. Each time the key is deleted it is another object, also when both are empty. */
+    private class Held(val use: Pair<PersonSigner, Hub>? = null)
+    private val held = MutableStateFlow(Held())
     private var doubt = false
     private val _view = MutableStateFlow(read())
     val view: StateFlow<StrongView> = _view
@@ -100,7 +102,7 @@ class Strong(
     /** What it was called when it was made. */
     val name: String? get() = prefs.get(NAME)
 
-    private fun signer(): PersonSigner? = hub?.first ?: runCatching { PersonSigner(key, crypto) }.getOrNull()
+    private fun signer(): PersonSigner? = held.value.use?.first ?: runCatching { PersonSigner(key, crypto) }.getOrNull()
 
     private fun read(): StrongView {
         val able = key.able()
@@ -112,13 +114,22 @@ class Strong(
     /** What the phone can do may have changed in its own settings. */
     fun look() = _view.update { read() }
 
-    private fun open(): Pair<PersonSigner, Hub> = hub ?: PersonSigner(key, crypto).let { it to hubFor(it, Sealer(crypto, it.kid)) }.also { hub = it }
+    /** Kept only if the key was not deleted meanwhile: else the code of the one before stayed on the screen, and it signed for the new one. */
+    private fun open(): Pair<PersonSigner, Hub> {
+        while (true) {
+            val was = held.value
+            was.use?.let { return it }
+            val use = PersonSigner(key, crypto).let { it to hubFor(it, Sealer(crypto, it.kid)) }
+            if (held.compareAndSet(was, Held(use))) return use
+        }
+    }
 
     /** Deletes the key and what is noted of it. */
     fun forget() {
-        hub = null
         doubt = false
         key.forget()
+        // After the key is gone: what read it before cannot be kept any more (see "open").
+        held.value = Held()
         for (k in listOf(ON, RECORD, NAME, GONE)) prefs.set(k, null)
         look()
     }
