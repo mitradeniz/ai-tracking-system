@@ -229,7 +229,7 @@ describe.skipIf(!go)("the plan of two computers", () => {
     expect(leads).toEqual(["true Newer"]);
   });
 
-  it("can be read by computers only, and only they can write it", { timeout: 60_000 }, async () => {
+  it("can be read by computers only, and only they can write it", { timeout: 90_000 }, async () => {
     const two = await both("Safe");
     const phone = await hub.phone("Pocket");
     await phone.client.register(undefined, "app", true);
@@ -243,7 +243,8 @@ describe.skipIf(!go)("the plan of two computers", () => {
     await until(() => Boolean(two.app!.cloud!.trust.get(phone.key.kid)), 15_000);
     await one.app!.cloud!.pushAll();
     // It has the board's key, and what it is given opens no plan.
-    await until(async () => Boolean(await phone.reader.doc(PROJECT, "board")), 20_000, 300);
+    // (Who manages the project writes the board; one that was closed while it renewed its lease keeps it for its 30 seconds.)
+    await until(async () => Boolean(await phone.reader.doc(PROJECT, "board")), 50_000, 300);
     expect(await phone.reader.doc(PROJECT, "plan")).toBeNull();
     const text = readable(await hub.disk());
     expect(wordsIn(text, ["SecretOfThePlan", "SecretInstructions", "code-of-Studio"])).toEqual([]);
