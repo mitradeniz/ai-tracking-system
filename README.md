@@ -371,7 +371,20 @@ The AI chats and the manager run on your computers, never on the server. Everyth
 
 One screen in the desktop app, **Settings → Cloud**, shows the devices that you let in. Each has a code of its own; you type it once, and there you also take a device out again.
 
-<img src="docs/images/cloud.png" alt="Settings → Cloud: connected to the hub, the code of this computer, the field to approve a device, and the approved phone in the list of devices" width="560">
+<img src="docs/images/cloud.png" alt="Settings → Cloud: connected to the hub, the code of this computer, the field to approve a device, an approved computer and phone in the list of devices, and the settings for several computers" width="560">
+
+### Several computers, one project
+
+Open the project on a second computer too, and both work on it, over the same hub.
+
+<img src="docs/images/computers.png" alt="Two lanes of the board: Claude A works on a MacBook Air and its task needs you, with its question; Codex A works on this computer" width="560">
+
+- **One plan.** A task you add or change on one is changed on the other, also when that one was off. If both changed the same thing, you see both versions and choose.
+- **One board.** Each task says on which computer its chat works. What is finished on one is finished on all.
+- **Work goes where there is room.** With auto-dispatch, a ready task goes to the other computer when its chat is not set up here, has reached its usage limit, or enough chats run. That computer decides by its own settings.
+- **Answer from any of them.** What a chat asks shows on your other computers, and the manager answers the plain questions. A right is given at the computer the chat runs on.
+
+This comes with the version after 0.3.0. It was tried with two copies of the app on one Mac and a real hub, not yet with two Macs. How it works: [docs/cloud/protocol.md](docs/cloud/protocol.md#the-plan).
 
 ### Get it
 
@@ -384,10 +397,10 @@ The source of the hub and of the phone app is in this repository, in [`hub/`](hu
 - **The hub cannot read** your tasks, conversations, images or commands: they are encrypted for the devices you approved (P-256, AES-256-GCM).
 - **The hub cannot give orders.** Your computer does only what a device it trusts has signed, once, and nothing older than five minutes. Trust comes from the code you typed, never from the hub.
 - **A lost phone** is taken out on the computer (**Revoke**). The key it signs with cannot be copied off the phone, and what is written afterwards is closed without it.
-- **Risky things ask for a finger.** Giving a chat a right and letting a device in or out take the computer, or a second key on the phone that wants your fingerprint each time. A message to the manager can be sent with it too, and then counts like one written at the computer.
+- **Risky things ask for a finger.** Giving a chat a right and letting a device in or out take the computer, or a second key on the phone that wants your fingerprint each time. A message to the manager can be sent with it too, and then counts like one written at the computer. After 0.3.0 that key also changes how much a chat may do, once you [allow it at the computer](docs/cloud/protocol.md#a-chats-access).
 - **What the hub does see**: device names, project ids, when and how much is sent, and from which address.
 - **What this does not stop**: a chat with full access runs as you, and could take your computer's keys.
-- **How far to trust it**: **no security expert has reviewed it.** A separate AI chat did, in four rounds in December 2026. What it rated critical, high or medium is closed; some small points are still open, and [written down](SECURITY.md#how-far-to-trust-it).
+- **How far to trust it**: **no security expert has reviewed it.** A separate AI chat did, in four rounds in December 2026. What it rated critical, high or medium is closed; some small points are still open, and [written down](SECURITY.md#how-far-to-trust-it). It has not seen what is newer, such as several computers on one project.
 
 More: [docs/cloud/security.md](docs/cloud/security.md) · [the protocol](docs/cloud/protocol.md).
 
@@ -396,10 +409,10 @@ More: [docs/cloud/security.md](docs/cloud/security.md) · [the protocol](docs/cl
 | | |
 | --- | --- |
 | **Setting it up** | From an empty folder on 23 December 2026: the server's script on a fresh Ubuntu 24.04 in a container, with a certificate of its own instead of a public one; the way without a server with the desktop app's test version on a Mac and an Android 15 emulator. Making the key, `release.sh`, installing over another key and opening the app came later, on the same day: on a Mac and that emulator, with throwaway keys. |
-| **A real phone** | A Xiaomi with Android 12 and a real server: pairing, answering, writing to the manager with an image, stopping, changing networks, notifications with the phone locked. [The whole list](mobile/README.md). |
+| **A real phone** | A Xiaomi with Android 12 and a real server: pairing, answering, writing to the manager with an image, stopping, changing networks, notifications with the phone locked, giving a permission with the fingerprint. [The whole list](mobile/README.md). |
 | **When things go wrong** | [Eleven scenarios](docs/cloud/trial.md) with a real hub: it dies, the computer sleeps, clocks are wrong, the network is slow, a disk is full, a command comes twice. |
-| **Not tried** | A computer with Windows or Linux on the hub, beyond the automatic tests. A Mac that really sleeps (the trial stands in for it). The way over Tailscale. The phone app with a screen reader, and its use of the battery over a night. The signed release build with a real hub and on a real phone (the phone above had a debug build), and `release.sh` on Linux. |
-| **Not there yet** | An iPhone app: its code has never been compiled. One plan for several computers: they see on their boards what happens to each other's tasks, but each has its own copy of the plan. Not tried yet with two real Macs. |
+| **Not tried** | Two real Macs on one project. A computer with Windows or Linux on the hub, beyond the automatic tests. A Mac that really sleeps (the trial stands in for it). The way over Tailscale. The phone app with a screen reader, and its use of the battery over a night. The signed release build with a real hub and on a real phone (the phone above had a debug build), and `release.sh` on Linux. |
+| **Not there yet** | An iPhone app: its code has never been compiled. |
 
 ## 🧭 How it works
 
