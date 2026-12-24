@@ -534,8 +534,8 @@ came from another computer's board.
 
 #### The manager's answer
 
-The manager looks at the chats of every computer where the project is managed, and nowhere else. It answers a question of a chat on another
-computer with `task.decide`, which takes what `task.answer` takes and is sent in the same way.
+The manager works on the computer that manages the project. There it is also shown the plain questions of chats on the other computers. It
+answers one with `task.decide`, which takes what `task.answer` takes and is sent in the same way, and does nothing else about such a task.
 
 - **Only plain questions**: `decision`, answered in words or with an option. Not what is `strong` or has a `need`, a sign-in, finished
   work, a failure, or a question whose words are about a permission, full access, a folder to trust, an account, a sign-in or a secret
