@@ -1,6 +1,6 @@
 import type { Agent, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
 import { modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
-import type { ChatRunner, CloudView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
+import type { ChatRunner, CloudView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, PlanQuestion, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
 export interface Model {
@@ -101,6 +101,67 @@ export function computerOf(model: Model, id: string | undefined, t: T): { name: 
   return { name: c?.name ?? t("computer_other"), off: c?.on === false };
 }
 
+/** One field of what a side of a plan change has. Without a label: it is the only one. */
+export interface PlanLine {
+  label: string;
+  text: string;
+  differs: boolean;
+}
+
+const PLAN_FIELDS: Record<string, Key> = {
+  title: "plan_field_title",
+  name: "plan_field_name",
+  agent: "plan_field_agent",
+  role: "plan_field_role",
+  body: "plan_field_body",
+  milestone: "plan_field_milestone",
+  language: "plan_field_language",
+  requireApproval: "plan_field_requireApproval",
+  description: "te_description",
+  instructions: "te_instructions",
+  acceptance: "te_acceptance",
+  allowedPaths: "te_paths",
+  dependsOn: "te_deps",
+  prompts: "te_prompts",
+  bootstrapPrompts: "te_prompts",
+  alsoAgents: "te_also",
+  estimateDays: "te_estimate",
+  tags: "te_tags",
+  scope: "te_scope",
+};
+
+/** A change to the shared plan that waits for the person, in words: what it is about, why it waits, and what each side has. */
+export function planChangeText(change: PlanQuestion, project: ProjectDetail["project"], t: T): { what: string; why: string; mine: PlanLine[]; theirs: PlanLine[] } {
+  const { at, was, now, there, why, needs, detail } = change;
+  const field = (name: string) => (Object.hasOwn(PLAN_FIELDS, name) ? t(PLAN_FIELDS[name]!) : name);
+  const chat = (id: unknown) => project?.agents.find((a) => a.id === id)?.name ?? String(id);
+  const say = (name: string | undefined, v: unknown): string => {
+    if (Array.isArray(v)) return v.map((x) => (name === "alsoAgents" ? chat(x) : typeof x === "object" ? JSON.stringify(x) : String(x))).join(", ");
+    if (typeof v === "boolean") return v ? "✓" : "✕";
+    return v !== null && typeof v === "object" ? JSON.stringify(v, null, 1) : name === "agent" ? chat(v) : String(v);
+  };
+  const empty = (v: unknown) => v === undefined || v === "" || (Array.isArray(v) && !v.length);
+  const whole = at.id !== undefined && at.field === undefined;
+  const lines = (side: unknown, other: unknown): PlanLine[] => {
+    if (!whole) return empty(side) ? [] : [{ label: "", text: say(at.field, side), differs: false }];
+    const [a, b] = [(side ?? {}) as Record<string, unknown>, (other ?? {}) as Record<string, unknown>];
+    return Object.keys(a)
+      .filter((k) => k !== "id" && !empty(a[k]))
+      .map((k) => ({ label: field(k), text: say(k, a[k]), differs: other !== undefined && say(k, a[k]) !== say(k, b[k]) }));
+  };
+  const named = (v: unknown) => (v && typeof v === "object" ? ((v as { title?: string; name?: string }).title ?? (v as { name?: string }).name) : undefined);
+  const part = at.part === "plan" ? "project" : at.part;
+  let what: string;
+  if (at.id !== undefined) {
+    const list = { tasks: project?.tasks, agents: project?.agents, milestones: project?.milestones, prompts: undefined }[at.part as "tasks"] as Array<{ id: string; title?: string; name?: string }> | undefined;
+    const name = whole ? (named(now) ?? named(there) ?? named(was)) : named(list?.find((x) => x.id === at.id));
+    what = `${t(`plan_what_${part.slice(0, -1)}` as Key, { id: at.id })}${name ? ` · ${name}` : ""}${at.field ? ` · ${field(at.field)}` : ""}`;
+  } else if (at.field === "order") what = t(`plan_what_order_${part}` as Key);
+  else what = `${t(`plan_what_${part}` as Key)}${at.field ? ` · ${field(at.field)}` : ""}`;
+  const reason = why === "both" && whole && now === undefined ? "removed" : why;
+  return { what, why: t(`plan_why_${reason}` as Key, { id: (why === "sameId" ? at.id : needs?.[0]?.id) ?? "", detail: detail ?? "" }), mine: lines(now, there ?? was), theirs: lines(there, now ?? was) };
+}
+
 /** When a CLI's usage limit resets, as a short local time: "15:00", or "Mon 09:00" on another day. */
 export function untilText(until: number): string {
   const d = new Date(until);
@@ -153,6 +214,9 @@ export function localError(message: string, t: T): string {
   if (message === "The manager is carrying out what it decided; it ends in a moment.") return t("err_lookActing");
   const elsewhere = /^(\S+) is with a chat on another computer\./.exec(message);
   if (elsewhere) return t("err_elsewhere", { task: elsewhere[1]! });
+  if (message === "This was decided already.") return t("err_planDecided");
+  const breaks = /^The plan does not allow it now: ([\s\S]+)$/.exec(message);
+  if (breaks) return t("err_planRules", { why: breaks[1]! });
   if (/ has a key with that code\./.test(message)) return t("err_cloudCode");
   if (message.startsWith("The hub cannot be reached")) return t("err_cloudUnreachable");
   if (message.startsWith("The hub must be https") || message.startsWith("Give the hub's address")) return t("err_cloudHttps");

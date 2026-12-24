@@ -27,6 +27,11 @@ export function parseProjectFile(text: string): ParseResult {
   } catch (e) {
     return { project: null, issues: [{ level: "error", path: "", message: `Not valid JSON: ${(e as Error).message}` }] };
   }
+  return checkProject(raw);
+}
+
+/** The same for a project that is JSON already. */
+export function checkProject(raw: unknown): ParseResult {
   const parsed = ProjectFileSchema.safeParse(raw);
   if (!parsed.success) {
     return {

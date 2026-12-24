@@ -1,4 +1,15 @@
-import type { Architecture, BoardSnapshot, IntegrationPlan, Issue, ProjectFile, Suggestion, TrackEvent } from "@aitrack/core";
+import type { Architecture, BoardSnapshot, HeldChange, IntegrationPlan, Issue, ProjectFile, Suggestion, TrackEvent } from "@aitrack/core";
+
+export type PlanChoice = "mine" | "theirs" | "both";
+/** A change to the shared plan made here that did not go together with another computer's: "now" is this one's, "there" what is in the plan. */
+export interface PlanQuestion extends HeldChange {
+  id: string;
+  since: string;
+  /** The other computer, when it is trusted here. */
+  name?: string;
+  there?: unknown;
+  choices: PlanChoice[];
+}
 
 export interface ProjectSummary {
   key: string;
@@ -283,6 +294,8 @@ export interface RunnerState {
   lead?: { here: boolean; name?: string; waiting?: boolean };
   /** Other computers whose chats did something in the project: whether they are on, and whether some of it is missing here. */
   computers?: Array<{ id: string; name?: string; on?: boolean; missing?: boolean }>;
+  /** The plan that several computers share: how many changes wait for the person, and why it is not brought together now. */
+  plan?: { questions: number; trouble?: { why: "closed" | "errors" | "other" | "refused"; by?: string; name?: string; detail?: string } };
   /** Chats whose Terminal window is open: the task in it, whether it works, and the question it asks. */
   windows?: Array<{
     agent: string;
@@ -756,6 +769,9 @@ export const api = {
   cloudTrust: (code: string, says: DeviceSays) => request<CloudDevice>("POST", "/api/cloud/trust", { code, ...says }),
   cloudUntrust: (kid: string) => request<{ had: boolean }>("POST", "/api/cloud/untrust", { kid }),
   cloudRevoke: (kid: string) => request<{ hub: boolean; error?: string }>("POST", "/api/cloud/revoke", { kid }),
+  planChanges: (key: string) => request<{ changes: PlanQuestion[] }>("GET", `/api/projects/${enc(key)}/plan-changes`).then((r) => r.changes),
+  decidePlanChange: (key: string, id: string, take: PlanChoice) => request<{ changes: PlanQuestion[] }>("POST", `/api/projects/${enc(key)}/plan-changes/${enc(id)}`, { take }).then((r) => r.changes),
+  joinPlans: (key: string) => request<{ ok: true }>("POST", `/api/projects/${enc(key)}/plan-changes/join`, {}),
   cloudSettings: (patch: { enabled?: boolean; lead?: LeadRole }) => request<CloudView>("POST", "/api/cloud/settings", patch),
   // The manager: a CLI that answers waiting chats and keeps the plan up to date while the person is away.
   saveManager: (key: string, patch: Partial<ManagerSettings>) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager`, patch),

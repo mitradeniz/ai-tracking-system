@@ -99,7 +99,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   // First of all: what an older version wrote may be readable for others. The app starts either way.
   const stillOpen = await closeDataFolder(dataDir);
   if (stillOpen.length) console.warn(`Other users of this computer may still read ${stillOpen.length > 1 ? `${stillOpen.length} files or folders of the tracker, among them ` : ""}${stillOpen[0]}: its rights could not be changed.`);
-  await sweepTempFiles([dataDir, path.join(dataDir, "manager"), path.join(dataDir, "runs"), path.join(dataDir, "events"), path.join(dataDir, "cloud")]);
+  await sweepTempFiles([dataDir, path.join(dataDir, "manager"), path.join(dataDir, "runs"), path.join(dataDir, "events"), path.join(dataDir, "cloud"), path.join(dataDir, "cloud", "plans")]);
   const manager = new ProjectManager(new Store(dataDir));
   await manager.init();
   for (const p of options.projects ?? []) await manager.addProject(p);
@@ -119,10 +119,10 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   });
   supervisor.on("warning", (e: unknown) => manager.emit("warning", e));
   // Filled in below, once the node can be started.
-  const admin = { node: (): CloudNode | null => null, restart: async (): Promise<void> => undefined };
+  const admin = { node: (): CloudNode | null => null, plans: (): CloudNode | null => null, restart: async (): Promise<void> => undefined };
   const cloudFiles = new NodeFiles(path.join(dataDir, "cloud"), options.keychain);
   const cloudAdmin = options.cloud === false ? undefined : new CloudAdmin(dataDir, { node: () => admin.node(), restart: () => admin.restart() }, cloudFiles);
-  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin });
+  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin, plans: () => admin.plans() });
   const preferred = options.port ?? 4317;
   let port = -1;
   let lastError: unknown;
@@ -187,11 +187,14 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       }
     },
     others: (key, events) => manager.addOthers(key, events),
+    plans: { read: (key) => manager.planText(key), edit: (key, work) => manager.editPlan(key, work), busy: (key) => manager.busyTasks(key) },
   };
   // The cloud hub: only on a computer set up for it. Its events go up as they are written.
   let cloud: CloudNode | null = null;
   /** Set up, but it could not start (its key cannot be read): it still knows whether another computer wants a project. */
   let failed: CloudNode | null = null;
+  /** The one that was started last, also when the cloud is off: what the person has to decide about a plan stays there. */
+  let latest: CloudNode | null = null;
   /** The devices trusted here, by name: what other computers did stays on the board when the cloud is off. */
   let trusted: TrustStore | undefined;
   let closing = false;
@@ -200,7 +203,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     failed?.stop();
     cloud = failed = null;
     if (options.cloud === false || closing) return;
-    const node = new CloudNode(cloudFiles, path.join(dataDir, "events"), actions, (m) => manager.emit("warning", new Error(m)));
+    const node = (latest = new CloudNode(cloudFiles, path.join(dataDir, "events"), actions, (m) => manager.emit("warning", new Error(m))));
     node.onLead = (key) => {
       runs.leadChanged(key);
       if (runs.lead(key).here) supervisor.schedule(key);
@@ -220,6 +223,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   runs.lead = (key) => (cloud ?? failed)?.leadOf(key) ?? { here: true };
   runs.computer = (key, id) => cloud?.computer(key, id) ?? { name: trusted?.get(id)?.name };
   runs.missing = (key) => cloud?.missing(key) ?? [];
+  runs.plan = (key) => latest?.plan(key);
+  admin.plans = () => latest;
   admin.node = () => cloud;
   admin.restart = restartCloud;
   let timer: NodeJS.Timeout | null = null;

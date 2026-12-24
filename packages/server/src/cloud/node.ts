@@ -66,13 +66,14 @@ import {
   type TrackEvent,
 } from "@aitrack/core";
 import { createHash } from "node:crypto";
-import { ContentKeys, HubReader } from "./content.ts";
+import { ContentKeys, HubReader, planKey } from "./content.ts";
 import { Others } from "./others.ts";
+import { Plans, type PlanChoice, type PlanFiles, type PlanQuestion, type PlanTrouble } from "./plans.ts";
 import { deviceKey, moveKeys, type DeviceKey } from "./device-key.ts";
 import { openKeychain, type SecretStore } from "./keychain.ts";
 import { lastRole, Lead, LEAD_ROLES, RENEW_MS, type LeadRole, type LeadState } from "./lead.ts";
 import { Refusal, type TaskActions } from "./tasks.ts";
-import { readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
+import { isComputer, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 import { words } from "./words.ts";
 
 export { ContentKeys, HubReader } from "./content.ts";
@@ -191,6 +192,8 @@ export interface NodeActions {
   manager(key: string): unknown;
   /** Puts what other computers did into the project's log, beside what happened here. Left out: it is not asked for. */
   others?(key: string, events: TrackEvent[]): Promise<unknown>;
+  /** The projects' plan files, which the computers share. Left out: they are not shared. */
+  plans?: PlanFiles;
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -299,6 +302,10 @@ export class NodeFiles {
   /** How far this computer is with the events of the others (others.ts). */
   get others() {
     return path.join(this.dir, "others.json");
+  }
+  /** Per project: the plan as this computer and the hub had it last, and what waits for the person (plans.ts). */
+  get plans() {
+    return path.join(this.dir, "plans");
   }
 }
 
@@ -930,6 +937,7 @@ const LOOK_ON_MS = 60_000;
 const DEVICES = "the device list";
 const ANSWERS = "the answer to a command";
 const OTHERS = "events of other computers";
+const NEW_PLAN = "the plan of other computers";
 
 /** What became of a command, until the hub has it. */
 interface Answer {
@@ -988,6 +996,7 @@ export class CloudNode {
   private lead!: Lead;
   private leading = false;
   private others?: Others;
+  private readonly plans?: Plans;
   /** Projects whose other computers' events were read since this one is connected; and those with something new since. */
   private readonly caught = new Set<string>();
   private readonly stale = new Set<string>();
@@ -1035,7 +1044,7 @@ export class CloudNode {
   private keyWork = new Map<string, Promise<unknown>>();
   /** Called with a local project's key when this computer starts or stops managing it. */
   onLead: (key: string) => void = () => undefined;
-  /** Called when another computer was switched on or off, or events of one are missing or came after all. */
+  /** Called when another computer was switched on or off, events of one are missing or came after all, or the plan has other questions. */
   onComputers: () => void = () => undefined;
 
   constructor(
@@ -1048,10 +1057,16 @@ export class CloudNode {
   ) {
     this.pace = { ...PACE, ...pace };
     this.trust = new TrustStore(files.trust);
+    if (actions.plans) {
+      this.plans = new Plans(files.plans, actions.plans, log);
+      this.plans.onChange = () => this.onComputers();
+    }
   }
 
   /** Starts when this computer was set up for the hub; false when it was not (nothing runs). */
   async start(): Promise<boolean> {
+    // What waits for the person about a plan is there without a hub too.
+    await this.plans?.load();
     const config = await readConfig(this.files.config);
     if (await moveKeys(this.files, this.log)) await new ContentKeys(this.files.keys, await deviceKey(this.files)).load();
     if (config instanceof Error) {
@@ -1072,7 +1087,23 @@ export class CloudNode {
     this.lead = await new Lead(this.client, key.kid, this.files.lead, () => config.lead ?? "first", (p) => this.leadChanged(p)).load();
     this.watchLead();
     const take = this.actions.others?.bind(this.actions);
-    if (take) this.others = await new Others(this.files.others, `${config.hub} ${config.hubId}`, new HubReader(this.client, key, this.trust, this.keys), this.trust, take, this.log).load();
+    const reader = new HubReader(this.client, key, this.trust, this.keys);
+    if (take) this.others = await new Others(this.files.others, `${config.hub} ${config.hubId}`, reader, this.trust, take, this.log).load();
+    this.plans?.connect({
+      me: key.kid,
+      read: (p, rev) => reader.plan(p, rev),
+      seal: async (p, seq, body) => sealContent(key.sign, key.kid, await this.contentKey(p, true), p, "doc:plan", { at: Date.now(), seq, body }),
+      put: async (p, base, body) => {
+        try {
+          return (await this.client.call<{ rev: number }>("PUT", `v1/projects/${p}/docs/plan`, { base, body })).rev;
+        } catch (e) {
+          if (e instanceof HubError && e.status === 409) return null;
+          throw e;
+        }
+      },
+      computers: () => this.trust.list().filter(isComputer).map((k) => k.kid),
+      takenOut: (kid) => this.trust.takenOut(kid),
+    });
     this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.leadState(p).here, this.client, async (kid) => (await this.registered(kid))?.jwk).remember(this.files.seen);
     this.pusher = new EventPusher(this.client, this.files, this.eventsDir, (p, slot, seq, body) => this.seal(p, slot, seq, body));
     void this.loop();
@@ -1097,6 +1128,7 @@ export class CloudNode {
     this.retrying?.();
     if (this.connected) void this.lead?.leave();
     this.others?.stop();
+    this.plans?.stop();
     this.abort?.abort();
     this.goOn();
   }
@@ -1224,7 +1256,7 @@ export class CloudNode {
   private again(what: string, e: Error): void {
     if (this.stopped) return;
     this.held.add(what);
-    if (this.said.get(what) !== e.message) this.log(`cloud: could not ${what.endsWith(OTHERS) ? "take" : "send"} ${what}: ${e.message}; it goes again by itself`);
+    if (this.said.get(what) !== e.message) this.log(`cloud: could not ${what.endsWith(OTHERS) || what.endsWith(NEW_PLAN) ? "take" : "send"} ${what}: ${e.message}; it goes again by itself`);
     this.said.set(what, e.message);
     // Not connected: once it is, everything goes again (loop).
     if (this.retrying || !this.connected) return;
@@ -1243,7 +1275,7 @@ export class CloudNode {
     // Before all else: somebody waits for them, and not for long.
     await this.answersAgain();
     // The board gives the key too, but another computer may be the one that publishes it.
-    for (const p of keys) await this.attempt(`${p.hubId}/keys`, () => this.contentKey(p.hubId));
+    for (const p of keys) await this.attempt(`${p.hubId}/keys`, () => this.contentKey(p.hubId)); // The plan's goes with the plan.
     await this.takeAll();
     await this.pushAll();
     await this.publishAll();
@@ -1280,30 +1312,31 @@ export class CloudNode {
     return next;
   }
 
-  /** This computer's key for a project, given to every device it trusts. */
-  private contentKey(hubId: string): Promise<ContentKey> {
+  /** This computer's key for a project, given to every device it trusts; "plan": the one for the plan, which only the computers among them get. */
+  private contentKey(hubId: string, plan = false): Promise<ContentKey> {
+    const place = plan ? planKey(hubId) : hubId;
     return this.inTurn(hubId, async () => {
       // Once more after each sending: the hub can take its time, and a device may be taken out meanwhile.
       for (;;) {
         await this.trust.load();
-        const trusted = this.trust.list();
-        const { key, missing } = await this.keys.mine(hubId, new Set(trusted.map((t) => t.kid)));
+        const trusted = this.trust.list().filter((t) => !plan || isComputer(t));
+        const { key, missing } = await this.keys.mine(place, new Set(trusted.map((t) => t.kid)));
         const active = new Set(this.devices.filter((d) => d.state === "active").map((d) => d.kid));
         const ready = trusted.filter((t) => t.enc && active.has(t.kid) && missing.includes(t.kid));
-        if (!ready.length || this.stopped || this.held.has(`${hubId}/keys`)) return key;
+        if (!ready.length || this.stopped || this.held.has(`${place}/keys`)) return key;
         const me = this.client.key;
         const to = ready.map((t) => t.kid);
         const grants = await Promise.all(ready.map((t) => grantKey(me.sign, me.kid, hubId, key, { kid: t.kid, enc: t.enc! })));
         // Before they go: a hub that takes them can say it did not, or nothing at all.
-        await this.keys.giving(hubId, key.id, to);
+        await this.keys.giving(place, key.id, to);
         try {
           await this.client.call("POST", `v1/projects/${hubId}/keys`, { grants });
-          await this.keys.kept(hubId, key.id, to, false);
+          await this.keys.kept(place, key.id, to, false);
         } catch (e) {
           // One of them was revoked meanwhile, or the hub is busy: the content is closed for them all the
           // same, and the key goes again.
           if (!(e instanceof HubError)) throw e;
-          this.again(`${hubId}/keys`, e);
+          this.again(`${place}/keys`, e);
         }
       }
     });
@@ -1323,10 +1356,12 @@ export class CloudNode {
   private checkGiven(hubId: string): Promise<void> {
     return this.inTurn(hubId, async () => {
       await this.trust.load();
-      const { key } = await this.keys.mine(hubId, new Set(this.trust.list().map((t) => t.kid)));
       const { given } = await this.client.call<{ given?: Array<{ to?: unknown; key?: unknown } | null> }>("GET", `v1/projects/${hubId}/keys?given=1`);
-      const by = (given ?? []).flatMap((g) => (g?.key === key.id && typeof g.to === "string" ? [g.to] : []));
-      await this.keys.kept(hubId, key.id, by, true);
+      const { key } = await this.keys.mine(hubId, new Set(this.trust.list().map((t) => t.kid)));
+      for (const [place, id] of [[hubId, key.id] as const, ...(await this.keys.own(planKey(hubId))).map((k) => [planKey(hubId), k.id] as const)]) {
+        const by = (given ?? []).flatMap((g) => (g?.key === id && typeof g.to === "string" ? [g.to] : []));
+        await this.keys.kept(place, id, by, true);
+      }
     });
   }
 
@@ -1362,6 +1397,14 @@ export class CloudNode {
               read = true;
             });
           }
+          // The plan as it is now, before this computer manages anything by an older one.
+          if (read && !alone && this.plans && (await this.goesOut(hubId)) === true) {
+            read = false;
+            await this.attempt(`${hubId}/${NEW_PLAN}`, async () => {
+              await this.plans!.take(key, hubId);
+              read = true;
+            });
+          }
           if (!read) this.stale.add(hubId);
           else if (first) {
             this.caught.add(hubId);
@@ -1385,6 +1428,7 @@ export class CloudNode {
     const now = (this.others?.computers() ?? []).join();
     if (now !== this.computers) {
       this.caught.clear();
+      this.plans?.stale();
       this.takeAgain = true;
     }
     this.computers = now;
@@ -1425,6 +1469,40 @@ export class CloudNode {
     return (p && this.others?.missing(p.hubId)) ?? [];
   }
 
+  // --- the plan, for the person ------------------------------------------------------------------
+
+  /** How many changes to a project's plan wait for the person, and why the plans of the computers are apart. */
+  plan(key: string): { questions: number; trouble?: PlanTrouble & { name?: string } } | undefined {
+    const p = this.actions.projects().find((x) => x.key === key);
+    const s = p && this.plans?.state(key, p.hubId);
+    const name = s?.trouble?.by && this.trust.get(s.trouble.by)?.name;
+    return s && { ...s, ...(s.trouble && { trouble: { ...s.trouble, ...(name && { name }) } }) };
+  }
+
+  private planOf(key: string): { plans: Plans; hubId: string } {
+    const p = this.actions.projects().find((x) => x.key === key);
+    if (!p || !this.plans) throw new Error("This project's plan is not shared.");
+    return { plans: this.plans, hubId: p.hubId };
+  }
+
+  async planQuestions(key: string): Promise<Array<PlanQuestion & { name?: string }>> {
+    const { plans, hubId } = this.planOf(key);
+    return (await plans.questions(key, hubId)).map((q) => ({ ...q, name: this.trust.get(q.by)?.name }));
+  }
+
+  /** The person's decision; what comes of it goes out as every change does. */
+  async planDecide(key: string, id: string, take: PlanChoice): Promise<void> {
+    const { plans, hubId } = this.planOf(key);
+    await plans.decide(key, hubId, id, take);
+  }
+
+  /** The two plans are of one project, the person says. */
+  async planJoin(key: string): Promise<void> {
+    const { plans, hubId } = this.planOf(key);
+    await plans.join(key, hubId);
+    await this.pushAll();
+  }
+
   // --- sending -----------------------------------------------------------------------------------
 
   /** A project's events changed: send what is new (one push at a time; a change meanwhile pushes again). */
@@ -1440,11 +1518,18 @@ export class CloudNode {
         this.pushAgain = false;
         for (const p of this.projects().own) {
           if ((await this.goesOut(p.hubId)) !== true) continue;
+          const of = this.others?.computers() ?? [];
           await this.attempt(`${p.hubId}/events`, async () => {
             await this.tell(p.hubId);
             // Another computer gets the key with the first look, not with the next event: it knows by then what it lacks.
-            const of = this.others?.computers() ?? [];
             await this.pusher.push(p.key, p.hubId, of.length ? { of, key: (await this.contentKey(p.hubId)).id } : undefined);
+          });
+          // The plan only when there is another computer that has it too.
+          if (!of.length || !this.plans) continue;
+          await this.attempt(`${p.hubId}/plan`, async () => {
+            await this.tell(p.hubId);
+            await this.contentKey(p.hubId, true);
+            await this.plans!.sync(p.key, p.hubId);
           });
         }
       } while (this.pushAgain && !this.stopped);
@@ -1552,6 +1637,7 @@ export class CloudNode {
         this.caught.clear();
         for (const p of this.projects().own) this.stale.add(p.hubId);
         this.others?.connected();
+        this.plans?.stale();
         this.askedOn.clear();
         this.connected = true;
         this.lastError = this.lastProblem = undefined;
@@ -1616,7 +1702,16 @@ export class CloudNode {
         this.onComputers();
       }
       this.stale.add(String(value.project));
-      void this.takeAll().then(() => this.lookWhoIsOn());
+      if (name === "key") this.plans?.stale(String(value.project));
+      void this.takeAll().then(() => (name === "key" ? this.pushAll() : undefined)).then(() => this.lookWhoIsOn());
+      return;
+    }
+    if (name === "doc") {
+      if (value.name !== "plan" || value.by === this.client.key.kid || !this.others?.computers().length) return;
+      this.plans?.stale(String(value.project));
+      this.stale.add(String(value.project));
+      // What changed here goes on top of it.
+      void this.takeAll().then(() => this.pushAll());
       return;
     }
     if (name === "lease" && value.name === "lead") {
@@ -1657,6 +1752,7 @@ export class CloudNode {
     // Not after the list is there: the hub can take its time with it, and events are closed meanwhile.
     this.warm.clear();
     await this.attempt(DEVICES, () => this.lookAtDevices());
+    this.plans?.stale();
     // A computer that is new here: what it did is taken, and it gets what happened here.
     await this.takeAll();
     if (this.computers) await this.pushAll();

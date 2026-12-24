@@ -101,6 +101,9 @@ export interface ChatFiles {
   keyFile: string;
 }
 
+/** A task with this status is with a chat. */
+const isBusy = (status: string | undefined) => status === "dispatched" || status === "in_progress" || status === "blocked" || status === "review";
+
 export class ProjectManager extends EventEmitter {
   private handles = new Map<string, ProjectHandle>();
   private timer: NodeJS.Timeout | null = null;
@@ -425,7 +428,7 @@ export class ProjectManager extends EventEmitter {
     const h = this.get(key);
     const project = this.requireProject(h);
     const status = computeBoard(project, allEvents(h)).byId.get(taskId)?.status;
-    if (status === "dispatched" || status === "in_progress" || status === "blocked" || status === "review") {
+    if (isBusy(status)) {
       throw new HttpError(409, `${taskId} is with a chat right now. Mark it done, failed or reopen it before removing it.`);
     }
     await this.editFile(key, (text) => removeTaskFromFile(text, taskId));
@@ -446,7 +449,11 @@ export class ProjectManager extends EventEmitter {
    * Replaces the plan of a project that has no tasks yet with a new file (the "Plan with AI" step
    * for an empty project). The project keeps its id and name.
    */
-  async replacePlan(key: string, text: string): Promise<ProjectSummary> {
+  replacePlan(key: string, text: string): Promise<ProjectSummary> {
+    return this.oneByOne(key, () => this.replaced(key, text));
+  }
+
+  private async replaced(key: string, text: string): Promise<ProjectSummary> {
     const h = this.get(key);
     const current = this.requireProject(h);
     if (current.tasks.length > 0) throw new HttpError(409, "This project already has tasks; add new ones one by one instead.");
@@ -471,7 +478,51 @@ export class ProjectManager extends EventEmitter {
     return this.summary(this.get(key));
   }
 
-  private async editFile(key: string, edit: (text: string) => string): Promise<void> {
+  private editFile(key: string, edit: (text: string) => string): Promise<void> {
+    return this.oneByOne(key, () => this.edited(key, edit));
+  }
+
+  private readonly edits = new Map<string, Promise<unknown>>();
+  /** One change of a project's file after the other: each is made to what the one before it wrote. */
+  private oneByOne<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const next = (this.edits.get(key) ?? Promise.resolve()).then(work);
+    this.edits.set(key, next.catch(() => undefined));
+    return next;
+  }
+
+  /** The project's file as it is on the disk. */
+  planText(key: string): Promise<string> {
+    return readFile(this.get(key).filePath, "utf8");
+  }
+
+  /**
+   * Writes a plan that another computer changed too (cloud/plans.ts). "work" makes it of the text that is there, or
+   * undefined: nothing to write. It is asked again when the file changed meanwhile, in an editor or by a chat.
+   */
+  editPlan(key: string, work: (text: string) => Promise<string | undefined>): Promise<void> {
+    return this.oneByOne(key, async () => {
+      const { filePath } = this.get(key);
+      for (let text = await readFile(filePath, "utf8"); ; ) {
+        const next = await work(text);
+        const now = await readFile(filePath, "utf8");
+        if (now !== text) {
+          text = now;
+          continue;
+        }
+        if (next === undefined || next === text) return;
+        await writeFileAtomic(filePath, next);
+        return this.reload(key);
+      }
+    });
+  }
+
+  /** The tasks that are with a chat: they are not taken out of the plan. */
+  busyTasks(key: string): Set<string> {
+    const h = this.get(key);
+    return new Set(h.project ? computeBoard(h.project, allEvents(h)).tasks.filter((v) => isBusy(v.status)).map((v) => v.task.id) : []);
+  }
+
+  private async edited(key: string, edit: (text: string) => string): Promise<void> {
     const h = this.get(key);
     const text = await readFile(h.filePath, "utf8");
     let next: string;

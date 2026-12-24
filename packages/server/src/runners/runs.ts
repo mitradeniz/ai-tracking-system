@@ -339,6 +339,13 @@ export interface RunnerState {
   lead?: LeadInfo;
   /** Other computers whose chats did something in the project (cloud version). */
   computers?: Array<{ id: string } & ComputerInfo>;
+  /** The plan that several computers share: changes that wait for the person, and why it is not brought together now (cloud version). */
+  plan?: PlanInfo;
+}
+
+export interface PlanInfo {
+  questions: number;
+  trouble?: { why: "closed" | "errors" | "other" | "refused"; by?: string; name?: string; detail?: string };
 }
 
 /** Another computer: its name, when it is trusted here; whether it is on, when that is known; whether some of what it did is missing here. */
@@ -680,6 +687,7 @@ export class RunManager extends EventEmitter {
       hooks: this.manager.chats && hookSnippets(this.manager.serverUrl, this.manager.chats),
       ...(!this.lead(key).here && { lead: this.lead(key) }),
       ...this.computers(key, ctx.board),
+      ...(this.plan(key) && { plan: this.plan(key) }),
     };
   }
 
@@ -2818,6 +2826,9 @@ export class RunManager extends EventEmitter {
   /** What is known of another computer, and which ones did something that is missing here (cloud version). */
   computer: (key: string, id: string) => ComputerInfo = () => ({});
   missing: (key: string) => string[] = () => [];
+
+  /** What waits for the person about the plan that several computers share (cloud version). */
+  plan: (key: string) => PlanInfo | undefined = () => undefined;
 
   /** This computer started or stopped managing a project. */
   leadChanged(key: string): void {

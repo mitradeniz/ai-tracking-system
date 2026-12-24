@@ -131,7 +131,8 @@ place is refused by a reader that saw the newer one, and `at` is shown to the pe
 Each device has its own content key per project. It gives it to every device it trusts (`key.grant`
 records, kept by the hub) and makes a new one when one of them is no longer trusted. Whom it gave the key
 it writes down itself, before the grant goes out; the hub's list (`?given=1`) only says which grants to send
-again ([why](security.md#who-has-a-content-key)).
+again ([why](security.md#who-has-a-content-key)). For the [plan](#the-plan) it has a second key, made and given in the same
+way, which only the computers among those devices get.
 
 Test vectors for records, boxes, content and files: `protocol/vectors/seal.json`.
 
@@ -369,8 +370,8 @@ by a clock that never goes back. Without the hub, a computer goes on only when n
 the lease in the last day (the hub names them as `seekers`). A computer whose key or settings for the hub (`config.json`)
 cannot be read does the same: it was set up, so it does not take itself for the only one. Its role stands in `lead.json` too, and
 counts then. While other computers are trusted and the hub is there, a computer also has to know
-[what they did](#events-of-other-computers) before it goes on as the lead: else it would send out again what is done there.
-Only the lead publishes the project's documents; events come from the computer they happened on. The hub writes down who holds a lease: after a restart
+[what they did](#events-of-other-computers), and the newest [plan](#the-plan), before it goes on as the lead: else it would send
+out again what is done there, or by an older plan. Only the lead publishes `board` and `manager`; each computer writes the plan, and events come from the computer they happened on. The hub writes down who holds a lease: after a restart
 the holder has it for its 30 seconds once more, so that no other computer gets it while the first still counts on it.
 
 ## Documents a computer publishes
@@ -380,12 +381,13 @@ Closed as above. A computer publishes, when they change:
 - `board`: what every task is doing and what waits for the person, computed by the app's own rules, so the
   phone shows it without them (below).
 - `manager`: `{v, enabled, provider, running, live?: {startedAt, acting?}, log: [{id, state, trigger, startedAt, endedAt?, message?, reply?, summary?, error?}], left: [{task, message}], queued?}`; a run has `messages: [{id, text, at, images?, edited?, brief?}]`, and `queued` lists the messages it has not read.
-- `plan`: the plan itself (next step). Its full history is kept; other documents keep their last 10 revisions.
+- `plan`: [the plan itself](#the-plan), when another computer has the project too. Its full history is kept, as far as there
+  is [room](#what-the-hub-keeps); other documents keep their last 10 revisions.
 
 ### Which projects go out
 
 Every project the computer has, unless `policy.json` names some in `projects`: then only these, by the same list
-that commands go by. Of the others no event, board or conversation goes out. What a phone would go on showing of
+that commands go by. Of the others no event, board, conversation or plan goes out, and no plan is taken from the hub. What a phone would go on showing of
 one that was left out later is replaced, by the computer that manages it, with an empty `board` and `manager`,
 within about 10 seconds; the revisions before that go when the hub [drops them](#what-the-hub-keeps), and its
 earlier events stay. The hub still learns the project's id, for the lease that keeps two computers from managing it
@@ -425,8 +427,45 @@ after each connection before it manages anything, and when the stream says `even
 - **Who is on**: the hub does not list who is connected. A computer sends the ones whose events it has a `ping` a
   minute and shows by `delivered` whether they are.
 
-Texts stay on the computer they were written on: another one sees that a chat stopped, not what it asks. Showing that
-too would need a content key that only computers get.
+What a chat writes stays on the computer it was written on: another one sees that a chat stopped, not what it asks.
+
+### The plan
+
+The plan of a project is one document that all its computers write (`packages/server/src/cloud/plans.ts`,
+`packages/core/src/plan-merge.ts`). Each has a copy, its `.aitrack` file. Without another computer that is trusted here nothing
+goes out, and without a hub the file is all there is.
+
+A revision holds `{v: 1, has, to, plan}`:
+
+- `plan`: the project file without what belongs to one computer: `$schema`, `state`, `project.id`, `settings.repoPath` and
+  `settings.inboxDir`. Those stay in each computer's file as they are.
+- `has`: `{<device id>: seq}`, for each computer the newest of its revisions that is in this one, its writer's own too.
+- `to`: the computers its writer gave the key to.
+
+**Reading.** Only a revision signed by a computer counts (the rule for [events](#events-of-other-computers)), closed with a key
+that only computers get. What is in the file here, compared with the newest revision both sides had, is what changed here:
+also a change made in an editor, by a chat or without a connection. It is put on top of the new revision and sent with that as
+its `base`; on `409` the same again. The rules of the plan are checked by the computer that changes it, never by the hub.
+
+**What goes together**: changes of different things, of different fields of one thing, and what either added to or took out of a list
+(what a task waits for, its prompts). **What is asked**: one field in two ways, something changed here and removed there, a new
+thing under an id that is taken, and what would break a rule of the plan. The other version stays in the plan then, on both
+computers, and the change made here waits, with both versions, on the computer it was made on until the person chooses there. It is kept in
+`cloud/plans/<project>.json` and shown without a connection too. A task that a chat works on is not taken out by another computer's change; it goes
+back to the others.
+
+**Which one is newer** `has` says, not the hub's number:
+
+- It has what this computer sent or took last: a change on top of that.
+- This computer has it already: an older one that was put back. Nothing is taken from it, and the plan here is written again.
+- Neither: its writer could not read what is here, or the hub kept it back. The newest earlier revision that both have is
+  the common one then. If there is none, everything in either stays in, and only what differs is asked. So nothing that is
+  missing in a revision is taken for removed.
+
+A revision that cannot be opened, or whose plan has errors here, is not written over: the app says so and waits. One of a
+device that was taken out is passed over, and the change goes on top. The newest revision is written once more by a computer that can
+read it when its writer was taken out, or when a computer that is trusted here is not in `to`. Two plans of one id that
+share no task are left alone until the person says that they are one project.
 
 ### `board`
 
@@ -495,7 +534,7 @@ reads that question in the window itself, and a permission that the chat named w
 sandbox the app only guessed, full access and trust in a folder have none. Options that would read the same
 once a path is cut are left out too, also when nothing is `strong`.
 
-**What never goes in**, here, in the texts of `manager` and in the `detail` of a command's result: prompts, the plan's texts (a task's description, instructions, acceptance), the `fix` of
+**What never goes in**, here (what a phone can open), in the texts of `manager` and in the `detail` of a command's result: prompts, the plan's texts (a task's description, instructions, acceptance), the `fix` of
 a problem, what an option tells the chat (`reply`), environment variables and keys. A path on the computer in
 somebody's words is cut to its last part, and `•••` stands where a value or a key was. They are found by how they
 look (`packages/server/src/cloud/words.ts`), before the text is cut to its length: a second line behind the
