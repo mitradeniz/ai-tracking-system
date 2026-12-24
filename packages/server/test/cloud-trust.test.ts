@@ -878,6 +878,7 @@ describe("which computer manages a project", () => {
     all.backup!.quiet = false;
     expect(await go(60_000)).toEqual(["backup"]);
     all.backup!.quiet = true;
+    expect(await all.backup!.hand.settle("p")).toBe(true);
     expect(await go(20_000)).toEqual(["first"]);
     expect(await go(3_600_000)).toEqual(["first"]);
     expect(all.backup!.gave).toHaveLength(1);
@@ -940,9 +941,17 @@ describe("which computer manages a project", () => {
     expect(backup.leads("p")).toBe(false);
     await pass(hub, 20_000, backup);
     expect(backup.leads("p")).toBe(true);
-    // Renewing and letting go in the same moment: it is not taken again behind its back.
-    const [, gave] = await Promise.all([backup.tick(["p"]), backup.give("p")]);
-    expect([gave, hub.lease.holder, backup.leads("p")]).toEqual([true, "", false]);
+    // Letting go while a renewal is still on its way: it is not taken again behind its back.
+    const client = hub.client("slow");
+    const slow = new Lead(
+      { call: async <T,>(method: string, p: string): Promise<T> => (method === "POST" && (await new Promise((r) => setTimeout(r, 30))), client.call<T>(method, p)) },
+      "slow", path.join(dir, "lead-slow.json"), () => "backup", () => undefined, { wall: () => hub.now, steady: () => hub.now },
+    );
+    await backup.leave();
+    await pass(hub, 40_000, slow);
+    expect(slow.holds("p")).toBe(true);
+    const [, gave] = await Promise.all([slow.tick(["p"]), slow.give("p")]);
+    expect([gave, hub.lease.holder, slow.leads("p")]).toEqual([true, "", false]);
     await pass(hub, 30_000, backup);
     hub.down.add("backup");
     expect(await backup.give("p")).toBe(false);
@@ -950,8 +959,12 @@ describe("which computer manages a project", () => {
     hub.down.clear();
     await pass(hub, 10_000, backup, first);
     expect([backup.leads("p"), first.leads("p")]).toEqual([true, false]);
+    // Also not when it has it.
+    await backup.leave();
     await first.tick(["p"]);
+    expect(first.holds("p")).toBe(true);
     expect(await first.give("p")).toBe(false);
+    expect(first.holds("p")).toBe(true);
   });
 });
 

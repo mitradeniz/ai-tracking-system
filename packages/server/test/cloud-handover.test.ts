@@ -111,7 +111,8 @@ describe.skipIf(!go)("a project comes back from a backup", () => {
       expect(lead(main).here).toBe(false);
       await chats(main);
       await main.app!.runs.saveProject(main.key, { autoDispatch: true, maxConcurrent: 2 });
-      Object.assign(main.app!.cloud!.handover.times, { steady: 200, again: 1000 });
+      // Here it is asked by hand only.
+      main.app!.cloud!.handover.times.steady = 1e9;
 
       // It takes nothing but the project, and only from a computer of the person.
       expect(await ask(main, backup, { task: "T-1" })).toMatchObject({ ok: false, code: "invalid" });
@@ -128,11 +129,13 @@ describe.skipIf(!go)("a project comes back from a backup", () => {
       expect(await holder()).toBe(backup.kid);
       expect(lead(backup).here).toBe(true);
 
-      // It is over: the project goes at once, also without being asked again.
+      // It is over: the project goes at once, without being asked again and before the next look at the leases.
+      Object.assign(backup.app!.cloud!, { leadTick: async () => undefined });
       busy.delete(backup.key);
       backup.app!.supervisor.emit("manager", { key: backup.key });
       await until(() => lead(main).here, 15_000);
       expect(await holder()).toBe(main.kid);
+      delete (backup.app!.cloud as unknown as { leadTick?: unknown }).leadTick;
       expect(lead(backup)).toMatchObject({ here: false, name: "Main" });
       expect(knew).toBe("dispatched");
       // The chat there works on, and the next free one begins here: each task once.
@@ -160,7 +163,7 @@ describe.skipIf(!go)("a project comes back from a backup", () => {
     await main.app!.close();
     main.app = undefined;
     await until(() => lead(backup).here, 60_000);
-    const node = backup.app!.cloud as unknown as { hubHas(p: string): Promise<boolean>; handover: { times: { stays: number } } };
+    const node = backup.app!.cloud as unknown as { hubHas(p: string): Promise<boolean>; handover: { times: { stays: number }; wished: Map<string, number> } };
     // Given a moment ago: it stays for a while, however often it is asked.
     await start(main);
     Object.assign(main.app!.cloud!.handover.times, { steady: 200, again: 1000 });
@@ -178,6 +181,8 @@ describe.skipIf(!go)("a project comes back from a backup", () => {
     // Nothing began there while it was about to go; it manages on now.
     expect([during, lead(backup).here, await holder()]).toEqual([false, true, backup.kid]);
     kept = false;
+    // The first one asks by itself.
+    node.handover.wished.clear();
     await until(() => lead(main).here, 30_000);
     expect(await holder()).toBe(main.kid);
     expect(lead(backup).here).toBe(false);
