@@ -313,7 +313,7 @@ the person wrote, and shows the next board. Sending `task.answer` again is safe.
 - **A revocation is stronger than an approval, whatever the times in them.** They are from the clocks of
   different devices, up to 6 minutes from the order they were signed in. So a key that was taken out, by a revocation or
   by the person, is never brought back by an approval, whenever that was signed; the hub does not let such a key
-  in again either. Only the person brings it back on this computer, with its code. A revocation then leaves it
+  in again either, as long as it [lists it](#what-the-hub-keeps). Only the person brings it back on this computer, with its code. A revocation then leaves it
   only when it is more than 6 minutes older than that. One that is signed "in the future" counts at once.
 - **A trust list that cannot be read** (`trust.json`, or the phone's) is not an empty one: it would no longer
   know who was taken out. Nobody is trusted then and nothing changes the file by itself; `aitrack cloud status`,
@@ -512,9 +512,10 @@ Copies, up to a limit: the computers have the events, and write the documents an
 | a device at a time | 8 streams (the oldest ends for a new one), 64 MB of memory for its streams and the requests being answered (`429`; one request alone always passes), 16 MB of commands, 4,000 keys given. What is sent or read counts four times, which is about what the hub needs to check and save it; a stream counts 512 KB, and what waits for it |
 
 Of a device that was taken out the list keeps its id, key, name, times and its revocation; not its `enc`, and its approval only
-as long as something that it signed still counts (it let in a device that is in, or took one out). So a computer that was off meanwhile can still check each signature that
-counts, and trusts nobody that it would not trust by the whole list. A device that is no longer in the list is not in: it can register like any
-stranger. A computer that did not hear in time that it was taken out may go on listing it; it gets nothing from the hub all the same.
+as long as something that it signed still counts (it let in a device that is in, or took one out). So a computer that was off
+meanwhile can still check each signature that counts, and trusts nobody that it would not trust by the whole list. A device that is
+no longer in the list is not in: it can register like any stranger, and needs an approval with its code like one. A computer that did
+not hear in time that it was taken out may go on listing it; it gets nothing from the hub all the same.
 
 A project that made room and is made again is a new one: its events begin at 1. A stream that is open sends them from the first on.
 
