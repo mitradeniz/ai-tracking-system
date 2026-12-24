@@ -9,7 +9,7 @@ import { ProjectFileSchema, serializeProject } from "@aitrack/core";
 import { startServer, type RunningServer } from "../src/index.ts";
 import type { DetectedProvider } from "../src/runners/env.ts";
 import { clearAutoModeCache, helpHasAutoMode, parseAgyModels, parseCodexModels, parseCopilotModels, parseCursorModels } from "../src/runners/env.ts";
-import { claudeMemoryDir, conversationUsage, gitCommonDir, runUsage, watchesInBackground } from "../src/runners/runs.ts";
+import { claudeMemoryDir, conversationUsage, runUsage, watchesInBackground } from "../src/runners/runs.ts";
 import { idleNotice, normalizeHook, watchOf } from "../src/runners/hooks.ts";
 import { normalizeRunner, RunnerStore } from "../src/runners/store.ts";
 import { sweepTempFiles, writeFileAtomic } from "../src/store.ts";
@@ -2199,20 +2199,6 @@ describe("provider adapters", () => {
     const second = (await invocations())[1]!;
     expect(second.args.slice(0, 2)).toEqual(["-p", "Go on."]);
     expect(second.args[second.args.indexOf("--conversation") + 1]).toBe("conv-1");
-  });
-
-  it("finds the shared git folder of a worktree, for DeepSeek's sandbox", async () => {
-    const repo = await mkdtemp(path.join(tmpdir(), "aitrack-git-"));
-    const common = path.join(repo, "main", ".git");
-    await mkdir(path.join(common, "worktrees", "w"), { recursive: true });
-    await writeFile(path.join(common, "worktrees", "w", "commondir"), "../..\n");
-    const tree = path.join(repo, "w");
-    await mkdir(tree);
-    await writeFile(path.join(tree, ".git"), `gitdir: ${path.join(common, "worktrees", "w")}\n`);
-    expect(gitCommonDir(tree)).toBe(await realpath(common));
-    // An ordinary checkout keeps its .git inside.
-    expect(gitCommonDir(path.join(repo, "main"))).toBeNull();
-    expect(gitCommonDir(path.join(repo, "nope"))).toBeNull();
   });
 
   it("lets Claude Code run the usual work commands when it may edit files", () => {

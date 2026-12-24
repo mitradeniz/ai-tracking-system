@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -39,6 +38,7 @@ import { detectProviders, type DetectedProvider } from "./env.ts";
 import { usageLimit } from "./limits.ts";
 import { MessageImages } from "./images.ts";
 import { LOCK_OF, PROVIDER_INFO, type ChatRunner, type LockField, type ModelChoice } from "./providers.ts";
+import { gitWorktrees } from "../repo.ts";
 import { defaultWorkdir, lockedMessage, opensInTerminal, planFolder, type RunHealth, type RunManager } from "./runs.ts";
 import { approves, chatsPolicy, mergesGreen, reviewsWork, type Later, type ManagerSettings } from "./store.ts";
 
@@ -339,25 +339,9 @@ const MAX_MODELS_SHOWN = 15;
  * The chats' folders and the git worktrees made from them (chats often work in a worktree next to
  * the repository), so the manager may read and look at all of them.
  */
-async function withWorktrees(folders: string[]): Promise<string[]> {
+function withWorktrees(folders: string[]): string[] {
   const out = new Set(folders);
-  const lists = await Promise.all(
-    folders.map(
-      (dir) =>
-        new Promise<string[]>((resolve) => {
-          execFile("git", ["-C", dir, "worktree", "list", "--porcelain"], { timeout: 3000 }, (err, stdout) => {
-            if (err) return resolve([]);
-            resolve(
-              String(stdout)
-                .split("\n")
-                .filter((l) => l.startsWith("worktree "))
-                .map((l) => l.slice(9).trim()),
-            );
-          });
-        }),
-    ),
-  );
-  for (const list of lists) for (const dir of list) if (out.size < 40) out.add(dir);
+  for (const dir of folders) for (const tree of gitWorktrees(dir)) if (out.size < 40) out.add(tree);
   return [...out];
 }
 
@@ -896,7 +880,7 @@ export class Supervisor extends EventEmitter {
       const reviews = reviewsWork(effective) ? attention.filter((a) => a.view.status === "review") : [];
       // With full authority it looks at this computer as the person would: read-only commands, the
       // chats' folders and the runs' logs, on every look.
-      const folders = effective.fullAuthority ? await withWorktrees(this.chatFolders(key)) : [];
+      const folders = effective.fullAuthority ? withWorktrees(this.chatFolders(key)) : [];
       const dirs = [...new Set([...reviews.map((a) => a.folder), ...folders, ...(effective.fullAuthority ? [path.join(this.runs.dataDir, "runs")] : []), ...(seesImages ? [this.images.dir(key)] : [])].filter((d): d is string => Boolean(d) && d !== ctxPlan))];
       const tools = [...new Set([...(reviews.length || effective.fullAuthority ? REVIEW_TOOLS : []), ...(effective.fullAuthority ? INSPECT_TOOLS : [])])];
       const job = await this.generator.startPrompt({

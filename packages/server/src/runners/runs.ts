@@ -19,6 +19,7 @@ import { TerminalWindows, type LiveWindow } from "./windows.ts";
 import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
 import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ModelChoice, type ProviderId, type RunUsage } from "./providers.ts";
+import { gitCommonDir, gitRoot } from "../repo.ts";
 import { writePrivateAtomic } from "../store.ts";
 import { fromTemplate, normalizeRunner, splitDirs, type Fact, type Later, type ProjectPatch, type ProjectRunners, type RunnerStore, type SessionUsage, type WithPerson } from "./store.ts";
 
@@ -428,24 +429,7 @@ export function defaultWorkdir(filePath: string, repoPath: string | undefined): 
 /** The git root above the project file, else its folder. */
 export function planFolder(filePath: string): string {
   const dir = path.dirname(filePath);
-  let cur = dir;
-  for (;;) {
-    if (existsSync(path.join(cur, ".git"))) return cur;
-    const parent = path.dirname(cur);
-    if (parent === cur) return dir;
-    cur = parent;
-  }
-}
-
-/** True when a folder is inside a git work tree. */
-function insideGit(dir: string): boolean {
-  let cur = dir;
-  for (;;) {
-    if (existsSync(path.join(cur, ".git"))) return true;
-    const parent = path.dirname(cur);
-    if (parent === cur) return false;
-    cur = parent;
-  }
+  return gitRoot(dir) ?? dir;
 }
 
 /**
@@ -472,29 +456,6 @@ function real(p: string): string {
     return realpathSync(p);
   } catch {
     return path.resolve(p);
-  }
-}
-
-/**
- * The repository's shared git folder when `dir` is a worktree (its `.git` is a file that points
- * elsewhere); null for an ordinary checkout, whose .git is inside it. Read from files, no git needed.
- */
-export function gitCommonDir(dir: string): string | null {
-  try {
-    const dotGit = path.join(dir, ".git");
-    if (!statSync(dotGit).isFile()) return null;
-    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf8"));
-    if (!m) return null;
-    const gitdir = path.resolve(dir, m[1]!.trim());
-    let common = gitdir;
-    try {
-      common = path.resolve(gitdir, readFileSync(path.join(gitdir, "commondir"), "utf8").trim());
-    } catch {
-      // A linked folder without commondir: its own git folder is the one to write.
-    }
-    return isDir(common) ? realpathSync(common) : null;
-  } catch {
-    return null;
   }
 }
 
@@ -752,7 +713,7 @@ export class RunManager extends EventEmitter {
       throw new HttpError(409, `The folder could not be created: ${(e as Error).message}`);
     }
     let git = false;
-    const gitBin = insideGit(dir) ? null : which("git", await agentPath());
+    const gitBin = gitRoot(dir) ? null : which("git", await agentPath());
     if (gitBin) {
       git = await new Promise<boolean>((resolve) => {
         const child = spawn(gitBin, ["init", "-q"], { cwd: dir, stdio: "ignore", timeout: 15_000 });

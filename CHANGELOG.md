@@ -27,10 +27,17 @@ All notable changes to this project are documented here. The format follows [Kee
 - The website for the cloud version is in the repository (`site/`), in twelve languages (English, Turkish, Spanish, Chinese, Hindi, Arabic, Portuguese, French, German, Russian, Japanese, Korean): many computers and AI tools under one manager, what the app is for and what it can do, the phone, several computers, security in short, common questions, where it runs and what it needs, and the way to the setup guide. The Eye of Ra comes out of a black and white rain and looks at you; you can run a small swarm on the page, type a message and see what the hub gets of it, and talk to a terminal. Not published yet. [site/README.md](site/README.md)
 - The READMEs show what the cloud version and the phone app do, and send you to [the website](https://aitrackingsystem.com) for download and setup. The steps are now all in [docs/cloud/deploy.md](docs/cloud/deploy.md#the-whole-way-from-the-start) and [mobile/README.md](mobile/README.md#on-your-own-phone).
 
+### Security
+
+- **What lies in a project's folder can no longer make the app touch files outside it.** The inbox for report files is always inside the project's repository, no link is followed, and files that were read are put away as `<name>.json.txt`. A chat with limited access gets a shared git folder only when that folder names the chat's folder too. **Update before you open a project somebody else made.**
+- Project info: a workflow file of more than 64 KB is named and not read, so that a very long one does not hold up the app.
+- The app's window is refused every permission it does not need, also those that are only looked up.
+
 ### Fixed
 
 - Cloud: **a Mac set to "Only as a backup" gives your projects back.** It took them over when your main Mac was off, and then kept them until it was closed itself. Now it hands a project back once a Mac set to "This one first" has been there again for half a minute and has read what happened meanwhile. Chats at work on the backup work on, no task starts twice, and a Mac that comes and goes gets a project at most every ten minutes. Both Macs need this version; the server does not have to be updated.
 - Cloud: two Macs no longer both take themselves for the one that manages a project in the first moments after they connect.
+- `aitrack` (`aitrack serve`, `aitrack cloud …`) starts again: since *Project info* was added, the built command ended with an error.
 - Cloud: **a computer that you stopped trusting no longer holds up your projects without a word.** It stays on the hub until you revoke it, and can go on managing a shared project there; automatic dispatch then stood still on your other computers, and the app showed a device id. Now *Stop trusting* says so and offers to revoke it too. While a computer that is not trusted manages a project, the project's header and Settings → Cloud say which one, and what to do.
 - Phone: right after you set up, cancel or turn off the fingerprint key, the screen shows it at once. On a busy phone it could show the state before for a moment, with the button to set the key up free again.
 - Phone: when you cancel the fingerprint key and set up a new one at once, the code on the screen is always the new key's. Very rarely the deleted key's code stayed there, and approving that one did nothing.
