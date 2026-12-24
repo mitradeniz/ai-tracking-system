@@ -80,8 +80,8 @@ the computer's screen.
 
 ## What it cannot show
 
-- Android itself: battery, Doze, the notifications' service, the Keystore. These were tried on a real phone
-  (`mobile/README.md`).
+- Android itself: Doze, the notifications' service, the Keystore. What was tried on a real phone and what on an emulator is in
+  [PROGRESS](PROGRESS.md). The battery use of a night was not measured.
 - A Mac that really sleeps: here its process stands still and its network brings nothing, and the trial says in the
   app's place that the computer woke up. The real one's sockets may end sooner.
 - A clock that is wrong by weeks: the hub's certificate is not valid then, and the app only says that the hub cannot be
