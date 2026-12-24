@@ -29,7 +29,7 @@ internal const val UNSURE_MS = 10_000L
 
 /**
  * The parts an answer of the hub may have (values, lists, objects), and one of its events. Read, each part takes many times the
- * room it has as text: nine megabytes of "{}" ended the app each time it was opened. The most that an honest hub has to say within
+ * room it has as text: nine megabytes of "{}" ended the app. The most that an honest hub has to say within
  * MAX_ANSWER_BYTES is a list of devices, about 50 characters for each part.
  */
 internal const val MAX_PARTS = 250_000
