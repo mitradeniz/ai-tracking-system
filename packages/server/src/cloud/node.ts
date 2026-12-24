@@ -1633,7 +1633,7 @@ export class CloudNode {
     // Another computer asks every minute whether this one is on: nobody needs to read that.
     if (outcome.action !== "ping" || !this.others?.computers().includes(outcome.from ?? "")) await appendFile(this.files.log, JSON.stringify({ at: new Date().toISOString(), ...said }) + "\n", { mode: 0o600 }).catch(() => undefined);
     // The one who asked sees what became of it at once, not with the next change.
-    if (outcome.ok && /^(?:manager|task)\./.test(outcome.action ?? "") && !secret) void this.publishAll();
+    if (outcome.ok && /^(?:manager|task|access)\./.test(outcome.action ?? "") && !secret) void this.publishAll();
     // The hub sends commands again that it has no answer to, after each new connection. What such a one did is on
     // its way or waits to go; a refusal now would be taken for it, as it would for one the hub made up.
     if (!final || !outcome.jti || !outcome.from || this.answers.has(outcome.jti)) return;

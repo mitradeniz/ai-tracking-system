@@ -170,7 +170,7 @@ An Android phone has one key for every day and, when the person sets it up, a se
 | | everyday key | fingerprint key (*strong*) |
 | --- | --- | --- |
 | Asks for the person | never | at **every** signature, by a fingerprint |
-| Signs | answers in words, ordinary options, messages, stopping, starting, putting off, looking | an option that gives a chat a right, a message to the manager or a change of one when the person chooses *With my fingerprint*, approving a device, removing a device, `access.set` (the app does not offer it yet) |
+| Signs | answers in words, ordinary options, messages, stopping, starting, putting off, looking | an option that gives a chat a right, a message to the manager or a change of one when the person chooses *With my fingerprint*, approving a device, removing a device, [a chat's access](#changing-a-chats-access-from-the-phone) |
 | A message to the manager | is read and answered; what gives a chat a right, changes a setting, adds or removes a chat or approves work stays a question for the person | counts like one written at the computer |
 | Words to a chat, a note when putting a task off | reach it, marked for the manager: until the person says something there that counts in full, it gives that task no right and does not approve it by itself | count like those written at the computer |
 | Ends | when the phone is taken out | also when a fingerprint is added to the phone, or all are removed |
@@ -326,7 +326,13 @@ of devices, the commands of a device that was taken out, and projects that are m
 - **The fingerprint says that the person is there, not what they read.** What is signed is shown by the app on the phone. If that app was
   exchanged or the phone taken over, the dialog may say something else than what is signed. Off by default, one finger there does not open the computer.
   (A strong key is no small thing all the same: with it one can answer a chat that asks for a right, and write to the manager as at the computer.)
-- **Nothing is lost by it now**: the phone app has no button for it. When it gets one, this is to be looked at again.
+- **The phone has a button for it only where the computer says that it takes the command** (`can` in the [board](protocol.md#board)), and only with the
+  fingerprint key. That is for the person's sake; what counts is the computer, which checks the key, its policy and the chat again. The phone shows the
+  new access first, then the one now and the chat with its id, as two chats may have the same name and a name is only the plan's word.
+- **The board now says how much each chat may do**, to every device this computer trusts, also with the command off. The hub cannot read it.
+- **Less access is not a stop**: what a chat does now, and an open Terminal window, goes on with what it had. The phone says so before the signature.
+- **Looked at again with the button there: it stays off by default.** The reasons above hold as before, the person's own dialog on the phone is the only
+  thing between a phone that was taken over and `full`, and turning it on once is a line in a file on the computer.
 
 ## Not done yet
 

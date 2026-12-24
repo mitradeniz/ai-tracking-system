@@ -6,10 +6,10 @@
     "project": {"id": "landing-page", "name": "Example: SaaS landing page"},
     "counts": {"waiting": 4, "ready": 0, "dispatched": 0, "in_progress": 1, "blocked": 2, "review": 1, "done": 3, "failed": 2, "total": 13},
     "chats": [
-      {"id": "claude-a", "name": "Claude A"},
-      {"id": "codex-a", "name": "Codex A"},
-      {"id": "codex-b", "name": "Codex B"},
-      {"id": "claude-b", "name": "Claude B"}
+      {"id": "claude-a", "name": "Claude A", "access": "edit", "can": ["access.set"]},
+      {"id": "codex-a", "name": "Codex A", "access": "full", "can": ["access.set"]},
+      {"id": "codex-b", "name": "Codex B", "runs": "custom"},
+      {"id": "claude-b", "name": "Claude B", "runs": "manual"}
     ],
     "tasks": [
       {
@@ -225,7 +225,11 @@
     "project": {"id": "landing-page", "name": "Example: SaaS landing page", "colour": "green"},
     "counts": {"waiting": 0, "paused": 1, "blocked": 1, "total": 2},
     "weather": {"sunny": true},
-    "chats": [{"id": "codex-a", "name": "Codex A", "mood": "calm"}],
+    "chats": [
+      {"id": "codex-a", "name": "Codex A", "mood": "calm", "access": "edit", "can": ["access.set", "chat.teleport"]},
+      {"id": "claude-a", "name": "Claude A", "access": "dream", "can": ["access.set"]},
+      {"id": "claude-b", "name": "Claude B", "runs": "remote", "can": "everything"}
+    ],
     "tasks": [
       {
         "id": "T-06",
@@ -265,7 +269,11 @@
     "v": 1,
     "project": {"id": "landing-page", "name": "Example: SaaS landing page"},
     "counts": {"waiting": 0, "paused": 1, "blocked": 1, "total": 2},
-    "chats": [{"id": "codex-a", "name": "Codex A"}],
+    "chats": [
+      {"id": "codex-a", "name": "Codex A", "access": "edit", "can": ["access.set"]},
+      {"id": "claude-a", "name": "Claude A", "can": ["access.set"]},
+      {"id": "claude-b", "name": "Claude B"}
+    ],
     "tasks": [
       {
         "id": "T-06",

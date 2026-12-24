@@ -7,7 +7,7 @@ package com.aitrackingsystem.shared
  */
 data class Notice(val say: Say, val detail: String? = null, val of: Earlier? = null, val late: Boolean = false) {
     /** It went as the person wanted. */
-    val good: Boolean get() = say == Say.Done || say == Say.Sent || say == Say.Shown || say == Say.DeviceIn || say == Say.DeviceOut
+    val good: Boolean get() = say == Say.Done || say == Say.AccessSet || say == Say.Sent || say == Say.Shown || say == Say.DeviceIn || say == Say.DeviceOut
 }
 
 /** What the person asked for, where ("project" as it is shown; empty: it has no name yet; for a device its name), and when. */
@@ -131,6 +131,12 @@ enum class Say {
 
     /** The chat's window is in front, on the computer. */
     Shown,
+
+    /** The chat has the access that was picked, from its next run on. */
+    AccessSet,
+
+    /** There is no such chat any more, so its access was not changed. */
+    ChatGone,
 
     /** The computer did it. */
     Done,

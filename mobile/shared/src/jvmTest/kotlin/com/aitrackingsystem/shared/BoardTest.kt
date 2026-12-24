@@ -47,6 +47,45 @@ class BoardTest {
     }
 
     @Test
+    fun saysWhatEachChatMayDo() {
+        assertEquals(
+            listOf(
+                BoardChat("claude-a", "Claude A", Access.Edit, changes = true),
+                BoardChat("codex-a", "Codex A", Access.Full, changes = true),
+                BoardChat("codex-b", "Codex B", without = NoAccess.Custom),
+                BoardChat("claude-b", "Claude B", without = NoAccess.Manual),
+            ),
+            board.chats,
+        )
+        // From an older computer, and one that is off there: the names, and nothing to change.
+        fun chats(all: String) = readBoard(Json.parseToJsonElement("""{"v":1,"tasks":[],"chats":$all}"""))!!.chats
+        assertEquals(listOf(BoardChat("a", "A")), chats("""[{"id":"a","name":"A"}]"""))
+        assertEquals(listOf(BoardChat("a", "A", Access.Edit)), chats("""[{"id":"a","name":"A","access":"edit"}]"""))
+        // A level it does not know, one that has no effect, an id no command could name: nothing is offered.
+        for (no in listOf(""""access":"dream"""", """"access":7""", """"runs":"manual"""", """"access":"full","runs":"custom"""", """"x":1""")) {
+            assertFalse(chats("""[{"id":"a","name":"A",$no,"can":["access.set"]}]""").single().changes, no)
+        }
+        assertFalse(chats("""[{"id":"../a","name":"A","access":"edit","can":["access.set"]}]""").single().changes)
+        assertEquals(listOf("A"), chats("""[{"id":"a","name":"A"},7,{"id":"a","name":"another"},{"name":"no id"}]""").map { it.name }.filter { it != "no id" })
+    }
+
+    @Test
+    fun writesTheChangeOfAnAccess() {
+        val examples = v.getValue("access").jsonObject.getValue("commands").jsonArray.map { it.jsonObject.getValue("body").jsonObject }
+        assertEquals(examples.map { it.getValue("args") }, Access.entries.map { TaskArgs.access("claude-a", it) })
+        assertEquals(setOf("access.set"), examples.map { it.getValue("action").jsonPrimitive.content }.toSet())
+    }
+
+    @Test
+    fun aChatIsCalledByItsNameAndItsId() {
+        assertEquals("Claude A · claude-a", BoardChat("claude-a", "Claude A").called())
+        assertEquals("claude-a", BoardChat("claude-a", "claude-a").called())
+        // Nothing in a name that cannot be seen, turns the line around or starts another one.
+        assertEquals("Claude A x · claude-a", BoardChat("claude-a", "\u202EClaude\u200B A\nx").called())
+        assertEquals("claude-a", BoardChat("claude-a", "\u200B").called())
+    }
+
+    @Test
     fun theRingFollowsWhatTheComputerShows() {
         val ring = board.tasks.zip(ringOf(board.tasks, board.needsPerson.orEmpty())).associate { (t, p) -> t.id to p }
         assertEquals(setOf("T-04", "T-05", "T-06", "T-10", "T-11", "T-12"), ring.filterValues { it == RingPart.You }.keys)

@@ -23,8 +23,7 @@ data class BoardProject(val id: String = "", val name: String = "")
 data class BoardDoc(
     val v: Int = 1,
     val project: BoardProject? = null,
-    /** The chats' names by their id. */
-    val chats: Map<String, String> = emptyMap(),
+    val chats: List<BoardChat> = emptyList(),
     val tasks: List<BoardTask> = emptyList(),
     /** What only the person can move on, oldest first. Null: this computer cannot tell, which is not "nothing". */
     val waiting: List<Waiting>? = null,
@@ -35,8 +34,25 @@ data class BoardDoc(
     /** Written by an app that means something else by it than this one understands. */
     val newer: Boolean get() = v > BOARD_VERSION
 
-    fun chat(id: String?): String? = id?.let { chats[it] ?: it }
+    /** A chat's name; its id when it has none here. */
+    fun chat(id: String?): String? = id?.let { chats.find { c -> c.id == it }?.name ?: it }
 }
+
+/** How much a chat may do without asking (ACCESS_LEVELS in packages/core/src/phone.ts), from the least to the most. */
+enum class Access(val wire: String) { ReadOnly("readonly"), Edit("edit"), Full("full") }
+
+/** Why the access setting does nothing for a chat: the person runs it, or a command of its own does. */
+enum class NoAccess { Manual, Custom }
+
+data class BoardChat(
+    val id: String,
+    val name: String,
+    /** What its next run may do. Null: the setting has no effect ("without"), or this computer does not say. */
+    val access: Access? = null,
+    val without: NoAccess? = null,
+    /** The computer takes a change of it from the phone. */
+    val changes: Boolean = false,
+)
 
 const val BOARD_VERSION = 1
 
@@ -131,11 +147,21 @@ fun readBoard(value: JsonElement): BoardDoc? {
     return BoardDoc(
         v = (o["v"] as? JsonPrimitive)?.intOrNull ?: return null,
         project = o["project"]?.let { runCatching { json.decodeFromJsonElement<BoardProject>(it) }.getOrNull() },
-        chats = readable(o["chats"]) { json.decodeFromJsonElement<BoardProject>(it) }.orEmpty().associate { it.id to it.name },
+        chats = readable(o["chats"], ::readChat).orEmpty().distinctBy { it.id },
         // A computer that tells what waits leaves "can" out when there is nothing to do for a task.
         tasks = if (o["waiting"] == null) tasks else tasks.map { if (it.can == null) it.copy(can = emptySet()) else it },
         waiting = readable(o["waiting"], ::readWaiting),
     )
+}
+
+private fun readChat(e: JsonElement): BoardChat {
+    val (id, name) = json.decodeFromJsonElement<BoardProject>(e)
+    val o = e as JsonObject
+    // A level that this version does not know is none it could show as the one before, so nothing is offered then.
+    val access = word(o["access"])?.let { w -> Access.entries.find { it.wire == w } }
+    val without = when (word(o["runs"])) { "manual" -> NoAccess.Manual; "custom" -> NoAccess.Custom; else -> null }
+    val can = (o["can"] as? JsonArray)?.any { word(it) == "access.set" } == true
+    return BoardChat(id, name, access, without, changes = can && access != null && without == null && taskId.matches(id))
 }
 
 private fun readTask(e: JsonElement): BoardTask? {
@@ -214,6 +240,8 @@ object TaskArgs {
     }
 
     fun reply(task: String, text: String): JsonObject = buildJsonObject { put("task", task); put("text", text) }
+
+    fun access(chat: String, access: Access): JsonObject = buildJsonObject { put("chat", chat); put("access", access.wire) }
 
     /** Until a time (epoch ms); null lets it go. */
     fun later(task: String, at: Long?): JsonObject = buildJsonObject {

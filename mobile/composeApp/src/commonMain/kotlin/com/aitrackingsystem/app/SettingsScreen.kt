@@ -53,14 +53,14 @@ fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (()
     Title(stringResource(Res.string.settings), 28.sp)
     if (alerts != null) Section(stringResource(Res.string.set_alerts)) { AlertsPanel(alerts, settings) }
     Section(stringResource(Res.string.set_look)) {
-        Choices(Look.entries, settings.look, { settings.choose(it) }) { look ->
+        OneOf(Look.entries, settings.look, { settings.choose(it) }) { look ->
             // Each in its own colors.
             LookTheme(look) { Eye(listOf(RingPart.Done, RingPart.Run, RingPart.You, RingPart.Wait), EyeMood.Watching, 44.dp, spoken = false) }
             Text(stringResource(when (look) { Look.Holo -> Res.string.look_holo; Look.Ra -> Res.string.look_ra; Look.Liquid -> Res.string.look_liquid }), Modifier.weight(1f), color = Look.current.colors.strong)
         }
     }
     Section(stringResource(Res.string.set_language)) {
-        Choices(listOf(null) + Settings.Languages.keys, settings.language, { settings.speak(it) }) { tag ->
+        OneOf(listOf(null) + Settings.Languages.keys, settings.language, { settings.speak(it) }) { tag ->
             Text(tag?.let { Settings.Languages[it] } ?: stringResource(Res.string.set_language_phone), Modifier.weight(1f), color = Look.current.colors.strong)
         }
     }
@@ -163,21 +163,4 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
 private fun Fact(name: String, value: String) = Column {
     Small(name)
     Text(value, color = Look.current.colors.strong)
-}
-
-@Composable
-private fun <T> Choices(all: List<T>, chosen: T, choose: (T) -> Unit, row: @Composable RowScope.(T) -> Unit) = Panel(Modifier.selectableGroup(), padding = PaddingValues(0.dp), gap = 0) {
-    val c = Look.current.colors
-    all.forEachIndexed { i, it ->
-        if (i > 0) HorizontalDivider(color = c.line)
-        Row(
-            Modifier.fillMaxWidth().selectable(it == chosen, role = Role.RadioButton) { choose(it) }.heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 8.dp),
-            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-        ) {
-            row(it)
-            Box(Modifier.size(20.dp).border(2.dp, if (it == chosen) c.main else c.line, CircleShape), Alignment.Center) {
-                if (it == chosen) Box(Modifier.size(10.dp).clip(CircleShape).background(c.main))
-            }
-        }
-    }
 }
