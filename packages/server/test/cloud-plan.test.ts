@@ -217,8 +217,10 @@ describe.skipIf(!go)("the plan of two computers", () => {
     between.state.change = (at, json) => (refuse && at === `GET /v1/projects/${PROJECT}/docs/plan` ? undefined : json);
     between.state.mode = "pass";
     await quit(one);
-    await until(() => two.app!.runs.lead(two.key).waiting === true, 15_000);
-    expect([two.app!.cloud!.status().connected, await title(two, "T-06")]).toEqual([true, expect.not.stringMatching("Newer")]);
+    // The hub gave it the project, and it still waits: it could not read the plan. (Without a connection it waits too, for the other one.)
+    const { lead } = two.app!.cloud as unknown as { lead: { leads(project: string): boolean } };
+    await until(() => two.app!.cloud!.status().connected && lead.leads(PROJECT), 15_000);
+    expect([two.app!.runs.lead(two.key), await title(two, "T-06")]).toEqual([{ here: false, waiting: true }, expect.not.stringMatching("Newer")]);
     const leads: string[] = [];
     two.app!.cloud!.onLead = () => void leads.push(`${two.app!.runs.lead(two.key).here} ${two.app!.manager.context(two.key).board.byId.get("T-06")!.task.title}`);
     refuse = false;
