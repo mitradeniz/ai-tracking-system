@@ -1,7 +1,7 @@
-/** The website (site/): two languages, one contact address, nothing from other servers, no prices, and what a server and a shared link need. */
+/** The website (site/): two languages, no contact address, nothing from other servers, no prices, and what a server and a shared link need. */
 
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,10 +20,9 @@ describe.skipIf(process.platform === "win32")("the website", () => {
     return [png.readUInt32BE(16), png.readUInt32BE(20)];
   };
 
-  /** Builds a copy of site/ with another contact address. */
-  function build(contact: string, ...args: string[]): { status: number | null; said: string } {
+  /** Builds a copy of site/. */
+  function build(...args: string[]): { status: number | null; said: string } {
     rmSync(path.join(dir, "site/dist"), { recursive: true, force: true });
-    writeFileSync(path.join(dir, "site/contact.json"), JSON.stringify({ contact }));
     const r = spawnSync(process.execPath, [path.join(dir, "site/build.mjs"), ...args], { encoding: "utf8" });
     return { status: r.status, said: r.stdout + r.stderr };
   }
@@ -35,34 +34,18 @@ describe.skipIf(process.platform === "win32")("the website", () => {
   });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-  it("shows a marked place while there is no address, and is not built for publishing then", () => {
-    expect(build("CONTACT-NOT-SET").status).toBe(0);
-    for (const p of PAGES) {
-      expect(read(p)).toContain('class="address unset"');
-      expect(read(p)).not.toContain("mailto:");
+  it("names no contact address, and sends to the setup guide", () => {
+    for (const args of [[], ["--publish"]]) {
+      expect(build(...args).status).toBe(0);
+      for (const p of PAGES) {
+        expect(read(p)).not.toMatch(/mailto:|[\w.+-]+@[\w-]+\.\w|get in touch|write to:|iletişim/i);
+        expect(read(p)).toMatch(/<a class="button" href="https:[^"]+\/docs\/cloud\/deploy\.md">/);
+      }
     }
-    expect(build("CONTACT-NOT-SET", "--publish")).toMatchObject({ status: 1, said: expect.stringContaining("no contact address") });
-    expect(existsSync(path.join(dir, "site/dist"))).toBe(false);
-  });
-
-  it.each([
-    ["hello@example.com", "mailto:hello@example.com"],
-    ["https://example.com/contact", "https://example.com/contact"],
-  ])("takes the address from one place for both languages: %s", (contact, href) => {
-    expect(build(contact, "--publish").status).toBe(0);
-    for (const p of PAGES) {
-      // Within the marks that keep Cloudflare from hiding an address behind a script.
-      expect(/<!--email_off-->(.+)<!--\/email_off-->/.exec(read(p))?.[1]).toContain(`<a href="${href}">`);
-      expect(read(p)).not.toContain("unset");
-    }
-  });
-
-  it.each(["", "hello", "http://example.com", "javascript:alert(1)", 'a@b.c"><script>'])("refuses what is no address: %s", (contact) => {
-    expect(build(contact).status).toBe(1);
   });
 
   it("loads only its own files, all of which are there, and runs nothing", () => {
-    build("CONTACT-NOT-SET");
+    build();
     for (const p of PAGES) {
       const html = read(p);
       expect(html).not.toMatch(/<script|<iframe|<form|<style|\son\w+=|style="/i);
@@ -89,7 +72,7 @@ describe.skipIf(process.platform === "win32")("the website", () => {
   });
 
   it("is black and white: colour comes only from the app's own pictures", () => {
-    build("CONTACT-NOT-SET");
+    build();
     const css = read("style.css");
     expect(css).not.toMatch(/\b(rgba?|hsla?|oklch|oklab|lab|lch|color)\(/);
     const colours = css.match(/#[0-9a-f]{3,8}\b/gi)!;
@@ -102,7 +85,7 @@ describe.skipIf(process.platform === "win32")("the website", () => {
   });
 
   it("gives a shared link its own title, words and picture in each language", () => {
-    build("CONTACT-NOT-SET");
+    build();
     for (const [p, lang, url] of [["index.html", "en", ""], ["tr/index.html", "tr", "tr/"]] as const) {
       const html = read(p);
       const meta = (name: string) => new RegExp(`<meta (?:name|property)="${name}" content="([^"]+)">`).exec(html)?.[1];
@@ -121,7 +104,7 @@ describe.skipIf(process.platform === "win32")("the website", () => {
   });
 
   it("has what a server needs: both pages for search engines, and a page for a wrong address", () => {
-    expect(build("hello@example.com", "--publish").status).toBe(0);
+    expect(build("--publish").status).toBe(0);
     expect(read("robots.txt")).toBe("User-agent: *\nAllow: /\n\nSitemap: https://aitrackingsystem.com/sitemap.xml\n");
     expect([...read("sitemap.xml").matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1])).toEqual(["https://aitrackingsystem.com/", "https://aitrackingsystem.com/tr/"]);
     const lost = read("404.html");

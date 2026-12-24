@@ -388,7 +388,7 @@ Bu, 0.3.0'dan sonraki sürümle geliyor. Tek bir Mac'te uygulamanın iki kopyas�
 
 ### Edinmek için
 
-**İndirme ve kurulum için web sitesine bak ve iletişime geç: [aitrackingsystem.com](https://aitrackingsystem.com).** Masaüstü uygulaması ve Android 12 ya da yenisi yüklü bir telefon gerekir.
+**İndirme ve kurulum için web sitesine bak: [aitrackingsystem.com](https://aitrackingsystem.com).** Masaüstü uygulaması ve Android 12 ya da yenisi yüklü bir telefon gerekir.
 
 Hub'ın ve telefon uygulamasının kaynak kodu bu depoda, [`hub/`](hub) ve [`mobile/`](mobile) klasörlerinde, geri kalanıyla aynı [lisansla](#-lisans) duruyor.
 
