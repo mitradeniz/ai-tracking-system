@@ -45,6 +45,12 @@ function setup() {
   return { root, app, publish };
 }
 
+/**
+ * For the tests that work with real clones: they start up to about 40 git processes, one after another. That takes
+ * a second on an idle computer and can take longer than vitest's 5 seconds on a busy one.
+ */
+const WITH_GIT = { timeout: 120_000 };
+
 const opts = (repo: string | null) => ({ repo, platform: "darwin", packaged: true });
 
 describe("updater", () => {
@@ -54,7 +60,7 @@ describe("updater", () => {
     expect(blockingChanges("")).toEqual([]);
   });
 
-  it("finds the clone from install.json", () => {
+  it("finds the clone from install.json", WITH_GIT, () => {
     const { app } = setup();
     const data = temp();
     expect(findRepo(data)).toBeNull();
@@ -64,7 +70,7 @@ describe("updater", () => {
     expect(findRepo(data)).toBeNull();
   });
 
-  it("reports current, available and the new commits", async () => {
+  it("reports current, available and the new commits", WITH_GIT, async () => {
     const { app, publish } = setup();
     const none = await checkForUpdates(opts(null));
     expect(none).toMatchObject({ state: "unsupported", reason: "no-repo" });
@@ -79,7 +85,7 @@ describe("updater", () => {
     expect(await checkForUpdates({ ...opts(app), packaged: false })).toMatchObject({ state: "unsupported", reason: "dev" });
   });
 
-  it("blocks on local changes, diverged history and a branch without upstream", async () => {
+  it("blocks on local changes, diverged history and a branch without upstream", WITH_GIT, async () => {
     const { app, publish } = setup();
     publish("second");
     writeFileSync(path.join(app, "package-lock.json"), '{"changed":true}\n');

@@ -38,7 +38,8 @@ import {
   type TrackEvent,
 } from "@aitrack/core";
 import { archiveInboxFile, discoverInboxDirs, readInbox } from "./inbox.ts";
-import { projectKey, Store, writeFileAtomic, type RegistryEntry } from "./store.ts";
+import { shq } from "./runners/terminal.ts";
+import { insideFolder, projectKey, Store, writeFileAtomic, type RegistryEntry } from "./store.ts";
 
 
 export interface ProjectHandle extends RegistryEntry {
@@ -88,11 +89,23 @@ export class HttpError extends Error {
 
 const UI_EVENT_TYPES = new Set(["dispatched", "started", "progress", "blocked", "review", "done", "approved", "failed", "reopened", "note"]);
 
+export interface ChatFiles {
+  tell: string;
+  keyFile: string;
+}
+
 export class ProjectManager extends EventEmitter {
   private handles = new Map<string, ProjectHandle>();
   private timer: NodeJS.Timeout | null = null;
   private lastInboxDiscovery = 0;
   serverUrl = "http://127.0.0.1:4317";
+  /** What chats and hooks tell the tracker with: the program (tell.ts), and the file with its key. Never the key itself. */
+  chats?: ChatFiles;
+
+  /** What a chat reports with: the report follows it. */
+  get reportCommand(): string | undefined {
+    return this.chats && `${shq(this.chats.tell)} report --server ${this.serverUrl}`;
+  }
 
   constructor(readonly store: Store) {
     super();
@@ -704,7 +717,7 @@ export class ProjectManager extends EventEmitter {
   taskPrompt(key: string, taskId: string, agentId?: string): string {
     const project = this.requireProject(this.get(key));
     if (!project.tasks.some((t) => t.id === taskId)) throw new HttpError(404, `Unknown task "${taskId}"`);
-    return renderTaskPrompt(project, taskId, { serverUrl: this.serverUrl, agentId });
+    return renderTaskPrompt(project, taskId, { serverUrl: this.serverUrl, reportCommand: this.reportCommand, agentId });
   }
 
   bootstrapPrompt(key: string, agentId: string): string {
@@ -739,6 +752,8 @@ export class ProjectManager extends EventEmitter {
     if (!abs.endsWith(FILE_EXTENSION) && !abs.endsWith(".json")) {
       throw new HttpError(400, `Export target must end with ${FILE_EXTENSION} or .json`);
     }
+    // Its files say what this computer allows, and one written over would say something else.
+    if (await insideFolder(this.store.dataDir, abs)) throw new HttpError(400, "That is the tracker's own data folder. Choose another place for the export.");
     const { text } = this.exportText(key, includeState);
     await writeFileAtomic(abs, text);
     return abs;

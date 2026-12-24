@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   app,
@@ -16,10 +16,11 @@ import {
   type MenuItemConstructorOptions,
   type Rectangle,
 } from "electron";
-import { defaultDataDir, ensureControlToken, startServer, type RunningServer } from "@aitrack/server";
+import { ensureAppKey, provenToken, startServer, type RunningServer } from "@aitrack/server";
+import { type Edition, EditionError, editionOf, firstProject, isAt, separateEnv, TEST_FLAG } from "./edition.ts";
 import { checkForUpdates, findRepo, readProgress, startUpdate } from "./updater.ts";
 
-const PREFERRED_PORT = Number(process.env.AITRACK_PORT ?? 4317);
+const edition = chooseEdition();
 const REPO_URL = "https://github.com/mitradeniz/ai-tracking-system";
 
 let running: RunningServer | null = null;
@@ -29,26 +30,49 @@ let mini: BrowserWindow | null = null;
 let eye: BrowserWindow | null = null;
 const pendingFiles: string[] = [];
 
+/** Before anything else: the single-instance lock and every file Electron writes follow from it. */
+function chooseEdition(): Edition {
+  try {
+    const chosen = editionOf(process.argv, process.env);
+    if (chosen.userData) {
+      mkdirSync(chosen.userData, { recursive: true, mode: 0o700 });
+      app.setName(chosen.name);
+      app.setPath("userData", chosen.userData);
+      app.setPath("sessionData", chosen.userData);
+      separateEnv(process.env, chosen);
+    }
+    return chosen;
+  } catch (e) {
+    console.error(e instanceof EditionError ? e.message : e);
+    process.exit(1);
+  }
+}
+
+/** The repository, when the app runs from source. */
+const sourceDir = path.resolve(__dirname, "..", "..", "..");
+
 function uiDir(): string {
-  return app.isPackaged
-    ? path.join(process.resourcesPath, "ui")
-    : path.resolve(__dirname, "..", "..", "..", "packages", "ui", "dist");
+  return app.isPackaged ? path.join(process.resourcesPath, "ui") : path.join(sourceDir, "packages", "ui", "dist");
+}
+
+/** What a page of the app is told about its window. */
+function pageArguments(vibrancy: boolean): string[] {
+  return [...(vibrancy ? ["--aitrack-vibrancy"] : []), ...(edition.test ? [TEST_FLAG] : [])];
+}
+
+/** The test version's windows keep their name: the page would put its own title there. */
+function keepTitle(w: BrowserWindow): void {
+  if (edition.test) w.on("page-title-updated", (event) => event.preventDefault());
 }
 
 function projectFilesFromArgv(argv: string[]): string[] {
   return argv.filter((a) => /\.(aitrack|json)$/i.test(a) && existsSync(a)).map((a) => path.resolve(a));
 }
 
-/** Reuses a tracker already running on the preferred port (for example `aitrack serve`). */
+/** Reuses a tracker already running on the preferred port (for example `aitrack serve`), when it is the one of this data folder. */
 async function findRunningTracker(): Promise<string | null> {
-  const url = `http://127.0.0.1:${PREFERRED_PORT}`;
-  try {
-    const res = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(800) });
-    const body = (await res.json()) as { name?: string };
-    return res.ok && body.name === "ai-tracking-system" ? url : null;
-  } catch {
-    return null;
-  }
+  const url = `http://127.0.0.1:${edition.port}`;
+  return (await tokenAt(url)) ? url : null;
 }
 
 async function addProjectFile(filePath: string): Promise<void> {
@@ -59,7 +83,7 @@ async function addProjectFile(filePath: string): Promise<void> {
   try {
     const res = await fetch(`${baseUrl}/api/projects`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "x-aitrack-token": await controlToken() },
       body: JSON.stringify({ filePath }),
     });
     if (!res.ok) {
@@ -67,25 +91,46 @@ async function addProjectFile(filePath: string): Promise<void> {
       throw new Error(body.error ?? res.statusText);
     }
   } catch (e) {
-    dialog.showErrorBox("AI Tracking System", `Could not open ${filePath}\n\n${(e as Error).message}`);
+    dialog.showErrorBox(edition.name, `Could not open ${filePath}\n\n${(e as Error).message}`);
   }
   win?.show();
   win?.focus();
 }
 
+/** The control token of the tracker at this address; null when it does not show that it is this app's. */
+const tokenAt = async (url: string): Promise<string | null> => provenToken(url, await ensureAppKey(edition.dataDir));
+
+/**
+ * The tracker's control token: it answers nothing without it. A tracker that is not this app's own process
+ * (`aitrack serve`) is asked each time who it is: it may have ended, and somebody else may have its port.
+ */
+async function controlToken(): Promise<string> {
+  const token = running?.controlToken ?? (await tokenAt(baseUrl));
+  if (!token) throw new Error("The tracker this window belongs to has ended. Close the app and open it again.");
+  return token;
+}
+
+/** The windows run no page and no script of a program that took the port of a tracker which is not this app's own process. */
+function guardPages(): void {
+  session.defaultSession.webRequest.onBeforeRequest((details, answer) => {
+    const runs = ["mainFrame", "subFrame", "script"].includes(details.resourceType) && isAt(details.url, baseUrl);
+    if (!runs) return answer({});
+    void tokenAt(baseUrl).then((token) => answer({ cancel: !token }), () => answer({ cancel: true }));
+  });
+}
+
 function isOwnFrame(event: IpcMainInvokeEvent): boolean {
-  const url = event.senderFrame?.url ?? "";
-  return Boolean(baseUrl) && (url === baseUrl || url.startsWith(`${baseUrl}/`));
+  return isAt(event.senderFrame?.url ?? "", baseUrl);
 }
 
 /** Keeps a window inside the tracker: other links open in the default browser. */
 function guardNavigation(w: BrowserWindow): void {
   w.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url) && !url.startsWith(baseUrl)) void shell.openExternal(url);
+    if (/^https?:\/\//.test(url) && !isAt(url, baseUrl)) void shell.openExternal(url);
     return { action: "deny" };
   });
   w.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith(baseUrl)) {
+    if (!isAt(url, baseUrl)) {
       event.preventDefault();
       if (/^https?:\/\//.test(url)) void shell.openExternal(url);
     }
@@ -128,7 +173,7 @@ function openMini(): void {
     skipTaskbar: true,
     alwaysOnTop: true,
     hasShadow: true,
-    title: "AI Tracking System",
+    title: edition.name,
     show: false,
     ...(isMac
       ? // "followWindow": the live blur only while the window is in front. A floating window is
@@ -146,9 +191,10 @@ function openMini(): void {
       // while the whole page is drawn again. Nothing animates in the background (see
       // reportActivity), so keeping the page "visible" costs nothing while idle.
       backgroundThrottling: false,
-      additionalArguments: isMac ? ["--aitrack-vibrancy"] : [],
+      additionalArguments: pageArguments(isMac),
     },
   });
+  keepTitle(mini);
   mini.setAlwaysOnTop(true, "floating");
   // skipTransformProcessType: without it, macOS turns the app into a background app and back,
   // which hides every window and the Dock icon for a moment: the whole screen flickers.
@@ -196,7 +242,9 @@ function anchor(): { cx: number; top: number } {
   }
   if (!eyeAnchor) {
     const area = screen.getPrimaryDisplay().workArea;
-    eyeAnchor = { cx: area.x + area.width - 24 - EYE_SMALL / 2, top: area.y + 64 };
+    // The test version's eye starts beside the installed app's, not on top of it.
+    const beside = edition.test ? EYE_SMALL + 12 : 0;
+    eyeAnchor = { cx: area.x + area.width - 24 - EYE_SMALL / 2 - beside, top: area.y + 64 };
   }
   return eyeAnchor;
 }
@@ -246,7 +294,7 @@ function createEye(): void {
     alwaysOnTop: true,
     hasShadow: false,
     acceptFirstMouse: true,
-    title: "AI Tracking System",
+    title: edition.name,
     show: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -255,8 +303,10 @@ function createEye(): void {
       nodeIntegration: false,
       spellcheck: false,
       backgroundThrottling: false,
+      additionalArguments: pageArguments(false),
     },
   });
+  keepTitle(eye);
   eye.setAlwaysOnTop(true, "floating");
   eye.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   guardNavigation(eye);
@@ -296,6 +346,23 @@ function showMain(): BrowserWindow {
   return w;
 }
 
+/** Updates: check the clone the app was built from, and run the updater in the background. */
+function registerUpdates(): void {
+  const repo = () => findRepo(edition.dataDir, app.isPackaged ? undefined : sourceDir);
+  ipcMain.handle("aitrack:update-check", (event) => {
+    if (!isOwnFrame(event)) return null;
+    return checkForUpdates({ repo: repo(), platform: process.platform, packaged: app.isPackaged });
+  });
+  ipcMain.handle("aitrack:update-progress", (event) => (isOwnFrame(event) ? readProgress(edition.dataDir) : null));
+  ipcMain.handle("aitrack:update-run", async (event) => {
+    if (!isOwnFrame(event)) return { ok: false, error: "forbidden" };
+    const info = await checkForUpdates({ repo: repo(), platform: process.platform, packaged: app.isPackaged });
+    if (info.state !== "available" || !info.repo) return { ok: false, error: info.reason ?? info.state };
+    startUpdate(info.repo, edition.dataDir);
+    return { ok: true };
+  });
+}
+
 function registerIpc(): void {
   const filters = [{ name: "AI Tracking project", extensions: ["aitrack", "json"] }];
   ipcMain.handle("aitrack:open-dialog", async (event) => {
@@ -326,11 +393,14 @@ function registerIpc(): void {
   ipcMain.handle("aitrack:trash-project", async (event, key: unknown) => {
     if (!isOwnFrame(event) || typeof key !== "string" || !baseUrl) return { ok: false, error: "forbidden" };
     try {
-      const list = (await (await fetch(`${baseUrl}/api/projects`)).json()) as { projects?: Array<{ key: string; filePath: string }> };
+      const headers = { "x-aitrack-token": await controlToken() };
+      const listed = await fetch(`${baseUrl}/api/projects`, { headers });
+      if (!listed.ok) return { ok: false, error: `The projects could not be read (${listed.status}).` };
+      const list = (await listed.json()) as { projects?: Array<{ key: string; filePath: string }> };
       const project = list.projects?.find((p) => p.key === key);
       if (!project) return { ok: false, error: "Unknown project." };
       if (!project.filePath.endsWith(".aitrack")) return { ok: false, error: "Only .aitrack files are moved to the Trash." };
-      const res = await fetch(`${baseUrl}/api/projects/${encodeURIComponent(key)}`, { method: "DELETE" });
+      const res = await fetch(`${baseUrl}/api/projects/${encodeURIComponent(key)}`, { method: "DELETE", headers });
       if (!res.ok) return { ok: false, error: `The project could not be removed (${res.status}).` };
       if (existsSync(project.filePath)) await shell.trashItem(project.filePath);
       return { ok: true };
@@ -350,27 +420,14 @@ function registerIpc(): void {
     // send it when they load.
     if ((theme === "dark" || theme === "light" || theme === "system") && nativeTheme.themeSource !== theme) nativeTheme.themeSource = theme;
   });
-  // Updates: check the clone the app was built from, and run the updater in the background.
-  const repo = () => findRepo(defaultDataDir(), app.isPackaged ? undefined : path.resolve(__dirname, "..", "..", ".."));
-  ipcMain.handle("aitrack:update-check", (event) => {
-    if (!isOwnFrame(event)) return null;
-    return checkForUpdates({ repo: repo(), platform: process.platform, packaged: app.isPackaged });
-  });
-  ipcMain.handle("aitrack:update-progress", (event) => (isOwnFrame(event) ? readProgress(defaultDataDir()) : null));
-  ipcMain.handle("aitrack:update-run", async (event) => {
-    if (!isOwnFrame(event)) return { ok: false, error: "forbidden" };
-    const info = await checkForUpdates({ repo: repo(), platform: process.platform, packaged: app.isPackaged });
-    if (info.state !== "available" || !info.repo) return { ok: false, error: info.reason ?? info.state };
-    startUpdate(info.repo, defaultDataDir());
-    return { ok: true };
-  });
+  // The test version has no updates: installing one replaces the installed app.
+  if (!edition.test) registerUpdates();
 
-  // Starting agents needs the tracker's control token; only the app's own windows get it.
+  // The tracker answers only to its control token; only the app's own windows get it.
   ipcMain.handle("aitrack:control-token", async (event) => {
     if (!isOwnFrame(event)) return null;
-    if (running) return running.controlToken;
     try {
-      return await ensureControlToken(defaultDataDir());
+      return await controlToken();
     } catch {
       return null;
     }
@@ -448,9 +505,13 @@ function buildMenu(): void {
         window: "Pencere",
         floating: "Kayan Pencere",
         updates: "Güncellemeleri Denetle…",
+        testAbout: "Test sürümü: kurulu uygulamadan ayrı",
+        testData: "Veri Klasörünü Aç",
       }
     : {
         updates: "Check for Updates…",
+        testAbout: "Test version: separate from the installed app",
+        testData: "Open the Data Folder",
         file: "File",
         open: "Open Project…",
         view: "View",
@@ -472,7 +533,7 @@ function buildMenu(): void {
             label: app.name,
             submenu: [
               { role: "about" as const },
-              { label: L.updates, click: openUpdates },
+              ...(edition.test ? [] : [{ label: L.updates, click: openUpdates }]),
               { type: "separator" as const },
               { role: "services" as const },
               { type: "separator" as const },
@@ -481,6 +542,21 @@ function buildMenu(): void {
               { role: "unhide" as const },
               { type: "separator" as const },
               { role: "quit" as const },
+            ],
+          },
+        ]
+      : []),
+    // A menu of its own: an app run from source is called "Electron" in the macOS menu bar.
+    ...(edition.test
+      ? [
+          {
+            label: "TEST",
+            submenu: [
+              { label: L.testAbout, enabled: false },
+              { label: baseUrl, enabled: false },
+              { label: edition.dataDir, enabled: false },
+              { type: "separator" as const },
+              { label: L.testData, click: () => void shell.openPath(edition.dataDir) },
             ],
           },
         ]
@@ -530,7 +606,7 @@ function buildMenu(): void {
     {
       role: "help",
       submenu: [
-        ...(isMac ? [] : [{ label: L.updates, click: openUpdates }]),
+        ...(isMac || edition.test ? [] : [{ label: L.updates, click: openUpdates }]),
         { label: L.docs, click: () => void shell.openExternal(REPO_URL) },
         { label: L.issue, click: () => void shell.openExternal(`${REPO_URL}/issues`) },
       ],
@@ -546,7 +622,7 @@ function createWindow(): void {
     height: 920,
     minWidth: 900,
     minHeight: 600,
-    title: "AI Tracking System",
+    title: edition.name,
     show: false,
     // macOS: a translucent window that takes the tone of what is behind it, with the traffic
     // lights inside the sidebar (like other native Mac apps).
@@ -570,9 +646,10 @@ function createWindow(): void {
       // while the whole page is drawn again. Nothing animates in the background (see
       // reportActivity), so keeping the page "visible" costs nothing while idle.
       backgroundThrottling: false,
-      additionalArguments: isMac ? ["--aitrack-vibrancy"] : [],
+      additionalArguments: pageArguments(isMac),
     },
   });
+  keepTitle(win);
   win.once("ready-to-show", () => win?.show());
 
   // Keep the window on the local tracker; open other links in the default browser.
@@ -603,13 +680,23 @@ function keepAwakeWhileWorking(): void {
   };
   check();
   setInterval(check, 30_000).unref?.();
-  // After the computer slept (a closed lid): chats whose limit reset meanwhile go on at once.
-  powerMonitor.on("resume", () => void running?.runs.checkLimits().catch(() => undefined));
+  // After the computer slept (a closed lid): chats whose limit reset meanwhile go on at once, and the hub is
+  // connected again, as the connection from before may be dead without a word.
+  powerMonitor.on("resume", () => {
+    running?.cloud?.wake();
+    void running?.runs.checkLimits().catch(() => undefined);
+  });
 }
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
-  app.quit();
+  if (edition.test) {
+    console.error(
+      `A test version with this data folder is already open; its window was brought to the front: ${edition.dataDir}\n` +
+        "It runs the code it was started with. Close it first, or open another beside it: AITRACK_DATA_DIR=<folder> npm run desktop:test",
+    );
+    app.exit(1);
+  } else app.quit();
 } else {
   pendingFiles.push(...projectFilesFromArgv(process.argv.slice(1)));
 
@@ -632,20 +719,29 @@ if (!gotLock) {
       callback(permission === "notifications" || permission === "clipboard-sanitized-write");
     });
 
-    const existing = await findRunningTracker();
+    // The test version always runs its own server: another one on its port has other data and code.
+    const existing = edition.test ? null : await findRunningTracker();
     if (existing) {
       baseUrl = existing;
+      guardPages();
     } else {
       try {
-        running = await startServer({ port: PREFERRED_PORT, dataDir: defaultDataDir(), uiDir: uiDir() });
+        const example = edition.test ? firstProject(edition.dataDir, path.join(sourceDir, "examples", "landing-page.aitrack")) : null;
+        running = await startServer({ port: edition.port, dataDir: edition.dataDir, uiDir: uiDir(), projects: example ? [example] : [], keychain: edition.keychain });
         baseUrl = running.url;
       } catch (e) {
-        dialog.showErrorBox("AI Tracking System", `The local tracker could not start.\n\n${(e as Error).message}`);
+        dialog.showErrorBox(edition.name, `The local tracker could not start.\n\n${(e as Error).message}`);
         app.quit();
         return;
       }
     }
 
+    if (edition.test) {
+      // For what the server starts outside a task (the manager's looks, planning with AI).
+      process.env.AITRACK_SERVER = baseUrl;
+      app.dock?.setBadge("TEST");
+      console.log(`${edition.name}: ${baseUrl} · ${edition.dataDir}`);
+    }
     registerIpc();
     buildMenu();
     createWindow();

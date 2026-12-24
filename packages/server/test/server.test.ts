@@ -42,6 +42,7 @@ function call(
         method,
         headers: {
           ...(payload ? { "content-type": "application/json", "content-length": Buffer.byteLength(payload) } : {}),
+          "x-aitrack-token": running.controlToken,
           ...headers,
         },
       },
@@ -166,7 +167,7 @@ describe("server", () => {
   it("renders prompts with the live server URL", async () => {
     const { json } = await call("POST", "/api/projects", { filePath: file });
     const res = await call("GET", `/api/projects/${json.key}/tasks/T1/prompt`);
-    expect(res.json.text).toContain(`curl -s -X POST ${running.url}/api/report`);
+    expect(res.json.text).toContain(`tell' report --server ${running.url} '{"project"`);
   });
 
   it("refuses foreign hosts, cross-origin writes and non-JSON bodies", async () => {

@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { appendFile, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { EventSchema, type TrackEvent } from "@aitrack/core";
+import { PRIVATE_DIR, PRIVATE_FILE } from "./private.ts";
 
 export function defaultDataDir(): string {
   return process.env.AITRACK_DATA_DIR ?? path.join(homedir(), ".aitrack");
@@ -51,6 +52,23 @@ export async function sweepTempFiles(dirs: string[], olderThanMs = 3_600_000): P
   return removed;
 }
 
+/**
+ * Whether a file is, or would be written, inside a folder. Told by the folders themselves, not by their
+ * names: a link, or other capitals on a Mac's disk, lead to the same place.
+ */
+export async function insideFolder(folder: string, file: string): Promise<boolean> {
+  const same = (a: { dev: number; ino: number }, b: { dev: number; ino: number }) => a.dev === b.dev && a.ino === b.ino;
+  const home = await stat(folder).catch(() => null);
+  if (!home) return false;
+  let at = path.dirname(path.resolve(file));
+  // Folders that are not there yet are made inside the first one that is.
+  while (!(await stat(at).catch(() => null)) && path.dirname(at) !== at) at = path.dirname(at);
+  for (at = await realpath(at); ; at = path.dirname(at)) {
+    if (same(await stat(at), home)) return true;
+    if (path.dirname(at) === at) return false;
+  }
+}
+
 /** The write going on for each file, so the next one waits for it. */
 const writing = new Map<string, Promise<void>>();
 let written = 0;
@@ -60,16 +78,30 @@ let written = 0;
  * one after another, in the order they were asked for, each with a temp file of its own: two in the
  * same millisecond do not share one (the second then failed, and the file kept the older content),
  * and an older content never lands after a newer one.
+ *
+ * A file that is there keeps its rights (a project's file is the person's); a new one gets the usual ones.
+ * What the app keeps for itself goes through writePrivateAtomic.
  */
 export function writeFileAtomic(target: string, content: string): Promise<void> {
+  return write(target, content);
+}
+
+/** The same for the app's own files in the data folder: only this user can read them, the temp file too. PRIVATE_DIR's rights: one this user can start. */
+export function writePrivateAtomic(target: string, content: string, mode: typeof PRIVATE_FILE | typeof PRIVATE_DIR = PRIVATE_FILE): Promise<void> {
+  return write(target, content, mode);
+}
+
+function write(target: string, content: string, mode?: number): Promise<void> {
   const before = writing.get(target) ?? Promise.resolve();
   const next = before
     .catch(() => undefined)
     .then(async () => {
-      await mkdir(path.dirname(target), { recursive: true });
+      await mkdir(path.dirname(target), { recursive: true, ...(mode !== undefined && { mode: PRIVATE_DIR }) });
+      const kept = mode ?? (await stat(target).then((s) => s.mode & 0o777, () => undefined));
       const tmp = `${target}.${process.pid}.${Date.now()}.${(written += 1)}.tmp`;
       try {
-        await writeFile(tmp, content, "utf8");
+        await writeFile(tmp, content, { encoding: "utf8", ...(kept !== undefined && { mode: PRIVATE_FILE }) });
+        if (kept !== undefined && kept !== PRIVATE_FILE) await chmod(tmp, kept).catch(() => undefined);
         await rename(tmp, target);
       } catch (e) {
         await unlink(tmp).catch(() => undefined);
@@ -106,7 +138,7 @@ export class Store {
   }
 
   async writeRegistry(projects: RegistryEntry[]): Promise<void> {
-    await writeFileAtomic(this.registryPath, JSON.stringify({ projects }, null, 2) + "\n");
+    await writePrivateAtomic(this.registryPath, JSON.stringify({ projects }, null, 2) + "\n");
   }
 
   async readEvents(key: string): Promise<TrackEvent[]> {
@@ -131,7 +163,7 @@ export class Store {
 
   async appendEvents(key: string, events: TrackEvent[]): Promise<void> {
     if (events.length === 0) return;
-    await mkdir(path.dirname(this.eventsPath(key)), { recursive: true });
-    await appendFile(this.eventsPath(key), events.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf8");
+    await mkdir(path.dirname(this.eventsPath(key)), { recursive: true, mode: PRIVATE_DIR });
+    await appendFile(this.eventsPath(key), events.map((e) => JSON.stringify(e)).join("\n") + "\n", { encoding: "utf8", mode: PRIVATE_FILE });
   }
 }

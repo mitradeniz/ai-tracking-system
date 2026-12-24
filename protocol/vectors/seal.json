@@ -1,0 +1,124 @@
+{
+  "note": "Test vectors for records, content and boxes (docs/cloud/protocol.md). The private keys below (d, encD) were made for these vectors only and are used nowhere else.",
+  "project": "landing-page",
+  "mac": {
+    "kid": "d_jAlt0SsVQShTL7dDWw26zo",
+    "jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "Nll46zsl3hlcbO_VCtRdJrMV609MdDp2fxMW5XEsBmo",
+      "y": "M2x4JODC6j2hoVVv1_eCtf2QCH4xRC46x0l2IJH_uZg"
+    },
+    "d": "t1Y2vo6VhLTu8QFQXfzSUS84Ut2W2l9JsbLTDXYn1ek",
+    "enc": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "2nIi7xaztWNHbbf_sidUr7Ksten3sUr5eHqdd3MX1QE",
+      "y": "9f474t1SGwGq8hM5hHn2pMg84gny5vcmDZpfZR4LpDY"
+    },
+    "encD": "-veo67mb2d7E_9TivrKKaMWy-MWQKmr1OzJKsgcKULA"
+  },
+  "phone": {
+    "kid": "d_b6hZE-TJB5-5aetZw4_rsd",
+    "jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "YEKAOz8wSaEjLYRvUS_GsSwwCWCzTf87HrSZoEXoqlI",
+      "y": "Bt5JIsGmjVQo4PDJXcvVv_6SZ8zm6u_i5hQthX5Ufko"
+    },
+    "d": "t0egmy5drVlJHytwvCHM4ZIRosiHtR-GXFBT6KtbZ4I",
+    "enc": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "BXFH5G6nphl1Z9hdjimJEVy-Qgc_IITfc228LLi_7JU",
+      "y": "LxtErP-XAdoogH2u8OgwnAcyUzU9IaF_eXky1pZtiZI"
+    },
+    "encD": "hfthfzyKe5raU5nxYHdzIh7gtAEKvbu-LjDukIA0Qag"
+  },
+  "record": {
+    "v": 1,
+    "alg": "ES256",
+    "kid": "d_jAlt0SsVQShTL7dDWw26zo",
+    "payload": "eyJ0eXAiOiJkZXZpY2UuZW5jIiwiaWF0IjoxNzk3OTQ5OTM3NzAzLCJib2R5Ijp7ImVuYyI6eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6IjJuSWk3eGF6dFdOSGJiZl9zaWRVcjdLc3RlbjNzVXI1ZUhxZGQzTVgxUUUiLCJ5IjoiOWY0NzR0MVNHd0dxOGhNNWhIbjJwTWc4NGdueTV2Y21EWnBmWlI0THBEWSJ9fX0",
+    "sig": "yPMDFIYGfZTOnYGxg7UG_BdZTyMUSvf0BRue73n6ybOix7QZivaVtlQka5wS-kJlFRxq8VQdROspFI4dEXu40A"
+  },
+  "contentKey": {
+    "id": "s_9yxBR3aS57rM77-_3iIw",
+    "key": "gztzUs8vkuk_OHetdOPwn9M8OcF1Etyg9wKd3PovAxE"
+  },
+  "grant": {
+    "v": 1,
+    "alg": "ES256",
+    "kid": "d_jAlt0SsVQShTL7dDWw26zo",
+    "payload": "eyJ0eXAiOiJrZXkuZ3JhbnQiLCJpYXQiOjE3OTc5NDk5Mzc3MDgsImJvZHkiOnsicHJvamVjdCI6ImxhbmRpbmctcGFnZSIsImtleSI6InNfOXl4QlIzYVM1N3JNNzctXzNpSXciLCJ0byI6ImRfYjZoWkUtVEpCNS01YWV0Wnc0X3JzZCIsImJveCI6eyJlcGsiOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJ6R0MzZ2VSS2RpSnEwQjJnc25pTGpjb1BmSzBiZXB4MFpMeElIX1J3cTRRIiwieSI6IllTNjc5MDFfazV1S0V1Y2czTDRXTkdueC1XdENMUnRxU0lkY0VGN3J1ZzAifSwibiI6ImpiQVpmNm5JeG95S3JWUHIiLCJjIjoiNkRvanpoeExIX2h3REQzWUlIZW1ROThORWFxSjNjcE1IaXR2Nzd4TVVTYjRVU2F2cktRbGY0NnVpdFBBY3A2byJ9fX0",
+    "sig": "MRy1Q3G5v53DRRAJ2M03GmJ5SjmR5wg1dYSb4suJPrFmTJ9CE1nHilN4tjTRNwP0bsV6iU5yXwn-RtPygj2liQ"
+  },
+  "content": {
+    "at": 1800000000000,
+    "seq": 7,
+    "body": {
+      "v": 1,
+      "counts": {
+        "total": 2
+      },
+      "tasks": [
+        {
+          "id": "T-01",
+          "title": "Şablon ve ağ",
+          "status": "done"
+        }
+      ]
+    }
+  },
+  "doc": {
+    "v": 1,
+    "kid": "d_jAlt0SsVQShTL7dDWw26zo",
+    "key": "s_9yxBR3aS57rM77-_3iIw",
+    "n": "VjEiNUXBCCdsYS7U",
+    "c": "u59lZM4Jrgx7kbhuZcvM5ep7ALW-ik3TiAh4d-QwlIVxcnWlktbgRuyv7elaex6CPEY1boDau-HCA64PrXLB2ODXtSF28fIKZWH5ZmFr49K1_rqk2_m8GZsKBu11TjPfqn2-Hhj8K6H8lx28Jhumt5Uerg_QvCgZCvO8CTpSi0MxnBz6Ro8RagjIfFMH_tRGpw",
+    "sig": "uTHsE1GWi60Flkh1X0hNIXCpW_ZN4l21mOMQpeAPpezUhU-NPjn5yXRvzUtKP8WFz6ssQX4Nw6rmMfVMcVhWIQ"
+  },
+  "commandBody": {
+    "project": "landing-page",
+    "action": "manager.message",
+    "args": {
+      "text": "T-02 ne durumda?"
+    }
+  },
+  "command": {
+    "epk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "z5DVCaqzdfH8-lGfOfxPNqoit8daElpRxzScpaQ4Q2A",
+      "y": "RF0m2BWQ0L_cUoxBkXP7zh9W0_2ClfYa768TdPKBgMw"
+    },
+    "n": "NcwtuyOcHeUuITBa",
+    "c": "2IAwPD5g7Op8eyBs_Z6zggubHje8a9A3n9G2UYFSQcIdUfrLzYsgy8q6ZLCEpRB_Lex0-LOC2y-Xq0bcxcB9DMMrPBG6Punn2xPw9JksuA_erHFcjtphOJArsfb1KJS1GSXlFdCZ1TE"
+  },
+  "commandId": "vector-command-0001",
+  "resultBody": {
+    "ok": true,
+    "detail": "the manager reads it now"
+  },
+  "result": {
+    "epk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "hgTPdoIfgBv0EOq5BAjrRTYR0G_J2qqKy3c8szXkfqM",
+      "y": "zeqVYvd9Bu_UNUcGMLY654BqwUlIiNji3b1tY4P7a78"
+    },
+    "n": "JADk9x7KQ5pCk05d",
+    "c": "mu6ZEFOH2Y4uMxuZUKQ80yw6SVERC79isLEPa_HkK4cSVbIYD-IZOfiY40O47reY_QOQuCDr_IsP3EPtL1lL"
+  },
+  "file": {
+    "ref": {
+      "file": "fd0bc7745af5259441b618ec15535316",
+      "key": "Mt12iNzR5fLd5zcPMU2FFytdcB6_TrCtu0ekzeEA-mg"
+    },
+    "closed": {
+      "n": "vJgGHzyN924-kM6g",
+      "c": "PuENXWrDdJ35Ri8NTMkeLuxXqqCiWevyFF8Toh8n4IzHoq7kvb-b"
+    },
+    "text": "Bir ekran görüntüsü"
+  }
+}

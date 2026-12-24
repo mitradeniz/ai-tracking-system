@@ -1,18 +1,18 @@
 <div align="center">
 
-<img src="docs/images/matrix-tr.svg" width="100%" alt="Akan kod yağmurunun üstünde yeşil blok harflerle AI TRACKING SYSTEM, daire içinde A ve bir glider; bir satır kendini yazar: plan programdır, ajanlar süreçlerdir, root sensin.">
+<img src="docs/images/matrix-tr.svg" width="100%" alt="Akan kod yağmurunun üstünde beyaz blok harflerle AI TRACKING SYSTEM, logo (Ra'nın Gözü ve a'sı daire içinde A olan sprey .ai) ve bir glider; bir satır kendini yazar: plan programdır, ajanlar süreçlerdir, root sensin.">
 
 # AI Tracking System
 
 **Bir yapay zekâ kod sohbetleri sürüsü için kontrol masası.**
 Yerel. Efendisiz. Ra'nın gözetiminde.
 
-![sürüm](https://img.shields.io/badge/s%C3%BCr%C3%BCm-0.2.0-f5f4ef?style=flat-square&labelColor=111111)
+![sürüm](https://img.shields.io/badge/s%C3%BCr%C3%BCm-0.3.0-f5f4ef?style=flat-square&labelColor=111111)
 ![platformlar](https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-masa%C3%BCst%C3%BC-f5f4ef?style=flat-square&labelColor=111111)
 ![ajanlar](https://img.shields.io/badge/%C3%A7al%C4%B1%C5%9Ft%C4%B1r%C4%B1r-Codex%20%C2%B7%20Claude%20Code%20%C2%B7%20Copilot%20%C2%B7%20Antigravity-f5f4ef?style=flat-square&labelColor=111111)
 ![yerel](https://img.shields.io/badge/%C3%A7al%C4%B1%C5%9Ft%C4%B1%C4%9F%C4%B1%20yer-127.0.0.1-8fcfa6?style=flat-square&labelColor=111111)
 ![telemetri yok](https://img.shields.io/badge/telemetri-yok-8fcfa6?style=flat-square&labelColor=111111)
-![ilke](https://img.shields.io/badge/%E2%92%B6-efendi%20yok%2C%20sadece%20ajanlar-00ff41?style=flat-square&labelColor=000000)
+![ilke](https://img.shields.io/badge/%E2%92%B6-efendi%20yok%2C%20sadece%20ajanlar-f5f4ef?style=flat-square&labelColor=000000)
 
 [English](README.md) · **Türkçe**
 
@@ -25,7 +25,8 @@ $ cat /etc/manifesto
   pano bilir.                    her görev neden beklediğini söyler. her sorun çözümüyle gelir.
   sen uyu. ra nöbette.           bir yapay zekâ CLI'ı sen yokken yanıtlar, onaylar, yeniden planlar.
   sen konuşunca ra susar.        bir sohbete kendin yazınca görevi sende, sen geri bırakana kadar.
-  127.0.0.1 ya da hiç.           hesap yok. bulut yok. telemetri yok. plan commit'lediğin bir dosya.
+  varsayılan 127.0.0.1.          hesap yok. telemetri yok. plan commit'lediğin bir dosya.
+  telefon mu? kendi hub'ın.      kendi küçük sunucun kapalı taşır. tek kelimesini okuyamaz.
 ```
 
 <details>
@@ -39,6 +40,7 @@ $ cat /etc/manifesto
 - [İlk çalıştırma](#-i̇lk-çalıştırma)
 - [Kendi kendine çalışan sohbetler](#-kendi-kendine-çalışan-sohbetler)
 - [Bir şey bozulunca](#-bir-şey-bozulunca)
+- [Telefonunda](#-telefonunda)
 - [Nasıl çalışır](#-nasıl-çalışır)
 - [Sohbetten bildirim](#-sohbetten-bildirim)
 - [Kendine göre ayarla](#-kendine-göre-ayarla)
@@ -47,6 +49,7 @@ $ cat /etc/manifesto
 - [Sık sorulanlar](#-sık-sorulanlar)
 - [Yığının dibine](#-yığının-dibine)
 - [Yol haritası](#%EF%B8%8F-yol-haritası)
+- [Lisans](#-lisans)
 
 </details>
 
@@ -54,7 +57,7 @@ $ cat /etc/manifesto
 
 `>_ sen uyu. ra nöbette.`
 
-<img src="docs/images/ra-tr.svg" width="100%" alt="THE EYE WATCH: siyah cam bir diskte yeşil neon Ra'nın Gözü, arkasında akan kod; bir terminal izlediklerini sıralıyor: Codex T-07'yi derliyor, T-12 için CI sırada, Claude T-09 için soruyor, T-04 onaylandı ve birleşti, T-11 sende, Ra susuyor.">
+<img src="docs/images/ra-tr.svg" width="100%" alt="THE EYE WATCH: siyah cam bir diskte beyaz logo (Ra'nın Gözü ve altında sprey .ai), arkasında akan kod; bir terminal izlediklerini sıralıyor: Codex T-07'yi derliyor, T-12 için CI sırada, Claude T-09 için soruyor, T-04 onaylandı ve birleşti, T-11 sende, Ra susuyor.">
 
 **Yönetici** anahtarını aç ve projeyi seçtiğin bir yapay zekâ CLI'ına devret — gece için, hafta sonu için, sıkıcı kısım için. O yöneticidir; gözü de Ra.
 
@@ -76,12 +79,12 @@ $ cat /etc/manifesto
 - **çalışan modeller** — her çalışan sohbet, görevi, son adımı, süresi
 - **ne izledikleri** — *CI bekleniyor*, *CI sırada*, *Birleştiriyor*, *Test / derleme*, *Dağıtım*, *Cihazda test*
 - **ilerleme**, **hatalar**, **son haberler** ve neyi neden **onayladığı**
-- **ona yaz**: "CLC-02'yi onayla", "Claude B'ye devam etmesini söyle" — yapar ve oracıkta yanıtlar
+- **ona yaz**: "T-05'i onayla", "Claude A'ya devam etmesini söyle" — yapar ve oracıkta yanıtlar. Görsel ekle; bekleyen mesajı değiştir ya da geri al; **■** yanıtı durdurur
 - birden çok proje çalışırken sekmeler; bozulanın sekmesinde kırmızı **!**
 
 Üç görünüm: yeşil hologram, siyah camda Ra'nın Gözü, beyaz sıvı cam.
 
-<img src="docs/images/eye-tr.gif" alt="Yönetici anahtarı açılıyor ve panonun üstünde yeşil bir göz beliriyor; tıklanınca bir ışık konisi ve hologram panel açılıyor: projenin %11'i bitti, görevleri ve süreleriyle çalışan üç model ve son haberler" width="100%">
+<img src="docs/images/eye-tr.gif" alt="Yönetici anahtarı yöneticinin neler yapabileceğini gösteriyor; Yönetimi devret'e tıklanınca panonun üstünde yeşil bir göz beliriyor. Göze tıklanınca bir ışık konisi ve hologram panel açılıyor: projenin %11'i bitti, görevleri ve süreleriyle çalışan üç model ve son haberler" width="100%">
 
 > [!IMPORTANT]
 > **Sen konuşunca Ra susar.** Bir sohbete kendin yaz — Terminal penceresinde ya da uygulamadan — görevi **Sende** olur: Ra ona yanıt vermez, onaylamaz, taşımaz, durdurmaz; raporu seni bekler. Yalnız durumunu sormak (*"ne durumda?"*, *"bitti mi?"*) görevi Ra'dan almaz. Geri bırakmak için kartın altındaki **Yöneticiye bırak**'a bas, sohbete *"yöneticiye raporla"* de ya da Ra'ya söyle; üst çubuktaki **👤 Sende** hepsini birden geri bırakır.
@@ -111,7 +114,7 @@ Ayrıntı: [docs/agent-runners.md → The manager](docs/agent-runners.md#the-man
 2. Yeşil bir göreve tıklayınca çekmece açılır: **hangi sohbet** alacak ve **tam prompt** — ortak bağlam, görev, izinli yollar, kabul ölçütleri ve nasıl bildirileceği.
 3. **Promptu kopyala ve gönderildi işaretle** promptu panoya kopyalar; görev *Gönderildi*'ye geçer.
 4. Sohbetler `started`, sonra `done` bildirir. **T-03**, **T-04** ve **T-05** açılır ve yeşile döner.
-5. **T-04** gönderilir ve sohbeti bir nedenle `blocked` bildirir — kart kırmızıya döner, bildirim gelir.
+5. **T-04** gönderilir ve sohbeti bir nedenle `blocked` bildirir — kartta nedeniyle birlikte *Seni bekliyor* yazar, bildirim gelir.
 
 </details>
 
@@ -157,11 +160,12 @@ Ayrıntı: [docs/agent-runners.md → The manager](docs/agent-runners.md#the-man
 | 🪟 **Kayan pencere** | Sürü her uygulamanın üstünde, harekete geçmek tek tık. |
 | 🧩 **Paneller ve düzenler** | Kendi ekranlarını kur; siyah beyaz, renk yalnızca durumu anlatırken. |
 | 🔄 **Tek tıkla güncelleme** | macOS'te uygulama kendini klonundan günceller. |
+| 📱 **Telefonun** | Bir Android uygulaması seni neyin beklediğini gösterir ve yanıtını alır; kendi küçük sunucun üzerinden, sunucu okuyamadan — [aşağıda](#-telefonunda). İsteğe bağlı. |
 | 🔌 **Her sohbetle çalışır** | Elle yürüttüğün sohbetler HTTP, CLI, gelen kutusu dosyası, yapıştırılan blok ya da hook ile bildirir. |
 
 ## 📦 Sisteme gir
 
-`>_ hesap yok. bulut yok. sadece senin makinen.`
+`>_ hesap yok. sadece senin makinen.`
 
 | Gerekenler | Neden |
 | --- | --- |
@@ -201,10 +205,10 @@ Derlemeler kod imzalı değildir; Windows'ta *Ek bilgi → Yine de çalıştır*
 ```bash
 npm install
 npm run desktop                                   # masaüstü uygulamasını derle ve başlat
-npm run serve -- examples/landing-page.aitrack    # aynı arayüz http://127.0.0.1:4317 adresinde
+npm run serve -- examples/landing-page.aitrack    # aynı arayüz tarayıcıda, yazdığı bağlantıda
 ```
 
-`serve` denetim tokenı içeren bir bağlantı yazar; ajanları tarayıcıdan başlatmak için o bağlantıyı aç.
+`serve` denetim tokenı içeren bir bağlantı yazar, her başladığında yenisini: tarayıcıda o bağlantıyı aç. Token olmadan açılan sayfa proje göstermez.
 
 </details>
 
@@ -307,7 +311,7 @@ Bir şeridin **⚙ elle** rozetine bir kez tıkla, bir CLI seç; **Gönder** gö
 | **Kendi oturumların** | Claude Code ve Codex için tek satırlık bir hook, kendin açtığın oturumda çalışırken panoyu ilerletir. |
 
 > [!IMPORTANT]
-> CLI'lar senin makinende, **senin oturumun ve planınla** çalışır. Çalıştırma ayarları `~/.aitrack/runners.json`'da kalır, proje dosyasına asla girmez; bir ajanı başlatmak uygulamanın denetim tokenını ister, yani paylaşılan bir `.aitrack` dosyası ya da bir web sayfası hiçbir şey başlatamaz.
+> CLI'lar senin makinende, **senin oturumun ve planınla** çalışır. Çalıştırma ayarları `~/.aitrack/runners.json`'da kalır, proje dosyasına asla girmez; izleyici yalnız uygulamanın denetim tokenına cevap verir, yani paylaşılan bir `.aitrack` dosyası ya da bir web sayfası hiçbir şey başlatamaz.
 
 Geri kalan her şey: **[docs/agent-runners.md](docs/agent-runners.md)**.
 
@@ -329,6 +333,148 @@ Geri kalan her şey: **[docs/agent-runners.md](docs/agent-runners.md)**.
 </td>
 </tr>
 </table>
+
+## 📱 Telefonunda
+
+`>_ masadan kalk. sürü sende kalsın.`
+
+Bir **Android uygulaması** seni neyin beklediğini gösterir ve yanıtını alır. Bilgisayarınla arasında **hub** durur: kendi çalıştırdığın küçük bir sunucu. Google bildirimi yok, başka bir servis yok. Hepsi isteğe bağlı: hub olmadan uygulama her zamanki gibi çalışır.
+
+<img src="docs/images/phone.png" alt="Telefon uygulamasının örnek projeyle dört ekranı: bir soru ve düğme olarak seçenekleriyle göz; o sorunun görevi, neden beklediği ve sohbetinin yazdıkları; projenin panosu; yöneticiyle konuşma" width="100%">
+
+- **Seni bekleyenler** gözün altındadır: soru, düğme olarak seçenekleri, önerilen dolu renkte. Biten işi onayla ya da sözle geri gönder.
+- **Her proje ve görev**: sohbetinin son yazdığı; ona yaz, sonra bak, penceresini bilgisayarda öne getir, durdur.
+- **Yönetici**: gözdeki konuşmanın aynısı; kameradan ya da fotoğraflarından görselle.
+- **Bildirimler**, istersen, uygulama kapalıyken. Kilit ekranı yalnız bir şeyin beklediğini söyler.
+- **Her şeyi durdur**, ulaşılabilen bütün bilgisayarlarda.
+
+```mermaid
+flowchart LR
+    subgraph home["Bilgisayarların"]
+      D["🖥️ Masaüstü uygulaması<br/>sohbetler · pano · Ra<br/>hangi cihazı dinleyeceğine o karar verir"]
+    end
+    subgraph server["Sunucun"]
+      H["Hub, Caddy'nin arkasında (HTTPS)<br/>okuyamadığını iletir"]
+    end
+    subgraph hand["Elin"]
+      P["📱 Android uygulaması<br/>anahtarları telefonda kalır"]
+    end
+    D -- "pano, konuşma, sonuçlar" --> H
+    H -- "pano, konuşma, sonuçlar" --> P
+    P -- "komutlar: yanıtla, yaz, durdur" --> H
+    H -- "komutlar" --> D
+```
+
+Yapay zekâ sohbetleri ve yönetici senin bilgisayarlarında çalışır, asla sunucuda değil. Oklardan geçen her şeyi gönderen cihaz imzalar ve onayladığın cihazlar için kapatır.
+
+### Kurulum
+
+| Gereken | |
+| --- | --- |
+| **Bir sunucu ve bir alan adı** | 1 GB bellekli herhangi bir Ubuntu 24.04 sunucusu: AWS Lightsail'de ayda yaklaşık 7 dolar. |
+| **Masaüstü uygulaması** | Bilgisayarında [kurulu](#-sisteme-gir). |
+| **Bir Android telefon** | Android 12 ya da yenisi ve veri taşıyan bir USB kablosu. Uygulama hiçbir mağazada yok: kendin derleyip telefona koyarsın. |
+| **Derlemek için** | Mac ya da Linux terminali, JDK 17 ya da yenisi ve platform 37.1 ile Android SDK. İkisini de [Android Studio](https://developer.android.com/studio) kurar. |
+
+**1 · Hub.** Sunucuyu, açılış betiği (launch script) olarak şu satırlarla oluştur; `hub.example.com` yerine kendi adını yaz. Ya da satırları sunucuda root olarak çalıştır. Ad verilmezse betik hiçbir şeyi değiştirmeden durur:
+
+```sh
+#!/bin/sh
+export HUB_HOST=hub.example.com
+curl -fsSL --retry 10 --retry-all-errors -o /root/aitrack-setup.sh \
+  https://raw.githubusercontent.com/mitradeniz/ai-tracking-system/main/deploy/server-setup.sh &&
+  bash /root/aitrack-setup.sh
+```
+
+Bu adla bir DNS `A` kaydını sunucunun adresine yönelt; 80 ve 443 portlarını herkese, SSH'yi yalnız kendine aç. 5-10 dakika sonra `https://hub.example.com/v1/health` adresi `{"ok":true,…}` yanıtını verir; DNS kaydı hub'dan sonra geldiyse bir kez `sudo docker restart aitrack-caddy-1` çalıştır. Sunucuda `sudo aitrack-hub-code` ilk cihazının kodunu yazar; kod bir kez geçerlidir. Lightsail'deki her tıklama, güncelleme ve yedekler: [docs/cloud/deploy.md](docs/cloud/deploy.md) (İngilizce).
+
+**2 · Bilgisayarın.** Masaüstü uygulamasında **Ayarlar → Bulut → Aç**. Hub'ın adresini (`https://hub.example.com`), bu bilgisayar için bir ad ve kurulum kodunu yaz, sonra **Bağlan**. Ekran artık bu bilgisayarın kendi kodunu gösterir.
+
+<img src="docs/images/cloud.png" alt="Ayarlar → Bulut: hub'a bağlı, bu bilgisayarın kodu, cihaz onaylama alanı ve cihazlar listesinde onaylanmış telefon" width="560">
+
+**3 · Telefonun.** Uygulamayı kendi anahtarınla imzalarsın. Anahtarı bir kez oluştur; senden yeni bir parola ister. Dosyayı ve parolayı güvenli bir yerde, deponun dışında sakla ([nasıl](mobile/README.md#on-your-own-phone), İngilizce):
+
+```bash
+umask 077
+mkdir -p "$HOME/aitrack-phone-key"
+"$JAVA_HOME/bin/keytool" -genkeypair -storetype PKCS12 -keystore "$HOME/aitrack-phone-key/phone.p12" \
+  -alias phone -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=AI Tracking System"
+```
+
+Uygulamayı derle ve imzala; imza aracı o parolayı sorar:
+
+```bash
+git clone https://github.com/mitradeniz/ai-tracking-system.git
+cd ai-tracking-system/mobile
+./release.sh "$HOME/aitrack-phone-key/phone.p12"
+```
+
+Telefonda USB hata ayıklamayı aç, telefonu tak ([nasıl](mobile/README.md#on-your-own-phone), İngilizce) ve kur:
+
+```bash
+adb install -r androidApp/build/outputs/apk/release/androidApp-release.apk
+```
+
+> [!IMPORTANT]
+> **Şimdi, eşleştirmeden önce, USB hata ayıklamayı yeniden kapat.** Açık kaldıkça telefonun izin verdiği bilgisayardaki bir program ekranı okuyabilir ve düğmelere basabilir. `adb devices` artık telefonu göstermemeli.
+
+Başka bir anahtarla imzalanmış uygulama, örneğin önceden kurduğun hata ayıklama sürümü, önce kaldırılmalıdır; telefon sonra [yeniden eşleştirilir](mobile/README.md#changing-the-key) (İngilizce).
+
+Gradle Java'yı ya da SDK'yı bulamazsa: `JAVA_HOME` Android Studio'nun kendi Java'sıdır (Mac'te `/Applications/Android Studio.app/Contents/jbr/Contents/Home`), `ANDROID_HOME` SDK'dır (Mac'te `~/Library/Android/sdk`), `adb` de onun `platform-tools` klasöründedir.
+
+Telefonda **AI Tracking System**'i aç. *Hub adresi* altına **kendi** hub'ının adresini yaz. Bilgisayarın kodunu yaz ve **Bağlan**'a bas. Şimdi telefonun kodunu bilgisayarda **Cihaz onayla** altına yaz, *O cihaz bir bilgisayar* kutusunu boş bırak ve **Onayla**'ya bas. Göz açılır. Her kodu yalnız ait olduğu cihazın ekranından al.
+
+<details>
+<summary><b>Önce sunucusuz bir bak</b></summary>
+
+Bilgisayarında [Go](https://go.dev/dl/) varsa hub orada çalışır, aynı bilgisayardaki bir Android emülatörü de (Android Studio'da var) ona ulaşır:
+
+```bash
+git clone https://github.com/mitradeniz/ai-tracking-system.git
+cd ai-tracking-system
+(cd hub && go run . -data /tmp/aitrack-hub)       # açık kalsın; kurulum kodu /tmp/aitrack-hub/setup-code dosyasında
+```
+
+İkinci bir terminalde, aynı klasörde:
+
+```bash
+npm install && npm run desktop:test               # test sürümü: verisi ayrı, içinde yalnız örnek proje
+```
+
+Üçüncüsünde, bir emülatör açıkken. Hata ayıklama sürümü yalnız denemek içindir: 3. adımdaki uygulama yalnız https kabul eder, bu sürüm de kullandığın telefona kurulmaz:
+
+```bash
+cd ai-tracking-system/mobile
+./gradlew :androidApp:assembleDebug
+adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
+adb reverse tcp:8080 tcp:8080
+```
+
+Sonra bilgisayarı bağla (2. adım) ve uygulamayı 3. adımın sonundaki gibi eşleştir; ikisinde de hub adresi `http://localhost:8080`. Hub açık kaldıkça çalışır.
+
+</details>
+
+### Kısaca güvenlik
+
+- **Hub okuyamaz.** Görevlerin, konuşmaların, görsellerin ve komutların onayladığın cihazlar için şifrelenir (P-256, AES-256-GCM).
+- **Hub emir veremez.** Bilgisayarın yalnız güvendiği bir cihazın imzaladığını yapar; bir kez yapar ve beş dakikadan eskisini yapmaz. Güven senin yazdığın koddan gelir, asla hub'dan değil.
+- **Kaybolan telefon** bilgisayardan çıkarılır (**İptal et**). İmza anahtarı telefondan kopyalanamaz ve sonradan yazılanlar ona kapalıdır.
+- **Riskli işler parmak ister.** Bir sohbete izin vermek ve bir cihazı almak ya da çıkarmak için bilgisayar gerekir ya da telefonda her seferinde parmak izini isteyen ikinci bir anahtar. Yöneticiye yazdığın mesajı da onunla gönderebilirsin; o zaman bilgisayarda yazılmış gibi sayılır.
+- **Hub'ın gördükleri**: cihaz adları, proje kimlikleri, ne zaman, ne kadar ve hangi adresten gönderildiği.
+- **Bunun engellemediği**: tam erişimli bir sohbet senin adına çalışır ve bilgisayarının anahtarlarını alabilir.
+- **Ne kadar güvenmeli**: **kodu bir güvenlik uzmanı incelemedi.** Ayrı bir yapay zekâ sohbeti Aralık 2026'da dört turda inceledi. Kritik, yüksek ya da orta önemde bulduklarının hepsi kapatıldı; birkaç küçük nokta hâlâ açık, [burada yazılı](SECURITY.md#how-far-to-trust-it) (İngilizce).
+
+Daha fazlası (İngilizce): [docs/cloud/security.md](docs/cloud/security.md) · [protokol](docs/cloud/protocol.md).
+
+### Ne denendi, ne denenmedi
+
+| | |
+| --- | --- |
+| **Bu adımlar** | 23 Aralık 2026'da boş bir klasörden başlayarak izlendi: sunucu betiği, bir kapsayıcıdaki yeni bir Ubuntu 24.04'te, herkese açık sertifika yerine kendi sertifikasıyla; sunucusuz yol, bir Mac'te masaüstü uygulamasının test sürümü ve bir Android 15 emülatörüyle. Anahtar oluşturma, `release.sh`, başka anahtarın üstüne kurma ve uygulamayı açma aynı gün sonradan denendi: bir Mac'te ve o emülatörde, geçici anahtarlarla. |
+| **Gerçek bir telefon** | Android 12'li bir Xiaomi ve gerçek bir sunucu: eşleştirme, yanıtlama, yöneticiye görselle yazma, durdurma, ağ değiştirme, telefon kilitliyken bildirim. [Listenin tamamı](mobile/README.md) (İngilizce). |
+| **İşler ters gidince** | Gerçek bir hub ile [on bir senaryo](docs/cloud/trial.md) (İngilizce): hub kapanır, bilgisayar uyur, saatler yanlıştır, ağ yavaştır, disk doludur, bir komut iki kez gelir. |
+| **Denenmedi** | Hub'a bağlı Windows ya da Linux bilgisayar (otomatik testler dışında). Gerçekten uyuyan bir Mac (denemede taklit edildi). Tailscale ile kurulan yol. Telefon uygulamasının ekran okuyucuyla kullanımı ve bir gecelik pil tüketimi. İmzalı yayın sürümünün gerçek bir hub ile ve gerçek bir telefonda kullanımı (yukarıdaki telefonda hata ayıklama sürümü vardı) ve `release.sh`'ın Linux'ta çalışması. |
+| **Henüz yok** | iPhone uygulaması: kodu hiç derlenmedi. Birden çok bilgisayar için tek pano: bugün her birinin kendi panosu var, yalnız kimin yöneteceğinde anlaşırlar. |
 
 ## 🧭 Nasıl çalışır
 
@@ -396,7 +542,7 @@ Her prompt kısa bir **REPORTING** bölümüyle biter, böylece sohbetler nasıl
 
 | Kanal | Ne zaman |
 | --- | --- |
-| **HTTP** `POST /api/report` | Sohbet senin makinende çalışıyor. |
+| **Komut** `~/.aitrack/tell report '{…}'` | Sohbet senin makinende çalışıyor. |
 | **CLI** `aitrack-report --task T-03 --status done` | Aynısı, gelen kutusuna geri düşüşle. |
 | **Gelen kutusu dosyası** `.aitrack/inbox/<görev>-<durum>-<ms>.json` | Sohbet localhost'a ulaşamayan bir sanal alanda. |
 | ` ```aitrack-report ` bloğu **yapıştır** | Diskine ulaşamayan bulut sohbetleri. |
@@ -446,9 +592,10 @@ Windows ve Linux'ta <kbd>⌘</kbd> yerine <kbd>Ctrl</kbd>.
 | `npm run desktop` | Her şeyi derle ve masaüstü uygulamasını başlat. |
 | `npm run serve -- [dosyalar…]` | `127.0.0.1:4317` üzerinde izleyici ve web arayüzü (`--port`, `--data-dir`). |
 | `npm run dev:web` | Geliştirme: yeniden yüklenen izleyici ve Vite geliştirme sunucusu. |
+| `npm run desktop:test` | Bu klasördeki masaüstü uygulaması, kurulu olanın yanında, [kendi verisiyle](docs/test-version.md). |
 | `npm run dist` | electron-builder ile kurulum dosyaları. |
 | `npm run install:mac` / `npm run update:mac` | Kurucu / güncelleyici, terminalden. |
-| `npm test` · `npm run typecheck` | Testler (Vitest) ve TypeScript denetimleri. |
+| `npm test` · `npm run typecheck` · `npm run test:hub` | Testler (Vitest), TypeScript denetimleri, hub'ın testleri (Go). |
 | `npm run validate -- <dosyalar…>` | `.aitrack` dosyalarını doğrula. |
 
 Ortam değişkenleri: `AITRACK_PORT` (`4317`), `AITRACK_DATA_DIR` (`~/.aitrack`), `AITRACK_SERVER` (bildirim CLI'ı).
@@ -462,25 +609,30 @@ packages/server     yerel izleyici: olay günlüğü, gelen kutusu, ajan çalı�
 packages/ui         React arayüzü: paneller, düzenler, kayan pencere, Ra; İngilizce ve Türkçe
 packages/reporter   ajanlar için aitrack-report CLI'ı, sıfır bağımlılık
 apps/desktop        Electron kabuğu: pencereler, kayan pencere, göz, uygulama içi güncellemeler
-schema/ examples/ docs/
+hub/ deploy/        hub (Go, yalnız standart kütüphane) ve onu sunucuya kuranlar
+mobile/             Android uygulaması (Kotlin, Compose Multiplatform)
+protocol/           TypeScript, Go ve Kotlin kodunun birlikte sınandığı örnekler
+schema/ examples/ scripts/ docs/
 ```
 
 </details>
 
 ## 💾 Verilerin nerede · Güvenlik
 
-`>_ 127.0.0.1 ya da hiç. raporlar veridir. veri asla çalışmaz.`
+`>_ varsayılan 127.0.0.1. raporlar veridir. veri asla çalışmaz.`
 
 | Ne | Nerede |
 | --- | --- |
 | Plan | `.aitrack` dosyan, deponda |
 | Görev durumu (olay günlüğü) | `~/.aitrack/events/` |
 | Çalıştırma ayarları, çıktılar, yöneticinin günlüğü | `~/.aitrack/runners.json`, `~/.aitrack/runs/`, `~/.aitrack/manager/` |
-| Denetim tokenı | `~/.aitrack/control-token` |
+| Uygulamanın anahtarı (her başlangıcın denetim tokenı ondan üretilir); rapor ve hook'ların anahtarı | `~/.aitrack/app-key`; `~/.aitrack/chat-key` |
+| Hub'ın adresi, güvendiğin cihazlar | `~/.aitrack/cloud/`, yalnız bir hub'a bağlanınca; Mac'te anahtarlar Anahtar Zinciri'nde |
 | Düzenler, görünüm, kayıtlı promptlar | Uygulamanın içinde, bu bilgisayarda |
 
-- İzleyici **yalnızca 127.0.0.1**'i dinler, yabancı `Host` başlıklarını ve başka kaynaklardan yazmaları reddeder. Hiçbir yere bir şey göndermez; güncelleme denetimleri yalnızca `git` üzerinden GitHub'la konuşur.
-- Ajan başlatmak **denetim tokenı** ister; çalıştırma ayarları asla proje dosyalarına girmez.
+- İzleyici **yalnızca 127.0.0.1**'i dinler, yabancı `Host` başlıklarını ve başka kaynaklardan yazmaları reddeder. Güncelleme denetimleri `git` üzerinden GitHub'la, başlattığın yapay zekâ CLI'ları kendi sağlayıcılarıyla konuşur; bir hub bağlamadıkça dışarı başka bir şey gitmez.
+- **Hub ile** uygulama senin sunucunu arar, dışarıdan kimse içeri bağlanmaz: [neyin kapalı olduğu ve hub'ın yine de gördükleri](#kısaca-güvenlik).
+- Projelerini okumak, ajan başlatmak ve her değişiklik **denetim tokenı** ister; rapor ve hook'ların yalnız onlara yarayan ayrı bir anahtarı vardır. Çalıştırma ayarları asla proje dosyalarına girmez.
 - Raporlar veridir: görev durumunu değiştirir ve metin olarak gösterilir, asla çalıştırılmaz.
 - `.aitrack` dosyalarına ya da raporlara asla gizli bilgi koyma — dosya commit'lenmek içindir.
 
@@ -522,6 +674,13 @@ Hayır. **Gönder**, `claude` CLI'ını (Claude Code) aynı hesapla projenin kla
 <summary><b>Bir sohbet "permission denied" ya da "working folder not found" ile duruyor.</b></summary>
 
 *Permission denied:* erişim düzeyi bir adıma izin vermedi — sorun, reddedilen her adımı **İzin ver ve devam et** ile listeler. *Working folder not found:* plan bu bilgisayarda olmayan bir kod klasörü söylüyor — **Klasörü oluştur** ya da **Proje ayarları → Kod klasörü**'nden başka birini seç.
+
+</details>
+
+<details>
+<summary><b>Hub'a ihtiyacım var mı? Projelerimi görebilir misiniz?</b></summary>
+
+Hayır ve hayır. Hub olmadan uygulama her zamanki gibi bu bilgisayarda çalışır. Hub yalnız telefon ve başka bilgisayarlar içindir, senin sunucunda çalışır; senin için bir hub işletmiyoruz. Oradan geçenler onayladığın cihazlar için kapalıdır.
 
 </details>
 
@@ -569,7 +728,7 @@ Bir boru hattını kimse yönetmez. Her sohbet kendi oturumunda, kendi klasörü
 
 Gerçek, durum değil; oraya nasıl gelindiğinin hikâyesidir. Pano yalnızca günlüğün tekrar oynatımı.
 
-**`0x04` · loopback** — `inet 127.0.0.1` ◀ dinlediği tek adres. Hesap yok, bulut yok, telemetri yok.
+**`0x04` · loopback** — `inet 127.0.0.1` ◀ dinlediği tek adres. Hesap yok, telemetri yok. Telefon için dışarıdaki hub'ını kendisi arar; dışarıdan içeri kimse bağlanmaz.
 
 **`0x05` · müşterekler** — Plan da kaynaktır: deponda tek bir JSON dosyası; okunur, karşılaştırılır, çatallanır. Dosya kimdeyse proje ondadır.
 
@@ -599,9 +758,18 @@ Gerçek, durum değil; oraya nasıl gelindiğinin hikâyesidir. Pano yalnızca g
 - [x] Terminal pencerelerinde bilgisayar kullanımı, kullanım sınırları, sonra bakarız
 - [x] macOS'te tek tıkla güncelleme, yeni proje sihirbazı, plan düzenleyici, disk görüntüsü
 - [x] Pencereyi göster, yöneticiye kontrol ettir, izlerken sor
+- [x] Telefon: kendi hub'ın üzerinden, uçtan uca şifreli bir Android uygulaması
+- [ ] Tek panoda birden çok bilgisayar (0.4.0)
+- [ ] iPhone'da telefon uygulaması
 - [ ] GitHub Releases'ta imzalı ve onaylı sürümler (klon yok, Node.js yok)
 - [ ] Windows ve Linux'ta tek tıkla güncelleme
 - [ ] Güncelleme kanalları: `stable` ve `beta`
+
+## 📜 Lisans
+
+`>_ al. değiştir. paylaş. yeter ki rakip diye geri satma.`
+
+[Functional Source License 1.1, ALv2 Future License](LICENSE.md) (`FSL-1.1-ALv2`). Uygulamayı ve hub'ı kullanabilir, okuyabilir, değiştirebilir ve paylaşabilirsin; işte ve müşterilerin için de. Bunlarla yarışan ticari bir ürün ya da hizmet olarak başkalarına sunamazsın. Her sürüm yayımlandıktan iki yıl sonra [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) olur. Geçerli olan bu özet değil, lisansın metnidir.
 
 ---
 
@@ -614,6 +782,6 @@ Gerçek, durum değil; oraya nasıl gelindiğinin hikâyesidir. Pano yalnızca g
 
 <sub>Ⓐ ░▒▓ insanlar ve ajanları tarafından, ajanlar ve insanları için yapıldı ▓▒░ Ⓐ</sub>
 
-Sürüm 0.2 · dosya biçimi sürümlüdür ve bir ana sürüm içinde geriye dönük uyumlu kalır · [Lisans](LICENSE.md): [FSL-1.1-ALv2](https://fsl.software); kullanmak ve değiştirmek serbest, rakip bir ürün olarak satmak değil; her sürüm iki yıl sonra Apache-2.0 olur · [Katkıda bulunma](CONTRIBUTING.md) · [Değişiklik günlüğü](CHANGELOG.md)
+Sürüm 0.3 · dosya biçimi sürümlüdür ve bir ana sürüm içinde geriye dönük uyumlu kalır · [Lisans](LICENSE.md): [FSL-1.1-ALv2](https://fsl.software) · [Katkıda bulunma](CONTRIBUTING.md) · [Değişiklik günlüğü](CHANGELOG.md)
 
 </div>

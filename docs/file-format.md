@@ -108,6 +108,8 @@ The **session prompt** of a chat is the bodies of its `bootstrapPrompts`, in ord
 | `{{instructions}}` | `task.instructions`. |
 | `{{report}}` | The rendered report template (dispatch template only). |
 | `{{serverUrl}}` | Base URL of the local tracker, e.g. `http://127.0.0.1:4317`. |
+| `{{reportCommand}}` | The command that reports, with the tracker's address; the report follows it as one JSON argument: `{{reportCommand}} '{"task":"{{task.id}}",…}'` ([more](agent-reporting.md#1-the-command-in-the-prompt-http)). The `curl` command of the default template until 0.3.0 is replaced by it. |
+| `{{reportKey}}` | Empty. It was an option for that `curl` command. |
 | `{{inboxDir}}` | `settings.inboxDir`. |
 
 ## State snapshot

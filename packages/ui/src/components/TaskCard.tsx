@@ -12,10 +12,11 @@ import {
   shownStatus,
   statusClass,
   statusLabel,
+  viewOf,
   type Model,
 } from "../model.ts";
-import { openAsks } from "@aitrack/core";
-import { asksWhileWatching, needsYou, needsYouNote } from "../waiting.ts";
+import { asksWhileWatching, openAsks, withoutAnswered } from "@aitrack/core";
+import { needsYou, needsYouNote } from "../waiting.ts";
 import { Bang, useNow } from "./Info.tsx";
 import { HandBack } from "./PersonControl.tsx";
 import { ShowWindow } from "./ShowWindow.tsx";
@@ -38,7 +39,8 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
   const yours = withPerson(model, snap.id);
   const shown = shownStatus(snap, needsYou(model, t));
   // It asks something while it watches what it started: the manager answers it (red), or the person (amber).
-  const ask = asksWhileWatching(snap) ? openAsks(snap.issues)[0]!.issue : undefined;
+  const open = withoutAnswered(viewOf(model), snap);
+  const ask = asksWhileWatching(open) ? openAsks(open.issues)[0]!.issue : undefined;
   const askMine = Boolean(ask) && needsYou(model, t).has(snap.id);
   const note = (shown === "needs_you" && needsYouNote(model, snap.id, snap.status, t)) || cardNote(model, snap, t);
   const problems = problemsOf(model, snap, t);

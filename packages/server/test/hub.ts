@@ -1,0 +1,144 @@
+/** The real Go hub and a phone, for the tests that need them: built here when Go is installed. */
+
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { readdir, readFile } from "node:fs/promises";
+import { createServer as createHttpServer, request } from "node:http";
+import { createServer } from "node:net";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { deviceCode } from "@aitrack/core";
+import { ContentKeys, deviceKey, HubClient, HubReader, NodeFiles, TrustStore } from "../src/cloud/node.ts";
+import type { TaskActions } from "../src/cloud/tasks.ts";
+
+export const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+
+/** Whether Go is installed; the tests against the hub are skipped otherwise. */
+export const go = (() => {
+  try {
+    execFileSync("go", ["version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve) => {
+    const s = createServer();
+    s.listen(0, "127.0.0.1", () => {
+      const port = (s.address() as { port: number }).port;
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+export const until = async (check: () => boolean | Promise<boolean>, ms = 8000, every = 50) => {
+  const end = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, every));
+  }
+};
+
+/**
+ * Ends a program, and is done when it is gone: until then it may still write into its folder. At once for one that
+ * has ended already. One that does not end in time is ended by force: a hook has 10 seconds, and nobody waits for good.
+ */
+export async function end(child: ChildProcess, ms = 5000): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const gone = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  child.kill();
+  const late = setTimeout(() => {
+    console.warn(`${child.spawnfile} did not end in ${ms} ms: ended by force`);
+    child.kill("SIGKILL");
+  }, ms);
+  await gone;
+  clearTimeout(late);
+}
+
+/** What is written in a text, and in the base64url parts of it (an envelope's payload is one), two deep. */
+export function readable(text: string, deep = 2): string {
+  const parts = deep ? (text.match(/[A-Za-z0-9_-]{16,}/g) ?? []) : [];
+  return [text, ...(parts.length ? [readable(parts.map((p) => Buffer.from(p, "base64url").toString("utf8")).join("\n"), deep - 1)] : [])].join("\n");
+}
+/**
+ * The words that are in a text. A short one counts only when it stands on its own: four letters in a row
+ * come up by chance in a signature or in closed content ("renk" in "…-frenkGS0…").
+ */
+export const wordsIn = (text: string, words: string[]) =>
+  words.filter((w) => (w.length >= 8 ? text.includes(w) : new RegExp(`(?<![\\w-])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(text)));
+
+/** For a computer that is sent none of the task screen's commands. */
+export const noTasks: TaskActions = { reply: async () => "ok", answer: async () => "ok", show: async () => "ok", later: async () => "ok", stop: async () => "ok" };
+
+/**
+ * Between the app and the hub: counts what is asked, and can stand in for a hub that is not itself
+ * ("busy": it refuses with 429; "down": the connection breaks; "silent": it never answers).
+ */
+export async function startCounter(hub: string) {
+  const asked: string[] = [];
+  const state = { mode: "pass" as "pass" | "busy" | "down" | "silent" };
+  const server = createHttpServer((req, res) => {
+    const at = `${req.method} ${new URL(req.url ?? "/", hub).pathname}`;
+    asked.push(at);
+    if (state.mode === "silent") return;
+    if (state.mode === "down") return void req.socket.destroy();
+    if (state.mode === "busy") return void res.writeHead(429, { "content-type": "application/json" }).end('{"error":"too many requests"}');
+    const on = request(new URL(req.url ?? "/", hub), { method: req.method, headers: req.headers }, (r) => {
+      res.writeHead(r.statusCode ?? 502, r.headers);
+      r.pipe(res);
+    });
+    on.on("error", () => res.destroy());
+    res.on("close", () => on.destroy());
+    req.pipe(on);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+    state,
+    asked,
+    /** How often something was asked since the last "clear". */
+    count: (what: string) => asked.filter((a) => a === what).length,
+    /** Requests anyone may make: the hub limits these per address. */
+    open: () => asked.filter((a) => a.startsWith("POST /v1/auth/") || a === "POST /v1/devices").length,
+    clear: () => void asked.splice(0),
+    stop: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+/** Builds the hub into a folder and starts it there. "openLimit" (for a device's requests too) 0: the hub's own limits, as it runs for real. */
+export async function startHub(dir: string, openLimit = 1000) {
+  const bin = path.join(dir, "aitrack-hub");
+  const data = path.join(dir, "hub");
+  execFileSync("go", ["build", "-o", bin, "."], { cwd: path.join(repo, "hub"), stdio: "inherit" });
+  const port = await freePort();
+  const url = `http://127.0.0.1:${port}`;
+  const hub = spawn(bin, ["-addr", `127.0.0.1:${port}`, "-data", data, "-id", "hub.test", "-open-limit", String(openLimit), "-device-limit", String(openLimit)], { stdio: "ignore" });
+  await until(async () => (await fetch(`${url}/v1/health`).catch(() => null))?.ok === true, 15000);
+  const disk = async (at = data): Promise<string> => {
+    let out = "";
+    for (const e of await readdir(at, { withFileTypes: true })) out += e.isDirectory() ? await disk(path.join(at, e.name)) : await readFile(path.join(at, e.name), "utf8");
+    return out;
+  };
+  return {
+    url,
+    setupCode: (await readFile(path.join(data, "setup-code"), "utf8")).trim(),
+    /** Wait for it before the folder is removed, or a hub is started in it again. */
+    stop: () => end(hub),
+    /** Everything the hub wrote to its disk, as one text. */
+    disk: () => disk(),
+    /** A phone as the tests see it: its own files, its keys, and what it can read. */
+    async phone(name: string) {
+      const files = new NodeFiles(path.join(dir, name.toLowerCase()));
+      const key = await deviceKey(files);
+      const client = new HubClient({ hub: url, hubId: "hub.test", name }, key);
+      const trust = await new TrustStore(files.trust).load();
+      const reader = new HubReader(client, key, trust, new ContentKeys(files.keys));
+      return { files, key, client, trust, reader, code: await deviceCode(key.jwk) };
+    },
+  };
+}
+export type TestHub = Awaited<ReturnType<typeof startHub>>;

@@ -4,6 +4,8 @@
  * refused step and by the manager to allow only the safe ones.
  */
 
+import { withoutTrailing } from "./text.ts";
+
 /** How much a step can change: it only reads, it changes the project, or it is hard to undo. */
 export type StepRisk = "read" | "change" | "risky";
 
@@ -32,10 +34,10 @@ export const REFUSED = "Permission denied: ";
 
 /** The title the tracker gives a question Claude Code asks in a chat's Terminal window. */
 export const WINDOW_ASKS = "Asks in its Terminal window: ";
-/** What an option of such a question sends: the tracker picks that option in the window. */
+/** Marks the options of such a question. A mark only: a text with it picks nothing in a window, whoever wrote it. */
 export const WINDOW_ANSWER = "⧉ answer ";
 
-/** The option a message picks for a question asked in a Terminal window, if it is such an answer. */
+/** The option a text names with that mark. The phone's commands refuse such a text. */
 export function windowAnswer(text: string): number | undefined {
   const m = /⧉ answer (\d+)/.exec(text);
   return m ? Number(m[1]) : undefined;
@@ -106,7 +108,7 @@ function commandsOf(line: string): string[][] {
 }
 
 function inside(child: string, parent: string): boolean {
-  const p = parent.replace(/\/+$/, "");
+  const p = withoutTrailing(parent, "/");
   return child === p || child.startsWith(`${p}/`);
 }
 
@@ -155,7 +157,7 @@ function outsideFolder(text: string, workdir: string | undefined, pathIsFolder: 
   if (!m) return undefined;
   let p = m[1]!.replace(/…$/, "");
   const endsWithSlash = p.endsWith("/");
-  p = p.replace(/\/+$/, "");
+  p = withoutTrailing(p, "/");
   if (!endsWithSlash && !pathIsFolder) p = p.slice(0, p.lastIndexOf("/"));
   if (!p || inside(p, workdir)) return undefined;
   if (p.split("/").filter(Boolean).length < 3) return undefined;
@@ -185,14 +187,15 @@ export function permissionRules(tool: string): string[] {
  * (a heredoc, a script given inline, a shell expansion): deleting, force or history rewrites,
  * pushing, admin rights, piping a download into a shell.
  */
+// Each of them looks at a text once: one that begins again inside itself stops at the next beginning.
 const DANGER = [
   /(?:^|[\s;&|(`$])(?:rm|rmdir|unlink|shred|srm|trash)\s/,
-  /\b(?:shutil\.rmtree|os\.(?:remove|unlink|rmdir|removedirs)|fs\.(?:rm|rmSync|rmdir|rmdirSync|unlink|unlinkSync)|Path\([^)]*\)\.unlink|\.unlink\(\)|rimraf)\b/,
+  /\b(?:shutil\.rmtree|os\.(?:remove|unlink|rmdir|removedirs)|fs\.(?:rm|rmSync|rmdir|rmdirSync|unlink|unlinkSync)|Path\((?:(?!\bPath\()[^)])*\)\.unlink|\.unlink\(\)|rimraf)\b/,
   /(?:^|[\s;&|(`$])(?:sudo|su|doas)\s/,
   /\bgit\s+(?:push|reset\s+--hard|clean\s+-|rebase|filter-branch|filter-repo|checkout\s+--\s|branch\s+-D|tag\s+-d)/,
   /--force\b|\s-f\s+origin\b|--no-verify\b/,
   /\b(?:mkfs|diskutil|dd\s+if=|chmod\s+-R|chown\s+-R)\b/,
-  /(?:curl|wget)[^\n|]*\|\s*(?:sh|bash|zsh|python3?)\b/,
+  /(?:curl|wget)(?:(?!curl|wget)[^\n|])*\|\s*(?:sh|bash|zsh|python3?)\b/,
   /\b(?:npm|pnpm|yarn)\s+publish\b/,
   /\b(?:kill|killall|pkill|launchctl)\s/,
   />\s*\/(?:etc|usr|bin|System|Library)\//,
@@ -200,7 +203,7 @@ const DANGER = [
 
 /** Whether a path is inside one of the folders. */
 function within(file: string, folders: string[]): boolean {
-  return folders.some((f) => inside(file.replace(/\/+$/, ""), f.replace(/\/+$/, "")));
+  return folders.some((f) => inside(withoutTrailing(file, "/"), f));
 }
 
 /** A permission prompt Claude Code would show, judged by rule: allowed, or left for the person. */

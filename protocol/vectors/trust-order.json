@@ -1,0 +1,145 @@
+{
+  "about": "Who is trusted after devices were let in and taken out, by clocks that are not all right. 'said': what was signed, in the order it happened; 'at': the time its signer wrote into it, in seconds from the same moment. The hub hears it in this order; a computer or a phone that was off finds it later in the hub's list, all at once, in any order. 'typed': the devices whose code the person typed on that computer or phone; the first one registers at the hub with the setup code. 'refused': the hub takes it not, and whoever is given it all the same goes by 'trusted' too. In 'cases' the hub, the desktop app and the phone all end with 'trusted'. 'passedOn': what only a hub that was taken over passes on, so the hub has no say in these.",
+  "devices": {
+    "mac": { "kind": "node" },
+    "laptop": { "kind": "node" },
+    "studio": { "kind": "node" },
+    "phone": { "kind": "app" },
+    "tablet": { "kind": "app" },
+    "finger": { "kind": "app", "strong": true }
+  },
+  "cases": [
+    {
+      "what": "a computer that took a device out goes too, by the clocks before it did that",
+      "typed": ["mac"],
+      "said": [
+        { "by": "mac", "lets": "laptop", "at": -200 },
+        { "by": "mac", "lets": "studio", "at": -199 },
+        { "by": "laptop", "takes": "studio", "at": 50 },
+        { "by": "mac", "takes": "laptop", "at": 0 }
+      ],
+      "trusted": ["mac"]
+    },
+    {
+      "what": "the same with right clocks",
+      "typed": ["mac"],
+      "said": [
+        { "by": "mac", "lets": "laptop", "at": -200 },
+        { "by": "mac", "lets": "studio", "at": -199 },
+        { "by": "laptop", "takes": "studio", "at": -100 },
+        { "by": "mac", "takes": "laptop", "at": 0 }
+      ],
+      "trusted": ["mac"]
+    },
+    {
+      "what": "a computer that took a device out takes itself out, with a time from before that",
+      "typed": ["mac"],
+      "said": [
+        { "by": "mac", "lets": "laptop", "at": -230 },
+        { "by": "mac", "lets": "phone", "at": -229 },
+        { "by": "laptop", "takes": "phone", "at": 50 },
+        { "by": "laptop", "takes": "laptop", "at": -220 }
+      ],
+      "trusted": ["mac"]
+    },
+    {
+      "what": "taken out a second time by one that then goes: it stays out",
+      "typed": ["mac"],
+      "said": [
+        { "by": "mac", "lets": "laptop", "at": -230 },
+        { "by": "mac", "lets": "studio", "at": -229 },
+        { "by": "mac", "takes": "studio", "at": -100 },
+        { "by": "laptop", "takes": "studio", "at": 50 },
+        { "by": "laptop", "takes": "laptop", "at": -220 }
+      ],
+      "trusted": ["mac"]
+    },
+    {
+      "what": "one that was let in by a device that goes took out another before: that counts",
+      "typed": ["mac"],
+      "said": [
+        { "by": "mac", "lets": "laptop", "at": -100 },
+        { "by": "mac", "lets": "tablet", "at": -99 },
+        { "by": "laptop", "lets": "finger", "at": 40 },
+        { "by": "finger", "takes": "tablet", "at": 50 },
+        { "by": "mac", "takes": "laptop", "at": -90 }
+      ],
+      "trusted": ["mac"]
+    },
+    {
+      "what": "a revocation is stronger than the approval, with a time from before it",
+      "typed": ["mac"],
+      "said": [
+        { "by": "mac", "lets": "laptop", "at": 0 },
+        { "by": "laptop", "lets": "phone", "at": 50 },
+        { "by": "mac", "takes": "phone", "at": -200 }
+      ],
+      "trusted": ["mac", "laptop"]
+    },
+    {
+      "what": "one that was let in signs with a time from before that",
+      "typed": ["mac"],
+      "said": [
+        { "by": "mac", "lets": "laptop", "at": 50 },
+        { "by": "laptop", "lets": "studio", "at": -100 },
+        { "by": "studio", "lets": "phone", "at": -200 }
+      ],
+      "trusted": ["mac", "laptop", "studio", "phone"]
+    },
+    {
+      "what": "the lost first computer is taken out twice: the one that did it first stays, and whoever it let in",
+      "typed": ["mac", "laptop"],
+      "said": [
+        { "by": "mac", "lets": "laptop", "at": -200 },
+        { "by": "laptop", "lets": "studio", "at": -190 },
+        { "by": "laptop", "takes": "mac", "at": -100 },
+        { "by": "studio", "takes": "mac", "at": 0 }
+      ],
+      "trusted": ["laptop", "studio"]
+    },
+    {
+      "what": "a phone without a key that asks for the person takes out nobody but itself",
+      "typed": ["mac"],
+      "said": [
+        { "by": "mac", "lets": "phone", "at": -200 },
+        { "by": "mac", "lets": "laptop", "at": -199 },
+        { "by": "phone", "takes": "laptop", "at": 0, "refused": true },
+        { "by": "phone", "takes": "phone", "at": -210 }
+      ],
+      "trusted": ["mac", "laptop"]
+    },
+    {
+      "what": "no approval brings one back that was taken out",
+      "typed": ["mac"],
+      "said": [
+        { "by": "mac", "lets": "laptop", "at": -200 },
+        { "by": "mac", "lets": "phone", "at": -199 },
+        { "by": "laptop", "takes": "phone", "at": -210 },
+        { "by": "mac", "lets": "phone", "at": 50, "refused": true }
+      ],
+      "trusted": ["mac", "laptop"]
+    }
+  ],
+  "passedOn": [
+    {
+      "what": "two that take each other out both go: nobody can tell which of them was lost",
+      "typed": ["mac"],
+      "said": [
+        { "by": "mac", "lets": "laptop", "at": -200 },
+        { "by": "mac", "takes": "laptop", "at": 0 },
+        { "by": "laptop", "takes": "mac", "at": 10 }
+      ],
+      "trusted": []
+    },
+    {
+      "what": "whoever is let in by one that was taken out goes with it",
+      "typed": ["mac"],
+      "said": [
+        { "by": "mac", "lets": "laptop", "at": -200 },
+        { "by": "mac", "takes": "laptop", "at": 0 },
+        { "by": "laptop", "lets": "phone", "at": 10 }
+      ],
+      "trusted": ["mac"]
+    }
+  ]
+}

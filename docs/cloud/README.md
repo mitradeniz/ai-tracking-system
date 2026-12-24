@@ -1,0 +1,22 @@
+# Cloud version
+
+Since 0.3.0. A phone follows the projects on your computers, answers what waits for you and talks to the manager.
+Everything goes through a hub that you run yourself and that cannot read it. It is optional: a computer without a
+hub works as before. How to set it up: [the README](../../README.md#-on-your-phone).
+
+| part | where | state |
+|------|-------|-------|
+| Signed envelopes (ES256) | `packages/core/src/cloud.ts`, `hub/envelope`, `protocol/vectors` | done; the same examples are tested in TypeScript, Go and Kotlin |
+| End-to-end encryption | `packages/core/src/seal.ts`, `mobile/shared` | done: events, documents, commands and results; tested in TypeScript and Kotlin |
+| Hub (Go, standard library only) | `hub/` | done: devices and pairing, sign-in, events, documents with revisions, signed commands and results, leases, stream |
+| A computer on the hub | `packages/server/src/cloud/` | done: key (on a Mac in the Keychain), trust list, policy, events, commands, what the phone shows; Settings → Cloud in the app and `aitrack cloud …`; tested against the real hub |
+| What the phone shows and may ask for | `packages/core/src/phone.ts`, `protocol/vectors/phone.json` | done; `access.set` is described, and a computer refuses it for now |
+| Phone app, Android | `mobile/` | done: pairing, the eye, projects, tasks, the manager with images, notifications, a second key that asks for a fingerprint. Tried on an emulator (Android 15) and on a phone (Android 12); [what exactly](../../mobile/README.md) |
+| Phone app, iPhone | `mobile/iosApp`, `iosMain` | the code is there and has never been compiled |
+| One computer manages a project (lease) | `packages/server/src/cloud/lead.ts` | done; the computers do not share one board yet (0.4.0) |
+| The server | `hub/Dockerfile`, `deploy/` | one script for Ubuntu 24.04 behind Caddy; it runs on a server at AWS Lightsail. The way over Tailscale is written and was not tried |
+| Passkeys, a separate macOS user for chats | — | planned |
+
+- Trying it out without a server: [on one computer](deploy.md#trying-it-on-one-computer), with [the test version](../test-version.md)
+- What holds when things go wrong, and the packages we use: [the trial](trial.md) (`npx tsx scripts/trial/run.ts`)
+- [Protocol](protocol.md) · [Security](security.md) · [Running the hub](deploy.md) · [Progress](PROGRESS.md)

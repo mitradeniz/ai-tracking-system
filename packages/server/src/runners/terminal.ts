@@ -30,12 +30,50 @@ export function terminalAppName(value: string | undefined): string {
 }
 
 /**
- * A prompt is the first argument of the command line; one that starts with "-" would be read as an
- * option, so it gets a space in front.
+ * How a message may start and be only words for Claude Code: with a letter, a digit, an emoji, a quote, a
+ * bracket or a list's sign. At any other sign it may do something of its own ("!" runs a shell command, "/"
+ * one of its commands, ":q" quits), and which signs do changes with its versions.
+ */
+const STARTS_AS_WORDS = /^[\p{L}\p{N}\p{Extended_Pictographic}"'`“”„‘’«([*•–—-]/u;
+/** A letter nobody sees (U+3164, say) is no word to begin with. */
+const UNSEEN = /^\p{Default_Ignorable_Code_Point}/u;
+/** Words that end the session when they are the whole message. */
+const ENDS_SESSION = /^(?:exit|quit)$/i;
+/** Put in front of a message that Claude Code would not take for words. */
+const LEAD = "Message: ";
+
+/** No control characters but line breaks and tabs: in a terminal they are keys. */
+const withoutKeys = (text: string) =>
+  text
+    .replace(/\r\n?/g, "\n")
+    .replace(/(?![\n\t])\p{Cc}/gu, "")
+    .trim();
+const led = (words: string) => (!words || (STARTS_AS_WORDS.test(words) && !UNSEEN.test(words) && !ENDS_SESSION.test(words)) ? words : LEAD + words);
+
+/** A text as a message that Claude Code reads, and does not take for a command. */
+export function asMessage(text: string): string {
+  return led(withoutKeys(text));
+}
+
+/**
+ * The same for a text that was not written at this computer (the phone's, the manager's). Claude Code attaches a
+ * file named with "@" anywhere in a message, without asking also one outside the chat's folders: here the name
+ * is only quoted, and the chat opens the file with the rights it has.
+ */
+export function asRemoteMessage(text: string): string {
+  return led(withoutKeys(text).replace(/(^|\s)(@\S+)/g, "$1`$2`"));
+}
+
+/**
+ * A prompt is the first argument of the command line, and a message like any other; one that starts with "-"
+ * would be read as an option, so it gets a space in front.
  */
 export function promptArgument(prompt: string): string {
-  return prompt.startsWith("-") ? ` ${prompt}` : prompt;
+  return asArgument(asMessage(prompt));
 }
+
+/** A text as one argument of a command line that is not read as an option. */
+export const asArgument = (text: string): string => (text.startsWith("-") ? ` ${text}` : text);
 
 export interface TerminalScript {
   /** Folder the session works in. */
@@ -86,7 +124,7 @@ export function terminalScript(s: TerminalScript): string {
     `[ -n "$ANTHROPIC_API_KEY" ] && echo ${shq("Note: ANTHROPIC_API_KEY is set. Computer use needs a Pro or Max login through claude.ai, not an API key.")}`,
     "echo",
     // exec keeps this process id: it is the session's while the window is open.
-    ...(s.pidFile ? [`echo $$ > ${shq(s.pidFile)}`] : []),
+    ...(s.pidFile ? [`(umask 077; echo $$ > ${shq(s.pidFile)})`] : []),
     ...(s.relay ? relayLines(s.relay, s.binary, s.args) : []),
     `exec ${shq(s.binary)} "$PROMPT" ${s.args.map(shq).join(" ")}`,
     "",
@@ -177,6 +215,9 @@ def close_window():
     except Exception:
         pass
 
+def private(name, flags):
+    return os.open(name, flags, 0o600)
+
 def main():
     ctl = sys.argv[1]
     argv = sys.argv[sys.argv.index("--") + 1:]
@@ -196,7 +237,7 @@ def main():
     # Writing to Claude Code never blocks the relay: what it does not take yet waits in "pending", and
     # the relay keeps reading the tracker's pipe and drawing the screen meanwhile.
     fcntl.fcntl(master, fcntl.F_SETFL, fcntl.fcntl(master, fcntl.F_GETFL) | os.O_NONBLOCK)
-    with open(ctl + ".relay", "w") as f:
+    with open(ctl + ".relay", "w", opener=private) as f:
         f.write(str(os.getpid()))
     tty_in = os.isatty(0)
 
@@ -223,7 +264,7 @@ def main():
         tty.setraw(0)
     typed = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
     keep = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
-    screen = open(ctl + ".screen", "ab", buffering=0)
+    screen = open(ctl + ".screen", "ab", buffering=0, opener=private)
     sources = [master, typed] + ([0] if tty_in else [])
     pending = b""
     try:
@@ -282,7 +323,7 @@ def main():
             code = os.WEXITSTATUS(status) if os.WIFEXITED(status) else 1
         except OSError:
             pass
-        with open(ctl + ".exit", "w") as f:
+        with open(ctl + ".exit", "w", opener=private) as f:
             f.write(str(code))
         for name in (fifo, ctl + ".relay"):
             try:
@@ -370,8 +411,10 @@ export interface WindowQuestion {
   /** permission: the command it asks to run, as shown in its box. */
   command?: string;
   options: string[];
-  /** The option the cursor is on. */
+  /** The option the cursor is on (the first while none is drawn). */
   selected: number;
+  /** Its cursor is drawn: until then (half a second, longer while Claude Code is busy) the menu takes no keys. */
+  cursor: boolean;
   /** Same question, same text (the cursor aside). */
   signature: string;
 }
@@ -416,32 +459,31 @@ export function readQuestion(text: string): WindowQuestion | null {
   const options = block.map((l) => l.replace(POINTER, "").replace(/^\d+\.\s*/, "").trim());
   let selected = block.findIndex((l) => POINTER.test(l));
   // What was drawn after the menu (the pointer, and moving it, redraws only the options).
+  const packed = (s: string) => s.replace(/\s+/g, "");
   for (const l of lines.slice(end + 1)) {
     if (!POINTER.test(l)) continue;
-    const k = options.indexOf(l.replace(POINTER, "").replace(/^\d+\.\s*/, "").trim());
+    const shown = packed(l.replace(POINTER, "").replace(/^\d+\.\s*/, ""));
+    const k = options.findIndex((o) => packed(o) === shown);
     if (k >= 0) selected = k;
   }
   if (selected < 0 && !options.some((o) => /^(yes|no)\b/i.test(o))) return null;
   // The question: the text above the options, back to the line under the menu's top rule.
   const above: string[] = [];
-  for (let j = i; j >= 0 && above.length < 14; j -= 1) {
-    if (/^[─━╌┄┈-]{8,}$/.test(lines[j]!)) break;
-    if (lines[j]) above.unshift(lines[j]!);
+  // Where its first line is, and how wide the window is (the rule goes from side to side).
+  let top = i;
+  let width = 0;
+  for (let j = i; j >= 0 && above.length < 24; j -= 1) {
+    if (/^[─━╌┄┈-]{8,}$/.test(lines[j]!)) {
+      width = lines[j]!.length;
+      break;
+    }
+    if (!lines[j]) continue;
+    above.unshift(lines[j]!);
+    top = j;
   }
   above.push(...lead);
   const all = above.join("\n");
-  const folderAfter = (label: RegExp) => {
-    const at = above.findIndex((l) => label.test(l));
-    if (at < 0) return undefined;
-    const parts: string[] = [];
-    for (const l of above.slice(at + 1)) {
-      if (!l.startsWith("/") && !parts.length) break;
-      if (parts.length && !/^[^\s]+$/.test(l)) break;
-      parts.push(l);
-      if (!/^\S+$/.test(l)) break;
-    }
-    return parts.join("") || undefined;
-  };
+  const title = above[0] ?? "";
   let kind: WindowQuestion["kind"] = "other";
   let folder: string | undefined;
   let command: string | undefined;
@@ -449,10 +491,14 @@ export function readQuestion(text: string): WindowQuestion | null {
   else if (/bypass permissions mode/i.test(all)) kind = "bypass";
   else if (/adding a new directory/i.test(all)) {
     kind = "addDir";
-    folder = folderAfter(/adding a new directory/i);
+    if (/^adding a new directory/i.test(title)) folder = folderUnder(lines, top, width);
   } else if (/accessing workspace/i.test(all) && /trust/i.test(all)) {
     kind = "trust";
-    folder = folderAfter(/accessing workspace/i);
+    if (/^accessing workspace/i.test(title)) folder = folderUnder(lines, top, width);
+  } else if (/^trust this (?:folder|repository)\?$/i.test(title) && options.some((o) => /^yes, i trust this/i.test(o))) {
+    // Claude Code 2.1.357. In a git repository it asks about the whole repository, also from a folder or a worktree of it.
+    kind = "trust";
+    folder = folderUnder(lines, top, width);
   } else if (/do you want to (?:proceed|make this edit|create|allow)/i.test(all)) {
     // A permission prompt: the command it asks to run is in the box under "Run shell command".
     kind = "permission";
@@ -482,8 +528,28 @@ export function readQuestion(text: string): WindowQuestion | null {
     ...(command && { command }),
     options,
     selected: Math.max(0, selected),
+    cursor: selected >= 0,
     signature: `${kind}|${folder ?? ""}|${textLine}|${options.join("|")}`,
   };
+}
+
+/**
+ * The folder a question asks about: the lines under its title, up to the next empty one. A long path
+ * goes on in the next line, broken at a space or, where a name fills the line, in its middle; some
+ * screens mark such lines with "│". Undefined when it is no whole path: the question is the person's then.
+ */
+function folderUnder(lines: string[], title: number, width: number): string | undefined {
+  let at = title + 1;
+  while (at < lines.length && !lines[at]) at += 1;
+  let folder = "";
+  let full = false;
+  for (; at < lines.length && lines[at]; at += 1) {
+    const barred = lines[at]!.startsWith("│");
+    const part = lines[at]!.replace(/^│\s*/, "");
+    folder += folder && !full ? ` ${part}` : part;
+    full = part.length >= width - (barred ? 4 : 2);
+  }
+  return /^(?:\/|~\/|~$)/.test(folder) && !folder.includes("…") ? folder : undefined;
 }
 
 /**
@@ -514,14 +580,22 @@ export function menuKeys(from: number, to: number): string {
   return move;
 }
 
-/** Text typed as a paste (so line breaks do not send it early), then Enter. */
+/**
+ * A message typed as a paste (so line breaks do not send it early), then Enter. All text goes into a window
+ * through here. The space at its end is not part of what Claude Code reads: without it, Enter after a message
+ * that ends in "@/a/path" picks from the list of files Claude Code opens there, and after a "\" it starts a new
+ * line; the message would stay in the window and go out with the next one.
+ */
 export function pasteKeys(text: string): { paste: string; enter: string } {
-  return { paste: `\x1b[200~${text.replace(/\x1b/g, "")}\x1b[201~`, enter: "\r" };
+  return { paste: `\x1b[200~${asMessage(text)} \x1b[201~`, enter: "\r" };
 }
+
+/** Keys of Claude Code's input line: puts its text aside (and back, when it is empty), takes back the last change. */
+export const LINE_KEYS = { aside: "\x13", undo: "\x1f", erase: "\x7f" };
 
 /** The same folder, as Claude Code shows it and as the tracker knows it. */
 export function sameFolder(shown: string, known: string, home = homedir()): boolean {
-  const norm = (p: string) => p.replace(/\s+/g, "").replace(/^~(?=\/|$)/, home.replace(/\s+/g, "")).replace(/\/+$/, "");
+  const norm = (p: string) => p.replace(/^~(?=\/|$)/, home).replace(/\s+/g, " ").trim().replace(/\/+$/, "");
   const a = norm(shown);
   const b = norm(known);
   return a === b || (a.startsWith("/private/") && a.slice(8) === b) || (b.startsWith("/private/") && b.slice(8) === a);
@@ -605,5 +679,34 @@ export async function ttyOfProcess(pid: number, run: typeof runProgram = runProg
     return /^ttys?\d+$|^tty[\w.]+$/.test(name) && name !== "??" ? `/dev/${name}` : null;
   } catch {
     return null;
+  }
+}
+
+export interface WindowSize {
+  rows: number;
+  cols: number;
+}
+
+/** The size of the window on a tty (macOS), or null. */
+export async function ttySize(tty: string, run: typeof runProgram = runProgram): Promise<WindowSize | null> {
+  try {
+    const [rows, cols] = (await run("stty", ["-f", tty, "size"], 5000)).trim().split(" ").map(Number);
+    return rows && cols && rows > 1 && cols > 1 ? { rows, cols } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Makes the session on a tty draw its whole screen again, without a key: its window has one row more for a
+ * moment, as if somebody had resized it. (Not one less: Claude Code would leave the last row as it was.)
+ */
+export async function redrawTty(tty: string, size: WindowSize, holdMs: number, run: typeof runProgram = runProgram): Promise<void> {
+  const rows = (n: number) => run("stty", ["-f", tty, "rows", String(n)], 5000);
+  try {
+    await rows(size.rows + 1);
+    await new Promise((r) => setTimeout(r, holdMs));
+  } finally {
+    await rows(size.rows);
   }
 }

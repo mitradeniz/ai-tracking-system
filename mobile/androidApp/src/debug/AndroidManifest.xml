@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:networkSecurityConfig="@xml/try_hub">
+        <!-- Only in debug builds; example data only. Exported so that adb can start it. -->
+        <activity
+            android:name=".EyeGalleryActivity"
+            android:exported="true" />
+        <activity
+            android:name=".ExampleActivity"
+            android:exported="true" />
+    </application>
+</manifest>

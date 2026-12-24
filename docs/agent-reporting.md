@@ -89,13 +89,13 @@ Reports are read leniently: `null` means a field is not set, an unknown `kind` f
 
 Use the first one that works. All four end up as the same event in the log.
 
-### 1. HTTP
+### 1. The command in the prompt (HTTP)
 
 ```bash
-curl -s -X POST http://127.0.0.1:4317/api/report \
-  -H "Content-Type: application/json" \
-  -d '{"task":"T-03","status":"started"}'
+~/.aitrack/tell report --server http://127.0.0.1:4317 '{"task":"T-03","status":"started"}'
 ```
+
+The tracker writes `tell` into its data folder each time it starts, and the prompts name it with its path. It needs nothing installed. Without the JSON argument it reads the report from standard input. It ends with 0 when the tracker took the report, else with 1 and the reason.
 
 Response:
 
@@ -103,20 +103,24 @@ Response:
 { "ok": true, "key": "p-1a2b3c4d5e6f", "task": "T-03", "status": "in_progress", "next": [{ "id": "T-06", "title": "Landing page" }] }
 ```
 
-`next` lists the tasks this chat could take next, most urgent first. The status code is `201`. Errors: `400` invalid report, `404` no open project has the task, `409` the task id exists in several projects (add `project`).
+`next` lists the tasks this chat could take next, most urgent first. The status code is `201`. Errors: `400` invalid report, `401` no key (below), `404` no open project has the task, `409` the task id exists in several projects (add `project`).
+
+`tell` makes sure that it talks to your tracker before it says anything: both show that they have the key in `~/.aitrack/chat-key`, and the key itself is never sent ([how](../SECURITY.md#threat-model)). The key opens nothing but reports and hooks. If another program has the port, or the tracker is closed, nothing is sent: use one of the ways below.
+
+A `POST` of your own (`curl`, a script) is still taken, as long as the system (macOS, Linux) says that this very connection (address and port of both ends) comes from a program of the user the tracker runs as; from anybody else it is refused. But it does not check who listens, so prefer `tell`.
 
 The tracker only accepts requests addressed to a loopback host with `Content-Type: application/json`, and refuses cross-origin browser requests. See [SECURITY.md](../SECURITY.md).
 
 ### 2. The `aitrack-report` CLI
 
-A zero-dependency Node.js script in this repository (`packages/reporter/bin/aitrack-report.mjs`, Node 18+). It posts to the tracker and, if that fails, writes the inbox file for you:
+A zero-dependency Node.js script in this repository (`packages/reporter/bin/aitrack-report.mjs`, Node 18+). It tells the tracker the way `tell` does and, if that fails, writes the inbox file for you:
 
 ```bash
 node /path/to/ai-tracking-system/packages/reporter/bin/aitrack-report.mjs \
   --task T-03 --status blocked --reason "Needs the colour palette from T-01"
 ```
 
-Options: `--project`, `--agent`, `--summary`, `--reason`, `--pr`, `--verify`, `--issues <json>`, `--follow-ups <json>`, `--waiting-for <ids>` (comma-separated), `--server` (default `$AITRACK_SERVER` or `http://127.0.0.1:4317`), `--inbox` (default `<repo root>/.aitrack/inbox`), `--no-http`.
+Options: `--project`, `--agent`, `--summary`, `--reason`, `--pr`, `--verify`, `--issues <json>`, `--follow-ups <json>`, `--waiting-for <ids>` (comma-separated), `--server` (default `$AITRACK_SERVER` or `http://127.0.0.1:4317`), `--key-file` (default `$AITRACK_CHAT_KEY_FILE` or `~/.aitrack/chat-key`; it is never sent), `--inbox` (default `<repo root>/.aitrack/inbox`), `--no-http`.
 
 ### 3. Inbox file
 

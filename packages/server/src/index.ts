@@ -1,7 +1,10 @@
+import { readFile } from "node:fs/promises";
 import type { Server } from "node:http";
-import { ensureControlToken } from "./control.ts";
+import { ownCallers, type CallerCheck } from "./callers.ts";
+import { chatKeyFile, ensureAppKey, ensureChatKey, newRun } from "./control.ts";
 import { createHttpServer } from "./http.ts";
 import { ProjectManager } from "./manager.ts";
+import { closeDataFolder } from "./private.ts";
 import type { DetectedProvider } from "./runners/env.ts";
 import { ProjectGenerator } from "./runners/generate.ts";
 import { RunManager } from "./runners/runs.ts";
@@ -9,13 +12,17 @@ import { RunnerStore } from "./runners/store.ts";
 import { Supervisor } from "./runners/supervisor.ts";
 import path from "node:path";
 import { defaultDataDir, Store, sweepTempFiles } from "./store.ts";
+import { writeTell } from "./tell.ts";
+import { CloudAdmin } from "./cloud/admin.ts";
+import { boardDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type BoardState, type NodeActions } from "./cloud/node.ts";
+import { taskActions } from "./cloud/tasks.ts";
 
 export { createHttpServer, VERSION } from "./http.ts";
 export { HttpError, ProjectManager } from "./manager.ts";
 export type { ProjectDetail, ProjectSummary, ReportResult } from "./manager.ts";
 export type { AgentSnapshot, BoardSnapshot, TaskSnapshot } from "@aitrack/core";
 export { defaultDataDir, Store } from "./store.ts";
-export { ensureControlToken } from "./control.ts";
+export { ensureAppKey, provenToken } from "./control.ts";
 export { RunManager } from "./runners/runs.ts";
 export { ProjectGenerator, type GenerateJob } from "./runners/generate.ts";
 export type { RunSummary, RunnerState } from "./runners/runs.ts";
@@ -30,14 +37,23 @@ export interface StartOptions {
   /** Project files to open on start. */
   projects?: string[];
   watch?: boolean;
-  /** Token for the endpoints that start programs; read from or created in the data folder by default. */
+  /** Token for every endpoint but reports, hooks and the open ones; by default a new one, made from the key in the data folder. */
   controlToken?: string;
+  /** Whether a report or hook without a key comes from a program of this user (default: what the system says). */
+  ownCaller?: CallerCheck;
   /** How long the manager waits after a change before it looks (tests use a short wait). */
   managerDelayMs?: number;
   /** Waits before the manager tries again after a failed run. */
   managerRetryMs?: number[];
   /** The CLIs and models the manager may choose from (tests give their own instead of looking them up). */
   managerProviders?: () => Promise<DetectedProvider[]>;
+  /** Connect to the cloud hub when this computer was set up for it (`aitrack cloud init`). Default: true. */
+  cloud?: boolean;
+  /**
+   * Keep this computer's cloud keys in the Mac's Keychain (true: the person's default one; else the one in
+   * this file) and move them there from the data folder. The desktop app does. Default: a file.
+   */
+  keychain?: boolean | string;
   /** A manager look that writes nothing for this long is stopped (tests: short). */
   managerQuietMs?: number;
   managerGraceMs?: number;
@@ -45,12 +61,15 @@ export interface StartOptions {
 
 export interface RunningServer {
   url: string;
+  /** The cloud node, when this computer was set up for a hub and it started. */
+  cloud: CloudNode | null;
   port: number;
   manager: ProjectManager;
   runs: RunManager;
   generator: ProjectGenerator;
   supervisor: Supervisor;
   server: Server;
+  /** What requests carry, until this server ends. */
   controlToken: string;
   /** The UI address with the control token, for opening in a browser. */
   controlUrl: string;
@@ -76,11 +95,17 @@ function listen(server: Server, port: number): Promise<number> {
 
 export async function startServer(options: StartOptions = {}): Promise<RunningServer> {
   const dataDir = options.dataDir ?? defaultDataDir();
-  await sweepTempFiles([dataDir, path.join(dataDir, "manager"), path.join(dataDir, "runs"), path.join(dataDir, "events")]);
+  // First of all: what an older version wrote may be readable for others. The app starts either way.
+  const stillOpen = await closeDataFolder(dataDir);
+  if (stillOpen.length) console.warn(`Other users of this computer may still read ${stillOpen.length > 1 ? `${stillOpen.length} files or folders of the tracker, among them ` : ""}${stillOpen[0]}: its rights could not be changed.`);
+  await sweepTempFiles([dataDir, path.join(dataDir, "manager"), path.join(dataDir, "runs"), path.join(dataDir, "events"), path.join(dataDir, "cloud")]);
   const manager = new ProjectManager(new Store(dataDir));
   await manager.init();
   for (const p of options.projects ?? []) await manager.addProject(p);
-  const controlToken = options.controlToken ?? (await ensureControlToken(dataDir));
+  const run = options.controlToken ? undefined : newRun(await ensureAppKey(dataDir));
+  const controlToken = options.controlToken ?? run!.token;
+  const chatKey = await ensureChatKey(dataDir);
+  manager.chats = { tell: await writeTell(dataDir), keyFile: chatKeyFile(dataDir) };
   const runs = new RunManager(manager, new RunnerStore(dataDir), dataDir);
 
   const generator = new ProjectGenerator();
@@ -92,7 +117,11 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     graceMs: options.managerGraceMs,
   });
   supervisor.on("warning", (e: unknown) => manager.emit("warning", e));
-  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, supervisor });
+  // Filled in below, once the node can be started.
+  const admin = { node: (): CloudNode | null => null, restart: async (): Promise<void> => undefined };
+  const cloudFiles = new NodeFiles(path.join(dataDir, "cloud"), options.keychain);
+  const cloudAdmin = options.cloud === false ? undefined : new CloudAdmin(dataDir, { node: () => admin.node(), restart: () => admin.restart() }, cloudFiles);
+  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin });
   const preferred = options.port ?? 4317;
   let port = -1;
   let lastError: unknown;
@@ -109,12 +138,115 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
 
   const url = `http://127.0.0.1:${port}`;
   manager.serverUrl = url;
+
+  /** What the phone's board is made from, and what an answer from the phone is compared with. */
+  const boardState = (key: string): BoardState => {
+    const { project, board } = manager.context(key);
+    return { project, board, runners: runs.state(key), manager: supervisor.state(key), windowAsks: (agent) => runs.terminals.of(key, agent)?.question };
+  };
+  const actions: NodeActions = {
+    projects: () => hubProjects(manager.list().map((p) => ({ key: p.key, id: p.id ?? undefined, name: p.name }))),
+    run: async (key, task) => {
+      const r = await runs.start(key, task);
+      return `started ${task} (${r.id})`;
+    },
+    tasks: taskActions({ manager, runs, state: boardState }),
+    handBack: async (key, task) => ((await runs.handBack(key, task, "app")) ? `${task} is the manager's again` : `${task} was not with you`),
+    stopRuns: async (key) => `stopped ${(await runs.stopAll(key)).stopped}`,
+    stopLook: async (key, then) => {
+      supervisor.stopLook(key, then);
+      return "the manager's look was stopped";
+    },
+    message: async (key, text, images, strong) => {
+      const state = await supervisor.message(key, text, { strong, images });
+      return state.queued?.length ? "it waits for the look going on" : "the manager reads it now";
+    },
+    editMessage: async (key, id, text, images, strong) => {
+      await supervisor.editMessage(key, id, text, { strong, images });
+      return "the message was changed";
+    },
+    unsend: async (key, id) => {
+      supervisor.unsend(key, id);
+      return "the message was taken back";
+    },
+    addImage: async (key, bytes) => (await supervisor.addImage(key, Buffer.from(bytes))).id,
+    readImage: async (key, id) => readFile(supervisor.image(key, id).path),
+    board: (key, allow) => {
+      try {
+        return boardDoc({ ...boardState(key), allow });
+      } catch {
+        return null;
+      }
+    },
+    manager: (key) => {
+      try {
+        return managerDoc(supervisor.state(key));
+      } catch {
+        return null;
+      }
+    },
+  };
+  // The cloud hub: only on a computer set up for it. Its events go up as they are written.
+  let cloud: CloudNode | null = null;
+  /** Set up, but it could not start (its key cannot be read): it still knows whether another computer wants a project. */
+  let failed: CloudNode | null = null;
+  let closing = false;
+  const restartCloud = async (): Promise<void> => {
+    cloud?.stop();
+    failed?.stop();
+    cloud = failed = null;
+    if (options.cloud === false || closing) return;
+    const node = new CloudNode(cloudFiles, path.join(dataDir, "events"), actions, (m) => manager.emit("warning", new Error(m)));
+    node.onLead = (key) => {
+      runs.leadChanged(key);
+      if (runs.lead(key).here) supervisor.schedule(key);
+    };
+    const started = await node.start().catch((e: Error) => {
+      manager.emit("warning", new Error(`cloud: ${e.message}`));
+      failed = node;
+      return false;
+    });
+    if (started) cloud = node;
+    for (const p of manager.list()) runs.leadChanged(p.key);
+  };
+  runs.lead = (key) => (cloud ?? failed)?.leadOf(key) ?? { here: true };
+  admin.node = () => cloud;
+  admin.restart = restartCloud;
+  let timer: NodeJS.Timeout | null = null;
+  manager.on("changed", () => {
+    if (timer || !cloud) return;
+    timer = setTimeout(() => {
+      timer = null;
+      void cloud?.pushAll().then(() => cloud?.publishAll());
+    }, 500);
+    timer.unref?.();
+  });
+  // The manager's state changes on its own (a look starts, a step), and so does how the chats run (one
+  // is busy, a task is the person's or was handed back, held back until a time): published at most every
+  // 3 seconds, and only what changed.
+  let stateTimer: NodeJS.Timeout | null = null;
+  const stateChanged = () => {
+    if (stateTimer || !cloud) return;
+    stateTimer = setTimeout(() => {
+      stateTimer = null;
+      void cloud?.publishAll();
+    }, 3000);
+    stateTimer.unref?.();
+  };
+  supervisor.on("manager", stateChanged);
+  runs.on("runners", stateChanged);
+  runs.on("run", stateChanged);
+  // Before anything starts by itself: whether another computer manages a project has to be known first.
+  await restartCloud();
   await runs.init();
   supervisor.start();
   if (options.watch !== false) manager.startWatching();
 
   return {
     url,
+    get cloud() {
+      return cloud;
+    },
     port,
     manager,
     runs,
@@ -125,6 +257,9 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     controlUrl: `${url}/#token=${controlToken}`,
     close: () =>
       new Promise<void>((resolve) => {
+        closing = true;
+        cloud?.stop();
+        failed?.stop();
         supervisor.close();
         void runs.close();
         generator.close();

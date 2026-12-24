@@ -1,0 +1,317 @@
+# Mobile app (Kotlin Multiplatform: iOS and Android)
+
+> **Status: part of 0.3.0, for Android.** Setting it up from the start: [the README](../README.md#-on-your-phone). Tried on an Android 15 emulator
+> against the real hub and the test version of the desktop app: pairing, a wrong code refused, the hub and
+> the computer going away and coming back, both languages, the three looks, type twice as large, what waits for
+> the person coming and going, approving finished work, holding a task back, stopping everything; the chat with the manager (with a stand-in
+> for its CLI, no AI): changing, taking back, stopping, sending again, images from the picker and the camera, a
+> computer that falls silent. Tried on a real phone (Xiaomi, Android 12) against the real hub: pairing, answering a
+> question, a message with an image to the manager (the real Claude Code) and its answer, opening a chat's window and
+> stopping the chat (with a stand-in for its CLI), airplane mode, changing between Wi-Fi and mobile data, notifications while the app is closed and the phone locked.
+> Also there, followed on the phone and in what the computer recorded, with the computer's screen looked at in the end: a message to the manager that waits in the queue
+> changed and taken back, the message being read changed (it looks again and answers the new one), holding a task back
+> for an hour, leaving a task to the manager, writing to a chat whose task is under way, stopping everything
+> (the manager and the chat were stand-ins, no AI). Not seen on the phone
+> itself: the new words of the message that was being read (the computer shows them). All of this was with the debug build; the signed release build was installed and opened on the emulator, and not tried yet with a hub or on a real phone. The fingerprint key too: a long permission given and cancelled, a computer approved and removed. Not tried yet: TalkBack. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
+> off by default (see *Building*).
+
+What it does now:
+
+- **Pairing.** Makes the key the phone signs with (Secure Enclave on iOS, Android Keystore on Android; never
+  exportable) and [the one that opens what is closed for it](#the-phones-keys-on-android-12), registers on the hub and shows a code made from that key; you type it on your computer
+  (Settings → Cloud → Approve a device). You type the computer's code on the phone too: so the phone
+  knows your computer, and shows only what it, or a computer it approved, wrote. The hub's address is yours to type: the app
+  has none of its own. Later the phone keeps it, also when a new version is installed over the old one.
+- **The eye** in the middle: whether something waits for you, and the ring of all tasks. What waits is below it as
+  cards, the oldest first: the question, its options as buttons (the recommended one filled), *Leave to the
+  manager*, *Go to the task*. A question that gives a chat a right (`strong`) has
+  buttons only with the fingerprint key; without it the card says how to set one up, or that the computer answers it. Projects are on the eye's left, the manager on its
+  right, the settings (look, language, hub, computers and their codes) at the top.
+- **Stop everything** asks first and says what it does: the chats stop, and automatic starting is off until you turn
+  it on at the computer. It goes to every project whose computer can be reached; one that did not stop is named.
+- **No connection.** The eye closes when the hub cannot be reached, when the computer is off (no computer
+  holds the lease `lead`), or when the hub does not take the phone any more. The app then shows when the
+  computer was last seen and the last board, also after a restart; it says that what you write now is not
+  sent, and sends nothing. It tries again by itself (after 1 second, then up to 30), when it is opened, and as soon as
+  the phone has another network (Wi-Fi, mobile data); what a computer answered meanwhile is asked for then.
+  The last board is kept as it came from the hub, closed for this phone's key, and is not in backups.
+- **A clock that is wrong** by more than a minute: every screen says so and what to do, until it is right. The hub refuses what is
+  signed with it. The phone compares its clock with the hub's first word on the stream and the `Date` of each answer (`Hub.kt`).
+- **A board that could not be read** (the hub was busy, the connection broke for a moment) is asked for again by itself,
+  after 1 second, then up to 30, as long as the phone is connected (`shared/…/Unread.kt`).
+- **Removing the phone** (Settings): the phone signs its own `device.revoke`, so the hub and the computers stop
+  taking its key; then it deletes its keys, the devices it believes, the hub's address and the last board,
+  and starts again with a new code. When the hub cannot be told nothing is removed, unless you choose to delete
+  on the phone only; the computer then still lists it. A phone that was removed on the computer does the same.
+- **The fingerprint key** (Settings, Android): a second key for giving a chat a right, for approving and removing
+  devices, and for a message to the manager when you choose so. It asks for a fingerprint each time; the dialog says what
+  is confirmed. It is approved on the computer with a code of its own and the box "asks for Face ID or a fingerprint". A phone
+  without a safe enough sensor says what
+  cannot be done there. The dialog names the project, the chat, the sort of right and the answer, or the device and what
+  it may do. What it has no room for is read on a page of the app first (`Reader.kt`), and so is every text with letters whose
+  width the app does not know (it knows those of western Europe and Turkey, Greek, Russian, Chinese, Japanese and Korean). A device's name and kind come from the
+  phone's own list; one that is not in it is an "unknown device" with only its code. A device's name came from the hub once: at most 15 letters and digits
+  of it are shown.
+  Before a device is removed, the settings and the dialog name the devices that go with it, because they were approved through it. This phone can be one of
+  them: when it removes the computer that approved it, it has to be paired again. Why it is made so: [the phone's two keys](../docs/cloud/security.md#the-phones-two-keys).
+- **Projects**, each with its own eye and the computer that manages it, and its **board**, grouped by what the
+  tasks do (the hub document `board`). It says when the computer wrote it, in amber when that computer cannot be
+  reached or the board is older than a day. A computer writes only when something changed.
+- **A task**: how it stands, its questions, what its chat wrote last, writing to the chat, and the buttons
+  that the computer names for it (`can`): leave to the manager, look at it later, open its window, stop the chat,
+  start it. What is half written stays until the computer took it. When no answer comes the app says that it is
+  not known whether it was done, also when sending failed on the way: it may have arrived. What the app says about a request names it, and
+  up to three such notices stand one below the other: "done" for one does not cover that nothing is known of another. An answer that comes
+  later also says when the request was made, and is shown as long as you have asked for nothing else or its "not known" still
+  stands; six minutes after the request none is taken any more.
+- **Old and new versions**: the app reads the board entry by entry (`shared/…/Board.kt`), leaves out what it
+  does not know and shows the rest; a board from a later version asks you to update the app.
+- **The manager**: its conversation, as in the eye on the desktop and by the same rules (`shared/…/Talks.kt`).
+  A message that waits can be changed or taken back; changing the one it is reading makes its look start over;
+  *Stop* ends the look; an answered one is changed and goes as a new one; a stopped or failed one is sent again. What
+  the app wrote for you (a button) cannot be changed. A look that takes long can be stopped for an answer.
+  *With my fingerprint* above the writing row signs what you send, a change too, with the fingerprint key. It then counts like
+  a message written at the computer; without it the manager leaves rights, approvals, settings and chats to you. The dialog shows the message and
+  how many images go with it. Not confirmed, nothing is sent and what you wrote stays. Without that key it says how to get one.
+- **Images** in the conversation: up to 6 in a message, from the system's photo picker or the camera app; neither needs
+  a permission. The phone makes them anew from their pixels, upright and at most 2000 long (`Photos.android.kt`), and
+  takes out whatever else is in the file, such as where it was taken, before it is sent (`shared/…/Pictures.kt`): an
+  image that cannot be cleaned is not sent. Tapped, an image is shown large. They are kept in memory only.
+- **What is written stays** until the computer took it (`Drafts.kt`), one draft for each project, also when a message is
+  changed in between. When the system ends the app in the background the words come back, the images do not. The
+  field says how far a message is; when the computer does not answer it says that it is not known whether it arrived.
+- Everything is a command signed by the phone, closed for that computer and checked by it (docs/cloud/protocol.md).
+- Live updates over the hub's stream while the app is open, and on Android, when you turn notifications on, while it is
+  closed: see *Notifications*.
+
+Not yet, on iOS: the key that asks for the person, and notifications.
+
+## Layout
+
+| folder | what |
+|--------|------|
+| `shared/` | protocol (base64url, SHA-256, DER → r‖s, envelopes, device id), the hub client (Ktor, server-sent events), the app's state. Platform parts: Android Keystore signer, iOS preferences, HTTP engines |
+| `shared/src/commonTest`, `jvmTest` | tests against the values in `protocol/vectors/` (envelopes, sealed content, the board and its commands): `./gradlew :shared:jvmTest` |
+| `composeApp/src/androidHostTest` | tests of what needs Android, on the computer with Robolectric (the notifications): `./gradlew :composeApp:testAndroidHostTest`. The first run loads Android's own code, about 300 MB |
+| `composeApp/` | the screens (Compose Multiplatform), iOS `MainViewController` |
+| `androidApp/` | the installable Android app: `MainActivity` and the manifest. A module of its own because the Android Gradle plugin 9 no longer builds an app out of a multiplatform module |
+| `iosApp/iosApp/` | the Swift entry and the Secure Enclave signer (CryptoKit) |
+
+![Pairing: the two codes, waiting for the approval, a wrong code, the eye opens](docs/app-pairing.png)
+
+![The eye with what waits, a task, projects, a board, stopping everything](docs/app-screens.png)
+
+![No connection: the hub, the computer, the manager's screen, large type](docs/app-no-connection.png)
+
+## Texts
+
+Every text is in `composeResources/values/strings.xml` (English) and `values-tr/strings.xml` (Turkish), and
+the app opens in the phone's language. `TextsTest` fails when one is missing in a language, is not used, or
+is written in the code. The shared code has no texts: it says what happened (`Notice`), the screens say it.
+
+## Notifications
+
+On Android, off until you say yes to the app's one question (or in the settings). No Firebase, ntfy or other service: the
+app keeps its own connection to your hub and shows the notifications itself.
+
+- **What you get.** One notification for each thing that waits for you; a tap opens its task. A question is told once, also
+  when the app or the phone started anew in between (`shared/…/Told.kt`; the phone keeps the questions' ids), and not when
+  you have the app open. When it is settled, here or elsewhere, its notification goes; only its own board says so: one of a project that the hub does
+  not name (any more) stays. After a restart of the phone, or an
+  update of the app, those that still wait come back without a sound. In the *quiet hours* all come without a sound.
+- **On the lock screen** it says "Something waits for you" and nothing else, whatever the phone's own setting for lock
+  screens is: the app rewrites its notifications when the screen goes off, and gives the details back when the phone is
+  unlocked (`Bell.kt`). It needs no connection for that; what it has no board for says no details until there is one again.
+  One with details is marked so that Android itself keeps it off the lock screen. So when the system has ended the app and nobody is left to
+  rewrite it, the lock screen shows nothing of it, or only how many tasks wait. That is Android's work on a phone that is locked with a PIN, a pattern, a
+  password, a finger or a face; one without such a lock shows the details to whoever picks it up.
+- **When you take the phone out in the app**, and when you turn notifications off, all of them go. When it was taken out on a
+  computer the phone only hears that the hub refuses it, which nobody has signed: the notifications that are there stay and say no
+  details any more, also on an unlocked phone. If the hub lets the phone in again they are not told a second time.
+- **What keeps it connected** (`Watcher.kt`): a foreground service; Android shows a silent line for it. It has no
+  connection of its own, it only keeps the app and its model running. When the connection ends it is tried again after 1
+  second, then more and more rarely, up to 5 minutes (30 seconds while the app is open), and at once when the phone has another
+  network. While the phone sleeps the app's own waits stand still, so an alarm wakes it about every 5 minutes (Android
+  makes that 9 in deep sleep) to look whether the hub has gone silent (`AppModel.tick`). The processor is
+  kept awake only for as long as something is read or tried, and for what the hub sends no longer than half an hour at a time;
+  that fills again half as fast as time goes by (`WakeBudget.kt`). After that news may wait for the next alarm.
+- **What it asks the phone for**: to show notifications (Android 13 and newer ask), and to be left out of battery
+  optimization: in deep sleep Android cuts the network of all other apps, also of those with such a service. On Xiaomi phones
+  also turn *Autostart* on (the settings have a button for it; the app cannot see whether it is on).
+- **After a restart** it connects once the phone was unlocked for the first time: its keys and settings cannot be
+  read before.
+
+**The service's type is `specialUse`.** An app for Android 14 or newer has to name one. `dataSync` sounds right, but Android 15
+ends it after 6 hours a day and does not let it start when the phone does. `remoteMessaging` is for handing text messages from
+one device to another. `specialUse` is for what no other type covers, has no time limit and may start with the phone; its
+drawback is a review by Google's store, where this app does not go.
+
+## The phone's keys on Android 12
+
+The key the phone signs with is in the Android Keystore on every phone. The one that opens what was closed for the phone is
+there from Android 13 on. Android 12's Keystore loses one of its 15 places at each use of such a key (on phones whose
+key hardware is older than KeyMint); when all are lost, every app on the phone that uses the Keystore stands still until
+the phone is restarted. This happened on a real phone. So on Android 12 that key is in the app's own folder (never in a
+backup), closed with an AES key that stays in the Keystore (`LockedKey.kt`); it is in the app's memory while it is used.
+A phone with Android 12 that was paired before has to be paired once more. One that is updated to Android 13 goes on with
+the key in its folder, so that it can still open what computers close for it; removed and paired again, it gets one in the
+Keystore (`PhoneCrypto.kt`)
+([what that risks, and why](../docs/cloud/security.md#android-12-the-encryption-key-is-in-the-app)).
+
+## Looks and the eye
+
+`composeApp/…/Look.kt` has the three looks (green, Ra, liquid glass): colors, corners and font, in one place.
+`LookTheme(look) { … }` gives them to what is inside, Material's parts included; a screen takes its colors from
+`Look.current.colors` and never writes one itself. The app starts with Ra; the settings change it.
+JetBrains Mono 2.304 and Inter 4.1 (SIL Open Font License, in `composeResources/files/licenses`, which goes
+into the app) and the texts (English and Turkish) are in `composeApp/src/commonMain/composeResources`.
+
+`Eye(ring, mood, size)` (`Eye.kt`) is drawn from the design's own paths, for 40 to 320 dp. The ring has one
+part per task (`shared/…/Ring.kt`: `ringOf` turns a board into parts, `ringArcs` into angles). It holds still
+when the phone's animations are off, and tells a screen reader what it shows ("2 tasks wait for you").
+
+![The four states in the three looks](docs/eye-moods.png)
+
+To see it with example data (debug builds only): `--es look holo|ra|liquid`, `--es page moods|sizes|rings`.
+
+```sh
+adb shell am start -S -n com.aitrackingsystem.app/.EyeGalleryActivity --es look ra --es page moods
+```
+
+## The screens with example data
+
+A debug build has the whole app on the contract's example board (`protocol/vectors/phone.json`), without a hub.
+Nothing is sent: a command only looks as if a computer did it. `--es board board|older|newer` (a computer of today,
+from before, from after), `--es away hub|computer`, `--es clock ahead|behind`, `--es look …`, `--es language tr|en`,
+`--es alerts all|missing` (the notifications' part, with the phone's permissions in place or not),
+`--es strong none|notsetup|off|waiting|on|doubt|gone` (the fingerprint key; `on` opens the system's real dialog, with a key of the
+example's own) and `--es long yes` (words that the dialog has no room for).
+
+```sh
+adb shell am start -S -n com.aitrackingsystem.app/.ExampleActivity --es language tr --es board board
+```
+
+The chat with the manager in it:
+
+![The chat with the manager in the green look, adding an image in Ra, and the chat in liquid glass](docs/app-chat.png)
+
+## On your own phone
+
+There is no store: you build the app, sign it with a key of your own and put it on the phone by cable. Android 12 or newer, a USB
+cable that carries data (some only charge), and a hub with https (docs/cloud/deploy.md).
+
+**Only the release build belongs on a phone that you use.** A debug build lets every program on a computer that the phone allows for USB
+debugging into the app itself: its memory, its files, what it can sign. The release build does not, and has no trial screens. But USB debugging can also install
+apps, read the screen and press buttons, whichever app is there. So **turning it off again is part of the installation**, not a matter of taste.
+
+1. **Make your key, once.** It signs the app; Android takes an update only when it is signed with the same key.
+
+   ```sh
+   umask 077
+   mkdir -p "$HOME/aitrack-phone-key"
+   "$JAVA_HOME/bin/keytool" -genkeypair -storetype PKCS12 -keystore "$HOME/aitrack-phone-key/phone.p12" \
+     -alias phone -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=AI Tracking System"
+   ```
+
+   It asks for a new password: a long one from your password manager, used for nothing else. The name in `-dname` can be read in
+   the app, so leave yours out. (`JAVA_HOME`: see [Building](#building).)
+
+   **Keep it** outside the repository, which is public (git ignores such files here, and `release.sh` refuses a key that lies inside).
+   Put a copy of the file and the password in your password manager or on an encrypted disk. Send it to nobody, also not to an AI chat:
+   whoever has both can make an app that your phone takes for an update of this one. **When it is lost** nothing is locked: make a
+   new one and follow [Changing the key](#changing-the-key).
+2. **Build and sign** (from `mobile/`):
+
+   ```sh
+   ./release.sh "$HOME/aitrack-phone-key/phone.p12"
+   ```
+
+   It builds the release, looks into the finished app (it must not be debuggable and have no trial screens in it) and only then asks for
+   your password. The password goes to Android's signing tool and nowhere else: not into a file, a command or Gradle. At the end
+   it says where the app is.
+3. **On the phone:** Settings → About phone → tap *Build number* seven times (on Xiaomi: *OS version*). Then in
+   *Developer options* turn on **USB debugging** (on Xiaomi also **Install via USB**).
+4. **Plug it into the computer.** On the phone choose *File transfer* if it asks, and allow this computer when it
+   asks about USB debugging; leave *Always allow from this computer* unticked. `adb devices` then names the phone followed by `device`; `unauthorized` means that the
+   question on the phone is not answered yet, and an empty list that the cable or the step before is missing.
+5. **Install** (from `mobile/`; `adb` is in the Android SDK's `platform-tools`):
+
+   ```sh
+   adb -s <the phone's name> install -r androidApp/build/outputs/apk/release/androidApp-release.apk
+   ```
+
+   `INSTALL_FAILED_UPDATE_INCOMPATIBLE` means that the app on the phone has another signature, for example a debug build from before:
+   [Changing the key](#changing-the-key).
+6. **Turn USB debugging off, before you pair.** In *Developer options*: *Revoke USB debugging authorizations*, then turn **USB debugging** off, and *Wireless debugging* and
+   *Install via USB* too if they are on. To be sure: with the cable still in, `adb devices` does not name the phone any more. Do not go on while it does.
+7. **Pair.** Open *AI Tracking System* on the phone and type your own
+   hub's address. Type the computer's code (on the computer: Settings → Cloud), then type the phone's code on the computer,
+   under *Approve a device*. Type each code from the screen of the device it belongs to. The eye opens. Once the
+   computer shows *Revoke* next to the phone, it is approved: do not press it. When the phone says that the hub has
+   too many requests, wait: it goes on by itself (the phone and the computer at home share the hub's limit).
+
+**An update** is steps 2 to 6 again, with the same key: the phone stays paired and the last board stays. The version stands in
+`androidApp/build.gradle.kts`: with each release of the project `versionName` becomes its version, and `versionCode` grows with it.
+
+### Changing the key
+
+From a debug build to your own key, or from a lost key to a new one: Android does not put one over the other. The old app has to go, and its
+keys, its pairing and its settings go with it. The phone is then a new device for your computers.
+
+1. **Take the phone out while the old app is still there:** in the app, Settings → *Remove this phone*. If that is not possible any more, press
+   *Revoke* next to the phone on the computer (Settings → Cloud).
+2. Uninstall the app, on the phone or with `adb -s <the phone's name> uninstall com.aitrackingsystem.app`.
+3. Install the new one and turn USB debugging off (steps 2 to 6 above).
+4. **Pair again** (step 7): the phone shows a new code. Then set up the fingerprint key and the notifications again, with what they ask the phone for.
+5. On the computer the old entry of the phone must not be active any more (Settings → Cloud).
+
+## Building
+
+What is needed: JDK 17 or newer (Android Studio's own does: `JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`)
+and the Android SDK with platform 37.1, found through `ANDROID_HOME` or `sdk.dir` in `mobile/local.properties`
+(not committed). Android Studio installs both. Gradle comes with the wrapper.
+
+```sh
+cd mobile
+./gradlew :shared:jvmTest :composeApp:testAndroidHostTest :composeApp:assembleDebug
+```
+
+This is the debug build, for developing: it can be debugged, has the trial screens and talks to a hub without https on this computer. The one for a phone
+that you use is the release build: [On your own phone](#on-your-own-phone). The debug build is then in `androidApp/build/outputs/apk/debug/androidApp-debug.apk`
+(`:composeApp:assembleDebug` builds `:androidApp:assembleDebug`). On a running emulator (Android 12 or newer), or on a phone kept for trying things:
+
+```sh
+adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
+adb shell am start -n com.aitrackingsystem.app/.MainActivity
+```
+
+`./gradlew :androidApp:assembleRelease` alone gives an app without a signature, which no phone takes; `release.sh` signs it. The build
+knows no key and no password, on purpose.
+
+**Trying it with a hub on this computer.** A debug build may talk to `localhost` (and to `10.0.2.2`, this computer seen
+from an emulator) without https; a release build may not. `adb reverse` carries the phone's `localhost` to this computer,
+for a phone on the cable as for an emulator. The computer's side is the test version, never the installed app
+([test version](../docs/test-version.md)). In the repository's folder, each in a terminal of its own:
+
+```sh
+(cd hub && go run . -data /tmp/aitrack-hub)   # the setup code: /tmp/aitrack-hub/setup-code
+npm run desktop:test
+adb reverse tcp:8080 tcp:8080
+```
+
+The hub's address is `http://localhost:8080` on both: in the test version under Settings → Cloud with the setup code, on
+the phone under *Hub address*.
+
+In Android Studio: open `mobile/` and run the `androidApp` configuration.
+
+**Versions** (`gradle/libs.versions.toml`, `gradle/wrapper/gradle-wrapper.properties`) go together: the
+Kotlin plugin names the newest Gradle and Android plugin it works with
+([table](https://kotlinlang.org/docs/gradle-configure-project.html)), so do not take a newer one that
+Android Studio offers without looking there.
+
+**iOS** is behind a Gradle property, as it needs Xcode and a large compiler download:
+`./gradlew -Paitrack.ios=true …` adds the iOS targets. Create the Xcode project with Android Studio's KMP
+wizard (or from JetBrains' template), point its framework build phase at `:composeApp` with that property,
+and add the three Swift files from `iosApp/iosApp/`. The Secure Enclave needs a real iPhone. Installing on
+your own iPhone works with a free Apple ID (the app expires after 7 days); TestFlight, the App Store and
+push notifications need the Apple Developer Program.

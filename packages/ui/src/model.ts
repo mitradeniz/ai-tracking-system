@@ -1,7 +1,6 @@
-import { neededPermission, type NeededPermission } from "@aitrack/core";
-import type { Agent, BoardStatus, Reason, Task, TaskIssue, TaskSnapshot, TrackEvent } from "@aitrack/core";
-import { explainStep, modelLabel, parseLimitReason, REFUSED, watchKind, type RefusedStep, type WatchKind } from "@aitrack/core";
-import type { ChatRunner, ManagerRun, ManagerState, PersonMessage, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
+import type { Agent, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
+import { modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
+import type { ChatRunner, CloudView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
 export interface Model {
@@ -95,7 +94,6 @@ export function agentName(model: Model, id: string | null | undefined): string {
   return model.agent.get(id)?.name ?? id;
 }
 
-/** Reasons the tracker writes itself, shown in the UI language. */
 /** When a CLI's usage limit resets, as a short local time: "15:00", or "Mon 09:00" on another day. */
 export function untilText(until: number): string {
   const d = new Date(until);
@@ -103,12 +101,13 @@ export function untilText(until: number): string {
   return d.toLocaleString(undefined, today ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+/** Reasons the tracker writes itself, shown in the UI language. Any other is a chat's own words, also one that only begins like these: it stays as it is. */
 export function localReason(reason: string, t: T): string {
   const limit = parseLimitReason(reason);
   if (limit) return t("run_reason_limit", { cli: limit.cli, time: untilText(limit.until) });
-  if (reason === "Waiting for your reply.") return t("run_state_waiting");
-  if (reason.startsWith("Stopped from the tracker.")) return t("run_reason_stopped");
-  if (reason.startsWith("The run stopped when the app closed.")) return t("run_reason_closed");
+  if (reason === WAITING_FOR_REPLY) return t("run_state_waiting");
+  const stopped = stoppedBy(reason);
+  if (stopped) return t(stopped === "person" ? "run_reason_stopped" : "run_reason_closed");
   if (reason.startsWith("Needs you: ")) return t("run_reason_needs", { message: reason.slice(11) });
   const unread = "Its report could not be read, so the tracker did not take it: ";
   if (reason.startsWith(unread)) return t("run_reason_unreadReport", { why: reason.slice(unread.length) });
@@ -135,13 +134,30 @@ export const INSTALL: Record<string, { install: string; login: string }> = {
 const DEEPSEEK_NO_KEY = /MISSING_CREDENTIAL[\s\S]*deepseek|no API key for provider route "deepseek/i;
 
 export function localError(message: string, t: T): string {
+  if (message.startsWith("The tracker answers only to the app's control token")) return t("err_noToken");
   if (DEEPSEEK_NO_KEY.test(message)) return t("err_deepseekKey");
   if (message.startsWith("macOS does not let the app control the terminal app.")) return t("err_automation");
   if (message.startsWith("Its window was not found in the terminal app")) return t("err_windowGone");
   if (message === "This chat has no open Terminal window.") return t("err_noWindow");
+  if (message.startsWith("This is not the question the chat's Terminal window asks now")) return t("err_notWindowCard");
+  if (message.startsWith("Its Terminal window no longer asks this") || message === "This chat's Terminal window asks nothing now.") return t("err_windowAnswered");
   if (message === "The manager is off.") return t("err_managerOff");
   if (message === "The manager is not looking at this project now.") return t("err_notLooking");
   if (message === "The manager is carrying out what it decided; it ends in a moment.") return t("err_lookActing");
+  if (/ has a key with that code\./.test(message)) return t("err_cloudCode");
+  if (message.startsWith("The hub cannot be reached")) return t("err_cloudUnreachable");
+  if (message.startsWith("The hub must be https") || message.startsWith("Give the hub's address")) return t("err_cloudHttps");
+  if (message.includes("wrong or used setup code")) return t("err_cloudSetupCode");
+  if (message.startsWith("This computer's settings for the hub are damaged")) return t("cloud_configBroken");
+  if (message.startsWith("The list of trusted devices could not be changed")) return t("err_cloudTrustList");
+  if (message.startsWith("That is this computer's own code")) return t("err_cloudOwnCode");
+  if (message.startsWith("That device says its key asks for you")) return t("err_cloudStrong");
+  if (message.startsWith("That device says it is a computer")) return t("err_cloudComputer");
+  if (message.startsWith("That device did not register as a computer")) return t("err_cloudNotComputer");
+  if (/^(The hub: )?not an active device/.test(message)) return t("err_cloudPending");
+  if (/^(The hub: )?(no device that can approve others would be left|the last active device cannot be revoked)/.test(message)) return t("err_cloudLast");
+  if (/^(The hub: )?too many requests/.test(message)) return t("cloud_problem_busy");
+  if (/^(The hub: )?(expired|issued in the future)$/.test(message)) return t("cloud_problem_clock");
   if (message.startsWith("The manager answered that message already")) return t("err_chatAnswered");
   if (message.startsWith("The manager is reading that message")) return t("err_chatReading");
   if (message.startsWith("Too many messages wait")) return t("err_chatFull");
@@ -162,6 +178,62 @@ export function localError(message: string, t: T): string {
   return message;
 }
 
+/**
+ * What the cloud screen says when something is not as it should be: why this computer is not connected
+ * ("state"), and why the list of devices is not from now ("list"). The reason is said once.
+ */
+export function cloudNotes(view: CloudView, t: T, lang: string): { state?: string; list?: string } {
+  if (!view.enabled) return {};
+  // Said where the code would be (keyNote).
+  if (isKeyProblem(view.problem)) return { list: t("cloud_listNone") };
+  const say = (problem: CloudView["problem"], error: string | undefined) =>
+    // Said above it, with how much and what to do (clockNote).
+    problem === "clock" && view.clockOff !== undefined ? undefined : problem ? t(`cloud_problem_${problem}` as Key) : error && localError(error, t);
+  const online = view.status?.connected === true;
+  const same = view.status?.sameId;
+  const state = online ? same && t("cloud_sameId", { names: same.join(", ") }) : view.status?.error ? say(view.status.problem, view.status.error) : say(view.problem, view.error);
+  if (!view.error) return { ...(state && { state }) };
+  const why = say(view.problem, view.error);
+  const old = view.listedAt ? t("cloud_listOld", { time: formatTime(view.listedAt, lang) }) : t("cloud_listNone");
+  return { ...(state && { state }), list: why && why !== state ? `${why} ${old}` : old };
+}
+
+/**
+ * What the cloud screen says when this computer's clock is wrong: by how much, and what to do. By the hub's
+ * clock, which may be the wrong one: that is said too.
+ */
+export function clockNote(view: CloudView, t: T, lang: string): { why: string; how: string } | null {
+  if (!view.enabled || view.clockOff === undefined) return null;
+  const minutes = Math.abs(view.clockOff) / 60_000;
+  const [n, unit] = minutes < 90 ? [minutes, "minute"] : minutes < 36 * 60 ? [minutes / 60, "hour"] : [minutes / 1440, "day"];
+  const time = new Intl.NumberFormat(lang === "tr" ? "tr-TR" : "en-US", { style: "unit", unit, unitDisplay: "long", maximumFractionDigits: 0 }).format(n);
+  return { why: t(view.clockOff > 0 ? "cloud_clock_ahead" : "cloud_clock_behind", { time }), how: t("cloud_clock_how") };
+}
+
+const isKeyProblem = (p: CloudView["problem"]): p is KeyProblem => p?.startsWith("key-") === true;
+
+/**
+ * What the cloud screen says in place of this computer's code when its key cannot be read: why, and what
+ * to do. It goes by the server's word for it, never by the text of the error: a new key makes this
+ * computer another device, so a locked Keychain must not be taken for a missing key.
+ */
+export function keyNote(view: CloudView, t: T): { why: string; how: string; renew?: boolean; detail?: string } | null {
+  if (!isKeyProblem(view.problem)) return null;
+  switch (view.problem) {
+    case "key-locked":
+      return { why: t("cloud_key_locked"), how: t("cloud_key_unlock") };
+    case "key-missing":
+    case "key-damaged":
+      return {
+        why: t(view.problem === "key-missing" ? "cloud_key_missing" : view.keys === "keychain" ? "cloud_key_damaged" : "cloud_key_damagedFile"),
+        how: t("cloud_key_new"),
+        renew: true,
+      };
+    default:
+      return { why: t("cloud_key_failed"), how: t("cloud_key_restart"), ...(view.error && { detail: view.error }) };
+  }
+}
+
 /** Messages the tracker writes itself when it runs a chat, shown in the UI language. */
 export function localMessage(message: string, t: T): string {
   let m = /^(Auto-sent|Sent) to (.+) \((r-[\w-]+)\)\.$/.exec(message);
@@ -174,8 +246,8 @@ export function localMessage(message: string, t: T): string {
   if (m) return t("msg_watching", { what: m[1]!, text: "" });
   m = /^It goes on after watching ([\s\S]*)\.$/.exec(message);
   if (m) return t("msg_watchOver", { what: m[1]! });
-  m = /^Reply sent: ([\s\S]*)$/.exec(message);
-  if (m) return t("run_msg_reply", { text: m[1]! });
+  const reply = replyWords(message);
+  if (reply !== undefined) return t(message.startsWith(PHONE_REPLY) ? "run_msg_replyPhone" : "run_msg_reply", { text: reply });
   m = /^Runner: (.+?) did not find the conversation to continue \(([^)]*)\); the task started again in a new conversation\.$/.exec(message);
   if (m) return t("msg_runner_sessionGone", { cli: m[1]!, id: m[2]! });
   m = /^With you: you wrote to its chat yourself, so the manager leaves this task to you until you hand it back \((in its Terminal window|from the app)\)\.$/.exec(message);
@@ -223,17 +295,9 @@ export function reasonText(model: Model, reason: Reason, t: T): string {
   }
 }
 
-/** The tasks a blocked task waits for: the chat stopped it until they are done. Null otherwise. */
-export function waitingFor(s: TaskSnapshot): string[] | null {
-  const r = s.reasons.find((x) => x.kind === "waiting_for");
-  return r?.kind === "waiting_for" ? r.tasks : null;
-}
-
-/** The status a pill shows: a task waiting for other tasks needs nothing from the person, so it is not shown as blocked. */
-/** In progress, but it watches what it started (a gate, a build) and goes on by itself when that ends. */
-export function watching(s: TaskSnapshot): boolean {
-  return s.status === "in_progress" && /^Watching:/.test(s.lastMessage ?? "");
-}
+// What a task waits for, whether it watches what it started, and the status a pill shows ("Needs you" for
+// what only the person can move on, see needsYou): the rule is in packages/core.
+export { shownAs as shownStatus, waitsForTasks as waitingFor, watching } from "@aitrack/core";
 
 /** A chat of the project at work, as the eye lists it: in the background, in its Terminal window, or by hand. */
 export interface AtWork {
@@ -313,22 +377,14 @@ export function atWork(model: Model, t: T): AtWork[] {
  * still queued, a merge, tests or a build, a deploy, a device test, a time); otherwise its status.
  * Only the words differ: the status is the same.
  */
-export function statusLabel(s: TaskSnapshot, shown: ReturnType<typeof shownStatus>, t: T): string {
+export function statusLabel(s: TaskSnapshot, shown: ReturnType<typeof shownAs>, t: T): string {
   if (shown === "watching") return t(`watch_${watchKind(s.lastMessage)}`);
   return t(`status_${shown}`);
 }
 
 /** The pill's extra class for a watching task: its queue shows apart. */
-export function statusClass(s: TaskSnapshot, shown: ReturnType<typeof shownStatus>): string {
+export function statusClass(s: TaskSnapshot, shown: ReturnType<typeof shownAs>): string {
   return shown === "watching" ? `${shown} w-${watchKind(s.lastMessage)}` : shown;
-}
-
-export function shownStatus(s: TaskSnapshot, forYou?: ReadonlyMap<string, string>): BoardStatus | "watching" | "needs_you" {
-  // Waiting for other tasks, or for a CLI's usage limit to reset: nothing for the person to do.
-  if (waitingFor(s) || (s.status === "blocked" && parseLimitReason(s.reason))) return "waiting";
-  // Only the person can move it on (see needsYou); other blocked tasks are the manager's.
-  if (forYou?.has(s.id) && (s.status === "blocked" || s.status === "failed" || s.status === "review")) return "needs_you";
-  return watching(s) ? "watching" : s.status;
 }
 
 /**
@@ -352,7 +408,7 @@ export function askedIn(message: string | null | undefined): string {
 /** What a blocked task waits for, in a line: the chat's question, the window's question, the reason. */
 export function blockedNote(s: TaskSnapshot, t: T): string {
   if (!s.reason) return "";
-  if (s.reason === "Waiting for your reply.") {
+  if (s.reason === WAITING_FOR_REPLY) {
     const q = askedIn(s.lastMessage);
     return q ? t("card_asks", { text: q }) : localReason(s.reason, t);
   }
@@ -361,7 +417,7 @@ export function blockedNote(s: TaskSnapshot, t: T): string {
 
 /** One short line under a card title. */
 export function cardNote(model: Model, s: TaskSnapshot, t: T): string {
-  const wait = waitingFor(s);
+  const wait = waitsForTasks(s);
   if (wait) return t("card_waitingFor", { tasks: wait.join(", ") });
   if (s.resumes?.length) return t("card_resumes", { tasks: s.resumes.join(", ") });
   if (s.status === "blocked" || s.status === "failed") return blockedNote(s, t);
@@ -497,13 +553,6 @@ function issueFix(taskId: string, title: string, issue: TaskIssue): string {
     .join("\n");
 }
 
-/** A CLI that is installed but not signed in. */
-const SIGN_IN = /not logged in|please run \/login|not authenticated|unauthori[sz]ed|authentication (?:failed|required|error)|invalid (?:x-)?api[- ]key|codex login|please log ?in/i;
-/** A CLI that was asked to continue a session it no longer has. */
-const SESSION_GONE = /no conversation found|unknown session|could not (?:find|resume) (?:the )?session/i;
-/** Claude Code refused auto mode (an older version, or turned off for the account). */
-const AUTO_MODE = /auto mode|invalid[^\n]{0,80}permission-mode|permission-mode[^\n]{0,80}(?:invalid|choices)/i;
-
 /**
  * The CLI a chat's saved conversation belongs to, when that is not the CLI it runs with now: that
  * CLI cannot continue it, and the conversation id should be reset. From what the tracker recorded,
@@ -519,93 +568,72 @@ export function foreignSession(runner: ChatRunner | null | undefined): string | 
   return null;
 }
 
+/** How the project's tasks run, as the rule in packages/core looks at it. */
+const views = new WeakMap<Model, Pick<PersonView, "planned" | "runs" | "chats"> & { withPerson?: RunnerState["settings"]["withPerson"] }>();
+export function viewOf(model: Model) {
+  let v = views.get(model);
+  if (!v) {
+    const settings = model.runners?.settings;
+    v = { planned: new Map([...model.task].map(([id, task]) => [id, task.agent])), runs: model.runners?.runs, chats: settings?.chats, withPerson: settings?.withPerson };
+    views.set(model, v);
+  }
+  return v;
+}
+
 /** Problems of a task: what the chat reported, plus failures and blocks the tracker knows about. */
-export function problemsOf(model: Model, s: TaskSnapshot, t: T): Problem[] {
-  const task = model.task.get(s.id);
-  const title = task?.title ?? s.id;
-  const out: Problem[] = [];
-  const lastRun = lastRunOf(model, s.id);
-  // The CLI of the chat: in a sandbox (Codex, DeepSeek) a problem may show a permission the chat did not name.
-  const provider = lastRun?.provider ?? model.runners?.settings?.chats?.[s.agent ?? task?.agent ?? ""]?.provider;
-  const refused: Array<{ index: number; title: string }> = [];
-  (s.issues ?? []).forEach((i, index) => {
-    // Notes need no answer: they are shown with the task, not as problems.
-    if (i.state || i.kind === "warning") return;
-    if (i.title.startsWith(REFUSED)) {
-      refused.push({ index, title: i.title });
-      return;
+export const problemsOf = (model: Model, s: TaskSnapshot, t: T): Problem[] => problemsOfTask(viewOf(model), s).map((p) => problemCard(model, s, p, t));
+
+/** One problem in the person's language, with what fixes it. */
+export function problemCard(model: Model, s: TaskSnapshot, p: TaskProblem, t: T): Problem {
+  const title = model.task.get(s.id)?.title ?? s.id;
+  const provider = lastRunOf(model, s.id)?.provider ?? "";
+  switch (p.from) {
+    case "issue":
+      return {
+        kind: p.issue.kind ?? "error",
+        title: p.issue.title,
+        detail: p.issue.detail,
+        fix: issueFix(s.id, title, p.issue),
+        issues: [{ index: p.index, title: p.issue.title }],
+        ...(p.issue.choices?.length && { choices: p.issue.choices }),
+        ...(p.permission && { permission: p.permission }),
+      };
+    // Every step the CLI refused, on one card.
+    case "steps":
+      return {
+        kind: "needs-you",
+        title: p.steps.length === 1 ? t("issue_refusedOne") : t("issue_refusedMany", { n: p.steps.length }),
+        detail: t(p.steps.some((x) => x.risk === "risky") ? "issue_refusedDetailRisky" : "issue_refusedDetail"),
+        fix: `Task ${s.id} (${title}): your permissions refused these steps: ${p.steps.map((x) => x.tool).join("; ")}. Finish the task without them if you can; otherwise tell me in plain words which one you need and why.`,
+        settings: true,
+        issues: p.indexes.map((index) => ({ index, title: s.issues![index]!.title })),
+        steps: p.steps,
+      };
+    case "signIn": {
+      const how = INSTALL[provider];
+      return { kind: "needs-you", title: t("issue_signIn", { cli: PROVIDER_LABEL[provider] || provider }), detail: t("issue_signInDetail", { login: how?.login ?? provider }), fix: "", command: how?.login };
     }
-    out.push({
-      kind: i.kind ?? "error",
-      title: i.title,
-      detail: i.detail,
-      fix: issueFix(s.id, title, i),
-      issues: [{ index, title: i.title }],
-      ...(i.choices?.length && { choices: i.choices }),
-    });
-    const permission = neededPermission(i, provider);
-    if (permission) out[out.length - 1]!.permission = permission;
-  });
-  // Every step the CLI refused, on one card.
-  if (refused.length) {
-    const list = refused.map((r) => explainStep(r.title.slice(REFUSED.length), lastRun?.workdir));
-    out.push({
-      kind: "needs-you",
-      title: list.length === 1 ? t("issue_refusedOne") : t("issue_refusedMany", { n: list.length }),
-      detail: t(list.some((x) => x.risk === "risky") ? "issue_refusedDetailRisky" : "issue_refusedDetail"),
-      fix: `Task ${s.id} (${title}): your permissions refused these steps: ${list.map((x) => x.tool).join("; ")}. Finish the task without them if you can; otherwise tell me in plain words which one you need and why.`,
-      settings: true,
-      issues: refused,
-      steps: list,
-    });
+    case "sessionGone":
+      return { kind: "needs-you", title: t("issue_sessionGone"), detail: t("issue_sessionGoneDetail"), fix: "", resetSession: true };
+    case "autoMode":
+      return { kind: "warning", title: t("issue_autoMode"), detail: t("issue_autoModeDetail"), fix: "", settings: true, command: "claude update" };
+    case "failed":
+      return {
+        kind: "error",
+        title: p.run ? t("issue_runFailed") : t("issue_failed"),
+        detail: p.reason,
+        fix: `Task ${s.id} (${title}) failed: ${p.reason}\nFind the cause, fix it, verify the result, and report again with the aitrack-report block. If you need something from me, say exactly what.`,
+        settings: p.run,
+      };
+    case "reason":
+      return {
+        kind: "needs-you",
+        title: t("issue_blocked"),
+        detail: localReason(p.reason, t),
+        fix: `About task ${s.id} (${title}), which is blocked: ${p.reason}\n<your answer or decision>\nContinue with this, verify, and report again.`,
+        ...(p.permission && { permission: p.permission }),
+      };
   }
-  const runFailedNow = s.status === "failed" && s.reason && lastRun?.state === "failed" && lastRun.error === s.reason;
-  if (runFailedNow && SIGN_IN.test(s.reason!)) {
-    const how = INSTALL[lastRun!.provider];
-    out.unshift({
-      kind: "needs-you",
-      title: t("issue_signIn", { cli: PROVIDER_LABEL[lastRun!.provider] || lastRun!.provider }),
-      detail: t("issue_signInDetail", { login: how?.login ?? lastRun!.provider }),
-      fix: "",
-      command: how?.login,
-    });
-  } else if (runFailedNow && SESSION_GONE.test(s.reason!)) {
-    out.unshift({ kind: "needs-you", title: t("issue_sessionGone"), detail: t("issue_sessionGoneDetail"), fix: "", resetSession: true });
-  } else if (runFailedNow && lastRun!.provider === "claude" && AUTO_MODE.test(s.reason!)) {
-    out.unshift({ kind: "warning", title: t("issue_autoMode"), detail: t("issue_autoModeDetail"), fix: "", settings: true, command: "claude update" });
-  } else if (s.status === "failed" && s.reason && !out.some((p) => p.detail === s.reason)) {
-    const runFailed = lastRun?.state === "failed" && lastRun.error === s.reason;
-    out.unshift({
-      kind: "error",
-      title: runFailed ? t("issue_runFailed") : t("issue_failed"),
-      detail: s.reason,
-      fix: `Task ${s.id} (${title}) failed: ${s.reason}\nFind the cause, fix it, verify the result, and report again with the aitrack-report block. If you need something from me, say exactly what.`,
-      settings: runFailed,
-    });
-  }
-  // The chat's own question, unless it already wrote down what it needs as problems of its own.
-  const askedAlready = out.some((p) => p.kind === "needs-you" && p.issues && !p.steps);
-  if (
-    s.status === "blocked" &&
-    s.reason &&
-    !askedAlready &&
-    !waitingFor(s) &&
-    !parseLimitReason(s.reason) &&
-    s.reason !== "Waiting for your reply." &&
-    !s.reason.startsWith("Stopped from") &&
-    !s.reason.startsWith("The run stopped")
-  ) {
-    // The reason sums up the problems: it asks for a permission only when none of them does.
-    const permission = out.some((p) => p.permission) ? undefined : neededPermission({ title: s.reason }, provider);
-    out.unshift({
-      kind: "needs-you",
-      title: t("issue_blocked"),
-      detail: localReason(s.reason, t),
-      fix: `About task ${s.id} (${title}), which is blocked: ${s.reason}\n<your answer or decision>\nContinue with this, verify, and report again.`,
-      ...(permission && { permission }),
-    });
-  }
-  return out;
 }
 
 /** What a chat noted without needing an answer (kind "warning"), still open. */
@@ -618,9 +646,9 @@ export function openProposals(model: Model) {
   return (model.detail.board?.proposals ?? []).filter((p) => p.state === "open");
 }
 
-/** The problems a chat reported that the person resolved or ignored. */
-export function closedIssuesOf(s: TaskSnapshot): Array<TaskIssue & { index: number }> {
-  return (s.issues ?? []).map((i, index) => ({ ...i, index })).filter((i) => Boolean(i.state));
+/** The problems a chat reported that the person resolved or ignored, and its questions they answered in words. */
+export function closedIssuesOf(model: Model, s: TaskSnapshot): Array<Omit<TaskIssue, "state"> & { index: number; state: "resolved" | "ignored" | "answered" }> {
+  return withoutAnswered(viewOf(model), s).issues.flatMap((i, index) => (i.state ? [{ ...i, index, state: s.issues[index]!.state ?? ("answered" as const) }] : []));
 }
 
 export function formatDuration(ms: number): string {
@@ -709,10 +737,8 @@ export function windowOf(model: Model, taskId: string): { agent: string; task: s
 
 /** The chat the person talks with about a task themselves, while the task is not done (the manager leaves it to them). */
 export function withPerson(model: Model, taskId: string): { agent: string; since: string } | undefined {
-  const w = model.runners?.settings?.withPerson?.[taskId];
-  if (!w) return undefined;
   const s = model.snap.get(taskId);
-  return s && s.status !== "done" && (s.agent ?? model.task.get(taskId)?.agent) === w.agent ? w : undefined;
+  return s && talksWithChat(viewOf(model), s);
 }
 
 /** A time to come, short: "today 10:00", "tomorrow 10:00", "Dec 11, 10:00". */

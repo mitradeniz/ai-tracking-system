@@ -3,6 +3,8 @@ import type { ProjectFile, Task } from "./schema.ts";
 export interface RenderContext {
   /** Base URL of the local server, e.g. http://127.0.0.1:4317 */
   serverUrl: string;
+  /** What a chat reports with; the report follows it as one JSON argument. Default: the program in packages/reporter. */
+  reportCommand?: string;
   /** Agent the prompt is for; defaults to the task owner. */
   agentId?: string;
 }
@@ -23,10 +25,10 @@ This task is tracked in AI Tracking System. Report your status at these moments:
 - when the work is finished and verified: status "done" with "summary", "pr" (if any) and "verify"
 - when you give up: status "failed" with a "reason"
 
-1) Preferred, an HTTP call to the local tracker:
-curl -s -X POST {{serverUrl}}/api/report -H "Content-Type: application/json" -d '{"project":"{{project.id}}","task":"{{task.id}}","agent":"{{agent.id}}","status":"done","summary":"<what changed>","pr":"<url or branch>","verify":"<how to verify>"}'
+1) Preferred, a command that tells the local tracker (an answer with "ok":true: it has the report):
+{{reportCommand}} '{"project":"{{project.id}}","task":"{{task.id}}","agent":"{{agent.id}}","status":"done","summary":"<what changed>","pr":"<url or branch>","verify":"<how to verify>"}'
 
-2) If that request fails (no network or sandbox), write the same JSON object to a new file
+2) If that request fails (no network, a sandbox, or the tracker is closed), write the same JSON object to a new file
 {{inboxDir}}/{{task.id}}-<status>-<unix-ms>.json at the repository root. Do not commit it.
 
 3) Always end your final message with the same JSON in a fenced block, so it can be pasted into the tracker:
@@ -92,16 +94,25 @@ export function taskVariables(project: ProjectFile, task: Task, ctx: RenderConte
     prompts: promptBodies.join(SEPARATOR),
     instructions: task.instructions ? `${promptBodies.length ? SEPARATOR : ""}${task.instructions.trim()}` : "",
     serverUrl: ctx.serverUrl.replace(/\/+$/, ""),
+    reportCommand: ctx.reportCommand ?? "aitrack-report report",
+    // Only for a project's own template from before reportCommand: the key is sent to nobody any more.
+    reportKey: "",
     inboxDir: project.settings.inboxDir,
   };
 }
+
+/**
+ * The command of the default template until 0.3.0, which a project's own one may have taken over: it gave the
+ * report, and later a key, to whatever program had the tracker's port.
+ */
+const OLD_COMMAND = /curl -s -X POST \{\{\s*serverUrl\s*\}\}\/api\/report(?:\{\{\s*reportKey\s*\}\})? -H "Content-Type: application\/json" -d /g;
 
 /** The full text to paste into a chat for a task: task header, prompts and reporting instructions. */
 export function renderTaskPrompt(project: ProjectFile, taskId: string, ctx: RenderContext): string {
   const task = project.tasks.find((t) => t.id === taskId);
   if (!task) throw new Error(`Unknown task "${taskId}"`);
   const vars = taskVariables(project, task, ctx);
-  const report = fillTemplate(project.templates.report ?? DEFAULT_REPORT_TEMPLATE, vars);
+  const report = fillTemplate((project.templates.report ?? DEFAULT_REPORT_TEMPLATE).replace(OLD_COMMAND, "{{reportCommand}} "), vars);
   const text = fillTemplate(project.templates.dispatch ?? DEFAULT_DISPATCH_TEMPLATE, { ...vars, report });
   return text.replace(/\n{3,}/g, "\n\n").trim() + "\n";
 }

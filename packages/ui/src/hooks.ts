@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { openStream } from "./stream.ts";
 import { api, ApiError, type Activity, type ProjectDetail, type ProjectSummary, type RunLogEvent, type RunnerState } from "./api.ts";
 
 /** Live run output, for components that show a run's log. */
@@ -11,6 +12,8 @@ export const RUNLOG_EVENT = "aitrack:runlog";
 export function useTracker(selected: string | null, onActivity?: (a: Activity) => void, onError?: (message: string) => void) {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [loaded, setLoaded] = useState(false);
+  // The tracker does not take this page's key, or the page has none.
+  const [locked, setLocked] = useState(false);
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
   const [live, setLive] = useState(false);
   const [runners, setRunners] = useState<RunnerState | null>(null);
@@ -25,7 +28,12 @@ export function useTracker(selected: string | null, onActivity?: (a: Activity) =
     try {
       setProjects(await api.projects());
       setLoaded(true);
+      setLocked(false);
     } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        setLocked(true);
+        return;
+      }
       errorRef.current?.((e as Error).message);
     }
   }, []);
@@ -81,26 +89,14 @@ export function useTracker(selected: string | null, onActivity?: (a: Activity) =
       window.clearTimeout(timer);
       timer = window.setTimeout(refresh, 120);
     };
-    const source = new EventSource("/api/stream");
-    source.addEventListener("hello", () => setLive(true));
-    source.addEventListener("changed", soon);
-    source.addEventListener("activity", (msg) => {
-      try {
-        activityRef.current?.(JSON.parse((msg as MessageEvent<string>).data) as Activity);
-      } catch {
-        // Ignore malformed activity.
-      }
-    });
     let runnersTimer: number | undefined;
     const runnersSoon = () => {
       window.clearTimeout(runnersTimer);
       runnersTimer = window.setTimeout(() => void loadRunners(selectedRef.current), 120);
     };
-    source.addEventListener("run", runnersSoon);
-    source.addEventListener("runners", runnersSoon);
-    source.addEventListener("runlog", (msg) => {
+    const onRunLog = (text: string) => {
       try {
-        const data = JSON.parse((msg as MessageEvent<string>).data) as RunLogEvent;
+        const data = JSON.parse(text) as RunLogEvent;
         window.dispatchEvent(new CustomEvent<RunLogEvent>(RUNLOG_EVENT, { detail: data }));
         if (data.lastActivity && data.key === selectedRef.current) {
           setRunners((r) =>
@@ -110,16 +106,31 @@ export function useTracker(selected: string | null, onActivity?: (a: Activity) =
       } catch {
         // Ignore malformed output.
       }
-    });
-    source.onerror = () => setLive(false);
+    };
+    const close = openStream(
+      (name, data) => {
+        if (name === "hello") setLive(true);
+        else if (name === "changed") soon();
+        else if (name === "run" || name === "runners") runnersSoon();
+        else if (name === "runlog") onRunLog(data);
+        else if (name === "activity") {
+          try {
+            activityRef.current?.(JSON.parse(data) as Activity);
+          } catch {
+            // Ignore malformed activity.
+          }
+        }
+      },
+      { onDown: () => setLive(false) },
+    );
     const poll = window.setInterval(refresh, 15000);
     return () => {
-      source.close();
+      close();
       window.clearInterval(poll);
       window.clearTimeout(timer);
       window.clearTimeout(runnersTimer);
     };
   }, [refresh, loadRunners]);
 
-  return { projects, loaded, detail, live, refresh, runners };
+  return { projects, loaded, locked, detail, live, refresh, runners };
 }

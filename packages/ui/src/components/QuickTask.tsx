@@ -19,7 +19,7 @@ import {
   type Problem,
   PROVIDER_LABEL,
 } from "../model.ts";
-import { allowSteps, choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, setProblemState, settledBy, type PermissionGrant } from "../problemActions.ts";
+import { allowSteps, choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, setProblemState, settledBy, windowPick, type PermissionGrant } from "../problemActions.ts";
 import { useNow } from "./Info.tsx";
 import { Markdown, splitReport } from "./Markdown.tsx";
 import { StopButton, stopRun } from "./Runners.tsx";
@@ -130,6 +130,11 @@ export function QuickTask({
   /** Answers a decision with one of the chat's options and closes the question. */
   const choose = (p: Problem, choice: IssueChoice) =>
     run(async () => {
+      const pick = windowPick(taskId, p, choice);
+      if (pick && owner) {
+        await api.answerWindow(key, owner, pick);
+        return t("choice_picked", { label: choice.label });
+      }
       const done = await deliver(choiceReply(p, choice, t));
       if (!done) return;
       await setProblemState(key, taskId, p, "resolved");

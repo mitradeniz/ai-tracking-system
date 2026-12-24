@@ -1736,13 +1736,13 @@ pre.prompt {
   padding: 6px 2px 10px;
 }
 
-.menu {
+.panel-menu {
   position: relative;
 }
-.menu > summary {
+.panel-menu > summary {
   list-style: none;
 }
-.menu > summary::-webkit-details-marker {
+.panel-menu > summary::-webkit-details-marker {
   display: none;
 }
 
@@ -3184,6 +3184,28 @@ pre.runlog {
   -webkit-app-region: no-drag;
 }
 
+/* The test version (npm run desktop:test): the same loud mark in every window and theme. */
+.test-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #ff9f1c;
+  color: #1a1000;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.4;
+  letter-spacing: 0.06em;
+}
+
+.eye-wrap .test-tag {
+  position: absolute;
+  top: calc(100% - 5px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 9px;
+  pointer-events: none;
+}
+
 .app.collapsed {
   grid-template-columns: 64px 1fr;
 }
@@ -4041,6 +4063,13 @@ details.advanced[open] {
   line-height: 1.5;
 }
 
+/* In place of the whole app, on a page without the tracker's key */
+.locked-page {
+  display: flex;
+  height: 100vh;
+  padding: 24px;
+}
+
 .row.center {
   justify-content: center;
 }
@@ -4380,7 +4409,8 @@ details.advanced[open] {
   font-size: 13px;
 }
 
-.closed-problem .pill.closed-resolved {
+.closed-problem .pill.closed-resolved,
+.closed-problem .pill.closed-answered {
   color: var(--ready);
   border-color: var(--ready-line);
 }
@@ -6988,6 +7018,98 @@ details.advanced[open] {
 .runner-badge .run-model::before {
   content: "·";
   margin-right: 5px;
+}
+
+/* The cloud hub: this computer's code, the devices, and who manages a project. */
+.cloud-state {
+  align-items: flex-start;
+}
+.cloud-state .dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.cloud-state .dot.live {
+  background: var(--ready);
+}
+.cloud-clock {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+}
+.cloud-clock .small {
+  color: var(--text);
+}
+.cloud-code {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+}
+.cloud-code b {
+  font-size: 20px;
+  letter-spacing: 0.06em;
+  user-select: text;
+}
+.cloud-nokey {
+  align-items: flex-start;
+}
+.cloud-nokey .mono {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.cloud-devices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.cloud-devices li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--edge);
+}
+/* The question has a line of its own: the names in it may be many. */
+.cloud-devices li:has(.cloud-sure) {
+  flex-wrap: wrap;
+}
+.cloud-sure {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 0 100%;
+}
+.cloud-devices li:last-child {
+  border-bottom: 0;
+}
+.cloud-devices .grow {
+  flex: 1;
+  min-width: 0;
+}
+.cloud-approved {
+  margin-left: 6px;
+  color: var(--ready);
+  border-color: var(--ready-line);
+}
+.cloud-added {
+  margin: 6px 0 0;
+  color: var(--ready);
+}
+.cloud-added:empty {
+  display: none;
+}
+.settings-h .pill {
+  margin-left: 8px;
+  text-transform: none;
+  letter-spacing: 0;
 }
 
 /* Writing to the manager as in any chat: tools under each message, images, changing one. */

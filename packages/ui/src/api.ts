@@ -130,10 +130,6 @@ export interface ManagerSettings {
   chats?: "never" | "asked" | "auto";
 }
 
-/** Whether the manager approves finished tasks with these settings (the person did not keep reviewing for themselves). */
-export const managerReviews = (s: ManagerSettings | undefined): boolean =>
-  Boolean(s && s.review !== false && (s.approveDone || s.fullAuto || s.fullAuthority));
-
 /** A finished task the manager approved, for the person to look over. */
 export interface ManagerApproval {
   task: string;
@@ -283,6 +279,8 @@ export interface RunnerState {
   runs: RunSummary[];
   errors: Record<string, string>;
   hooks: { claude: string; codex: string; generic: string };
+  /** Another computer manages the project now, or it is not known yet which one does (cloud version). */
+  lead?: { here: boolean; name?: string; waiting?: boolean };
   /** Chats whose Terminal window is open: the task in it, whether it works, and the question it asks. */
   windows?: Array<{
     agent: string;
@@ -296,6 +294,65 @@ export interface RunnerState {
     model?: string;
     next?: string;
   }>;
+}
+
+export type LeadRole = "first" | "backup" | "never";
+
+/** A device on the hub, as the person sees it. */
+export interface CloudDevice {
+  kid: string;
+  name: string;
+  kind: "node" | "app" | "browser";
+  state: string;
+  me?: boolean;
+  /**
+   * "unconfirmed": paired as a computer before the person was asked whether it is one. "with": the ids of
+   * the devices that are no longer trusted here either when the person stops trusting it.
+   */
+  trusted?: { name: string; strong?: boolean; computer?: boolean; unconfirmed?: boolean; by: string; with?: string[] };
+  strong?: boolean;
+  /** The ids of the devices that go with it when it is revoked here, by the hub's list. */
+  with?: string[];
+}
+
+/** What the person says about a device they let in; the device's own word does not count. */
+export interface DeviceSays {
+  strong: boolean;
+  computer: boolean;
+}
+
+/** Why the hub gave nothing: it cannot be reached, it asks to wait, it has not let this computer in, or the clocks do not agree. */
+export type HubProblem = "unreachable" | "busy" | "waiting" | "clock";
+/** Why this computer's own key cannot be read. */
+export type KeyProblem = "key-locked" | "key-missing" | "key-damaged" | "key-failed";
+
+/** This computer and the cloud hub. */
+export interface CloudView {
+  configured: boolean;
+  enabled?: boolean;
+  hub?: string;
+  name?: string;
+  kid?: string;
+  code?: string;
+  /** Where this computer's keys are. */
+  keys?: "keychain" | "file";
+  lead?: LeadRole;
+  /** "sameId": projects here that would be one project on the hub, so none of them is on it. */
+  status?: { connected: boolean; error?: string; problem?: HubProblem; sameId?: string[] };
+  devices?: CloudDevice[];
+  /**
+   * This computer's key could not be read ("problem" is one of the key's; there is no "code" then), or the
+   * devices could not: they are the ones of "listedAt", or none were read yet.
+   */
+  error?: string;
+  problem?: HubProblem | KeyProblem;
+  listedAt?: string;
+  /** This computer's clock is wrong by the hub's: by so many milliseconds (more than 0: ahead). */
+  clockOff?: number;
+  /** The list of trusted devices cannot be read: nobody is trusted until a device's code is typed again. */
+  trustBroken?: true;
+  /** It was set up, but its settings cannot be read: it has to be set up again. */
+  configBroken?: true;
 }
 
 export interface ModelChoice {
@@ -456,6 +513,8 @@ export interface DesktopBridge {
   platform?: string;
   /** The window is translucent (macOS vibrancy). */
   vibrancy?: boolean;
+  /** The test version, opened beside the installed app (`npm run desktop:test`). It has no updates. */
+  test?: boolean;
   /** Makes native materials follow the app theme. */
   setTheme?(theme: "dark" | "light" | "system"): Promise<void>;
   /** Opens (or focuses) the floating window. */
@@ -479,7 +538,7 @@ export interface DesktopBridge {
     progress(): Promise<UpdateProgress | null>;
     onOpen(callback: () => void): () => void;
   };
-  /** The tracker's control token, needed to start agents. */
+  /** The tracker's control token: it answers nothing without it. */
   controlToken?(): Promise<string | null>;
   /** Whether this window is in front (focused and visible); called when it changes. */
   onActive?(callback: (active: boolean) => void): () => void;
@@ -498,8 +557,9 @@ export const desktop: DesktopBridge | undefined = typeof window !== "undefined" 
 let tokenPromise: Promise<string | null> | null = null;
 
 /**
- * The control token lets this window start agents. The desktop app hands it over; in a browser it
- * comes from the link printed by `aitrack serve` (#token=...) and is remembered on this computer.
+ * The tracker answers only to its control token. The desktop app hands it over; in a browser it
+ * comes from the link printed by `aitrack serve` (#token=...) and is remembered on this computer. It holds
+ * until that tracker ends: whoever has the port afterwards gets nothing of use with it.
  */
 export function controlToken(): Promise<string | null> {
   tokenPromise ??= (async () => {
@@ -530,6 +590,18 @@ export function controlToken(): Promise<string | null> {
   return tokenPromise;
 }
 
+/** The tracker refused the key: the next request asks for it anew (another tab may have opened the link since). */
+export function forgetToken(): void {
+  tokenPromise = null;
+}
+
+// The link opened in a tab that shows the tracker already changes only what follows the #, which loads nothing.
+if (typeof window !== "undefined") {
+  window.addEventListener("hashchange", () => {
+    if (/(?:^|[#&])token=/.test(location.hash)) location.reload();
+  });
+}
+
 /** An error answer from the tracker, with its HTTP status (0 when the tracker could not be reached). */
 export class ApiError extends Error {
   constructor(
@@ -557,6 +629,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
     data = text;
   }
   if (!res.ok) {
+    if (res.status === 401) forgetToken();
     const message = data && typeof data === "object" && "error" in data ? String((data as { error: unknown }).error) : res.statusText;
     throw new ApiError(message, res.status);
   }
@@ -627,7 +700,14 @@ export const api = {
     request<ProjectSummary>("POST", `/api/projects/${enc(key)}/agents`, { agent, helpsWith }),
   removeAgent: (key: string, agent: string, reassignTo?: string) =>
     request<ProjectSummary>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/remove`, { reassignTo }),
-  exportUrl: (key: string, includeState: boolean) => `/api/projects/${enc(key)}/export${includeState ? "?state=1" : ""}`,
+  /** The project's file, to save in the browser: fetched, as a link cannot carry the app's key. */
+  exportFile: async (key: string, includeState: boolean): Promise<{ name: string; file: Blob }> => {
+    const token = await controlToken();
+    const res = await fetch(`/api/projects/${enc(key)}/export${includeState ? "?state=1" : ""}`, { headers: { ...(token && { "x-aitrack-token": token }) } });
+    if (!res.ok) throw new ApiError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? res.statusText, res.status);
+    const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "project.aitrack";
+    return { name, file: await res.blob() };
+  },
   // Agent runners
   control: () => request<{ ok: true }>("GET", "/api/control").then(() => true, () => false),
   providers: (refresh = false) =>
@@ -656,12 +736,25 @@ export const api = {
   reply: (key: string, agent: string, text: string, task?: string) =>
     request<RunSummary>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/reply`, { text, task }),
   stopRun: (id: string) => request<RunSummary | { stopped: true }>("POST", `/api/runs/${enc(id)}/stop`, {}),
+  /** Picks an option of the question a chat's Terminal window asks, on the app's card for it. */
+  answerWindow: (key: string, agent: string, card: { task: string; issue: number; title: string; option: number }) =>
+    request<unknown>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/window/answer`, card),
   closeWindow: (key: string, agent: string) => request<{ closed: boolean }>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/window/close`, {}),
   showWindow: (key: string, agent: string) => request<{ shown: "shown" | "activated" }>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/window/show`, {}),
   stopAll: (key: string) => request<{ stopped: number }>("POST", `/api/projects/${enc(key)}/runs/stop`, {}),
   activeRuns: () => request<{ count: number }>("GET", "/api/runs/active").then((r) => r.count),
   /** A CLI waits for its usage limit: go on now. */
   retryLimit: (key: string, agent: string) => request<RunnerState>("POST", `/api/projects/${enc(key)}/limits/retry`, { agent }),
+  // The cloud hub: this computer, and the devices it trusts.
+  cloud: () => request<CloudView>("GET", "/api/cloud"),
+  cloudConnect: (input: { hub: string; name: string; setupCode?: string }) => request<{ state: string; code: string }>("POST", "/api/cloud/connect", input),
+  /** Refused (409) unless this computer's key is gone or damaged when the server looks. */
+  cloudNewKey: () => request<{ code: string; aside: string }>("POST", "/api/cloud/new-key", {}),
+  cloudApprove: (code: string, says: DeviceSays) => request<CloudDevice>("POST", "/api/cloud/approve", { code, ...says }),
+  cloudTrust: (code: string, says: DeviceSays) => request<CloudDevice>("POST", "/api/cloud/trust", { code, ...says }),
+  cloudUntrust: (kid: string) => request<{ had: boolean }>("POST", "/api/cloud/untrust", { kid }),
+  cloudRevoke: (kid: string) => request<{ hub: boolean; error?: string }>("POST", "/api/cloud/revoke", { kid }),
+  cloudSettings: (patch: { enabled?: boolean; lead?: LeadRole }) => request<CloudView>("POST", "/api/cloud/settings", patch),
   // The manager: a CLI that answers waiting chats and keeps the plan up to date while the person is away.
   saveManager: (key: string, patch: Partial<ManagerSettings>) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager`, patch),
   runManager: (key: string) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/run`, {}),
@@ -706,6 +799,16 @@ export const api = {
   runLog: (id: string, after = 0) =>
     request<{ lines: string[]; next: number; run: RunSummary }>("GET", `/api/runs/${enc(id)}/log?after=${after}`),
 };
+
+/** Hands a file to the browser's downloads. */
+export function saveFile(name: string, file: Blob): void {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = name;
+  link.click();
+  // The browser reads it after the click.
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
 
 export async function copyText(text: string): Promise<void> {
   try {

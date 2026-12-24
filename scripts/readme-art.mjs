@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Draws the animated pictures at the top of the READMEs:
-//   docs/images/matrix.svg, matrix-tr.svg  code rain, the name in block letters, a circle-A, a glider, a typed line
+//   docs/images/matrix.svg, matrix-tr.svg  code rain, the name in block letters, the logo (logo.svg), a glider, a typed line; black, white and grey
 //   docs/images/ethos.svg, ethos-tr.svg    a terminal that types the six lines of the ethos
 // Run: node scripts/readme-art.mjs
 // Plain SVG with CSS and SMIL animation, so GitHub shows them as images (no scripts, no fonts to load).
 // Text is placed character by character on a fixed grid, so it lines up with any monospace font.
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,7 +24,7 @@ const TITLE = [
 const TEXT = {
   en: {
     tagline: "▌ the plan is the program · the agents are the processes · you are root",
-    matrixLabel: "AI TRACKING SYSTEM, in green block letters over falling code rain, with a circle-A and a glider. A line types itself: the plan is the program, the agents are the processes, you are root.",
+    matrixLabel: "AI TRACKING SYSTEM, in white block letters over falling code rain, with the logo (the Eye of Ra and .ai, its a a circled A) and a glider. A line types itself: the plan is the program, the agents are the processes, you are root.",
     window: "agents@127.0.0.1: ~/plan",
     ethos: [
       ["no masters. just agents.", "every chat runs in its own session. you write the plan, not the orders."],
@@ -37,7 +37,7 @@ const TEXT = {
   },
   tr: {
     tagline: "▌ plan programdır · ajanlar süreçlerdir · root sensin",
-    matrixLabel: "AI TRACKING SYSTEM, akan kod yağmurunun üstünde yeşil blok harflerle; daire içinde A ve bir glider. Bir satır kendini yazar: plan programdır, ajanlar süreçlerdir, root sensin.",
+    matrixLabel: "AI TRACKING SYSTEM, akan kod yağmurunun üstünde beyaz blok harflerle; logo (Ra'nın Gözü ve a'sı daire içinde A olan .ai) ve bir glider. Bir satır kendini yazar: plan programdır, ajanlar süreçlerdir, root sensin.",
     window: "ajanlar@127.0.0.1: ~/plan",
     ethos: [
       ["efendi yok. sadece ajanlar.", "her sohbet kendi oturumunda çalışır. sen emir değil plan yazarsın."],
@@ -53,6 +53,10 @@ const TEXT = {
 const GREEN = "#00ff41";
 const PALE = "#d8ffe0";
 const DIM = "#0f8a35";
+/** The top picture has the logo's colors: black, white and grey. */
+const WHITE = "#ffffff";
+const GREY = "#77777c";
+const RAIN = "#a4a4aa";
 const MONO = `ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace`;
 const KANA = "ﾊﾐﾋｰｳｼﾅﾓﾆｻﾜﾂｵﾘｱﾎﾃﾏｹﾒｴｶｷﾑﾕﾗｾﾈｽﾀﾇﾍ";
 const BITS = "0101100111";
@@ -84,7 +88,7 @@ function grid(text, x, y, cw, attrs = "") {
  * seconds a character, kept until `until`, then gone until the cycle starts again. A block cursor
  * follows the last character. SMIL, so it runs in an SVG shown as an image.
  */
-function typed(id, text, x, y, cw, fs, { begin, step, until, cycle, cursor = true, cursorUntil = until, attrs = "" }) {
+function typed(id, text, x, y, cw, fs, { begin, step, until, cycle, cursor = true, cursorUntil = until, color = GREEN, attrs = "" }) {
   const count = Array.from(text).length;
   const times = [0];
   const widths = [0];
@@ -101,7 +105,7 @@ function typed(id, text, x, y, cw, fs, { begin, step, until, cycle, cursor = tru
   const clip = `<clipPath id="${id}"><rect x="${n(x - 1)}" y="${n(y - fs)}" height="${n(fs * 1.4)}" width="0"><animate attributeName="width" dur="${cycle}s" repeatCount="indefinite" calcMode="discrete" keyTimes="${kt}" values="${widths.map(n).join(";")}"/></rect></clipPath>`;
   const shown = `<g clip-path="url(#${id})">${grid(text, x, y, cw, attrs)}</g>`;
   const block = cursor
-    ? `<rect class="blink" y="${n(y - fs * 0.82)}" width="${n(cw * 0.9)}" height="${n(fs * 1.02)}" fill="${GREEN}" x="${n(x)}" opacity="0"><animate attributeName="x" dur="${cycle}s" repeatCount="indefinite" calcMode="discrete" keyTimes="${kt}" values="${xs.map(n).join(";")}"/><animate attributeName="opacity" dur="${cycle}s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;${n(begin / cycle)};${n(cursorUntil / cycle)}" values="0;1;0"/></rect>`
+    ? `<rect class="blink" y="${n(y - fs * 0.82)}" width="${n(cw * 0.9)}" height="${n(fs * 1.02)}" fill="${color}" x="${n(x)}" opacity="0"><animate attributeName="x" dur="${cycle}s" repeatCount="indefinite" calcMode="discrete" keyTimes="${kt}" values="${xs.map(n).join(";")}"/><animate attributeName="opacity" dur="${cycle}s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;${n(begin / cycle)};${n(cursorUntil / cycle)}" values="0;1;0"/></rect>`
     : "";
   return { defs: clip, body: shown + block };
 }
@@ -118,7 +122,7 @@ function rain(rand, width, { gap = 20, rows = 22, size = 15, minDur = 6, maxDur 
       const ch = r < 0.62 ? KANA[Math.floor(rand() * KANA.length)] : r < 0.92 ? BITS[Math.floor(rand() * BITS.length)] : ":.=*+<>|"[Math.floor(rand() * 8)];
       const head = i === len - 1;
       const op = head ? 1 : n(0.1 + 0.8 * Math.pow(i / len, 1.6));
-      spans.push(`<tspan x="0" y="${i * (size + 4)}"${head ? ` fill="${PALE}"` : ""} fill-opacity="${op}">${esc(ch)}</tspan>`);
+      spans.push(`<tspan x="0" y="${i * (size + 4)}"${head ? ` fill="${WHITE}"` : ""} fill-opacity="${op}">${esc(ch)}</tspan>`);
     }
     const dur = n(minDur + rand() * (maxDur - minDur));
     const delay = n(-rand() * dur);
@@ -189,8 +193,11 @@ function glider(x0, y0, size, cell) {
           .join("")}</g>`,
     )
     .join("");
-  return { css: `@keyframes frame{0%{opacity:1}${n(100 / gens)}%{opacity:0}100%{opacity:0}}`, svg: `<g fill="${DIM}">${dots.join("")}</g><g fill="${GREEN}" filter="url(#glow)">${body}</g>` };
+  return { css: `@keyframes frame{0%{opacity:1}${n(100 / gens)}%{opacity:0}100%{opacity:0}}`, svg: `<g fill="${GREY}">${dots.join("")}</g><g fill="${WHITE}" filter="url(#glow)">${body}</g>` };
 }
+
+/** What is drawn in docs/images/logo.svg: the logo is changed there, not here. */
+const logo = () => readFileSync(path.join(OUT, "logo.svg"), "utf8").replace(/<!--[^]*?-->|<\/?svg[^>]*>|\n/g, "");
 
 function matrix(lang) {
   const t = TEXT[lang];
@@ -205,17 +212,17 @@ function matrix(lang) {
   const tagSize = 20;
   const tagCw = 12;
   const tagX = (W - Array.from(t.tagline).length * tagCw) / 2;
-  const tag = typed("tag", t.tagline, tagX, 400, tagCw, tagSize, { begin: 1.6, step: 0.045, until: 13.6, cycle: 14, attrs: `class="tag"` });
+  const tag = typed("tag", t.tagline, tagX, 400, tagCw, tagSize, { begin: 1.6, step: 0.045, until: 13.6, cycle: 14, color: WHITE, attrs: `class="tag"` });
   const system = "SYSTEM";
   const sysCw = 34;
   const sysX = (W - (system.length - 1) * sysCw) / 2;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(t.matrixLabel)}">
 <title>${esc(t.matrixLabel)}</title>
 <style>
-.g{font-family:${MONO};fill:${GREEN}}
+.g{font-family:${MONO};fill:${RAIN}}
 .rain{animation-name:fall;animation-timing-function:linear;animation-iteration-count:infinite}
 @keyframes fall{from{transform:translateY(-440px)}to{transform:translateY(460px)}}
-.title{fill:${GREEN};stroke:${DIM};stroke-width:1.3;animation:glitch 7s steps(1) infinite}
+.title{fill:${WHITE};stroke:${GREY};stroke-width:1.3;animation:glitch 7s steps(1) infinite}
 .title .b{stroke:none}
 .title path{fill:none}
 .col{animation:wipe 14s ease-out infinite both}
@@ -223,10 +230,10 @@ function matrix(lang) {
 @keyframes glitch{0%{transform:none}86%{transform:translate(7px,0)}86.6%{transform:translate(-5px,1px)}87.2%{transform:none}93%{transform:translate(3px,0)}93.4%{transform:none}}
 .scan{animation:scan 3.8s linear infinite}
 @keyframes scan{from{transform:translateY(0)}to{transform:translateY(140px)}}
-.sys{font-family:${MONO};font-size:30px;font-weight:700;fill:${GREEN}}
-.tag{font-family:${MONO};font-size:${tagSize}px;fill:${GREEN}}
+.sys{font-family:${MONO};font-size:30px;font-weight:700;fill:${WHITE}}
+.tag{font-family:${MONO};font-size:${tagSize}px;fill:${WHITE}}
 .anar{animation:pulse 3.2s ease-in-out infinite}
-@keyframes pulse{50%{opacity:.45}}
+@keyframes pulse{50%{opacity:.7}}
 .frame{opacity:0;animation-name:frame;animation-timing-function:steps(1);animation-iteration-count:infinite}
 ${life.css}
 .blink{animation:blink 1s steps(1) infinite}
@@ -239,20 +246,21 @@ ${life.css}
 <radialGradient id="hush" cx=".5" cy=".5" r=".5"><stop offset=".55" stop-color="#000" stop-opacity=".86"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
 <radialGradient id="vig" cx=".5" cy=".5" r=".7"><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".8"/></radialGradient>
 <filter id="glow" x="-20%" y="-40%" width="140%" height="180%"><feGaussianBlur stdDeviation="2.6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-<linearGradient id="beam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${PALE}" stop-opacity="0"/><stop offset=".5" stop-color="${PALE}" stop-opacity=".22"/><stop offset="1" stop-color="${PALE}" stop-opacity="0"/></linearGradient>
+<linearGradient id="beam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${WHITE}" stop-opacity="0"/><stop offset=".5" stop-color="${WHITE}" stop-opacity=".22"/><stop offset="1" stop-color="${WHITE}" stop-opacity="0"/></linearGradient>
 <clipPath id="titleArea"><rect x="${n(x0 - 4)}" y="${y0 - 4}" width="${n(TITLE[0].length * cw + 8)}" height="${TITLE.length * ch + 8}"/></clipPath>
 ${tag.defs}
 </defs>
 <rect width="${W}" height="${H}" fill="#000"/>
 <g mask="url(#m)">${rain(rand, W)}</g>
 <ellipse cx="${W / 2}" cy="${y0 + 90}" rx="${W * 0.47}" ry="150" fill="url(#hush)"/>
+<ellipse cx="216" cy="${y0 + TITLE.length * ch + 68}" rx="190" ry="88" fill="url(#hush)"/>
 <ellipse cx="${W / 2}" cy="402" rx="${W * 0.4}" ry="34" fill="url(#hush)"/>
 <g class="title" filter="url(#glow)">${blockTitle(x0, y0, cw, ch)}</g>
 <g clip-path="url(#titleArea)"><rect class="scan" x="${n(x0 - 4)}" y="${y0 - 30}" width="${n(TITLE[0].length * cw + 8)}" height="30" fill="url(#beam)"/></g>
 <g filter="url(#glow)">${Array.from(system)
     .map((c, i) => `<text class="sys" x="${n(sysX + i * sysCw)}" y="${y0 + TITLE.length * ch + 52}" text-anchor="middle">${c}</text>`)
     .join("")}</g>
-<g class="anar" transform="translate(148 ${y0 + TITLE.length * ch + 42})" fill="none" stroke="${GREEN}" stroke-width="3" filter="url(#glow)"><circle r="26"/><path d="M-16 20L0 -24L16 20M-9 4H9"/></g>
+<g class="anar" transform="translate(93 ${y0 + TITLE.length * ch + 8}) scale(0.142) translate(-120 -130)">${logo()}</g>
 ${life.svg}
 ${tag.body}
 <rect width="${W}" height="${H}" fill="url(#vig)"/>
@@ -322,9 +330,16 @@ ${lines.join("\n")}
 `;
 }
 
+/** Written anew; the record of its origin (C2PA) that is in the file stays as it is. */
+function write(name, svg) {
+  const file = path.join(OUT, name);
+  const record = existsSync(file) ? /<metadata><c2pa:manifest>[^]*?<\/metadata>/.exec(readFileSync(file, "utf8"))?.[0] : undefined;
+  writeFileSync(file, record ? svg.replace(">", ' xmlns:c2pa="http://c2pa.org/manifest">').replace("</svg>", `${record}</svg>`) : svg);
+}
+
 for (const lang of ["en", "tr"]) {
   const suffix = lang === "en" ? "" : "-tr";
-  writeFileSync(path.join(OUT, `matrix${suffix}.svg`), matrix(lang));
-  writeFileSync(path.join(OUT, `ethos${suffix}.svg`), ethos(lang));
+  write(`matrix${suffix}.svg`, matrix(lang));
+  write(`ethos${suffix}.svg`, ethos(lang));
 }
 console.log("Wrote matrix.svg, matrix-tr.svg, ethos.svg, ethos-tr.svg in docs/images.");

@@ -11,9 +11,12 @@ import { ManagerEye } from "./components/ManagerEye.tsx";
 import { HandBackAll, tasksWithPerson } from "./components/PersonControl.tsx";
 import { useEyeOverview } from "./eyeOverview.ts";
 import { ProposalsDialog, ProposalsStrip } from "./components/Proposals.tsx";
+import { CloudDialog, LeadNote } from "./components/Cloud.tsx";
+import { Locked } from "./components/Locked.tsx";
 import { SettingsDialog } from "./components/Settings.tsx";
 import { TaskDrawer } from "./components/TaskDrawer.tsx";
 import { PromptsDialog, TaskEditorDialog } from "./components/TaskEditor.tsx";
+import { TestTag } from "./components/TestTag.tsx";
 import { Tour } from "./components/Tour.tsx";
 import { PlanEditContext, type PlanEditing } from "./editing.ts";
 import { Workspace } from "./components/Workspace.tsx";
@@ -59,6 +62,7 @@ export function App() {
     | "export"
     | "agent"
     | "settings"
+    | "cloud"
     | "runner"
     | "task"
     | "prompts"
@@ -107,13 +111,13 @@ export function App() {
       const text = `${a.projectName ? `${a.projectName}: ` : ""}${what}`;
       toast(text, a.event.type);
       if (a.event.source !== "ui" && "Notification" in window && Notification.permission === "granted" && document.hidden) {
-        new Notification("AI Tracking System", { body: text });
+        new Notification(desktop?.test ? "TEST · AI Tracking System" : "AI Tracking System", { body: text });
       }
     },
     [t, toast],
   );
 
-  const { projects, loaded, detail, live, refresh, runners } = useTracker(selected, onActivity, (m) => toast(localError(m, t), "failed"));
+  const { projects, loaded, locked, detail, live, refresh, runners } = useTracker(selected, onActivity, (m) => toast(localError(m, t), "failed"));
   // Every project a manager runs, for the tabs of the eye on the board (the desktop app's eye window keeps its own).
   const eyeProjects = useEyeOverview(projects, t, !eyeWindow);
 
@@ -255,6 +259,16 @@ export function App() {
     setDialog("runner");
   };
 
+  if (locked) {
+    return (
+      <I18nContext.Provider value={{ t, lang }}>
+        <div className="locked-page">
+          <Locked />
+        </div>
+      </I18nContext.Provider>
+    );
+  }
+
   return (
     <I18nContext.Provider value={{ t, lang }}>
       <PlanEditContext.Provider value={detail?.project ? planEditing : null}>
@@ -263,6 +277,7 @@ export function App() {
           <div className="brand">
             <img src="/favicon.svg" alt="" />
             {!collapsed && <span className="brand-name">{t("appName")}</span>}
+            <TestTag />
             <button
               className="icon-btn side-toggle"
               onClick={() => setCollapsed(!collapsed)}
@@ -407,6 +422,7 @@ export function App() {
                           {counts.done}/{counts.total}
                         </b>
                       </span>
+                      {model && <LeadNote model={model} />}
                     </div>
                   )}
                   <span className="spacer" />
@@ -760,8 +776,10 @@ export function App() {
             setDialog(null);
             setTouring(true);
           }}
+          onCloud={() => setDialog("cloud")}
         />
       )}
+      {dialog === "cloud" && <CloudDialog onClose={() => setDialog(null)} onInfo={(m) => toast(m, "done")} />}
       {dialog === "paste" && detail && <PasteDialog projectKey={detail.key} onClose={() => setDialog(null)} />}
       {dialog === "export" && detail?.project && (
         <ExportDialog

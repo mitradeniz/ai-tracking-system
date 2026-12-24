@@ -1,0 +1,328 @@
+# Cloud security
+
+The cloud version lets a phone and other computers make a computer run AI chats with full access.
+The design keeps the hub, the one part on the internet, from being able to do that by itself.
+
+## What protects what
+
+| threat | what stops it |
+|--------|---------------|
+| The hub is taken over | It cannot make a computer run anything: commands are signed by the sending device and checked by the computer against keys **it** trusts. It cannot add a key to that list either: a new key is trusted only when the person types, on that computer, the code the new device shows (made from the device's own key, 80 bits, so the hub cannot offer another key for it), or by an approval signed by another computer or a strong key that the computer already trusts. It cannot read tasks, conversations or commands, nor show the phone a false board: content is encrypted for the devices the person approved and signed by the computer that wrote it (the phone takes none from another phone). What it can do: delay or drop messages (a revocation too), hold back news (the phone shows when the board was written), see who, when and how much, tell two computers that each of them manages a project, and give a wrong time: the computer then warns of its own clock on the screen, and no check goes by the hub's time. |
+| A session token is stolen | It gives the hub's own view: closed content, sizes and times (until it expires, 12 hours, or the device is revoked; an open stream ends with it). It does not allow reading content or sending a command: the hub checks that a command is signed by the session's own device, and the computer checks it again. Nor does it allow putting something in the place of a document: the hub checks the signature of documents and events too, and takes no revision again that it still has. Readers leave out one that is older than what they saw. |
+| A phone or laptop is lost | Revoke it from a computer (or from a phone with a strong key): the hub ends its sessions, its streams and what it has begun, and takes nothing from it any more; with it go the devices it let in, and those they let in. Only the device you revoke it from stays, whoever let that in. Computers drop its key and every key it approved, at once or when they are next on. Whoever has a lost computer's key *and* the hub can make a device that was off drop the others too, never let one in: type the codes again there. What is published from then on is encrypted with a new key that it does not get, whatever the hub says about who had the old one ([how](#who-has-a-content-key)); what it could read before, it may have kept. The keys a phone signs with live in the Secure Enclave / Android Keystore and are not exportable. So does the key that opens what is closed for it, but not on Android 12: there it is in the app's own folder, closed with a key from the Keystore ([why, and what that risks](#android-12-the-encryption-key-is-in-the-app)). |
+| A captured envelope is sent again | Each has a unique id and expires within 5 minutes; verifiers remember ids until they expire. A computer writes a command's id down before it runs it, so a restart does not make it run again. No approval, old or new, brings back a device that was taken out; only the person does. |
+| The hub makes a computer say "refused" for a command that it then lets run, or tells one reader something else than another | A computer signs an answer only for a command whose signature it checked and whose id it has used up, so what it says stays true. A signed payload is taken only when it can be read in one way: the hub, the computers and the phone refuse the same ones ([protocol](protocol.md#envelope)). |
+| A device signs something broken, to stop the computers that trust it | Each record of the hub's list is checked by itself; a broken one is passed over. An encryption key counts only when it is a point on the curve, so no device can keep the content of the others from being closed. |
+| The clocks of two devices differ | A revocation is stronger than an approval, whatever the times in them, and counts at once ([protocol](protocol.md#trust)). |
+| Somebody has the unlocked phone, or its key | They can do what the phone can: read, answer, write, stop. They cannot let a device of their own in, nor take the person's computers out: approving and revoking others takes a computer or a *strong* key. The hub refuses it and writes the try into its audit log; each computer, and each phone for its own list, checks it again, so a hub that was taken over changes nothing about it. The phone can take itself out. |
+| A phone passes for a computer | A device says itself what it is, and the hub could change that. So the person confirms "it is a computer" when they type its code (a box that is never ticked by itself); without that it is not let in. If the hub calls a computer a phone, it is not let in as a computer either. |
+| A high-risk command (raising a chat's access) | Only from a *strong* key: one that asks for Face ID or a fingerprint every time it signs. A key that is not strong cannot approve one that is. |
+| An answer from the phone reaches another question than the person read (the hub holds it back, or a chat changes its question meanwhile) | An answer names its question by an id made from what was asked, with which options and when. The computer compares it with what waits now and does nothing when it is gone; of two answers that come at once, the second finds the question closed. |
+| An answer gives a chat more than it has ("yes" to a command it may not run, the full access warning) | Marked `strong` by the computer: only from a *strong* key, like raising a chat's access, and offered only with exactly what it allows. Whether a key is strong is what this computer noted when it was approved, not what the command says. Words from the phone or from a chat never pick an option in a Terminal window: a text with the app's own mark for that is refused, in `task.answer` and in `task.reply`. While a chat asks for a right, it takes words too only from a *strong* key, whichever of its tasks or questions they are about ([a gap](#what-the-review-left-open) with *Full authority* on). |
+| What somebody writes to a chat with the phone's everyday key, or notes when putting a task off, is taken by the manager for the person's full word | The computer keeps with the task which key the words came with, and says so where the manager reads them. In a look nobody asked for, the app then gives no right and approves nothing on that task, whatever the manager answers ([how](#the-phones-two-keys)). |
+| Two projects on the computer have one id on the hub (a copied plan) | Neither goes to the hub and no command for that id is done, until the person gives one another id: Settings → Cloud names them. |
+| A text from the phone or the manager is taken for a command by the chat's CLI (some signs at its start are commands there, `@name` attaches a file) | The computer passes it on as words: with "Message: " in front when it starts with anything but words, without control characters, and with `@name` quoted, so that the chat opens a file only with its own rights. A text that starts with `-` is no option of the CLI. In a Terminal window and in the background. |
+| A chat writes a harmless question whose option does something else (presses *Yes* in its own Terminal window, asks for more than it says, hides a part with invisible characters) | A window's options are offered only when the app reads that very question, option by option, in the window. The right that is asked for stands on a line of its own; when a part of it is cut, hidden (characters nobody sees, a long gap) or taken out, no option is offered. Changing what an option tells the chat gives the question another id. |
+| A text somebody left in the input line of a chat's Terminal window (a single `!` is enough) makes a command of the next message, or is sent with it | The computer looks at that line first, puts the text aside, and presses Enter only when the line shows the message alone; else the message is not sent, with the reason (`inputline.ts`, `windows.ts`). Somebody typing there in the very instant between that look and Enter is not caught. |
+| A chat writes a password, a key or a folder into its words | They go to the phone closed, so the hub cannot read them; before that, what looks like one is taken out of the board and of what the manager writes (`words.ts`). It is found by how it looks, so not every one is. Events carry no words at all ([protocol](protocol.md#events)). What the person writes to the manager is not cleaned: a password typed there can be read on every device this computer trusts. |
+| Someone registers devices | Registration is rate limited per address, and of the 20 devices that may wait at a time 5 may come from one address (a whole network, in IPv6). Strangers with many addresses can take all 20; a new device still finds a place where another one of yours is signed in from, at home on the same Wi-Fi for example. a new device waits (10 minutes) until an active device approves it with the code on the new device's screen. The first device needs the one-time setup code the hub writes to its data folder. |
+| Its settings on a computer are changed | `trust.json` and `policy.json` are read again before each command, so taking a key out or allowing less counts at once, without a restart. What the computer publishes is closed anew, without the key that was taken out, within about 10 seconds, also when `aitrack cloud untrust` did it in Terminal: that waits for the app when it is changing the list, reads the list again afterwards, and says so if the device is still in it. A trust list that cannot be read trusts nobody and is not replaced by itself: it holds who was taken out ([protocol](protocol.md#trust)). A policy file that cannot be read, or has a field the app does not know, allows nothing but a ping, and nothing is published until it is repaired; a command that came with a later version is taken only when the file names it. Settings for the hub (`config.json`) that cannot be read count as set up and not connected: the computer leaves projects to another one that wants them, and Settings → Cloud, `aitrack cloud status` and the log say what to do. A project that `policy.json` leaves out is not published either ([protocol](protocol.md#which-projects-go-out)). |
+| A chat is tricked (prompt injection) or makes a mistake | Not the hub's job: see the plan (a separate macOS user for chats, a narrow GitHub token, protected `main`, no production secrets on the computer). Until then a chat with full access can get this computer's keys like any program of the same user, also out of the Keychain ([below](#where-a-computer-keeps-its-keys)), and act as this computer towards devices that trust it. |
+
+## Who has a content key
+
+A computer closes what it publishes with a content key per project, gives that key to the devices it
+trusts, and makes a new one as soon as a device that has it is not trusted any more. So it has to know
+who has it, and it does not ask the hub:
+
+- **It writes a device down before the key goes out** (`keys.json`, on the disk first). If that cannot be
+  written, no key is sent. What the hub answers, or that it answers nothing, changes nothing about it.
+- **The list only grows**, until there is a new key. The hub's own list decides what the hub is sent again
+  (it may have been restored from a backup), and can add a device to the computer's list, never take one off.
+- **The trust list is read again after each sending**, so a hub that takes its time does not get anything
+  closed with the old key for a device that was taken out meanwhile.
+- **Keys of versions before this one are not used any more**: they noted what the hub said. Each project gets
+  a new key at the first start, and the devices that are trusted then get it by themselves.
+
+What stays: a hub can hold back a *revocation* that was made on another device; this computer then goes on
+trusting the device until it hears of it. Taken out on this computer, it counts here at once.
+
+## Where a computer keeps its keys
+
+A computer has a key it signs with, one that content is encrypted to, and the content keys of its
+projects. Whoever has them is that computer to the hub and to the devices that trust it.
+
+| | device keys | content keys (`keys.json`) |
+|---|---|---|
+| the desktop app on a Mac | the login Keychain, item *AI Tracking System* | the file, closed with a key from that item |
+| Linux, and `aitrack` before the app ran | `device.json`, readable by its user only (0600) | the file, 0600 |
+
+The app moves old files by itself when it starts (`device-key.ts`). The keys go into the Keychain and are
+read back and compared; only then `device.json` is replaced, in one step, by a note that names the item.
+Cut short anywhere, the keys are where the file says, and the next start finishes the move. When the
+Keychain refuses, the file stays and works as before. Settings → Cloud says where the keys are, under this
+computer's code; so does `aitrack cloud status`.
+
+**What the Keychain protects from**
+
+- Copies of the folder: a backup, a synced or shared folder, an archive sent to somebody, a disk that is
+  read without the login password. The note alone is worth nothing, also on another Mac.
+- A chat or a tool that reads the files of `~/.aitrack`, by mistake or because a text told it to, and with
+  that puts the keys into a conversation, a log or a commit.
+
+**What it does not protect from**
+
+- **A program that runs as the same user and wants the keys.** It can ask the system for them exactly as
+  the app does, `security find-generic-password -w`, and macOS shows no question while the Keychain is
+  unlocked, which it is while the person is logged in. A chat with full access is such a program. Against
+  it this is a step more, not a wall. The wall is a separate macOS user for the chats (not done yet).
+- Somebody at the unlocked Mac, an administrator, malware.
+- What was copied before the move. The old file is removed, not overwritten, and older backups (Time
+  Machine) still hold it. If that matters: revoke this computer from another device, delete
+  `~/.aitrack/cloud/device.json`, and connect it again; it is a new device then.
+
+**Why `security` and not Electron's `safeStorage`.** `safeStorage` ties the secret to the program that wrote
+it. That sounds stronger, but the app is built and signed on the person's own Mac without a certificate,
+so for macOS each update is another program: tried with two builds of the same small program, the second
+was refused what the first had put there. Each update would ask for the login password, and a *Deny* would
+leave the computer without its key. `aitrack cloud …` could not read it at all. And it would not be the wall
+either: the packaged app can be started to run any script as itself (`ELECTRON_RUN_AS_NODE`), and the app's
+own key is a file of the same user. With a Developer ID certificate this is worth another look.
+
+**Good to know**
+
+- A locked Keychain: macOS asks for its password when the app starts. Without it the hub stays off, the
+  screen says why, and no new key is made. Unlock it and restart the app. Until then this computer does
+  not manage a project that another computer wants, as when the hub cannot be reached.
+- The screen tells four cases apart, by a fixed word from the computer's own code (`problem` in
+  `GET /api/cloud`) and never by a text: `key-locked` (unlock, restart, the same device), `key-missing` and
+  `key-damaged` (only a new key helps: the button *Connect as a new device*), and `key-failed` (anything
+  else: restart, delete nothing). What the hub answers cannot become one of them, so a hub that was taken
+  over cannot make the screen offer to give the key up. That the Keychain
+  is locked is told from how `security` ends: 36 was measured with a locked one, 29, 51 and 128 are
+  macOS's codes for the same (a question that is not allowed, a wrong password, *Cancel*).
+- *Connect as a new device* asks once more, then `POST /api/cloud/new-key` (with the app's control token, like
+  all of this screen). The server reads the key again at that moment and goes on only when it is missing or
+  damaged: a key that is sound, locked away or not readable for an unknown reason stays, whatever the screen
+  showed (409). `device.json` is not deleted but renamed to `device.json.<time>.old` in the same folder, and
+  no older one is written over. No item of the Keychain is changed; the new key gets one of its own. The
+  computer then registers at the hub and waits for approval, as any new device. A set-aside file can still
+  hold (part of) the old key when the keys were in a file: delete it when it is of no more use. To go back,
+  when the old item turns up in a backup: quit the app and give the file its old name again.
+- After *a new device*: the old one stays on the hub until another computer revokes it. Do that when its key
+  is lost; not when the folder was copied, because then the old one is the other Mac, which still works.
+- Over SSH the login Keychain is usually locked: `security unlock-keychain` first.
+- An older version of the app does not know the note: it reports that the key file cannot be read, and
+  makes no new device. To go back for good, connect the computer again.
+- The item stays when the app or its folder is deleted: remove *AI Tracking System* in Keychain Access.
+- The test version (`npm run desktop:test`) keeps its keys in a file, so a try-out leaves nothing in the
+  person's Keychain. `AITRACK_KEYCHAIN=<file>` names a Keychain made for a try-out.
+
+## The hub
+
+- Go standard library only: no third-party code on the internet-facing part. Tests and `govulncheck` run locally: `npm run test:hub`, `npm run audit:hub` (no CI runners).
+- Runs as a static binary on a distroless, non-root image with a read-only root file system and no
+  capabilities, behind Caddy (HTTPS). Only Caddy's ports are open to everyone. The way in to
+  manage the server (SSH) is never left open to the internet; [Running the hub](deploy.md) says how to restrict it.
+- Data in plain files under one folder (0700/0600): events and document revisions are appended, a
+  line whole or not at all (also when the disk is full), and read from there: memory holds only where they are. The
+  events of a request are one write, and what a crash leaves of the last write is dropped at the start. Damage in
+  anything before it is not passed over: the hub does not start, and says in which file;
+  devices, projects and the keys of each project are written whole and renamed into place. An audit log records sign-ins,
+  approvals, revocations and commands (who, what, from where), never a token or the setup code. What
+  somebody does who is not signed in (registers, is refused) has a log of its own (`audit-open.jsonl`), so that it
+  pushes nothing out of the other. Each log keeps its last 4 to 8 MB, in two files. Of what a device can do over and
+  over (sign in, send commands, try what it may not) the log takes 30 entries of a kind at once and then one a minute,
+  each with how many were left out (`more`); approvals and revocations are always written.
+- Limits: request size (16 KB without a session, else 1 MB, events 4 MB, documents 8 MB), 500 events or 200 keys per
+  request, read entry by entry and no further than that, 128 KB per event,
+  6,000 events of a device at once and 3,000 a minute,
+  images 8 MB, a day at most and 200 at a time,
+  rate limits per address (open endpoints) and per device, 200 waiting commands from one device to another,
+  what a device may have open, waiting or on its way at a time, counted as the memory it takes,
+  security headers (CSP `default-src 'none'`, `nosniff`, `DENY` framing, `no-store`, HSTS behind TLS).
+- **What it keeps has an end**, per project and in all, and the oldest makes room
+  ([the numbers](protocol.md#what-the-hub-keeps)). A device that is in can still push out old copies and use up room
+  until it is taken out; it cannot use up the server, and the last revision of a document stays.
+- **Taking a device out waits for nothing the hub writes.** The list of devices has a lock of its own, so a device
+  that keeps the hub busy is out as soon as the list is saved, and of what it still has waiting nothing is done. What
+  is on its way to the disk at that very moment, one write at most, may get there. The other devices hear of it, and
+  the person has the answer, before the keys that were given to it are dropped; what a crash leaves of those is left out
+  when the hub starts. A device taken out a second time takes nobody along.
+- **Saving keys holds up only keys**, and the making of a project. Each project has a file of its own for them, so
+  that a device with as many keys as it may give has no more written for one than what that project has. Events, documents,
+  leases and whoever reads wait for none of it.
+- **Whoever does not read does not fill its memory.** Events and commands are read when they are sent, what else waits
+  for a stream has a limit, and a stream that is not read for a minute ends. A device can hold about 64 MB with its streams and
+  requests and 16 MB with its commands, whatever it does. A request counts four times its size, or the size of its
+  answer, and takes about that also when it is refused: tests measure it with the largest requests, well-formed ones
+  and others. Only the content of one signed record, 64 KB at most, can take about 2 MB for the moment it is read.
+  The keys it gave, 4,000 with up to 4 KB each, stay in memory as long as the hub keeps them.
+  That is for each device: whoever may let others in can bring more of them.
+- **Only a computer manages a project and writes its documents.** A phone does not get the lead, nor does its asking
+  count as another computer that waits. Which device is a computer is what the one that let it in signed.
+
+## The phone's two keys
+
+An Android phone has one key for every day and, when the person sets it up, a second one for what is risky.
+
+| | everyday key | fingerprint key (*strong*) |
+| --- | --- | --- |
+| Asks for the person | never | at **every** signature, by a fingerprint |
+| Signs | answers in words, ordinary options, messages, stopping, starting, putting off, looking | an option that gives a chat a right, a message to the manager or a change of one when the person chooses *With my fingerprint*, approving a device, removing a device, `access.set` (no computer does it yet, so the app does not offer it) |
+| A message to the manager | is read and answered; what gives a chat a right, changes a setting, adds or removes a chat or approves work stays a question for the person | counts like one written at the computer |
+| Words to a chat, a note when putting a task off | reach it, marked for the manager: until the person says something there that counts in full, it gives that task no right and does not approve it by itself | count like those written at the computer |
+| Ends | when the phone is taken out | also when a fingerprint is added to the phone, or all are removed |
+
+- **The computer enforces it, not the phone.** For the hub and the computers the second key is a device of its own, with
+  its own code, that the person approves with the box "asks for Face ID or a fingerprint each time". Something
+  risky signed by the everyday key is refused by the computer (`strong`), whatever the app on the phone shows or does.
+- **It holds for what is asked of the manager too.** The computer notes with each message whether the key that signed it is *strong*,
+  and the app decides by that what it carries out of the manager's answer, action by action (`ACTION_KEYS` in
+  `packages/server/src/runners/supervisor.ts`; an action that is not in that list is not done). It does not depend on what
+  the manager makes of the message. Messages of different strength are never read in the same look; one that is changed counts as
+  the key that changed it last; the strength stays with it when a look is stopped or fails. The person's standing notes
+  are not dropped for the everyday key, and what such a message leaves in the manager's memory is marked there.
+- **The Android Keystore enforces the fingerprint, not the app.** The key is made with
+  `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG)`: each use has to be unlocked on its own, for exactly the
+  data that is signed. The phone's PIN does not do, so somebody who knows only the PIN cannot sign. They could add
+  a fingerprint of their own, and that ends the key (`setInvalidatedByBiometricEnrollment`). It cannot be exported.
+- **What is signed is said** in the system's dialog: the project, the chat, the sort of right, the answer and the command;
+  or the device's name and code, what it is, and whether it is strong, for a computer too. What the dialog may have no room for
+  is shown whole on a page of the app first (on Android 12 it has one line for all of that and cuts the rest, so there a command is
+  always read on the page). Letters are counted as wide as Android's own font has them; a text with a script that was not measured is
+  always read on the page. The time of what is signed starts after that.
+- **A message to the manager is signed as it was shown.** Characters that nobody sees (control characters, turned writing
+  directions, tag letters, empty letters, signs for a look or a joint that change nothing) are taken out before the message is shown
+  and signed, and every other blank is a plain space. What a chat asks is cleaned in the same way where the phone reads the board. A long one is read whole on the page; the
+  dialog then says how it begins. Images are said by their number; they are the ones above the message.
+  They leave the phone only after the finger, and the signature names each one with its key, so they cannot be exchanged on the way. A
+  message with images is signed for 5 minutes and not for 2, as they go first; one that takes longer is not sent.
+- **The choice is the person's, message by message.** *With my fingerprint* is off when the app starts, and then stays as the
+  person left it in that project. A message sent with it and changed without it counts as an everyday one again.
+- **What a device is comes from the phone's own list**, from the approvals that a device it trusts has signed, not from the
+  hub's list. A device that is not in it is shown as unknown, with its code only, which is made from its key. (A device's name is
+  one the hub gave, to the phone or to the computer that let the device in. One that looks like a
+  device's code is not shown, however it is taken apart. Of any other at most 15 letters and digits are: a code has 16.)
+- **What the person took out on the phone is out there at once**, with those it had let in, also when the hub says that it is
+  done and then leaves the signature out of its list. The same goes for the fingerprint key itself: when it is turned off, the
+  devices it had let in go here with it. The settings name them before.
+- **A long list of devices has an end for the phone.** It looks at 500 of the hub's list at most, first at those it knows itself, then at
+  the active ones, the newest first, and last at those that are out. The signature of an approval is checked once each time the list is read.
+- **An answer belongs to the command this phone signed.** The phone goes by the id in its own signature, not by the one the hub says
+  back, so an old "done" does not pass for an answer to a new command. The id is noted before the command leaves the phone. Each notice about a
+  command names it, and stands by itself: "done" for one never takes the place of "not known" or "not done" of another. An answer that
+  comes after the app has stopped waiting is told with the time of the command, and only while the person has asked for nothing else or the notice that nothing is
+  known of it still stands. Six minutes after a command its id is forgotten.
+- **What the hub says about sending is not how it went.** When the hub breaks off or reports a fault, the app waits a little for the
+  computer's answer and then says that it is not known. When the hub says that it did not take a command, the app says that this is only the
+  hub's word, and to look before trying again. The same goes for a device that is let in or taken out: once that is signed, the app says that it is
+  not certain, and to look at the list on a computer. The fingerprint is not asked for only to hear how a command went.
+- **The hub's words are not shown.** When it refuses, the app says so in a sentence of its own. An id that is not one of a project is left
+  out, and a project's id is shown only after a board of it was opened.
+- **What a chat asks is never replaced.** The app says the computer's own reasons ("stopped", "usage limit") in the phone's
+  language only when the text is exactly one of them.
+- **The hub's word alone deletes no key.** The phone deletes its fingerprint key when it has the signature of a device that may
+  take it out. When the hub only says so, the key stays, the settings say it, and the person can delete it there.
+- **No other app draws over this one** while it is open (`setHideOverlayWindows`): not over a code, nor over what is approved.
+- **Not confirmed means not sent**: nothing leaves the phone, and nothing is tried with the other key.
+- **Only "class 3" biometrics** count, Android's strongest class. Face unlock on most phones is not in it. A phone without it
+  says what cannot be done there and that the computer does it; everything else works.
+- **Two fingerprints at the first use.** The hub takes a command only in a session of the key that signed it, so the key
+  signs in first. The dialog says that this one does nothing yet. The session lasts for hours, while the app runs.
+
+What it does not do:
+
+- **The computer cannot check that the key really asks for a finger.** It is the person's word, given with the box when they
+  approve it. A changed app could register a key that asks nobody. (Android can attest how a key was made; the protocol
+  has no place for that yet.)
+- **The manager's own decisions are not the message's.** What the person let the manager do by itself (*Full authority*, *Full
+  automation*) it goes on doing in the looks nobody asked for. It is told there that a message without a fingerprint is no
+  reason for any of it, but what it reads can influence an AI. Who does not want that leaves these settings off.
+  For a task the person last wrote about with the everyday key, the app itself holds it back: rights, approving and merging
+  wait for the person there, and on a task those words name; settings and chats too, while the manager still reads the words.
+  It ends when the person writes to that chat at the computer or with the fingerprint, names the task to the manager that way, or
+  the task is done. Picking one of a question's options does not start it: those are the chat's words. What a chat
+  itself says after it read such words is the chat's, as always.
+- **An image is not looked at by the dialog.** It says how many go; what is written in a picture reaches the manager with the message's strength.
+- **A taken-over phone** (malware with the system's rights) can show one thing in the dialog and have another signed. It
+  still needs the person's finger for each one.
+- When the phone is taken out and the person does not confirm for the second key, that key is deleted on the phone and
+  stays in the list on the hub until it is removed on a computer. Nobody can sign with it.
+
+### Which build is on the phone
+
+- **The release build, signed with the person's own key** (`mobile/release.sh`). A debug build lets a program on a computer that the phone allows for USB
+  debugging into the app: its files, its memory and its everyday key. The release build does not, has no trial screens, and
+  speaks only https.
+- **The signing key is the person's.** It is not in the repository, and the build knows neither the key nor its password: Android's signing tool asks for it. Whoever has both
+  can make an app that the phone takes for an update of this one, with everything the old one had.
+- **USB debugging is turned off before the phone is paired.** While it is on, an allowed computer can read the screen, press buttons and
+  install apps, whichever build is there. The app does not look whether it is on.
+- **Another key is another app for Android:** the old one is taken out and uninstalled, and the phone is paired again.
+  [The steps](../../mobile/README.md#on-your-own-phone).
+
+### Android 12: the encryption key is in the app
+
+A phone has another key besides those it signs with: the one that *opens* what is closed for the phone.
+
+| | keys it signs with | key that opens |
+| --- | --- | --- |
+| Android 13 and newer | Android Keystore | Android Keystore |
+| Android 12 and 12L | Android Keystore | the app's own folder, closed (AES-256-GCM) with a key that is in the Keystore |
+| Android 13 and newer, updated from 12 with the app paired | Android Keystore | as on Android 12, until the phone is paired again |
+
+- **Why.** Android 12's Keystore has 15 places for work under way. On phones whose key hardware is older than KeyMint, each use of
+  a key like the one that opens takes a place and never gives it back. When all are gone, no app on the phone can use its keys until
+  a restart. This happened on a real phone. The key that closes the file does not have this fault.
+- **What still holds.** The keys the phone signs with cannot be exported on any version, so nobody can take them away and
+  send commands as this phone. The folder is never in a backup, and a copy of it alone opens nothing.
+- **What is left as a risk.** While the app uses the key, it is in the app's memory. Somebody who controls the running app (a rooted
+  phone, malware with the system's rights) can copy it, and then read elsewhere what is closed for this phone, until the phone is
+  taken out. Where the key is in the Keystore they could use it on the phone, but not take it away.
+- **Pairing once more.** A phone with Android 12 that was paired before this change has a new key that opens, and computers keep the
+  one they noted first: *Remove this phone* in the app, then pair it again.
+- **After an update from Android 12 to 13** the phone goes on with the key it has, and nothing has to be paired. A new key in the
+  Keystore would open nothing: computers keep the one they noted, and the person would not see why. The price: **on Android 13 and
+  newer too, that phone's key is in the app's memory while it is used**, with the risk above. To move it into the Keystore,
+  use *Remove this phone* in the app and pair it again. Tested with a stand-in for the Keystore (`PhoneCryptoTest.kt`), and on an Android 15
+  emulator with its real Keystore, where the app was first made to act as on Android 12. An update of Android itself was not tried.
+
+## What the review left open
+
+A separate AI chat reviewed the code in four rounds in December 2026. After the last one, on 24 December, nothing that it rated critical or
+high was open. This was, and stays here until it is closed.
+
+The one point of medium weight, about two commands from the phone under way at once, is closed since, and so are the phone's small ones about
+long lists of devices, approvals, fingerprints and names. These small ones are open:
+
+- **With *Full authority* on**, the holds on words from the phone's everyday key have gaps: they can reach a chat that asks for a right, and
+  the manager is not always held back on a task that they name. Who wants to lean on these holds leaves *Full authority* off.
+- **The hub's list of devices has no end.** Devices that were taken out stay in it, and a computer that you let in can make it large. Commands that
+  a device had sent before it was taken out are still handed on; the computers refuse them.
+- **The first start of a newer hub on a full disk fails** until there is room; nothing is lost ([before an update](deploy.md#updates)).
+- **When Android ends the app altogether**, nobody rewrites the notifications that are there until it starts again. The lock screen shows none
+  with details even then, but on the unlocked phone they stay, also when the phone was taken out meanwhile.
+- **A project that made room on the hub and is made again** sends no new events to devices that stay connected, until they connect anew. No app
+  shows events.
+
+## Not done yet
+
+- **What the hub still sees**: device names, project ids (from the plan's `project.id`), document names,
+  sizes and times, and that an image went with a command (its size, not what it shows).
+- **Gaps in the events** a device sends are not noticed yet (`seq` is there for it).
+- **A review by a security expert** before anybody else's data goes through a hub. So far only an AI chat has reviewed the code
+  ([what it left open](#what-the-review-left-open)).
+- **Passkeys** for signing in from a browser on the final domain (`aitrackingsystem.com`).
+- **Strong keys on an iPhone**: the iOS part has a key for it that has never been compiled. On Android they work,
+  see [the phone's two keys](#the-phones-two-keys).
+- **The hub's word about who let whom in is only shown.** The apps name the devices that go with one by the hub's own list
+  (`approvedBy`). A hub that lies there can hide a name from the person; whom the computers stop trusting they go on deciding by the signed
+  approvals. *Stop trusting* on a computer names them by that computer's own list, the one that decides it.
+- **When the only computer is lost** and no phone has a strong key, nobody can let a new computer in: start the hub
+  with an empty data folder (it makes a new setup code) and pair the devices again. What the hub had were copies.
+- **A separate macOS user** for chats, and a computer-side limit on folders and access.
+- **Pinning base images by digest** in `hub/Dockerfile` and `deploy/compose.yaml`.
+- **What the trial left open** ([the trial](trial.md#what-it-found-2026-12-23)), with the audit of all packages.
+
+Report a vulnerability: see `SECURITY.md`.

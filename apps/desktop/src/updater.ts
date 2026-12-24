@@ -140,8 +140,8 @@ export async function checkForUpdates(options: { repo: string | null; platform: 
 
 /** Starts the updater in the background. It keeps running after the app quits. */
 export function startUpdate(repo: string, dataDir: string): void {
-  mkdirSync(dataDir, { recursive: true });
-  const log = openSync(path.join(dataDir, "update.log"), "w");
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const log = openSync(path.join(dataDir, "update.log"), "w", 0o600);
   const child = spawn("/bin/bash", [path.join(repo, "update-macos.command")], {
     cwd: repo,
     detached: true,

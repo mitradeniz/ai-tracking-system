@@ -1,12 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { readFile } from "node:fs/promises";
+import { createElement, useState } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { addDevice, Connected, goAlong, newDevice, NoKey, SettingsBroken, revokeDevice, SureNewDevice, SureOut } from "../src/components/Cloud.tsx";
+import { useNow } from "../src/components/Info.tsx";
 import { splitReport } from "../src/components/Markdown.tsx";
 import { tasksWithPerson } from "../src/components/PersonControl.tsx";
-import type { TaskSnapshot } from "@aitrack/core";
-import type { RunSummary } from "../src/api.ts";
-import { translator } from "../src/i18n.ts";
-import { askedIn, askedOfManager, atWork, cardNote, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
-import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy } from "../src/problemActions.ts";
-import { asksWhileWatching, needsYou, waitingForYou } from "../src/waiting.ts";
+import { asksWhileWatching, computeBoard, lastQuestion, PHONE_REPLY, ProjectFileSchema, serializeBoard, WINDOW_ASKS, type TaskIssue, type TaskSnapshot, type TrackEvent } from "@aitrack/core";
+import { waitingNow, type BoardState } from "../../server/src/cloud/board.ts";
+import { ApiError, type CloudDevice, type CloudView, type RunSummary } from "../src/api.ts";
+import { I18nContext, translator, type Lang } from "../src/i18n.ts";
+import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
+import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy, windowPick } from "../src/problemActions.ts";
+import { needsYou, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
 
 describe("permission rules", () => {
@@ -32,6 +38,275 @@ describe("chat messages", () => {
     expect(bare.text).toBe("All set.");
     expect(JSON.parse(bare.report!)).toMatchObject({ task: "T1", status: "blocked" });
     expect(splitReport("Just text with {braces}.")).toEqual({ text: "Just text with {braces}.", report: null });
+  });
+});
+
+describe("the cloud screen when the hub gives nothing", () => {
+  const tr = translator("tr");
+  const connected = { configured: true, enabled: true, status: { connected: true } };
+  const listedAt = "2026-12-23T00:12:00.000Z";
+
+  it("says nothing while all is well, or the hub is off here", () => {
+    expect(cloudNotes({ ...connected, listedAt }, tr, "tr")).toEqual({});
+    expect(cloudNotes({ configured: true, enabled: false, error: "x", problem: "busy" }, tr, "tr")).toEqual({});
+  });
+
+  it("says why it is not connected and that the list is an older one, the reason once", () => {
+    const off = { configured: true, enabled: true, status: { connected: false, error: "fetch failed", problem: "unreachable" as const }, error: "The hub cannot be reached: fetch failed", problem: "unreachable" as const };
+    const old = cloudNotes({ ...off, listedAt }, tr, "tr");
+    expect(old.state).toBe("Hub'a ulaşılamıyor: kapalı olabilir ya da bu bilgisayarın bağlantısı yoktur.");
+    expect(old.list).toMatch(/^Bu liste .+ tarihli; kendiliğinden yeniden denenecek\.$/);
+    expect(cloudNotes(off, tr, "tr").list).toBe("Hub'daki liste henüz okunamadı: yalnız burada güvenilen cihazlar görünüyor.");
+    expect(cloudNotes({ ...connected, status: { connected: false } }, tr, "tr")).toEqual({});
+  });
+
+  it("names the projects that cannot go to the hub because they have one id", () => {
+    const view = { ...connected, status: { connected: true, sameId: ["Demo", "Demo copy"] }, listedAt };
+    expect(cloudNotes(view, tr, "tr").state).toMatch(/kimliği aynı.*Demo, Demo copy/);
+    expect(cloudNotes(view, translator("en"), "en").state).toMatch(/same id.*Demo, Demo copy/);
+  });
+
+  it("says in a task's history when a reply came from the phone without the fingerprint", () => {
+    expect(localMessage(`${PHONE_REPLY}Red`, tr)).toBe("Yanıtın, telefondan parmak izi olmadan: Red");
+    expect(localMessage("Reply sent: Red", tr)).toBe("Yanıtın: Red");
+  });
+
+  it("says with the list what only the list met", () => {
+    const busy = cloudNotes({ ...connected, error: "The hub: too many requests", problem: "busy", listedAt }, tr, "tr");
+    expect(busy.state).toBeUndefined();
+    expect(busy.list).toMatch(/^Hub beklemeni istiyor: bu ağdan kısa sürede çok fazla istek geldi\. Bu liste /);
+  });
+
+  it("keeps a message it has no sentence for", () => {
+    expect(cloudNotes({ configured: true, enabled: true, error: "The hub: something new" }, translator("en"), "en")).toEqual({
+      state: "The hub: something new",
+      list: "The hub's list has not been read yet: only devices trusted here are shown.",
+    });
+  });
+});
+
+describe("a wrong clock on the cloud screen", () => {
+  const MIN = 60_000;
+  const on: CloudView = { configured: true, enabled: true, hub: "https://hub.example.com", name: "Mac", kid: "d_mac", code: "AAAA-BBBB-CCCC-DDDD", status: { connected: true }, devices: [] };
+  const shown = (view: CloudView, lang: Lang) =>
+    renderToStaticMarkup(createElement(I18nContext.Provider, { value: { lang, t: translator(lang) } }, createElement(Connected, { view, busy: false, act: async () => true }))).replace(/&#x27;/g, "'");
+
+  it("is said in both languages, with how much it is off and what to do", () => {
+    const tr = shown({ ...on, clockOff: 10 * MIN - 1000 }, "tr");
+    expect(tr).toContain("Bu bilgisayarın saati hub'ın saatinden yaklaşık 10 dakika ileri.");
+    expect(tr).toMatch(/role="alert".*Sistem Ayarları → Genel → Tarih ve Saat/);
+    const en = shown({ ...on, clockOff: -10 * MIN }, "en");
+    expect(en).toContain("This computer's clock is about 10 minutes behind the hub's.");
+    expect(en).toMatch(/role="alert".*System Settings → General → Date &amp; Time/);
+  });
+
+  it("is gone when the clock is right, and when the cloud is off here", () => {
+    expect(shown(on, "tr")).not.toContain("cloud-clock");
+    expect(shown({ ...on, enabled: false, clockOff: 10 * MIN }, "tr")).not.toContain("cloud-clock");
+  });
+
+  it("stands beside a damaged list of trusted devices, which is said with what to do", () => {
+    for (const [lang, what, how] of [["tr", "Güvenilen cihazların listesi bozulmuş", "ekranındaki kodu aşağıya yaz"], ["en", "The list of trusted devices is damaged", "Type the code on the screen of each device"]] as const) {
+      const html = shown({ ...on, trustBroken: true }, lang);
+      expect(html).toMatch(new RegExp(`role="alert".*${what}.*${how}`));
+      expect(shown(on, lang)).not.toContain(what);
+    }
+  });
+
+  it("is told in minutes, hours or days", () => {
+    const why = (off: number, lang: Lang = "en") => clockNote({ ...on, clockOff: off }, translator(lang), lang)!.why;
+    expect(why(61_000)).toContain("about 1 minute ahead");
+    expect(why(-3 * 60 * MIN)).toContain("about 3 hours behind");
+    expect(why(-3 * 60 * MIN, "tr")).toContain("yaklaşık 3 saat geri");
+    expect(why(400 * 1440 * MIN)).toContain("about 400 days ahead");
+  });
+
+  it("is said once when the hub refuses the computer for it, and never in the hub's own words", () => {
+    const refused: CloudView = { ...on, status: { connected: false, error: "issued in the future", problem: "clock" }, error: "The hub: issued in the future", problem: "clock" };
+    for (const lang of ["en", "tr"] as const) {
+      const t = translator(lang);
+      const both = shown({ ...refused, clockOff: 10 * MIN }, lang);
+      expect(both).not.toContain(t("cloud_problem_clock"));
+      expect(both).not.toContain("issued in the future");
+      // Off by less than a minute, and refused all the same (a sign-in is valid for 30 seconds).
+      expect(cloudNotes(refused, t, lang).state).toBe(t("cloud_problem_clock"));
+      for (const said of ["The hub: expired", "The hub: issued in the future"]) expect(localError(said, t)).toBe(t("cloud_problem_clock"));
+    }
+  });
+});
+
+describe("this computer's key on the cloud screen", () => {
+  const phone: CloudDevice = { kid: "d_p", name: "Phone", kind: "app", state: "active", trusted: { name: "Phone", by: "you" } };
+  const base: CloudView = { configured: true, enabled: true, name: "Mac mini", hub: "https://hub.example.com", devices: [phone] };
+  const show = (view: CloudView, lang: Lang, of: typeof Connected | typeof NoKey = Connected) =>
+    renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(of as typeof Connected, { view, busy: false, act: async () => true }))).replaceAll("&#x27;", "'");
+  const without = (problem: CloudView["problem"], more: Partial<CloudView> = {}): CloudView => ({ ...base, keys: "keychain", problem, error: "ENGLISH TEXT", ...more });
+
+  it("says that the settings are damaged, and what to do, above the form to connect", () => {
+    for (const [lang, what, how] of [["tr", "bağlantı ayarları bozulmuş", "adını aşağıya yeniden yaz"], ["en", "connection settings are damaged", "name again below"]] as const) {
+      const html = show(base, lang, SettingsBroken as unknown as typeof NoKey);
+      expect(html).toMatch(new RegExp(`role="alert".*${what}.*${how}`));
+      const t = translator(lang);
+      expect(localError("This computer's settings for the hub are damaged and cannot be read: x", t)).toBe(t("cloud_configBroken"));
+      expect(localError("The list of trusted devices could not be changed: x", t)).toBe(t("err_cloudTrustList"));
+    }
+  });
+
+  it("says where the key is, under the code", () => {
+    const at = (keys: CloudView["keys"], lang: Lang) => show({ ...base, code: "7Z9C-R8J2-4KQM-X0TB", keys }, lang);
+    expect(at("keychain", "en")).toMatch(/7Z9C-R8J2-4KQM-X0TB.*in this Mac's Keychain/);
+    expect(at("file", "en")).toMatch(/7Z9C-R8J2-4KQM-X0TB.*in a file on this computer/);
+    expect(at("keychain", "tr")).toMatch(/7Z9C-R8J2-4KQM-X0TB.*Mac'in Keychain'inde/);
+    expect(at("file", "tr")).toMatch(/7Z9C-R8J2-4KQM-X0TB.*bir dosyada duruyor/);
+    // Off, or without the hub: still.
+    expect(show({ ...base, enabled: false, code: "7Z9C-R8J2-4KQM-X0TB", keys: "keychain" }, "en")).toContain("in this Mac's Keychain");
+    expect(show({ ...base, code: "7Z9C-R8J2-4KQM-X0TB", keys: "keychain", problem: "unreachable", error: "x" }, "en")).toMatch(/hub cannot be reached.*7Z9C-R8J2-4KQM-X0TB.*in this Mac's Keychain/);
+  });
+
+  it("says in place of the code why the key cannot be read and what to do, each case its own", () => {
+    const cases: [CloudView, Record<Lang, [RegExp, RegExp]>][] = [
+      [without("key-locked"), { en: [/Keychain is locked/, /Unlock the Keychain, then quit the app and open it again/], tr: [/Keychain \(Anahtar Zinciri\) kilitli/, /kilidini aç, sonra uygulamadan çıkıp yeniden aç/] }],
+      [without("key-missing"), { en: [/key is not in the Keychain/, /only connect as a new device.*<button[^>]*>Connect as a new device/], tr: [/anahtarı Keychain'de \(Anahtar Zinciri\) yok/, /yalnız yeni bir cihaz olarak.*<button[^>]*>Yeni cihaz olarak bağla/] }],
+      [without("key-damaged"), { en: [/key in the Keychain is damaged/, /<button[^>]*>Connect as a new device/], tr: [/Keychain'deki \(Anahtar Zinciri\) anahtarı bozuk/, /<button[^>]*>Yeni cihaz olarak bağla/] }],
+      [without("key-damaged", { keys: "file" }), { en: [/The file with this computer's key is damaged/, /<button[^>]*>Connect as a new device/], tr: [/anahtarının durduğu dosya bozuk/, /<button[^>]*>Yeni cihaz olarak bağla/] }],
+      [without("key-failed"), { en: [/key could not be read\./, /Quit the app and open it again.*Do not delete anything/], tr: [/anahtarı okunamadı\./, /çıkıp yeniden aç.*Hiçbir şeyi silme/] }],
+    ];
+    for (const lang of ["en", "tr"] as const) {
+      const reasons = cases.map(([view, said]) => {
+        const html = show(view, lang);
+        for (const s of said[lang]) expect(html, `${lang} ${view.problem}`).toMatch(s);
+        // No empty place for a code, and nothing that needs the key: approving, revoking.
+        const t = translator(lang);
+        for (const k of ["cloud_addDevice", "cloud_revoke", "cloud_problem_unreachable", "cloud_keys_keychain", "cloud_keys_file"] as const) expect(html).not.toContain(t(k));
+        expect(html).toContain(t("cloud_untrust"));
+        // The button only for a key that is lost, and nothing is asked before it is pressed.
+        expect(html.includes(`>${t("cloud_newKey")}</button>`), view.problem).toBe(view.problem === "key-missing" || view.problem === "key-damaged");
+        expect(html).not.toContain(t("cloud_newKey_sure"));
+        // The server's own words only where there are no others.
+        expect(html.includes("ENGLISH TEXT")).toBe(view.problem === "key-failed");
+        // The same before this computer is connected.
+        for (const s of said[lang]) expect(show({ ...view, configured: false }, lang, NoKey)).toMatch(s);
+        return /<strong[^>]*>(.*?)<\/strong>/.exec(html)![1]!;
+      });
+      expect(new Set(reasons).size).toBe(cases.length);
+    }
+  });
+
+  it("offers no new key while there is one, or when only the hub is away", () => {
+    for (const problem of [undefined, "unreachable", "busy", "waiting"] as const) expect(show({ ...base, code: "7Z9C-R8J2-4KQM-X0TB", keys: "keychain", ...(problem && { problem, error: "x" }) }, "en")).not.toContain("Connect as a new device");
+  });
+
+  it("asks once more, and says what it means for this computer", () => {
+    const ask = (lang: Lang) => renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(SureNewDevice, { busy: false, onYes: () => undefined, onNo: () => undefined })));
+    expect(ask("en")).toMatch(/becomes a new device with a new code.*approved on another computer that is connected.*not deleted.*>Yes<.*>Cancel</);
+    expect(ask("tr")).toMatch(/yeni bir cihaz olur.*bağlı olan başka bir bilgisayarda onaylanması gerekir.*silinmez.*>Evet<.*>Vazgeç</);
+  });
+
+  it("registers with the new key where it was connected, and changes nothing else for the person", async () => {
+    const t = translator("tr");
+    const asked: unknown[][] = [];
+    const calls = (refuse?: ApiError) => ({
+      cloudNewKey: async () => {
+        asked.push(["new-key"]);
+        if (refuse) throw refuse;
+        return { code: "C", aside: "device.json.x.old" };
+      },
+      cloudConnect: async (x: unknown) => (asked.push(["connect", x]), { state: "pending", code: "C" }),
+    });
+    const lost = without("key-missing");
+    expect(await newDevice(calls(), lost, t)).toBe(t("cloud_waitsToast"));
+    expect(asked).toEqual([["new-key"], ["connect", { hub: base.hub, name: base.name }]]);
+    // Turned off by the person, or never connected: no more than the key.
+    for (const view of [{ ...lost, enabled: false }, { ...lost, configured: false }]) {
+      asked.length = 0;
+      expect(await newDevice(calls(), view, t)).toBe("Bu bilgisayarın yeni bir kodu var.");
+      expect(asked).toEqual([["new-key"]]);
+    }
+    // Refused, because the key may be good: said so by the answer's status, and not registered.
+    asked.length = 0;
+    await expect(newDevice(calls(new ApiError("whatever", 409)), lost, t)).rejects.toThrow(/Hiçbir şey değişmedi/);
+    await expect(newDevice(calls(new ApiError("Internal error", 500)), lost, t)).rejects.toThrow("Internal error");
+    expect(asked).toEqual([["new-key"], ["new-key"]]);
+  });
+
+  it("goes by the server's word, not by the text: a hub's message never offers a new key", () => {
+    const html = show({ ...base, code: "7Z9C-R8J2-4KQM-X0TB", keys: "keychain", error: "This computer's key is not in the Keychain: make a new one" }, "en");
+    expect(html).toContain("7Z9C-R8J2-4KQM-X0TB");
+    expect(html).not.toContain("as a new device");
+  });
+});
+
+describe("letting a device in from the cloud screen", () => {
+  const mac: CloudDevice = { kid: "d_mac", name: "Studio", kind: "node", state: "pending" };
+  const page = (devices: CloudDevice[], lang: Lang = "en") =>
+    renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(Connected, { view: { configured: true, enabled: true, status: { connected: true }, devices }, busy: false, act: async () => true })));
+  const boxes = (html: string) => html.match(/<input type="checkbox"[^>]*>/g) ?? [];
+
+  it("always shows the box for a computer, not ticked, also when a waiting device calls itself one", () => {
+    for (const devices of [[], [mac], [{ ...mac, state: "active", trusted: { name: "Studio", by: "you", unconfirmed: true } }]]) {
+      const html = page(devices);
+      expect(boxes(html)).toHaveLength(1);
+      expect(boxes(html)[0]).not.toContain("checked");
+      expect(html).toContain("That device is a computer");
+      expect(html).toContain("A computer may approve and remove other devices.");
+    }
+    const tr = page([mac], "tr");
+    expect(tr).toContain("O cihaz bir bilgisayar");
+    expect(tr).toContain("başka cihazları onaylayıp kaldırabilir");
+  });
+
+  it("shows what went wrong at the box, not below the devices", () => {
+    const html = renderToStaticMarkup(createElement(Connected, { view: { configured: true, enabled: true, devices: [mac] }, busy: false, act: async () => true, error: createElement("p", { role: "alert" }, "tick it") }));
+    const [box, error, list] = ['type="checkbox"', "tick it", "Studio"].map((x) => html.indexOf(x));
+    expect([box! > 0, error! > box!, list! > error!]).toEqual([true, true, true]);
+  });
+
+  it("says how to confirm a computer that was paired before, and only for that one", () => {
+    const how = /Not confirmed as a computer yet.*type its code above and tick the box/;
+    expect(page([{ ...mac, state: "active", trusted: { name: "Studio", by: "you", unconfirmed: true } }])).toMatch(how);
+    expect(page([mac, { ...mac, kid: "d_2", state: "active", trusted: { name: "Studio", by: "you", computer: true } }, { ...mac, kid: "d_3", kind: "app", state: "active", trusted: { name: "Phone", by: "you" } }])).not.toMatch(how);
+  });
+
+  it("says that a device is approved, only where the hub let it in and this computer trusts it", () => {
+    const phone: CloudDevice = { kid: "d_p", name: "Phone", kind: "app", state: "active", trusted: { name: "Phone", by: "you" } };
+    for (const [lang, word] of [["en", "Approved"], ["tr", "Onaylandı"]] as const) {
+      const said = (d: CloudDevice) => page([d], lang).includes(`✓ ${word}</span>`);
+      expect(said(phone)).toBe(true);
+      expect(said({ ...phone, trusted: { name: "Phone", by: "Studio" } })).toBe(true);
+      expect(said({ ...phone, trusted: undefined })).toBe(false);
+      for (const state of ["pending", "revoked", "unlisted"]) expect(said({ ...phone, state })).toBe(false);
+    }
+  });
+
+  it("sends what the person ticked, the same when the device is approved already and only trusted here", async () => {
+    const t = translator("tr");
+    const asked: unknown[][] = [];
+    const calls = (waits: boolean) => ({
+      cloudApprove: async (...a: unknown[]) => {
+        asked.push(["approve", ...a]);
+        if (!waits) throw new ApiError("No device that waits for approval has a key with that code.", 404);
+        return mac;
+      },
+      cloudTrust: async (...a: unknown[]) => (asked.push(["trust", ...a]), mac),
+    });
+    for (const computer of [true, false]) {
+      const says = { strong: false, computer };
+      asked.length = 0;
+      expect(await addDevice(calls(true), "CODE", says, t)).toBe("Studio onaylandı, bu bilgisayar ona güveniyor.");
+      expect(await addDevice(calls(false), "CODE", says, t)).toBe("Bu bilgisayar artık Studio cihazına güveniyor.");
+      expect(asked).toEqual([["approve", "CODE", says], ["approve", "CODE", says], ["trust", "CODE", says]]);
+    }
+    // Refused for another reason: not tried again another way.
+    asked.length = 0;
+    const refuses = { ...calls(true), cloudApprove: async () => Promise.reject(new ApiError("That device says it is a computer. If it is one, say so.", 409)) };
+    await expect(addDevice(refuses, "CODE", { strong: false, computer: false }, t)).rejects.toThrow(/says it is a computer/);
+    expect(asked).toEqual([]);
+  });
+
+  it("explains a tick that is missing or one too many in the person's language", () => {
+    const t = translator("tr");
+    expect(localError("That device says it is a computer. A computer may …", t)).toMatch(/bilgisayar olduğunu söylüyor.*kutuyu işaretle/);
+    expect(localError("That device did not register as a computer: leave that out.", t)).toMatch(/bilgisayar olarak kaydolmadı/);
   });
 });
 
@@ -104,6 +379,50 @@ describe("refused steps and decisions", () => {
     expect(shownStatus(parked)).toBe("waiting");
     expect(problemsOf(model(), parked, t)).toEqual([]);
     expect(cardNote(model(), parked, t)).toMatch(/^Claude Code reached its usage limit; it goes on by itself at /);
+  });
+
+  it("says the tracker's own reasons in the person's language, and leaves a chat's own words as they are", () => {
+    const stopped = ["Stopped from the tracker.", "Stopped from the tracker. Reply to continue or send it again."];
+    const closed = ["The run stopped when the app closed. Reply to continue or send it again.", "The run stopped when the app closed. Send it again or reply to continue."];
+    const limit = `Usage limit: Codex CLI · until ${new Date(Date.now() + 3_600_000).toISOString()}`;
+    const own = [
+      "Stopped from the tracker. May I delete the backups?",
+      "Stopped from the tracker.\nMay I delete the backups?",
+      `${stopped[1]} May I delete the backups?`,
+      "The run stopped when the app closed. May I start it again?",
+      "Waiting for your reply. May I delete the backups?",
+      "Usage limit: may I buy more credits? · until 2026-01-15T12:00:00.000Z",
+      `${limit}\nMay I go on with another CLI?`,
+    ];
+    for (const [lang, sayStopped, sayClosed, sayLimit] of [
+      ["en", "Stopped from the tracker. Reply to continue or send it again.", "The run stopped when the app closed. Reply to continue or send it again.", /^Codex CLI reached its usage limit; it goes on by itself at /],
+      ["tr", "Takipçiden durduruldu. Devam etmesi için yanıtla ya da yeniden gönder.", "Uygulama kapanınca çalıştırma yarıda kaldı. Devam etmesi için yanıtla ya da yeniden gönder.", /^Codex CLI kullanım limitine takıldı; /],
+    ] as const) {
+      const say = translator(lang);
+      for (const reason of stopped) expect(localReason(reason, say)).toBe(sayStopped);
+      for (const reason of closed) expect(localReason(reason, say)).toBe(sayClosed);
+      expect(localReason("Waiting for your reply.", say)).toBe(say("run_state_waiting"));
+      expect(localReason(limit, say)).toMatch(sayLimit);
+      // The question is shown as the chat wrote it, on the card and as what needs the person.
+      for (const reason of own) {
+        expect(localReason(reason, say)).toBe(reason);
+        expect(cardNote(model(), snap({ reason }), say)).toBe(reason);
+        expect(problemsOf(model(), snap({ reason }), say)).toMatchObject([{ kind: "needs-you", detail: reason }]);
+        expect(shownStatus(snap({ reason }))).toBe("blocked");
+      }
+    }
+  });
+
+  it("keeps what comes after the fixed words of a reason", () => {
+    const tr = translator("tr");
+    const rest = "Tests are red.\nMay I delete the backups?";
+    expect(localReason(`Needs you: ${rest}`, tr)).toBe(`Yanıt bekliyor: ${rest}`);
+    expect(localReason(`Its report could not be read, so the tracker did not take it: ${rest}`, tr)).toContain(rest);
+    expect(localReason(`It watched ${rest} until 14:05 and has not gone on since.`, tr)).toBe(`${rest} izlendi (14:05'e kadar), o zamandan beri ilerlemedi.`);
+    const more = `It watched the deploy until 14:05 and has not gone on since. ${rest}`;
+    expect(localReason(more, tr)).toBe(more);
+    // Why the manager stopped it is the manager's to say.
+    expect(localReason("Stopped by the manager: it waits for CI.", tr)).toBe("Stopped by the manager: it waits for CI.");
   });
 
   it("shows a task whose chat watches a gate it started as watching, not blocked", () => {
@@ -351,6 +670,98 @@ describe("refused steps and decisions", () => {
     expect(waitingForYou(model, log, { fullAuthority: false }, t)[0]!.id).toBe(items[0]!.id);
   });
 
+  it("says in the person's language why a task is theirs, in the same order as the core rule", () => {
+    const tr = translator("tr");
+    const window = `${WINDOW_ASKS}Claude Code runs with full access (Bypass Permissions mode): go on?`;
+    const snaps = [
+      { id: "W", status: "blocked", reasons: [], issues: [{ title: `${WINDOW_ASKS}Another question?`, kind: "needs-you", state: "resolved" }, { title: window, kind: "needs-you" }] },
+      { id: "P", status: "blocked", reasons: [], reason: "Stopped from the tracker.", issues: [{ title: "Permission denied: Bash ls /x", kind: "needs-you" }] },
+      { id: "F", status: "failed", reasons: [], reason: "Waiting for your reply." },
+      { id: "N", status: "failed", reasons: [] },
+      { id: "L", status: "blocked", reasons: [], reason: "Which one?" },
+      { id: "R", status: "review", reasons: [] },
+    ] as unknown as TaskSnapshot[];
+    const model = (manager?: unknown) =>
+      ({ task: new Map(snaps.map((s) => [s.id, { id: s.id, title: s.id, agent: "a" }])), snap: new Map(snaps.map((s) => [s.id, s])), runners: { runs: [], settings: { chats: { a: { provider: "claude" } } }, manager } }) as unknown as Model;
+    const warning = window.slice(WINDOW_ASKS.length);
+    expect([...needsYou(model(), tr)]).toEqual([
+      ["W", warning],
+      ["P", tr("run_reason_stopped")],
+      ["F", tr("run_state_waiting")],
+      ["N", tr("status_failed")],
+      ["L", "Which one?"],
+      ["R", tr("needs_review")],
+    ]);
+    const manager = { settings: { enabled: true }, log: [{ forYou: ["L: Karar senin.", "Alan adını satın al."] }], left: [] };
+    const managed = model(manager);
+    expect([...needsYou(managed, tr)]).toEqual([["L", "Karar senin."], ["P", tr("issue_refusedOne")], ["R", tr("needs_review")], ["W", warning]]);
+    // The eye lists the same without the warning, and the note about no task. What the person marked as
+    // seen is kept by these ids on their computer: they stay the same from version to version.
+    const eye = waitingForYou(managed, manager.log as never, manager.settings as never, tr);
+    expect(eye.map((w) => [w.id, w.task ?? null, w.problems.length])).toEqual([
+      ["g8xmp5", "L", 1],
+      ["10a4svx", "P", 1],
+      ["iu8zh", "R", 0],
+      ["1fo2gbu", null, 0],
+    ]);
+  });
+
+  it("lists a task the person talks about with its chat without its problems: the talk is there", () => {
+    const snaps = [{ id: "T1", agent: "a", status: "blocked", reasons: [], issues: [{ title: "Red or orange?", kind: "needs-you", choices: [{ label: "Red" }] }] }] as unknown as TaskSnapshot[];
+    const model = { task: new Map([["T1", { id: "T1", title: "One", agent: "a" }]]), snap: new Map([["T1", snaps[0]]]), runners: { runs: [], settings: { chats: {}, withPerson: { T1: { agent: "a", since: "x" } } } } } as unknown as Model;
+    expect(waitingForYou(model, [], { enabled: true }, t).map((w) => [w.task, w.message, w.problems])).toEqual([["T1", t("withYou_wait"), []]]);
+  });
+
+  it("closes a question answered in words, opens it when it is asked again, and keeps a permission: the same as the phone", () => {
+    const tr = translator("tr");
+    const project = ProjectFileSchema.parse({ format: "aitrack", version: 1, project: { id: "p", name: "Example" }, agents: [{ id: "a", name: "A" }], tasks: [{ id: "T1", title: "One", agent: "a" }] });
+    const colour: TaskIssue = { title: "Red or orange?", kind: "needs-you", choices: [{ label: "Red" }, { label: "Orange" }] };
+    const shape: TaskIssue = { title: "Round or square?", kind: "needs-you" };
+    const install: TaskIssue = { title: "npm ci is not allowed", kind: "needs-you", permission: { kind: "command", value: "npm ci" } };
+    const broken: TaskIssue = { title: "2 tests are red", kind: "error" };
+    type Ev = Partial<TrackEvent> & { type: TrackEvent["type"] };
+    const asks = (issues: TaskIssue[]): Ev => ({ type: "blocked", reason: "Needs you", issues });
+    const watches = (issues: TaskIssue[]): Ev => ({ type: "started", source: "agent" as never, message: "Watching: the build.", issues });
+    const says = (text: string): Ev => ({ type: "started", message: `Reply sent: ${text}` });
+    const open = (events: Ev[], manager: object = { settings: { enabled: false }, log: [], left: [] }) => {
+      const all = events.map((e, i) => ({ id: `e${i}`, ts: new Date(Date.UTC(2026, 0, 15, 9, i)).toISOString(), task: "T1", agent: "a", source: "runner", ...e })) as TrackEvent[];
+      const board = computeBoard(project, all);
+      const runners = { settings: { chats: { a: { provider: "claude", sessionId: "s1" } } }, runs: [], windows: [], manager };
+      const phone = waitingNow({ project, board, runners, manager } as unknown as BoardState);
+      // The log the app gets is cut in a long project: what is closed does not depend on it.
+      const model = buildModel({ key: "k", project, board: serializeBoard(board), events: [], issues: [] } as never, runners as never)!;
+      const marked = needsYou(model, tr);
+      expect([...marked.keys()], "the phone and the desktop app agree").toEqual([...new Set(phone.map((w) => w.entry.task))]);
+      const snap = model.snap.get("T1")!;
+      const eye = waitingForYou(model, (manager as { log: never[] }).log, (manager as { settings: object }).settings, tr, (manager as { left: never[] }).left);
+      return { model, snap, why: marked.get("T1"), eye: eye.length, asked: phone.map((w) => w.entry.question), problems: problemsOf(model, snap, tr).map((p) => p.title), closed: closedIssuesOf(model, snap).map((c) => [c.title, c.state]) };
+    };
+
+    for (const ask of [asks, watches]) {
+      expect(open([ask([colour])])).toMatchObject({ asked: ["Red or orange?"], problems: ["Red or orange?"], closed: [], eye: 0 });
+      // Answered in words: off the list and the count, and among the closed ones of the task.
+      expect(open([ask([colour, broken]), says("Red, please")])).toMatchObject({ why: undefined, asked: [], problems: ["2 tests are red"], closed: [["Red or orange?", "answered"]] });
+      // "How is it going?" answers nothing, and an answer that names another question leaves this one.
+      expect(open([ask([colour]), says("ne durumda?")]).asked).toEqual(["Red or orange?"]);
+      expect(open([ask([colour, shape]), says(`"Round or square?" konusunda cevabım: yuvarlak`), { type: "note", issues: [colour, { ...shape, state: "resolved" }] }])).toMatchObject({ asked: ["Red or orange?"], closed: [["Round or square?", "resolved"]] });
+      // Asked again: open again.
+      expect(open([ask([colour]), says("Which red?"), ask([colour])])).toMatchObject({ asked: ["Red or orange?"], problems: ["Red or orange?"], closed: [] });
+      // A permission is closed by giving it, not by talking about it.
+      const spoken = [ask([colour, install]), says("Go on")];
+      expect(open(spoken)).toMatchObject({ why: "npm ci is not allowed", asked: ["npm ci is not allowed"], problems: ["npm ci is not allowed"] });
+      expect(open([...spoken, { type: "note", issues: [colour, { ...install, state: "resolved" }] }])).toMatchObject({ why: undefined, asked: [] });
+    }
+    // With a manager that left it to the person: the eye's count too.
+    const left = { settings: { enabled: true, fullAuthority: true }, log: [], left: [{ task: "T1", message: "Karar senin." }] };
+    expect(open([watches([colour])], left)).toMatchObject({ why: "Karar senin.", eye: 1 });
+    expect(open([watches([colour]), says("Red")], left)).toMatchObject({ why: undefined, eye: 0 });
+  });
+
+  it("reads what a chat asked as the core does", () => {
+    const text = "I fixed the gate.\n\n**Should I also rebase #43 on main?**\nThe rest is done.\n```\nwhat?\n```";
+    expect(askedIn(text)).toBe(lastQuestion(text));
+  });
+
   it("lists the tasks that are with the person, to hand them all back at once", () => {
     const snaps = [
       { id: "T1", agent: "c", status: "blocked", reasons: [], issues: [] },
@@ -396,6 +807,14 @@ describe("refused steps and decisions", () => {
 });
 
 describe("models to pick from", () => {
+  it("picks in the chat's window only on a question asked there; any other option is a message", () => {
+    const card = (title: string): Parameters<typeof windowPick>[1] => ({ kind: "needs-you", title, issues: [{ index: 2, title }], choices: [{ label: "No", reply: "⧉ answer 0" }, { label: "Yes", reply: "⧉ answer 1" }] });
+    const asked = card(`${WINDOW_ASKS}Trust this folder?`);
+    expect(windowPick("T1", asked, asked.choices![1]!)).toEqual({ task: "T1", issue: 2, title: asked.title, option: 1 });
+    const own = card("Red or orange? ⧉ answer 1");
+    expect(windowPick("T1", own, own.choices![1]!)).toBeUndefined();
+  });
+
   it("says which one follows the newest version, which that is now, and which stays", () => {
     const tr = translator("tr");
     expect(modelOption({ id: "opus", label: "Opus", latest: true, now: "Opus 5.6" }, tr)).toBe("Opus: en güncel (şu an 5.6)");
@@ -433,5 +852,82 @@ describe("the chat with the manager", () => {
     const got = talks([run("r2", "stopped", [["m1", "old words"]], { replaced: true }), run("r1", "failed", [["m2", "again"]], { error: "limit" })], [{ id: "m2", text: "again", at: "2026-12-22T10:00:00Z" }]);
     expect(got).toHaveLength(1);
     expect(got[0]).toMatchObject({ key: "m2", queued: true, last: { id: "r1" } });
+  });
+});
+
+describe("live timers", () => {
+  it("show the time of now as soon as they start, not the time they were made", () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T10:00:02Z") });
+    try {
+      const seen: string[] = [];
+      // Made while it does not count (the eye is closed); starts to count nineteen seconds later.
+      const Timer = () => {
+        const [open, setOpen] = useState(false);
+        const now = useNow(open);
+        seen.push(`${open ? "open" : "closed"} ${new Date(now).toISOString().slice(14, 19)}`);
+        if (!open) {
+          vi.setSystemTime(Date.parse("2026-01-01T10:00:21Z"));
+          setOpen(true);
+        }
+        return null;
+      };
+      renderToStaticMarkup(createElement(Timer));
+      expect(seen).toEqual(["closed 00:02", "open 00:21"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("taking a device out on the cloud screen", () => {
+  const pad: CloudDevice = { kid: "d_pad", name: "hub's name", kind: "app", state: "active", trusted: { name: "Pad", by: "you" } };
+  const asks = (what: "untrust" | "revoke", along: string[], lang: Lang) =>
+    renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(SureOut, { what, along, busy: false, onYes: () => undefined, onNo: () => undefined })));
+
+  it("names those that go with it, and stays short when it goes alone", () => {
+    expect(asks("revoke", ["Laptop", "Watch"], "en")).toContain("Devices approved through it are revoked with it: Laptop, Watch.");
+    expect(asks("revoke", ["Laptop", "Watch"], "tr")).toContain("Onun üzerinden onaylanan cihazlar da birlikte iptal edilir: Laptop, Watch.");
+    expect(asks("revoke", [], "tr")).toContain('<span class="small grow">Bütün bilgisayarlarda iptal edilsin mi?</span>');
+  });
+
+  it("names those that are no longer trusted here either, and stays short when it is only one", () => {
+    expect(asks("untrust", ["Laptop", "Watch"], "en")).toMatch(/Stop trusting it here\?<strong[^>]*>Devices approved through it are no longer trusted here either: Laptop, Watch\.<\/strong>/);
+    expect(asks("untrust", ["Laptop", "Watch"], "tr")).toMatch(/Burada güven kaldırılsın mı\?<strong[^>]*>Onun üzerinden onaylanan cihazların güveni de burada birlikte kaldırılır: Laptop, Watch\.<\/strong>/);
+    expect(asks("untrust", [], "en")).toContain('<span class="small grow">Stop trusting it here?</span>');
+    expect(asks("untrust", [], "tr")).toContain('<span class="small grow">Burada güven kaldırılsın mı?</span>');
+  });
+
+  it("takes the names from this computer's list for trust, and from the hub's for revoking", () => {
+    const laptop: CloudDevice = { kid: "d_laptop", name: "Laptop", kind: "node", state: "active", with: ["d_watch"], trusted: { name: "Laptop", by: "you", with: ["d_pad", "d_old"] } };
+    const others: CloudDevice[] = [laptop, pad, { kid: "d_watch", name: "Watch", kind: "app", state: "active" }, { kid: "d_old", name: "Old phone", kind: "app", state: "unlisted", trusted: { name: "Old phone", by: "Laptop" } }];
+    expect(goAlong("untrust", laptop, others)).toEqual(["Pad", "Old phone"]);
+    expect(goAlong("revoke", laptop, others)).toEqual(["Watch"]);
+    for (const what of ["untrust", "revoke"] as const) expect(goAlong(what, pad, others)).toEqual([]);
+  });
+
+  it("says what came of it: done, not reached, or refused and what to do", async () => {
+    const t = translator("tr");
+    const with_ = (r: { hub: boolean; error?: string }) => revokeDevice({ cloudRevoke: async () => r }, pad, t);
+    expect(await with_({ hub: true })).toBe("Pad iptal edildi.");
+    expect(await with_({ hub: false, error: "The hub cannot be reached: fetch failed" })).toContain("hub'a ulaşılamadı");
+    for (const said of ["no device that can approve others would be left: approve another computer first, or revoke this one from there", "the last active device cannot be revoked"]) {
+      await expect(with_({ hub: false, error: `The hub: ${said}` })).rejects.toThrow(/Pad cihazına güvenmiyor ama cihaz hub'da duruyor.*Önce başka bir bilgisayar onayla, sonra yeniden dene\.$/);
+    }
+  });
+});
+
+describe("sample texts", () => {
+  it("name only the example project's tasks and chats where the person writes to the manager", async () => {
+    const example = ProjectFileSchema.parse(JSON.parse(await readFile(new URL("../../../examples/landing-page.aitrack", import.meta.url), "utf8")));
+    const tasks = example.tasks.map((x) => x.id);
+    const chats = example.agents.map((a) => a.name);
+    for (const lang of ["en", "tr"] as Lang[]) {
+      const t = translator(lang);
+      const text = `${t("mgr_notePlaceholder")} ${t("eye_talkPlaceholder")}`;
+      const named = [text.match(/\b[A-Z]+-\d+/g) ?? [], text.match(/\b(?:Claude|Codex) \p{Lu}\p{L}*/gu) ?? []] as string[][];
+      expect(named[0]!.length > 0 && named[1]!.length > 0).toBe(true);
+      expect(named[0]!.filter((id) => !tasks.includes(id))).toEqual([]);
+      expect(named[1]!.filter((name) => !chats.includes(name))).toEqual([]);
+    }
   });
 });

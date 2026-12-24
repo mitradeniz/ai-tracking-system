@@ -1,0 +1,539 @@
+# Cloud protocol (v1)
+
+How the hub, the computers (nodes) and the apps talk. The hub is a thin relay written in Go with the
+standard library only (`hub/`); the rest is TypeScript (`packages/core/src/cloud.ts`, `seal.ts`,
+`packages/server/src/cloud/`) and Kotlin (`mobile/`). What the hub stores and carries is closed to it.
+
+## Keys and device ids
+
+Every device has an ECDSA P-256 key pair to sign with. The private key never leaves the device: WebCrypto
+non-extractable keys in a browser, Secure Enclave on iOS, Android Keystore; on a computer the Mac's
+Keychain (the desktop app) or a 0600 file, `~/.aitrack/cloud/device.json` (Linux, `aitrack` without the
+app). See [where a computer keeps its keys](security.md#where-a-computer-keeps-its-keys).
+
+A phone's *strong* key is a device of its own: another `kid`, registered with `strong: true` and approved with its own
+code. Its `enc` record may name the same encryption key as the phone's everyday key. It signs in for itself (the
+hub takes a command, an approval or a revocation only in a session of the key that signed it) and, without a stream, asks for its
+results with `GET /commands/{jti}`. See [the phone's two keys](security.md#the-phones-two-keys).
+
+A device's **id** (`kid`) is `d_` followed by the first 22 base64url characters of SHA-256 over the
+uncompressed public point (`0x04 ‖ x ‖ y`). Public keys travel as JWK: `{"kty":"EC","crv":"P-256","x":…,"y":…}`.
+
+Every device has a second P-256 key pair, for encryption (ECDH). Its public key is stated in a record
+(below) signed with the first: `device.enc`, body `{enc: <JWK>}`. A device sends it when it registers;
+whoever encrypts to a device takes the key only from a record that the device's own signing key signed.
+A computer keeps the first one it notes for a device: a device whose encryption key changes is paired again.
+The private key is kept where the first one is, with one exception: on Android 12, and on a phone
+updated from it until it is paired again, it is in the app's own folder, closed
+with AES-256-GCM by a key in the Android Keystore, and in the app's memory while it is used
+([why](security.md#android-12-the-encryption-key-is-in-the-app)). The signing key is in the Keystore on every version.
+
+A device's **code** is what a person types to approve it: the first 80 bits of the same hash in
+Crockford's base32, in fours (`ZB67-5247-BFSA-60HD`). Each device works it out from its own key and
+shows it; the approving side works it out from the key it is about to approve and compares it with
+what the person typed. The hub never makes or sends a code: one that comes from the hub proves nothing.
+
+## Envelope
+
+Everything that makes a device do something is an envelope signed by the sender:
+
+```json
+{ "v": 1, "alg": "ES256", "kid": "d_…", "payload": "<base64url of the UTF-8 JSON payload>", "sig": "<base64url of r‖s>" }
+```
+
+- The signature is ECDSA P-256 with SHA-256 over the ASCII bytes of `aitrack-v1.` followed by the
+  `payload` string exactly as sent. Nothing is re-serialized, so every language checks the same bytes.
+- `sig` is the raw 64-byte `r‖s` (WebCrypto's form). Platform APIs that give DER (iOS, Android, Java)
+  convert it.
+- Payload:
+
+```json
+{ "typ": "command", "jti": "<random, 16+ chars>", "iat": 1800000000000, "exp": 1800000060000, "aud": "d_…", "body": { } }
+```
+
+| field | meaning |
+|-------|---------|
+| `typ` | `auth`, `command`, `device.trust`, `device.revoke` |
+| `jti` | unique id, 16 to 64 of `A–Z a–z 0–9 _ -`: an envelope is accepted once |
+| `iat`, `exp` | epoch milliseconds; at most 5 minutes apart; `iat` at most 1 minute ahead of the verifier's clock |
+| `aud` | who it is for: a device id (`command`), the hub's id (`auth`), `*` (`device.trust`, `device.revoke`) |
+| `body` | a JSON object |
+
+A verifier checks, in order: shape, that the signer is a key it trusts, that the key matches its id,
+the signature, the type, the audience, the times, and that the `jti` was not seen before. Test
+vectors shared by every implementation: `protocol/vectors/envelope.json`.
+
+**One reading.** The hub, a computer and a phone each read a payload with another language's JSON reader, and
+those differ in what they let pass. So a payload (a record's too) is taken only when it can be read in one way;
+anything else is malformed, for all three:
+
+- base64url without line breaks or `=`, in the one spelling the bytes have (bits of the last character that
+  are no part of them are 0);
+- UTF-8 without a byte order mark, one JSON object and nothing after it, at most 32 objects and lists deep;
+- names in small letters `a–z`, at most 32 of them, and none twice in an object;
+- numbers that are whole, not negative, at most 2^53 − 1, written as their digits (`1800000000000`, not `1.8e12`);
+- no half of a character that takes two (`\ud83d` alone).
+
+Other names than the ones described may be there and are passed over. The body of a `device.revoke` and of a
+`device.trust` is checked with the envelope: `kid` is a device's id; `device` has its `kid`, which is the one its
+key gives, a `jwk` that is a point on the curve, a `name`, a `kind` that is `node`, `app` or `browser`, and
+`strong` as `true`, `false` or not at all. What is missing or of another type is not guessed. The rules are in
+`packages/core/src/payload.ts`, `hub/envelope/payload.go` and `Payload.kt`; a change to one is a change to all
+three and to the vectors.
+
+A `device.trust` or `device.revoke` envelope kept by the hub is also taken after it expired (a computer
+that was off): see Trust.
+
+## Records
+
+A record is a signed statement without an expiry; it never makes anybody do something. It has an
+envelope's shape, its signature covers `aitrack-rec-v1.` + `payload`, and its payload is
+`{typ, iat, body}`. A record never passes for an envelope, nor an envelope for a record.
+
+| `typ` | body |
+|-------|------|
+| `device.enc` | `{enc}`: the signer's encryption key |
+| `key.grant` | `{project, key, to, box}`: the signer's content key of a project, for device `to` |
+| `result` | `{cmd, box}`: how the command with id `cmd` went |
+
+## Boxes: for one device
+
+`{epk, n, c}`: an ephemeral P-256 public key, a 12-byte nonce and AES-256-GCM ciphertext with its tag
+(base64url). The key is HKDF-SHA256 (32 zero bytes as salt) of the ECDH secret of `epk` and the
+receiver's encryption key, with this `info`, which is also the additional data:
+
+```
+<context>\n<purpose>\n<from kid>\n<to kid>\n<epk.x>\n<epk.y>
+```
+
+| what | context | purpose |
+|------|---------|---------|
+| a command's content | `aitrack-box-v1` | `command` |
+| a result `{ok, detail, code?}` | `aitrack-box-v1` | `result:<command jti>` |
+| a content key (32 bytes) | `aitrack-grant-v1` | `<project>\n<key id>` |
+
+A box taken out of one message opens in no other: who sent it, to whom and what for are part of its key.
+
+## Content: for the devices a computer trusts
+
+Events and documents are stored as `{v: 1, kid, key, n, c, sig}`. The writer encrypts
+`{at, seq, body}` (JSON) with AES-256-GCM under its content key `key`; the additional data is
+
+```
+aitrack-seal-v1\n<project>\n<slot>\n<kid>\n<key>\n<n>
+```
+
+with slot `doc:<name>` or `event:<oid>`, and `sig` is its signature over that text, a newline and `c`.
+So content opens only where it was written, and a reader (who has the key too) cannot write in the
+writer's name. `seq` grows with each content a device writes to a place: an older one put back in its
+place is refused by a reader that saw the newer one, and `at` is shown to the person.
+
+Each device has its own content key per project. It gives it to every device it trusts (`key.grant`
+records, kept by the hub) and makes a new one when one of them is no longer trusted. Whom it gave the key
+it writes down itself, before the grant goes out; the hub's list (`?given=1`) only says which grants to send
+again ([why](security.md#who-has-a-content-key)).
+
+Test vectors for records, boxes, content and files: `protocol/vectors/seal.json`.
+
+## Files: an image that goes with a command
+
+An image is too large for a command. The sender closes it with a new 32-byte key, used once, and puts
+`{n, c}` on the hub under a random id (32 hex characters): AES-256-GCM, with the additional data
+
+```
+aitrack-file-v1\n<project>\n<file id>\n<n>
+```
+
+`{"file": <id>, "key": <key>}` travels in the command's box (or in a result's, for an image the phone asks
+for). There is no signature on it: the key comes in a box from the device that closed it, and nothing else
+opens with that key, for that project and id. Whoever takes the file deletes it; the hub drops it after a
+day. What a file is, the computer reads from its bytes (PNG, JPEG, GIF, WebP: anything else is refused).
+
+## Commands
+
+The envelope's `body` is `{"box": …}`; in the box:
+`{"project": "<hub project id>", "action": "<action>", "args": { … }}`.
+
+| action | args | risk |
+|--------|------|------|
+| `ping` | | low |
+| `task.run` | `task` | low |
+| `task.reply` | `task`, `text` | low; **high** while its chat asks for a right |
+| `task.handBack` | `task` | low |
+| `task.answer` | `task`, `id`, and either `choice` or `text`: answers what waits for the person | low; **high** when what waits is marked `strong` |
+| `task.show` | `task`: brings the Terminal window of its chat to the front, on its computer | low |
+| `task.later` | `task`, `at`, `note?`: holds the task back until a time; `at: null` lets it go | low |
+| `task.stop` | `task`: stops the chat of this task, and no other | low |
+| `run.stop`, `stop.all` | none: they stop every run of the project | low |
+| `manager.stop` | `then`: `leave`, `again`, `answer` | low |
+| `manager.message` | `text`, `images?`: written to the project's manager as the person | low; what it may ask for depends on the key ([below](#a-message-to-the-manager)) |
+| `manager.edit` | `id`, `text`, `images?`: changes a message the manager has not answered (one it is reading: its look starts over); it then counts as this key's | low |
+| `manager.unsend` | `id`: takes back a message it has not read | low |
+| `manager.image` | `id`: puts an image of the conversation on the hub for the asker; the result's `detail` is `{"file", "key"}` | low |
+| `access.set` | `access` | **high**: only from a *strong* key (one that asks for Face ID or a fingerprint each time it signs) |
+
+`images` is a list of at most 6: `{"file", "key"}` for a new image (see *Files*), `{"id"}` for one the
+message already had.
+
+`task.answer`, `task.show`, `task.later` and `task.stop` belong to *The task screen*, below
+(`packages/server/src/cloud/tasks.ts`).
+
+A computer runs a command only if it is signed by a key **it** trusts (`~/.aitrack/cloud/trust.json`),
+is for it, is valid, was not seen before, and its own policy allows it (`~/.aitrack/cloud/policy.json`,
+default, without that file: every low action). A file that leaves `allow` out, because it only names
+`projects`, stands for the commands there were before the task screen: whoever wrote one narrowed what this
+computer takes, so newer commands are taken only when the file names them. A file that has any field but `allow` and
+`projects`, or cannot be read, allows nothing but `ping`. `projects` also says [what the devices are told
+about](#which-projects-go-out). The outcome goes back to the sender and into the computer's own log
+(`~/.aitrack/cloud/commands.jsonl`).
+
+### A message to the manager
+
+Any key the computer trusts may write to the manager. The computer keeps with the message whether that key is *strong*, by its
+own list and never by what the command says. For a message from a key that is not, it does not approve or merge work, give a
+permission or allow steps, pick or close a question that would give a chat a right, change a setting or a chat's run settings, add or
+remove a chat, or drop a standing note, whatever the manager answers. That stays with the person: the task is in the
+document "manager" under `left`, and the look's `reply` ends with what was not done and what it needs. There is no field for it.
+
+### The task screen
+
+Types, limits and checks: `packages/core/src/phone.ts`. Examples, right and wrong ones:
+`protocol/vectors/phone.json`.
+
+**Which computer.** `task.answer`, `task.reply`, `task.show` and `task.stop` go to the computer the task's
+chat is on: the task's `computer` in the board, and without one the computer that wrote the board. All other
+commands go to the computer that wrote the board (the lead); only `run.stop` and `stop.all` are done by whoever
+gets them. The phone sends only to a computer it trusts
+itself: a board that names another one gets no command there. A computer that is not the right one (any more)
+answers `elsewhere` and does nothing.
+
+**`task.answer`** says which question it answers: `id` is the one in the board's `waiting`.
+
+- `choice` is the place of the option in `choices`, counted from 0. `text` is an answer in words, 1 to 4000
+  characters. Exactly one of the two; a longer text is refused, not cut.
+- The computer looks up what waits for the person **now**. When nothing has that `id` any more (answered,
+  changed, taken back), it does nothing and says `gone`. So an answer never reaches another question than
+  the one the person read, however late the hub delivers it, and one question is answered once.
+- It does what the same answer does in the desktop app: the chat goes on with it, the question is closed, and
+  the task becomes the person's or stays the manager's by the same rules. An option is told to the chat with its
+  question and with what the option says to it, in the project's language. Words go as they are; when the chat
+  asks more than one thing, with the question they answer. The other questions stay open, with their ids. A
+  failed task without a conversation to go on with starts again with the words. `act: "approve"` approves.
+- Words that only ask how it goes ("ne durumda?") are sent, and the question stays open. Words that hand the
+  task to the manager ("yöneticiyle devam et") do that.
+- `busy` while the chat is at work or its window asks something: the question is still there afterwards.
+  Finished work is approved, and an option of a window picked, also then.
+- What waits with `strong` gives a chat a right it does not have. Picking an option there needs a *strong* key,
+  like `access.set`; the computer decides that from the question, never from the command.
+- While a chat asks for a right in the background, words to it need a *strong* key too (`strong`): in `task.reply`, and in
+  `task.answer` to any of its questions. It would go on with a "yes" in any words. Refused steps do not count here: they stay
+  refused whatever is written.
+- Words and notes (`task.reply`, `task.answer` with `text`, `task.later`) from a key that is not *strong* are kept with that
+  mark on the computer ([what it is for](security.md#the-phones-two-keys)). Nothing of it is on the wire.
+- Only a question that the app itself read in a Terminal window picks an option in that window. Text never
+  does, whoever wrote it: a text with the app's own mark for such a pick (`⧉ answer <n>`) is refused, also in
+  `task.reply`. The desktop app and the manager pick on such a card only, too.
+- A text is words for the chat, never a command of its CLI: the computer leaves out control characters but line breaks
+  and tabs, puts "Message: " in front of a text that does not start as words, and quotes `@name`. One with nothing left
+  is `invalid`.
+
+**`task.show`** is for the window that is open on this task; `gone` when there is none (any more).
+
+**`task.later`**: `at` is a time with its offset (ISO 8601), in the future and at most 366 days ahead. Not for a
+task a chat is at work on (`busy`), nor for one that is finished (`gone`). A time that has passed is `invalid`.
+
+**`task.stop`** is an action of its own, not an argument of `run.stop`: an app from before it would not know
+the argument and stop every chat. It stops the run, or ends the session of the window, that is at work on this
+task now; `gone` when none is, also when the chat went on to another task.
+
+**Results.** `code` says why a command was not done, for the phone to say in its own language (`detail` is
+English): `gone`, `busy`, `elsewhere`, `refused` (this computer does not take it), `strong` (it needs a key
+that asks for the person), `invalid` (a command or arguments it does not know). An unknown code, or none:
+the phone shows `detail`.
+
+A result that does not reach the hub is sent again by itself, like all else ([below](#http-api-prefix-v1)), never the
+command: until the hub has it, says that it does not know the command or has an answer (`404`, `409`) or refuses it in
+another way that waiting does not change, and at most until a minute after the command's `exp`, as clocks differ. For
+whom it is closed is looked up at each try: a device taken out since it asked gets nothing. After a new connection the
+hub sends every command again that has no result; one that was taken before is not run and not answered a second time.
+
+**Who gets a result.** A result is the computer's signed word that this is what became of the command, so it is
+given only when nothing the hub does can change that: the sender did sign the command, for this computer, and its
+id is used up and written down, so it never runs after that. This goes for a refusal too: a device this computer
+does not trust is told so when it signed the command (its key is in the hub's list, and gives its id), and a command that
+came at the wrong time by this computer's clock does not run when the clock is right. Whatever else arrives
+(another signature, not for this computer, no command, an id that was used or could not be written down) is only
+noted in the computer's log; the phone then has no result.
+
+**No result.** A command lives for a minute, and the hub forgets it then. A phone without a result by that time
+does not know whether it was done (the computer may be off, or its answer got lost): it says so, keeps what
+the person wrote, and shows the next board. Sending `task.answer` again is safe.
+
+## Trust
+
+- The hub keeps a device registry (who may sign in). Computers keep their **own** list of keys they
+  take commands from; the hub cannot change it.
+- A computer trusts a key when the person adds it on that computer (`aitrack cloud approve <code>` /
+  `aitrack cloud trust <code>`, with the code on the other device's screen), or when an
+  approval (`device.trust`) is signed by a key it already trusts and that may change devices. A
+  revocation (`device.revoke`) signed by such a key drops the key it names and every key that one brought in.
+  The hub does the same with its registry, in one step, except that the device that signed it stays: a second computer
+  can take out the lost first one that had let it in. Who goes with whom stands in `approvedBy` of `GET /devices`; an app says it
+  before the person confirms. The cases every implementation holds to: `protocol/vectors/revoke.json`.
+- Nobody goes with a device that is out already: the computer that took out the lost first one stays when a third one does
+  that too. The hub keeps the revocation it has, unless whoever signed that was taken out since.
+- **Who may change devices**: a computer, and a *strong* key (it asks for the person each time it signs).
+  An approval or a revocation signed by any other key, an ordinary phone's, is refused. One exception: every
+  device may revoke itself.
+- **What counts as a computer** is the person's word, not the device's. A device says its `kind` when it
+  registers and the hub passes it on; when that is `node`, the person confirms it with the code (the box in
+  Settings → Cloud, never ticked by itself, or `--computer`), and without that nothing is approved. So `kind: "node"` and
+  `strong: true` in a signed approval say what the person confirmed where it was signed: whoever signs one
+  asks first. The computer notes it (`changesDevices` in `trust.json`); a key without the note, also one
+  from an older list, may not change devices until the person confirms it the same way (Settings → Cloud
+  says which ones).
+- An approval from a computer passes on that the new device may change devices, but not `strong` itself: a
+  key that is not strong cannot bring in a strong one. For `access.set` and strong answers on another
+  computer the person confirms the phone's key there (`aitrack cloud trust <code> --strong`).
+- The hub applies the same rule to its registry (by the `kind` and `strong` of the signed approval), so it
+  does not carry out what the computers would refuse. The computers do not rely on that. A refused envelope
+  is not kept and not passed on.
+- The hub keeps approvals and revocations. A computer that was off takes them later, each checked the same way and by
+  itself: one that is broken holds none of the others up.
+- **Of what stands in one device list, first every approval counts, then every revocation**, whatever the order and the
+  times in them. A revocation counts when its signer was trusted at any time in this, also when that one goes as well: it was
+  right to sign it then, and only its own clock would say that it was too late. So of two that take each other out both go; an
+  honest hub passes on only the first. What a device signed that was out before this list was read does not count. The
+  examples the hub, the computers and the phone hold to, with clocks that are wrong: `protocol/vectors/trust-order.json`.
+- **A computer is never in its own list**: an approval of itself is refused, from whichever row of the hub's list it comes.
+- **One process at a time changes `trust.json`**: the app and `aitrack cloud …` take the lock `trust.json.lock` (it holds the
+  process's number; one that a crash left behind is taken away) from reading the file to replacing it. After a device was taken
+  out by hand the file is read again a moment later: if something wrote the device back it is taken out again, and if it stays,
+  `aitrack cloud untrust` and `revoke` and the app say that it failed.
+- **A revocation is stronger than an approval, whatever the times in them.** They are from the clocks of
+  different devices, up to 6 minutes from the order they were signed in. So a key that was taken out, by a revocation or
+  by the person, is never brought back by an approval, whenever that was signed; the hub does not let such a key
+  in again either. Only the person brings it back on this computer, with its code. A revocation then leaves it
+  only when it is more than 6 minutes older than that. One that is signed "in the future" counts at once.
+- **A trust list that cannot be read** (`trust.json`, or the phone's) is not an empty one: it would no longer
+  know who was taken out. Nobody is trusted then and nothing changes the file by itself; `aitrack cloud status`,
+  Settings → Cloud and the log say so. The first code the person types starts a new list; the damaged file stays
+  beside it (`trust.json.….old`). The new list notes when it was started (`since`): approvals from before that, and
+  up to 6 minutes after, do not count, so the other devices are added with their codes too.
+- A computer, and a phone too, opens the stream first and reads the device list after it, and asks for the list again until it
+  gets it, so that no change falls in between. A revocation it signed itself counts for it too.
+- A phone keeps its own list too, by the same rules (`Trust.kt`). It trusts the computer whose code the
+  person typed on it, and the devices approved by a key that may change devices. That typed code is the
+  person's word that it is a computer; a key the hub does not list as one is not taken. For an approved device
+  the signed approval says it (`kind: "node"`, `strong: true`), never the hub's list. An approved device in a
+  list from before this was noted may not change devices.
+- Only a computer counts as one on the phone: boards, the keys to them and answers to commands are taken from
+  it, commands go to it, and the settings list it. That it is one comes from the typed code or from
+  `kind: "node"` in the signed approval. Another phone the computer approved is kept only for its signature
+  about devices, which counts when its key is strong. A list from before this was noted: the typed computer is
+  one, an approved device is one again once the approval that brought it is read again and says so.
+- An id, a name or a state in the hub's device list is the hub's word: whoever reads the list works the
+  id out from the key.
+
+## Which computer manages a project
+
+The manager and automatic dispatch of a project run on the device that holds its `lead` lease: taken for
+30 seconds, renewed every 10. A device stops 5 seconds before its lease runs out, by the wall clock and
+by a clock that never goes back. Without the hub, a computer goes on only when no other device asked for
+the lease in the last day (the hub names them as `seekers`). A computer whose key or settings for the hub (`config.json`)
+cannot be read does the same: it was set up, so it does not take itself for the only one. Its role stands in `lead.json` too, and
+counts then. Only the lead publishes the project's
+documents; events come from the computer they happened on. The hub writes down who holds a lease: after a restart
+the holder has it for its 30 seconds once more, so that no other computer gets it while the first still counts on it.
+
+## Documents a computer publishes
+
+Closed as above. A computer publishes, when they change:
+
+- `board`: what every task is doing and what waits for the person, computed by the app's own rules, so the
+  phone shows it without them (below).
+- `manager`: `{v, enabled, provider, running, live?: {startedAt, acting?}, log: [{id, state, trigger, startedAt, endedAt?, message?, reply?, summary?, error?}], left: [{task, message}], queued?}`; a run has `messages: [{id, text, at, images?, edited?, brief?}]`, and `queued` lists the messages it has not read.
+- `plan`: the plan itself (next step). Its full history is kept; other documents keep their last 10 revisions.
+
+### Which projects go out
+
+Every project the computer has, unless `policy.json` names some in `projects`: then only these, by the same list
+that commands go by. Of the others no event, board or conversation goes out. What a phone would go on showing of
+one that was left out later is replaced, by the computer that manages it, with an empty `board` and `manager`,
+within about 10 seconds; the revisions before that go when the hub [drops them](#what-the-hub-keeps), and its
+earlier events stay. The hub still learns the project's id, for the lease that keeps two computers from managing it
+at once. A `policy.json` that cannot be read may have named fewer: nothing goes out until it is repaired, what is on
+the hub stays, and the app says so.
+
+### Events
+
+An event is `{id, type, task?, agent?, ts?, source?}`: what happened to which task, when, by which chat, and
+whether a run, a hook or the app wrote it. **Nothing that anybody wrote is in it**: every device the
+computer trusts can open events, and no device shows them today; the phone has its texts from `board`, cleaned. The
+fields are named one by one in `eventDoc` (`packages/server/src/cloud/node.ts`), so one that comes later stays on the
+computer until somebody lets it out. A computer that needs more of another one's events will need a key that only
+computers get. Versions until December 2026 sent events whole:
+[what to do about those](deploy.md#events-of-earlier-versions).
+
+### `board`
+
+`{v, project: {id, name}, counts, chats?: [{id, name}], tasks: […], waiting?: […]}`. Example with every field:
+`protocol/vectors/phone.json`. Written by `packages/server/src/cloud/board.ts`, by the rule in
+`packages/core/src/needs.ts`. Not there yet: a task's `computer` (computers do not share one board).
+
+A task:
+
+| field | what |
+|-------|------|
+| `id`, `title`, `status` | as on the board: `waiting`, `ready`, `dispatched`, `in_progress`, `blocked`, `review`, `done`, `failed` |
+| `shown?` | what the desktop app's pill says: the status, or `watching` (it goes on by itself), `needs_you`; a task its chat stopped until others are done is `waiting`, not `blocked` |
+| `agent?` | the chat that has it, else the one it is planned for; its name is in `chats` |
+| `waitsFor?` | the tasks it waits for (at most 20) |
+| `reason?` | why it is blocked or failed (300 characters) |
+| `last?` | what its chat wrote last (1000 characters; 300 when it is done or was not started); not what was written to it |
+| `at?` | when something last happened to it |
+| `later?` | `{at, by: person\|manager, note?}`: held back until then |
+| `computer?` | the device id of the computer its chat is on, when it is not the writer |
+| `can?` | the commands that do something for this task now, of the ones this computer's policy lets through. The phone shows buttons for these and no others; the computer checks again when one comes |
+
+`waiting` is what only the person can move on, oldest first, at most 50. It is the desktop app's *Needs you*:
+one rule, worked out by the computer and never by the phone. A task may be in it more than once (a question
+each), so "2 tasks wait for you" counts tasks, not entries.
+
+| field | what |
+|-------|------|
+| `id` | names this question (22 to 64 characters of base64url). Made from what is asked, its options and when it was asked (at least 128 bits of a SHA-256, so a chat cannot make a second question with the same id). It stays the same while the question does, over restarts too: a phone notifies once per `id` |
+| `task`, `agent?` | the task and its chat |
+| `kind` | `decision`: the chat asks something. `approval`: it needs a right it does not have (a command, a folder, a step that was refused). `signIn`: somebody has to sign in at the computer. `review`: finished work the person looks at. `failed`: the chat gave up or its run failed |
+| `since` | since when |
+| `question?`, `detail?` | the chat's words (500 and 1500 characters). Without them the phone has a sentence of its own per `kind` |
+| `note?` | what the manager wrote to the person about it (1000 characters) |
+| `choices?` | `[{label, recommended?, act?}]`, at most 5, in the chat's order. `act: "approve"` is the app's own option (finished work is good), which the phone says in its own language |
+| `text?` | `true`: an answer in words is taken |
+| `strong?` | `true`: picking an option needs a strong key. A phone without one says how to get it, or that this is answered at the computer |
+| `need?` | for `approval`: the sort of right, `command`, `network`, `folder` or `computer-use` |
+
+It can be answered when the task's `can` has `task.answer`. Otherwise the phone shows the question and no
+buttons for it.
+
+An entry goes when the question is answered, when the task is handed back to the manager, or when the task's
+status changes: the computer publishes the board again within about 3 seconds. An answer in words
+(`task.reply`, or the same in the app) closes the chat's questions from before it; what still needs one is asked
+again, with a new `id`. An answer that names its question (an option, or `task.answer`) closes that one only. A permission stays until it is given or the chat goes on without it. The desktop
+app goes by the same (`packages/core/src/asked.ts`), also with the cloud off.
+
+**No blind yes.** What is `strong` has `choices` only when `question` or `detail` says exactly what they allow.
+When that is cut, or cannot be said without something that never goes in, there are none, and it is answered at
+the computer. Today only two sorts have them: the command that a chat's Terminal window asks for, when the app
+reads that question in the window itself, and a permission that the chat named with its value. Refused steps, a
+sandbox the app only guessed, full access and trust in a folder have none. Options that would read the same
+once a path is cut are left out too, also when nothing is `strong`.
+
+**What never goes in**, here, in the texts of `manager` and in the `detail` of a command's result: prompts, the plan's texts (a task's description, instructions, acceptance), the `fix` of
+a problem, what an option tells the chat (`reply`), environment variables and keys. A path on the computer in
+somebody's words is cut to its last part, and `•••` stands where a value or a key was. They are found by how they
+look (`packages/server/src/cloud/words.ts`), before the text is cut to its length: a second line behind the
+encryption, not a promise that every secret is known as one. Only what the person wrote to the manager stays as it is
+(`message`, `messages`, `queued`): the phone changes a message, or sends it again, from what stands there.
+
+What waits is part of `board` and not a document of its own: a question and its task are always of the same
+moment and under one signature, and the hub, which sees documents' names and when they change, does not learn
+when something waits for the person.
+
+### Old and new versions
+
+- A reader leaves out fields and `can` entries it does not know. An unknown `kind` is shown like `decision`, an
+  unknown `need`, `act` or `code` as if it were not there, an unknown `status` or `shown` as plain text.
+- An entry of `tasks`, `waiting` or `chats` that cannot be read is left out, and the rest counts. `choices` is
+  different: they are picked by their place, so one that cannot be read means that none is offered.
+- A writer leaves out a field that has nothing in it and never writes `null`; it never changes what a field
+  means. `v` goes up only when an old reader would get something wrong; a reader that meets a higher `v` than
+  it knows says that it needs an update.
+- An old computer writes no `can` and no `waiting`: the phone shows none of the new buttons, and says that this
+  computer cannot tell what waits, not that nothing does.
+- A computer refuses an action it does not know. So something new a command should do is a new action, not a
+  new argument of an old one.
+
+## HTTP API (prefix `/v1`)
+
+Sign-in gives a session token (12 hours); send it as `Authorization: Bearer <token>`. Keep one session and
+use it for everything: signing in takes two requests of the few an address may make without a session (10 at
+once, 30 a minute, shared by all behind the same address), and a device's 21st session ends its oldest. Sign in
+again only after a `401`; after a `429` wait. A computer that is refused a session asks for none for 5 seconds,
+whoever in the app wants one.
+
+The body of a request is one JSON value in UTF-8. The lists in it, `events` and `grants`, stand there once and hold
+only objects. Anything else is refused with `400`, and nothing of it is saved.
+
+What a computer could not send (a board, the manager's state, events, a key, or its look at the device list) goes
+again by itself, after a `429`, an error of the hub or a broken connection: after 1 second, then twice as long each
+time, up to 30 seconds, by one timer for all of it. Each project and document fails on its own and holds no other up.
+What failed waits for that timer, also when it changes meanwhile; a change to the trusted devices goes at once. After a
+new connection everything that is not there goes again. Whom a key goes to is worked out anew at each try, so a
+device taken out meanwhile gets none.
+
+| method and path | who | what |
+|-----------------|-----|------|
+| `GET /health` | anyone | `{ok, hub, version}` |
+| `POST /devices` | anyone (rate limited) | register `{name, kind: node\|app\|browser, jwk, enc, strong?, setupCode?}` (`enc`: its `device.enc` record). With the setup code (first device only, a computer or a strong key; 409 for others, and the code stays valid): active owner. Otherwise pending until `pairUntil` (10 minutes); 429 when 5 from this address wait, or 20 in all; where a device of this hub is signed in from, only the 5 count. A network of IPv6 (/48) is one address. The body of this and the two below: at most 16 KB |
+| `POST /auth/challenge` | active device | `{kid}` → `{challenge}` (1 minute) |
+| `POST /auth/session` | active device | `{envelope}` of type `auth` for the hub's id with `{challenge}` → `{token, exp}` |
+| `DELETE /auth/session` | session | sign out: its streams end too |
+| `GET /devices` | session | the registry, with each approval and revocation envelope and who approved it (`approvedBy`, the hub's word) |
+| `POST /devices/approve` | session | `{envelope}` of type `device.trust` signed by the session's device; must match the key, kind and strength that registered. 403 unless the signer is a computer or has a strong key |
+| `POST /devices/revoke` | session | `{envelope}` of type `device.revoke`. 403 unless the signer is a computer, has a strong key or names itself; 409 when no active device, or none that may approve others, would be left. → `{kid, state, revoked: [ids]}`: those it let in go with it, each with a `device` event of its own that carries this envelope. For a device that is out already nobody goes (`revoked: []`): the others are told, and the hub keeps this envelope only when it has none for that device, or one whose signer was taken out since |
+| `GET /projects`, `PUT /projects/{id}` | session | list; create or rename `{name}` (`id`: `[a-z0-9][a-z0-9-]{0,63}`, the plan's `project.id`); `507` past 200 projects ([some make room](#what-the-hub-keeps)), or 100 made by this device |
+| `POST /projects/{id}/events` | session | `{events: [{oid, event}]}` (≤ 500, each ≤ 128 KB, closed and signed by the sender for `event:<oid>` of this project: anything else is refused); numbered in arrival order and saved together, all or none; the same `oid` from the same device is kept once, as long as it is there. `429` past 6,000 events of a device at once, or 3,000 a minute: the rest later |
+| `GET /projects/{id}/events?after=&limit=` | session | `{events: [{seq, at, origin, oid, event}], last}`: about 2 MB at a time, ask again until `last`. `seq` grows, with gaps where [older ones were dropped](#what-the-hub-keeps) |
+| `GET /projects/{id}/docs/{name}` (`?rev=`) | session | `{rev, at, by, body}` |
+| `PUT /projects/{id}/docs/{name}` | session of a computer | `{base, body}`: a new revision on top of `base`, closed and signed by the sender for `doc:<name>` of this project (`400` otherwise, and for the content of a revision the hub still has; `403` for a device that is no computer); `409 {rev}` if another came first; `507` when it does not fit |
+| `GET /projects/{id}/docs/{name}/history` | session | revisions, newest first, without bodies |
+| `PUT/GET/DELETE /projects/{id}/files/{file}` | session | a closed file `{n, c}` (≤ 8 MB, kept for a day, an id used once; `507` when 50 files or 64 MB of this device wait, or 200 files or 256 MB in all). It may take two minutes on its way, any other request one |
+| `POST /projects/{id}/keys` | session | `{grants}` (≤ 200): `key.grant` records signed by the session's device, each for an active device and at most 4 KB |
+| `GET /projects/{id}/keys` (`?given=1`) | session | the grants for this device; or which key it gave to whom |
+| `GET/POST/DELETE /projects/{id}/leases/lead` | session; `POST`: of a computer | the lead lease, the only one: `POST {ttlMs ≤ 60000}` takes or renews, `403` for a device that is no computer; `409` with the holder; `epoch` goes up when the holder changes, also over a restart of the hub; `seekers`: other computers that asked in the last minute (`GET ?seek=1` counts as asking) |
+| `POST /commands` | session | `{envelope}` signed by the session's device for an active device; queued until it expires; `429` when 200 to that device, or 16 MB in all, wait |
+| `GET /commands/{jti}` | sender or target | `waiting`, `delivered`, `done` with its result |
+| `POST /commands/{jti}/result` | target | `{record}`: a `result` record, once |
+| `GET /stream?projects=a,b&after=a:12,b:40` | session | server-sent events (below) |
+
+## What the hub keeps
+
+Copies, up to a limit: the computers have the events, and write the documents anew.
+
+| what | at most |
+|------|---------|
+| projects | 200, and 100 made by one device. When all places are taken, a project makes room in which only devices that were taken out have anything (made it, wrote an event or a revision, gave a key), the one with the least in it first |
+| events of a project | 64 MB and 50,000; past that the oldest go, first of the device that wrote the most |
+| documents of a project | 16, with 32 MB of revisions; past that the older revisions go, never the last one of a document. Of all but `plan`, 10 to 100 revisions in any case |
+| all projects together | 1 GB and 400,000 events; the project that takes the most gives first |
+| files that wait to be taken | a day; 50 and 64 MB of one device, 200 and 256 MB in all. Nothing makes room for a new one: the answer is `507` until some are taken |
+| a device at a time | 8 streams (the oldest ends for a new one), 64 MB of memory for its streams and the requests being answered (`429`; one request alone always passes), 16 MB of commands, 4,000 keys given. What is sent or read counts four times, which is about what the hub needs to check and save it; a stream counts 512 KB, and what waits for it |
+
+A document whose last revision is from a device that was taken out also makes room: nobody takes it from there any
+more. When nothing older is left, the answer is `507` and what is there stays.
+
+## Stream
+
+`GET /v1/stream` stays open (a comment every 25 seconds). Commands waiting for the device begin right after `hello`, in
+the order they came; the events after each cursor come in turn with them, then what happens. The events of a project
+come in their order, each once; there is no order between them and the other messages. A device that hears nothing for a minute
+takes the connection for dead and makes a new one. The hub ends a stream with its session (after 12 hours, or when it
+is signed out) and when the device is revoked. A stream's connection ends with it (`Connection: close`), so that a proxy
+hands it on to nobody.
+
+| event | data |
+|-------|------|
+| `hello` | `{kid, hub, at}` |
+| `event` | `{project, seq, at, origin, oid, event}` |
+| `doc` | `{project, name, rev, at, by}` |
+| `command` | `{envelope}` (only to its target) |
+| `result` | `{jti, from, record, at}` (only to the sender) |
+| `key` | `{project, from, key}`: a content key was given to this device |
+| `device` | `{kid, state, envelope}` approvals and revocations, for computers to check against their own trust |
+| `lease` | `{project, name, holder, until, epoch}` |
+
+A slow client misses nothing. Events and commands do not wait in the hub's memory: a stream knows how far it is, and
+the next ones are read when they are sent, however many there are. The other messages wait, up to 1 MB. A stream ends
+when more of them wait, or when nothing of it is taken for a minute; the client comes back with its cursors and reads
+documents, devices and results anew.

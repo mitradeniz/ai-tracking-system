@@ -16,11 +16,11 @@ DATA_DIR="$HOME/.aitrack"
 STATUS_FILE="$DATA_DIR/update-status.json"
 
 status() {
-  mkdir -p "$DATA_DIR"
+  (umask 077 && mkdir -p "$DATA_DIR")
   local msg="${2//\\/\\\\}"
   msg="${msg//\"/\\\"}"
-  printf '{"state":"%s","message":"%s","at":"%s","from":"%s","to":"%s"}\n' \
-    "$1" "$msg" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${AITRACK_FROM:-}" "${AITRACK_TO:-}" >"$STATUS_FILE"
+  (umask 077 && printf '{"state":"%s","message":"%s","at":"%s","from":"%s","to":"%s"}\n' \
+    "$1" "$msg" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${AITRACK_FROM:-}" "${AITRACK_TO:-}" >"$STATUS_FILE")
 }
 bold() {
   printf '\n\033[1m%s\033[0m\n' "$1"

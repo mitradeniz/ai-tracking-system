@@ -1,6 +1,9 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { CLI_NAMES, type CliName } from "@aitrack/core";
+import { isSessionId } from "./hooks.ts";
+import { asArgument } from "./terminal.ts";
 
 /**
  * Adapters for the AI coding CLIs that can run a task without a human typing it in.
@@ -151,7 +154,8 @@ export interface ModelChoice {
 
 export interface ProviderInfo {
   id: ProviderId;
-  name: string;
+  /** The core knows it too: the reason of a used up limit is read back by it. */
+  name: CliName;
   /** Models offered when the CLI cannot list its own; aliases that follow the latest versions. */
   models: ModelChoice[];
   /** Effort levels the CLI accepts; empty when it has no such option. */
@@ -167,7 +171,7 @@ export interface ProviderInfo {
 export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
   codex: {
     id: "codex",
-    name: "Codex CLI",
+    name: CLI_NAMES.codex,
     bin: "codex",
     models: [],
     efforts: ["low", "medium", "high", "xhigh", "max"],
@@ -180,7 +184,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
   },
   claude: {
     id: "claude",
-    name: "Claude Code",
+    name: CLI_NAMES.claude,
     bin: "claude",
     models: [
       { id: "fable", label: "Fable" },
@@ -198,7 +202,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
   },
   copilot: {
     id: "copilot",
-    name: "GitHub Copilot CLI",
+    name: CLI_NAMES.copilot,
     bin: "copilot",
     models: [{ id: "auto", label: "Auto" }],
     efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
@@ -211,7 +215,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
   },
   antigravity: {
     id: "antigravity",
-    name: "Antigravity CLI",
+    name: CLI_NAMES.antigravity,
     // Google Antigravity's CLI (agy), which follows Gemini CLI. Its models (Gemini, Claude, GPT) are
     // the ones the signed-in account may use: `agy models` lists them (see modelsOf in env.ts).
     bin: "agy",
@@ -226,7 +230,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
   },
   gemini: {
     id: "gemini",
-    name: "Gemini CLI",
+    name: CLI_NAMES.gemini,
     bin: "gemini",
     models: [
       { id: "auto", label: "Auto" },
@@ -244,7 +248,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
   },
   cursor: {
     id: "cursor",
-    name: "Cursor CLI",
+    name: CLI_NAMES.cursor,
     // Installed as "cursor-agent"; newer installs also call it "agent" (see cursorAgent in env.ts).
     bin: "cursor-agent",
     models: [{ id: "auto", label: "Auto" }],
@@ -258,7 +262,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
   },
   deepseek: {
     id: "deepseek",
-    name: "DeepSeek CLI",
+    name: CLI_NAMES.deepseek,
     // DeepSeek Harness (npm @deepseek-ai/dsh); its one-shot "headless" profile runs a task.
     bin: "dsh",
     models: [
@@ -275,7 +279,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
   },
   custom: {
     id: "custom",
-    name: "Custom command",
+    name: CLI_NAMES.custom,
     bin: null,
     models: [],
     efforts: [],
@@ -397,6 +401,7 @@ function fill(template: string, vars: Record<string, string>): string {
 
 export function buildInvocation(input: BuildInput): Invocation {
   const { runner, prompt, cwd, resume, newSessionId } = input;
+  if (resume !== undefined && !isSessionId(resume)) throw new Error("The id of the conversation to continue is not one. Start a new conversation for this chat.");
   const addDirs = (input.addDirs ?? []).filter((d) => d && d !== cwd);
   const extra = runner.extraArgs ? splitArgs(runner.extraArgs) : [];
   const model = runner.model?.trim();
@@ -448,7 +453,7 @@ export function buildInvocation(input: BuildInput): Invocation {
     }
     case "copilot": {
       const session = resume ?? newSessionId;
-      const args = ["-p", prompt, "-s", "--no-color", "--no-ask-user", "--session-id", session];
+      const args = ["-p", asArgument(prompt), "-s", "--no-color", "--no-ask-user", "--session-id", session];
       if (runner.access === "edit") args.push("--allow-tool", "write");
       if (runner.access === "full") args.push("--allow-all-tools");
       for (const tool of splitTools(runner.allowedTools)) args.push("--allow-tool", tool);
@@ -463,7 +468,7 @@ export function buildInvocation(input: BuildInput): Invocation {
       // One prompt per run (print mode); events as JSON lines. The conversation's id comes with the
       // first line, and the next message continues it with --conversation. Nobody can approve a step:
       // in auto mode routine edits and commands run and risky ones are refused (soft-denied).
-      const args = ["-p", prompt, "--output-format", "stream-json"];
+      const args = ["-p", asArgument(prompt), "--output-format", "stream-json"];
       if (resume) args.push("--conversation", resume);
       if (runner.access === "readonly") args.push("--mode", "plan");
       else if (runner.access === "edit") args.push("--mode", "auto");
@@ -475,7 +480,7 @@ export function buildInvocation(input: BuildInput): Invocation {
       return { command: runner.binary || "agy", args, format: "agy" };
     }
     case "gemini": {
-      const args = ["-p", prompt, "-o", "stream-json", "--skip-trust"];
+      const args = ["-p", asArgument(prompt), "-o", "stream-json", "--skip-trust"];
       if (resume) args.push("--resume", resume);
       else args.push("--session-id", newSessionId);
       args.push(
@@ -498,7 +503,7 @@ export function buildInvocation(input: BuildInput): Invocation {
       else args.push("--force", "--sandbox", runner.access === "edit" ? "enabled" : "disabled");
       if (model && model !== "auto") args.push("--model", model);
       args.push(...extra);
-      args.push(prompt);
+      args.push(asArgument(prompt));
       return { command: runner.binary || "cursor-agent", args, format: "cursor" };
     }
     case "deepseek": {
@@ -527,7 +532,8 @@ export function buildInvocation(input: BuildInput): Invocation {
       const parts = splitArgs(template);
       const usesPrompt = parts.some((p) => /\{\{\s*prompt\s*\}\}/.test(p));
       const vars = { prompt, sessionId: session, workdir: cwd };
-      const [command, ...args] = parts.map((p) => fill(p, vars));
+      // An argument that is the prompt and nothing else is not read as an option.
+      const [command, ...args] = parts.map((p) => (/^\{\{\s*prompt\s*\}\}$/.test(p) ? asArgument(prompt) : fill(p, vars)));
       if (!command) throw new Error("The custom command is empty.");
       return {
         command,
@@ -965,7 +971,7 @@ export class OutputParser {
       return line.trim() ? [{ kind: "activity", text: line }] : [];
     }
     if (!o || typeof o !== "object") return [];
-    const events =
+    const read =
       this.format === "codex"
         ? parseCodex(o as Record<string, unknown>)
         : this.format === "claude"
@@ -977,6 +983,7 @@ export class OutputParser {
               : this.format === "agy"
                 ? parseAgy(o as Record<string, unknown>)
                 : parseGemini(o as Record<string, unknown>);
+    const events = read.filter((e) => e.kind !== "session" || isSessionId(e.id));
     for (const e of events) {
       if (e.kind === "session") this.sessionId = e.id;
       if (e.kind === "mode") this.mode = e.mode;

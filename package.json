@@ -1,6 +1,6 @@
 {
   "name": "ai-tracking-system",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Desktop mission control for running many AI coding chats in parallel on one project: a task graph, live status reports from agents, and copy-ready prompts.",
   "license": "FSL-1.1-ALv2",
@@ -20,11 +20,14 @@
     "dev:web": "node scripts/dev-web.mjs",
     "serve": "npm run build -w @aitrack/ui && npm run build -w @aitrack/server && node packages/server/dist/cli.js serve",
     "desktop": "npm run build && npm run start -w @aitrack/desktop",
+    "desktop:test": "npm run build && npm run start -w @aitrack/desktop -- --aitrack-test",
     "dist": "npm run build && npm run dist -w @aitrack/desktop",
     "install:mac": "bash install-macos.command",
     "update:mac": "bash update-macos.command",
     "typecheck": "tsc -p packages/core && tsc -p packages/server && tsc -p packages/ui && tsc -p apps/desktop",
     "test": "vitest run",
+    "test:hub": "cd hub && test -z \"$(gofmt -l .)\" && go vet ./... && go test -race -count=1 ./...",
+    "audit:hub": "cd hub && go run golang.org/x/vuln/cmd/govulncheck@latest ./...",
     "schema": "tsx scripts/generate-schema.ts",
     "readme-art": "node scripts/readme-art.mjs",
     "validate": "tsx scripts/validate.ts"
@@ -32,8 +35,14 @@
   "devDependencies": {
     "@types/node": "22.20.5",
     "esbuild": "0.28.2",
-    "tsx": "4.23.15",
+    "tsx": "4.23.16",
     "typescript": "5.9.3",
-    "vitest": "5.1.0"
+    "vitest": "5.1.2"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.1",
+    "minimatch@^9.0.3": "^11.0.8",
+    "minimatch@^10.2.5": "^11.0.8",
+    "tar": "^8.0.2"
   }
 }

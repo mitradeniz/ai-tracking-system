@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- To connect again as soon as the phone changes between Wi-Fi and mobile data. Nobody is asked for it. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- To tell what waits for the person while the app is closed: a connection of its own, no outside service (README.md). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- To ask for a fingerprint before something risky is signed. Android asks nobody for it. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- So that no other app draws over the codes and over what is being approved. Android asks nobody for it. -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+    <!-- To know whether there is a camera app. It takes the photo itself, so this app needs no permission for it. -->
+    <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <!-- Xiaomi's own switch for apps that start by themselves. -->
+        <package android:name="com.miui.securitycenter" />
+    </queries>
+    <application
+        android:name=".TrackerApp"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/stays_here"
+        android:icon="@mipmap/ic_launcher"
+        android:label="AI Tracking System"
+        android:usesCleartextTraffic="false"
+        android:theme="@style/Theme.Tracker">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".Watcher"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Stays connected to the person's own server to show what waits for them; there is no push service." />
+        </service>
+        <receiver
+            android:name=".Woken"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <!-- Where the camera app may write the one photo it was asked for. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.photos"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/photos" />
+        </provider>
+    </application>
+</manifest>

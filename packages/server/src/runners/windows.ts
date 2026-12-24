@@ -1,6 +1,7 @@
 import { closeSync, constants, existsSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
-import { MENU_END, menuKeys, pasteKeys, pidAlive, readQuestion, sameFolder, screenText, type WindowQuestion } from "./terminal.ts";
+import { holdsMessage, inputLine, Screen, type InputLine } from "./inputline.ts";
+import { asMessage, LINE_KEYS, MENU_END, menuKeys, pasteKeys, pidAlive, readQuestion, redrawTty, sameFolder, screenText, ttyOfProcess, ttySize, type WindowQuestion, type WindowSize } from "./terminal.ts";
 
 /**
  * The Terminal windows chats run in, as the tracker keeps track of them. Each window has files under
@@ -56,6 +57,8 @@ export interface LiveWindow extends WindowMeta {
    * only a menu drawn anew is asked again.
    */
   sinceAnswer?: string;
+  /** How big its screen file was when keys were typed that Claude Code has drawn nothing for: it takes them once it goes on. */
+  keysAt?: number;
   /** The end of what it showed, and how far the screen file was read. */
   tail: string;
   offset: number;
@@ -93,13 +96,17 @@ export interface LiveWindow extends WindowMeta {
   usage?: string;
   /** What the tracker last wrote into it (its first prompt, a message), and when: a prompt it did not write is the person's. */
   typed?: { text: string; at: number };
+  /** A text somebody left in its input line, and since when it stands there unchanged. */
+  draft?: { text: string; since: number };
+  /** Why its input line could not take a message, since when, and how much the window had drawn: it is tried again once that changed. */
+  lineTaken?: { why: string; at: number; size: number };
 }
 
 const TAIL = 30_000;
 /** How long the screen must stay still before a menu on it counts as a question. */
 export const QUIET_MS = 1_200;
-/** How long a menu has to show its cursor on the option picked, before it is confirmed. */
-const CURSOR_MS = 2_000;
+/** How long a menu has to show its cursor, and then to move it to the option picked, before that is confirmed. */
+const CURSOR_MS = 4_000;
 /** How long writing into a window may wait for its relay to take what it was given. */
 export const TYPE_WAIT_MS = 20_000;
 /**
@@ -125,7 +132,40 @@ const COMPACT_MS = 3_000;
 /** A window just opened counts as open this long before its launcher has written its process id. */
 const STARTING_MS = 60_000;
 
+/** How often its input line is looked at while something is awaited there. */
+const LOOK_MS = 50;
+/** How long the line may take to be in sight, before the window is made to draw itself anew and after. */
+const IN_SIGHT_MS = 1_500;
+/** How long it is made one row higher for that: the second time longer, a busy computer misses a short change. */
+const REDRAW_MS = [150, 600];
+/** A text in the line that has not changed for this long is not being typed any more. */
+const STILL_MS = 1_500;
+/** How long a message waits for somebody who is typing in the window. */
+const TYPING_MS = 8_000;
+/** How long the line has to show what a key did, and what was pasted or sent (a busy computer takes a while). */
+const KEY_MS = 3_000;
+const PASTE_MS = 10_000;
+
+/** A window's screen, followed from one look to the next. */
+interface Look {
+  size: WindowSize;
+  /** The input line now: null when it is not in sight. */
+  line: () => InputLine | null;
+  /** Whether everything on the screen is known, so that line can be relied on. */
+  whole: () => boolean;
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Whether something comes true within a time (looked at several times a second). */
+async function holds(check: () => boolean, waitMs: number): Promise<boolean> {
+  const until = Date.now() + waitMs;
+  while (!check()) {
+    if (Date.now() >= until) return false;
+    await sleep(80);
+  }
+  return true;
+}
 
 /** Whether what a window drew has Claude Code's spinner turning in it, not only a finished turn's line. */
 export function spinning(raw: string): boolean {
@@ -135,10 +175,33 @@ export function spinning(raw: string): boolean {
 
 export class TerminalWindows {
   private live = new Map<string, LiveWindow>();
+  /** The screens followed, by the run that opened the window. */
+  private looks = new Map<string, Look>();
   /** When a window whose session ran last ended (Terminal may still be closing it for a moment). */
   goneAt = 0;
+  /** How long a menu that takes no keys is given (Claude Code is busy, say with loading a long conversation), before a person is asked. */
+  busyMenuMs = 30_000;
 
   constructor(readonly dir: string) {}
+
+  /** The size of a window, and how it is made to draw itself anew (macOS; tests replace them). */
+  sizeOf: (w: LiveWindow) => Promise<WindowSize | null> = async (w) => {
+    const tty = await this.ttyOf(w);
+    return tty ? ttySize(tty) : null;
+  };
+  redraw: (w: LiveWindow, holdMs: number) => Promise<void> = async (w, holdMs) => {
+    const tty = await this.ttyOf(w);
+    const size = tty ? await ttySize(tty) : null;
+    if (tty && size) await redrawTty(tty, size, holdMs);
+  };
+
+  private async ttyOf(w: LiveWindow): Promise<string | null> {
+    try {
+      return await ttyOfProcess(Number(readFileSync(this.file(w.run, "pid"), "utf8").trim()));
+    } catch {
+      return null;
+    }
+  }
 
   file(run: string, ext: string): string {
     return path.join(this.dir, `${run}.${ext}`);
@@ -301,6 +364,7 @@ export class TerminalWindows {
   /** A window that no longer runs: forgotten, its files removed. */
   drop(w: LiveWindow): void {
     this.live.delete(w.run);
+    this.looks.delete(w.run);
     if (existsSync(this.file(w.run, "pid"))) this.goneAt = Date.now();
     this.cleanup(w.run);
   }
@@ -341,7 +405,11 @@ export class TerminalWindows {
   read(w: LiveWindow): string | null {
     const unread = this.unread(w);
     if (!unread) return null;
-    if (unread.from === 0 && w.offset > 0) w.tail = "";
+    if (unread.from === 0 && w.offset > 0) {
+      // The file started over: so does what is known of the screen.
+      w.tail = "";
+      this.looks.delete(w.run);
+    }
     w.offset = unread.size;
     const text = unread.text;
     w.tail = (w.tail + text).slice(-TAIL);
@@ -433,11 +501,11 @@ export class TerminalWindows {
   }
 
   /**
-   * A window marked busy whose screen has been still for a minute is not working: its spinner would
-   * have moved (a turn interrupted with Esc sends no stop hook).
+   * Whether a window marked busy is not working after all: its screen has been still for a minute, and
+   * its spinner would have moved (a turn interrupted with Esc sends no stop hook).
    */
-  settle(w: LiveWindow): void {
-    if (w.busy && w.relay === true && Date.now() - w.changedAt >= 60_000) w.busy = false;
+  settled(w: LiveWindow): boolean {
+    return w.busy && w.relay === true && Date.now() - w.changedAt >= 60_000;
   }
 
   /** Whether Claude Code may be told yes to this question for the chat: it is about a folder the tracker gave it. */
@@ -475,12 +543,173 @@ export class TerminalWindows {
     }
   }
 
-  /** Writes a message into the window as a paste, then Enter. */
+  /**
+   * Writes a message into the window as a paste, then Enter. What the person left in its input line is put
+   * aside first (Claude Code brings it back when the message is sent), and Enter is pressed only once the line
+   * shows the message and nothing in front of it. Fails with why when that cannot be; the text left there stays.
+   */
   async paste(w: LiveWindow, text: string): Promise<void> {
+    const { look, line } = await this.freeLine(w);
+    const back = await this.putAside(w, look, line);
     const keys = pasteKeys(text);
-    await this.type(w, keys.paste);
-    await sleep(Math.min(1500, 250 + Math.floor(text.length / 40)));
-    await this.type(w, keys.enter);
+    const message = asMessage(text);
+    try {
+      await this.type(w, keys.paste);
+      const pasted = await this.lineWhen(look, (l) => l !== null && l.text !== "", PASTE_MS);
+      if (!pasted.line?.text) throw new Error("the message did not show up in its input line: look there before you send it again");
+      if (!holdsMessage(pasted.line, message)) {
+        // Somebody typed there in that moment: what was pasted is taken back.
+        await this.type(w, LINE_KEYS.undo);
+        throw new Error("something else was typed in its input line at the same moment, so the message was taken back");
+      }
+      const before = pasted.line.text;
+      await this.type(w, keys.enter);
+      const sent = await this.lineWhen(look, (l) => l?.text !== before, PASTE_MS);
+      if (!sent.ok) throw new Error("the message still stands in its input line: press Enter there to send it");
+    } finally {
+      if (back) await this.putBack(w, look, back).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Why a message cannot go into the window's input line now, or null when it can. Only looks: a text that
+   * stands there and can be put aside is no reason.
+   */
+  async lineProblem(w: LiveWindow): Promise<string | null> {
+    try {
+      await this.freeLine(w);
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  }
+
+  /** The input line, once it is in sight and nobody types in it. Fails when a message cannot go there. */
+  private async freeLine(w: LiveWindow): Promise<{ look: Look; line: InputLine }> {
+    const look = await this.lookAt(w);
+    let seen = await this.lineWhen(look, (l) => l !== null, IN_SIGHT_MS);
+    // The file with its output starts over when it grows too big: the line may not be in it, or half.
+    for (const holdMs of REDRAW_MS) {
+      if (seen.ok && look.whole()) break;
+      await this.redraw(w, holdMs).catch(() => undefined);
+      seen = await this.lineWhen(look, (l) => l !== null && look.whole(), IN_SIGHT_MS);
+    }
+    // Half known, a text may stand there that was never seen: not relied on.
+    let line = look.whole() ? seen.line : null;
+    const until = Date.now() + TYPING_MS;
+    while (line && (line.text || line.shell)) {
+      const text = `${line.shell ? "!" : ""}${line.text}`;
+      if (w.draft?.text !== text) w.draft = { text, since: Date.now() };
+      if (Date.now() - w.draft.since >= STILL_MS) break;
+      if (Date.now() > until) throw new Error("somebody is typing in it right now");
+      await sleep(4 * LOOK_MS);
+      line = (await this.lineWhen(look, (l) => l !== null, IN_SIGHT_MS)).line;
+    }
+    if (!line) throw new Error("its input line is not in sight (a list, a search or another view may be open there)");
+    if (line.text && line.aside) throw new Error("its input line holds a text that was not sent, and another one is put aside there already (Ctrl+S): send or delete one of them");
+    if (!line.text && !line.shell) w.draft = undefined;
+    return { look, line };
+  }
+
+  /** Empties the input line without losing what stands there. Gives what has to be brought back later. */
+  private async putAside(w: LiveWindow, look: Look, line: InputLine): Promise<"aside" | "shell" | null> {
+    if (!line.text && !line.shell) return null;
+    // "!" alone is no text that can be put aside: it is taken away, and typed again afterwards.
+    await this.type(w, line.text ? LINE_KEYS.aside : LINE_KEYS.erase.repeat(line.spaces + 1));
+    const empty = await this.lineWhen(look, (l) => l !== null && !l.text && !l.shell, KEY_MS);
+    if (!empty.ok) throw new Error("its input line holds a text that was not sent and could not be put aside: send or delete it there");
+    return line.text ? "aside" : "shell";
+  }
+
+  /**
+   * Brings back what was put aside, where Claude Code does not do it by itself (a shell command, a message
+   * that was not sent). Only into an empty line: what the person has typed since stays as it is.
+   */
+  private async putBack(w: LiveWindow, look: Look, what: "aside" | "shell"): Promise<void> {
+    const { line } = await this.lineWhen(look, (l) => l !== null && !l.shell && !l.text, 10 * LOOK_MS);
+    if (!line || line.text || line.shell) return;
+    if (what === "shell") await this.type(w, "!");
+    else if (line.aside) await this.type(w, LINE_KEYS.aside);
+  }
+
+  /** Follows the window's screen: each look reads on from the one before, also for the next message. */
+  private async lookAt(w: LiveWindow): Promise<Look> {
+    const size = (await this.sizeOf(w).catch(() => null)) ?? { rows: 50, cols: this.ruleLength(w) };
+    const known = this.looks.get(w.run);
+    if (known && known.size.rows === size.rows && known.size.cols === size.cols) return known;
+    let screen = new Screen(size.rows, size.cols);
+    let utf8 = new TextDecoder();
+    let at = 0;
+    const read = () => {
+      const file = this.file(w.run, "screen");
+      let fd: number | undefined;
+      try {
+        const length = statSync(file).size;
+        if (length < at) {
+          screen = new Screen(size.rows, size.cols);
+          utf8 = new TextDecoder();
+          at = 0;
+        }
+        if (length === at) return;
+        const buf = Buffer.alloc(length - at);
+        fd = openSync(file, "r");
+        const got = readSync(fd, buf, 0, buf.length, at);
+        at += got;
+        screen.feed(utf8.decode(buf.subarray(0, got), { stream: true }));
+      } catch {
+        // Nothing to read now.
+      } finally {
+        if (fd !== undefined) closeSync(fd);
+      }
+    };
+    const look: Look = {
+      size,
+      line: () => {
+        read();
+        return inputLine(screen);
+      },
+      whole: () => screen.whole,
+    };
+    this.looks.set(w.run, look);
+    return look;
+  }
+
+  /** A window whose size is not known is as wide as the last rule Claude Code drew in it. */
+  private ruleLength(w: LiveWindow): number {
+    return /[^─](─{20,})[^─]*$/.exec(w.tail)?.[1]?.length ?? 80;
+  }
+
+  /** Looks at the line until it is as wanted, twice in a row (a frame may be half drawn), or time is up. */
+  private async lineWhen(look: Look, wanted: (line: InputLine | null) => boolean, ms: number): Promise<{ line: InputLine | null; ok: boolean }> {
+    const until = Date.now() + ms;
+    let before: string | undefined;
+    for (;;) {
+      const line = look.line();
+      const now = JSON.stringify(line);
+      if (now === before && wanted(line)) return { line, ok: true };
+      if (Date.now() >= until) return { line, ok: false };
+      before = now;
+      await sleep(LOOK_MS);
+    }
+  }
+
+  /** Whether its menu takes no keys now: its cursor is not drawn yet, or keys typed before still wait for a busy Claude Code. */
+  private deaf(w: LiveWindow, q: WindowQuestion): boolean {
+    return !q.cursor || (w.keysAt !== undefined && w.keysAt === this.screenSize(w));
+  }
+
+  /** Whether to look again a little later before answering: its menu takes no keys now, for not too long yet. */
+  notYet(w: LiveWindow, q: WindowQuestion): boolean {
+    return this.deaf(w, q) && Date.now() - w.changedAt < this.busyMenuMs;
+  }
+
+  /** How much its screen file holds. */
+  screenSize(w: LiveWindow): number {
+    try {
+      return statSync(this.file(w.run, "screen")).size;
+    } catch {
+      return 0;
+    }
   }
 
   /** Picks an option of the question the window asks. */
@@ -488,26 +717,33 @@ export class TerminalWindows {
     const q = w.question;
     if (!q) throw new Error("It asks nothing in its window now.");
     if (option < 0 || option >= q.options.length) throw new Error("No such option.");
-    const move = menuKeys(q.selected, option);
+    // Where the cursor is now, not when the question was read.
+    const cursor = () => {
+      const now = this.shown(w);
+      return now?.signature === q.signature && now.cursor ? now.selected : undefined;
+    };
+    const failed = (why: string) => {
+      // Counted as a try: the same question is tried once more at most, then left to a person.
+      w.answered.set(q.signature, (w.answered.get(q.signature) ?? 0) + 1);
+      return new Error(why);
+    };
+    // Keys typed before the menu has drawn its cursor are lost.
+    if (!(await holds(() => cursor() !== undefined, CURSOR_MS))) throw failed("its menu shows no cursor yet, so it takes no keys");
+    // Those typed before still wait: more of them would move the cursor too far.
+    if (w.keysAt !== undefined && w.keysAt === this.screenSize(w)) throw failed("Claude Code is busy and takes no keys now");
+    w.keysAt = undefined;
+    const move = menuKeys(cursor() ?? q.selected, option);
     if (move) {
-      // Enter only once the cursor is on the option: keys typed before the menu takes them are lost,
-      // and Enter on the first option ("No, exit") would end the session.
-      const target = q.options[option]!;
-      let from = this.screenSize(w);
+      // Enter only once the cursor is on the option: Enter on the first one ("No, exit") would end the
+      // session. The keys are typed once: a busy Claude Code takes them later, and a second time would
+      // move the cursor on, from the last option back to the first.
+      const size = this.screenSize(w);
       await this.type(w, move);
-      let drawn = await this.drawnSince(w, from, target, CURSOR_MS);
-      if (drawn === "nothing") {
-        // Nothing drawn at all: the keys were lost; once more.
-        from = this.screenSize(w);
-        await this.type(w, move);
-        drawn = await this.drawnSince(w, from, target, CURSOR_MS);
-      }
-      if (drawn !== "there") {
-        // Counted as a try: the same question is tried once more at most, then left to a person.
-        w.answered.set(q.signature, (w.answered.get(q.signature) ?? 0) + 1);
-        throw new Error(`the cursor did not move to "${target}" in its window, so it was not confirmed`);
-      }
-      await sleep(150);
+      const there = () => cursor() === option;
+      const moved = await holds(there, CURSOR_MS);
+      if (moved) await sleep(150);
+      if (this.screenSize(w) === size) w.keysAt = size;
+      if (!moved || !there()) throw failed(`the cursor did not move to "${q.options[option]!}" in its window, so it was not confirmed`);
     }
     await this.type(w, "\r");
     w.answered.set(q.signature, (w.answered.get(q.signature) ?? 0) + 1);
@@ -518,64 +754,49 @@ export class TerminalWindows {
     w.changedAt = Date.now();
   }
 
-  /** How much its screen file holds. */
-  private screenSize(w: LiveWindow): number {
-    try {
-      return statSync(this.file(w.run, "screen")).size;
-    } catch {
-      return 0;
-    }
-  }
-
   /**
-   * Waits for the menu to show its cursor on an option after keys were typed: "there" when it does,
-   * "other" when it drew something else, "nothing" when it drew nothing at all.
+   * Ends the session in the window (the relay passes it on to Claude Code), and waits a little for it.
+   * One that is still opening has no process yet: its launcher is taken away, so Terminal starts nothing
+   * any more, and where it had begun already the session ends as soon as it is there.
    */
-  private async drawnSince(w: LiveWindow, from: number, option: string, waitMs: number): Promise<"there" | "other" | "nothing"> {
-    const want = option.replace(/\s+/g, "").toLowerCase();
-    const until = Date.now() + waitMs;
-    let drew = false;
-    while (Date.now() < until) {
-      await sleep(80);
-      const size = this.screenSize(w);
-      if (size <= from) continue;
-      drew = true;
-      const buf = Buffer.alloc(Math.min(size - from, 20_000));
-      try {
-        const fd = openSync(this.file(w.run, "screen"), "r");
-        try {
-          readSync(fd, buf, 0, buf.length, size - buf.length);
-        } finally {
-          closeSync(fd);
-        }
-      } catch {
-        continue;
-      }
-      const lines = screenText(buf.toString("utf8")).split("\n");
-      if (lines.some((l) => /^❯/.test(l) && l.replace(/^❯/, "").replace(/\s+/g, "").toLowerCase().startsWith(want.slice(0, 24)))) return "there";
-    }
-    return drew ? "other" : "nothing";
-  }
-
-  /** Ends the session in the window (the relay passes it on to Claude Code), and waits a little for it. */
   async close(w: LiveWindow, waitMs = 8000): Promise<boolean> {
     w.closing = true;
-    let pid = 0;
-    try {
-      pid = Number(readFileSync(this.file(w.run, "pid"), "utf8").trim());
-    } catch {
-      pid = 0;
-    }
-    if (Number.isInteger(pid) && pid > 1) {
+    let told = false;
+    const tell = () => {
+      if (told) return;
+      let pid = 0;
+      try {
+        pid = Number(readFileSync(this.file(w.run, "pid"), "utf8").trim());
+      } catch {
+        return;
+      }
+      // Written half: read again.
+      if (!Number.isInteger(pid) || pid <= 1) return;
+      told = true;
       try {
         process.kill(pid, "SIGTERM");
       } catch {
         // Gone already.
       }
+    };
+    const unopened = this.neverStarted(w);
+    if (unopened) {
+      try {
+        unlinkSync(this.file(w.run, "command"));
+      } catch {
+        // It started just now.
+      }
     }
+    tell();
+    // The watch over the windows may see it end first and forget it, with its files: without its process
+    // id it would then look like a window that is still opening.
+    const open = () => this.live.get(w.run) === w && this.alive(w);
     const until = Date.now() + waitMs;
-    while (Date.now() < until && this.alive(w)) await sleep(200);
-    const gone = !this.alive(w);
+    while (Date.now() < until && open()) {
+      await sleep(200);
+      tell();
+    }
+    const gone = !open() || (unopened && !told);
     if (gone) this.drop(w);
     else w.closing = undefined;
     return gone;

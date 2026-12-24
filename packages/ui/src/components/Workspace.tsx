@@ -157,7 +157,7 @@ export function Workspace({ model, layout, editing, onChange, onOpen, onError, o
                       ))}
                     </select>
                     {FILTERABLE.has(p.kind) && (
-                      <details className="menu">
+                      <details className="panel-menu">
                         <summary className="btn small" title={t("chatsFilter")}>
                           <span className="ellipsis">{filterLabel}</span>
                         </summary>

@@ -12,6 +12,25 @@ coverage/
 .aitrack/inbox/
 # files an AI assistant's desktop app saves into a connected folder; never part of the repo
 Claude outputs/
+
+# The hub server settings (deploy/hub.env.example is the template)
+deploy/hub.env
+hub/data/
+
+# Mobile (Kotlin Multiplatform) build output
+mobile/.gradle/
+mobile/**/build/
+mobile/local.properties
+mobile/.kotlin/
+# Keys that sign the app, and the app itself: never part of the repo
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.apk
+*.aab
+*.idsig
+
 # this project's own plan and its chats' worktrees: the repository is public (the example stays in it)
 /*.aitrack
 /.worktrees/
