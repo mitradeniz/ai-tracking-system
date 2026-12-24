@@ -95,6 +95,8 @@ export const COMMAND_ACTIONS = {
   "task.take": "low",
   // From the computer that manages a project: its manager answers a plain question of a chat there (asks.ts).
   "task.decide": "low",
+  // From a computer that manages projects first to a backup that has one: it lets the project go. Nothing but the project.
+  "project.handover": "low",
 } as const;
 export type CommandAction = keyof typeof COMMAND_ACTIONS;
 

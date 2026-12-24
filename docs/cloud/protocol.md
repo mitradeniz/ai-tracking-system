@@ -175,6 +175,7 @@ The envelope's `body` is `{"box": …}`; in the box:
 | `project.refresh` | none: any argument is refused. Collects [what the project is made of](#info) again | low |
 | `task.take` | `task`, `chat`, and nothing else: a chat on this computer begins a ready task ([below](#a-task-for-another-computer)) | low; only from the **computer** that manages the project |
 | `task.decide` | as `task.answer`: the manager of the project answers a plain question of a chat on this computer ([below](#the-managers-answer)) | low; only from the **computer** that manages the project |
+| `project.handover` | none: any argument is refused. A backup lets the project go, for the sender to manage it ([below](#back-from-a-backup)) | low; only from a **computer**, and only a backup that manages the project does it |
 
 `images` is a list of at most 6: `{"file", "key"}` for a new image (see *Files*), `{"id"}` for one the
 message already had.
@@ -203,7 +204,7 @@ about](#which-projects-go-out). The outcome goes back to the sender and into the
 
   ```json
   {"allow": ["ping", "task.run", "task.reply", "task.handBack", "task.answer", "task.show", "task.later", "task.stop", "run.stop", "stop.all",
-    "manager.message", "manager.edit", "manager.unsend", "manager.image", "manager.stop", "task.take", "task.decide", "project.refresh", "access.set"]}
+    "manager.message", "manager.edit", "manager.unsend", "manager.image", "manager.stop", "task.take", "task.decide", "project.refresh", "project.handover", "access.set"]}
   ```
 
 - Without a *strong* key the answer is `strong`, also for less access than the chat has. A level that is none of the three, or no
@@ -452,6 +453,28 @@ another computer has it within about half a minute. The app offers that when the
 (also one that goes along with a phone), and warns in the project's header and in Settings → Cloud while such a device manages a project, with the two ways out: revoke it,
 or trust it again with its code. It shows the name of a trusted computer as the person approved it; of another one the name in the
 hub's list, always marked as not trusted; and without a name "an untrusted computer", never the device's id.
+
+### Back from a backup
+
+A computer set to *Only as a backup* takes a project when nobody has had the lease for 20 seconds, and gives it back when one set to *This one
+first* is there again. The hub has no part in it but the lease, and an older hub needs no update: it knows neither a computer's role nor
+whom the others trust, so its `seekers` move nothing. The computers settle it with a signed command, `project.handover`:
+
+1. The computer that manages first asks the **trusted** computer that has the lease. It asks only when it has been connected for 30 seconds
+   without a break and has read the others' events and the newest plan, with nothing missing from the one that manages; then every 30
+   seconds.
+2. The backup says `busy`, and goes on, while something is under way that only the managing computer does: a look of the manager or a message to
+   it, tasks being given out, a task sent to another computer that has not answered. It remembers the wish for 90 seconds and lets go as soon as
+   that is over.
+3. To let go it first starts nothing more in the project, then sends the hub all its events and the plan, then frees the lease. If the hub does not
+   get them, it keeps the project and goes on.
+4. The other one takes the lease, reads the events and the plan once more as after any change, and only then goes on. So a task that began at the
+   backup is known there, and is not sent again.
+
+Chats at work on the backup work on, and their reports count as always. When nobody takes the freed lease, the backup has it again after its 20
+seconds. The project does not go to and fro: a backup never asks, one that manages first gives nothing away (`refused`), and a backup that gave a project keeps
+it for 10 minutes if it gets it again. One that answers `refused` or `invalid` (an app from before this command, or a `policy.json` that does not
+name it) is asked again after an hour and keeps the project until it stops, as before.
 
 ## Documents a computer publishes
 

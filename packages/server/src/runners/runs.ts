@@ -12,14 +12,14 @@ import type { Here } from "../cloud/here.ts";
 import type { Wish } from "../cloud/offers.ts";
 import { NotTakenError } from "../cloud/tasks.ts";
 import { HttpError, type ProjectManager } from "../manager.ts";
-import { agentPath, claudeHasAutoMode, resolveBinary, which } from "./env.ts";
+import { agentPath, claudeHasAutoMode, codexHasProfiles, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
 import { asMessage, asRemoteMessage, openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, terminalAppName, terminalScript, ttyOfProcess, type ShownWindow, type WindowQuestion } from "./terminal.ts";
 import { TerminalWindows, type LiveWindow } from "./windows.ts";
 import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
 import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ModelChoice, type ProviderId, type RunUsage } from "./providers.ts";
-import { gitCommonDir, gitRoot } from "../repo.ts";
+import { gitCommonDir, gitRoot, gitWrites, withoutGit } from "../repo.ts";
 import { writePrivateAtomic } from "../store.ts";
 import { fromTemplate, normalizeRunner, splitDirs, type Fact, type Later, type ProjectPatch, type ProjectRunners, type RunnerStore, type SessionUsage, type WithPerson } from "./store.ts";
 
@@ -1468,7 +1468,8 @@ export class RunManager extends EventEmitter {
     const newSessionId = randomUUID();
     // The plan's repository, when the chat works elsewhere: the plan and its docs live there.
     const plan = planFolder(ctx.filePath);
-    const addDirs = plan !== workdir && isDir(plan) ? [plan] : [];
+    // DeepSeek's sandbox would let the chat write in that repository's .git too: it gets the folders beside it.
+    const addDirs = plan === workdir || !isDir(plan) ? [] : provider === "deepseek" ? withoutGit(plan) : [plan];
     if (provider === "claude") {
       const memory = claudeMemoryDir(workdir);
       if (isDir(memory)) addDirs.push(memory);
@@ -1480,14 +1481,13 @@ export class RunManager extends EventEmitter {
         if (isDir(dir) && !addDirs.includes(dir) && dir !== workdir) addDirs.push(dir);
       }
     }
-    if (provider === "deepseek" || provider === "codex") {
-      // In a git worktree, commits write to the repository's shared .git folder, outside the working
-      // folder: the sandboxes of DeepSeek and Codex let the chat write there only when it is named.
-      const common = gitCommonDir(workdir);
-      if (common && !addDirs.includes(common) && !inside(common, workdir)) addDirs.push(common);
-    }
+    // In a git worktree, commits write to the repository's shared .git folder, outside the working folder: the
+    // sandboxes of DeepSeek and Codex let the chat write there only what is named, which is what a commit needs.
+    const sandboxed = (provider === "deepseek" || provider === "codex") && runner.access === "edit";
+    const common = sandboxed ? gitCommonDir(workdir) : null;
+    const git = (common && !inside(common, workdir) && gitWrites(workdir)) || undefined;
     try {
-      invocation = buildInvocation({ runner, prompt, cwd: workdir, resume, newSessionId, addDirs, ...interactive });
+      invocation = buildInvocation({ runner, prompt, cwd: workdir, resume, newSessionId, addDirs, ...(provider === "deepseek" && { git }), ...interactive });
     } catch (e) {
       throw new HttpError(400, (e as Error).message);
     }
@@ -1499,6 +1499,9 @@ export class RunManager extends EventEmitter {
     }
     if (process.platform === "win32" && /\.(cmd|bat)$/i.test(binary)) {
       throw new HttpError(400, `Windows: point the program path to the .exe of ${PROVIDER_INFO[provider].name}; .cmd launchers are not supported.`);
+    }
+    if (provider === "codex" && git && (await codexHasProfiles(binary, envPath))) {
+      invocation = buildInvocation({ runner, prompt, cwd: workdir, resume, newSessionId, addDirs, git });
     }
     // Claude Code's auto mode: a safety check approves routine steps and blocks risky ones.
     if (provider === "claude" && runner.access === "edit" && runner.autoPermissions !== false && !this.autoOff.has(binary)) {
@@ -3093,6 +3096,11 @@ export class RunManager extends EventEmitter {
    */
   back(key: string): void {
     if (this.passedBy.delete(key)) this.scheduleAuto(key);
+  }
+
+  /** Nothing is being given out in a project right now: no chat is about to begin, by itself or at the person's word. Those at work go on wherever it is managed. */
+  quiet(key: string): boolean {
+    return !this.autoBusy.has(key) && !this.deciding.has(key) && ![...this.starting.keys()].some((place) => place.startsWith(`${key}\u0000`));
   }
 
   /** Whether a ready task is with nobody here, not even about to be. */
