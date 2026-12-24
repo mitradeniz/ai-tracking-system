@@ -17,6 +17,7 @@ import com.aitrackingsystem.shared.Clock
 import com.aitrackingsystem.shared.Confirm
 import com.aitrackingsystem.shared.DeviceView
 import com.aitrackingsystem.shared.Earlier
+import com.aitrackingsystem.shared.InfoDoc
 import com.aitrackingsystem.shared.Jwk
 import com.aitrackingsystem.shared.KeyGone
 import com.aitrackingsystem.shared.KeyPlace
@@ -33,7 +34,9 @@ import com.aitrackingsystem.shared.PersonKey
 import com.aitrackingsystem.shared.PersonMessage
 import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.Prefs
+import com.aitrackingsystem.shared.ProjectInfo
 import com.aitrackingsystem.shared.ProjectView
+import com.aitrackingsystem.shared.REFRESH
 import com.aitrackingsystem.shared.Reader
 import com.aitrackingsystem.shared.STRONG_KEY
 import com.aitrackingsystem.shared.Say
@@ -48,6 +51,8 @@ import com.aitrackingsystem.shared.confirm
 import com.aitrackingsystem.shared.epochMs
 import com.aitrackingsystem.shared.nowMillis
 import com.aitrackingsystem.shared.readBoard
+import com.aitrackingsystem.shared.readInfo
+import com.aitrackingsystem.shared.refreshKey
 import com.aitrackingsystem.shared.seenText
 import com.aitrackingsystem.shared.stopKey
 import com.aitrackingsystem.shared.unsendKey
@@ -75,7 +80,7 @@ class ExampleActivity : ComponentActivity() {
         val reader = Reader()
         // The system's real dialog, with a key of the example's own that nobody trusts.
         val finger = KeystorePersonKey(this, reader, { wasRead(settings) }, "aitrack-example-person") { personWords(it, settings) }
-        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"), asked("long") != null, asked("access") != "off", finger)
+        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"), asked("long") != null, asked("access") != "off", finger, asked("info") ?: "doc", asked("refresh"))
         val drafts = Drafts()
         // --es alerts all|missing: with the notifications' part, everything in place or not.
         val alerts = asked("alerts")?.let { ExampleAlerts(settings, it == "all") }
@@ -100,9 +105,10 @@ private class ExampleAlerts(private val settings: Settings, all: Boolean) : Aler
 
 /**
  * "strong": none|notsetup|off|waiting|on|doubt|gone, the key that asks for a fingerprint. "clock": ahead|behind, the phone's is wrong.
+ * "info": doc|empty|newer|broken|none, what came about what the project is made of. "refresh": why collecting it again fails (a name of Say).
  * "access" false: the computer takes no change of a chat's access. "long": the permission is for a command, and the devices have names, that the system's dialog has no room for.
  */
-private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?, private val long: Boolean, access: Boolean, private val finger: PersonKey) : Phone {
+private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?, private val long: Boolean, access: Boolean, private val finger: PersonKey, info: String, private val refresh: String?) : Phone {
     override val state: MutableStateFlow<UiState>
 
     init {
@@ -114,8 +120,13 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
         val last = (written.tasks.mapNotNull { t -> t.at?.let(::epochMs) } + written.waiting.orEmpty().map { it.since }).maxOrNull() ?: now
         val moved = iso.replace(example.toString()) { Instant.fromEpochMilliseconds(epochMs(it.value)!! - last + now - 4 * 60_000).toString() }
         val board = readBoard(Json.parseToJsonElement(moved))!!.let { b -> if (access) b else b.copy(chats = b.chats.map { it.copy(changes = false) }) }
+        val made = when (info) {
+            "none" -> null
+            "broken" -> InfoDoc(broken = true)
+            else -> readInfo(Json.parseToJsonElement(vectors).jsonObject.getValue("info").jsonObject.getValue(info))
+        }
         fun view(id: String, name: String, board: BoardDoc, busy: Boolean, computer: String) =
-            ProjectView(id, name, board, if (id == "landing-page") talks(now) else ManagerDoc(enabled = true, running = busy), id, computer, now - if (away == null) 60_000 else 3 * 3_600_000, on = away != "computer")
+            ProjectView(id, name, board, if (id == "landing-page") talks(now) else ManagerDoc(enabled = true, running = busy), id, computer, now - if (away == null) 60_000 else 3 * 3_600_000, on = away != "computer", info = if (id == "landing-page") made else InfoDoc(), infoFrom = if (id == "landing-page") "Mac mini" else null)
         val calm = readBoard(Json.parseToJsonElement("""{"v":1,"waiting":[],"tasks":[{"id":"N-01","title":"Taslak","status":"done"},{"id":"N-02","title":"Kapak","status":"in_progress","agent":"claude-a","can":[]},{"id":"N-03","title":"Baskı","status":"waiting","can":[]}]}"""))!!
         val projects = listOf(view("landing-page", board.project?.name ?: "Landing page", board, false, "Mac mini"), view("notes", "Notlar", calm, true, "MacBook"))
         state = MutableStateFlow(
@@ -162,6 +173,13 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
         if (!confirmed(view.confirm(now, now.access!!, access))) return false
         return play(accessKey(project, chat), Say.AccessSet, of("access.set", project, now.called())) { s ->
             s.copy(projects = s.projects.map { p -> if (p.id != project) p else p.copy(board = p.board!!.copy(chats = p.board!!.chats.map { if (it.id == chat) it.copy(access = access) else it })) })
+        }
+    }
+    override suspend fun refreshInfo(project: String): Boolean {
+        val said = refresh?.let { r -> Say.entries.first { it.name == r } } ?: Say.InfoDone
+        delay(1500)
+        return play(refreshKey(project), said, of(REFRESH, project)) { s ->
+            if (said != Say.InfoDone) s else s.copy(projects = s.projects.map { p -> if (p.id != project) p else p.copy(info = InfoDoc((p.info?.info ?: ProjectInfo(0)).copy(at = nowMillis())), infoFrom = p.computerName) })
         }
     }
     override suspend fun stopAll(projects: List<String>) = play("stop", Say.Done, of("stop.all", projects.singleOrNull().orEmpty()))

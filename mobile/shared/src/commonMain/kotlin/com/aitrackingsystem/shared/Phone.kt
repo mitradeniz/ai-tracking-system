@@ -52,6 +52,9 @@ interface Phone {
      */
     suspend fun setAccess(project: String, chat: String, access: Access): Boolean
 
+    /** Has the computer collect again what the project is made of. True when it did; the new information comes by itself. */
+    suspend fun refreshInfo(project: String): Boolean
+
     /**
      * Makes the key that asks for the person at each signature, and registers it under this name. A computer lets it in with
      * the code in UiState.strong. False: it was not made.

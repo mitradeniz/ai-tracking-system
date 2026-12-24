@@ -34,7 +34,7 @@ Versions are the ones written in these files, not what is installed. Lock files 
 
 What looks like a key is found by its form, so this is no reason to write one into a script. The information is kept on this computer, in `~/.aitrack/project-info/` (readable only by you).
 
-With the [cloud version](cloud/README.md) on, a part of it also goes to the phones and computers you trust, encrypted, so that the hub cannot read it. Not among it: where the code folder is, the repository's address, the scripts behind the commands, and which file said what. A phone may ask for a new collection, at most one a minute, and can say nothing about how it is done. [What goes out, and how to turn the command off](cloud/protocol.md#info).
+With the [cloud version](cloud/README.md) on, a part of it also goes to the phones and computers you trust, encrypted, so that the hub cannot read it. Not among it: where the code folder is, the repository's address, the scripts behind the commands, and which file said what. The phone app shows it on the project's page, under *Project info*. A phone may ask for a new collection, at most one a minute, and can say nothing about how it is done. [What goes out, and how to turn the command off](cloud/protocol.md#info).
 
 ## For the code
 
