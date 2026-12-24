@@ -1,4 +1,0 @@
-{
-  "//": "The one place for the contact address: an e-mail address or a link that starts with https://. Until the owner gives one it stays CONTACT-NOT-SET, and the site cannot be built for publishing.",
-  "contact": "CONTACT-NOT-SET"
-}

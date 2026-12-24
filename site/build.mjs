@@ -1,6 +1,6 @@
 // Builds the website into site/dist: plain HTML and CSS, English at /, Turkish at /tr/. No packages, no script on the page.
 //   node site/build.mjs                 to look at it: open site/dist/index.html
-//   node site/build.mjs --publish       for the server: stops while site/contact.json has no address; links end in / there
+//   node site/build.mjs --publish       for the server: links end in / there
 //   node site/build.mjs --out <folder>  somewhere else
 import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -23,29 +23,11 @@ const REPOSITORY = "https://github.com/mitradeniz/ai-tracking-system";
 /** The repository's page, with that branch's README; and one of its files. */
 const GITHUB = BRANCH === "main" ? REPOSITORY : `${REPOSITORY}/tree/${BRANCH}`;
 const FILES = `${REPOSITORY}/blob/${BRANCH}`;
-const NOT_SET = "CONTACT-NOT-SET";
 const publish = process.argv.includes("--publish");
 /** A server gives a folder's page by itself; a page opened from the disk has to name the file. */
 const index = publish ? "" : "index.html";
 
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-
-/** Where "get in touch" leads: site/contact.json, and nowhere else. */
-const { contact } = JSON.parse(readFileSync(path.join(here, "contact.json"), "utf8"));
-const isMail = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(contact);
-if (contact !== NOT_SET && !isMail && !/^https:\/\/\S+$/.test(contact)) stop(`"${contact}" is neither an e-mail address nor a link that starts with https://`);
-if (contact === NOT_SET && publish) stop("There is no contact address yet. Write it into site/contact.json.");
-
-function stop(why) {
-  console.error(why);
-  process.exit(1);
-}
-
-const contactBox = (t) =>
-  contact === NOT_SET
-    ? `<p class="address unset">${esc(t.contact.placeholder)}</p>`
-    : // Cloudflare would put a script in place of an e-mail address, and this page runs none: these marks keep it as it is.
-      `<!--email_off--><p class="address"><a href="${esc(isMail ? `mailto:${contact}` : contact)}">${esc(contact.replace(/^https:\/\//, ""))}</a></p><!--/email_off-->`;
 
 /** What the hub has in hand, as a picture: letters without a meaning, the same at each build. */
 const noise = createHash("sha512").update("what the hub sees").digest("base64url").slice(0, 84);
@@ -96,7 +78,7 @@ ${CSP}
     <a class="wide" href="#phone">${esc(t.nav.phone)}</a>
     <a class="wide" href="#computers">${esc(t.nav.computers)}</a>
     <a class="wide" href="#questions">${esc(t.nav.questions)}</a>
-    <a href="#contact">${esc(t.nav.contact)}</a>
+    <a href="#setup">${esc(t.nav.setup)}</a>
     <a href="${GITHUB}">GitHub</a>
     <a href="${other}" lang="${t.other.lang}" hreflang="${t.other.lang}">${t.other.label}</a>
   </nav>
@@ -108,7 +90,7 @@ ${CSP}
     <img class="logo" src="${up}logo.svg" width="1730" height="830" alt="${esc(t.hero.logoAlt)}">
     <h1>${t.hero.head.split(/(?<=\.) /).map((s) => `<span>${esc(s)}</span>`).join(" ")}</h1>
     <p class="lead">${esc(t.hero.text)}</p>
-    <p class="do"><a class="button" href="#contact">${esc(t.hero.contact)}</a> <a href="${GITHUB}">${esc(t.hero.source)}</a></p>
+    <p class="do"><a class="button" href="#setup">${esc(t.hero.setup)}</a> <a href="${GITHUB}">${esc(t.hero.source)}</a></p>
   </div>
   ${screen(1, t.phone.screens[0][2], false)}
 </section>
@@ -189,23 +171,22 @@ ${t.faq.items.map(([ask, answer]) => `<details><summary>${esc(ask)}</summary><p>
   </div>
 </section>
 
-<section class="split" id="contact">
+<section class="split" id="setup">
   <div>
-    <h2>${esc(t.contact.head)}</h2>
-    <p class="lead">${esc(t.contact.text)}</p>
-    ${contactBox(t)}
-    <p class="write">${esc(t.contact.write)}</p>
+    <h2>${esc(t.setup.head)}</h2>
+    <p class="lead">${esc(t.setup.text)}</p>
+    <p class="do"><a class="button" href="${FILES}/docs/cloud/deploy.md">${esc(t.setup.guideLink)}</a></p>
   </div>
   <div>
-    <h3>${esc(t.contact.stepsHead)}</h3>
+    <h3>${esc(t.setup.stepsHead)}</h3>
     <ol class="need">
-${t.contact.steps.map((n) => `<li>${esc(n)}</li>`).join("\n")}
+${t.setup.steps.map((n) => `<li>${esc(n)}</li>`).join("\n")}
     </ol>
-    <h3>${esc(t.contact.needHead)}</h3>
+    <h3>${esc(t.setup.needHead)}</h3>
     <ul class="need">
-${t.contact.need.map((n) => `<li>${esc(n)}</li>`).join("\n")}
+${t.setup.need.map((n) => `<li>${esc(n)}</li>`).join("\n")}
     </ul>
-    <p>${esc(t.contact.guide)} <a href="${FILES}/docs/cloud/deploy.md">${esc(t.contact.guideLink)}</a>. ${esc(t.contact.source)} <a href="${GITHUB}">${esc(t.contact.sourceLink)}</a></p>
+    <p>${esc(t.setup.source)} <a href="${GITHUB}">${esc(t.setup.sourceLink)}</a></p>
   </div>
 </section>
 
@@ -276,4 +257,4 @@ for (const [from, to] of [
   ["docs/images/cloud.png", "cloud.png"],
   ["apps/desktop/build/icon.svg", "icon.svg"],
 ]) cpSync(path.join(repo, from), path.join(out, to));
-console.log(`${path.join(out, "index.html")}${contact === NOT_SET ? "\nNo contact address yet (site/contact.json): the page shows a marked place for it." : ""}`);
+console.log(path.join(out, "index.html"));

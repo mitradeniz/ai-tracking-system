@@ -9,14 +9,14 @@ export const en = {
   title: "AI Tracking System: your AI coding chats, on your phone",
   description: "Run many AI coding chats side by side on your own computer. The cloud version shows what waits for you on your phone and takes your answer, over a hub that cannot read it.",
   skip: "Skip to the content",
-  nav: { how: "How it works", phone: "On your phone", computers: "Several computers", questions: "Questions", contact: "Setup" },
+  nav: { how: "How it works", phone: "On your phone", computers: "Several computers", questions: "Questions", setup: "Setup" },
 
   shareAlt: "The logo, the words Leave the desk. Keep the swarm., and the phone app with a question and its answers as buttons",
 
   hero: {
     head: "Leave the desk. Keep the swarm.",
     text: "AI Tracking System runs many AI coding chats side by side on your own computer. The cloud version puts them in your pocket: an Android app shows what waits for you and takes your answer.",
-    contact: "Get in touch for setup",
+    setup: "How to set it up",
     source: "See it on GitHub",
     logoAlt: "The logo: the Eye of Ra and .ai, sprayed in white; the a is a circled A",
   },
@@ -115,17 +115,14 @@ export const en = {
     ],
   },
 
-  contact: {
-    head: "Get in touch for setup",
-    text: "The cloud version is in no app store. For download and setup, write to:",
-    placeholder: "The contact address comes here",
-    write: "Say which computers and which phone you have, and whether you have a server and a domain name.",
+  setup: {
+    head: "Set it up yourself",
+    text: "The cloud version is in no app store: you run your own hub and build the phone app yourself. The guide goes through every step.",
+    guideLink: "Open the setup guide",
     stepsHead: "What the setup consists of",
     steps: ["The hub goes onto your server, with one script.", "The phone app is built, signed with a key of your own and put on the phone by cable.", "You type each device's code once, at the computer."],
     needHead: "What you need",
     need: ["The desktop app on your computer", "A phone with Android 12 or newer, and a cable", "A server with Ubuntu 24.04 and 1 GB of memory, and a domain name for the hub"],
-    guide: "You can also do it yourself:",
-    guideLink: "every step is in the guide",
     source: "The source of the desktop app, the hub and the phone app is on GitHub, with its guides, under the Functional Source License (FSL-1.1-ALv2).",
     sourceLink: "Open the repository",
   },
@@ -139,14 +136,14 @@ export const tr = {
   title: "AI Tracking System: yapay zekâ kod sohbetlerin telefonunda",
   description: "Birçok yapay zekâ kod sohbetini kendi bilgisayarında yan yana çalıştır. Bulut sürümü seni neyin beklediğini telefonunda gösterir ve yanıtını alır; aradaki hub okuyamaz.",
   skip: "İçeriğe geç",
-  nav: { how: "Nasıl çalışır", phone: "Telefonunda", computers: "Birden çok bilgisayar", questions: "Sorular", contact: "Kurulum" },
+  nav: { how: "Nasıl çalışır", phone: "Telefonunda", computers: "Birden çok bilgisayar", questions: "Sorular", setup: "Kurulum" },
 
   shareAlt: "Logo, Masadan kalk. Sürü sende kalsın. sözleri ve bir soruyla yanıt düğmelerini gösteren telefon uygulaması",
 
   hero: {
     head: "Masadan kalk. Sürü sende kalsın.",
     text: "AI Tracking System, birçok yapay zekâ kod sohbetini kendi bilgisayarında yan yana çalıştırır. Bulut sürümü onları cebine koyar: bir Android uygulaması seni neyin beklediğini gösterir ve yanıtını alır.",
-    contact: "Kurulum için iletişime geç",
+    setup: "Nasıl kurulur",
     source: "GitHub'da gör",
     logoAlt: "Logo: beyaz spreyle Ra'nın Gözü ve .ai; a harfi daire içinde A",
   },
@@ -245,17 +242,14 @@ export const tr = {
     ],
   },
 
-  contact: {
-    head: "Kurulum için iletişime geç",
-    text: "Bulut sürümü hiçbir uygulama mağazasında yok. İndirme ve kurulum için şu adrese yaz:",
-    placeholder: "İletişim adresi buraya gelecek",
-    write: "Hangi bilgisayarların ve hangi telefonun olduğunu, bir sunucun ve alan adın olup olmadığını yaz.",
+  setup: {
+    head: "Kendin kur",
+    text: "Bulut sürümü hiçbir uygulama mağazasında yok: hub'ı kendi sunucunda çalıştırır, telefon uygulamasını kendin derlersin. Kılavuz her adımı anlatır.",
+    guideLink: "Kurulum kılavuzunu aç (İngilizce)",
     stepsHead: "Kurulumda ne yapılır",
     steps: ["Hub, tek bir betikle sunucuna kurulur.", "Telefon uygulaması derlenir, sana ait bir anahtarla imzalanır ve kabloyla telefona yüklenir.", "Her cihazın kodunu bilgisayarda bir kez yazarsın."],
     needHead: "Gerekenler",
     need: ["Bilgisayarında masaüstü uygulaması", "Android 12 ya da yenisi yüklü bir telefon ve bir kablo", "Hub için Ubuntu 24.04 yüklü, 1 GB bellekli bir sunucu ve bir alan adı"],
-    guide: "Kendin de yapabilirsin:",
-    guideLink: "her adım kılavuzda (İngilizce)",
     source: "Masaüstü uygulamasının, hub'ın ve telefon uygulamasının kaynak kodu, kılavuzlarıyla birlikte GitHub'da; lisansı Functional Source License (FSL-1.1-ALv2).",
     sourceLink: "Depoyu aç",
   },
