@@ -454,15 +454,15 @@ export function LeadNote({ model }: { model: Model }) {
   );
 }
 
-/** The other computer a chat or a task is on, and that it is off. Nothing for this one. */
-export function ComputerMark({ model, id, className = "badge" }: { model: Model; id: string | undefined; className?: string }) {
+/** The other computer a chat or a task is on, and that it is off; "last": the chat has nothing there now. Nothing for this one. */
+export function ComputerMark({ model, id, last = false, className = "badge" }: { model: Model; id: string | undefined; last?: boolean; className?: string }) {
   const { t } = useI18n();
   const c = computerOf(model, id, t);
   if (!c) return null;
   return (
-    <span className={`${className} computer-mark ${c.off ? "off" : ""}`} title={t(c.off ? "computer_offHint" : "computer_hint", { name: c.name })}>
-      🖥 <span className="ellipsis">{c.name}</span>
-      {c.off && <> · {t("computer_off")}</>}
+    <span className={`${className} computer-mark ${c.off && !last ? "off" : ""}`} title={t(last ? "computer_lastHint" : c.off ? "computer_offHint" : "computer_hint", { name: c.name })}>
+      🖥 <span className="ellipsis">{last ? t("computer_last", { name: c.name }) : c.name}</span>
+      {c.off && !last && <> · {t("computer_off")}</>}
     </span>
   );
 }

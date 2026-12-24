@@ -6937,8 +6937,13 @@ details.advanced[open] {
   max-width: 190px;
   white-space: nowrap;
 }
+.computer-mark .ellipsis {
+  min-width: 0;
+}
 .computer-mark.off {
   color: var(--text);
+}
+.badge.computer-mark.off {
   border-style: dashed;
 }
 .with-you-strip {

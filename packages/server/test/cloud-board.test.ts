@@ -210,6 +210,21 @@ describe("the board for the phone", () => {
     expect(same.text).toBe(true);
   });
 
+  it("offers nothing for a task that a chat on another computer has, and says which one", () => {
+    const there = (type: TrackEvent["type"]): Ev => ({ type, origin: "d_x" });
+    for (const [status, ...events] of [["in_progress", there("started")], ["blocked", there("started"), there("blocked")], ["review", there("started"), there("done")]] as const) {
+      const s = state([...events]);
+      expect(task(s)).toMatchObject({ status, computer: "d_x" });
+      expect(task(s).can).toBeUndefined();
+      expect(doc(s).waiting).toEqual([]);
+      expect(readPhoneBoard(JSON.parse(JSON.stringify(doc(s))))).toEqual(doc(s));
+      // Let go, it is this computer's as before.
+      const free = state([...events, { type: "reopened", source: "ui" }]);
+      expect(task(free).computer).toBeUndefined();
+      expect(task(free).can).toContain("task.run");
+    }
+  });
+
   it("names only commands that work now and that this computer takes", () => {
     const can = (s: BoardState, id = "T1") => task(s, id).can;
     const fresh = state([]);

@@ -186,7 +186,7 @@ export function LanesView({
                 ) : (
                   agent.tool && <span className="badge">{agent.tool}</span>
                 )}
-                <ComputerMark model={model} id={av?.computer} />
+                <ComputerMark model={model} id={av?.computer} last={!av?.holding.length} />
                 {(() => {
                   const ctxRun = lastContextRun(model, agent.id);
                   const pct = contextPercent(ctxRun);
