@@ -313,7 +313,7 @@ the person wrote, and shows the next board. Sending `task.answer` again is safe.
 - **A revocation is stronger than an approval, whatever the times in them.** They are from the clocks of
   different devices, up to 6 minutes from the order they were signed in. So a key that was taken out, by a revocation or
   by the person, is never brought back by an approval, whenever that was signed; the hub does not let such a key
-  in again either. Only the person brings it back on this computer, with its code. A revocation then leaves it
+  in again either, as long as it [lists it](#what-the-hub-keeps). Only the person brings it back on this computer, with its code. A revocation then leaves it
   only when it is more than 6 minutes older than that. One that is signed "in the future" counts at once.
 - **A trust list that cannot be read** (`trust.json`, or the phone's) is not an empty one: it would no longer
   know who was taken out. Nobody is trusted then and nothing changes the file by itself; `aitrack cloud status`,
@@ -475,13 +475,13 @@ device taken out meanwhile gets none.
 | method and path | who | what |
 |-----------------|-----|------|
 | `GET /health` | anyone | `{ok, hub, version}` |
-| `POST /devices` | anyone (rate limited) | register `{name, kind: node\|app\|browser, jwk, enc, strong?, setupCode?}` (`enc`: its `device.enc` record). With the setup code (first device only, a computer or a strong key; 409 for others, and the code stays valid): active owner. Otherwise pending until `pairUntil` (10 minutes); 429 when 5 from this address wait, or 20 in all; where a device of this hub is signed in from, only the 5 count. A network of IPv6 (/48) is one address. The body of this and the two below: at most 16 KB |
+| `POST /devices` | anyone (rate limited) | register `{name, kind: node\|app\|browser, jwk, enc, strong?, setupCode?}` (`enc`: its `device.enc` record). A name has at most 80 characters, the record 4 KB. With the setup code (first device only, a computer or a strong key; 409 for others, and the code stays valid): active owner. Otherwise pending until `pairUntil` (10 minutes); 429 when 5 from this address wait, or 20 in all; where a device of this hub is signed in from, only the 5 count. A network of IPv6 (/48) is one address. The body of this and the two below: at most 16 KB |
 | `POST /auth/challenge` | active device | `{kid}` → `{challenge}` (1 minute) |
 | `POST /auth/session` | active device | `{envelope}` of type `auth` for the hub's id with `{challenge}` → `{token, exp}` |
 | `DELETE /auth/session` | session | sign out: its streams end too |
-| `GET /devices` | session | the registry, with each approval and revocation envelope and who approved it (`approvedBy`, the hub's word) |
-| `POST /devices/approve` | session | `{envelope}` of type `device.trust` signed by the session's device; must match the key, kind and strength that registered. 403 unless the signer is a computer or has a strong key |
-| `POST /devices/revoke` | session | `{envelope}` of type `device.revoke`. 403 unless the signer is a computer, has a strong key or names itself; 409 when no active device, or none that may approve others, would be left. → `{kid, state, revoked: [ids]}`: those it let in go with it, each with a `device` event of its own that carries this envelope. For a device that is out already nobody goes (`revoked: []`): the others are told, and the hub keeps this envelope only when it has none for that device, or one whose signer was taken out since |
+| `GET /devices` | session | the registry, with the approval and revocation envelopes that [it keeps](#what-the-hub-keeps) and who approved each device (`approvedBy`, the hub's word) |
+| `POST /devices/approve` | session | `{envelope}` of type `device.trust` signed by the session's device; must match the key, kind and strength that registered; at most 4 KB, with a name of at most 80 characters. 403 unless the signer is a computer or has a strong key; `507` when [too many devices](#what-the-hub-keeps) are in |
+| `POST /devices/revoke` | session | `{envelope}` of type `device.revoke`, at most 4 KB. 403 unless the signer is a computer, has a strong key or names itself; 409 when no active device, or none that may approve others, would be left. → `{kid, state, revoked: [ids]}`: those it let in go with it, each with a `device` event of its own that carries this envelope. For a device that is out already nobody goes (`revoked: []`): the others are told, and the hub keeps this envelope only when it has none for that device, or one whose signer was taken out since. Commands of the devices that go, and those that wait for them, are deleted |
 | `GET /projects`, `PUT /projects/{id}` | session | list; create or rename `{name}` (`id`: `[a-z0-9][a-z0-9-]{0,63}`, the plan's `project.id`); `507` past 200 projects ([some make room](#what-the-hub-keeps)), or 100 made by this device |
 | `POST /projects/{id}/events` | session | `{events: [{oid, event}]}` (≤ 500, each ≤ 128 KB, closed and signed by the sender for `event:<oid>` of this project: anything else is refused); numbered in arrival order and saved together, all or none; the same `oid` from the same device is kept once, as long as it is there. `429` past 6,000 events of a device at once, or 3,000 a minute: the rest later |
 | `GET /projects/{id}/events?after=&limit=` | session | `{events: [{seq, at, origin, oid, event}], last}`: about 2 MB at a time, ask again until `last`. `seq` grows, with gaps where [older ones were dropped](#what-the-hub-keeps) |
@@ -503,12 +503,21 @@ Copies, up to a limit: the computers have the events, and write the documents an
 
 | what | at most |
 |------|---------|
+| devices | 500, besides those that wait for approval. When all places are taken, the devices that were taken out first make room, but for those that a device which is still in goes back to: who let it in, who let in or took out that one, and so on. When only such are left, no more are let in (`507`) until some are taken out |
 | projects | 200, and 100 made by one device. When all places are taken, a project makes room in which only devices that were taken out have anything (made it, wrote an event or a revision, gave a key), the one with the least in it first |
 | events of a project | 64 MB and 50,000; past that the oldest go, first of the device that wrote the most |
 | documents of a project | 16, with 32 MB of revisions; past that the older revisions go, never the last one of a document. Of all but `plan`, 10 to 100 revisions in any case |
 | all projects together | 1 GB and 400,000 events; the project that takes the most gives first |
 | files that wait to be taken | a day; 50 and 64 MB of one device, 200 and 256 MB in all. Nothing makes room for a new one: the answer is `507` until some are taken |
 | a device at a time | 8 streams (the oldest ends for a new one), 64 MB of memory for its streams and the requests being answered (`429`; one request alone always passes), 16 MB of commands, 4,000 keys given. What is sent or read counts four times, which is about what the hub needs to check and save it; a stream counts 512 KB, and what waits for it |
+
+Of a device that was taken out the list keeps its id, key, name, times and its revocation; not its `enc`, and its approval only
+as long as something that it signed still counts (it let in a device that is in, or took one out). So a computer that was off
+meanwhile can still check each signature that counts, and trusts nobody that it would not trust by the whole list. A device that is
+no longer in the list is not in: it can register like any stranger, and needs an approval with its code like one. A computer that did
+not hear in time that it was taken out may go on listing it; it gets nothing from the hub all the same.
+
+A project that made room and is made again is a new one: its events begin at 1. A stream that is open sends them from the first on.
 
 A document whose last revision is from a device that was taken out also makes room: nobody takes it from there any
 more. When nothing older is left, the answer is `507` and what is there stays.
