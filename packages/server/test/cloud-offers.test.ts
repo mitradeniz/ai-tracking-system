@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CommandOutcome } from "../src/cloud/node.ts";
 import { Offers, type Line, type Shop, type Wish } from "../src/cloud/offers.ts";
 import { until } from "./hub.ts";
@@ -23,6 +23,8 @@ describe("tasks for other computers", () => {
   let life: number;
   let logs: string[];
   let state: { ready: boolean; connected: boolean };
+  /** The clock by which a no holds, in milliseconds: it moves only when a test moves it, however slow the computer is. */
+  let clock: number;
   const ok = (detail = "pong"): CommandOutcome => ({ ok: true, detail });
   const yes = (event = "e-1") => ok(JSON.stringify({ event }));
   const no = (why: string, until?: string): CommandOutcome => ({ ok: false, code: "busy", detail: JSON.stringify({ why, until }) });
@@ -34,8 +36,13 @@ describe("tasks for other computers", () => {
     file = path.join(dir, "sent.json");
     [says, asked, wishes, began, events, gone, answers, life, logs] = [{}, [], [{ task: "T-1", chat: "a" }], new Set(), new Set(), new Set(), new Map(), 60_000, []];
     state = { ready: true, connected: true };
+    clock = 1_000;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
   });
-  afterEach(() => rm(dir, { recursive: true, force: true }));
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await rm(dir, { recursive: true, force: true });
+  });
 
   const make = async (times: Partial<Offers["times"]> = {}) => {
     const shop: Shop = {
@@ -62,7 +69,8 @@ describe("tasks for other computers", () => {
       answer: async (_to, jti) => answers.get(jti) ?? null,
     };
     const offers = await new Offers(file, shop, line, (m) => void logs.push(m)).load();
-    Object.assign(offers.times, { pong: 100, answer: 300, there: 0, again: 40, most: 160, ...times });
+    // Whether it is there is asked each time, and one that is silent is not waited for long. The other times are the app's own.
+    Object.assign(offers.times, { pong: 100, there: 0, ...times });
     return offers;
   };
   const tasks = () => asked.filter((a) => !a.endsWith("ping"));
@@ -93,15 +101,15 @@ describe("tasks for other computers", () => {
     expect(o.any).toBe(false);
     // While it was asked whether it is there, a chat here began it.
     says = { mini: (action) => (action === "ping" ? (began.add("T-1"), ok()) : yes()) };
-    await new Promise((r) => setTimeout(r, 60));
+    clock += o.times.again;
     await o.look(K, P);
-    expect(tasks()).toEqual([]);
+    expect(asked).toEqual(["mini ping", "mini ping"]);
     // Or this computer stopped managing the project.
     began.clear();
     says = { mini: (action) => (action === "ping" ? ((state.ready = false), ok()) : yes()) };
-    await new Promise((r) => setTimeout(r, 60));
+    clock += o.times.again;
     await o.look(K, P);
-    expect(tasks()).toEqual([]);
+    expect(asked).toEqual(["mini ping", "mini ping", "mini ping"]);
   });
 
   it("an answer that does not come frees nothing: only the same computer is asked again, once it can no longer take the first command", async () => {
@@ -143,15 +151,16 @@ describe("tasks for other computers", () => {
   });
 
   it("a late answer still counts", async () => {
-    let answer!: (o: CommandOutcome) => void;
+    let answer: ((o: CommandOutcome) => void) | undefined;
     says = { mini: takes(null), studio: takes(null) };
-    const o = await make();
+    const o = await make({ answer: 20 });
     const { line } = o as unknown as { line: Line };
     const ask = line.ask.bind(line);
     line.ask = async (...a) => (a[2] === "ping" ? ask(...a) : (await ask(...a), new Promise<CommandOutcome>((r) => (answer = r))));
     await o.look(K, P);
     expect(o.waits(K, P)).toEqual({ "T-1": [{ computer: "mini", why: "asked" }] });
-    answer(no("full"));
+    await until(() => answer !== undefined);
+    answer!(no("full"));
     await until(() => !o.any);
     expect(o.waits(K, P)).toEqual({ "T-1": [{ computer: "mini", why: "full" }] });
   });
@@ -195,17 +204,16 @@ describe("tasks for other computers", () => {
   it("a computer that keeps saying no is asked less and less often; its news, or the person, ask at once", async () => {
     says = { mini: takes(no("limit", "2030-01-01T10:00:00.000Z")) };
     const o = await make();
+    // Twenty minutes, looked at every ten seconds.
     const at: number[] = [];
-    const from = performance.now();
-    while (performance.now() - from < 700) {
+    for (let s = 0; s <= 1_200; s += 10) {
+      clock = 1_000 + s * 1_000;
       const n = tasks().length;
       await o.look(K, P);
-      if (tasks().length > n) at.push(performance.now() - from);
-      await new Promise((r) => setTimeout(r, 5));
+      if (tasks().length > n) at.push(s);
     }
-    expect(at.length).toBeGreaterThanOrEqual(4);
-    expect(at.length).toBeLessThanOrEqual(7);
-    expect(at.at(-1)! - at.at(-2)!).toBeGreaterThan(140);
+    // After one minute, two, four, and then every five.
+    expect(at).toEqual([0, 60, 180, 420, 720, 1_020]);
     expect(o.waits(K, P)).toEqual({ "T-1": [{ computer: "mini", why: "limit", until: "2030-01-01T10:00:00.000Z" }] });
     const before = tasks().length;
     o.news("mini");
