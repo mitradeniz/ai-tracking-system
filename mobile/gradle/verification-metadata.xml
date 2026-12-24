@@ -3,7 +3,6 @@
    <configuration>
       <verify-metadata>true</verify-metadata>
       <verify-signatures>false</verify-signatures>
-      <!-- Read by Android Studio, never built into the app: sources and descriptions. -->
       <trusted-artifacts>
          <trust file=".*-(sources|javadoc)[.]jar" regex="true"/>
          <trust file="gradle-[0-9.]+-src[.]zip" regex="true"/>
