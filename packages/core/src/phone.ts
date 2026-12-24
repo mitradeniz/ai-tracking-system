@@ -72,8 +72,11 @@ export const PhoneChatSchema = z.object({
   name: z.string(),
   /** What its next run may do. Missing: the setting has no effect ("runs" says why), or the computer's app is older. */
   access: z.enum(ACCESS_LEVELS).optional().catch(undefined),
-  /** Why the setting has no effect: nothing on this computer runs the chat, or a command of its own does, which has no levels. */
-  runs: z.enum(["manual", "custom"]).optional().catch(undefined),
+  /**
+   * In place of "access", why this computer's setting says nothing: nothing here runs the chat, a command of its own does,
+   * which has no levels, or it runs on another computer, which has settings of its own.
+   */
+  runs: z.enum(["manual", "custom", "elsewhere"]).optional().catch(undefined),
   /** The commands that do something for this chat now, of the ones this computer takes: "access.set", or nothing. */
   can: z
     .array(z.string())

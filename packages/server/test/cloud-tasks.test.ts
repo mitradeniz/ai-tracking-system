@@ -439,6 +439,16 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     await post(`/api/projects/${key}/runners/codex-b`, { runner: { provider: "custom", command: "true" } });
     expect(await send("access.set", { chat: "codex-b", access: "readonly" }, strong)).toMatchObject({ ok: false, code: "refused", detail: expect.stringContaining("no access levels") });
     expect(await told("codex-b", (c) => c.runs === "custom")).toEqual({ id: "codex-b", name: expect.any(String), runs: "custom" });
+    // At work on another computer, which has settings of its own: also when the phone's board does not say so yet.
+    const context = app.manager.context.bind(app.manager);
+    const there = vi.spyOn(app.manager, "context").mockImplementation((k) => {
+      const c = context(k);
+      const agents = c.board.agents.map((a) => (a.agent.id === "codex-a" ? { ...a, computer: "d_x", holding: ["T-90"] } : a));
+      return { ...c, board: { ...c.board, agents, byId: new Map(c.board.byId).set("T-90", { runtime: { status: "in_progress", computer: "d_x" } } as never) } };
+    });
+    expect(await send("access.set", { chat: "codex-a", access: "full" }, strong)).toEqual({ ok: false, code: "elsewhere", detail: "codex-a runs on another computer: its access is set there" });
+    there.mockRestore();
+    expect(access("codex-a")).toBe("readonly");
     // What goes on now keeps the access it began with, and the answer says so.
     const busy = vi.spyOn(app.runs, "isBusy").mockReturnValue(true);
     expect((await send("access.set", { chat: "codex-a", access: "edit" }, strong)).detail).toBe("codex-a: access readonly → edit; what it does now goes on with the one before");

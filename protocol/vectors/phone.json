@@ -9,7 +9,8 @@
       {"id": "claude-a", "name": "Claude A", "access": "edit", "can": ["access.set"]},
       {"id": "codex-a", "name": "Codex A", "access": "full", "can": ["access.set"]},
       {"id": "codex-b", "name": "Codex B", "runs": "custom"},
-      {"id": "claude-b", "name": "Claude B", "runs": "manual"}
+      {"id": "claude-b", "name": "Claude B", "runs": "elsewhere"},
+      {"id": "claude-c", "name": "Claude C", "runs": "manual"}
     ],
     "tasks": [
       {

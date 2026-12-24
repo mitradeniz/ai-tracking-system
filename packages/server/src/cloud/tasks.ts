@@ -20,7 +20,7 @@ import {
 import { HttpError, type ProjectManager } from "../manager.ts";
 import type { PersonKey, RunManager } from "../runners/runs.ts";
 import { asRemoteMessage } from "../runners/terminal.ts";
-import { asksForRight, atWorkOn, canStart, chatBusy, inWindow, takesReply, waitingNow, type BoardState } from "./board.ts";
+import { asksForRight, atWorkOn, canStart, chatBusy, inWindow, runsElsewhere, takesReply, waitingNow, type BoardState } from "./board.ts";
 
 /** A command that is not done, with why for the phone to say in its own language. */
 export class Refusal extends Error {
@@ -208,10 +208,12 @@ export function taskActions({ manager, runs, state, changed }: App): TaskActions
     },
     access: (key, { chat, access }) =>
       inTurn(async () => {
-        if (!manager.context(key).project.agents.some((a) => a.id === chat)) throw new Refusal("gone", `there is no chat ${chat} here`);
+        const { project, board } = manager.context(key);
+        if (!project.agents.some((a) => a.id === chat)) throw new Refusal("gone", `there is no chat ${chat} here`);
         const { store } = runs;
         const { provider, access: before } = store.chat(key, chat);
         // Said, not saved: the person would take a chat for held back that this setting does not reach.
+        if (runsElsewhere(board, chat, provider)) throw new Refusal("elsewhere", `${chat} runs on another computer: its access is set there`);
         if (provider === "manual") throw new Refusal("refused", `${chat} is not run by the app on this computer: its access is set where it runs`);
         if (provider === "custom") throw new Refusal("refused", `${chat} runs with a command of its own, which has no access levels`);
         if (before === access) return `${chat} has this access already: ${access}`;

@@ -282,10 +282,21 @@ function commandsFor(state: BoardState, view: TaskView, waiting: readonly Waitin
   return state.allow ? out.filter((a) => state.allow!.includes(a)) : out;
 }
 
+/**
+ * Whether a chat runs on another computer, where the settings it has here say nothing: the tasks it has now are all
+ * there, or it has none, its last one was there and nothing here runs it.
+ */
+export function runsElsewhere(board: BoardState["board"], chat: string, provider: string): boolean {
+  const view = board.agents.find((a) => a.agent.id === chat);
+  if (view?.computer === undefined) return false;
+  return view.holding.length ? view.holding.every((id) => heldElsewhere(board.byId.get(id)!.runtime)) : provider === "manual";
+}
+
 /** A chat's access here, by the rules of the command that changes it (access in tasks.ts). */
 function accessOf(state: BoardState, chat: string): Pick<PhoneChat, "access" | "runs" | "can"> {
   const runner = state.runners.settings.chats[chat];
   const provider = runner?.provider ?? "manual";
+  if (runsElsewhere(state.board, chat, provider)) return { runs: "elsewhere" };
   if (provider === "manual" || provider === "custom") return { runs: provider };
   // Named only when the policy does: unlike the others, no computer takes this one by itself.
   return runner?.access ? { access: runner.access, ...(state.allow?.includes("access.set") && { can: ["access.set"] }) } : {};
