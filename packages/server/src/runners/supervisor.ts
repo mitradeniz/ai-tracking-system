@@ -755,6 +755,11 @@ export class Supervisor extends EventEmitter {
     return { ...state, savingTurnedOn };
   }
 
+  /** The manager neither looks at a project now nor has a message of the person to read. */
+  quiet(key: string): boolean {
+    return !this.busy.has(key) && !this.pending.get(key)?.length;
+  }
+
   async run(key: string, trigger: "auto" | "manual"): Promise<ManagerRun | null> {
     const settings = this.settings(key);
     // Messages that count the same are read together, in their order: one that came without the person's

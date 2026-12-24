@@ -3098,6 +3098,11 @@ export class RunManager extends EventEmitter {
     if (this.passedBy.delete(key)) this.scheduleAuto(key);
   }
 
+  /** Nothing is being given out in a project right now: no chat is about to begin, by itself or at the person's word. Those at work go on wherever it is managed. */
+  quiet(key: string): boolean {
+    return !this.autoBusy.has(key) && !this.deciding.has(key) && ![...this.starting.keys()].some((place) => place.startsWith(`${key}\u0000`));
+  }
+
   /** Whether a ready task is with nobody here, not even about to be. */
   free(key: string, task: string): boolean {
     return !this.starting.has(`${key}\u0000${task}`) && this.manager.context(key).board.byId.get(task)?.status === "ready";
