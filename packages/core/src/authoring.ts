@@ -47,8 +47,6 @@ HOW TO SPLIT THE WORK
    files that exist.
 6. Give estimateDays to every task; it is used for the critical path.
 7. No cycles. Every dependsOn id must exist.
-8. A task that needs the user's own signed-in accounts (a store, a bank, a cloud console in the browser)
-   gets the tag "needs-sign-in": with several computers it goes only to the user's main one.
 
 HOW TO ASSIGN CHATS
 - Use exactly the chats listed in the inputs, unless the inputs ask you to set up the team; copy their

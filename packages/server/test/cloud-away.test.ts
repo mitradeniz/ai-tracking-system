@@ -361,7 +361,8 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
     process.env.FAKE_SCENARIO = "done";
     // Its chat is set up here too by now: it stays where it is all the same.
     await chat(one, "there");
-    await one.app!.manager.addEvent(one.key, { type: "done", task: "H-1" }, "ui");
+    // It is offered too, and for that moment nobody marks it.
+    await until(() => one.app!.manager.addEvent(one.key, { type: "done", task: "H-1" }, "ui").then(() => true, () => false), 10_000);
     await until(() => status(one, "A-1") === "done", 20_000);
     expect(view(one, "A-1").runtime.computer).toBe(two.kid);
     expect(new Set(await began("A-1"))).toEqual(new Set(["Waits"]));

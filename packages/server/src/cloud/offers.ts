@@ -264,6 +264,8 @@ export class Offers {
   }
 
   private async go(key: string, project: string, w: Wish, sent: Sent): Promise<"sent" | AwayWait> {
+    // Asked before: it may have begun by that, whatever becomes of this one.
+    const again = sent.jti !== undefined;
     this.waiting.add(sent);
     const answer = this.line
       .ask(sent.to, project, "task.take", { task: w.task, chat: w.chat }, this.times.life, async (jti, until) => {
@@ -275,7 +277,7 @@ export class Offers {
         (outcome) => this.answered(key, project, w, sent, outcome),
         async (e: Error) => {
           // Nothing went out.
-          await this.drop(project, sent);
+          if (!again) await this.drop(project, sent);
           throw e;
         },
       );

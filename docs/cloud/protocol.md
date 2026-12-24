@@ -258,7 +258,7 @@ the sender still manages the project, and does not begin when it does not. And w
 **When no computer takes it**, it waits in the plan as before, and the card and the task say why, for each computer. One that is off, or does not answer a signed `ping` within 8 seconds, is
 sent nothing. It is asked again when it is on; one that said no after a minute, then less and less often, up to every five minutes, and at once when something happens there.
 
-**Tasks that need the person's sign-ins** (a store, a console in the browser) have the tag `needs-sign-in`. Only the *main* computer takes them: the person ticks it in Settings → Cloud, or with
+**Tasks that need the person's sign-ins** (a store, a console in the browser) have the tag `needs-sign-in`. Only the *main* computer takes them: the person chooses it in Settings → Cloud, or with
 `aitrack cloud main yes`. A computer that is not the main one does not start them itself either, as long as it trusts another computer. Without another computer the tag changes nothing.
 
 ### The limit of a computer

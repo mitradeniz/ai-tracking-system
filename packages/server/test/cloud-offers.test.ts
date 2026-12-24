@@ -171,6 +171,27 @@ describe("tasks for other computers", () => {
     expect(logs).toEqual(["cloud: a task could not be sent to another computer: the message could not be made"]);
   });
 
+  it("asked once more and nothing went out: it may have begun by the first command, so nobody else gets it", async () => {
+    says = { mini: takes(null), studio: takes(yes()) };
+    const o = await make();
+    await o.look(K, P);
+    const { line, sent } = o as unknown as { line: Line; sent: Record<string, Record<string, { until: number }>> };
+    sent[P]!["T-1"]!.until = 0;
+    const ask = line.ask.bind(line);
+    line.ask = async (...a) => {
+      if (a[2] !== "ping") throw new Error("the disk is full");
+      return ask(...a);
+    };
+    await o.look(K, P);
+    await o.look(K, P);
+    expect(o.to(P, "T-1")).toBe("mini");
+    expect(tasks()).toEqual(["mini T-1"]);
+    line.ask = ask;
+    says.mini = takes(yes());
+    await o.look(K, P);
+    expect(tasks()).toEqual(["mini T-1", "mini T-1"]);
+  });
+
   it("a computer that keeps saying no is asked less and less often; its news, or the person, ask at once", async () => {
     says = { mini: takes(no("limit", "2030-01-01T10:00:00.000Z")) };
     const o = await make();

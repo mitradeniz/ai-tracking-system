@@ -348,13 +348,19 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
         onChange={(access) => void act(async () => void (await api.cloudSettings({ access })))}
         options={ACCESS_LEVELS.map((value) => ({ value, label: t(`cloud_access_${value}`) }))}
       />
-      <label className="check plain">
-        <input type="checkbox" checked={view.main === true} disabled={busy} onChange={(e) => void act(async () => void (await api.cloudSettings({ main: e.target.checked })))} />
-        <span>
-          {t("cloud_main")}
-          <span className="small muted">{t("cloud_mainHint")}</span>
-        </span>
-      </label>
+
+      <h3 className="settings-h">
+        {t("cloud_main")} <InfoTip text={t("cloud_mainHint")} />
+      </h3>
+      <Segmented<"yes" | "no">
+        label={t("cloud_main")}
+        value={view.main ? "yes" : "no"}
+        onChange={(main) => void act(async () => void (await api.cloudSettings({ main: main === "yes" })))}
+        options={[
+          { value: "yes", label: t("cloud_main_yes") },
+          { value: "no", label: t("cloud_main_no") },
+        ]}
+      />
       <p className="small muted">{t("cloud_private")}</p>
     </>
   );
