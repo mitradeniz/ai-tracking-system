@@ -142,12 +142,15 @@ export function planChangeText(change: PlanQuestion, project: ProjectDetail["pro
   };
   const empty = (v: unknown) => v === undefined || v === "" || (Array.isArray(v) && !v.length);
   const whole = at.id !== undefined && at.field === undefined;
-  const lines = (side: unknown, other: unknown): PlanLine[] => {
+  /** "alone": the other side does not have it. Then what changed comes first, also what was emptied, against how it was. */
+  const lines = (side: unknown, other: unknown, alone = false): PlanLine[] => {
     if (!whole) return empty(side) ? [] : [{ label: "", text: say(at.field, side), differs: false }];
-    const [a, b] = [(side ?? {}) as Record<string, unknown>, (other ?? {}) as Record<string, unknown>];
-    return Object.keys(a)
-      .filter((k) => k !== "id" && !empty(a[k]))
-      .map((k) => ({ label: field(k), text: say(k, a[k]), differs: other !== undefined && say(k, a[k]) !== say(k, b[k]) }));
+    if (side === undefined) return [];
+    const [a, b] = [side as Record<string, unknown>, (other ?? {}) as Record<string, unknown>];
+    const all = Object.keys(alone ? { ...a, ...b } : a)
+      .filter((k) => k !== "id" && !(empty(a[k]) && (!alone || empty(b[k]))))
+      .map((k) => ({ label: field(k), text: empty(a[k]) ? "—" : say(k, a[k]), differs: other !== undefined && (empty(a[k]) || say(k, a[k]) !== say(k, b[k])) }));
+    return alone ? [...all.filter((l) => l.differs), ...all.filter((l) => !l.differs)] : all;
   };
   const named = (v: unknown) => (v && typeof v === "object" ? ((v as { title?: string; name?: string }).title ?? (v as { name?: string }).name) : undefined);
   const part = at.part === "plan" ? "project" : at.part;
@@ -159,7 +162,7 @@ export function planChangeText(change: PlanQuestion, project: ProjectDetail["pro
   } else if (at.field === "order") what = t(`plan_what_order_${part}` as Key);
   else what = `${t(`plan_what_${part}` as Key)}${at.field ? ` · ${field(at.field)}` : ""}`;
   const reason = why === "both" && whole && now === undefined ? "removed" : why;
-  return { what, why: t(`plan_why_${reason}` as Key, { id: (why === "sameId" ? at.id : needs?.[0]?.id) ?? "", detail: detail ?? "" }), mine: lines(now, there ?? was), theirs: lines(there, now ?? was) };
+  return { what, why: t(`plan_why_${reason}` as Key, { id: (why === "sameId" ? at.id : needs?.[0]?.id) ?? "", detail: detail ?? "" }), mine: lines(now, there ?? was, there === undefined), theirs: lines(there, now ?? was, now === undefined) };
 }
 
 /** When a CLI's usage limit resets, as a short local time: "15:00", or "Mon 09:00" on another day. */
