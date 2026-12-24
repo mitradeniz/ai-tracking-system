@@ -136,11 +136,22 @@ describe.skipIf(!go)("opening a project of another computer", () => {
     // The first one manages it: the new copy sends nothing out.
     await until(() => two.app!.cloud!.leadOf(opened.body.key).name === "Studio", 15_000);
 
+    // Its file has errors for now, and no longer says which project it is: it is here all the same.
+    const good = await readFile(here, "utf8");
+    await writeFile(here, "{");
+    await two.app!.manager.reload(opened.body.key);
+    expect(two.app!.manager.list()[0]!.id).toBeNull();
+    expect(await list(two)).toEqual([]);
+    expect((await openIt(two, "first-page", await folder("elsewhere"))).status).toBe(409);
+    expect(await readdir(path.join(dir, "elsewhere"))).toEqual([]);
+    await writeFile(here, good);
+    await two.app!.manager.reload(opened.body.key);
+
     // Taken off the list and opened again in the same place: with what changed meanwhile, and as no change of its own.
     await two.app!.manager.removeProject(opened.body.key);
     await rm(here);
     await change(one, key, "T-01", "Later");
-    expect((await openIt(two, "first-page", code)).status).toBe(201);
+    expect(await openIt(two, "first-page", code)).toMatchObject({ status: 201 });
     await until(async () => (await title(here, "T-01")) === "Later", 15_000);
     await two.app!.cloud!.pushAll();
     expect([await title(file, "T-01"), await title(file, "T-02")]).toEqual(["Later", "By the second"]);
@@ -222,7 +233,7 @@ describe("what the hub says about projects", () => {
   const hub = (body: unknown, more: Partial<Elsewhere> = {}): Elsewhere => ({
     me: "d_me",
     list: async () => ["page"],
-    here: () => [],
+    here: async () => [],
     goesOut: async () => true,
     read: async () => ({ rev: 1, by: "d_mac", n: "n", got: body === undefined ? null : { at: 1, seq: 5, body } }),
     trusted: (kid) => (kid === "d_mac" ? computer : undefined),
@@ -233,7 +244,7 @@ describe("what the hub says about projects", () => {
 
   it("is an id at most: what is none is left out, and what is here too", async () => {
     const ids = ["page", "page", "../page", "Page", "", 7, null, undefined, "a/b", "here"];
-    expect(await projectsElsewhere(hub(undefined, { list: async () => ids, here: () => ["here"] }))).toEqual([{ id: "page", by: "Studio", why: "closed" }]);
+    expect(await projectsElsewhere(hub(undefined, { list: async () => ids, here: async () => ["here"] }))).toEqual([{ id: "page", by: "Studio", why: "closed" }]);
   });
 
   it("puts the ones that can be opened first", async () => {

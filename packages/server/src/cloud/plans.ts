@@ -218,6 +218,20 @@ export class Plans {
     }
   }
 
+  /** The projects whose copy is still open here, also one whose file has errors now and does not say which project it is. */
+  async here(): Promise<string[]> {
+    const out: string[] = [];
+    for (const [project, { key }] of [...this.saved]) {
+      try {
+        await this.files.read(key);
+        out.push(project);
+      } catch {
+        // Taken off the list, or its file is gone.
+      }
+    }
+    return out;
+  }
+
   /** A new copy of a project comes from the hub: the one that was here before is not what it is compared with. What waits for the person stays. */
   anew(project: string): Promise<void> {
     return this.inTurn(project, async () => {

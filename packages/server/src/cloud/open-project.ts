@@ -41,8 +41,8 @@ export interface Elsewhere {
   me: string;
   /** The ids of the projects on the hub, as it gives them. */
   list(): Promise<unknown[]>;
-  /** The ids of the projects that are open here. */
-  here(): string[];
+  /** The ids of the projects that are open here, also of one whose file has errors now. */
+  here(): Promise<string[]>;
   /** Whether the policy lets this project be shared; undefined: the policy cannot be read. */
   goesOut(project: string): Promise<boolean | undefined>;
   /** The newest plan, opened only when a computer that is trusted here wrote it, or this one. */
@@ -81,7 +81,7 @@ async function look(hub: Elsewhere, id: string): Promise<{ project: HubProject; 
 
 /** The projects on the hub that are not on this computer. */
 export async function projectsElsewhere(hub: Elsewhere): Promise<HubProject[]> {
-  const here = new Set(hub.here());
+  const here = new Set(await hub.here());
   const out: HubProject[] = [];
   // An id becomes a file's name: what is none is left out. One after the other, as the hub counts what a device asks.
   for (const id of new Set(await hub.list())) if (typeof id === "string" && PROJECT_ID.test(id) && !here.has(id)) out.push((await look(hub, id)).project);
@@ -116,7 +116,7 @@ export async function openElsewhere<T>(hub: Elsewhere, id: string, folder: strin
   if (opening.has(id)) throw new HttpError(409, "This project is being opened already.");
   opening.add(id);
   try {
-    if (hub.here().includes(id)) throw new HttpError(409, "This project is on this computer already.");
+    if ((await hub.here()).includes(id)) throw new HttpError(409, "This project is on this computer already.");
     const { project, plan } = await look(hub, id);
     if (!plan) throw new HttpError(409, `This project cannot be opened here now: ${project.why}.`);
     const same = await fileOf(folder, id);

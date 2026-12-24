@@ -1512,7 +1512,7 @@ export class CloudNode {
     return {
       me: this.client.key.kid,
       list: async () => ((await this.client.call<{ projects?: Array<{ id?: unknown }> }>("GET", "v1/projects")).projects ?? []).map((p) => p?.id),
-      here: () => this.actions.projects().map((p) => p.hubId),
+      here: async () => [...this.actions.projects().map((p) => p.hubId), ...((await this.plans?.here()) ?? [])],
       goesOut: (p) => this.goesOut(p),
       read: (p) => reader.plan(p),
       trusted: (kid) => this.trust.get(kid),
