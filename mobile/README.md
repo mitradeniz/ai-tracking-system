@@ -1,6 +1,6 @@
 # Mobile app (Kotlin Multiplatform: iOS and Android)
 
-> **Status: part of 0.3.0, for Android.** Setting it up from the start: [the README](../README.md#-on-your-phone). Tried on an Android 15 emulator
+> **Status: part of 0.3.0, for Android.** Setting it up from the start: [the whole way](../docs/cloud/deploy.md#the-whole-way-from-the-start). Tried on an Android 15 emulator
 > against the real hub and the test version of the desktop app: pairing, a wrong code refused, the hub and
 > the computer going away and coming back, both languages, the three looks, type twice as large, what waits for
 > the person coming and going, approving finished work, holding a task back, stopping everything; the chat with the manager (with a stand-in
@@ -229,9 +229,11 @@ apps, read the screen and press buttons, whichever app is there. So **turning it
    Put a copy of the file and the password in your password manager or on an encrypted disk. Send it to nobody, also not to an AI chat:
    whoever has both can make an app that your phone takes for an update of this one. **When it is lost** nothing is locked: make a
    new one and follow [Changing the key](#changing-the-key).
-2. **Build and sign** (from `mobile/`):
+2. **Build and sign.** Clone the repository if you have not yet; this and the next steps are run in its folder `mobile/`:
 
    ```sh
+   git clone https://github.com/mitradeniz/ai-tracking-system.git
+   cd ai-tracking-system/mobile
    ./release.sh "$HOME/aitrack-phone-key/phone.p12"
    ```
 
@@ -254,10 +256,13 @@ apps, read the screen and press buttons, whichever app is there. So **turning it
 6. **Turn USB debugging off, before you pair.** In *Developer options*: *Revoke USB debugging authorizations*, then turn **USB debugging** off, and *Wireless debugging* and
    *Install via USB* too if they are on. To be sure: with the cable still in, `adb devices` does not name the phone any more. Do not go on while it does.
 7. **Pair.** Open *AI Tracking System* on the phone and type your own
-   hub's address. Type the computer's code (on the computer: Settings → Cloud), then type the phone's code on the computer,
-   under *Approve a device*. Type each code from the screen of the device it belongs to. The eye opens. Once the
+   hub's address under *Hub address*. Type the computer's code (on the computer: Settings → Cloud) and press *Connect*. Then type the phone's code on the computer,
+   under *Approve a device*, leave *That device is a computer* unticked and press *Approve*. Type each code from the screen of the device it belongs to. The eye opens. Once the
    computer shows *Revoke* next to the phone, it is approved: do not press it. When the phone says that the hub has
    too many requests, wait: it goes on by itself (the phone and the computer at home share the hub's limit).
+
+Steps 1, 2 and 5, installing over another key and opening the app were tried on 23 December 2026 on a Mac and an Android 15 emulator, with
+throwaway keys. `release.sh` was not tried on Linux.
 
 **An update** is steps 2 to 6 again, with the same key: the phone stays paired and the last board stays. The version stands in
 `androidApp/build.gradle.kts`: with each release of the project `versionName` becomes its version, and `versionCode` grows with it.
@@ -278,7 +283,7 @@ keys, its pairing and its settings go with it. The phone is then a new device fo
 
 What is needed: JDK 17 or newer (Android Studio's own does: `JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`)
 and the Android SDK with platform 37.1, found through `ANDROID_HOME` or `sdk.dir` in `mobile/local.properties`
-(not committed). Android Studio installs both. Gradle comes with the wrapper.
+(not committed). [Android Studio](https://developer.android.com/studio) installs both; on a Mac the SDK is then in `~/Library/Android/sdk`. `adb` is in its `platform-tools`. Gradle comes with the wrapper.
 
 ```sh
 cd mobile

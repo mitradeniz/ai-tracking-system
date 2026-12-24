@@ -2,7 +2,7 @@
 
 Since 0.3.0. A phone follows the projects on your computers, answers what waits for you and talks to the manager.
 Everything goes through a hub that you run yourself and that cannot read it. It is optional: a computer without a
-hub works as before. How to set it up: [the README](../../README.md#-on-your-phone).
+hub works as before. What it does, with pictures: [the README](../../README.md#-on-your-phone). How to set it up: [the whole way](deploy.md#the-whole-way-from-the-start).
 
 | part | where | state |
 |------|-------|-------|
