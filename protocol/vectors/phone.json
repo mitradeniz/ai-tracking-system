@@ -238,7 +238,7 @@
   "newer": {
     "v": 1,
     "project": {"id": "landing-page", "name": "Example: SaaS landing page", "colour": "green"},
-    "counts": {"waiting": 0, "paused": 1, "blocked": 1, "total": 2},
+    "counts": {"waiting": 0, "ready": 1, "paused": 1, "blocked": 1, "total": 3},
     "weather": {"sunny": true},
     "chats": [
       {"id": "codex-a", "name": "Codex A", "mood": "calm", "access": "edit", "can": ["access.set", "chat.teleport"]},
@@ -289,7 +289,7 @@
   "newerRead": {
     "v": 1,
     "project": {"id": "landing-page", "name": "Example: SaaS landing page"},
-    "counts": {"waiting": 0, "paused": 1, "blocked": 1, "total": 2},
+    "counts": {"waiting": 0, "ready": 1, "paused": 1, "blocked": 1, "total": 3},
     "chats": [
       {"id": "codex-a", "name": "Codex A", "access": "edit", "can": ["access.set"]},
       {"id": "claude-a", "name": "Claude A", "can": ["access.set"]},

@@ -56,7 +56,7 @@ fun TaskScreen(view: ProjectView, task: BoardTask, state: UiState, desk: Desk) =
     task.later?.let { l -> epochMs(l.at)?.let { Fact(stringResource(Res.string.task_held), listOfNotNull(clockText(it), l.note).joinToString("\n")) } }
     // A question says it already.
     if (task.reason != null && asks.none { it.question == task.reason }) Fact(stringResource(Res.string.task_reason), reasonText(task.reason!!))
-    if (task.away.isNotEmpty()) Fact(stringResource(Res.string.task_elsewhere), task.away.map { awayText(it) }.joinToString("\n"))
+    if (task.away.isNotEmpty()) Fact(stringResource(Res.string.task_elsewhere), *task.away.map { awayText(it) }.toTypedArray())
     if (task.waitsFor.isNotEmpty()) Fact(stringResource(Res.string.task_waits_for), task.waitsFor.joinToString("\n") { id -> listOfNotNull(id, board?.tasks?.find { it.id == id }?.title).joinToString(" · ") })
     task.last?.let { Fact(stringResource(Res.string.task_last), it) }
     task.at?.let { epochMs(it) }?.let { Small(stringResource(Res.string.task_changed, ago(it))) }
@@ -133,9 +133,9 @@ private fun awayWords(why: AwayWhy?, timed: Boolean, short: Boolean): StringReso
 }
 
 @Composable
-private fun Fact(name: String, text: String) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+private fun Fact(name: String, vararg texts: String) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
     Small(name)
-    Text(text)
+    for (text in texts) Text(text)
 }
 
 /** A field with its button. What is written stays until the computer took it. */
