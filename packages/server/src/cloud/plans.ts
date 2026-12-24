@@ -469,5 +469,7 @@ const unique = (held: Held[]): Held[] => [...new Map(held.map((h) => [idOf(h.cha
 /** What the person can choose. What refers to another held change waits for the decision about that one. */
 function choicesOf(change: HeldChange): PlanChoice[] {
   if (change.why === "with") return [];
+  // One field of something that was removed since it was asked about: there is nothing to write it into.
+  if (change.why === "gone" && change.at.field !== undefined) return ["theirs"];
   return change.why === "sameId" && change.at.part === "tasks" ? ["both", "mine", "theirs"] : ["mine", "theirs"];
 }

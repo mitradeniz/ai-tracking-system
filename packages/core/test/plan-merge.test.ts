@@ -101,6 +101,10 @@ describe("a plan on two computers", () => {
     expect(there.asked).toEqual([["both", "tasks/T-03"]]);
     expect(task(there.plan, "T-03").title).toBe("Mine");
     expect((forceChange(there.plan, there.held[0]!, file) as Plan).tasks.map((t) => t.id)).toEqual(["T-01", "T-02"]);
+    // One field of it was asked about, and then all of it was removed there: what was written here is still shown.
+    const theirs = with_((p) => void (task(p, "T-03").title = "Theirs"));
+    const asked = merge(with_((p) => void (task(p, "T-03").title = "Mine")), theirs);
+    expect(merge(asked.plan, removed, { again: asked.held }, theirs).held).toEqual([expect.objectContaining({ why: "gone", at: { part: "tasks", id: "T-03", field: "title" }, now: "Mine" })]);
     // Nobody else touched it: it goes.
     expect(merge(removed, base)).toMatchObject({ held: [], plan: { tasks: [{ id: "T-01" }, { id: "T-02" }] } });
   });

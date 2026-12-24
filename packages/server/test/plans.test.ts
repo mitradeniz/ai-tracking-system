@@ -221,6 +221,20 @@ describe("one plan on two computers", () => {
     expect([(await b.task("T-01"))!.title, await b.asks()]).toEqual(["By B", []]);
   });
 
+  it("keeps showing what was written here when the task it is about is removed there", async () => {
+    const { a, b } = await two();
+    await a.edit((p) => void (p.tasks[2]!.title = "By A"));
+    await b.edit((p) => void (p.tasks[2]!.title = "By B"));
+    for (const c of [a, b]) await c.sync();
+    await a.edit((p) => void p.tasks.pop());
+    for (const c of [a, b]) await c.sync();
+    const [q] = await b.plans.questions("key", "demo");
+    expect(q).toMatchObject({ why: "gone", at: { id: "T-03", field: "title" }, now: "By B", choices: ["theirs"] });
+    await expect(b.plans.decide("key", "demo", q!.id, "mine")).rejects.toThrow("cannot be chosen");
+    await b.plans.decide("key", "demo", q!.id, "theirs");
+    expect([await b.asks(), (await b.read()).tasks.length]).toEqual([[], 2]);
+  });
+
   it("keeps a task that is with a chat here, and gives it back to the other computer", async () => {
     const { a, b } = await two();
     b.busy.add("T-03");
