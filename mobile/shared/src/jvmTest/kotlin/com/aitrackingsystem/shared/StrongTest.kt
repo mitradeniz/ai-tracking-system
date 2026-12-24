@@ -108,7 +108,7 @@ class StrongTest {
         }, nowMillis()))
     }
 
-    @Volatile private var chats = """[{"id":"claude-a","name":"Claude A","access":"edit","can":["access.set"]},{"id":"codex-a","name":"Codex A","access":"full"},{"id":"codex-b","name":"Codex B","runs":"manual"}]"""
+    @Volatile private var chats = """[{"id":"claude-a","name":"Claude A","access":"edit","can":["access.set"]},{"id":"codex-a","name":"Codex A","access":"full"},{"id":"codex-b","name":"Codex B","runs":"manual"},{"id":"claude-b","name":"Claude B","runs":"elsewhere"}]"""
 
     /** The Mac's board: closed and signed by it. */
     private fun board(): JsonObject {
