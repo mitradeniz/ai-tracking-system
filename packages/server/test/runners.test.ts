@@ -3810,7 +3810,7 @@ describe("Terminal runs (computer use)", () => {
     await stays(3);
   });
 
-  it("leaves a task alone that a message took on while its window's relay still asked Terminal", { timeout: 20000 }, async () => {
+  it.each(["open", "closed"])("leaves a task alone that a message took on while its window's relay still asked Terminal (%s)", { timeout: 20000 }, async (said) => {
     const opened = catchTerminal();
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
     await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
@@ -3819,12 +3819,13 @@ describe("Terminal runs (computer use)", () => {
     const first = running.runs.terminals.justEnded(key, "b")!;
     await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "go on", task: "T3" });
     await until(() => opened.length === 2, 8000);
-    await writeFile(running.runs.terminals.file(first.run, "window"), "open");
+    await writeFile(running.runs.terminals.file(first.run, "window"), said);
     await until(() => !running.runs.terminals.list().includes(first));
     await new Promise((r) => setTimeout(r, 1200));
     // One window, and its task was not put back to waiting.
     expect(opened).toHaveLength(2);
     expect(["dispatched", "in_progress"]).toContain(await statusOf("T3"));
+    expect((await call("GET", `/api/projects/${key}`)).json.events).not.toContainEqual(expect.objectContaining({ message: expect.stringContaining(OPENED_AGAIN) }));
   });
 
   it("opens a window once more when Terminal did not start it, and then puts its task back to waiting", { timeout: 20000 }, async () => {
