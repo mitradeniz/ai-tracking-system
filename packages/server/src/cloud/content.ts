@@ -8,7 +8,8 @@
 
 import { newContentKey, openContent, openGrant, parseSealed, sealContent, trustedSeal, type Content, type ContentKey, type CryptoKeyLike, type PublicJwk } from "@aitrack/core";
 import type { DeviceKey } from "./device-key.ts";
-import { readJson, writeSecretJson, type TrustStore } from "./trust.ts";
+import type { Revision } from "./plans.ts";
+import { isComputer, readJson, writeSecretJson, type TrustStore } from "./trust.ts";
 
 interface Own extends ContentKey {
   /** Every device this key was ever on its way to: whoever may have it. It only grows. */
@@ -27,6 +28,9 @@ interface Saved {
   /** Keys other devices gave this one: by project, then by the device whose content they open. */
   theirs?: Record<string, Record<string, ContentKey[]>>;
 }
+
+/** Where this computer's key for a project's plan stands: another one than for the board, as only computers get it. */
+export const planKey = (project: string) => `${project}/plan`;
 
 /** The place the file is closed for: no project of the hub's, so it opens as nothing else. */
 const HERE = "this-computer";
@@ -124,6 +128,12 @@ export class ContentKeys {
     await this.save();
   }
 
+  /** This computer's key as it is now, for what it wrote itself. */
+  async own(project: string): Promise<ContentKey[]> {
+    const m = (await this.all()).own?.[project];
+    return m ? [m] : [];
+  }
+
   /** A key another device gave this one. */
   async add(from: string, project: string, key: ContentKey): Promise<void> {
     const s = await this.all();
@@ -187,6 +197,35 @@ export class HubReader {
     if (got.seq < (this.newest.get(place) ?? 0)) return null;
     this.newest.set(place, got.seq);
     return got;
+  }
+
+  /**
+   * A revision of the plan, the newest one or a certain one: opened when a computer that is trusted here wrote it, or
+   * this one. Null when the hub does not have it.
+   */
+  async plan(project: string, rev?: number): Promise<Revision | null> {
+    await this.trust.load();
+    const r = await this.client.call<{ rev?: unknown; body?: unknown }>("GET", `v1/projects/${project}/docs/plan${rev === undefined ? "" : `?rev=${rev}`}`).catch((e: unknown) => {
+      if (rev !== undefined && (e as { status?: unknown }).status === 404) return null;
+      throw e;
+    });
+    if (!r?.rev) return null;
+    if (!Number.isSafeInteger(r.rev) || (r.rev as number) < 0) throw new Error("the hub's answer about the plan makes no sense");
+    const s = parseSealed(r.body);
+    const at = { rev: r.rev as number, ...(s && { by: s.kid, n: s.n }) };
+    const mine = s?.kid === this.me.kid;
+    const known = s ? this.trust.get(s.kid) : undefined;
+    if (!s || !(mine || isComputer(known))) return { ...at, got: null };
+    const open = async () => {
+      const keys = mine ? await this.keys.own(planKey(project)) : await this.keys.theirs(project, s.kid);
+      return openContent(r.body, project, "doc:plan", (k) => (k === this.me.kid ? this.me.jwk : k === s.kid ? known?.jwk : undefined), (_k, id) => keys.find((x) => x.id === id));
+    };
+    let got = await open();
+    if (!got && !mine) {
+      await this.takeKeys(project);
+      got = await open();
+    }
+    return { ...at, got };
   }
 
   /**

@@ -6958,6 +6958,55 @@ details.advanced[open] {
 .badge.computer-mark.off {
   border-style: dashed;
 }
+/* Changes to the shared plan that wait for the person: both versions beside each other. */
+.plan-note {
+  cursor: pointer;
+}
+.plan-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.plan-change {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-sm);
+}
+.plan-change h3,
+.plan-change h4,
+.plan-change p {
+  margin: 0;
+}
+.plan-sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+.plan-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.plan-side p {
+  display: flex;
+  flex-direction: column;
+}
+.plan-value {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.plan-side .differs .plan-value {
+  font-weight: 600;
+}
 .with-you-strip {
   border-color: var(--needs-line, rgba(240, 180, 76, 0.6));
   background: var(--needs-bg, rgba(240, 180, 76, 0.1));

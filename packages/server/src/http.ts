@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Socket } from "node:net";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { authoringPrompt, parsePlan, readGeneratedProject, ReportSchema, type AuthoringInput, type IntegrationPlan } from "@aitrack/core";
+import { authoringPrompt, EditError, parsePlan, readGeneratedProject, ReportSchema, type AuthoringInput, type IntegrationPlan } from "@aitrack/core";
 import type { CallerCheck } from "./callers.ts";
 import { chatTalk, NONCE, tokenMatches, type TrackerRun } from "./control.ts";
 import { HttpError, type ProjectManager } from "./manager.ts";
@@ -16,6 +16,7 @@ import { applyPlan, checkPlan, integrationPrompt, openNotes, taskFromProposal } 
 import { planFolder, type RunManager } from "./runners/runs.ts";
 import type { Supervisor } from "./runners/supervisor.ts";
 import type { CloudAdmin } from "./cloud/admin.ts";
+import type { CloudNode } from "./cloud/node.ts";
 import { MAX_IMAGE_BYTES } from "./runners/images.ts";
 
 export const VERSION = "0.3.0";
@@ -71,6 +72,8 @@ export interface HttpOptions {
   supervisor?: Supervisor;
   /** This computer and the cloud hub: setting it up, and which devices it trusts. */
   cloud?: CloudAdmin;
+  /** The plan that several computers share: what waits for the person. Null when there is no cloud version here. */
+  plans?: () => Pick<CloudNode, "planQuestions" | "planDecide" | "planJoin"> | null;
 }
 
 interface Ctx {
@@ -945,6 +948,30 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     const b = await readJson(ctx.req);
     if (!words(b.hub, 500) || !words(b.name, 80)) throw new HttpError(400, "Give the hub's address and a name for this computer.");
     send(ctx.res, 200, await admin.connect({ hub: words(b.hub, 500), name: words(b.name, 80), hubId: words(b.hubId, 253), setupCode: words(b.setupCode, 100) }));
+  });
+  // Changes to the shared plan that did not go together with another computer's.
+  const shared = async <T>(work: (plans: Pick<CloudNode, "planQuestions" | "planDecide" | "planJoin">) => Promise<T>): Promise<T> => {
+    const plans = options.plans?.();
+    if (!plans) throw new HttpError(404, "Not available.");
+    return work(plans).catch((e: unknown) => {
+      throw e instanceof EditError ? new HttpError(e.code === "not_found" ? 404 : 409, e.message) : e;
+    });
+  };
+  route("GET", "/api/projects/:key/plan-changes", async (ctx, [key]) => {
+    manager.context(key!);
+    send(ctx.res, 200, { changes: await shared((p) => p.planQuestions(key!)) });
+  });
+  route("POST", "/api/projects/:key/plan-changes/join", async (ctx, [key]) => {
+    manager.context(key!);
+    await shared((p) => p.planJoin(key!));
+    send(ctx.res, 200, { ok: true });
+  });
+  route("POST", "/api/projects/:key/plan-changes/:change", async (ctx, [key, change]) => {
+    manager.context(key!);
+    const { take } = await readJson(ctx.req);
+    if (take !== "mine" && take !== "theirs" && take !== "both") throw new HttpError(400, '"take" must be mine, theirs or both.');
+    await shared((p) => p.planDecide(key!, change!, take));
+    send(ctx.res, 200, { changes: await shared((p) => p.planQuestions(key!)) });
   });
   route("POST", "/api/cloud/new-key", async (ctx) => send(ctx.res, 200, await cloud().newKey()));
   // "strong" and "computer" are the person's word about the device; anything but true is a no.

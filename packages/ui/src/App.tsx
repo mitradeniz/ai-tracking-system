@@ -12,6 +12,7 @@ import { HandBackAll, tasksWithPerson } from "./components/PersonControl.tsx";
 import { useEyeOverview } from "./eyeOverview.ts";
 import { ProposalsDialog, ProposalsStrip } from "./components/Proposals.tsx";
 import { CloudDialog, LeadNote } from "./components/Cloud.tsx";
+import { PlanChanges, PlanNote } from "./components/PlanChanges.tsx";
 import { Locked } from "./components/Locked.tsx";
 import { SettingsDialog } from "./components/Settings.tsx";
 import { TaskDrawer } from "./components/TaskDrawer.tsx";
@@ -71,6 +72,7 @@ export function App() {
     | "removeProject"
     | "proposals"
     | "manager"
+    | "planChanges"
     | null
   >(null);
   const [taskEdit, setTaskEdit] = useState<{ taskId?: string; agentId?: string }>({});
@@ -423,6 +425,7 @@ export function App() {
                         </b>
                       </span>
                       {model && <LeadNote model={model} />}
+                      {model && <PlanNote model={model} onOpen={() => setDialog("planChanges")} />}
                     </div>
                   )}
                   <span className="spacer" />
@@ -780,6 +783,7 @@ export function App() {
         />
       )}
       {dialog === "cloud" && <CloudDialog onClose={() => setDialog(null)} onInfo={(m) => toast(m, "done")} />}
+      {dialog === "planChanges" && model && <PlanChanges model={model} onClose={() => setDialog(null)} onInfo={(m) => toast(m, "done")} />}
       {dialog === "paste" && detail && <PasteDialog projectKey={detail.key} onClose={() => setDialog(null)} />}
       {dialog === "export" && detail?.project && (
         <ExportDialog

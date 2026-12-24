@@ -234,6 +234,11 @@ export class TrustStore {
     return this.keys.get(kid);
   }
 
+  /** Whether it was trusted here and is not any more: revoked, or taken out by the person. */
+  takenOut(kid: string): boolean {
+    return this.gone.has(kid);
+  }
+
   /**
    * The person trusts a key on this computer (after typing the code the other device shows). The
    * options are the person's word, not the device's: "strong", its key asks for them each time it
