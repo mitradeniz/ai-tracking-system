@@ -219,7 +219,7 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     await mkdir(files.dir, { recursive: true });
     await mkdir(path.dirname(plan), { recursive: true });
     await writeFile(files.config, JSON.stringify({ hub: url, hubId: "hub.test", name, lead }));
-    await writeFile(plan, JSON.stringify({ format: "aitrack", version: 1, project: { id: PROJECT, name: "Asks" }, agents: ["here", "there"].map((id) => ({ id, name: id })), tasks: [{ id: "H-1", title: "Here", agent: "here" }, { id: "A-1", title: "There", agent: "there" }] }));
+    await writeFile(plan, JSON.stringify({ format: "aitrack", version: 1, project: { id: PROJECT, name: "Asks" }, agents: ["here", "there"].map((id) => ({ id, name: id })), tasks: [{ id: "H-1", title: "Here", agent: "here" }, { id: "A-1", title: "There", agent: "there" }, { id: "A-2", title: "There too", agent: "there" }] }));
     const key = await deviceKey(files);
     return { name, kid: key.kid, code: await deviceCode(key.jwk), data, plan, client: new HubClient({ hub: hub.url, hubId: "hub.test", name }, key), key: "" };
   };
@@ -442,7 +442,12 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     await quit(one);
     await start(one);
     expect((await asked(one, "A-1", "Red or orange?")).waiting[0]!.id).toBe(id);
+    // One that does not manage the project reads what was asked while it was off.
+    await ask(one, "H-1", "here", { ...colour, title: "Which font?" });
+    await until(async () => (await one.client.call<{ rev?: number }>("GET", `v1/projects/${PROJECT}/docs/${chatsName(one.kid)}`)).rev !== undefined, 10_000);
+    await one.app!.cloud!.publishAll();
     await start(two);
+    await asked(two, "H-1", "Which font?");
     await until(async () => (await post(one, at, { id: "w_0000000000000000000000", text: "x" })).answered === "gone");
     expect(await told()).toEqual([]);
 
@@ -456,6 +461,16 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     expect(["gone", "busy"]).toContain((await post(one, at, { id, text: "Red" })).answered);
     await until(() => status(one, "A-1") === "done", 15_000);
     expect(await told()).toHaveLength(1);
+
+    // Taken out while it is off: the screen here is told at once, though nothing else changed.
+    await ask(two, "A-2", "there", colour);
+    await asked(one, "A-2", "Red or orange?");
+    await quit(two);
+    await new Promise((r) => setTimeout(r, 1000));
+    let news = 0;
+    one.app!.runs.on("runners", () => (news += known(one, "A-2") ? 0 : 1));
+    await aitrack(one, "revoke", two.kid);
+    await until(() => news > 0, 20_000);
   });
 
   it("without another computer nothing of it goes out, and with one that the policy leaves out neither", { timeout: 90_000 }, async () => {

@@ -1583,18 +1583,12 @@ export class CloudNode {
           some = (await this.asks!.take(hubId, kid)) || some;
         });
       }
-      if (some) this.asksChanged();
+      // On the screen here; with that the board goes out too, for the phone, when this computer manages the project.
+      if (some && !this.stopped) this.onComputers();
     } finally {
       // In the same moment as the last look at "unread".
       this.reading = null;
     }
-  }
-
-  /** On the screen here, and on the phone when this computer manages the project. */
-  private asksChanged(): void {
-    if (this.stopped) return;
-    this.onComputers();
-    void this.publishAll();
   }
 
   /** What the chats on the other computers ask in a project. */
