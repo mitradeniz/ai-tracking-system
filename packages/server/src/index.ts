@@ -7,6 +7,7 @@ import { ProjectManager } from "./manager.ts";
 import { closeDataFolder } from "./private.ts";
 import type { DetectedProvider } from "./runners/env.ts";
 import { ProjectGenerator } from "./runners/generate.ts";
+import { INFO_DIR, ProjectInfos, type ProjectInfosOptions } from "./project-info/index.ts";
 import { RunManager } from "./runners/runs.ts";
 import { RunnerStore } from "./runners/store.ts";
 import { Supervisor } from "./runners/supervisor.ts";
@@ -60,6 +61,8 @@ export interface StartOptions {
   /** A manager look that writes nothing for this long is stopped (tests: short). */
   managerQuietMs?: number;
   managerGraceMs?: number;
+  /** Where the information about a project looks for git and gh, and how long it may take (tests). */
+  projectInfo?: ProjectInfosOptions;
 }
 
 export interface RunningServer {
@@ -101,7 +104,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   // First of all: what an older version wrote may be readable for others. The app starts either way.
   const stillOpen = await closeDataFolder(dataDir);
   if (stillOpen.length) console.warn(`Other users of this computer may still read ${stillOpen.length > 1 ? `${stillOpen.length} files or folders of the tracker, among them ` : ""}${stillOpen[0]}: its rights could not be changed.`);
-  await sweepTempFiles([dataDir, path.join(dataDir, "manager"), path.join(dataDir, "runs"), path.join(dataDir, "events"), path.join(dataDir, "cloud"), path.join(dataDir, "cloud", "plans")]);
+  await sweepTempFiles([dataDir, path.join(dataDir, "manager"), path.join(dataDir, "runs"), path.join(dataDir, "events"), path.join(dataDir, "cloud"), path.join(dataDir, "cloud", "plans"), path.join(dataDir, INFO_DIR)]);
   const manager = new ProjectManager(new Store(dataDir));
   await manager.init();
   for (const p of options.projects ?? []) await manager.addProject(p);
@@ -124,7 +127,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const admin = { node: (): CloudNode | null => null, plans: (): CloudNode | null => null, restart: async (): Promise<void> => undefined };
   const cloudFiles = new NodeFiles(path.join(dataDir, "cloud"), options.keychain);
   const cloudAdmin = options.cloud === false ? undefined : new CloudAdmin(dataDir, { node: () => admin.node(), restart: () => admin.restart() }, cloudFiles);
-  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin, plans: () => admin.plans(), away: () => admin.node() });
+  const infos = new ProjectInfos(manager, dataDir, options.projectInfo);
+  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, infos, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin, plans: () => admin.plans(), away: () => admin.node() });
   const preferred = options.port ?? 4317;
   let port = -1;
   let lastError: unknown;
@@ -318,6 +322,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         const written = supervisor.close();
         void runs.close();
         generator.close();
+        infos.close();
         manager.stopWatching();
         server.closeAllConnections?.();
         server.close(() => void written.then(resolve));

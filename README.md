@@ -156,6 +156,7 @@ Switch on **Auto-dispatch** and free chats start their ready tasks on their own;
 | ⏰ **Look at it later** | Hold a task back until a time; then it goes first. |
 | 📋 **Proposed tasks** | Work a chat left for later becomes a proposed task: add it, ignore it, or fold them all into the plan. |
 | ❗ **Problems in plain words** | What failed, was skipped or needs you — in your language, with a fix prompt and buttons for decisions. |
+| 🧬 **Project info** | A project's technologies and versions, folders, CI/CD with the last results, and commands; read from its files when you press *Update*, without an AI. [What is read](docs/project-info.md). |
 | ⏱️ **Run details** | Time, tool calls, tokens, turns, list price, context use — live. |
 | 🪟 **Floating window** | The swarm on top of every app, one click to act. |
 | 🧩 **Panels and layouts** | Build your own screens; black and white, colour only where status speaks. |
@@ -566,11 +567,12 @@ schema/ examples/ scripts/ docs/
 | The plan | Your `.aitrack` file, in your repository |
 | Task status (event log) | `~/.aitrack/events/` |
 | Run settings, run output, the manager's log | `~/.aitrack/runners.json`, `~/.aitrack/runs/`, `~/.aitrack/manager/` |
+| What *Project info* collected | `~/.aitrack/project-info/` |
 | The app's key (each start's control token is made from it); the key for reports and hooks | `~/.aitrack/app-key`; `~/.aitrack/chat-key` |
 | The hub's address, the devices you trust | `~/.aitrack/cloud/`, only when you connect a hub; on a Mac the keys are in the Keychain |
 | Layouts, appearance, saved prompts | Inside the app, on this computer |
 
-- The tracker listens on **127.0.0.1 only**, refuses foreign `Host` headers and cross-origin writes. Update checks talk to GitHub through `git`, and the AI CLIs you start talk to their own providers; nothing else goes out unless you connect a hub.
+- The tracker listens on **127.0.0.1 only**, refuses foreign `Host` headers and cross-origin writes. Update checks talk to GitHub through `git`, *Project info* through your `gh` when you press *Update*, and the AI CLIs you start talk to their own providers; nothing else goes out unless you connect a hub.
 - **With a hub** the app calls your server, nobody calls in: [what is closed, and what the hub still sees](#security-in-short).
 - Reading your projects, starting agents and every change need the **control token**; reports and hooks have a key of their own that opens nothing else. Run settings never go into project files.
 - Reports are data: they change task status and are shown as text, never executed.

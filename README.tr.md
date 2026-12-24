@@ -156,6 +156,7 @@ Ayrıntı: [docs/agent-runners.md → The manager](docs/agent-runners.md#the-man
 | ⏰ **Sonra bakarız** | Bir görevi bir zamana kadar beklet; zamanı gelince sıranın başına geçer. |
 | 📋 **Önerilen görevler** | Bir sohbetin sonraya bıraktığı iş önerilen görev olur: ekle, yok say ya da hepsini plana kat. |
 | ❗ **Anlaşılır sorunlar** | Başarısız olan, atlanan ya da senden bir şey bekleyen — kendi dilinde, çözüm promptuyla ve kararlar için düğmelerle. |
+| 🧬 **Proje bilgileri** | Projenin teknolojileri ve sürümleri, klasörleri, son sonuçlarıyla CI/CD'si ve komutları; *Güncelle*ye basınca dosyalarından okunur, yapay zekâ kullanılmaz. [Ne okunur](docs/project-info.md) (İngilizce). |
 | ⏱️ **Çalıştırma bilgileri** | Süre, araç çağrıları, tokenlar, turlar, liste fiyatı, bağlam kullanımı — canlı. |
 | 🪟 **Kayan pencere** | Sürü her uygulamanın üstünde, harekete geçmek tek tık. |
 | 🧩 **Paneller ve düzenler** | Kendi ekranlarını kur; siyah beyaz, renk yalnızca durumu anlatırken. |
@@ -566,11 +567,12 @@ schema/ examples/ scripts/ docs/
 | Plan | `.aitrack` dosyan, deponda |
 | Görev durumu (olay günlüğü) | `~/.aitrack/events/` |
 | Çalıştırma ayarları, çıktılar, yöneticinin günlüğü | `~/.aitrack/runners.json`, `~/.aitrack/runs/`, `~/.aitrack/manager/` |
+| *Proje bilgileri*nin topladıkları | `~/.aitrack/project-info/` |
 | Uygulamanın anahtarı (her başlangıcın denetim tokenı ondan üretilir); rapor ve hook'ların anahtarı | `~/.aitrack/app-key`; `~/.aitrack/chat-key` |
 | Hub'ın adresi, güvendiğin cihazlar | `~/.aitrack/cloud/`, yalnız bir hub'a bağlanınca; Mac'te anahtarlar Anahtar Zinciri'nde |
 | Düzenler, görünüm, kayıtlı promptlar | Uygulamanın içinde, bu bilgisayarda |
 
-- İzleyici **yalnızca 127.0.0.1**'i dinler, yabancı `Host` başlıklarını ve başka kaynaklardan yazmaları reddeder. Güncelleme denetimleri `git` üzerinden GitHub'la, başlattığın yapay zekâ CLI'ları kendi sağlayıcılarıyla konuşur; bir hub bağlamadıkça dışarı başka bir şey gitmez.
+- İzleyici **yalnızca 127.0.0.1**'i dinler, yabancı `Host` başlıklarını ve başka kaynaklardan yazmaları reddeder. Güncelleme denetimleri `git` üzerinden, *Proje bilgileri* de *Güncelle*ye bastığında senin `gh` programın üzerinden GitHub'la; başlattığın yapay zekâ CLI'ları kendi sağlayıcılarıyla konuşur; bir hub bağlamadıkça dışarı başka bir şey gitmez.
 - **Hub ile** uygulama senin sunucunu arar, dışarıdan kimse içeri bağlanmaz: [neyin kapalı olduğu ve hub'ın yine de gördükleri](#kısaca-güvenlik).
 - Projelerini okumak, ajan başlatmak ve her değişiklik **denetim tokenı** ister; rapor ve hook'ların yalnız onlara yarayan ayrı bir anahtarı vardır. Çalıştırma ayarları asla proje dosyalarına girmez.
 - Raporlar veridir: görev durumunu değiştirir ve metin olarak gösterilir, asla çalıştırılmaz.
