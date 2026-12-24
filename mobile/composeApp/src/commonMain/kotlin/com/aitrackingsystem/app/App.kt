@@ -59,6 +59,7 @@ import com.aitrackingsystem.shared.Clock
 import com.aitrackingsystem.shared.Notice
 import com.aitrackingsystem.shared.KeyPlaces
 import com.aitrackingsystem.shared.Phone
+import com.aitrackingsystem.shared.REFRESH
 import com.aitrackingsystem.shared.Reader
 import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.Say
@@ -68,7 +69,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
-enum class Place { Home, Projects, Project, Task, Chat, Settings }
+enum class Place { Home, Projects, Project, Task, Info, Chat, Settings }
 
 /**
  * The app: pairing with a computer, then the eye with the projects on one side and the manager on the other.
@@ -175,6 +176,7 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
                 Place.Task -> project?.board?.tasks?.find { it.id == task }.let { t ->
                     if (project == null) ProjectsScreen(state, desk) else if (t == null) ProjectScreen(project, state, desk) else key(t.id) { TaskScreen(project, t, state, desk) }
                 }
+                Place.Info -> if (project != null) InfoScreen(project, state, desk) else ProjectsScreen(state, desk)
                 Place.Chat -> ChatScreen(project, state, model, talk)
                 Place.Settings -> SettingsScreen(state, model, settings, given.onLeft, given.alerts, given.keys) { back() }
             }
@@ -198,12 +200,12 @@ private fun Dock(state: UiState, here: Place, go: (Place) -> Unit) {
     CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f))) {
         HorizontalDivider(color = Look.current.colors.line)
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Tab(Icons.Projects, stringResource(Res.string.nav_projects), here in setOf(Place.Projects, Place.Project, Place.Task)) { go(Place.Projects) }
+            Tab(Icons.Projects, stringResource(Res.string.nav_projects), here in setOf(Place.Projects, Place.Project, Place.Task, Place.Info)) { go(Place.Projects) }
             Box(Modifier.weight(1f), Alignment.Center) {
                 val says = stringResource(Res.string.nav_eye)
                 Box(Modifier.clip(CircleShape).selectable(here == Place.Home, role = Role.Tab) { go(Place.Home) }.semantics { contentDescription = says }) {
                     val gaze = when (here) {
-                        Place.Projects, Place.Project, Place.Task -> EyeGaze.Left
+                        Place.Projects, Place.Project, Place.Task, Place.Info -> EyeGaze.Left
                         Place.Chat -> EyeGaze.Right
                         else -> EyeGaze.Up
                     }
@@ -267,6 +269,7 @@ private fun askedText(action: String) = when (action) {
     "task.answer" -> Res.string.asked_answer
     "task.reply" -> Res.string.asked_reply
     "access.set" -> Res.string.access_title
+    REFRESH -> Res.string.asked_refresh
     "manager.message", "manager.edit" -> Res.string.asked_message
     "manager.unsend" -> Res.string.asked_unsend
     "manager.stop" -> Res.string.asked_stop_look
@@ -305,6 +308,14 @@ private fun noticeText(say: Say) = when (say) {
     Say.NoAnswer -> Res.string.say_no_answer
     Say.Shown -> Res.string.say_shown
     Say.Done -> Res.string.say_done
+    Say.InfoDone -> Res.string.say_info_done
+    Say.InfoBusy -> Res.string.say_info_busy
+    Say.InfoElsewhere -> Res.string.say_info_elsewhere
+    Say.InfoNoFolder -> Res.string.say_info_no_folder
+    Say.InfoTooWide -> Res.string.say_info_too_wide
+    Say.InfoSlow -> Res.string.say_info_slow
+    Say.InfoFailed -> Res.string.say_info_failed
+    Say.InfoNoAnswer -> Res.string.say_info_no_answer
     Say.AccessSet -> Res.string.say_access_set
     Say.ChatGone -> Res.string.say_chat_gone
     Say.Gone -> Res.string.say_gone

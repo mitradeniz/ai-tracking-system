@@ -127,6 +127,7 @@ fun ProjectScreen(view: ProjectView, state: UiState, desk: Desk) = Scrolling {
         if (tasks.isNotEmpty()) Group(part, view, tasks) { desk.open(view.id, it.id) }
     }
     AccessPanel(view, state, desk)
+    LineButton(stringResource(Res.string.info_title), Modifier.fillMaxWidth()) { desk.go(Place.Info) }
     LineButton(stringResource(Res.string.project_talk), Modifier.fillMaxWidth()) { desk.go(Place.Chat) }
     LineButton(stringResource(Res.string.project_stop_all), Modifier.fillMaxWidth(), enabled = state.reaches(view.id), ink = Look.current.colors.bad) { desk.stop(listOf(view.id)) }
 }

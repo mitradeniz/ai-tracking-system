@@ -11,7 +11,7 @@ hub works as before. What it does, with pictures: [the README](../../README.md#-
 | Hub (Go, standard library only) | `hub/` | done: devices and pairing, sign-in, events, documents with revisions, signed commands and results, leases, stream |
 | A computer on the hub | `packages/server/src/cloud/` | done: key (on a Mac in the Keychain), trust list, policy, events, commands, what the phone shows; Settings → Cloud in the app and `aitrack cloud …`; tested against the real hub |
 | What the phone shows and may ask for | `packages/core/src/phone.ts`, `protocol/vectors/phone.json` | done; a computer does `access.set` only when its `policy.json` names it, and the phone offers it only then |
-| What a project is made of, for the phone | `packages/core/src/phone-info.ts`, `packages/server/src/cloud/info.ts` | done on the computer: the document `info` and the command `project.refresh` ([how](protocol.md#info)); the phone app does not show it yet |
+| What a project is made of, for the phone | `packages/core/src/phone-info.ts`, `packages/server/src/cloud/info.ts`, `mobile/shared/…/Info.kt`, `mobile/composeApp/…/InfoScreen.kt` | done: the document `info` and the command `project.refresh` ([how](protocol.md#info)), and the phone's page *Project info* with *Update* |
 | Phone app, Android | `mobile/` | done: pairing, the eye, projects, tasks, the manager with images, notifications, a second key that asks for a fingerprint. Tried on an emulator (Android 15) and on a phone (Android 12); [what exactly](../../mobile/README.md) |
 | Phone app, iPhone | `mobile/iosApp`, `iosMain` | the code is there and has never been compiled |
 | One computer manages a project (lease) | `packages/server/src/cloud/lead.ts` | done |
