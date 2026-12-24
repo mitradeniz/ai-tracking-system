@@ -67,6 +67,11 @@ What it does now:
 - **What each chat may do**, on the project's page: read only, edit files or full access, as the computer's board says. *Change* is there only
   when the computer's `policy.json` names `access.set` ([how](../docs/cloud/protocol.md#a-chats-access)) and this phone has its fingerprint key; a chat run by hand or
   with a command of its own has no such setting. What the chat does now goes on with the old access.
+- **Project info**, from the project's page: technologies and versions, main folders, workflows with the last results on GitHub, and the test, build and check
+  commands, to read only. The date and the computer that collected it stand first. *Update* has the computer that manages the project
+  collect it again; no fingerprint is needed. If that does not work the app says why, and the old information stays with its date. No button, and why, when there is
+  no connection, the computer is off, or its board does not name the command: its app is older or its `policy.json` leaves it out
+  ([how](../docs/cloud/protocol.md#info)).
 - **Old and new versions**: the app reads the board entry by entry (`shared/…/Board.kt`), leaves out what it
   does not know and shows the rest; a board from a later version asks you to update the app.
 - **The manager**: its conversation, as in the eye on the desktop and by the same rules (`shared/…/Talks.kt`).
@@ -193,6 +198,7 @@ from before, from after), `--es away hub|computer`, `--es clock ahead|behind`, `
 `--es alerts all|missing` (the notifications' part, with the phone's permissions in place or not),
 `--es keys hardware|software|unknown|phone` (where the keys are; two with a comma: the one that signs, the one that opens; `phone`: where the app's own are),
 `--es access off` (the computer takes no change of a chat's access),
+`--es info doc|empty|newer|broken|none` (what came of the project info) and `--es refresh InfoSlow` (why *Update* fails, a name of `Say`; without it, it works),
 `--es strong none|notsetup|off|waiting|on|doubt|gone` (the fingerprint key; `on` opens the system's real dialog, with a key of the
 example's own) and `--es long yes` (words that the dialog has no room for).
 
