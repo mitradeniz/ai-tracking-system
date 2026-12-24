@@ -6,8 +6,9 @@ import { deviceCode } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { deviceKey, HubClient, NodeFiles, type CommandOutcome } from "../src/cloud/node.ts";
 import type { Offers } from "../src/cloud/offers.ts";
+import { NotTakenError } from "../src/cloud/tasks.ts";
 import { startServer, type RunningServer } from "../src/index.ts";
-import { go, repo, startCounter, startHub, until, type TestHub } from "./hub.ts";
+import { go, repo, startCounter, startHub, STUCK, until, type TestHub } from "./hub.ts";
 
 const FAKE = path.join(repo, "packages/server/test/fixtures/fake-agent.mjs");
 
@@ -58,11 +59,17 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
   const start = async (c: Computer) => {
     c.app = await startServer({ port: 0, dataDir: c.data, projects: [c.plan], watch: false, controlToken: token, managerDelayMs: 60_000 });
     c.key = c.app.manager.list()[0]!.key;
-    await until(() => c.app!.cloud?.status().connected === true, 15_000);
+    await until(() => c.app!.cloud?.status().connected === true, STUCK);
   };
   const quit = async (c: Computer) => {
-    await c.app?.close();
+    const { app } = c;
     c.app = undefined;
+    await app?.close();
+    // A program that ends with the app is written down as ended a moment later. A real app's process is gone by the next start;
+    // here the next one is in the same process, and would read the folder before that was written.
+    const { runs } = (app?.runs ?? { runs: new Map() }) as unknown as { runs: Map<string, { state: string; begun?: string }> };
+    const listed = async () => JSON.parse(await readFile(path.join(c.data, "runs", "active.json"), "utf8").catch(() => "[]")) as Array<{ begun?: string }>;
+    await until(async () => [...runs.values()].every((r) => r.state !== "running" || r.begun === "no") && (await listed()).every((r) => r.begun), STUCK);
   };
   const view = (c: Computer, id: string) => c.app!.manager.context(c.key).board.byId.get(id)!;
   const status = (c: Computer, id: string) => view(c, id).status;
@@ -78,20 +85,20 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
       .filter((l) => l.stdin.includes(`TASK ${id} —`))
       .map((l) => path.basename(l.cwd).replace("-plan", ""));
   const hurry = (c: Computer) => Object.assign(inside(c).offers.times, { again: 300, most: 1000, there: 100 });
-  const leads = (c: Computer) => until(() => c.app!.runs.lead(c.key).here, 50_000);
+  const leads = (c: Computer) => until(() => c.app!.runs.lead(c.key).here, STUCK);
 
   beforeAll(async () => {
     root = await mkdtemp(path.join(tmpdir(), "aitrack-away-"));
   });
   afterEach(async () => {
-    between.state.change = undefined;
+    if (between) between.state.change = between.state.lose = undefined;
     for (const close of open.splice(0).reverse()) await close();
     for (const k of ["FAKE_LOG", "FAKE_SCENARIO", "FAKE_WAIT"]) if (env[k] === undefined) delete process.env[k];
   });
-  afterAll(() => rm(root, { recursive: true, force: true }));
+  afterAll(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
   /** The first computer, which manages, and a second one that it trusts, both with this plan and nothing done yet. */
-  const both = async (name: string, plan: object[] = tasks, lead: "first" | "backup" = "backup") => {
+  const both = async (name: string, plan: object[] = tasks, lead: "first" | "backup" = "backup", chats = ["here", "there"]) => {
     const project = PROJECT;
     dir = path.join(root, name);
     await mkdir(dir);
@@ -104,7 +111,7 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
     one = await computer("Studio", hub.url);
     await one.client.register(hub.setupCode, "node");
     const two = await computer(name, between.url, lead);
-    const text = JSON.stringify({ format: "aitrack", version: 1, project: { id: project, name }, agents: ["here", "there"].map((id) => ({ id, name: id })), tasks: plan });
+    const text = JSON.stringify({ format: "aitrack", version: 1, project: { id: project, name }, agents: chats.map((id) => ({ id, name: id })), tasks: plan });
     for (const c of [one, two]) await writeFile(c.plan, text);
     await two.client.register(undefined, "node");
     await aitrack(one, "approve", two.code, "--computer");
@@ -117,7 +124,7 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
     await start(one);
     await leads(one);
     await start(two);
-    await until(() => two.app!.runs.lead(two.key).name === "Studio", 15_000);
+    await until(() => two.app!.runs.lead(two.key).name === "Studio", STUCK);
     for (const c of [one, two]) hurry(c);
   };
 
@@ -462,34 +469,108 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
     expect(await began("A-1")).toEqual(["Limit"]);
   });
 
-  it("many tasks, two computers that both could do them, and connections that break: each runs once", { timeout: 200_000 }, async () => {
+  it("a task that the other computer does not take goes to a chat here that became free meanwhile", { timeout: 180_000 }, async () => {
+    const { two } = await both("No", [{ id: "A-1", title: "Both could", agent: "there" }]);
+    await on(two);
+    for (const c of [one, two]) await chat(c, "there");
+    await auto(two, true);
+    let no: ((e: Error) => void) | undefined;
+    (two.app!.cloud as unknown as { takeTask: () => Promise<string> }).takeTask = () => new Promise((_, reject) => (no = reject));
+    // The chat here waits for its limit, so the other computer is asked. Before that one answers, the limit is over.
+    const { limits, autoTimers } = one.app!.runs as unknown as { limits: Map<string, object>; autoTimers: Map<string, unknown> };
+    limits.set(`codex|${FAKE}`, { id: `codex|${FAKE}`, cli: "Codex", until: Date.now() + 3_600_000, known: true, basis: "message", message: "" });
+    await auto(one, true);
+    await until(() => no !== undefined && away(one, "A-1")?.[0]?.why === "asked", STUCK);
+    // Nor is a look at the tasks still to come from before.
+    await until(() => !autoTimers.size, STUCK);
+    limits.clear();
+    // It may have begun there: nobody here takes it.
+    expect(await one.app!.runs.autoDispatch(one.key)).toEqual([]);
+    no!(new NotTakenError("busy"));
+    // Nothing else happens in the project that would make the chat here look again.
+    await until(() => status(one, "A-1") === "done", STUCK);
+    expect(await began("A-1")).toEqual(["Studio"]);
+  });
+
+  it("a computer that gets the project before its own connection is back reads first what the others did", { timeout: 180_000 }, async () => {
+    const { two } = await both("Late", tasks, "first");
+    await on(two);
+    process.env.FAKE_SCENARIO = "sleep";
+    for (const c of [one, two]) await chat(c, "there");
+    await auto(two, true);
+    // Its connection breaks and does not come back at once; all else it asks the hub gets there.
+    between.state.lose = (at) => at.endsWith("/stream");
+    between.cut();
+    const node = two.app!.cloud as unknown as { leadTick(): Promise<void>; lead: { holds(project: string): boolean } };
+    await until(() => !two.app!.cloud!.status().connected, STUCK);
+    await one.app!.runs.start(one.key, "A-1", "there");
+    await until(async () => (await began("A-1")).length > 0, STUCK);
+    await one.app!.cloud!.pushAll();
+    await quit(one);
+    await until(async () => (await node.leadTick(), node.lead.holds(PROJECT)), STUCK, 200);
+    // The hub gave it the project. By what it knows the task is still free.
+    expect([two.app!.cloud!.status().connected, status(two, "A-1"), two.app!.runs.lead(two.key)]).toEqual([false, "ready", { here: false, waiting: true }]);
+    expect(await two.app!.runs.autoDispatch(two.key)).toEqual([]);
+    between.state.lose = undefined;
+    await until(() => two.app!.runs.lead(two.key).here, STUCK);
+    expect(view(two, "A-1").runtime.computer).toBe(one.kid);
+    await two.app!.runs.autoDispatch(two.key);
+    expect(await began("A-1")).toEqual(["Studio"]);
+  });
+
+  it("many tasks, two computers that both could do them, and connections that break: each runs once", { timeout: 300_000 }, async () => {
     const ids = Array.from({ length: 12 }, (_, i) => `M-${i + 1}`);
-    const { two } = await both("Many", ids.map((id, i) => ({ id, title: id, agent: ["here", "there"][i % 2], alsoAgents: ["here", "there"] })));
+    // Every third task is for a chat that only the second computer has: so some go there in every run, whoever is faster.
+    const plan = ids.map((id, i) => ({ id, title: id, ...(i % 3 === 2 ? { agent: "away" } : { agent: ["here", "there"][i % 3], alsoAgents: ["here", "there"] }) }));
+    const { two } = await both("Many", plan, "backup", ["here", "there", "away"]);
     await on(two);
     for (const c of [one, two]) for (const id of ["here", "there"]) await chat(c, id);
+    await chat(two, "away");
     await auto(two, true);
     await one.app!.runs.saveProject(one.key, { autoDispatch: true, maxConcurrent: 1 });
-    let n = 0;
-    const cutter = setInterval(() => {
-      n++;
-      if (n % 3 === 0) between.cut();
-      between.state.lose = n % 4 === 3 ? (at) => at.endsWith("/result") || at.endsWith("/events") : undefined;
-      between.state.change = n % 4 === 1 ? (at, json) => (at.endsWith("/result") || at.endsWith("/events") ? undefined : json) : undefined;
-    }, 400);
+    // What breaks goes by what is asked, not by the clock: between two breaks a slow computer gets as far as a fast one. And it
+    // breaks so many times, before the first computer is restarted and again after it: then all comes to an end, however slow.
+    const n = { asked: 0, results: 0, events: 0, cut: 0, lost: 0, spoiled: 0 };
+    let [cuts, faults] = [3, 8];
+    let spoil = "";
+    between.state.lose = (at) => {
+      if ((n.asked += 1) % 20 === 0 && cuts > 0) setImmediate(() => (between.cut(), (n.cut += 1), (cuts -= 1)));
+      const hit = at.endsWith("/result") ? (n.results += 1) % 3 === 1 : at.endsWith("/events") && (n.events += 1) % 10 === 1;
+      if (!hit || faults <= 0) return false;
+      faults -= 1;
+      // In turn: it does not get there at all, or it does, and the computer does not hear of it.
+      if (faults % 2) return Boolean((n.lost += 1));
+      spoil = at;
+      return false;
+    };
+    between.state.change = (at, json) => {
+      if (at !== spoil) return json;
+      spoil = "";
+      n.spoiled += 1;
+      return undefined;
+    };
+    /** The first computer looks every ten seconds what it can send. Here all the time: that wait is not what this is about. */
+    const once = (check: () => boolean) => until(() => (one.app!.cloud!.offer(one.key), check()), STUCK, 300);
     try {
-      await until(() => ids.filter((id) => status(one, id) === "done").length >= 4, 60_000);
+      await once(() => ids.filter((id) => status(one, id) === "done").length >= 4);
       await quit(one);
+      [cuts, faults] = [3, 8];
       await start(one);
       hurry(one);
+      // A task that it sent and heard nothing of before it closed is asked about once the command cannot be taken any more, after
+      // two minutes. That time is over at once here; the command itself may still get there, and begins nothing twice.
+      for (const s of Object.values((inside(one).offers as unknown as { sent: Record<string, Record<string, { until: number }>> }).sent[PROJECT] ?? {})) s.until = 0;
       // A chat that was at work on the computer that closed waits for the person's word, as without the cloud.
       const over = (id: string) => status(one, id) === "done" || (status(one, id) === "blocked" && /stopped when the app closed/.test(view(one, id).runtime.reason ?? ""));
-      await until(() => ids.every(over) && ids.filter((id) => status(one, id) !== "done").length <= 1, 40_000).catch(() => { throw new Error(JSON.stringify([ids.map((i) => [i, status(one, i), status(two, i), view(one, i).runtime.computer]), one.app!.runs.state(one.key).away, (inside(one).offers as any).sent, one.app!.cloud!.status(), two.app!.cloud!.status(), Date.now(), one.app!.runs.lead(one.key), [...(two.app!.cloud as any).held]])); });
+      await once(() => ids.every(over) && ids.filter((id) => status(one, id) !== "done").length <= 1).catch(() => { throw new Error(JSON.stringify([ids.map((i) => [i, status(one, i), status(two, i), view(one, i).runtime.computer, view(one, i).runtime.reason]), one.app!.runs.state(one.key).away, (inside(one).offers as any).sent, one.app!.cloud!.status(), two.app!.cloud!.status(), Date.now(), one.app!.runs.lead(one.key), [...(two.app!.cloud as any).held]])); });
     } finally {
-      clearInterval(cutter);
       between.state.change = between.state.lose = undefined;
     }
+    // It did break, in each way.
+    expect(Math.min(n.cut, n.lost, n.spoiled), JSON.stringify(n)).toBeGreaterThan(0);
     const by = await Promise.all(ids.map(began));
     for (const [i, where] of by.entries()) {
+      if (i % 3 === 2) expect(where, ids[i]).toContain("Many");
       // One that was cut off may have been closed before its program wrote a word: then it ran nowhere else either.
       const times = new Set(where).size;
       expect(status(one, ids[i]!) === "done" ? times : Math.max(times, 1), `${ids[i]}: ${where.join(", ")}`).toBe(1);

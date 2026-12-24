@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir, uptime } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,7 +9,7 @@ import { deviceId, exportPublicJwk, generateDeviceKey, newPayload, signEnvelope,
 import { CloudAdmin } from "../src/cloud/admin.ts";
 import { LOCK, locked } from "../src/cloud/lock.ts";
 import { TrustStore, type HubDevice } from "../src/cloud/trust.ts";
-import { until } from "./hub.ts";
+import { STUCK, until } from "./hub.ts";
 
 // The app and `aitrack cloud …` are two processes, and both change this computer's trust list.
 let dir: string;
@@ -24,6 +24,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   LOCK.patience = patience;
+  vi.restoreAllMocks();
   for (const c of children) c.kill("SIGKILL");
   await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
@@ -33,10 +34,10 @@ const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
 /** Another process. "said" is what it printed so far; "done" its end. */
 function other(...args: string[]) {
-  const p = spawn(process.execPath, ["--import", "tsx", SCRIPT, ...args], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
+  const p = spawn(process.execPath, ["--import", "tsx", SCRIPT, ...args], { cwd: ROOT, stdio: [args[0] === "older" ? "pipe" : "ignore", "pipe", "pipe"] });
   children.push(p);
   const c = { p, said: "", done: new Promise<number | null>((r) => p.once("close", r)) };
-  for (const s of [p.stdout, p.stderr]) s.setEncoding("utf8").on("data", (x: string) => (c.said += x));
+  for (const s of [p.stdout!, p.stderr!]) s.setEncoding("utf8").on("data", (x: string) => (c.said += x));
   return c;
 }
 
@@ -101,24 +102,52 @@ describe("two processes with one trust list", () => {
     await list.addLocal(laptop.jwk, "Laptop", { kind: "node" });
     const old = await readFile(file(), "utf8");
     const admin = new CloudAdmin(dir);
+    /**
+     * The app has taken the laptop out and is about to look whether it stayed out. What the other version does "meanwhile" is
+     * done before that look, however long it takes: by the clock, a slow computer would let the app look first.
+     */
+    let meanwhile: () => Promise<unknown> = async () => undefined;
+    let looks = 0;
+    const load = TrustStore.prototype.load;
+    /** Who is in the file now; undefined when it cannot be read. */
+    const saved = async () => {
+      try {
+        return (JSON.parse(await readFile(file(), "utf8")) as { keys: { kid: string }[] }).keys.map((k) => k.kid);
+      } catch {
+        return undefined;
+      }
+    };
+    vi.spyOn(TrustStore.prototype, "load").mockImplementation(async function (this: TrustStore) {
+      if ((await saved())?.includes(laptop.kid) === false) {
+        looks += 1;
+        // The app gives the other one a moment before it looks.
+        expect(Date.now() - (await stat(file())).mtimeMs).toBeGreaterThan(150);
+        await meanwhile();
+      }
+      return load.call(this);
+    });
     // Once, a moment after it was taken out.
-    const gone = admin.untrust(laptop.kid);
-    await until(async () => !(await kids()).includes(laptop.kid), 8000, 5);
-    await writeFile(file(), old);
-    expect(await gone).toBe(true);
-    expect(await kids()).toEqual([mac.kid]);
+    meanwhile = async () => looks === 1 && (await writeFile(file(), old));
+    expect(await admin.untrust(laptop.kid)).toBe(true);
+    expect([looks, await saved()]).toEqual([2, [mac.kid]]);
     // Not even when what is there afterwards cannot be read: that says nothing about who is out.
     await writeFile(file(), old);
-    const unread = admin.untrust(laptop.kid);
-    await until(async () => !(await kids()).includes(laptop.kid), 8000, 5);
-    await writeFile(file(), "{");
-    await expect(unread).rejects.toMatchObject({ status: 503 });
+    meanwhile = () => writeFile(file(), "{");
+    await expect(admin.untrust(laptop.kid)).rejects.toMatchObject({ status: 503 });
+    expect(looks).toBe(3);
     // Again and again: never "No longer trusted here.".
     await writeFile(file(), old);
-    const older = other("older", file(), "2000", "5");
-    await until(() => older.said.includes("ready"), 20_000);
+    const older = other("older", file());
+    await until(() => older.said.includes("ready"), STUCK);
+    let times = 0;
+    meanwhile = async () => {
+      times += 1;
+      older.p.stdin!.write("again\n");
+      await until(() => older.said.split("written back").length > times, STUCK, 5);
+    };
     await expect(admin.untrust(laptop.kid)).rejects.toMatchObject({ status: 503, message: expect.stringMatching(/could not be changed: the device is still in/) });
-  }, 60_000);
+    expect(times).toBeGreaterThan(1);
+  }, 180_000);
 });
 
 describe("the lock between processes", () => {

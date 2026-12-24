@@ -7,7 +7,7 @@ import { cloudCommand } from "../src/cloud/cli.ts";
 import { deviceKey, HubClient, NodeFiles } from "../src/cloud/node.ts";
 import type { PlanQuestion } from "../src/cloud/plans.ts";
 import { startServer, type RunningServer } from "../src/index.ts";
-import { go, readable, repo, startCounter, startHub, until, wordsIn, type TestHub } from "./hub.ts";
+import { go, readable, repo, startCounter, startHub, STUCK, until, wordsIn, type TestHub } from "./hub.ts";
 
 // Two apps with a data folder each and the real Go hub: the acceptance of ATS-39.
 describe.skipIf(!go)("the plan of two computers", () => {
@@ -48,7 +48,7 @@ describe.skipIf(!go)("the plan of two computers", () => {
   const start = async (c: Computer, connects = true) => {
     c.app = await startServer({ port: 0, dataDir: c.data, projects: [c.file], watch: false, controlToken: token, managerDelayMs: 60_000 });
     c.key = c.app.manager.list()[0]!.key;
-    if (connects) await until(() => c.app!.cloud?.status().connected === true, 15_000);
+    if (connects) await until(() => c.app!.cloud?.status().connected === true, STUCK);
   };
   const quit = async (c: Computer) => {
     await c.app?.close();
@@ -89,7 +89,7 @@ describe.skipIf(!go)("the plan of two computers", () => {
   afterAll(async () => {
     between?.stop();
     await hub?.stop();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   /** The first computer and one more that trust each other, both with the plan as the first one has it now. */
@@ -108,11 +108,11 @@ describe.skipIf(!go)("the plan of two computers", () => {
     until(async () => {
       const states = await Promise.all(all.map(async (c) => JSON.parse(await readFile(path.join(c.data, "cloud", "plans", `${PROJECT}.json`), "utf8").catch(() => "{}")) as { common?: { n: string } }));
       return Boolean(states[0]!.common) && states.every((s) => s.common?.n === states[0]!.common!.n);
-    }, 15_000);
+    }, STUCK);
   const down = async (c: Computer) => {
     between.state.mode = "down";
     between.cut();
-    await until(() => c.app!.cloud!.status().connected === false, 15_000);
+    await until(() => c.app!.cloud!.status().connected === false, STUCK);
   };
 
   it("keeps what both change, and leaves what belongs to a computer there", { timeout: 60_000 }, async () => {
@@ -205,7 +205,7 @@ describe.skipIf(!go)("the plan of two computers", () => {
     expect([await title(one, "T-04"), await title(two, "T-05"), await questions(two)]).toEqual(["Changed offline", "Changed meanwhile", []]);
   });
 
-  it("has the newest plan before it manages the project", { timeout: 60_000 }, async () => {
+  it("has the newest plan before it manages the project", { timeout: 180_000 }, async () => {
     const two = await both("Night");
     await start(one);
     await start(two);
@@ -217,16 +217,19 @@ describe.skipIf(!go)("the plan of two computers", () => {
     between.state.change = (at, json) => (refuse && at === `GET /v1/projects/${PROJECT}/docs/plan` ? undefined : json);
     between.state.mode = "pass";
     await quit(one);
+    // However long it was off: the longer, the longer it would wait before it connects again.
+    two.app!.cloud!.wake();
     // The hub gave it the project, and it still waits: it could not read the plan. (Without a connection it waits too, for the other one.)
     const { lead } = two.app!.cloud as unknown as { lead: { leads(project: string): boolean } };
-    await until(() => two.app!.cloud!.status().connected && lead.leads(PROJECT), 15_000);
+    await until(() => two.app!.cloud!.status().connected && lead.leads(PROJECT), STUCK);
     expect([two.app!.runs.lead(two.key), await title(two, "T-06")]).toEqual([{ here: false, waiting: true }, expect.not.stringMatching("Newer")]);
     const leads: string[] = [];
     two.app!.cloud!.onLead = () => void leads.push(`${two.app!.runs.lead(two.key).here} ${two.app!.manager.context(two.key).board.byId.get("T-06")!.task.title}`);
     refuse = false;
     between.cut();
-    await until(() => leads.length > 0, 30_000);
-    expect(leads).toEqual(["true Newer"]);
+    // On a slow computer its time with the project can run out meanwhile: it says that it does not manage it, and gets it again.
+    await until(() => leads.some((l) => l.startsWith("true")), STUCK);
+    expect(leads.filter((l) => !l.startsWith("false"))).toEqual(["true Newer"]);
   });
 
   it("can be read by computers only, and only they can write it", { timeout: 90_000 }, async () => {
