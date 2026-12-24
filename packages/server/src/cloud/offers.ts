@@ -127,6 +127,11 @@ export class Offers {
     return this.sent[project]?.[task]?.to;
   }
 
+  /** Whether a computer may still begin a task at this one's word. One that did is on the hub, for whoever manages the project next. */
+  open(project: string): boolean {
+    return Object.values(this.sent[project] ?? {}).some((s) => s.event === undefined && Date.now() <= s.until);
+  }
+
   /** Why ready tasks wait for another computer, by task. */
   waits(key: string, project: string): Record<string, AwayWait[]> {
     const out: Record<string, AwayWait[]> = {};

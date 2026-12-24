@@ -204,6 +204,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     others: (key, events) => manager.addOthers(key, events),
     plans: { read: (key) => manager.planText(key), edit: (key, work) => manager.editPlan(key, work), busy: (key) => manager.busyTasks(key) },
     take: (key, args, here, told) => runs.take(key, args, here, told),
+    quiet: (key) => runs.quiet(key) && supervisor.quiet(key),
     shop: {
       wanted: (key, asked) => runs.wanted(key, asked),
       free: (key, task) => runs.free(key, task),
@@ -283,6 +284,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   let stateTimer: NodeJS.Timeout | null = null;
   let readTimer: NodeJS.Timeout | undefined;
   const stateChanged = () => {
+    // A look or a start may be over: another computer may wait for that.
+    cloud?.settled();
     if (stateTimer || !cloud) return;
     stateTimer = setTimeout(() => {
       stateTimer = null;

@@ -76,6 +76,8 @@ export class Lead {
   private rivals = new Map<string, number>();
   private asked = new Set<string>();
   private was = new Map<string, boolean>();
+  /** What is said to the hub about the leases: one thing after the other, so that none is taken again while it is let go. */
+  private turn: Promise<unknown> = Promise.resolve();
   private readonly began: number;
 
   constructor(
@@ -135,9 +137,15 @@ export class Lead {
     for (const project of projects) {
       // It may have run out unseen (the computer slept): then it is new when it comes back, and whoever goes by it is told.
       if (this.was.get(project)) this.tell(project);
-      await this.look(project).catch(() => undefined);
+      await this.inTurn(() => this.look(project)).catch(() => undefined);
       this.tell(project);
     }
+  }
+
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.turn.then(work);
+    this.turn = next.catch(() => undefined);
+    return next;
   }
 
   private tell(project: string): void {
@@ -153,6 +161,8 @@ export class Lead {
     if (role === "never" || (role === "backup" && !this.held.has(project))) {
       // "seek": the one that has it learns that another computer would take over.
       const l = await this.client.call<Lease>("GET", role === "backup" ? `${url}?seek=1` : url);
+      // Another one that waits for it too: neither goes on as if it were alone.
+      if (l.seekers?.some((k) => k !== this.me)) await this.sawRival(project);
       this.asked.add(project);
       if (l.holder && l.holder !== this.me) {
         this.holder.set(project, l.holder);
@@ -184,11 +194,12 @@ export class Lead {
     } catch (e) {
       const status = (e as { status?: unknown }).status;
       if (status !== 409) throw e;
-      this.asked.add(project);
       this.held.delete(project);
+      // Known before anything is waited for: until the hub says who has it, this computer is not alone.
+      await this.sawRival(project);
+      this.asked.add(project);
       const l = await this.client.call<Lease>("GET", url);
       if (l.holder && l.holder !== this.me) this.holder.set(project, l.holder);
-      await this.sawRival(project);
     }
   }
 
@@ -206,6 +217,22 @@ export class Lead {
       void this.sawRival(project);
     } else this.holder.delete(project);
     this.tell(project);
+  }
+
+  /**
+   * A backup lets one project go, for a computer that manages first (handover.ts). It waits then like for any free one:
+   * when nobody takes it, it has it again. False when it is not its to give, or the hub did not hear of it.
+   */
+  give(project: string): Promise<boolean> {
+    return this.inTurn(async () => {
+      if (this.role() !== "backup" || !this.holds(project)) return false;
+      // Another one is there: without the lease this computer does not go on by itself.
+      await this.sawRival(project);
+      this.held.delete(project);
+      this.freeSince.set(project, this.clock.steady());
+      this.tell(project);
+      return this.client.call("DELETE", `v1/projects/${project}/leases/lead`).then(() => true, () => false);
+    });
   }
 
   /** Lets the leases go, so another computer need not wait for them to run out. */
