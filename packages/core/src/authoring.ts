@@ -3,6 +3,7 @@
  * docs/authoring-with-ai.md for people who use another AI by hand; a test keeps both in sync.
  */
 import { parseProjectFile, type ParseResult } from "./io.ts";
+import { fencedBlocks } from "./text.ts";
 
 export const AUTHORING_INSTRUCTIONS = `You are converting a software plan into an AI Tracking System project file (.aitrack, format version 1).
 The file is used to run several AI chats in parallel: a task can be sent as soon as all tasks it
@@ -195,7 +196,7 @@ export function authoringPrompt(input: AuthoringInput): string {
 
 /** The JSON document in an AI's answer: inside a ```json block if there is one, else from the first "{" to the last "}". */
 export function extractProjectJson(answer: string): string | null {
-  const fenced = [...answer.matchAll(/```(?:json|aitrack)?\s*\n([\s\S]*?)\n```/g)].map((m) => m[1]!.trim());
+  const fenced = fencedBlocks(answer, /```(?:json|aitrack)?\s*\n/g, "\n```").map((b) => b.trim());
   const candidates = [...fenced.filter((f) => f.startsWith("{")), answer];
   for (const c of candidates) {
     const start = c.indexOf("{");

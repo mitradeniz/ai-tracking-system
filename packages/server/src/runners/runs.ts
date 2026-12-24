@@ -1099,7 +1099,7 @@ export class RunManager extends EventEmitter {
         minutes: minutes(Date.parse(r.startedAt)),
         quiet: minutes(r.lastOutputAt ?? Date.parse(r.startedAt)),
         last: lastLines(r),
-        ...(lastTool && / ⏳ /.test(lastTool) && { waitsFor: clip(lastTool.slice(9).replace(/^⏳\s*/, "").replace(/ · in the background:.*$/, ""), 220) }),
+        ...(lastTool && / ⏳ /.test(lastTool) && { waitsFor: clip(lastTool.slice(9).replace(/^⏳\s*/, "").split(" · in the background:")[0]!, 220) }),
         ...(r.child?.pid && { pid: r.child.pid }),
         log: path.join(this.runsDir, `${r.id}.log`),
       });
