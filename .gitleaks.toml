@@ -1,0 +1,46 @@
+# What may not be in this public repository: keys, tokens, passwords, and files that hold them.
+# npm run audit:secrets runs it on the history and on the files (scripts/audit-secrets.mjs), here and in CI.
+# A finding that is no secret goes into an allowlist below, as narrow as it can be, with the reason in "description".
+# A real one is never put there: the key is revoked first, by the person it belongs to.
+title = "AI Tracking System"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "jwk-private-key"
+description = "The private half of a P-256 key as a JWK, which is how the app and the hub write theirs"
+regex = '''"(?:d|encD)"\s*:\s*"([A-Za-z0-9_-]{43})"'''
+secretGroup = 1
+
+[[rules]]
+id = "key-or-env-file"
+description = "A file that holds signing keys, or the settings of a real machine"
+path = '''(?i)(?:^|/)(?:\.env(?:\.[^/]+)?|[^/]+\.env|[^/]+\.(?:jks|keystore|p12|pfx|p8|pem)|keystore\.properties|local\.properties)$'''
+
+[[allowlists]]
+description = "The keys of the test vectors were made for them and are used nowhere else; their own first line says so."
+targetRules = ["generic-api-key", "jwk-private-key"]
+paths = ['''^protocol/vectors/(?:seal|envelope)\.json$''']
+
+[[allowlists]]
+description = "The control token the tests start their own server with: the digits and letters in a row."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/server/test/[^/]+\.test\.ts$''']
+regexes = ['''0123456789abcdef''']
+
+[[allowlists]]
+description = "A made-up key in a sentence, in the test that takes keys out of what a chat wrote."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/server/test/cloud-asks\.test\.ts$''']
+regexTarget = "line"
+regexes = ['''API_KEY=abc123\b''']
+
+[[allowlists]]
+description = "A project's id, not a key, in the example of an answer."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^docs/agent-reporting\.md$''']
+regexes = ['''^p-1a2b3c4d5e6f$''']

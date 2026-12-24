@@ -27,7 +27,8 @@
     "typecheck": "tsc -p packages/core && tsc -p packages/server && tsc -p packages/ui && tsc -p apps/desktop",
     "test": "vitest run",
     "test:hub": "cd hub && test -z \"$(gofmt -l .)\" && go vet ./... && go test -race -count=1 ./...",
-    "audit:hub": "cd hub && go run golang.org/x/vuln/cmd/govulncheck@latest ./...",
+    "audit:hub": "cd hub && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...",
+    "audit:secrets": "node scripts/audit-secrets.mjs",
     "schema": "tsx scripts/generate-schema.ts",
     "readme-art": "node scripts/readme-art.mjs",
     "validate": "tsx scripts/validate.ts"
@@ -43,6 +44,7 @@
     "cross-spawn": "^7.1.1",
     "minimatch@^9.0.3": "^11.0.8",
     "minimatch@^10.2.5": "^11.0.8",
+    "semver@~7.7.3": "^7.8.6",
     "tar": "^8.0.2"
   }
 }

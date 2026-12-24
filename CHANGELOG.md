@@ -17,6 +17,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Phone: **a project's page shows how much each chat may do**, and where your computer allows it a button changes it with your fingerprint. Before you confirm it says the chat, the access now and the new one. A chat you run by hand, or with a command of its own, has no such setting, and the page says so.
 - Phone: **a chat that runs on another computer says so** in place of an access that is not its own, and nothing is offered to change there.
 - **You see which settings you changed, and when**: the manager's settings (⚙) list the last 20 changes of the project, the manager and the chats, newest first. One made on your phone says so. Until now only the manager was told of them.
+- Every pull request is now checked for keys and personal data (`npm run audit:secrets`) and for known holes in the hub (`npm run audit:hub`). [docs/cloud/security.md](docs/cloud/security.md#keys-in-the-repository-and-known-holes)
 
 ### Changed
 
