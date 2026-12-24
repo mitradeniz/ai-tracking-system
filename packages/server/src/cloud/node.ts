@@ -1293,8 +1293,7 @@ export class CloudNode {
     }
     // Whoever manages it publishes it: everything again, over what the other computer wrote last.
     for (const k of [...this.published.keys()]) if (k.startsWith(`${hubId}/`)) this.published.delete(k);
-    for (const k of [...this.held]) if (k.startsWith(`${hubId}/`)) this.held.delete(k);
-    void this.takeAsks([hubId]);
+    for (const k of [...this.held]) if (k.startsWith(`${hubId}/`) && !k.endsWith(`/${ASKS}`)) this.held.delete(k);
     for (const p of this.actions.projects()) if (p.hubId === hubId) this.onLead(p.key);
     void this.publishAll();
   }

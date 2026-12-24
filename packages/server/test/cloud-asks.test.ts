@@ -462,15 +462,23 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     await until(() => status(one, "A-1") === "done", 15_000);
     expect(await told()).toHaveLength(1);
 
-    // Taken out while it is off: the screen here is told at once, though nothing else changed.
+    // The screen here is told at once, also of what comes with no event: that its chat takes no answer now, and that it was taken out.
     await ask(two, "A-2", "there", colour);
-    await asked(one, "A-2", "Red or orange?");
+    expect(await asked(one, "A-2", "Red or orange?")).toMatchObject({ answer: true });
+    const toldOf = async (what: () => boolean, change: () => Promise<unknown>) => {
+      let [seen, news] = [0, 0];
+      const heard = () => void (news ||= what() ? performance.now() : 0);
+      one.app!.runs.on("runners", heard);
+      await change();
+      await until(what, 20_000, 10);
+      seen = performance.now();
+      await until(() => news > 0, 20_000, 10);
+      one.app!.runs.off("runners", heard);
+      expect(news - seen).toBeLessThan(1500);
+    };
+    await toldOf(() => known(one, "A-2")?.answer === undefined, () => two.app!.runs.saveChat(two.key, "there", { provider: "manual" }));
     await quit(two);
-    await new Promise((r) => setTimeout(r, 1000));
-    let news = 0;
-    one.app!.runs.on("runners", () => (news += known(one, "A-2") ? 0 : 1));
-    await aitrack(one, "revoke", two.kid);
-    await until(() => news > 0, 20_000);
+    await toldOf(() => known(one, "A-2") === undefined, () => aitrack(one, "revoke", two.kid));
   });
 
   it("without another computer nothing of it goes out, and with one that the policy leaves out neither", { timeout: 90_000 }, async () => {
