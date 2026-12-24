@@ -375,8 +375,10 @@ export class CloudAdmin {
     if (patch.lead !== undefined && !LEAD_ROLES.includes(patch.lead)) throw new HttpError(400, `"lead" is one of ${LEAD_ROLES.join(", ")}.`);
     if (patch.access !== undefined && !ACCESS_LEVELS.includes(patch.access)) throw new HttpError(400, `"access" is one of ${ACCESS_LEVELS.join(", ")}.`);
     if (patch.access !== undefined || patch.main !== undefined) await writeSecretJson(this.files.here, { ...(await readHere(this.files.here)), ...(patch.access && { access: patch.access }), ...(patch.main !== undefined && { main: patch.main }) }, true);
-    if (patch.enabled !== undefined || patch.lead) await writeSecretJson(this.files.config, { ...config, ...(patch.enabled !== undefined && { enabled: patch.enabled === true }), ...(patch.lead && { lead: patch.lead }) }, true);
-    await this.app?.restart();
+    if (patch.enabled !== undefined || patch.lead) {
+      await writeSecretJson(this.files.config, { ...config, ...(patch.enabled !== undefined && { enabled: patch.enabled === true }), ...(patch.lead && { lead: patch.lead }) }, true);
+      await this.app?.restart();
+    } else await this.app?.node()?.hereChanged();
     this.changed();
   }
 

@@ -1265,6 +1265,12 @@ export class CloudNode {
   }
 
   private leadChanged(hubId: string): void {
+    // It manages from now on: first it reads what the others did up to this moment. A task that another computer began at
+    // the word of the one before is among that (takeTask).
+    if (this.connected && this.lead.leads(hubId) && this.others?.computers().length) {
+      this.caught.delete(hubId);
+      void this.takeAll();
+    }
     // Whoever manages it publishes it: everything again, over what the other computer wrote last.
     for (const k of [...this.published.keys()]) if (k.startsWith(`${hubId}/`)) this.published.delete(k);
     for (const k of [...this.held]) if (k.startsWith(`${hubId}/`)) this.held.delete(k);
@@ -1617,9 +1623,10 @@ export class CloudNode {
     return this.here.main || !this.trust.list().some(isComputer);
   }
 
-  /** The most a chat here may be allowed at another device's word. */
-  get accessLimit(): Here["access"] {
-    return this.here.access;
+  /** The person changed what this computer is among the others: tasks that waited for that may go now. */
+  async hereChanged(): Promise<void> {
+    this.here = await readHere(this.files.here);
+    for (const p of this.projects().own) this.onLead(p.key);
   }
 
   /**
@@ -1636,6 +1643,8 @@ export class CloudNode {
       if (!(await this.hubHas(hubId))) throw new Error("the hub could not be told that the task began here");
       // It has a place among all events now. If another computer began it first, that is known too.
       if (!(await this.upToDate(hubId))) throw new Error("the hub did not say what the other computers did");
+      // One that manages it from now on reads that event before it gives anything out (leadChanged). One that did so already may not have.
+      if (!(await this.lead.isWith(hubId, from))) throw new Error("another computer manages the project now");
     });
   }
 
@@ -1650,7 +1659,7 @@ export class CloudNode {
   private async hubHas(hubId: string): Promise<boolean> {
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<false>((done) => (timer = setTimeout(() => done(false), TOLD_MS)));
-    const sent = this.pushAll().then(() => this.connected && !this.held.has(`${hubId}/events`));
+    const sent = this.pushAll().then(async () => this.connected && !this.held.has(`${hubId}/events`) && (await this.goesOut(hubId)) === true);
     return Promise.race([sent, late]).finally(() => clearTimeout(timer));
   }
 

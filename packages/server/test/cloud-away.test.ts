@@ -86,12 +86,12 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
   afterEach(async () => {
     between.state.change = undefined;
     for (const close of open.splice(0).reverse()) await close();
-    for (const k of ["FAKE_LOG", "FAKE_SCENARIO"]) if (env[k] === undefined) delete process.env[k];
+    for (const k of ["FAKE_LOG", "FAKE_SCENARIO", "FAKE_WAIT"]) if (env[k] === undefined) delete process.env[k];
   });
   afterAll(() => rm(root, { recursive: true, force: true }));
 
   /** The first computer, which manages, and a second one that it trusts, both with this plan and nothing done yet. */
-  const both = async (name: string, plan: object[] = tasks) => {
+  const both = async (name: string, plan: object[] = tasks, lead: "first" | "backup" = "backup") => {
     const project = PROJECT;
     dir = path.join(root, name);
     await mkdir(dir);
@@ -103,7 +103,7 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
     open.push(() => between.stop());
     one = await computer("Studio", hub.url);
     await one.client.register(hub.setupCode, "node");
-    const two = await computer(name, between.url, "backup");
+    const two = await computer(name, between.url, lead);
     const text = JSON.stringify({ format: "aitrack", version: 1, project: { id: project, name }, agents: ["here", "there"].map((id) => ({ id, name: id })), tasks: plan });
     for (const c of [one, two]) await writeFile(c.plan, text);
     await two.client.register(undefined, "node");
@@ -152,6 +152,7 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
       { id: "A-2", title: "There too", agent: "there" },
       { id: "A-3", title: "With a sign-in", agent: "there", tags: ["needs-sign-in"] },
       { id: "A-4", title: "Later", agent: "there", dependsOn: ["A-1"] },
+      { id: "B-1", title: "Another chat", agent: "here" },
     ]);
     await on(two);
     const no = (why: string) => ({ ok: false, code: "busy", why });
@@ -187,12 +188,19 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
     expect(await ask(two, project)).toEqual({ ...no("limit"), until: new Date(until1).toISOString() });
     inner.limits.clear();
     expect(await began("A-1")).toEqual([]);
+    // The person at that computer wants it later.
+    await two.app!.runs.store.setLater(two.key, "A-1", { at: new Date(Date.now() + 3_600_000).toISOString(), by: "person" });
+    expect(await ask(two, project)).toEqual(no("busy"));
+    await two.app!.runs.store.setLater(two.key, "A-1", null);
     // Within all of that it begins, once, however often it is asked; and a chat at work takes no second one.
     process.env.FAKE_SCENARIO = "sleep";
     const yes = await ask(two, project);
     expect(yes).toEqual({ ok: true, code: undefined, event: expect.any(String) });
     expect(await ask(two, project)).toEqual(yes);
     expect(await ask(two, project, "A-2")).toEqual(no("busy"));
+    await chat(two, "here");
+    await two.app!.runs.saveProject(two.key, { maxConcurrent: 1 });
+    expect(await ask(two, project, "B-1", "here")).toEqual(no("full"));
     await until(async () => (await began("A-1")).length > 0);
     expect(await began("A-1")).toEqual(["Decides"]);
     // The main computer takes the marked one.
@@ -336,6 +344,78 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
     await auto(one, true);
     await until(() => status(one, "A-1") === "done", 40_000);
     expect(await began("A-1")).toEqual(["Told"]);
+  });
+
+  it("one that waited goes on where it began, when what it waited for is done here", { timeout: 60_000 }, async () => {
+    const { two } = await both("Waits");
+    await on(two);
+    Object.assign(process.env, { FAKE_SCENARIO: "wait", FAKE_WAIT: "H-1" });
+    await chat(two, "there");
+    await auto(two, true);
+    await auto(one, true);
+    await until(() => status(one, "A-1") === "blocked", 20_000);
+    process.env.FAKE_SCENARIO = "done";
+    // Its chat is set up here too by now: it stays where it is all the same.
+    await chat(one, "there");
+    await one.app!.manager.addEvent(one.key, { type: "done", task: "H-1" }, "ui");
+    await until(() => status(one, "A-1") === "done", 20_000);
+    expect(view(one, "A-1").runtime.computer).toBe(two.kid);
+    expect(new Set(await began("A-1"))).toEqual(new Set(["Waits"]));
+  });
+
+  it("does not begin when another computer manages the project by the time it is told", { timeout: 60_000 }, async () => {
+    const { two, project } = await both("Moved");
+    await on(two);
+    await chat(two, "there");
+    await auto(two, true);
+    let told = false;
+    between.state.change = (at, json) => {
+      if (at === `POST /v1/projects/${project}/events`) told = true;
+      return told && at === `GET /v1/projects/${project}/leases/lead` ? { ...json, holder: "d_another" } : json;
+    };
+    expect(await ask(two, project)).toEqual({ ok: false, code: "busy", why: "failed" });
+    expect(told).toBe(true);
+    expect(await began("A-1")).toEqual([]);
+  });
+
+  it("who takes over reads what the others began before it gives anything out", { timeout: 90_000 }, async () => {
+    const { two } = await both("Heir", tasks, "first");
+    await on(two);
+    process.env.FAKE_SCENARIO = "sleep";
+    for (const c of [one, two]) await chat(c, "there");
+    await auto(two, true);
+    // The hub's word that something is new does not get there.
+    const deaf = two.app!.cloud as unknown as { handle: () => Promise<void> };
+    deaf.handle = async () => undefined;
+    await one.app!.runs.start(one.key, "A-1", "there");
+    await until(async () => (await began("A-1")).length > 0, 20_000);
+    await one.app!.cloud!.pushAll();
+    await quit(one);
+    await until(() => two.app!.runs.lead(two.key).here, 50_000);
+    expect(view(two, "A-1").runtime.computer).toBe(one.kid);
+    await two.app!.runs.autoDispatch(two.key);
+    expect(await began("A-1")).toEqual(["Studio"]);
+  });
+
+  it("the limit and the main computer are set without losing the connection or the lead, and count at once", { timeout: 60_000 }, async () => {
+    const { two } = await both("Settings", [{ id: "S-1", title: "In the store", agent: "here", tags: ["needs-sign-in"] }], "first");
+    await on(two);
+    await chat(one, "here");
+    await auto(one, true);
+    await one.app!.runs.autoDispatch(one.key);
+    expect(status(one, "S-1")).toBe("ready");
+    const node = one.app!.cloud;
+    const set = async (body: object) => {
+      const r = await fetch(`${one.app!.url}/api/cloud/settings`, { method: "POST", headers: { "content-type": "application/json", "x-aitrack-token": token }, body: JSON.stringify(body) });
+      expect(one.app!.cloud).toBe(node);
+      expect(one.app!.runs.lead(one.key).here).toBe(true);
+      return { ...((await r.json()) as { access?: string; main?: boolean }), code: r.status };
+    };
+    expect(await set({ access: "edit" })).toMatchObject({ code: 200, access: "edit", main: false });
+    expect(await set({ access: "admin" })).toMatchObject({ code: 400 });
+    expect(await set({ main: true })).toMatchObject({ code: 200, access: "edit", main: true });
+    await until(() => status(one, "S-1") === "done", 15_000);
+    expect(await began("S-1")).toEqual(["Studio"]);
   });
 
   it("the person takes back a task that nobody answered for", { timeout: 90_000 }, async () => {

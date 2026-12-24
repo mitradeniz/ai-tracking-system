@@ -414,7 +414,7 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
                     {t("run_send", { agent: agentName(model, agent) })}
                   </button>
                 ) : (
-                  <button className={`btn ${snap.dispatchable ? "go" : ""}`} disabled={busy} onClick={copyAndSend}>
+                  <button className={`btn ${snap.dispatchable && !canSendAway ? "go" : ""}`} disabled={busy} onClick={copyAndSend}>
                     {copied ? `✓ ${t("copied")}` : t("copyAndSend")}
                   </button>
                 )}

@@ -207,6 +207,18 @@ describe("tasks for other computers", () => {
     expect(tasks()).toEqual(["studio T-9", "mini T-1"]);
   });
 
+  it("a no about one task is not one about the chat's next, unless it is about the chat", async () => {
+    wishes = [{ task: "T-1", chat: "a", main: true }, { task: "T-2", chat: "a" }];
+    says = { mini: (action, task) => (action === "ping" ? ok() : task === "T-1" ? no("main") : yes()) };
+    await (await make()).look(K, P);
+    expect(tasks()).toEqual(["mini T-1", "mini T-2"]);
+    asked = [];
+    await rm(file);
+    says = { mini: takes(no("busy")) };
+    await (await make()).look(K, P);
+    expect(tasks()).toEqual(["mini T-1"]);
+  });
+
   it("a computer that is not trusted any more is forgotten when it can take nothing more; the person takes a task back at once", async () => {
     says = { mini: takes(null) };
     const o = await make();

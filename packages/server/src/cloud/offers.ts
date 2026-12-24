@@ -191,7 +191,7 @@ export class Offers {
       // Looked up anew after each that went: then its chat has no room, and others may be next.
       const asked = new Set<string>();
       for (let next = this.next(key, project, asked); next && !this.stopped && this.line.ready(project); next = this.next(key, project, asked)) {
-        asked.add(`${next.w.chat}\n${next.kid}`);
+        asked.add(`${next.w.task}\n${next.kid}`);
         await this.offer(key, project, next.w, next.kid);
       }
       this.failed = "";
@@ -214,7 +214,7 @@ export class Offers {
       if (out.some((s) => s.task === w.task || s.chat === w.chat)) continue;
       for (const kid of this.places(key, w)) {
         const word = this.word(project, w, kid);
-        if (asked.has(`${w.chat}\n${kid}`) || (word && performance.now() - word.at < word.for)) continue;
+        if (asked.has(`${w.task}\n${kid}`) || (word && performance.now() - word.at < word.for)) continue;
         return { w, kid };
       }
     }

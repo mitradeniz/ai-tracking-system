@@ -3076,7 +3076,7 @@ export class RunManager extends EventEmitter {
     const limit = this.limits.get(limitKeyOf(runner));
     if (limit) throw new NotTakenError("limit", limit.until);
     const withPerson = [...this.withPerson(key).values()].some((w) => w.agent === chat);
-    if (!agent.hasRoom || withPerson || this.held.has(`${key}:${chat}`) || this.activeFor(key, chat) || this.terminalBlocker(key, chat)) throw new NotTakenError("busy");
+    if (!agent.hasRoom || withPerson || this.heldBack(key).has(task) || this.held.has(`${key}:${chat}`) || this.activeFor(key, chat) || this.terminalBlocker(key, chat)) throw new NotTakenError("busy");
     if (!view.candidates.includes(chat)) throw new NotTakenError("apart");
     if (this.activeCount(key) >= settings.maxConcurrent) throw new NotTakenError("full");
     try {
