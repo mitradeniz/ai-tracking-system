@@ -423,6 +423,8 @@ export class Supervisor extends EventEmitter {
   /** Looks in a row that stalled. */
   private stalls = new Map<string, number>();
   private closed = false;
+  /** Each project's state on its way to the disk. */
+  private readonly writing = new Map<string, Promise<void>>();
   private readonly delayMs: number;
   private readonly retryMs: number[];
   private readonly providers: () => Promise<DetectedProvider[]>;
@@ -456,10 +458,12 @@ export class Supervisor extends EventEmitter {
     for (const key of this.managing()) this.schedule(key);
   }
 
-  close(): void {
+  /** Done when what was said last is written. */
+  async close(): Promise<void> {
     this.closed = true;
     for (const t of this.timers.values()) clearTimeout(t.timer);
     this.timers.clear();
+    await Promise.all(this.writing.values());
   }
 
   /** Projects the manager runs now. */
@@ -2191,7 +2195,9 @@ export class Supervisor extends EventEmitter {
       // Written below or not at all.
     }
     const body = { runs: this.log(key), approvals: this.approvals(key), notes: this.notes(key), changes: this.settingsChanges(key) };
-    void writePrivateAtomic(this.file(key), JSON.stringify(body, null, 1) + "\n").catch(() => undefined);
+    // One after the other, so that an older state never lands on a newer one.
+    const text = JSON.stringify(body, null, 1) + "\n";
+    this.writing.set(key, (this.writing.get(key) ?? Promise.resolve()).then(() => writePrivateAtomic(this.file(key), text)).catch(() => undefined));
   }
 
   private changed(key: string): void {

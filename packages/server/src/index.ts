@@ -275,12 +275,12 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         closing = true;
         cloud?.stop();
         failed?.stop();
-        supervisor.close();
+        const written = supervisor.close();
         void runs.close();
         generator.close();
         manager.stopWatching();
         server.closeAllConnections?.();
-        server.close(() => resolve());
+        server.close(() => void written.then(resolve));
       }),
   };
 }

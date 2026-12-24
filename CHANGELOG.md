@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - Cloud: **two computers with one project have one plan.** A task, chat or prompt that you add, change or remove on one is changed on the other too, also when one of them was off or without a connection. If both changed the same thing, nothing is lost: *Plan changes to decide* at the top shows both versions, and you choose. Your folders stay each computer's own. Phones cannot read the plan, and neither can the hub. Both computers need a copy of the project file with the same project id. `docs/cloud/protocol.md`
-- Cloud: **two computers with one project see what the other one does.** A task finished on one is finished on the other's board, also when it was off or without a connection meanwhile. Lanes, tasks and a chat's settings say on which computer it works, and when that one is off. A task belongs to the computer that began it: the others show it and leave it alone; to go on with it elsewhere, reopen it and send it there. Only computers you trust count, and when the hub leaves something out the app says so and asks again. What chats write stays on their computer, and each computer still has its own copy of the plan. `docs/cloud/protocol.md`
+- Cloud: **two computers with one project see what the other one does.** A task finished on one is finished on the other's board, also when it was off or without a connection meanwhile. Lanes, tasks and a chat's settings say on which computer it works, and when that one is off. A task belongs to the computer that began it: the others show it and leave it alone; to go on with it elsewhere, reopen it and send it there. Only computers you trust count, and when the hub leaves something out the app says so and asks again. What chats write stays on their computer. `docs/cloud/protocol.md`
 - Cloud: **a computer can change a chat's access when your phone's fingerprint key says so** (`access.set`): only look, change files, or full access. It is off until you name it in `~/.aitrack/cloud/policy.json`. The change stands among the settings you changed. A chat at work, or in an open Terminal window, goes on with the access it had. `docs/cloud/protocol.md`
 - Phone: **a project's page shows how much each chat may do**, and where your computer allows it a button changes it with your fingerprint. Before you confirm it says the chat, the access now and the new one. A chat you run by hand, or with a command of its own, has no such setting, and the page says so.
 - Phone: **a chat that runs on another computer says so** in place of an access that is not its own, and nothing is offered to change there.
@@ -17,6 +17,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - The website for the cloud version is in the repository (`site/`), in English and Turkish: what it does, pictures, security in short, and where to get in touch for the setup. Not published yet. [site/README.md](site/README.md)
 - The READMEs show what the cloud version and the phone app do, and send you to [the website](https://aitrackingsystem.com) for download and setup. The steps are now all in [docs/cloud/deploy.md](docs/cloud/deploy.md#the-whole-way-from-the-start) and [mobile/README.md](mobile/README.md#on-your-own-phone).
+
+### Fixed
+
+- When you close the app, the change you made last to the manager's settings or its log is on the disk first. Several in quick succession are written in their order.
 
 ## [0.3.0] - 2026-12-24
 
