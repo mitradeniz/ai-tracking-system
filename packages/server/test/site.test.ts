@@ -51,7 +51,8 @@ describe.skipIf(process.platform === "win32")("the website", () => {
   ])("takes the address from one place for both languages: %s", (contact, href) => {
     expect(build(contact, "--publish").status).toBe(0);
     for (const p of PAGES) {
-      expect(read(p)).toContain(`<a href="${href}">`);
+      // Within the marks that keep Cloudflare from hiding an address behind a script.
+      expect(/<!--email_off-->(.+)<!--\/email_off-->/.exec(read(p))?.[1]).toContain(`<a href="${href}">`);
       expect(read(p)).not.toContain("unset");
     }
   });
@@ -73,8 +74,16 @@ describe.skipIf(process.platform === "win32")("the website", () => {
       const ids = new Set([...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));
       for (const [, to] of html.matchAll(/<a[^>]* href="#([^"]+)"/g)) expect(ids, p).toContain(to);
       for (const [, to] of html.matchAll(/<a[^>]* href="(https?:[^"]+)"/g)) expect(to).toMatch(/^https:\/\/github\.com\/mitradeniz\/ai-tracking-system(\/|$)/);
-      // Files that the page sends to on GitHub.
-      for (const [, file] of html.matchAll(/\/blob\/main\/([^"#]+)["#]/g)) expect(existsSync(path.join(repo, file!)), file).toBe(true);
+      // Files that the page sends to on GitHub: all on the one branch that build.mjs names, and there.
+      const branch = /^const BRANCH = "(main|cloud)";$/m.exec(readFileSync(path.join(repo, "site/build.mjs"), "utf8"))![1]!;
+      const github = [...html.matchAll(/ href="https:\/\/github\.com\/mitradeniz\/ai-tracking-system([^"#]*)["#]/g)].map((m) => m[1]!);
+      const files = github.filter((to) => to.startsWith("/blob/"));
+      expect(files).toHaveLength(6);
+      for (const to of files) {
+        expect(to).toMatch(new RegExp(`^/blob/${branch}/`));
+        expect(existsSync(path.join(repo, to.slice(`/blob/${branch}/`.length))), to).toBe(true);
+      }
+      for (const to of github.filter((x) => !files.includes(x))) expect(to).toBe(branch === "main" ? "" : `/tree/${branch}`);
     }
     expect(read("style.css")).not.toMatch(/url\(|@import/);
   });
