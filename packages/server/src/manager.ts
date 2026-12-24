@@ -38,7 +38,7 @@ import {
   type Report,
   type TrackEvent,
 } from "@aitrack/core";
-import { archiveInboxFile, discoverInboxDirs, readInbox } from "./inbox.ts";
+import { archiveInboxFile, discoverInboxes, readInbox, type Inbox } from "./inbox.ts";
 import { shq } from "./runners/terminal.ts";
 import { insideFolder, projectKey, Store, writeFileAtomic, type RegistryEntry } from "./store.ts";
 
@@ -51,7 +51,7 @@ export interface ProjectHandle extends RegistryEntry {
   events: TrackEvent[];
   /** What happened on other computers that have the project, as they signed it (cloud version). */
   others: TrackEvent[];
-  inboxDirs: string[];
+  inboxes: Inbox[];
 }
 
 /** All that happened to a project's tasks, wherever it did. */
@@ -164,11 +164,11 @@ export class ProjectManager extends EventEmitter {
         issues: [{ level: "error", path: "", message: `Cannot read ${entry.filePath}: ${(e as Error).message}` }],
         mtimeMs: 0,
         ...(await this.happened(entry.key, known)),
-        inboxDirs: [],
+        inboxes: [],
       };
     }
     const { project, issues } = parseProjectFile(text);
-    return { ...entry, project, issues, mtimeMs, ...(await this.happened(entry.key, known)), inboxDirs: [] };
+    return { ...entry, project, issues, mtimeMs, ...(await this.happened(entry.key, known)), inboxes: [] };
   }
 
   /** The events of a project: the ones in memory, or what the files say. */
@@ -192,7 +192,7 @@ export class ProjectManager extends EventEmitter {
     this.lastInboxDiscovery = Date.now();
     for (const handle of this.handles.values()) {
       if (!handle.project) continue;
-      handle.inboxDirs = await discoverInboxDirs(
+      handle.inboxes = discoverInboxes(
         handle.filePath,
         handle.project.settings.inboxDir,
         handle.project.settings.repoPath,
@@ -200,14 +200,18 @@ export class ProjectManager extends EventEmitter {
     }
   }
 
+  /** Report files that could not be put away, and when each was written. */
+  private readonly stuck = new Map<string, number>();
+
   async pollInboxes(): Promise<number> {
     let processed = 0;
     const seen = new Set<string>();
     for (const handle of this.handles.values()) {
-      for (const dir of handle.inboxDirs) {
-        if (seen.has(dir)) continue;
-        seen.add(dir);
-        for (const { file, text } of await readInbox(dir)) {
+      for (const inbox of handle.inboxes) {
+        if (seen.has(inbox.dir)) continue;
+        seen.add(inbox.dir);
+        for (const { file, text, at } of await readInbox(inbox)) {
+          if (this.stuck.get(file) === at) continue;
           const { reports, errors } = parseReports(text);
           const failures: string[] = [...errors];
           for (const report of reports) {
@@ -219,8 +223,10 @@ export class ProjectManager extends EventEmitter {
           }
           const ok = reports.length > 0 && failures.length === 0;
           try {
-            await archiveInboxFile(file, ok, failures.join("\n") || (reports.length === 0 ? "No report found." : undefined));
+            await archiveInboxFile(inbox, file, ok, failures.join("\n") || (reports.length === 0 ? "No report found." : undefined));
           } catch (e) {
+            // It was read, and lies there still: not again and again.
+            this.stuck.set(file, at);
             this.emit("warning", e);
           }
           processed += 1;
@@ -314,7 +320,7 @@ export class ProjectManager extends EventEmitter {
       issues: h.issues,
       board: board ? serializeBoard(board) : null,
       events: [...allEvents(h)].sort((a, b) => (a.ts < b.ts ? -1 : 1)).slice(-2000),
-      inboxDirs: h.inboxDirs,
+      inboxDirs: h.inboxes.map((i) => i.dir),
       serverUrl: this.serverUrl,
     };
   }
@@ -390,10 +396,10 @@ export class ProjectManager extends EventEmitter {
       await new Promise((resolve) => setTimeout(resolve, 300));
       next = await this.load(h, h);
     }
-    next.inboxDirs = h.inboxDirs;
+    next.inboxes = h.inboxes;
     this.handles.set(key, next);
     if (next.project) {
-      next.inboxDirs = await discoverInboxDirs(next.filePath, next.project.settings.inboxDir, next.project.settings.repoPath);
+      next.inboxes = discoverInboxes(next.filePath, next.project.settings.inboxDir, next.project.settings.repoPath);
     }
     this.changed(key);
   }

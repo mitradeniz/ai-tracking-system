@@ -329,6 +329,25 @@ of devices, the commands of a device that was taken out, and projects that are m
 - **When Android ends the app altogether**, nobody rewrites the notifications that are there until it starts again. The lock screen shows none
   with details even then, but on the unlocked phone they stay, also when the phone was taken out meanwhile.
 
+## Tried as an attacker
+
+On 24 December 2026, with a hub, a tracker and an app window of their own on one computer, and never on a server or an app in use:
+
+| tried | outcome |
+|-------|---------|
+| The hub without a session, with a token in a wrong form or place, with forged, changed, expired and repeated signatures | refused |
+| One device reaching for what is another's: commands, answers, keys, the lead, documents, approvals | refused |
+| A device that was taken out: its session, its stream, its key, a command it had signed before | ended or refused |
+| Broken, nested and too large requests, many half-open ones, more than the limits allow, guessing codes | refused; the hub went on |
+| A hub that is not honest: commands repeated, changed, held back or made up, a list of devices that lies, nonsense for answers | nothing was done; no word of the plan could be read in its files |
+| The tracker without its key, from another page's origin, under another host's name, with paths that lead out | refused |
+| Scripts and links in every text of a project and a report, leaving the window, its permissions, Node in the page | shown as text, or refused |
+| Texts from a plan, a chat or the phone as commands in a Terminal window | stayed words |
+| Keys in the logs of the hub and the computer | none |
+| A project folder made to do harm | the project's information gave nothing away and ran nothing. The app itself could be made to touch files outside the folder: closed, with tests ([the rule](../../SECURITY.md)) |
+
+Not tried: two real computers, the phone's app, a server with its proxy, Windows and Linux, and an attack that goes on for days.
+
 ## Changing a chat's access from the phone
 
 `access.set` ([protocol](protocol.md#a-chats-access)) is done by the computer, but no computer takes it by itself: the person names it in `policy.json`.
