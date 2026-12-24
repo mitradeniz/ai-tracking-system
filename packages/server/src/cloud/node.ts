@@ -1968,7 +1968,8 @@ export class CloudNode {
         for (const jti of this.asking.keys()) void this.answered(jti);
         await this.takeAll();
         await this.leadTick();
-        await this.takeAsks(this.projects().own.map((p) => p.hubId));
+        // Not waited for: the commands that came meanwhile are read after this.
+        void this.takeAsks(this.projects().own.map((p) => p.hubId));
         await this.pushAll();
         await this.publishAll();
         wait = 1000;

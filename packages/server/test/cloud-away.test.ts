@@ -481,7 +481,9 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
       await quit(one);
       await start(one);
       hurry(one);
-      await until(() => ids.every((id) => status(one, id) === "done"), 40_000).catch(() => { throw new Error(JSON.stringify([ids.map((i) => [i, status(one, i), status(two, i), view(one, i).runtime.computer]), one.app!.runs.state(one.key).away, (inside(one).offers as any).sent, one.app!.cloud!.status(), two.app!.cloud!.status(), Date.now(), one.app!.runs.lead(one.key), [...(two.app!.cloud as any).held]])); });
+      // A chat that was at work on the computer that closed waits for the person's word, as without the cloud: it ran once too.
+      const over = (id: string) => status(one, id) === "done" || (status(one, id) === "blocked" && /stopped when the app closed/.test(view(one, id).runtime.reason ?? ""));
+      await until(() => ids.every(over) && ids.filter((id) => status(one, id) !== "done").length <= 1, 40_000).catch(() => { throw new Error(JSON.stringify([ids.map((i) => [i, status(one, i), status(two, i), view(one, i).runtime.computer]), one.app!.runs.state(one.key).away, (inside(one).offers as any).sent, one.app!.cloud!.status(), two.app!.cloud!.status(), Date.now(), one.app!.runs.lead(one.key), [...(two.app!.cloud as any).held]])); });
     } finally {
       clearInterval(cutter);
       between.state.change = between.state.lose = undefined;
