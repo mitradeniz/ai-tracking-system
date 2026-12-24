@@ -16,7 +16,7 @@ The design keeps the hub, the one part on the internet, from being able to do th
 | The clocks of two devices differ | A revocation is stronger than an approval, whatever the times in them, and counts at once ([protocol](protocol.md#trust)). |
 | Somebody has the unlocked phone, or its key | They can do what the phone can: read, answer, write, stop. They cannot let a device of their own in, nor take the person's computers out: approving and revoking others takes a computer or a *strong* key. The hub refuses it and writes the try into its audit log; each computer, and each phone for its own list, checks it again, so a hub that was taken over changes nothing about it. The phone can take itself out. |
 | A phone passes for a computer | A device says itself what it is, and the hub could change that. So the person confirms "it is a computer" when they type its code (a box that is never ticked by itself); without that it is not let in. If the hub calls a computer a phone, it is not let in as a computer either. |
-| A high-risk command (raising a chat's access) | Only from a *strong* key: one that asks for Face ID or a fingerprint every time it signs. A key that is not strong cannot approve one that is. |
+| A high-risk command (changing a chat's access) | Only from a *strong* key: one that asks for Face ID or a fingerprint every time it signs. A key that is not strong cannot approve one that is. And only on a computer whose `policy.json` names it: [why](#changing-a-chats-access-from-the-phone). |
 | An answer from the phone reaches another question than the person read (the hub holds it back, or a chat changes its question meanwhile) | An answer names its question by an id made from what was asked, with which options and when. The computer compares it with what waits now and does nothing when it is gone; of two answers that come at once, the second finds the question closed. |
 | An answer gives a chat more than it has ("yes" to a command it may not run, the full access warning) | Marked `strong` by the computer: only from a *strong* key, like raising a chat's access, and offered only with exactly what it allows. Whether a key is strong is what this computer noted when it was approved, not what the command says. Words from the phone or from a chat never pick an option in a Terminal window: a text with the app's own mark for that is refused, in `task.answer` and in `task.reply`. While a chat asks for a right, it takes words too only from a *strong* key, whichever of its tasks or questions they are about, also when the manager may give that right by itself. |
 | What somebody writes to a chat with the phone's everyday key, or notes when putting a task off, is taken by the manager for the person's full word | The computer keeps with the task which key the words came with, and says so where the manager reads them. In a look nobody asked for, the app then gives no right and approves nothing on that task, whatever the manager answers ([how](#the-phones-two-keys)). |
@@ -170,7 +170,7 @@ An Android phone has one key for every day and, when the person sets it up, a se
 | | everyday key | fingerprint key (*strong*) |
 | --- | --- | --- |
 | Asks for the person | never | at **every** signature, by a fingerprint |
-| Signs | answers in words, ordinary options, messages, stopping, starting, putting off, looking | an option that gives a chat a right, a message to the manager or a change of one when the person chooses *With my fingerprint*, approving a device, removing a device, `access.set` (no computer does it yet, so the app does not offer it) |
+| Signs | answers in words, ordinary options, messages, stopping, starting, putting off, looking | an option that gives a chat a right, a message to the manager or a change of one when the person chooses *With my fingerprint*, approving a device, removing a device, `access.set` (the app does not offer it yet) |
 | A message to the manager | is read and answered; what gives a chat a right, changes a setting, adds or removes a chat or approves work stays a question for the person | counts like one written at the computer |
 | Words to a chat, a note when putting a task off | reach it, marked for the manager: until the person says something there that counts in full, it gives that task no right and does not approve it by itself | count like those written at the computer |
 | Ends | when the phone is taken out | also when a fingerprint is added to the phone, or all are removed |
@@ -226,6 +226,8 @@ An Android phone has one key for every day and, when the person sets it up, a se
 - **The hub's word alone deletes no key.** The phone deletes its fingerprint key when it has the signature of a device that may
   take it out. When the hub only says so, the key stays, the settings say it, and the person can delete it there.
 - **No other app draws over this one** while it is open (`setHideOverlayWindows`): not over a code, nor over what is approved.
+- **No picture of the page that is read before the fingerprint** (`FLAG_SECURE`): no screenshot, no recording, and an empty card in the list of
+  recent apps. It holds for that page only. The question's card and the task's screen, where the same command can be read, can be photographed as before.
 - **Not confirmed means not sent**: nothing leaves the phone, and nothing is tried with the other key.
 - **Only "class 3" biometrics** count, Android's strongest class. Face unlock on most phones is not in it. A phone without it
   says what cannot be done there and that the computer does it; everything else works.
@@ -263,6 +265,18 @@ What it does not do:
   install apps, whichever build is there. The app does not look whether it is on.
 - **Another key is another app for Android:** the old one is taken out and uninstalled, and the phone is paired again.
   [The steps](../../mobile/README.md#on-your-own-phone).
+
+### Keys that are not in secure hardware
+
+Android's Keystore keeps keys in the phone's secure hardware when it has some, and in software when not. The app asks Android which it is and says it
+in the settings (*This phone*), for the key it signs with (of its two the one kept worse) and the one it reads with. It keeps no phone out.
+
+- **In software** somebody who controls the phone's system can copy the key: the one it signs with, to send commands as this phone until it is taken out; the
+  one it reads with, to read what is closed for this phone.
+- **The two can differ.** For phones whose key hardware is older than KeyMint, Android makes and uses the key that opens in software, also from Android 13 on (`generateKey` in its `km_compat.cpp`).
+  On Android 12 that key is in the app (below), and the settings call that software too.
+- **It is the phone's own word**, for the person who holds it. No computer checks it: a computer that wanted to would need a proof signed by the phone's maker (key attestation),
+  which the app does not send.
 
 ### Android 12: the encryption key is in the app
 
@@ -302,6 +316,17 @@ of devices, the commands of a device that was taken out, and projects that are m
 - **The first start of a newer hub on a full disk fails** until there is room; nothing is lost ([before an update](deploy.md#updates)).
 - **When Android ends the app altogether**, nobody rewrites the notifications that are there until it starts again. The lock screen shows none
   with details even then, but on the unlocked phone they stay, also when the phone was taken out meanwhile.
+
+## Changing a chat's access from the phone
+
+`access.set` ([protocol](protocol.md#a-chats-access)) is done by the computer, but no computer takes it by itself: the person names it in `policy.json`.
+
+- **It gives more than an answer does.** A right that a chat asks for is one command or one folder, and the person reads which. `full` lets a chat run anything
+  as this user, from its next run on, without a question; such a chat [can get this computer's keys](#where-a-computer-keeps-its-keys).
+- **The fingerprint says that the person is there, not what they read.** What is signed is shown by the app on the phone. If that app was
+  exchanged or the phone taken over, the dialog may say something else than what is signed. Off by default, one finger there does not open the computer.
+  (A strong key is no small thing all the same: with it one can answer a chat that asks for a right, and write to the manager as at the computer.)
+- **Nothing is lost by it now**: the phone app has no button for it. When it gets one, this is to be looked at again.
 
 ## Not done yet
 

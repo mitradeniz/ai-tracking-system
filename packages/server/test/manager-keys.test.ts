@@ -57,7 +57,7 @@ let stopped: Set<string>;
 let reply: ReturnType<typeof vi.spyOn>;
 let start: ReturnType<typeof vi.spyOn>;
 
-const tasks = () => taskActions({ manager: app.manager, runs: app.runs, state: (k) => ({ ...app.manager.context(k), runners: app.runs.state(k), manager: app.supervisor.state(k) }) });
+const tasks = () => taskActions({ manager: app.manager, runs: app.runs, state: (k) => ({ ...app.manager.context(k), runners: app.runs.state(k), manager: app.supervisor.state(k) }), changed: (k, lines) => app.supervisor.personChanged(k, lines) });
 /** The commands of a phone, done by the app as `src/index.ts` does them. */
 const actions = (): NodeActions => {
   const none = async () => "ok";

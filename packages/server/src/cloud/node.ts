@@ -36,6 +36,7 @@ import {
   newPayload,
   NonceCache,
   openFile,
+  parseAccessCommand,
   parseCommand,
   parseEnvelope,
   parseFileRef,
@@ -126,7 +127,7 @@ export interface Policy {
  */
 const FIRST_ACTIONS: CommandAction[] = ["ping", "task.run", "task.reply", "task.handBack", "run.stop", "manager.stop", "manager.message", "manager.edit", "manager.unsend", "manager.image", "stop.all"];
 
-/** Without a policy file: every low action. */
+/** Without a policy file: every low action. "access.set" only for who names it in the file. */
 export const DEFAULT_POLICY: Policy = {
   allow: [...FIRST_ACTIONS, "task.answer", "task.show", "task.later", "task.stop"],
 };
@@ -743,6 +744,11 @@ export class CommandRunner {
         case "manager.stop": {
           const then = arg("then");
           return { ...base, ok: true, detail: await this.actions.stopLook(local.key, then === "again" || then === "answer" ? then : "leave") };
+        }
+        case "access.set": {
+          const args = parseAccessCommand(cmd.args);
+          if (!args) throw new Refusal("invalid", "access.set takes a chat and its access: readonly, edit or full");
+          return { ...base, ok: true, detail: await this.actions.tasks.access(local.key, args) };
         }
         default:
           return { ...base, ok: false, code: "invalid", detail: `${cmd.action} is not done by this version yet` };

@@ -170,7 +170,7 @@ The envelope's `body` is `{"box": …}`; in the box:
 | `manager.edit` | `id`, `text`, `images?`: changes a message the manager has not answered (one it is reading: its look starts over); it then counts as this key's | low |
 | `manager.unsend` | `id`: takes back a message it has not read | low |
 | `manager.image` | `id`: puts an image of the conversation on the hub for the asker; the result's `detail` is `{"file", "key"}` | low |
-| `access.set` | `access` | **high**: only from a *strong* key (one that asks for Face ID or a fingerprint each time it signs) |
+| `access.set` | `chat`, `access`: sets how much this chat may do, `readonly`, `edit` or `full` ([below](#a-chats-access)) | **high**: only from a *strong* key (one that asks for Face ID or a fingerprint each time it signs), and only where `policy.json` names it |
 
 `images` is a list of at most 6: `{"file", "key"}` for a new image (see *Files*), `{"id"}` for one the
 message already had.
@@ -186,6 +186,29 @@ computer takes, so newer commands are taken only when the file names them. A fil
 `projects`, or cannot be read, allows nothing but `ping`. `projects` also says [what the devices are told
 about](#which-projects-go-out). The outcome goes back to the sender and into the computer's own log
 (`~/.aitrack/cloud/commands.jsonl`).
+
+### A chat's access
+
+`access.set` sets the *Access* of a chat's run settings, as the person does it in the desktop app: `readonly` (it only looks),
+`edit` (it changes files in its folder) or `full` (everything this user can do on the computer). Examples, right and wrong ones: `access` in
+`protocol/vectors/phone.json`.
+
+- It goes to the computer the chat runs on: each computer has run settings of its own.
+- **Not in the default policy.** A computer takes it only when its `policy.json` names it. The file then has to name all that this
+  computer takes, as `allow` stands for the whole list:
+
+  ```json
+  {"allow": ["ping", "task.run", "task.reply", "task.handBack", "task.answer", "task.show", "task.later", "task.stop", "run.stop", "stop.all",
+    "manager.message", "manager.edit", "manager.unsend", "manager.image", "manager.stop", "access.set"]}
+  ```
+
+- Without a *strong* key the answer is `strong`, also for less access than the chat has. A level that is none of the three, or no
+  `chat`, is `invalid`: it is never read as another level. A chat the project does not have is `gone`. One that the app does not run on this
+  computer, or that runs with a command of its own, is `refused`: the setting would change nothing there.
+- What the person locked in the chat's settings is locked against the manager, not against this command. Nothing but the access changes.
+- **What goes on now keeps the access it began with**: a run in the background until it ends, a Terminal window until it closes. The
+  answer's `detail` says so. Whoever takes a right away from a chat at work stops it too (`task.stop`), or closes its window.
+- The change stands with those the person made in the app, marked as made from the phone, and the manager is told of it at its next looks.
 
 ### A message to the manager
 

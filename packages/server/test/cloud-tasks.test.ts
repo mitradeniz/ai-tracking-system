@@ -394,6 +394,53 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     for (const s of spies) s.mockRestore();
   });
 
+  it("access.set: only with a key that asks for the person, only when the policy names it, and kept among the settings the person changed", { timeout: 60_000 }, async () => {
+    const access = (chat: string) => app.runs.store.chat(key, chat).access;
+    // What the manager is told of the settings the person changed, and what is on the disk a moment later.
+    const changes = () => (app.supervisor as unknown as { settingsChanges(key: string): Array<{ text: string }> }).settingsChanges(key).map((c) => c.text);
+    const onDisk = async () => (JSON.parse(await readFile(path.join(dir, "studio", "manager", `${key}.json`), "utf8")) as { changes: Array<{ text: string }> }).changes.map((c) => c.text);
+    await post(`/api/projects/${key}/runners/codex-a`, { runner: { provider: "codex", binary: FAKE, access: "edit", locks: ["access"] } });
+    const settings = app.runs.store.chat(key, "codex-a");
+    const known = changes();
+    const full = { chat: "codex-a", access: "full" };
+    // Without a policy file nobody may, not with the fingerprint either.
+    expect(await send("access.set", full, strong)).toEqual({ ok: false, code: "refused", detail: "refused: access.set is not allowed on this computer" });
+    await writeFile(files.policy, JSON.stringify({ allow: ["access.set"] }));
+    expect(await send("access.set", full)).toMatchObject({ ok: false, code: "strong" });
+    expect(await send("access.set", full, stranger)).toMatchObject({ ok: false, code: "refused" });
+    expect(await send("access.set", { ...full, access: "admin" }, strong)).toMatchObject({ ok: false, code: "invalid" });
+    expect(await send("access.set", { access: "full" }, strong)).toMatchObject({ ok: false, code: "invalid" });
+    for (const chat of ["nobody", "constructor"]) expect(await send("access.set", { chat, access: "full" }, strong), chat).toMatchObject({ ok: false, code: "gone" });
+    expect(app.runs.store.chat(key, "codex-a")).toEqual(settings);
+    expect(changes()).toEqual(known);
+
+    // The lock is against the manager; this is the person. Nothing but the access changes, once.
+    expect(await sendTwice("access.set", full, strong)).toEqual({ ok: true, detail: "codex-a: access edit → full" });
+    expect(app.runs.store.chat(key, "codex-a")).toEqual({ ...settings, access: "full" });
+    expect(changes()).toEqual([...known, "codex-a: access edit → full (from the phone, confirmed there)"]);
+    expect(await send("access.set", full, strong)).toEqual({ ok: true, detail: "codex-a has this access already: full" });
+    expect(await send("access.set", { chat: "codex-a", access: "readonly" }, strong)).toMatchObject({ ok: true });
+    expect(access("codex-a")).toBe("readonly");
+    expect(changes().slice(known.length)).toHaveLength(2);
+    await until(async () => (await onDisk()).at(-1) === "codex-a: access full → readonly (from the phone, confirmed there)");
+
+    // A chat that this setting does not reach: said, so that nobody takes it for held back.
+    await post(`/api/projects/${key}/runners/codex-b`, { runner: { provider: "manual" } });
+    expect(await send("access.set", { chat: "codex-b", access: "readonly" }, strong)).toMatchObject({ ok: false, code: "refused", detail: expect.stringContaining("not run by the app") });
+    await post(`/api/projects/${key}/runners/codex-b`, { runner: { provider: "custom", command: "true" } });
+    expect(await send("access.set", { chat: "codex-b", access: "readonly" }, strong)).toMatchObject({ ok: false, code: "refused", detail: expect.stringContaining("no access levels") });
+    // What goes on now keeps the access it began with, and the answer says so.
+    const busy = vi.spyOn(app.runs, "isBusy").mockReturnValue(true);
+    expect((await send("access.set", { chat: "codex-a", access: "edit" }, strong)).detail).toBe("codex-a: access readonly → edit; what it does now goes on with the one before");
+    busy.mockRestore();
+    const open = vi.spyOn(app.runs.terminals, "of").mockReturnValue({} as ReturnType<typeof app.runs.terminals.of>);
+    expect((await send("access.set", { chat: "codex-a", access: "readonly" }, strong)).detail).toMatch(/its open Terminal window keeps the one before until it closes$/);
+    open.mockRestore();
+    await rm(files.policy);
+    await post(`/api/projects/${key}/runners/codex-a`, { runner: { access: "edit", locks: [] } });
+    await post(`/api/projects/${key}/runners/codex-b`, { runner: { provider: "codex", binary: FAKE, sessionId: "fake-session" } });
+  });
+
   it("manager.message: a right, a setting, a chat and an approval only from a strong key, whoever changed the message last", { timeout: 60_000 }, async () => {
     // The manager's CLI: it does whatever it was asked, and says so.
     const job = (state: GenerateJob["state"], more: object = {}) => ({ id: "look", provider: "claude", state, startedAt: new Date().toISOString(), activity: [], tools: 0, ...more }) as GenerateJob;

@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - Cloud: **two computers with one project see what the other one does.** A task finished on one is finished on the other's board, also when it was off or without a connection meanwhile. Lanes, tasks and a chat's settings say on which computer it works, and when that one is off. A task belongs to the computer that began it: the others show it and leave it alone; to go on with it elsewhere, reopen it and send it there. Only computers you trust count, and when the hub leaves something out the app says so and asks again. What chats write stays on their computer, and each computer still has its own copy of the plan. `docs/cloud/protocol.md`
+- Cloud: **a computer can change a chat's access when your phone's fingerprint key says so** (`access.set`): only look, change files, or full access. It is off until you name it in `~/.aitrack/cloud/policy.json`, and the phone app has no button for it yet. The change stands among the settings you changed. A chat at work, or in an open Terminal window, goes on with the access it had. `docs/cloud/protocol.md`
 
 ## [0.3.0] - 2026-12-24
 
@@ -43,6 +44,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Security
 
+- The phone app: **the page you read before your fingerprint cannot be photographed**, and the list of recent apps does not show it. A photo you take for the manager is deleted from the app's folder as soon as the camera closes, also when you give it up. An address without https is taken only when it is `localhost`, `127.0.0.1` or `10.0.2.2` itself, for trying things with a debug build, and no longer when it only begins like one (`http://localhost.example.com`); the release build connects to none without https.
+- The phone app: **the settings say whether the phone's keys are in its secure hardware**, and what it means when they are not. Phones without it can still be used.
+- The phone app is built only from libraries whose checksums are in the repository ([updating one](mobile/README.md#updating-a-library)).
 - **A very long text from a chat no longer holds the tracker up**: reports, refused steps and the commands a Terminal window asks about are read in a time that grows with their length and no faster. A report whose value has a line separator in it is read whole too.
 - **The phone app is installed as a release build that you sign with your own key** (`mobile/release.sh`). Until now the guide built a debug build, which lets a program on a computer that your phone allows for USB debugging into the app. *What you do:* make a key, take the phone out in the app, uninstall it, install the new one, turn USB debugging off and pair again; the steps are in [mobile/README.md](mobile/README.md#changing-the-key).
 - **Your devices get no more of a project than their screens show**: events go to the hub without any text (what happened to which task, when and by whom), and the manager's answers, summaries and errors are cleaned like the board, without passwords, keys and folders. So is what a command from the phone answers. What you write to the manager yourself stays as you wrote it. For the events that earlier versions sent there is [a step to do once on the server](docs/cloud/deploy.md#events-of-earlier-versions).

@@ -21,6 +21,7 @@ import org.jetbrains.compose.resources.stringResource
 fun ReadScreen(words: PersonWords, reader: Reader) = Box(Modifier.fillMaxSize().background(Look.current.colors.bg).pointerInput(Unit) {}) {
     val focus = LocalFocusManager.current
     LaunchedEffect(Unit) { focus.clearFocus() }
+    Unpictured()
     SystemBack(true) { reader.goBack() }
     Scrolling {
         Small(stringResource(Res.string.read_first))

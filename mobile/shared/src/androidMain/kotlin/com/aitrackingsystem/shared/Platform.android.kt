@@ -21,8 +21,8 @@ actual fun httpClient(config: HttpClientConfig<*>.() -> Unit): HttpClient = Http
 
 actual fun nowMillis(): Long = System.currentTimeMillis()
 
-private const val SIGNING_KEY = "aitrack-device"
-private const val SEALING_KEY = "aitrack-device-enc"
+internal const val SIGNING_KEY = "aitrack-device"
+internal const val SEALING_KEY = "aitrack-device-enc"
 private const val LOCK_KEY = "aitrack-device-enc-lock"
 
 /**
