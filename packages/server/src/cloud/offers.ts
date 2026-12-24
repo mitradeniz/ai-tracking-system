@@ -41,6 +41,8 @@ export interface Shop {
   settled(key: string, task: string, event?: string): boolean;
   /** It began on another computer. */
   began(key: string, task: string): Promise<void>;
+  /** A task that was sent is not waited for any more. When no other computer took it, a chat here may have it. */
+  back(key: string): void;
   /** Where a chat worked last. */
   lastAt(key: string, chat: string): string | undefined;
 }
@@ -278,7 +280,7 @@ export class Offers {
         (outcome) => this.answered(key, project, w, sent, outcome),
         async (e: Error) => {
           // Nothing went out.
-          if (!again) await this.drop(project, sent);
+          if (!again) await this.drop(key, project, sent);
           throw e;
         },
       );
@@ -304,7 +306,7 @@ export class Offers {
     }
     const no = said && "why" in said ? said : { why: outcome.code === "invalid" ? ("old" as const) : outcome.code === "elsewhere" ? ("apart" as const) : ("refused" as const) };
     const word = this.note(project, w, sent.to, no.why, "until" in no ? no.until : undefined);
-    await this.drop(project, sent);
+    await this.drop(key, project, sent);
     return word;
   }
 
@@ -325,23 +327,23 @@ export class Offers {
   /** Lets go of what is known by now: the board says where it is, or that computer is not one of the person's any more. */
   private async settle(key: string, project: string): Promise<void> {
     for (const s of Object.values(this.sent[project] ?? {})) {
-      if (this.shop.settled(key, s.task, s.event) || (this.line.gone(s.to) && Date.now() > s.until)) await this.drop(project, s);
+      if (this.shop.settled(key, s.task, s.event) || (this.line.gone(s.to) && Date.now() > s.until)) await this.drop(key, project, s);
     }
   }
 
-  private async drop(project: string, s: Sent): Promise<void> {
+  private async drop(key: string, project: string, s: Sent): Promise<void> {
     const all = this.sent[project];
     if (all?.[s.task] !== s) return;
     delete all[s.task];
     if (!Object.keys(all).length) delete this.sent[project];
-    await this.save();
+    await this.save().finally(() => this.shop.back(key));
   }
 
   /** The person takes a task back that nobody answered for. */
   async takeBack(key: string, project: string, task: string): Promise<void> {
     const s = this.sent[project]?.[task];
     if (!s) return;
-    await this.drop(project, s);
+    await this.drop(key, project, s);
     this.show(key, project);
   }
 }

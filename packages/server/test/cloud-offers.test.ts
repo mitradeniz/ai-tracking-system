@@ -22,6 +22,8 @@ describe("tasks for other computers", () => {
   let answers: Map<string, CommandOutcome>;
   let life: number;
   let logs: string[];
+  /** How often a task was let go that had been sent. */
+  let back: number;
   let state: { ready: boolean; connected: boolean };
   /** The clock by which a no holds, in milliseconds: it moves only when a test moves it, however slow the computer is. */
   let clock: number;
@@ -37,6 +39,7 @@ describe("tasks for other computers", () => {
     [says, asked, wishes, began, events, gone, answers, life, logs] = [{}, [], [{ task: "T-1", chat: "a" }], new Set(), new Set(), new Set(), new Map(), 60_000, []];
     state = { ready: true, connected: true };
     clock = 1_000;
+    back = 0;
     vi.spyOn(performance, "now").mockImplementation(() => clock);
   });
   afterEach(async () => {
@@ -50,6 +53,8 @@ describe("tasks for other computers", () => {
       free: (_k, task) => !began.has(task),
       settled: (_k, task, event) => began.has(task) || (event !== undefined && events.has(event)),
       began: async () => undefined,
+      // By then it is with nobody any more, so a chat here can have it.
+      back: (_k) => void (back += 1),
       lastAt: () => "mini",
     };
     let n = 0;
@@ -82,6 +87,8 @@ describe("tasks for other computers", () => {
     await o.look(K, P);
     expect(asked).toEqual(["mini ping", "mini T-1", "studio ping", "studio T-1"]);
     expect(o.to(P, "T-1")).toBe("studio");
+    // After the no a chat here could have had it; after the yes it is with the other computer.
+    expect(back).toBe(1);
     expect(o.waits(K, P)).toEqual({ "T-1": [{ computer: "studio", why: "sent" }] });
     expect((await saved())[P]!["T-1"]).toMatchObject({ to: "studio", event: "e-1" });
     // Its news is here: nothing is kept of it.
@@ -176,7 +183,7 @@ describe("tasks for other computers", () => {
     };
     await o.look(K, P);
     await o.look(K, P);
-    expect(o.any).toBe(false);
+    expect([o.any, back]).toEqual([false, 2]);
     expect(logs).toEqual(["cloud: a task could not be sent to another computer: the message could not be made"]);
   });
 

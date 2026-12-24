@@ -1286,20 +1286,23 @@ export class CloudNode {
 
   /**
    * Who manages a project. Not this computer before it knows what the others did: it would send out again what is
-   * done there. (With a hub that is down it goes by what it knows.)
+   * done there. (With a hub that is down it goes by what it knows, but not when the hub gave it the project and what
+   * the others did could not be read any more.)
    */
   private leadState(hubId: string): LeadState {
     const s = this.lead.state(hubId);
-    const behind = s.here && this.connected && !this.caught.has(hubId) && Boolean(this.others?.computers().length) && this.projects().own.some((p) => p.hubId === hubId);
+    const behind = s.here && (this.connected || this.lead.holds(hubId)) && !this.caught.has(hubId) && Boolean(this.others?.computers().length) && this.projects().own.some((p) => p.hubId === hubId);
     return behind ? { here: false, waiting: true } : s;
   }
 
   private leadChanged(hubId: string): void {
     // It manages from now on: first it reads what the others did up to this moment. A task that another computer began at
     // the word of the one before is among that (takeTask).
-    if (this.connected && this.lead.leads(hubId) && this.others?.computers().length) {
+    if ((this.connected ? this.lead.leads(hubId) : this.lead.holds(hubId)) && this.others?.computers().length) {
       this.caught.delete(hubId);
-      void this.takeAll();
+      if (this.connected) void this.takeAll();
+      // The hub is there again, before the time for the next connection: it is read with that.
+      else this.goOn();
     }
     // Whoever manages it publishes it: everything again, over what the other computer wrote last.
     for (const k of [...this.published.keys()]) if (k.startsWith(`${hubId}/`)) this.published.delete(k);

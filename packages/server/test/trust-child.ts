@@ -3,6 +3,7 @@
  *   trust-child.ts <what> <file or data folder> [ids or keys]
  */
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { deviceId, exportPublicJwk, generateDeviceKey } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { locked } from "../src/cloud/lock.ts";
@@ -33,15 +34,14 @@ switch (what) {
       return new Promise(() => setInterval(() => undefined, 1000));
     });
     break;
-  // An app from before there was a lock: it read the list, and writes that back a moment later.
+  // An app from before there was a lock: it read the list, and writes that back each time it is told to, and says so.
   case "older": {
     const text = readFileSync(at, "utf8");
     process.stdout.write("ready\n");
-    const [times, every] = rest.map(Number) as [number, number];
-    for (let i = 0; i < times; i += 1) {
-      await new Promise((r) => setTimeout(r, every));
+    for await (const _ of createInterface({ input: process.stdin })) {
       writeFileSync(`${at}.older.tmp`, text);
       renameSync(`${at}.older.tmp`, at);
+      process.stdout.write("written back\n");
     }
     break;
   }

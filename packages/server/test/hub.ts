@@ -32,6 +32,12 @@ async function freePort(): Promise<number> {
   });
 }
 
+/**
+ * How long to wait for what has to come, however slow the computer is now. No test says anything by it: it is only
+ * there so that one that would never get there ends, before the time of the test itself, and says where it stood.
+ */
+export const STUCK = 100_000;
+
 export const until = async (check: () => boolean | Promise<boolean>, ms = 8000, every = 50) => {
   const end = Date.now() + ms;
   while (!(await check())) {

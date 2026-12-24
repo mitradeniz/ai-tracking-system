@@ -549,6 +549,8 @@ export class RunManager extends EventEmitter {
   private stops = new Map<string, number>();
   /** Projects whose manager carries out what it decided now. */
   private deciding = new Set<string>();
+  /** Projects in which a chat was free for a task that another computer was asked to begin. */
+  private passedBy = new Set<string>();
   /**
    * Claude Code binaries that could not run in auto mode here (the CLI fell back to another mode or
    * refused it), with the mode they ran in. They get the usual permissions until the app restarts.
@@ -3042,8 +3044,11 @@ export class RunManager extends EventEmitter {
         if (this.limits.has(limitKeyOf(runner))) continue;
         const next = this.inOrder(key, view).find((id) => {
           const task = board.byId.get(id);
+          if (taken.has(id) || held.has(id) || task?.status !== "ready" || !(main || !needsSignIn(task.task))) return false;
           // One that another computer was asked to begin waits for its answer.
-          return !taken.has(id) && !held.has(id) && task?.status === "ready" && this.manager.sentTo(key, id) === undefined && (main || !needsSignIn(task.task));
+          if (this.manager.sentTo(key, id) === undefined) return true;
+          this.passedBy.add(key);
+          return false;
         });
         if (!next) continue;
         taken.add(next);
@@ -3118,6 +3123,14 @@ export class RunManager extends EventEmitter {
       }
     }
     return out;
+  }
+
+  /**
+   * A task that was sent to another computer is not waited for any more. A chat here that was free for it passed it by
+   * meanwhile: when the other one did not take it, nothing else would make that chat look again.
+   */
+  back(key: string): void {
+    if (this.passedBy.delete(key)) this.scheduleAuto(key);
   }
 
   /** Whether a ready task is with nobody here, not even about to be. */
