@@ -537,6 +537,7 @@ apps/desktop        Electron shell: windows, floating window, the eye, in-app up
 hub/ deploy/        the hub (Go, standard library only) and what puts it on a server
 mobile/             the Android app (Kotlin, Compose Multiplatform)
 protocol/           examples that the TypeScript, Go and Kotlin code are all tested against
+site/               the website: plain pages in two languages
 schema/ examples/ scripts/ docs/
 ```
 

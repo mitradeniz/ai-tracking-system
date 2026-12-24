@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- The website for the cloud version is in the repository (`site/`), in English and Turkish: what it does, pictures, security in short, and where to get in touch for the setup. Not published yet. [site/README.md](site/README.md)
 - The READMEs show what the cloud version and the phone app do, and send you to [the website](https://aitrackingsystem.com) for download and setup. The steps are now all in [docs/cloud/deploy.md](docs/cloud/deploy.md#the-whole-way-from-the-start) and [mobile/README.md](mobile/README.md#on-your-own-phone).
 
 ## [0.3.0] - 2026-12-24
