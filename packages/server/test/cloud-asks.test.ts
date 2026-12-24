@@ -478,6 +478,8 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     };
     await toldOf(() => known(one, "A-2")?.answer === undefined, () => two.app!.runs.saveChat(two.key, "there", { provider: "manual" }));
     await quit(two);
+    // Not by the look at who is on, which comes now and then and would tell it too.
+    Object.assign(one.app!.cloud!, { lookWhoIsOn: async () => undefined });
     await toldOf(() => known(one, "A-2") === undefined, () => aitrack(one, "revoke", two.kid));
   });
 
