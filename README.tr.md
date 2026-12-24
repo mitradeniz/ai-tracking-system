@@ -399,7 +399,7 @@ Daha fazlası (İngilizce): [docs/cloud/security.md](docs/cloud/security.md) · 
 | **Gerçek bir telefon** | Android 12'li bir Xiaomi ve gerçek bir sunucu: eşleştirme, yanıtlama, yöneticiye görselle yazma, durdurma, ağ değiştirme, telefon kilitliyken bildirim. [Listenin tamamı](mobile/README.md) (İngilizce). |
 | **İşler ters gidince** | Gerçek bir hub ile [on bir senaryo](docs/cloud/trial.md) (İngilizce): hub kapanır, bilgisayar uyur, saatler yanlıştır, ağ yavaştır, disk doludur, bir komut iki kez gelir. |
 | **Denenmedi** | Hub'a bağlı Windows ya da Linux bilgisayar (otomatik testler dışında). Gerçekten uyuyan bir Mac (denemede taklit edildi). Tailscale ile kurulan yol. Telefon uygulamasının ekran okuyucuyla kullanımı ve bir gecelik pil tüketimi. İmzalı yayın sürümünün gerçek bir hub ile ve gerçek bir telefonda kullanımı (yukarıdaki telefonda hata ayıklama sürümü vardı) ve `release.sh`'ın Linux'ta çalışması. |
-| **Henüz yok** | iPhone uygulaması: kodu hiç derlenmedi. Birden çok bilgisayar için tek pano: bugün her birinin kendi panosu var, yalnız kimin yöneteceğinde anlaşırlar. |
+| **Henüz yok** | iPhone uygulaması: kodu hiç derlenmedi. Birden çok bilgisayar için tek plan: birbirlerinin görevlerine ne olduğunu panolarında görürler, ama her birinin kendi plan kopyası var. Henüz iki gerçek Mac ile denenmedi. |
 
 ## 🧭 Nasıl çalışır
 

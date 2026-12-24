@@ -6930,6 +6930,22 @@ details.advanced[open] {
   color: var(--muted);
   white-space: nowrap;
 }
+.computer-mark {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  max-width: 190px;
+  white-space: nowrap;
+}
+.computer-mark .ellipsis {
+  min-width: 0;
+}
+.computer-mark.off {
+  color: var(--text);
+}
+.badge.computer-mark.off {
+  border-style: dashed;
+}
 .with-you-strip {
   border-color: var(--needs-line, rgba(240, 180, 76, 0.6));
   background: var(--needs-bg, rgba(240, 180, 76, 0.1));

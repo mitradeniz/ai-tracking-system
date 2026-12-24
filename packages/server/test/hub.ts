@@ -73,11 +73,12 @@ export const noTasks: TaskActions = { reply: async () => "ok", answer: async () 
 
 /**
  * Between the app and the hub: counts what is asked, and can stand in for a hub that is not itself
- * ("busy": it refuses with 429; "down": the connection breaks; "silent": it never answers).
+ * ("busy": it refuses with 429; "down": the connection breaks; "silent": it never answers). "change" writes an
+ * answer anew before it goes on (not the stream's); undefined: the hub has a fault there.
  */
 export async function startCounter(hub: string) {
   const asked: string[] = [];
-  const state = { mode: "pass" as "pass" | "busy" | "down" | "silent" };
+  const state = { mode: "pass" as "pass" | "busy" | "down" | "silent", change: undefined as ((at: string, json: Record<string, unknown>) => Record<string, unknown> | undefined) | undefined };
   const server = createHttpServer((req, res) => {
     const at = `${req.method} ${new URL(req.url ?? "/", hub).pathname}`;
     asked.push(at);
@@ -85,6 +86,15 @@ export async function startCounter(hub: string) {
     if (state.mode === "down") return void req.socket.destroy();
     if (state.mode === "busy") return void res.writeHead(429, { "content-type": "application/json" }).end('{"error":"too many requests"}');
     const on = request(new URL(req.url ?? "/", hub), { method: req.method, headers: req.headers }, (r) => {
+      const { change } = state;
+      if (change && !at.endsWith("/stream")) {
+        const parts: Buffer[] = [];
+        r.on("data", (d: Buffer) => parts.push(d)).on("end", () => {
+          const json = change(at, JSON.parse(Buffer.concat(parts).toString("utf8") || "{}") as Record<string, unknown>);
+          res.writeHead(json ? (r.statusCode ?? 502) : 503, { "content-type": "application/json" }).end(JSON.stringify(json ?? { error: "a fault" }));
+        });
+        return;
+      }
       res.writeHead(r.statusCode ?? 502, r.headers);
       r.pipe(res);
     });
@@ -96,6 +106,8 @@ export async function startCounter(hub: string) {
   return {
     url: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
     state,
+    /** Ends the connections that are open now. */
+    cut: () => server.closeAllConnections(),
     asked,
     /** How often something was asked since the last "clear". */
     count: (what: string) => asked.filter((a) => a === what).length,
