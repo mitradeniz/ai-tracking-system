@@ -101,6 +101,15 @@ describe("what the phone reads (protocol/vectors/phone.json, Kotlin reads the sa
     expect(readPhoneBoard(null)).toBeNull();
   });
 
+  it("says of each chat what it may do, or why that setting has no effect", () => {
+    for (const c of board.chats!) expect([c.id, Boolean(c.access)]).toEqual([c.id, !c.runs]);
+    expect(new Set(board.chats!.map((c) => c.runs))).toEqual(new Set([undefined, "manual", "custom"]));
+    // Offered only where there is something to change.
+    for (const c of board.chats!) if (c.can) expect([c.can, Boolean(c.access)]).toEqual([["access.set"], true]);
+    // One value that cannot be read does not take the chat's name with it.
+    expect(readPhoneBoard({ ...vectors.older, chats: [{ id: "a", name: "A", access: 7, runs: {}, can: [3] }] })!.chats).toEqual([{ id: "a", name: "A" }]);
+  });
+
   it("never moves an option up into the place of one it cannot read", () => {
     const item = { id: "w_0123456789012345678901", task: "T-06", kind: "decision", since: "2026-01-15T09:00:00Z", question: "Delete it?", text: true };
     const read = (choices: unknown) => readPhoneBoard({ ...vectors.older, waiting: [{ ...item, choices }] })!.waiting![0]!;

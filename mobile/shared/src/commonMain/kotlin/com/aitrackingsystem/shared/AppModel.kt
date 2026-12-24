@@ -918,6 +918,21 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     override suspend fun later(project: String, task: String, at: Long?) = act(project, task, "task.later", TaskArgs.later(task, at))
 
+    override suspend fun setAccess(project: String, chat: String, access: Access): Boolean {
+        val name = _state.value.projects.find { it.id == project }?.board?.chats?.find { it.id == chat }?.called() ?: chat
+        return once(project, accessKey(project, chat), asks("access.set", project, name), { say(Say.AccessSet, it) }) {
+            val s = strong?.takeIf { it.view.value.on } ?: throw NoticeException(Say.NoFingerKey)
+            val view = _state.value.projects.find { it.id == project } ?: throw NoticeException(Say.NoComputer)
+            // As the board has it now, not as the screen had it: what the person signs names both.
+            val now = view.board?.chats?.find { it.id == chat } ?: throw NoticeException(Say.ChatGone)
+            val from = now.access?.takeIf { now.changes } ?: throw NoticeException(Say.Refused)
+            // To the computer whose board says so: each has settings of its own for its chats.
+            val r = s.ask(managerOf(project) ?: throw NoticeException(Say.NoComputer), project, "access.set", TaskArgs.access(chat, access), view.confirm(now, from, access))
+            if (r != null && !r.ok && codeOf(r) == "gone") throw NoticeException(Say.ChatGone)
+            r
+        }
+    }
+
     private suspend fun act(project: String, task: String, action: String, args: JsonObject, then: Say = Say.Done) =
         command(project, task, action, args, busyKey(project, task, action)) { say(then, it) }
 

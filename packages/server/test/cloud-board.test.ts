@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { choiceMessage, computeBoard, PHONE_LIMITS, ProjectFileSchema, readPhoneBoard, WINDOW_ANSWER, WINDOW_ASKS, wordsMessage, type PhoneBoard, type TaskIssue, type TrackEvent } from "@aitrack/core";
 import { boardDoc, waitingNow, type BoardState } from "../src/cloud/board.ts";
+import { DEFAULT_POLICY } from "../src/cloud/node.ts";
 import { taskActions } from "../src/cloud/tasks.ts";
 import { HIDDEN, words } from "../src/cloud/words.ts";
 import type { WindowQuestion } from "../src/runners/terminal.ts";
@@ -238,6 +239,17 @@ describe("the board for the phone", () => {
     expect(windowed({ task: "T3", busy: true })).toBeUndefined();
     // Held back: it can be let go, also when it is finished meanwhile.
     expect(can(state([{ type: "done", message: "Ready.", source: "http" }], { settings: { later: { T1: { at: "2026-01-16T09:00:00Z", by: "person" } } } }))).toContain("task.later");
+  });
+
+  it("says how much each chat may do, and that it can be changed only where the policy names that", () => {
+    const chats = (chat: object | undefined, allow?: BoardState["allow"]) => doc(state([], { chats: { ...(chat && { a: chat }) }, ...(allow && { allow }) })).chats!.find((c) => c.id === "a");
+    const a = { id: "a", name: "Codex A" };
+    for (const access of ["readonly", "edit", "full"]) expect(chats({ provider: "codex", access }, ["access.set"])).toEqual({ ...a, access, can: ["access.set"] });
+    // Not named: off, also when nobody said what the policy is.
+    for (const allow of [undefined, [], DEFAULT_POLICY.allow]) expect(chats({ provider: "codex", access: "edit" }, allow)).toEqual({ ...a, access: "edit" });
+    // The setting is kept for these too, and does nothing: its value is not told, nor offered.
+    for (const provider of ["manual", "custom"]) expect(chats({ provider, access: "full" }, ["access.set"])).toEqual({ ...a, runs: provider });
+    expect(chats(undefined, ["access.set"])).toEqual({ ...a, runs: "manual" });
   });
 
   it("closes only the question that an answer names, and keeps the others with their ids", () => {

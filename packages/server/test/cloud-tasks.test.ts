@@ -14,6 +14,7 @@ import {
   type CommandResult,
   type Envelope,
   type PhoneBoard,
+  type PhoneChat,
   type TaskIssue,
   type TrackEvent,
   type Waiting,
@@ -402,10 +403,17 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     await post(`/api/projects/${key}/runners/codex-a`, { runner: { provider: "codex", binary: FAKE, access: "edit", locks: ["access"] } });
     const settings = app.runs.store.chat(key, "codex-a");
     const known = changes();
+    // What the phone is told of the chat, from the board on the hub.
+    const told = async (chat: string, ok: (c: PhoneChat) => boolean) => {
+      await app.cloud!.publishAll();
+      return (await seen((b) => ok(b.chats!.find((c) => c.id === chat)!))).chats!.find((c) => c.id === chat);
+    };
+    expect(await told("codex-a", (c) => c.access === "edit")).toEqual({ id: "codex-a", name: expect.any(String), access: "edit" });
     const full = { chat: "codex-a", access: "full" };
     // Without a policy file nobody may, not with the fingerprint either.
     expect(await send("access.set", full, strong)).toEqual({ ok: false, code: "refused", detail: "refused: access.set is not allowed on this computer" });
     await writeFile(files.policy, JSON.stringify({ allow: ["access.set"] }));
+    expect(await told("codex-a", (c) => Boolean(c.can))).toMatchObject({ access: "edit", can: ["access.set"] });
     expect(await send("access.set", full)).toMatchObject({ ok: false, code: "strong" });
     expect(await send("access.set", full, stranger)).toMatchObject({ ok: false, code: "refused" });
     expect(await send("access.set", { ...full, access: "admin" }, strong)).toMatchObject({ ok: false, code: "invalid" });
@@ -416,6 +424,7 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
 
     // The lock is against the manager; this is the person. Nothing but the access changes, once.
     expect(await sendTwice("access.set", full, strong)).toEqual({ ok: true, detail: "codex-a: access edit → full" });
+    expect(await told("codex-a", (c) => c.access !== "edit")).toMatchObject({ access: "full", can: ["access.set"] });
     expect(app.runs.store.chat(key, "codex-a")).toEqual({ ...settings, access: "full" });
     expect(changes()).toEqual([...known, "codex-a: access edit → full (from the phone, confirmed there)"]);
     expect(await send("access.set", full, strong)).toEqual({ ok: true, detail: "codex-a has this access already: full" });
@@ -429,6 +438,7 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     expect(await send("access.set", { chat: "codex-b", access: "readonly" }, strong)).toMatchObject({ ok: false, code: "refused", detail: expect.stringContaining("not run by the app") });
     await post(`/api/projects/${key}/runners/codex-b`, { runner: { provider: "custom", command: "true" } });
     expect(await send("access.set", { chat: "codex-b", access: "readonly" }, strong)).toMatchObject({ ok: false, code: "refused", detail: expect.stringContaining("no access levels") });
+    expect(await told("codex-b", (c) => c.runs === "custom")).toEqual({ id: "codex-b", name: expect.any(String), runs: "custom" });
     // What goes on now keeps the access it began with, and the answer says so.
     const busy = vi.spyOn(app.runs, "isBusy").mockReturnValue(true);
     expect((await send("access.set", { chat: "codex-a", access: "edit" }, strong)).detail).toBe("codex-a: access readonly → edit; what it does now goes on with the one before");

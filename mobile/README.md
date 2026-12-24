@@ -43,7 +43,7 @@ What it does now:
   taking its key; then it deletes its keys, the devices it believes, the hub's address and the last board,
   and starts again with a new code. When the hub cannot be told nothing is removed, unless you choose to delete
   on the phone only; the computer then still lists it. A phone that was removed on the computer does the same.
-- **The fingerprint key** (Settings, Android): a second key for giving a chat a right, for approving and removing
+- **The fingerprint key** (Settings, Android): a second key for giving a chat a right, for changing its access, for approving and removing
   devices, and for a message to the manager when you choose so. It asks for a fingerprint each time; the dialog says what
   is confirmed. It is approved on the computer with a code of its own and the box "asks for Face ID or a fingerprint". A phone
   without a safe enough sensor says what
@@ -64,6 +64,9 @@ What it does now:
   up to three such notices stand one below the other: "done" for one does not cover that nothing is known of another. An answer that comes
   later also says when the request was made, and is shown as long as you have asked for nothing else or its "not known" still
   stands; six minutes after the request none is taken any more.
+- **What each chat may do**, on the project's page: read only, edit files or full access, as the computer's board says. *Change* is there only
+  when the computer's `policy.json` names `access.set` ([how](../docs/cloud/protocol.md#a-chats-access)) and this phone has its fingerprint key; a chat run by hand or
+  with a command of its own has no such setting. What the chat does now goes on with the old access.
 - **Old and new versions**: the app reads the board entry by entry (`shared/…/Board.kt`), leaves out what it
   does not know and shows the rest; a board from a later version asks you to update the app.
 - **The manager**: its conversation, as in the eye on the desktop and by the same rules (`shared/…/Talks.kt`).
@@ -189,6 +192,7 @@ Nothing is sent: a command only looks as if a computer did it. `--es board board
 from before, from after), `--es away hub|computer`, `--es clock ahead|behind`, `--es look …`, `--es language tr|en`,
 `--es alerts all|missing` (the notifications' part, with the phone's permissions in place or not),
 `--es keys hardware|software|unknown|phone` (where the keys are; two with a comma: the one that signs, the one that opens; `phone`: where the app's own are),
+`--es access off` (the computer takes no change of a chat's access),
 `--es strong none|notsetup|off|waiting|on|doubt|gone` (the fingerprint key; `on` opens the system's real dialog, with a key of the
 example's own) and `--es long yes` (words that the dialog has no room for).
 

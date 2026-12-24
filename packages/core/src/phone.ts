@@ -62,6 +62,26 @@ export const PhoneChoiceSchema = z.object({
   act: z.enum(["approve"]).optional().catch(undefined),
 });
 
+/** How much a chat may do without asking: only look, change files, or everything this user can do. */
+export const ACCESS_LEVELS = ["readonly", "edit", "full"] as const;
+export type AccessLevel = (typeof ACCESS_LEVELS)[number];
+
+/** A chat of the project, and how much it may do on the computer that wrote the board. */
+export const PhoneChatSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** What its next run may do. Missing: the setting has no effect ("runs" says why), or the computer's app is older. */
+  access: z.enum(ACCESS_LEVELS).optional().catch(undefined),
+  /** Why the setting has no effect: nothing on this computer runs the chat, or a command of its own does, which has no levels. */
+  runs: z.enum(["manual", "custom"]).optional().catch(undefined),
+  /** The commands that do something for this chat now, of the ones this computer takes: "access.set", or nothing. */
+  can: z
+    .array(z.string())
+    .transform((all) => all.filter(isAction))
+    .optional()
+    .catch(undefined),
+});
+
 /** One question, piece of work or problem that only the person can move on. */
 export const WaitingSchema = z.object({
   id: waitingId,
@@ -121,7 +141,7 @@ export const PhoneBoardSchema = z.object({
   v: z.number(),
   project: z.object({ id: z.string(), name: z.string() }),
   counts: z.record(z.string(), z.number()),
-  chats: list(z.object({ id: z.string(), name: z.string() })).optional(),
+  chats: list(PhoneChatSchema).optional(),
   tasks: list(PhoneTaskSchema),
   /** Missing: the computer's app is older and cannot tell. Empty: nothing waits for the person. */
   waiting: list(WaitingSchema).optional(),
@@ -129,6 +149,7 @@ export const PhoneBoardSchema = z.object({
 
 export type PhoneChoice = z.infer<typeof PhoneChoiceSchema>;
 export type Waiting = z.infer<typeof WaitingSchema>;
+export type PhoneChat = z.infer<typeof PhoneChatSchema>;
 export type PhoneTask = z.infer<typeof PhoneTaskSchema>;
 export type PhoneBoard = z.infer<typeof PhoneBoardSchema>;
 
@@ -173,10 +194,6 @@ export function parseTaskCommand<A extends TaskCommand>(action: A, args: unknown
   const r = TASK_COMMAND_ARGS[action].safeParse(args);
   return r.success ? (r.data as TaskCommandArgs<A>) : null;
 }
-
-/** How much a chat may do without asking: only look, change files, or everything this user can do. */
-export const ACCESS_LEVELS = ["readonly", "edit", "full"] as const;
-export type AccessLevel = (typeof ACCESS_LEVELS)[number];
 
 /** What "access.set" takes. A level this version does not know is refused, never read as another one. */
 const AccessArgsSchema = z.object({ chat: z.string().max(80).regex(ID_PATTERN), access: z.enum(ACCESS_LEVELS) });
