@@ -322,7 +322,11 @@ export interface RunnerState {
     /** The model that answers in it, and the one the chat would open with now when that is another. */
     model?: string;
     next?: string;
+    /** Terminal takes nothing of what the chat shows: the window looks frozen, and the chat works on. */
+    stuck?: true;
   }>;
+  /** Windows whose session has ended and that are still on the screen. "used": closing one now could end a chat at work. */
+  left?: Array<{ agent: string; task: string; used?: true }>;
 }
 
 export type LeadRole = "first" | "backup" | "never";

@@ -39,6 +39,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **A chat no longer stops when Terminal stops drawing its window.** It works on, and your messages, keys and *Close window* still reach it; once Terminal draws again, the screen is drawn anew. The chat's lane says that the window only looks frozen, so that you do not close it. It also names a window that is over but could not be closed, and says when it is better not to close it yourself.
 - **A chat closes only its own Terminal window when its task is done.** It looked for the window by the terminal's name, which macOS gives out again: with an older, ended window still open it could close that one, and its own stayed on the screen, looking frozen. It now learns its own window while it runs, closes no window when it is not sure, and asks again when Terminal answers late. *Show window* no longer brings such an ended window to the front either.
 - **A chat whose session ends by itself goes on by itself.** When its Terminal window is still there, nobody closed it: a new window opens on the same conversation, once an hour at most. The second time, the task waits for you and says why. What you closed or stopped is not opened again.
 - Chats are told to end only processes they started, by their id, and never by a pattern such as `pkill -f`: that could end the sessions of other chats.

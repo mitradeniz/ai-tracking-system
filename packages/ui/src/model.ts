@@ -847,6 +847,13 @@ export function managerTalks(state: Pick<ManagerState, "log" | "queued">): Talk[
   return talks;
 }
 
+/** What to know of a chat's Terminal windows before closing one: it looks frozen, or its session has ended and it still stands. */
+export function windowNotes(model: Model, agentId: string, t: T): string[] {
+  const stuck = model.runners?.windows?.some((w) => w.agent === agentId && w.stuck);
+  const left = (model.runners?.left ?? []).filter((l) => l.agent === agentId);
+  return [...(stuck ? [t("win_stuck")] : []), ...left.map((l) => t(l.used ? "win_leftUsed" : "win_left", { task: l.task }))];
+}
+
 /** The open Terminal window a task runs in, if any. */
 export function windowOf(model: Model, taskId: string): { agent: string; task: string } | undefined {
   return model.runners?.windows?.find((w) => w.task === taskId);

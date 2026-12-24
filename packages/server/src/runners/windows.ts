@@ -7,7 +7,8 @@ import { asMessage, LINE_KEYS, MENU_END, menuKeys, pasteKeys, pidAlive, readQues
  * The Terminal windows chats run in, as the tracker keeps track of them. Each window has files under
  * ~/.aitrack/runs/terminal named after the run that opened it: `.json` (what it is), `.pid` (its
  * process while it runs), and with the relay `.screen` (what it shows), `.in` (keys typed into it),
- * `.relay` (the relay runs), `.window` (its own window in Terminal) and `.exit`. Kept on disk, so a window is known again after the app restarts.
+ * `.relay` (the relay runs), `.window` (its own window in Terminal), `.stuck` (Terminal takes nothing of its output), `.left` (it has ended and
+ * still stands) and `.exit`. Kept on disk, so a window is known again after the app restarts.
  */
 
 export interface WindowMeta {
@@ -29,7 +30,19 @@ export interface WindowMeta {
   asked?: string;
 }
 
+/** A window whose session has ended and that still stands on the screen, as its relay's helper tells. */
+export interface LeftWindow {
+  run: string;
+  key: string;
+  agent: string;
+  task: string;
+  /** Another window with its terminal's name is at work: this one is not closed meanwhile. */
+  used: boolean;
+}
+
 export interface LiveWindow extends WindowMeta {
+  /** Terminal takes nothing of what its chat shows: the window looks frozen, and the chat works on. */
+  stuck?: boolean;
   /** Terminal did not start its launcher, and it was opened once more. */
   reopened?: boolean;
   /** The run that shows what it does now (the last message written into it). */
@@ -256,7 +269,7 @@ export class TerminalWindows {
     // launcher or prompt that never ran.
     const known = new Set(names.map((n) => n.slice(0, -5)));
     for (const name of all) {
-      const m = /^(r-[\w-]+)\.(pid|screen|exit|command|prompt|relay|in|window)$/.exec(name);
+      const m = /^(r-[\w-]+)\.(pid|screen|exit|command|prompt|relay|in|window|stuck)$/.exec(name);
       if (!m || known.has(m[1]!)) continue;
       const file = path.join(this.dir, name);
       try {
@@ -388,6 +401,37 @@ export class TerminalWindows {
     return Date.now() - w.endedAt < STANDS_MS ? "waiting" : undefined;
   }
 
+  /** Whether Terminal takes nothing of what the chat shows (its relay tells after some seconds). */
+  stuck(w: LiveWindow): boolean {
+    return existsSync(this.file(w.run, "stuck"));
+  }
+
+  /** Windows whose session has ended and that still stand on the screen; what a helper that is gone told is taken away. */
+  left(): LeftWindow[] {
+    let names: string[];
+    try {
+      names = readdirSync(this.dir).filter((n) => /^r-[\w-]+\.left$/.test(n));
+    } catch {
+      return [];
+    }
+    const out: LeftWindow[] = [];
+    for (const name of names) {
+      const file = path.join(this.dir, name);
+      try {
+        const m = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+        if (typeof m.key !== "string" || typeof m.agent !== "string" || typeof m.task !== "string" || !pidAlive(file, () => String(m.helper))) throw new Error("over");
+        out.push({ run: name.slice(0, -5), key: m.key, agent: m.agent, task: m.task, used: m.used === true });
+      } catch {
+        try {
+          unlinkSync(file);
+        } catch {
+          // Gone already.
+        }
+      }
+    }
+    return out;
+  }
+
   /** A chat's window whose session ended a moment ago, while its relay finds out whether it still stands. */
   justEnded(key: string, agent: string): LiveWindow | undefined {
     return this.list().find((w) => w.key === key && w.agent === agent && w.endedAt !== undefined);
@@ -402,7 +446,7 @@ export class TerminalWindows {
   }
 
   cleanup(run: string): void {
-    for (const ext of ["json", "pid", "screen", "in", "relay", "exit", "window", "command", "prompt"]) {
+    for (const ext of ["json", "pid", "screen", "in", "relay", "exit", "window", "stuck", "command", "prompt"]) {
       try {
         unlinkSync(this.file(run, ext));
       } catch {
