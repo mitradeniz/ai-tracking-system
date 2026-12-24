@@ -715,9 +715,10 @@ if (!gotLock) {
   });
 
   app.whenReady().then(async () => {
-    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
-      callback(permission === "notifications" || permission === "clipboard-sanitized-write");
-    });
+    const given = (permission: string) => permission === "notifications" || permission === "clipboard-sanitized-write";
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(given(permission)));
+    // What asks nobody (a device, a state that is looked up) goes by this one.
+    session.defaultSession.setPermissionCheckHandler((_wc, permission) => given(permission));
 
     // The test version always runs its own server: another one on its port has other data and code.
     const existing = edition.test ? null : await findRunningTracker();

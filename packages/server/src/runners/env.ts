@@ -250,18 +250,24 @@ export function clearAutoModeCache(): void {
   helpCache.clear();
 }
 
-/** `claude --help` of this binary ("" when it cannot be read). Cached for ten minutes per binary. */
-function claudeHelp(file: string, envPath: string): Promise<string> {
-  const hit = helpCache.get(file);
+/** `claude --help` of this binary, or another help ("" when it cannot be read). Cached for ten minutes per binary. */
+function claudeHelp(file: string, envPath: string, args = ["--help"]): Promise<string> {
+  const key = [file, ...args].join("\0");
+  const hit = helpCache.get(key);
   if (hit && Date.now() - hit.at < 10 * 60_000) return hit.value;
-  const value = output(file, ["--help"], envPath, 10_000).then((out) => out ?? "");
-  helpCache.set(file, { at: Date.now(), value });
+  const value = output(file, args, envPath, 10_000).then((out) => out ?? "");
+  helpCache.set(key, { at: Date.now(), value });
   return value;
 }
 
 /** Whether this Claude Code binary has auto mode. */
 export async function claudeHasAutoMode(file: string, envPath: string): Promise<boolean> {
   return helpHasAutoMode(await claudeHelp(file, envPath));
+}
+
+/** Whether this Codex takes a permission profile, which can name single files; an older one would pass over it silently. */
+export async function codexHasProfiles(file: string, envPath: string): Promise<boolean> {
+  return (await claudeHelp(file, envPath, ["sandbox", "--help"])).includes("--permission-profile");
 }
 
 /** Whether this Claude Code binary has an option (e.g. "--include-partial-messages"), as its help lists it. */

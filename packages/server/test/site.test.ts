@@ -53,7 +53,7 @@ describe.skipIf(process.platform === "win32")("the website", () => {
     for (const p of PAGES) {
       const html = read(p);
       expect(html).not.toMatch(/<iframe|<form|<style|\son\w+=|style="/i);
-      expect(html.match(/<script[^]*?<\/script>/gi)).toEqual([`<script src="${p === "index.html" ? "" : "../"}site.js" defer></script>`]);
+      expect(html.match(/<script[^]*?<\/script[^>]*>/gi)).toEqual([`<script src="${p === "index.html" ? "" : "../"}site.js" defer></script>`]);
       expect(html).toContain(`content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'"`);
       const loaded = [...html.matchAll(/<img[^>]* src="([^"]+)"|<link rel="(?:icon|apple-touch-icon|stylesheet)" href="([^"]+)"/g)].map((m) => m[1] ?? m[2]!);
       expect(loaded.length).toBeGreaterThan(9);

@@ -10,7 +10,7 @@ export const PRIVATE_DIR = 0o700;
 export const PRIVATE_FILE = 0o600;
 
 /** The app's own folders in the data folder, with all that is in them. */
-const FOLDERS = ["events", "manager", "runs", "cloud"];
+const FOLDERS = ["events", "manager", "runs", "cloud", "project-info"];
 /** Made by the app too, for what is not its own: the example project, Electron's data (which sees to its files itself). */
 const FOLDERS_ALONE = ["example", "electron"];
 /** The app's own files beside them, and what an interrupted write left of one ("<name>.….tmp"). */

@@ -12,13 +12,14 @@ import type { Here } from "../cloud/here.ts";
 import type { Wish } from "../cloud/offers.ts";
 import { NotTakenError } from "../cloud/tasks.ts";
 import { HttpError, type ProjectManager } from "../manager.ts";
-import { agentPath, claudeHasAutoMode, resolveBinary, which } from "./env.ts";
+import { agentPath, claudeHasAutoMode, codexHasProfiles, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
 import { asMessage, asRemoteMessage, openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, terminalAppName, terminalScript, ttyOfProcess, type ShownWindow, type WindowQuestion } from "./terminal.ts";
 import { TerminalWindows, type LiveWindow } from "./windows.ts";
 import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
 import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ModelChoice, type ProviderId, type RunUsage } from "./providers.ts";
+import { gitCommonDir, gitRoot, gitWrites, withoutGit } from "../repo.ts";
 import { writePrivateAtomic } from "../store.ts";
 import { fromTemplate, normalizeRunner, splitDirs, type Fact, type Later, type ProjectPatch, type ProjectRunners, type RunnerStore, type SessionUsage, type WithPerson } from "./store.ts";
 
@@ -275,6 +276,12 @@ const QUESTION_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
 
 /** What a task whose window is gone waits for. */
 const WINDOW_GONE = "Reply to go on (a new window continues the same conversation), send it again, or settle it if its work is done.";
+/** The note on a task whose window ended by itself and was opened again: the start of it tells one from another note. */
+export const OPENED_AGAIN = "Its session ended by itself while it was at work, and its window was still there: the tracker opened a new window on the same conversation";
+/** A chat's window is opened again by itself once in this time; the next time its task waits. */
+const OPEN_AGAIN_MS = 3600_000;
+const GO_ON_AGAIN =
+  "The session in your Terminal window ended by itself while you were at work on this task, and this is a new window on the same conversation. Go on where you stopped. What ran in that session, also in the background, has ended with it: look at what is done before you repeat a step. Report with the aitrack-report block when you are done or need something.";
 /** A window that ends sooner than this after it opened tells what it showed last. */
 const EARLY_END_MS = 120_000;
 /** How long after a window ended the next one opens, while Terminal closes the ended one. */
@@ -379,10 +386,11 @@ export interface ComputerInfo {
   missing?: true;
 }
 
-/** Who manages a project: this computer, or another one (its name). */
+/** Who manages a project: this computer, or another one (its name). "untrusted": it is not trusted here, so nothing of what it does comes here. */
 export interface LeadInfo {
   here: boolean;
   name?: string;
+  untrusted?: true;
   waiting?: boolean;
 }
 
@@ -427,24 +435,7 @@ export function defaultWorkdir(filePath: string, repoPath: string | undefined): 
 /** The git root above the project file, else its folder. */
 export function planFolder(filePath: string): string {
   const dir = path.dirname(filePath);
-  let cur = dir;
-  for (;;) {
-    if (existsSync(path.join(cur, ".git"))) return cur;
-    const parent = path.dirname(cur);
-    if (parent === cur) return dir;
-    cur = parent;
-  }
-}
-
-/** True when a folder is inside a git work tree. */
-function insideGit(dir: string): boolean {
-  let cur = dir;
-  for (;;) {
-    if (existsSync(path.join(cur, ".git"))) return true;
-    const parent = path.dirname(cur);
-    if (parent === cur) return false;
-    cur = parent;
-  }
+  return gitRoot(dir) ?? dir;
 }
 
 /**
@@ -474,29 +465,6 @@ function real(p: string): string {
   }
 }
 
-/**
- * The repository's shared git folder when `dir` is a worktree (its `.git` is a file that points
- * elsewhere); null for an ordinary checkout, whose .git is inside it. Read from files, no git needed.
- */
-export function gitCommonDir(dir: string): string | null {
-  try {
-    const dotGit = path.join(dir, ".git");
-    if (!statSync(dotGit).isFile()) return null;
-    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf8"));
-    if (!m) return null;
-    const gitdir = path.resolve(dir, m[1]!.trim());
-    let common = gitdir;
-    try {
-      common = path.resolve(gitdir, readFileSync(path.join(gitdir, "commondir"), "utf8").trim());
-    } catch {
-      // A linked folder without commondir: its own git folder is the one to write.
-    }
-    return isDir(common) ? realpathSync(common) : null;
-  } catch {
-    return null;
-  }
-}
-
 function inside(child: string, parent: string): boolean {
   const rel = path.relative(parent, child);
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
@@ -520,6 +488,7 @@ export function runnerPreamble(taskId: string, runner: ChatRunner, language = "E
     `- If your permissions or the sandbox refuse a step, do not stop for it: find another way or finish the rest without it, and list it under "issues" with "permission" (see PERMISSIONS below) so the person can allow it for you. Do not ask the person to run it for you.`,
     `- Report status "blocked" only for what you cannot decide or do yourself: a choice between real alternatives, or something only a person can do. Put one clear question in ${language} in "reason", and give each decision as one "needs-you" issue with "choices", your recommendation first.`,
     `- If you cannot go on until another task of the plan is done (its code merged, its contract written), do not ask the person to send this task again. Report status "blocked" with "waitingFor": ["<task id>"] and a one-line "reason"; do not add an issue for the wait. The tracker sends this task back to you, in this conversation, when those tasks are done; meanwhile it may give you other tasks here, so leave your work committed or written down before you report.`,
+    `- End only processes you started yourself, by their process id (kill <pid>). Never by a pattern or a name (pkill, pkill -f, killall): the other chats and this app run on this computer too, a chat's command line holds the text of its task, and a pattern ends them with yours.`,
     `- List anything that failed, was skipped or is missing under "issues" in the report, with a plain ${language} title, what is needed, and a prompt that would fix it.`,
   ];
   if (runner.unattended) {
@@ -751,7 +720,7 @@ export class RunManager extends EventEmitter {
       throw new HttpError(409, `The folder could not be created: ${(e as Error).message}`);
     }
     let git = false;
-    const gitBin = insideGit(dir) ? null : which("git", await agentPath());
+    const gitBin = gitRoot(dir) ? null : which("git", await agentPath());
     if (gitBin) {
       git = await new Promise<boolean>((resolve) => {
         const child = spawn(gitBin, ["init", "-q"], { cwd: dir, stdio: "ignore", timeout: 15_000 });
@@ -1506,7 +1475,8 @@ export class RunManager extends EventEmitter {
     const newSessionId = randomUUID();
     // The plan's repository, when the chat works elsewhere: the plan and its docs live there.
     const plan = planFolder(ctx.filePath);
-    const addDirs = plan !== workdir && isDir(plan) ? [plan] : [];
+    // DeepSeek's sandbox would let the chat write in that repository's .git too: it gets the folders beside it.
+    const addDirs = plan === workdir || !isDir(plan) ? [] : provider === "deepseek" ? withoutGit(plan) : [plan];
     if (provider === "claude") {
       const memory = claudeMemoryDir(workdir);
       if (isDir(memory)) addDirs.push(memory);
@@ -1518,14 +1488,13 @@ export class RunManager extends EventEmitter {
         if (isDir(dir) && !addDirs.includes(dir) && dir !== workdir) addDirs.push(dir);
       }
     }
-    if (provider === "deepseek" || provider === "codex") {
-      // In a git worktree, commits write to the repository's shared .git folder, outside the working
-      // folder: the sandboxes of DeepSeek and Codex let the chat write there only when it is named.
-      const common = gitCommonDir(workdir);
-      if (common && !addDirs.includes(common) && !inside(common, workdir)) addDirs.push(common);
-    }
+    // In a git worktree, commits write to the repository's shared .git folder, outside the working folder: the
+    // sandboxes of DeepSeek and Codex let the chat write there only what is named, which is what a commit needs.
+    const sandboxed = (provider === "deepseek" || provider === "codex") && runner.access === "edit";
+    const common = sandboxed ? gitCommonDir(workdir) : null;
+    const git = (common && !inside(common, workdir) && gitWrites(workdir)) || undefined;
     try {
-      invocation = buildInvocation({ runner, prompt, cwd: workdir, resume, newSessionId, addDirs, ...interactive });
+      invocation = buildInvocation({ runner, prompt, cwd: workdir, resume, newSessionId, addDirs, ...(provider === "deepseek" && { git }), ...interactive });
     } catch (e) {
       throw new HttpError(400, (e as Error).message);
     }
@@ -1537,6 +1506,9 @@ export class RunManager extends EventEmitter {
     }
     if (process.platform === "win32" && /\.(cmd|bat)$/i.test(binary)) {
       throw new HttpError(400, `Windows: point the program path to the .exe of ${PROVIDER_INFO[provider].name}; .cmd launchers are not supported.`);
+    }
+    if (provider === "codex" && git && (await codexHasProfiles(binary, envPath))) {
+      invocation = buildInvocation({ runner, prompt, cwd: workdir, resume, newSessionId, addDirs, git });
     }
     // Claude Code's auto mode: a safety check approves routine steps and blocks risky ones.
     if (provider === "claude" && runner.access === "edit" && runner.autoPermissions !== false && !this.autoOff.has(binary)) {
@@ -1913,6 +1885,7 @@ export class RunManager extends EventEmitter {
       return;
     }
     w.refuseUntil = undefined;
+    w.endAsked = undefined;
     const before = this.runs.get(w.current);
     if (before && before.id !== run.id && (before.state === "terminal" || before.state === "waiting")) {
       before.state = "finished";
@@ -2054,7 +2027,10 @@ export class RunManager extends EventEmitter {
           await this.openTerminal(w.app ?? "Terminal", this.terminals.file(w.run, "command")).catch((e) => this.note(w, `⚠ Could not open it again: ${(e as Error).message}`));
           continue;
         }
-        const ended = w.closing ? null : { never: this.terminals.neverStarted(w), lived: Date.now() - Date.parse(w.openedAt), ...this.terminals.ending(w) };
+        // Whether its window still stands decides if it is opened again: its relay is asking Terminal.
+        const stands = w.closing ? undefined : this.terminals.stands(w);
+        if (stands === "waiting") continue;
+        const ended = w.closing ? null : { stands: stands === true, never: this.terminals.neverStarted(w), lived: Date.now() - Date.parse(w.openedAt), ...this.terminals.ending(w) };
         this.terminals.drop(w);
         const run = this.runs.get(w.current);
         if (run && (run.state === "terminal" || run.state === "waiting")) {
@@ -2186,29 +2162,69 @@ export class RunManager extends EventEmitter {
    * waits with why, so the person or the manager sends it on (a reply opens a new window on the same
    * conversation) instead of it staying "in progress" with nobody on it. A window that ended in its
    * first minutes also tells what it showed last.
+   *
+   * When the session ended by itself and its own window still stands, nobody closed it: it goes on in a new
+   * window at once, but once an hour at most. Not when the tracker was asked to end or stop it, and not when
+   * Claude Code ended in order (code 0: /exit).
    */
-  private async windowEnded(w: LiveWindow, ended: { never: boolean; lived: number; code?: number; last: string[] }): Promise<void> {
+  private async windowEnded(w: LiveWindow, ended: { stands: boolean; never: boolean; lived: number; code?: number; last: string[] }): Promise<void> {
     let status: string | undefined;
+    let again: "yes" | "no" | "twice" = "no";
     try {
-      status = this.manager.context(w.key).board.byId.get(w.task)?.status;
+      const { board } = this.manager.context(w.key);
+      const view = board.byId.get(w.task);
+      status = view?.status;
+      const onIt = view?.runtime.agent === w.agent && !heldElsewhere(view.runtime);
+      // Meanwhile a message opened its next window, or its task went to another chat.
+      if (w.endedAt !== undefined && (this.terminals.of(w.key, w.agent) || this.activeFor(w.key, w.agent) || !onIt)) return;
+      const byItself = ended.stands && ended.code !== undefined && ended.code !== 0 && !w.endAsked && !this.held.has(`${w.key}:${w.agent}`);
+      if (byItself && onIt && opensInTerminal(this.store.chat(w.key, w.agent))) {
+        const since = Date.now() - OPEN_AGAIN_MS;
+        const before = board.tasks.some((t) => t.runtime.history.some((e) => e.type === "note" && e.source === "runner" && e.agent === w.agent && e.message?.startsWith(OPENED_AGAIN) && Date.parse(e.ts) > since));
+        again = before ? "twice" : "yes";
+      }
     } catch {
       return;
     }
     const early = ended.lived < EARLY_END_MS;
     const shown = ended.last.length ? ` It showed last: ${clip(ended.last.join(" / "), 600)}` : "";
-    const how = ended.never
+    let how = ended.never
       ? `${w.app ?? "Terminal"} did not start its window, also when it was opened once more.`
       : early
         ? `Its Terminal window ended ${Math.round(ended.lived / 1000)} s after it opened${ended.code !== undefined ? ` (Claude Code ended with code ${ended.code})` : ""}, before it reported.${shown}`
-        : `Its Terminal window closed while it was at work on it, before it reported.`;
+        : ended.stands
+          ? `The session in its Terminal window ended while it was at work on it${ended.code !== undefined ? ` (Claude Code ended with code ${ended.code})` : ""}, before it reported.`
+          : `Its Terminal window closed while it was at work on it, before it reported.`;
     try {
       if (status === "dispatched" || status === "in_progress") {
+        if (again === "yes") {
+          await this.manager.addEvent(w.key, { type: "note", task: w.task, agent: w.agent, message: `${OPENED_AGAIN}. ${how}` }, "runner");
+          // Not waited for: it opens a few seconds later, and the other windows are looked at meanwhile.
+          void this.openAgain(w, how).catch((e) => this.emit("warning", e));
+          return;
+        }
+        if (again === "twice") how = `${how.replace(/([^.!?…])$/, "$1.")} It was opened again by itself less than an hour ago, so not once more.`;
         await this.manager.addEvent(w.key, { type: "blocked", task: w.task, agent: w.agent, reason: `${how} ${WINDOW_GONE}` }, "runner");
       } else if (early) {
         await this.manager.addEvent(w.key, { type: "note", task: w.task, agent: w.agent, message: how }, "runner");
       }
     } catch {
       // The project is no longer open.
+    }
+  }
+
+  /** Goes on with the task of a window that ended by itself, in a new one; its task waits when that does not work. */
+  private async openAgain(w: LiveWindow, how: string): Promise<void> {
+    // Stopped in this very moment: that has its say on the task.
+    if (w.endAsked || w.closing || this.held.has(`${w.key}:${w.agent}`)) return;
+    try {
+      await this.reply(w.key, w.agent, GO_ON_AGAIN, w.task, { auto: true });
+    } catch (e) {
+      // A message came first: it opened the window.
+      if (this.closed || this.terminals.of(w.key, w.agent) || this.activeFor(w.key, w.agent)) return;
+      const view = this.manager.context(w.key).board.byId.get(w.task);
+      if (view?.runtime.agent !== w.agent || (view.status !== "dispatched" && view.status !== "in_progress")) return;
+      await this.manager.addEvent(w.key, { type: "blocked", task: w.task, agent: w.agent, reason: `${how} It could not be opened again: ${clip((e as Error).message, 300)} ${WINDOW_GONE}` }, "runner");
     }
   }
 
@@ -2558,7 +2574,12 @@ export class RunManager extends EventEmitter {
 
   async closeWindow(key: string, agent: string, options: { byPerson?: boolean } = {}): Promise<boolean> {
     const w = this.terminals.of(key, agent);
-    if (!w) return false;
+    if (!w) {
+      // Its session has just ended by itself: it is not opened again.
+      const last = this.terminals.justEnded(key, agent);
+      if (last) last.endAsked = true;
+      return false;
+    }
     this.note(w, "■ The window's session was ended from the tracker.");
     const gone = await this.endWindow(w);
     if (gone && options.byPerson) {
@@ -2891,7 +2912,7 @@ export class RunManager extends EventEmitter {
     }
     // A run in a Terminal window: its window's session ends.
     if (run.inTerminal) {
-      const w = this.terminals.of(run.key, run.agent);
+      const w = this.terminals.of(run.key, run.agent) ?? this.terminals.justEnded(run.key, run.agent);
       if (w && w.current === run.id) this.stopWindow(w, note);
       return this.summary(run);
     }
@@ -3131,6 +3152,11 @@ export class RunManager extends EventEmitter {
    */
   back(key: string): void {
     if (this.passedBy.delete(key)) this.scheduleAuto(key);
+  }
+
+  /** Nothing is being given out in a project right now: no chat is about to begin, by itself or at the person's word. Those at work go on wherever it is managed. */
+  quiet(key: string): boolean {
+    return !this.autoBusy.has(key) && !this.deciding.has(key) && ![...this.starting.keys()].some((place) => place.startsWith(`${key}\u0000`));
   }
 
   /** Whether a ready task is with nobody here, not even about to be. */

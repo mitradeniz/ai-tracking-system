@@ -13,6 +13,7 @@ import { useEyeOverview } from "./eyeOverview.ts";
 import { ProposalsDialog, ProposalsStrip } from "./components/Proposals.tsx";
 import { CloudDialog, LeadNote } from "./components/Cloud.tsx";
 import { HubProjects } from "./components/HubProjects.tsx";
+import { ProjectInfoDialog } from "./components/ProjectInfo.tsx";
 import { PlanChanges, PlanNote } from "./components/PlanChanges.tsx";
 import { Locked } from "./components/Locked.tsx";
 import { SettingsDialog } from "./components/Settings.tsx";
@@ -75,6 +76,7 @@ export function App() {
     | "manager"
     | "planChanges"
     | "hubProjects"
+    | "projectInfo"
     | null
   >(null);
   const [taskEdit, setTaskEdit] = useState<{ taskId?: string; agentId?: string }>({});
@@ -237,6 +239,7 @@ export function App() {
   const projectMenu: MenuItem[] = detail
     ? [
         { label: t("pm_settings"), disabled: !detail.project, onClick: () => setDialog("projectSettings") },
+        { label: t("pi_button"), onClick: () => setDialog("projectInfo") },
         { label: t("pe_title"), disabled: !detail.project, onClick: () => planEditing.editPrompts() },
         ...(noTasks ? [{ label: t("np_planWithAi"), onClick: () => setDialog("planAI") }] : []),
         "separator",
@@ -426,7 +429,7 @@ export function App() {
                           {counts.done}/{counts.total}
                         </b>
                       </span>
-                      {model && <LeadNote model={model} />}
+                      {model && <LeadNote model={model} onOpen={() => setDialog("cloud")} />}
                       {model && <PlanNote model={model} onOpen={() => setDialog("planChanges")} />}
                     </div>
                   )}
@@ -535,6 +538,11 @@ export function App() {
                         {t("pe_short")}
                       </button>
                     </div>
+                  )}
+                  {!editing && (
+                    <button className="btn small ghost" onClick={() => setDialog("projectInfo")}>
+                      {t("pi_button")}
+                    </button>
                   )}
                   <span className="spacer" />
                   <div className="serverline">
@@ -797,6 +805,7 @@ export function App() {
           }}
         />
       )}
+      {dialog === "projectInfo" && detail && <ProjectInfoDialog key={detail.key} projectKey={detail.key} name={detail.name} onClose={() => setDialog(null)} />}
       {dialog === "planChanges" && model && <PlanChanges model={model} onClose={() => setDialog(null)} onInfo={(m) => toast(m, "done")} />}
       {dialog === "paste" && detail && <PasteDialog projectKey={detail.key} onClose={() => setDialog(null)} />}
       {dialog === "export" && detail?.project && (

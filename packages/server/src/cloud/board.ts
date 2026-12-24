@@ -459,7 +459,7 @@ export function boardDoc(state: BoardState, now = Date.now()): PhoneBoard {
   const one = (text: string | undefined, max: number) => words(text, max).text;
   return {
     v: 1,
-    project: { id: hubProjectId(project.project.id), name: one(project.project.name, PHONE_LIMITS.title) },
+    project: { id: hubProjectId(project.project.id), name: one(project.project.name, PHONE_LIMITS.title), ...(state.allow?.includes("project.refresh") && { can: ["project.refresh"] }) },
     counts: { ...board.counts },
     chats: project.agents.map((a) => ({ id: a.id, name: one(a.name, PHONE_LIMITS.title), ...accessOf(state, a.id) })),
     tasks: board.tasks.map((view): PhoneTask => {

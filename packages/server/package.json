@@ -13,10 +13,12 @@
     "aitrack": "./dist/cli.js"
   },
   "scripts": {
-    "build": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/cli.js --banner:js=\"#!/usr/bin/env node\"",
+    "build": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/cli.js --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\"",
     "dev": "tsx watch src/cli.ts serve"
   },
   "dependencies": {
-    "@aitrack/core": "0.3.0"
+    "@aitrack/core": "0.3.0",
+    "smol-toml": "1.9.1",
+    "yaml": "2.9.1"
   }
 }

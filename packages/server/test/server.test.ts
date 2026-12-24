@@ -156,8 +156,8 @@ describe("server", () => {
     await writeFile(path.join(inbox, "T3-blocked-1.json"), JSON.stringify({ task: "T3", status: "blocked", reason: "Needs a key" }));
     await writeFile(path.join(inbox, "bad.json"), "{ nope");
     expect(await running.manager.pollInboxes()).toBe(2);
-    expect(await readdir(path.join(inbox, "processed"))).toEqual(["T3-blocked-1.json"]);
-    expect((await readdir(path.join(inbox, "rejected"))).sort()).toEqual(["bad.json", "bad.json.error.txt"]);
+    expect(await readdir(path.join(inbox, "processed"))).toEqual(["T3-blocked-1.json.txt"]);
+    expect((await readdir(path.join(inbox, "rejected"))).sort()).toEqual(["bad.json.error.txt", "bad.json.txt"]);
     const key = running.manager.list()[0]!.key;
     const t3 = running.manager.detail(key).board!.tasks.find((t) => t.id === "T3")!;
     expect(t3.status).toBe("blocked");

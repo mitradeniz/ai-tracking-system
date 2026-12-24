@@ -28,6 +28,8 @@ data class BoardDoc(
     val tasks: List<BoardTask> = emptyList(),
     /** What only the person can move on, oldest first. Null: this computer cannot tell, which is not "nothing". */
     val waiting: List<Waiting>? = null,
+    /** The commands about the project itself that this computer takes. An older one names none. */
+    val can: Set<String> = emptySet(),
 ) {
     /** The tasks in "waiting": one may be there more than once. */
     val needsPerson: Set<String>? get() = waiting?.mapTo(mutableSetOf()) { it.task }
@@ -147,10 +149,10 @@ private val waitingId = Regex("[A-Za-z0-9_-]{22,64}")
 /** ISO 8601 with its offset → epoch ms; null when it is not that. */
 fun epochMs(iso: String): Long? = runCatching { Instant.parse(iso).toEpochMilliseconds() }.getOrNull()
 
-private fun word(e: JsonElement?): String? = (e as? JsonPrimitive)?.takeIf { it.isString }?.content
+internal fun word(e: JsonElement?): String? = (e as? JsonPrimitive)?.takeIf { it.isString }?.content
 
 /** What can be read of a list; an entry that cannot is left out. */
-private fun <T> readable(list: JsonElement?, read: (JsonElement) -> T?): List<T>? = (list as? JsonArray)?.mapNotNull { runCatching { read(it) }.getOrNull() }
+internal fun <T> readable(list: JsonElement?, read: (JsonElement) -> T?): List<T>? = (list as? JsonArray)?.mapNotNull { runCatching { read(it) }.getOrNull() }
 
 /** The board; null when it is not one. */
 fun readBoard(value: JsonElement): BoardDoc? {
@@ -163,6 +165,7 @@ fun readBoard(value: JsonElement): BoardDoc? {
         // A computer that tells what waits leaves "can" out when there is nothing to do for a task.
         tasks = if (o["waiting"] == null) tasks else tasks.map { if (it.can == null) it.copy(can = emptySet()) else it },
         waiting = readable(o["waiting"], ::readWaiting),
+        can = readable((o["project"] as? JsonObject)?.get("can"), ::word).orEmpty().toSet() intersect setOf(REFRESH),
     )
 }
 

@@ -22,3 +22,5 @@ export * from "./phone.ts";
 export * from "./computers.ts";
 export * from "./asks.ts";
 export * from "./models.ts";
+export * from "./project-info.ts";
+export * from "./phone-info.ts";

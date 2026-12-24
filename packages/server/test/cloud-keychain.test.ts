@@ -374,7 +374,7 @@ describe("a new key for a computer that lost its own", () => {
   /** The app around the admin: whether its node runs, and how often it was started anew. */
   const admin = (f: NodeFiles, running = false) => {
     const count = { starts: 0 };
-    return Object.assign(new CloudAdmin(dir, { node: () => (running ? ({ status: () => ({ connected: true }) } as unknown as CloudNode) : null), restart: async () => void (count.starts += 1) }, f), { count });
+    return Object.assign(new CloudAdmin(dir, { node: () => (running ? ({ status: () => ({ connected: true }), strangers: () => [] } as unknown as CloudNode) : null), restart: async () => void (count.starts += 1) }, f), { count });
   };
   /** Set up, with its keys in this Keychain. */
   const moved = async () => {

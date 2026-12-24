@@ -11,7 +11,7 @@ import { readHere } from "./here.ts";
 import { lastRole, LEAD_ROLES, type LeadRole } from "./lead.ts";
 import { giveUpKey, keyProblem, keysIn } from "./device-key.ts";
 import type { KeyProblem } from "./keychain.ts";
-import { deviceKey, HubClient, HubError, hubProblem, NodeFiles, readConfig, readPolicy, type CloudConfig, type CloudNode, type CloudStatus, type DeviceKey, type HubProblem, type Policy } from "./node.ts";
+import { deviceKey, HubClient, HubError, hubProblem, NodeFiles, readConfig, readPolicy, type CloudConfig, type CloudNode, type CloudStatus, type DeviceKey, type HubProblem, type Policy, type Stranger } from "./node.ts";
 import { openElsewhere, projectsElsewhere, type Elsewhere, type HubProject } from "./open-project.ts";
 import { goesWith, plainName, putAside, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 
@@ -31,9 +31,10 @@ export interface DeviceView {
    * Trusted here, under this name. "computer": the person said that it is one, so it may change devices.
    * "unconfirmed": paired as one before that was asked, so it may not until they say it. "with": the ids of
    * the devices that are no longer trusted here either when the person stops trusting it. By this
-   * computer's own list, which decides that; the hub has no say in it.
+   * computer's own list, which decides that; the hub has no say in it. "by": "you", or the name of the
+   * device that approved it; missing when that one is not trusted here.
    */
-  trusted?: { name: string; strong?: boolean; computer?: boolean; unconfirmed?: boolean; by: string; with?: string[] };
+  trusted?: { name: string; strong?: boolean; computer?: boolean; unconfirmed?: boolean; by?: string; with?: string[] };
   strong?: boolean;
   /** The ids of the devices that go with it when this computer revokes it on the hub: they were let in through it. */
   with?: string[];
@@ -57,6 +58,8 @@ export interface CloudView {
   policy?: Policy;
   status?: CloudStatus;
   devices?: DeviceView[];
+  /** Devices that are not trusted here and manage projects of this computer: nothing starts here by itself in these until the person decides. */
+  strangers?: Stranger[];
   /**
    * This computer's key or the hub's list could not be read. The devices are then those of the last list
    * (read at "listedAt"; without it there was none yet), and what is trusted here. "problem" is what the
@@ -265,11 +268,11 @@ export class CloudAdmin {
       policy: await readPolicy(this.files.policy),
       ...(trust.broken !== undefined && { trustBroken: true }),
     };
-    const nameOf = (kid: string) => trust.get(kid)?.name ?? kid;
     const trustedAs = (kid: string) => {
       const t = trust.get(kid);
       const goes = trust.goWith(kid);
-      return t && { trusted: { name: t.name, ...(t.strong && { strong: true }), ...(t.kind === "node" && (t.changesDevices ? { computer: true } : { unconfirmed: true })), by: t.via === "local" ? "you" : nameOf(t.via), ...(goes.length > 0 && { with: goes }) } };
+      const by = t?.via === "local" ? "you" : trust.get(t?.via ?? "")?.name;
+      return t && { trusted: { name: t.name, ...(t.strong && { strong: true }), ...(t.kind === "node" && (t.changesDevices ? { computer: true } : { unconfirmed: true })), ...(by && { by }), ...(goes.length > 0 && { with: goes }) } };
     };
     let listed: HubDevice[] = [];
     if (view.enabled && !(key instanceof Error)) {
@@ -282,7 +285,11 @@ export class CloudAdmin {
       if (off !== undefined) view.clockOff = off;
     }
     const node = this.app?.node();
-    if (node) view.status = node.status();
+    if (node) {
+      view.status = node.status();
+      const strangers = node.strangers();
+      if (strangers.length) view.strangers = strangers;
+    }
     view.devices = listed.map((d) => ({ kid: d.kid, name: plainName(d.name), kind: plainName(d.kind) as DeviceKind, state: plainName(d.state), ...(d.strong && { strong: true }), ...(d.kid === view.kid && { me: true }), ...trustedAs(d.kid) }));
     // Trusted here, and the hub does not list it: shown, so the person can take it out.
     for (const t of trust.list()) if (!listed.some((d) => d.kid === t.kid)) view.devices.push({ kid: t.kid, name: t.name, kind: t.kind ?? "app", state: "unlisted", ...trustedAs(t.kid) });

@@ -172,8 +172,10 @@ The envelope's `body` is `{"box": …}`; in the box:
 | `manager.unsend` | `id`: takes back a message it has not read | low |
 | `manager.image` | `id`: puts an image of the conversation on the hub for the asker; the result's `detail` is `{"file", "key"}` | low |
 | `access.set` | `chat`, `access`: sets how much this chat may do, `readonly`, `edit` or `full` ([below](#a-chats-access)) | **high**: only from a *strong* key (one that asks for Face ID or a fingerprint each time it signs), and only where `policy.json` names it |
+| `project.refresh` | none: any argument is refused. Collects [what the project is made of](#info) again | low |
 | `task.take` | `task`, `chat`, and nothing else: a chat on this computer begins a ready task ([below](#a-task-for-another-computer)) | low; only from the **computer** that manages the project |
 | `task.decide` | as `task.answer`: the manager of the project answers a plain question of a chat on this computer ([below](#the-managers-answer)) | low; only from the **computer** that manages the project |
+| `project.handover` | none: any argument is refused. A backup lets the project go, for the sender to manage it ([below](#back-from-a-backup)) | low; only from a **computer**, and only a backup that manages the project does it |
 
 `images` is a list of at most 6: `{"file", "key"}` for a new image (see *Files*), `{"id"}` for one the
 message already had.
@@ -202,7 +204,7 @@ about](#which-projects-go-out). The outcome goes back to the sender and into the
 
   ```json
   {"allow": ["ping", "task.run", "task.reply", "task.handBack", "task.answer", "task.show", "task.later", "task.stop", "run.stop", "stop.all",
-    "manager.message", "manager.edit", "manager.unsend", "manager.image", "manager.stop", "task.take", "task.decide", "access.set"]}
+    "manager.message", "manager.edit", "manager.unsend", "manager.image", "manager.stop", "task.take", "task.decide", "project.refresh", "project.handover", "access.set"]}
   ```
 
 - Without a *strong* key the answer is `strong`, also for less access than the chat has. A level that is none of the three, or no
@@ -342,8 +344,8 @@ task now; `gone` when none is, also when the chat went on to another task.
 
 **Results.** `code` says why a command was not done, for the phone to say in its own language (`detail` is
 English): `gone`, `busy`, `elsewhere`, `refused` (this computer does not take it), `strong` (it needs a key
-that asks for the person), `invalid` (a command or arguments it does not know). An unknown code, or none:
-the phone shows `detail`.
+that asks for the person), `invalid` (a command or arguments it does not know), and for [`project.refresh`](#info) alone
+`noFolder`, `tooWide`, `slow`, `failed`. An unknown code, or none: the phone shows `detail`.
 
 A result that does not reach the hub is sent again by itself, like all else ([below](#http-api-prefix-v1)), never the
 command: until the hub has it, says that it does not know the command or has an answer (`404`, `409`) or refuses it in
@@ -441,8 +443,38 @@ counts then. While other computers are trusted and the hub is there, a computer 
 [what they did](#events-of-other-computers), and the newest [plan](#the-plan), before it goes on as the lead: else it would send
 out again what is done there, or by an older plan. That also goes for a computer that the hub gave the lease while its own connection for
 new events is not back yet: it connects at once, reads, and then goes on. A lease that ran out unseen (the computer slept) and is taken again counts as new, so
-the same is read again. Only the lead publishes `board` and `manager`; each computer writes the plan, and events come from the computer they happened on. The hub writes down who holds a lease: after a restart
+the same is read again. Only the lead publishes `board`, `manager` and `info`; each computer writes the plan, and events come from the computer they happened on. The hub writes down who holds a lease: after a restart
 the holder has it for its 30 seconds once more, so that no other computer gets it while the first still counts on it.
+
+**The lease is not a matter of trust.** The hub gives it to any active device, as it does not know whom a computer trusts. So a
+computer that the person only *stopped trusting* on another one stays on the hub and goes on renewing the lease: the others take
+nothing from it, and nothing starts on them by itself. Only a revocation ends that: the lease is not renewed any more, and
+another computer has it within about half a minute. The app offers that when the person stops trusting a computer
+(also one that goes along with a phone), and warns in the project's header and in Settings → Cloud while such a device manages a project, with the two ways out: revoke it,
+or trust it again with its code. It shows the name of a trusted computer as the person approved it; of another one the name in the
+hub's list, always marked as not trusted; and without a name "an untrusted computer", never the device's id.
+
+### Back from a backup
+
+A computer set to *Only as a backup* takes a project when nobody has had the lease for 20 seconds, and gives it back when one set to *This one
+first* is there again. The hub has no part in it but the lease, and an older hub needs no update: it knows neither a computer's role nor
+whom the others trust, so its `seekers` move nothing. The computers settle it with a signed command, `project.handover`:
+
+1. The computer that manages first asks the **trusted** computer that has the lease. It asks only when it has been connected for 30 seconds
+   without a break and has read the others' events and the newest plan, with nothing missing from the one that manages; then every 30
+   seconds.
+2. The backup says `busy`, and goes on, while something is under way that only the managing computer does: a look of the manager or a message to
+   it, tasks being given out, a task sent to another computer that has not answered. It remembers the wish for 90 seconds and lets go as soon as
+   that is over.
+3. To let go it first starts nothing more in the project, then sends the hub all its events and the plan, then frees the lease. If the hub does not
+   get them, it keeps the project and goes on.
+4. The other one takes the lease, reads the events and the plan once more as after any change, and only then goes on. So a task that began at the
+   backup is known there, and is not sent again.
+
+Chats at work on the backup work on, and their reports count as always. When nobody takes the freed lease, the backup has it again after its 20
+seconds. The project does not go to and fro: a backup never asks, one that manages first gives nothing away (`refused`), and a backup that gave a project keeps
+it for 10 minutes if it gets it again. One that answers `refused` or `invalid` (an app from before this command, or a `policy.json` that does not
+name it) is asked again after an hour and keeps the project until it stops, as before.
 
 ## Documents a computer publishes
 
@@ -451,16 +483,20 @@ Closed as above. A computer publishes, when they change:
 - `board`: what every task is doing and what waits for the person, computed by the app's own rules, so the
   phone shows it without them (below).
 - `manager`: `{v, enabled, provider, running, live?: {startedAt, acting?}, log: [{id, state, trigger, startedAt, endedAt?, message?, reply?, summary?, error?}], left: [{task, message}], queued?}`; a run has `messages: [{id, text, at, images?, edited?, brief?}]`, and `queued` lists the messages it has not read.
+- `info`: [what the project is made of](#info), once it was collected.
 - `plan`: [the plan itself](#the-plan), when another computer has the project too. Its full history is kept, as far as there
   is [room](#what-the-hub-keeps); other documents keep their last 10 revisions.
-- `chats-…`: [what its own chats ask](#what-the-chats-on-a-computer-ask), when it trusts another computer. `board` and `manager`
-  come from the computer that manages the project; this one comes from each.
+- `chats-…`: [what its own chats ask](#what-the-chats-on-a-computer-ask), when it trusts another computer. `board`, `manager` and
+  `info` come from the computer that manages the project; this one comes from each.
+
+The hub takes 16 documents of a project. Four have names of their own, so there is room for the `chats-…` of 12 computers (13 before
+`info`). A document that finds no room is not published, the app's log says so, and the others go on.
 
 ### Which projects go out
 
 Every project the computer has, unless `policy.json` names some in `projects`: then only these, by the same list
 that commands go by. Of the others no event, board, conversation or plan goes out, and no plan is taken from the hub. What a phone would go on showing of
-one that was left out later is replaced, by the computer that manages it, with an empty `board` and `manager`,
+one that was left out later is replaced, by the computer that manages it, with an empty `board`, `manager` and `info`,
 within about 10 seconds; the revisions before that go when the hub [drops them](#what-the-hub-keeps), and its
 earlier events stay. The hub still learns the project's id, for the lease that keeps two computers from managing it
 at once. A `policy.json` that cannot be read may have named fewer: nothing goes out until it is repaired, what is on
@@ -622,8 +658,8 @@ is replaced once the hub shows the newer one, and nothing goes out in between un
 
 ### `board`
 
-`{v, project: {id, name}, counts, chats?: […], tasks: […], waiting?: […]}`. Example with every field:
-`protocol/vectors/phone.json`. Written by `packages/server/src/cloud/board.ts`, by the rule in
+`{v, project: {id, name, can?}, counts, chats?: […], tasks: […], waiting?: […]}`. Example with every field:
+`protocol/vectors/phone.json`. `can` of the project is `["project.refresh"]` where this computer takes [that command](#info). Written by `packages/server/src/cloud/board.ts`, by the rule in
 `packages/core/src/needs.ts`. A task whose chat is on another computer has `computer`, and in `can` at most `task.answer`. What it
 asks is in `waiting` when that computer [says it](#what-the-chats-on-a-computer-ask); an older version does not.
 
@@ -704,7 +740,7 @@ reads that question in the window itself, and a permission that the chat named w
 sandbox the app only guessed, full access and trust in a folder have none. Options that would read the same
 once a path is cut are left out too, also when nothing is `strong`.
 
-**What never goes in**, here (what a phone can open), in the texts of `manager` and in the `detail` of a command's result: prompts, the plan's texts (a task's description, instructions, acceptance), the `fix` of
+**What never goes in**, here (what a phone can open), in the texts of `manager` and `info` and in the `detail` of a command's result: prompts, the plan's texts (a task's description, instructions, acceptance), the `fix` of
 a problem, what an option tells the chat (`reply`), environment variables and keys. A path on the computer in
 somebody's words is cut to its last part, and `•••` stands where a value or a key was. They are found by how they
 look (`packages/server/src/cloud/words.ts`), before the text is cut to its length: a second line behind the
@@ -714,6 +750,52 @@ encryption, not a promise that every secret is known as one. Only what the perso
 What waits is part of `board` and not a document of its own: a question and its task are always of the same
 moment and under one signature, and the hub, which sees documents' names and when they change, does not learn
 when something waits for the person. The same goes for the document each computer writes for the others.
+
+### `info`
+
+What a project is made of: technologies, folders, commands, CI and CD with the last results, and when that was collected. The computer
+collects it from the project's files when the person asks for it ([what is read](../project-info.md)), never by itself. The form is
+`packages/core/src/phone-info.ts`, what goes out is named field by field in `packages/server/src/cloud/info.ts`, and the examples are
+under `info` in `protocol/vectors/phone.json`.
+
+`{v: 1, at, about?, tech: […], parts: […], commands: […], ci: {workflows: […], others: […]}, runs: {problem?, at?, branches: […]}, problems: […], more?}`
+
+| field | what |
+|-------|------|
+| `at` | when it was collected, by the clock of the computer that signed the document |
+| `about?` | what the project's own files say it is |
+| `tech` | `{kind, name, versions}`; `kind`: `language`, `library`, `tool`. A version is as the file has it (`^19.0.0`) |
+| `parts` | `{path, name?, about?, uses}`: folders of the project, by their place in it |
+| `commands` | `{kind, command, in?, usual?}`; `kind`: `test`, `build`, `check`. `in`: the folder to type it in. `usual`: it stands in no file, it is what everybody types with this tool. To read; no command of the protocol runs one |
+| `ci` | `workflows`: `{name, on: [{event, branches?, tags?, cron?}], jobs: [{name, kinds}]}`; a job's `kinds`: `test`, `build`, `check`, `deploy`, or none when its steps do not tell. `others`: other services there is a file for |
+| `runs` | `branches`: `{name, main?, current?, results: [{workflow, result, at}]}`; `result`: `success`, `failure`, `cancelled`, `skipped`, `running`, `other`. `at`: when GitHub was asked. With `problem` there are no results or only older ones: `noGit`, `noRemote`, `otherHost`, `noGh`, `signedOut`, `noAccess`, `offline`, `failed` |
+| `problems` | `{file, why}`: files that were left out; `why`: `syntax`, `tooLarge`, `link`, `unreadable` |
+| `more?` | the computer knows more than is here |
+
+The lists are always there, also empty ones. At most 60 technologies, 40 folders, 40 commands, 20 workflows with 12 jobs and 6 events each, 2 branches with
+20 results, 10 files; 120 characters in a name, 240 in a description (`PHONE_INFO_LIMITS`). All of it is shown as plain text.
+
+**What stays on the computer**: where the code folder is, the repository's address, the scripts behind the commands, which file said what, and
+what `git` or `gh` wrote when they failed (`problem` is one of the words above). The texts are cleaned like those of the board, and every
+address on the net is taken out of them as well. A folder or a name that would have to be changed for that is left out whole.
+
+**Who**: the computer that [manages the project](#which-computer-manages-a-project), for the projects that [go out](#which-projects-go-out). It publishes what it
+collected itself, so when another one takes over, that one's information takes the place, with its own date. While that one has collected none, the document that is there stays.
+`{"v": 1}` stands in the place of the information of a project that does not go out any more: a reader takes it as none.
+
+**`project.refresh`** has it collected again. It is sent to the computer that manages the project; another one says `elsewhere`. It takes the project
+and nothing else: with anything in `args` it is `invalid`. The computer knows the folder and what it does there.
+
+- **The button is there only when `can` of the [board](#board)'s project names it.** The board always comes from the computer that manages the project
+  now. An older app writes no `can` there, and neither does a computer whose `policy.json` does not let the command through. The document `info` alone
+  says nothing about it: another computer may have written it.
+- **The answer comes when it is over**, mostly after a few seconds and at most after about a minute; the new document is there then, or comes a moment later. Other commands are done meanwhile. A computer
+  that is closed before that does not answer.
+- **Once**: whoever asks while it goes on for that project waits for the same collection and gets the same answer. `busy` when it was collected less than a minute
+  ago, by whoever, or did not work then, and while another project's information is being collected.
+- **When it does not work** the document stays as it is, and the answer has a `code`: `noFolder` (there is no code folder), `tooWide` (it is the home folder or one above it),
+  `slow` (it took over a minute), `failed`. When only GitHub could not be asked, it did work: `runs.problem` says why.
+- An app that does not know the command says so (`invalid`, or no `code` in versions before there was one).
 
 ### Old and new versions
 
@@ -726,6 +808,7 @@ when something waits for the person. The same goes for the document each compute
   it knows says that it needs an update.
 - An old computer writes no `can` and no `waiting`: the phone shows none of the new buttons, and says that this
   computer cannot tell what waits, not that nothing does.
+- An old computer writes no `info`, and an old phone does not ask for it: it reads the documents it knows by their names.
 - A computer refuses an action it does not know. So something new a command should do is a new action, not a
   new argument of an old one.
 

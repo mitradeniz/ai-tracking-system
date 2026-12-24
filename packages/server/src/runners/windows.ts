@@ -7,7 +7,7 @@ import { asMessage, LINE_KEYS, MENU_END, menuKeys, pasteKeys, pidAlive, readQues
  * The Terminal windows chats run in, as the tracker keeps track of them. Each window has files under
  * ~/.aitrack/runs/terminal named after the run that opened it: `.json` (what it is), `.pid` (its
  * process while it runs), and with the relay `.screen` (what it shows), `.in` (keys typed into it),
- * `.relay` (the relay runs) and `.exit`. Kept on disk, so a window is known again after the app restarts.
+ * `.relay` (the relay runs), `.window` (its own window in Terminal) and `.exit`. Kept on disk, so a window is known again after the app restarts.
  */
 
 export interface WindowMeta {
@@ -81,6 +81,10 @@ export interface LiveWindow extends WindowMeta {
   limitPast?: number;
   /** The tracker is ending its session: no message goes into it any more. */
   closing?: boolean;
+  /** The tracker asked its session to end, also when it did not at once: it is not opened again by itself. */
+  endAsked?: boolean;
+  /** When it was seen to have ended, while its relay still finds out whether its window stands. */
+  endedAt?: number;
   /** It ended its turn watching something it started (a gate, a monitor): what, and until when. */
   watchWhat?: string;
   watchUntil?: number;
@@ -129,6 +133,8 @@ const TURN_DONE = /[✢✳✶✻✽]\s*(?!thought\b)\p{L}+ for (?:\d+\s*[hms]\s*
 const COMPACTING = /compacting/i;
 /** How long after "Compacting…" was last drawn its spinner is still taken for the compaction. */
 const COMPACT_MS = 3_000;
+/** How long an ended session's relay may take to say whether its window still stands (a busy Terminal answers late). */
+const STANDS_MS = 50_000;
 /** A window just opened counts as open this long before its launcher has written its process id. */
 const STARTING_MS = 60_000;
 
@@ -224,7 +230,7 @@ export class TerminalWindows {
     const meta: WindowMeta = { run: w.run, key: w.key, agent: w.agent, task: w.task, sessionId: w.sessionId, workdir: w.workdir, dirs: w.dirs, openedAt: w.openedAt, ...(w.asked && { asked: w.asked }) };
     const watch = w.watchUntil !== undefined ? { what: w.watchWhat ?? "what it started", until: w.watchUntil } : undefined;
     try {
-      writeFileSync(this.file(w.run, "json"), JSON.stringify({ ...meta, current: w.current, ...(watch && { watch }) }), { mode: 0o600 });
+      writeFileSync(this.file(w.run, "json"), JSON.stringify({ ...meta, current: w.current, ...(watch && { watch }), ...(w.endAsked && { endAsked: true }) }), { mode: 0o600 });
     } catch {
       // Known in memory until the app quits.
     }
@@ -250,13 +256,13 @@ export class TerminalWindows {
     // launcher or prompt that never ran.
     const known = new Set(names.map((n) => n.slice(0, -5)));
     for (const name of all) {
-      const m = /^(r-[\w-]+)\.(pid|screen|exit|command|prompt|relay|in)$/.exec(name);
+      const m = /^(r-[\w-]+)\.(pid|screen|exit|command|prompt|relay|in|window)$/.exec(name);
       if (!m || known.has(m[1]!)) continue;
       const file = path.join(this.dir, name);
       try {
         const old = Date.now() - statSync(file).mtimeMs > 24 * 3600_000;
         // A launcher or prompt that never ran, and the relay files of a window long gone.
-        if ((m[2] === "command" || m[2] === "prompt" || m[2] === "relay" || m[2] === "in") && !old) continue;
+        if ((m[2] === "command" || m[2] === "prompt" || m[2] === "relay" || m[2] === "in" || m[2] === "window") && !old) continue;
         if (m[2] !== "command" && m[2] !== "prompt" && this.running(m[1]!)) continue;
         unlinkSync(file);
       } catch {
@@ -267,7 +273,7 @@ export class TerminalWindows {
     for (const name of names) {
       const run = name.slice(0, -5);
       try {
-        const meta = JSON.parse(readFileSync(path.join(this.dir, name), "utf8")) as WindowMeta & { current?: string; watch?: { what?: unknown; until?: unknown } };
+        const meta = JSON.parse(readFileSync(path.join(this.dir, name), "utf8")) as WindowMeta & { current?: string; endAsked?: unknown; watch?: { what?: unknown; until?: unknown } };
         if (typeof meta.key !== "string" || typeof meta.agent !== "string" || typeof meta.task !== "string") throw new Error("not a window");
         if (!this.alive({ run, openedAt: typeof meta.openedAt === "string" ? meta.openedAt : new Date(0).toISOString() })) {
           this.cleanup(run);
@@ -275,8 +281,9 @@ export class TerminalWindows {
         }
         const w = this.add({ ...meta, run, dirs: Array.isArray(meta.dirs) ? meta.dirs.filter((d) => typeof d === "string") : [] });
         w.current = typeof meta.current === "string" ? meta.current : run;
+        if (meta.endAsked === true) w.endAsked = true;
         if (typeof meta.watch?.until === "number") this.setWatch(w, { what: typeof meta.watch.what === "string" ? meta.watch.what : "what it started", until: meta.watch.until });
-        else if (w.current !== run) this.save(w);
+        else if (w.current !== run || w.endAsked) this.save(w);
         // Known again from its files: one without its relay yet is looked at like a window just opened.
         if (existsSync(this.file(run, "relay"))) w.relay = true;
         else this.checkRelay(w);
@@ -361,16 +368,41 @@ export class TerminalWindows {
     return { ...(code !== undefined && { code }), last };
   }
 
+  /**
+   * Whether the window of a session that ended still stands in Terminal, as its relay found: false once it was
+   * closed (by the person, say). "waiting" while the relay asks Terminal; undefined when nobody can tell (another
+   * terminal app, or the relay never learned which window is its own).
+   */
+  stands(w: LiveWindow): boolean | "waiting" | undefined {
+    let said: string;
+    try {
+      said = readFileSync(this.file(w.run, "window"), "utf8").trim();
+    } catch {
+      return undefined;
+    }
+    if (said === "open") return true;
+    if (said === "closed") return false;
+    if (said === "unknown") return undefined;
+    // Its session has ended: the next window does not open while Terminal closes this one.
+    if (w.endedAt === undefined) w.endedAt = this.goneAt = Date.now();
+    return Date.now() - w.endedAt < STANDS_MS ? "waiting" : undefined;
+  }
+
+  /** A chat's window whose session ended a moment ago, while its relay finds out whether it still stands. */
+  justEnded(key: string, agent: string): LiveWindow | undefined {
+    return this.list().find((w) => w.key === key && w.agent === agent && w.endedAt !== undefined);
+  }
+
   /** A window that no longer runs: forgotten, its files removed. */
   drop(w: LiveWindow): void {
     this.live.delete(w.run);
     this.looks.delete(w.run);
-    if (existsSync(this.file(w.run, "pid"))) this.goneAt = Date.now();
+    if (existsSync(this.file(w.run, "pid"))) this.goneAt = Math.max(this.goneAt, w.endedAt ?? Date.now());
     this.cleanup(w.run);
   }
 
   cleanup(run: string): void {
-    for (const ext of ["json", "pid", "screen", "in", "relay", "exit", "command", "prompt"]) {
+    for (const ext of ["json", "pid", "screen", "in", "relay", "exit", "window", "command", "prompt"]) {
       try {
         unlinkSync(this.file(run, ext));
       } catch {
@@ -761,6 +793,9 @@ export class TerminalWindows {
    */
   async close(w: LiveWindow, waitMs = 8000): Promise<boolean> {
     w.closing = true;
+    w.endAsked = true;
+    // Known after a restart of the app too.
+    if (this.live.get(w.run) === w && existsSync(this.file(w.run, "json"))) this.save(w);
     let told = false;
     const tell = () => {
       if (told) return;

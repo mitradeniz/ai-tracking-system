@@ -4,6 +4,7 @@ import path from "node:path";
 import { CLI_NAMES, type CliName } from "@aitrack/core";
 import { isSessionId } from "./hooks.ts";
 import { asArgument } from "./terminal.ts";
+import type { GitWrites } from "../repo.ts";
 
 /**
  * Adapters for the AI coding CLIs that can run a task without a human typing it in.
@@ -356,6 +357,8 @@ export interface BuildInput {
   newSessionId: string;
   /** Other folders the chat may read (and, when it may edit, write): the plan's repository. */
   addDirs?: string[];
+  /** Codex and DeepSeek in a worktree: what they may write in the repository's git folder, to commit. */
+  git?: GitWrites;
   /** Claude Code: the installed CLI has auto mode and it worked here (see ChatRunner.autoPermissions). */
   autoMode?: boolean;
   /**
@@ -399,6 +402,21 @@ function fill(template: string, vars: Record<string, string>): string {
   return template.replace(/\{\{\s*(prompt|sessionId|workdir)\s*\}\}/g, (_m, name: string) => vars[name] ?? "");
 }
 
+/**
+ * Codex: its "workspace-write" sandbox as a permission profile, with the paths a commit in a worktree needs. Undefined
+ * when a path has a sign that Codex reads as a pattern or cannot take: then the chat cannot commit, but it runs.
+ */
+function codexProfile(git: GitWrites, network: boolean): string[] | undefined {
+  const rules = [...[...git.dirs, ...git.files].map((p) => [p, "write"]), ...git.never.map((p) => [p, "read"])];
+  if (rules.some(([p]) => !p!.startsWith("/") || /["\\*?[\]{}\p{Cc}]/u.test(p!))) return undefined;
+  return [
+    "-c", 'default_permissions="aitrack"',
+    "-c", 'permissions.aitrack.extends=":workspace"',
+    "-c", `permissions.aitrack.filesystem={${rules.map(([p, access]) => `"${p}"="${access}"`).join(",")}}`,
+    "-c", `permissions.aitrack.network.enabled=${network}`,
+  ];
+}
+
 export function buildInvocation(input: BuildInput): Invocation {
   const { runner, prompt, cwd, resume, newSessionId } = input;
   if (resume !== undefined && !isSessionId(resume)) throw new Error("The id of the conversation to continue is not one. Start a new conversation for this chat.");
@@ -411,8 +429,12 @@ export function buildInvocation(input: BuildInput): Invocation {
       const args = ["exec", "--json", "--skip-git-repo-check", "-C", cwd];
       if (runner.access === "readonly") args.push("-s", "read-only");
       else if (runner.access === "edit") {
-        args.push("-s", "workspace-write");
-        if (runner.network) args.push("-c", "sandbox_workspace_write.network_access=true");
+        const profile = input.git && codexProfile(input.git, runner.network === true);
+        if (profile) args.push(...profile);
+        else {
+          args.push("-s", "workspace-write");
+          if (runner.network) args.push("-c", "sandbox_workspace_write.network_access=true");
+        }
         // Other folders it may write to, besides its working folder (the plan's repository, the ones allowed for it).
         for (const dir of addDirs) if (dir.startsWith("/")) args.push("--add-dir", dir);
       } else args.push("--dangerously-bypass-approvals-and-sandbox");
@@ -521,7 +543,9 @@ export function buildInvocation(input: BuildInput): Invocation {
         "never",
       );
       if (resume) args.push("--session-id", resume);
-      if (runner.access === "edit") for (const dir of addDirs) if (dir.startsWith("/")) args.push("--add-dir", dir);
+      // Its sandbox takes whole folders only.
+      const dirs = [...addDirs, ...(input.git?.dirsDo ? input.git.dirs : [])];
+      if (runner.access === "edit") for (const dir of dirs) if (dir.startsWith("/")) args.push("--add-dir", dir);
       args.push(...extra, "-");
       return { command: runner.binary || "dsh", args, stdin: prompt, format: "dsh", ...(patch && { files: [patch] }) };
     }

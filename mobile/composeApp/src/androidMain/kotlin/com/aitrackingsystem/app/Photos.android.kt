@@ -13,6 +13,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.PersistableBundle
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -137,5 +138,11 @@ actual fun pictureOf(bytes: ByteArray, side: Int): ImageBitmap? =
 @Composable
 actual fun rememberCopy(): (String) -> Unit {
     val context = LocalContext.current.applicationContext
-    return { text -> (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(null, text)) }
+    return { text -> (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(copied(text)) }
+}
+
+/** Android 13 and newer shows what was copied in a corner of the screen: of this one it shows dots. */
+internal fun copied(text: String): ClipData = ClipData.newPlainText(null, text).apply {
+    // The name of it (ClipDescription.EXTRA_IS_SENSITIVE) is there from Android 13 on, and older ones pass it by.
+    description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
 }

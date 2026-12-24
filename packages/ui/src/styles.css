@@ -5948,6 +5948,81 @@ details.advanced[open] {
   overflow-wrap: anywhere;
 }
 
+/* What a project is made of. */
+.project-info {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  overflow-wrap: anywhere;
+}
+.project-info p {
+  margin: 0;
+}
+.project-info .grow {
+  flex: 1;
+  min-width: 0;
+}
+.project-info h4 {
+  margin: 12px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.project-info h3 + h4 {
+  margin-top: 0;
+}
+.project-info ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.project-info code {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.pi-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pi-list > li {
+  padding: 7px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.pi-list .row {
+  gap: 4px 8px;
+}
+.pi-tech {
+  border: 1px solid var(--edge);
+  background: var(--glass);
+  border-radius: 999px;
+  padding: 1px 9px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.pi-jobs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.project-info .pi-jobs {
+  margin-top: 4px;
+}
+.pi-head {
+  align-items: center;
+}
+.pi-branch + .pi-branch {
+  margin-top: 10px;
+}
+.pi-problems {
+  border: 1px solid var(--blocked-line);
+  background: var(--blocked-bg);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
 /* Tasks put first for automatic dispatch, in order. */
 .first-up {
   list-style: none;
@@ -6958,6 +7033,10 @@ details.advanced[open] {
 .badge.computer-mark.off {
   border-style: dashed;
 }
+/* The name in it is the hub's word and may be long. */
+.lead-stranger {
+  max-width: 340px;
+}
 /* Changes to the shared plan that wait for the person: both versions beside each other. */
 .plan-note {
   cursor: pointer;
@@ -7179,9 +7258,18 @@ details.advanced[open] {
 }
 .cloud-sure {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 8px;
   flex: 1 0 100%;
+}
+/* With more to say than the question, the buttons go below it. */
+.cloud-devices .cloud-sure .grow:has(.block) {
+  flex-basis: 100%;
+}
+.cloud-sure .grow > .block {
+  margin-top: 4px;
 }
 .cloud-devices li:last-child {
   border-bottom: 0;
