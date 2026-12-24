@@ -211,6 +211,12 @@ export interface ManagerLive {
 /** After stopping a look: leave things as they are, look again now, or answer what the person wrote. */
 export type AfterStop = "leave" | "again" | "answer";
 
+/** A setting of the project the person changed, as the tracker wrote it down for the manager (settingsChanges.ts reads it). */
+export interface SettingsChange {
+  at: string;
+  text: string;
+}
+
 export interface ManagerState {
   settings: ManagerSettings;
   running: boolean;
@@ -220,6 +226,8 @@ export interface ManagerState {
   unseen?: number;
   /** What it keeps across its looks (the person's decisions and rules, facts), oldest first. */
   notes?: Array<{ text: string; at: string; from: "manager" | "person" }>;
+  /** What the person changed in the settings lately, newest first. */
+  changes?: SettingsChange[];
   /** Tasks it left for the person that still wait as it left them, with what it wrote. */
   left?: Array<{ task: string; message: string }>;
   /** The look going on now. */

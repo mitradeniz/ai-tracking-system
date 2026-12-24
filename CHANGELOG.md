@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Cloud: **a computer can change a chat's access when your phone's fingerprint key says so** (`access.set`): only look, change files, or full access. It is off until you name it in `~/.aitrack/cloud/policy.json`. The change stands among the settings you changed. A chat at work, or in an open Terminal window, goes on with the access it had. `docs/cloud/protocol.md`
 - Phone: **a project's page shows how much each chat may do**, and where your computer allows it a button changes it with your fingerprint. Before you confirm it says the chat, the access now and the new one. A chat you run by hand, or with a command of its own, has no such setting, and the page says so.
+- **You see which settings you changed, and when**: the manager's settings (⚙) list the last 20 changes of the project, the manager and the chats, newest first. One made on your phone says so. Until now only the manager was told of them.
 
 ## [0.3.0] - 2026-12-24
 
