@@ -12,7 +12,7 @@ import { Lead } from "../src/cloud/lead.ts";
 import { CloudNode, CommandRunner, DEFAULT_POLICY, deviceKey, HubError, NodeFiles, readPolicy, TrustStore, type HubDevice, type NodeActions } from "../src/cloud/node.ts";
 import { Refusal } from "../src/cloud/tasks.ts";
 import { goesWith, plainName } from "../src/cloud/trust.ts";
-import { noTasks, until } from "./hub.ts";
+import { noTasks, STUCK, until } from "./hub.ts";
 
 // What a hub that was taken over could do while the person approves a device: it answers as it likes.
 let dir: string;
@@ -321,20 +321,36 @@ describe("the trust list, from what the hub kept", () => {
   });
 
   it("does not write back a device the person takes out while the hub's list is read", async () => {
-    const mac = await device();
-    // The node and the screen of the app each have a list of the same file. Which of them comes first differs from run to run.
-    for (let i = 0; i < 25; i += 1) {
-      const phone = await device();
-      const file = path.join(dir, `both-${i}`, "trust.json");
+    const [mac, phone, pad] = [await device(), await device(), await device()];
+    const list = [listed(phone, { approval: await trust(mac, phone, minutes(-2)) }), listed(pad, { approval: await trust(mac, pad, minutes(-1)) })];
+    // The node and the screen of the app each have a list of the same file. The node reads the file when it begins to look, when
+    // it knows who is in the hub's list, and when it writes. The person takes the phone out at each of these moments in turn,
+    // and in the last one before the node wrote anything: which comes first is not left to how fast the computer is.
+    const load = TrustStore.prototype.load;
+    for (const [at, known] of [[1, true], [2, true], [3, true], [3, false]] as const) {
+      const file = path.join(dir, `both-${at}-${known}`, "trust.json");
       const [node, screen] = [new TrustStore(file), new TrustStore(file)];
       await node.addLocal(mac.jwk, "Studio", { kind: "node" });
-      const looking = node.sync([listed(phone, { approval: await trust(mac, phone, minutes(-1)) })]);
-      while (!node.get(phone.kid)) await new Promise((r) => setImmediate(r));
-      await screen.remove(phone.kid);
-      await looking;
-      expect((await new TrustStore(file).load()).list().map((k) => k.kid), `run ${i}`).toEqual([mac.kid]);
+      if (known) await node.sync(list.slice(0, 1));
+      let reads = 0;
+      let out: Promise<boolean> | undefined;
+      const spy = vi.spyOn(TrustStore.prototype, "load").mockImplementation(async function (this: TrustStore) {
+        const read = await load.call(this);
+        reads += 1;
+        // The node has the file for itself when it writes: then the person's change waits until it is through.
+        if (reads === at) out = screen.remove(phone.kid);
+        if (reads === at && at < 3) await out;
+        return read;
+      });
+      try {
+        await node.sync(list);
+        expect(await out, `the phone was there, ${at}`).toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
+      expect((await new TrustStore(file).load()).list().map((k) => k.kid), `taken out at ${at}`).toEqual([mac.kid, pad.kid]);
     }
-  });
+  }, STUCK);
 
   it("follows what this computer itself revoked on the hub, and lets nobody in by its own approval there", async () => {
     const [me, phone, pad] = [await device(), await device(), await device()];
@@ -738,6 +754,21 @@ describe("which computer manages a project", () => {
     hub.now += 3_600_000;
     steady += 5;
     expect(a.leads("p")).toBe(false);
+  });
+
+  it("says that it leads again when it did not notice that its time had run out", async () => {
+    const hub = new FakeHub();
+    const told: boolean[] = [];
+    const a: Lead = new Lead(hub.client("a"), "a", path.join(dir, "lead-told.json"), () => "first", (p) => void told.push(a.leads(p)), { wall: () => hub.now, steady: () => hub.now });
+    const b = lead(hub, "b");
+    for (const l of [a, b, a]) await l.tick(["p"]);
+    expect(told).toEqual([true]);
+    // The computer slept, and nobody took the project meanwhile: what waited for the lead goes on, by what the others did.
+    hub.now += 60_000;
+    await a.tick(["p"]);
+    expect(told).toEqual([true, false, true]);
+    await a.tick(["p"]);
+    expect(told).toHaveLength(3);
   });
 
   it("lets a backup in only when nobody else takes it, and one that never manages not at all", async () => {

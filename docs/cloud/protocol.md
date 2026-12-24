@@ -260,6 +260,7 @@ the sender still manages the project, and does not begin when it does not. And w
 
 **When no computer takes it**, it waits in the plan as before, and the card and the task say why, for each computer; the phone too, from [`away`](#board) in the board. One that is off, or does not answer a signed `ping` within 8 seconds, is
 sent nothing. It is asked again when it is on; one that said no after a minute, then less and less often, up to every five minutes, and at once when something happens there.
+A chat on the managing computer that was free for the task while the other one was asked gets it as soon as that one says no, or the command did not go out.
 
 **Tasks that need the person's sign-ins** (a store, a console in the browser) have the tag `needs-sign-in`. Only the *main* computer takes them: the person chooses it in Settings → Cloud, or with
 `aitrack cloud main yes`. A computer that is not the main one does not start them itself either, as long as it trusts another computer. Without another computer the tag changes nothing.
@@ -438,7 +439,9 @@ the lease in the last day (the hub names them as `seekers`). A computer whose ke
 cannot be read does the same: it was set up, so it does not take itself for the only one. Its role stands in `lead.json` too, and
 counts then. While other computers are trusted and the hub is there, a computer also has to know
 [what they did](#events-of-other-computers), and the newest [plan](#the-plan), before it goes on as the lead: else it would send
-out again what is done there, or by an older plan. Only the lead publishes `board` and `manager`; each computer writes the plan, and events come from the computer they happened on. The hub writes down who holds a lease: after a restart
+out again what is done there, or by an older plan. That also goes for a computer that the hub gave the lease while its own connection for
+new events is not back yet: it connects at once, reads, and then goes on. A lease that ran out unseen (the computer slept) and is taken again counts as new, so
+the same is read again. Only the lead publishes `board` and `manager`; each computer writes the plan, and events come from the computer they happened on. The hub writes down who holds a lease: after a restart
 the holder has it for its 30 seconds once more, so that no other computer gets it while the first still counts on it.
 
 ## Documents a computer publishes

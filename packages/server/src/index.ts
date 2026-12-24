@@ -206,6 +206,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         return (event !== undefined && manager.hasEvent(key, event)) || (status !== "ready" && status !== "waiting");
       },
       began: (key, task) => runs.began(key, task),
+      back: (key) => runs.back(key),
       lastAt: (key, chat) => manager.context(key).board.agents.find((a) => a.agent.id === chat)?.computer,
     },
   };

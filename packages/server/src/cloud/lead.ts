@@ -113,8 +113,7 @@ export class Lead {
 
   state(project: string): LeadState {
     if (this.role() === "never") return { here: false, ...(this.holder.has(project) && { holder: this.holder.get(project)! }) };
-    const h = this.held.get(project);
-    if (h && this.clock.wall() < h.wall && this.clock.steady() < h.steady) return { here: true };
+    if (this.holds(project)) return { here: true };
     const holder = this.holder.get(project);
     if (holder) return { here: false, holder };
     if (!this.asked.has(project) && this.clock.steady() - this.began < SETTLE_MS) return { here: false, waiting: true };
@@ -125,9 +124,17 @@ export class Lead {
     return this.state(project).here;
   }
 
+  /** The hub gave it to this computer, and it has not run out. */
+  holds(project: string): boolean {
+    const h = this.held.get(project);
+    return h !== undefined && this.clock.wall() < h.wall && this.clock.steady() < h.steady;
+  }
+
   /** Renews, takes or leaves the lease of each project. Called every RENEW_MS, and when a lease changes. */
   async tick(projects: string[]): Promise<void> {
     for (const project of projects) {
+      // It may have run out unseen (the computer slept): then it is new when it comes back, and whoever goes by it is told.
+      if (this.was.get(project)) this.tell(project);
       await this.look(project).catch(() => undefined);
       this.tell(project);
     }

@@ -32,6 +32,12 @@ async function freePort(): Promise<number> {
   });
 }
 
+/**
+ * How long to wait for what has to come, however slow the computer is now. No test says anything by it: it is only
+ * there so that one that would never get there ends, before the time of the test itself, and says where it stood.
+ */
+export const STUCK = 100_000;
+
 export const until = async (check: () => boolean | Promise<boolean>, ms = 8000, every = 50) => {
   const end = Date.now() + ms;
   while (!(await check())) {
@@ -125,7 +131,8 @@ export async function startCounter(hub: string) {
 export async function startHub(dir: string, openLimit = 1000) {
   const bin = path.join(dir, "aitrack-hub");
   const data = path.join(dir, "hub");
-  execFileSync("go", ["build", "-o", bin, "."], { cwd: path.join(repo, "hub"), stdio: "inherit" });
+  // "pipe": what the compiler says is in the error, also in a worker of the test run.
+  execFileSync("go", ["build", "-o", bin, "."], { cwd: path.join(repo, "hub"), stdio: "pipe" });
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
   const hub = spawn(bin, ["-addr", `127.0.0.1:${port}`, "-data", data, "-id", "hub.test", "-open-limit", String(openLimit), "-device-limit", String(openLimit)], { stdio: "ignore" });

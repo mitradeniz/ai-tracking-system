@@ -17,6 +17,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Phone: **a project's page shows how much each chat may do**, and where your computer allows it a button changes it with your fingerprint. Before you confirm it says the chat, the access now and the new one. A chat you run by hand, or with a command of its own, has no such setting, and the page says so.
 - Phone: **a chat that runs on another computer says so** in place of an access that is not its own, and nothing is offered to change there.
 - **You see which settings you changed, and when**: the manager's settings (⚙) list the last 20 changes of the project, the manager and the chats, newest first. One made on your phone says so. Until now only the manager was told of them.
+- Every pull request is now checked for keys and personal data (`npm run audit:secrets`) and for known holes in the hub (`npm run audit:hub`). [docs/cloud/security.md](docs/cloud/security.md#keys-in-the-repository-and-known-holes)
 
 ### Changed
 
@@ -26,6 +27,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Cloud: a ready task that your other Mac was asked to take, and did not, goes to a free chat on this one at once. Until now it could stay ready until something else happened in the project.
+- Cloud: a Mac that starts to manage a project while its own connection to the hub is still coming back first reads what the other Macs did and the newest plan. Until now it could go on with what it knew from before, and send out a task again that was done elsewhere.
+- Cloud: when a Mac slept and manages the project again after it wakes, it reads the same first. Until now nothing in the app noticed that it had stopped managing meanwhile.
 - A task that you or automatic dispatch had just sent no longer stays "sent" for good when the app closes, or its process ends, right before the chat starts. The next time the app is open the task says that the closing stopped it and waits for you; nothing starts by itself. The same goes for a message to a chat, whose task stayed "in progress", and for a chat that opens in a Terminal window.
 - Cloud: when your other Mac closes just as it begins a task it was sent, the task is ready again once the app is open there, if the chat did not start. Until now it waited as blocked on both, or stayed "sent", until you sent it again. A chat that had started, or may have, waits for you as before.
 - A task that was sent twice in the same moment, by you and by automatic dispatch or another Mac, started twice in its chat. The second one is refused now.

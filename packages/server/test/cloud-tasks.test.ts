@@ -31,7 +31,7 @@ import { deviceKey, HubClient, NodeFiles } from "../src/cloud/node.ts";
 import { Refusal, taskActions } from "../src/cloud/tasks.ts";
 import { startServer, type GenerateJob, type RunningServer } from "../src/index.ts";
 import { HttpError } from "../src/manager.ts";
-import { go, repo, startHub, until, type TestHub } from "./hub.ts";
+import { go, repo, startHub, STUCK, until, type TestHub } from "./hub.ts";
 
 const FAKE = path.join(repo, "packages/server/test/fixtures/fake-agent.mjs");
 const PROJECT = "studio-page";
@@ -113,9 +113,9 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
   const told = (task: string) => view(task).runtime.history.filter((e) => replyWords(e.message) !== undefined).map((e) => replyWords(e.message)!);
 
   /** The board the phone has, once it is as asked: at most a few seconds after what was done. */
-  const seen = async (check: (b: PhoneBoard) => boolean): Promise<PhoneBoard> => {
+  const seen = async (check: (b: PhoneBoard) => boolean, ms = 8000): Promise<PhoneBoard> => {
     let b: PhoneBoard | null = null;
-    await until(async () => Boolean((b = readPhoneBoard((await phone.reader.doc(PROJECT, "board").catch(() => null))?.body)) && check(b)), 8000, 250).catch(() => {
+    await until(async () => Boolean((b = readPhoneBoard((await phone.reader.doc(PROJECT, "board").catch(() => null))?.body)) && check(b)), ms, 250).catch(() => {
       throw new Error(`the phone still has ${JSON.stringify(b)}`);
     });
     return b!;
@@ -141,7 +141,7 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     signEnvelope(from.key.sign, from.key.kid, newPayload("command", mac.kid, { box: await boxJson("command", from.key.kid, mac.kid, mac.enc, { project: PROJECT, action, args }) }, 60_000));
   const outcome = async (from: Phone, jti: string): Promise<CommandResult> => {
     let r: CommandResult | null = null;
-    await until(async () => Boolean((r = await from.client.result(jti, mac))), 10_000, 200);
+    await until(async () => Boolean((r = await from.client.result(jti, mac))), STUCK, 200);
     return r!;
   };
   const send = async (action: CommandAction, args: object, from = phone): Promise<CommandResult> => {
@@ -177,9 +177,9 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
   const colour: TaskIssue = { title: "Hangi renk olsun?", kind: "needs-you", choices: [{ label: "Kestane", reply: "Koyu olanı kullan", recommended: true }, { label: "Menekşe" }] };
   const shape: TaskIssue = { title: "Köşeler yuvarlak mı?", kind: "needs-you", choices: [{ label: "Evet" }, { label: "Hayır" }] };
 
-  it("task.answer: an option goes to the chat as from the app, once, and never to another question", { timeout: 60_000 }, async () => {
+  it("task.answer: an option goes to the chat as from the app, once, and never to another question", { timeout: 180_000 }, async () => {
     await ask("T-01", "codex-a", colour, shape);
-    const first = await seen((b) => about(b, "T-01").length === 2);
+    const first = await seen((b) => about(b, "T-01").length === 2, STUCK);
     expect(can(first, "T-01")).toEqual(["task.answer", "task.reply", "task.later"]);
     const [q1, q2] = about(first, "T-01");
     expect([q1!.question, q2!.question]).toEqual([colour.title, shape.title]);
@@ -200,28 +200,31 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     // The person wrote to the chat: the task is theirs until they hand it back, as from the app.
     expect(app.runs.state(key).settings.withPerson?.["T-01"]).toMatchObject({ agent: "codex-a" });
     // The other question is still open, and the chat is at work: it cannot be told anything now.
-    const working = await seen((b) => about(b, "T-01").length === 1);
+    const working = await seen((b) => about(b, "T-01").length === 1, STUCK);
     expect(about(working, "T-01")).toEqual([q2]);
     expect(can(working, "T-01")).toEqual(["task.stop"]);
     expect(await send("task.answer", { task: "T-01", id: q1!.id, choice: 1 })).toMatchObject({ ok: false, code: "gone" });
     expect(await send("task.answer", { task: "T-01", id: q2!.id, choice: 1 })).toMatchObject({ ok: false, code: "busy" });
     expect(told("T-01")).toHaveLength(1);
     expect(await send("task.stop", { task: "T-01" })).toMatchObject({ ok: true });
-    await until(() => view("T-01").status === "blocked");
+    await until(() => view("T-01").status === "blocked", STUCK);
 
     // The chat asks something else behind the same words before the answer arrives.
     await ask("T-01", "codex-a", colour);
-    const [old] = await questions("T-01");
+    // The board the phone still has shows the other question, which waited before: that is not the one meant.
+    const colourAsked = async (not?: Waiting) =>
+      about(await seen((b) => about(b, "T-01").length === 1 && about(b, "T-01")[0]!.question === colour.title && about(b, "T-01")[0]!.id !== not?.id, STUCK), "T-01")[0]!;
+    const old = await colourAsked();
     await ask("T-01", "codex-a", { ...colour, choices: [{ label: "Kestane", reply: "Her şeyi sil" }, { label: "Menekşe" }] });
-    expect(await send("task.answer", { task: "T-01", id: old!.id, choice: 0 })).toEqual({ ok: false, code: "gone", detail: expect.stringMatching(/not open any more/) });
+    expect(await send("task.answer", { task: "T-01", id: old.id, choice: 0 })).toEqual({ ok: false, code: "gone", detail: expect.stringMatching(/not open any more/) });
     expect(told("T-01")).toHaveLength(1);
     // Answered in words, twice at once: the first counts.
-    const now = about(await seen((b) => about(b, "T-01").length === 1 && about(b, "T-01")[0]!.id !== old!.id), "T-01")[0]!;
+    const now = await colourAsked(old);
     const both = await Promise.all(["Kestane, ama açık", "Menekşe"].map((text) => send("task.answer", { task: "T-01", id: now.id, text })));
     expect(both.filter((r) => r.ok)).toHaveLength(1);
     expect(both.find((r) => !r.ok)).toMatchObject({ code: "gone" });
     expect(told("T-01")).toHaveLength(2);
-    await seen((b) => !about(b, "T-01").length);
+    await seen((b) => !about(b, "T-01").length, STUCK);
     expect(await send("task.stop", { task: "T-01" })).toMatchObject({ ok: true });
   });
 
