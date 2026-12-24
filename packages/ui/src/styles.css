@@ -7142,6 +7142,25 @@ details.advanced[open] {
   overflow-wrap: anywhere;
   user-select: text;
 }
+.hub-link {
+  margin-top: 16px;
+}
+.hub-projects {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.hub-projects li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--edge);
+}
+.hub-projects .field {
+  margin-top: 8px;
+}
+.hub-why {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
 .cloud-devices {
   list-style: none;
   margin: 0;

@@ -241,6 +241,12 @@ export function localError(message: string, t: T): string {
   if (breaks) return t("err_planRules", { why: breaks[1]! });
   if (/ has a key with that code\./.test(message)) return t("err_cloudCode");
   if (message.startsWith("The hub cannot be reached")) return t("err_cloudUnreachable");
+  if (message.startsWith("This computer is not connected to the hub now")) return t("hub_offline");
+  if (message.startsWith("This computer's policy.json cannot be read")) return t("hub_noPolicy");
+  if (message.startsWith("This project cannot be opened here now") || message === "This project is on this computer already.") return t("hub_changed");
+  if (message.startsWith("Choose the project's code folder")) return t("hub_noFolder");
+  const taken = /^(The project's file is in this folder already|Another file has this name already): ([\s\S]+)$/.exec(message);
+  if (taken) return t(taken[1]!.startsWith("Another") ? "hub_nameTaken" : "hub_fileThere", { path: taken[2]! });
   if (message.startsWith("The hub must be https") || message.startsWith("Give the hub's address")) return t("err_cloudHttps");
   if (message.includes("wrong or used setup code")) return t("err_cloudSetupCode");
   if (message.startsWith("This computer's settings for the hub are damaged")) return t("cloud_configBroken");

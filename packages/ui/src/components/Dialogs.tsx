@@ -50,10 +50,13 @@ export function AddProjectDialog({
   onClose,
   onAdded,
   onNew,
+  onHub,
 }: {
   onClose: () => void;
   onAdded: (key: string) => void;
   onNew: () => void;
+  /** To the projects of the other computers. */
+  onHub: () => void;
 }) {
   const { t } = useI18n();
   const [path, setPath] = useState("");
@@ -107,6 +110,9 @@ export function AddProjectDialog({
       <div className="row">
         <button className="btn ghost small" onClick={onNew}>
           {t("np_insteadNew")}
+        </button>
+        <button className="btn ghost small" onClick={onHub}>
+          {t("hub_open")}
         </button>
         <span className="spacer" />
         <button className="btn ghost" onClick={onClose}>

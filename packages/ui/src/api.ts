@@ -530,6 +530,18 @@ export interface Activity {
   event: TrackEvent;
 }
 
+/** A project on the hub that is not on this computer; "why": it cannot be opened here, and for what reason. */
+export interface HubProject {
+  id: string;
+  name?: string;
+  tasks?: number;
+  /** The computer that wrote its newest plan; "mine": this one, before the project was taken off its list. */
+  by?: string;
+  mine?: true;
+  why?: "policy" | "none" | "untrusted" | "closed" | "errors";
+  detail?: string;
+}
+
 /** Native helpers exposed by the desktop app's preload script. Absent in a plain browser. */
 export interface DesktopBridge {
   isDesktop: true;
@@ -790,6 +802,9 @@ export const api = {
   planChanges: (key: string) => request<{ changes: PlanQuestion[] }>("GET", `/api/projects/${enc(key)}/plan-changes`).then((r) => r.changes),
   decidePlanChange: (key: string, id: string, take: PlanChoice) => request<{ changes: PlanQuestion[] }>("POST", `/api/projects/${enc(key)}/plan-changes/${enc(id)}`, { take }).then((r) => r.changes),
   joinPlans: (key: string) => request<{ ok: true }>("POST", `/api/projects/${enc(key)}/plan-changes/join`, {}),
+  /** The projects on the hub that are not on this computer. */
+  hubProjects: () => request<{ projects: HubProject[] }>("GET", "/api/cloud/projects").then((r) => r.projects),
+  openHubProject: (id: string, folder: string) => request<ProjectSummary>("POST", "/api/cloud/projects/open", { id, folder }),
   cloudSettings: (patch: { enabled?: boolean; lead?: LeadRole; access?: AccessLevel; main?: boolean }) => request<CloudView>("POST", "/api/cloud/settings", patch),
   // The manager: a CLI that answers waiting chats and keeps the plan up to date while the person is away.
   saveManager: (key: string, patch: Partial<ManagerSettings>) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager`, patch),

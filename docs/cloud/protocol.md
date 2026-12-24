@@ -529,6 +529,31 @@ device that was taken out is passed over, and the change goes on top. The newest
 read it when its writer was taken out, or when a computer that is trusted here is not in `to`. Two plans of one id that
 share no task are left alone until the person says that they are one project.
 
+### Opening a project that is not here
+
+A computer without a copy of the project file makes one from the hub (`packages/server/src/cloud/open-project.ts`; *Projects
+on your other computers* in the app). There is no message for it: it reads `GET /v1/projects` and of each project that is
+not open here the newest [plan](#the-plan). The hub gives an id and no more; the name shown is the one in the plan.
+
+It can be opened only when the plan counts and opens here, by the rules above. Otherwise the app says which it is, and
+what to do:
+
+| | |
+| --- | --- |
+| `policy` | `policy.json` [names other projects](#which-projects-go-out). Its plan is not asked for. With one that cannot be read there is no list at all |
+| `none` | no computer has put its plan there: one does once it trusts another computer |
+| `untrusted` | the newest plan is not from a computer trusted here. An older one is not used in its place |
+| `closed` | it is, but does not open: its key was not given to this computer (yet) |
+| `errors` | it has errors here, or parts this version does not know |
+
+The person shows the code folder, and the file `<id>.aitrack` is written into it, with this folder as `settings.repoPath` and
+the id on the hub as `project.id`; nothing else in it is from a computer. All of the above is looked at again in that
+moment. A file is only ever made: when that name is taken, or a file in the folder is this project already, nothing is
+written and the app says which file it is. From then on it is a copy like every other. The code does not come with it.
+
+A hub that keeps the newest plan back can have an older one opened, as this computer has nothing to compare it with. It
+is replaced once the hub shows the newer one, and nothing goes out in between unless something is changed here.
+
 ### `board`
 
 `{v, project: {id, name}, counts, chats?: […], tasks: […], waiting?: […]}`. Example with every field:

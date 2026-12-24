@@ -986,6 +986,15 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     await shared((p) => p.planDecide(key!, change!, take));
     send(ctx.res, 200, { changes: await shared((p) => p.planQuestions(key!)) });
   });
+  // Projects that are on the hub and not here: the person picks one and shows its code folder.
+  route("GET", "/api/cloud/projects", async (ctx) => send(ctx.res, 200, { projects: await cloud().elsewhere() }));
+  route("POST", "/api/cloud/projects/open", async (ctx) => {
+    const admin = cloud();
+    const b = await readJson(ctx.req);
+    const folder = inspectFolder(words(b.folder, 4000));
+    if (!folder.isDir) throw new HttpError(400, "Choose the project's code folder: a folder that is on this computer.");
+    send(ctx.res, 201, await admin.openHere(words(b.id, 64), folder.path, (file) => manager.addProject(file)));
+  });
   route("POST", "/api/cloud/new-key", async (ctx) => send(ctx.res, 200, await cloud().newKey()));
   // "strong" and "computer" are the person's word about the device; anything but true is a no.
   route("POST", "/api/cloud/approve", async (ctx) => {

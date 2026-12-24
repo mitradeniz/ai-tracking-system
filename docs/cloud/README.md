@@ -16,7 +16,7 @@ hub works as before. What it does, with pictures: [the README](../../README.md#-
 | One computer manages a project (lease) | `packages/server/src/cloud/lead.ts` | done |
 | The computers of a project share its board | `packages/server/src/cloud/others.ts` | done for what happens to tasks: a task finished on one is finished on all, and each shows where a chat is. What chats write is not shared |
 | A task goes to a chat on another computer | `packages/server/src/cloud/offers.ts` | done: the computer that manages the project sends it, the other one decides by its own settings ([how](protocol.md#a-task-for-another-computer)). Tried with two data folders on one Mac, not yet with two Macs |
-| The computers of a project share its plan | `packages/server/src/cloud/plans.ts`, `packages/core/src/plan-merge.ts` | done: changes from all of them go together, also those made without a connection, and what does not is asked ([how](protocol.md#the-plan)). Each needs its own copy of the project file to begin with |
+| The computers of a project share its plan | `packages/server/src/cloud/plans.ts`, `packages/core/src/plan-merge.ts` | done: changes from all of them go together, also those made without a connection, and what does not is asked ([how](protocol.md#the-plan)). A computer without the project opens it from the hub (`cloud/open-project.ts`, [how](protocol.md#opening-a-project-that-is-not-here)) |
 | The server | `hub/Dockerfile`, `deploy/` | one script for Ubuntu 24.04 behind Caddy; it runs on a server at AWS Lightsail. The way over Tailscale is written and was not tried |
 | Passkeys, a separate macOS user for chats | — | planned |
 

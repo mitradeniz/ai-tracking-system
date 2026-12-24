@@ -12,6 +12,7 @@ import { lastRole, LEAD_ROLES, type LeadRole } from "./lead.ts";
 import { giveUpKey, keyProblem, keysIn } from "./device-key.ts";
 import type { KeyProblem } from "./keychain.ts";
 import { deviceKey, HubClient, HubError, hubProblem, NodeFiles, readConfig, readPolicy, type CloudConfig, type CloudNode, type CloudStatus, type DeviceKey, type HubProblem, type Policy } from "./node.ts";
+import { openElsewhere, projectsElsewhere, type Elsewhere, type HubProject } from "./open-project.ts";
 import { goesWith, plainName, putAside, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 
 const BROKEN = "This computer's settings for the hub are damaged and cannot be read";
@@ -110,6 +111,23 @@ export class CloudAdmin {
 
   trust(): Promise<TrustStore> {
     return new TrustStore(this.files.trust).load();
+  }
+
+  /** The projects on the hub that are not on this computer; needs the running node, as it has the keys to their plans. */
+  async elsewhere(): Promise<HubProject[]> {
+    return projectsElsewhere(this.running());
+  }
+
+  /** Opens one of them in a code folder ("add": puts its file in the list). */
+  async openHere<T>(id: string, folder: string, add: (file: string) => Promise<T>): Promise<T> {
+    return openElsewhere(this.running(), id, folder, add);
+  }
+
+  private running(): Elsewhere {
+    const hub = this.app?.node()?.elsewhere();
+    if (!hub) throw new HttpError(409, "This computer is not connected to the hub now.");
+    // Only what is asked there: a folder that cannot be read is not the hub's fault.
+    return { ...hub, list: () => this.hub(() => hub.list()), read: (p) => this.hub(() => hub.read(p)) };
   }
 
   async client(): Promise<HubClient> {
