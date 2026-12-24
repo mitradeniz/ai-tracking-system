@@ -11,11 +11,13 @@ import { createHash } from "node:crypto";
 import {
   askedAt,
   askKey,
+  givesRight,
   goesOnByItself,
   hubProjectId,
   lastQuestion,
   needsPerson,
   PHONE_LIMITS,
+  problemsOfTask,
   serializeBoard,
   shownAs,
   WAITING_FOR_REPLY,
@@ -276,6 +278,28 @@ function commandsFor(state: BoardState, view: TaskView, waiting: readonly Waitin
   return state.allow ? out.filter((a) => state.allow!.includes(a)) : out;
 }
 
+/** How the chats run, for the rules about what a task asks. */
+const howItRuns = (state: BoardState) => ({
+  planned: new Map(state.board.tasks.map((v) => [v.task.id, v.task.agent])),
+  runs: state.runners.runs,
+  chats: state.runners.settings.chats,
+});
+
+/**
+ * Whether a chat asks for a right in any of its tasks that are not done. From their open problems themselves, not from
+ * what waits for the person: that list leaves out what the manager may give, and it ends somewhere. Refused steps
+ * are none of these: they stay refused whatever is written.
+ */
+export function asksForRight(state: BoardState, agent: string): boolean {
+  const view = howItRuns(state);
+  return serializeBoard(state.board).tasks.some(
+    (s) =>
+      s.status !== "done" &&
+      (s.agent ?? view.planned.get(s.id)) === agent &&
+      problemsOfTask(view, s).some((p) => (p.from === "issue" && (p.permission || givesRight(p.issue))) || (p.from === "reason" && p.permission)),
+  );
+}
+
 /** What waits for the person and the tasks they are about, before they become a document. */
 function worked(state: BoardState) {
   const snaps = new Map(serializeBoard(state.board).tasks.map((s) => [s.id, s]));
@@ -287,9 +311,7 @@ function worked(state: BoardState) {
   };
   const needs = needsPerson({
     tasks: [...snaps.values()],
-    planned: new Map(state.board.tasks.map((v) => [v.task.id, v.task.agent])),
-    runs: state.runners.runs,
-    chats: state.runners.settings.chats,
+    ...howItRuns(state),
     withPerson: state.runners.settings.withPerson,
     manager: state.manager,
   });

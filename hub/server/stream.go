@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -281,8 +282,8 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 	// Where it begins in each project: at the cursor, or with what comes from now on.
 	sent := s.store.LastEvents()
 	for id, after := range cursors {
-		if last, ok := sent[id]; ok && after < last {
-			sent[id] = after
+		if last, ok := sent[id]; ok && after < last.seq {
+			sent[id] = place{last.made, after}
 		}
 	}
 	switch err := out.more(); {
@@ -344,12 +345,12 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 		}
 		// In turn with some events: neither holds the other up on a slow connection.
 		if id := s.nextBehind(sub); id != "" {
-			last, ok := s.sendEvents(out, id, sent[id])
+			at, ok := s.sendEvents(out, id, sent[id])
 			if !ok {
 				return
 			}
-			if last > sent[id] {
-				sent[id] = last
+			if at != sent[id] {
+				sent[id] = at
 				s.mu.Lock()
 				sub.behind[id] = true
 				s.mu.Unlock()
@@ -375,25 +376,24 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 	}
 }
 
-// sendEvents sends a project's next events after a number, read from the disk for it, and tells the last one's.
+// sendEvents sends a project's next events from a place on, read from the disk for it, and tells where that ends.
 // False when the stream is over; so it is when they cannot be read, or the device would never know of a gap.
-func (s *Server) sendEvents(out streamWriter, id string, after int64) (int64, bool) {
-	recs, _, err := s.store.eventsAfter(id, after, maxEventsBatch, streamPage)
+func (s *Server) sendEvents(out streamWriter, id string, at place) (place, bool) {
+	recs, end, err := s.store.eventsFrom(id, at, maxEventsBatch, streamPage)
 	if errors.Is(err, errNotFound) {
-		return after, true
+		return at, true
 	}
 	if err != nil {
 		s.log.Printf("could not read the events of %s for a stream: %v", id, err)
-		return after, false
+		return at, false
 	}
 	for _, rec := range recs {
 		m, ok := s.message(event{name: "event", data: map[string]any{"project": id, "seq": rec.Seq, "at": rec.At, "origin": rec.Origin, "oid": rec.Oid, "event": rec.Event}})
 		if ok && !out.send(m) {
-			return after, false
+			return at, false
 		}
-		after = rec.Seq
 	}
-	return after, true
+	return end, true
 }
 
 // --- commands ------------------------------------------------------------------------------
@@ -454,6 +454,14 @@ func (s *Server) postCommand(w http.ResponseWriter, r *http.Request, kid string)
 	s.commands[p.Jti] = c
 	c.sent = s.moreCommands(p.Aud)
 	s.mu.Unlock()
+	// Taken out since it was looked at: what waited for it may have been deleted before this came.
+	if !s.store.active(p.Aud) {
+		s.mu.Lock()
+		delete(s.commands, p.Jti)
+		s.mu.Unlock()
+		fail(w, http.StatusNotFound, "the target is not an active device")
+		return
+	}
 	s.auditOften(r, kid, "sent a command", map[string]any{"to": p.Aud, "jti": p.Jti})
 	send(w, http.StatusAccepted, map[string]any{"jti": p.Jti, "delivered": s.Online(p.Aud)})
 }
@@ -478,6 +486,11 @@ func (s *Server) dropOldCommands(now time.Time) {
 			delete(s.commands, jti)
 		}
 	}
+}
+
+// dropCommandsOf forgets what devices that were taken out had sent, and what waits for them (s.mu held).
+func (s *Server) dropCommandsOf(gone map[string]bool) {
+	maps.DeleteFunc(s.commands, func(_ string, c *command) bool { return gone[c.from] || (gone[c.to] && c.result == nil) })
 }
 
 // commandRoom forgets a device's oldest answered commands, but not "but", until this much more fits. False:
