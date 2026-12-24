@@ -67,6 +67,8 @@ const (
 	maxEventBytes  = 128 << 10
 	maxGrants      = 200
 	maxGrantBytes  = 4 << 10
+	maxDeviceName  = 80      // characters
+	maxDeviceBytes = 4 << 10 // of each record that is kept with a device: its encryption key, its approval, its revocation
 	maxEventsBatch = 500
 	// eventsPer: events a device may send at once for each request it may make at once, 6,000 in all; half of them
 	// come back each minute.
@@ -688,7 +690,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
-	if req.Name == "" || len(req.Name) > 80 || !kinds[req.Kind] {
+	if req.Name == "" || utf8.RuneCountInString(req.Name) > maxDeviceName || !kinds[req.Kind] {
 		fail(w, http.StatusBadRequest, `"name" (up to 80 characters) and "kind" (node, app or browser) are required`)
 		return
 	}
@@ -701,7 +703,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	var enc struct {
 		Enc envelope.JWK `json:"enc"`
 	}
-	if body, err := envelope.VerifyRecord(req.Enc, req.JWK, envelope.RecordEnc, now); err != nil || json.Unmarshal(body, &enc) != nil || !enc.Enc.Valid() {
+	if body, err := envelope.VerifyRecord(req.Enc, req.JWK, envelope.RecordEnc, now); err != nil || len(req.Enc.Payload) > maxDeviceBytes || json.Unmarshal(body, &enc) != nil || !enc.Enc.Valid() {
 		fail(w, http.StatusBadRequest, "enc is not this device's signed encryption key")
 		return
 	}
@@ -916,6 +918,10 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, kid string) {
 	if !s.mayChange(w, r, kid, "approval") {
 		return
 	}
+	if len(req.Envelope.Payload) > maxDeviceBytes {
+		fail(w, http.StatusBadRequest, "the approval is too large")
+		return
+	}
 	p, err := envelope.Verify(req.Envelope, s.store.ActiveKey, envelope.Options{Aud: "*", Types: []string{envelope.TypeTrust}, Now: s.now(), AllowBroadcast: true, Seen: s.cmdSeen})
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
@@ -924,6 +930,14 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, kid string) {
 	var body trustBody
 	if err := json.Unmarshal(p.Body, &body); err != nil {
 		fail(w, http.StatusBadRequest, "malformed device")
+		return
+	}
+	name := strings.TrimSpace(body.Device.Name)
+	if name == "" {
+		name = "device"
+	}
+	if utf8.RuneCountInString(name) > maxDeviceName {
+		fail(w, http.StatusBadRequest, "the name has more than 80 characters")
 		return
 	}
 	now := s.now().UnixMilli()
@@ -938,10 +952,7 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, kid string) {
 			return errors.New("the signed key, kind or strength is not the one that registered")
 		}
 		d.State = Active
-		d.Name = strings.TrimSpace(body.Device.Name)
-		if d.Name == "" {
-			d.Name = "device"
-		}
+		d.Name = name
 		d.ApprovedAt = now
 		d.ApprovedBy = kid
 		env := req.Envelope
@@ -949,6 +960,10 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, kid string) {
 		d.PairUntil = 0
 		return nil
 	})
+	if errors.Is(err, ErrFull) {
+		fail(w, http.StatusInsufficientStorage, "too many devices are in: take out those that are not used any more, or that you do not know")
+		return
+	}
 	if err != nil {
 		status := http.StatusConflict
 		if errors.Is(err, errNotFound) {
@@ -975,6 +990,10 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 	}
 	if req.Envelope.Kid != kid {
 		fail(w, http.StatusForbidden, "sign with this device's own key")
+		return
+	}
+	if len(req.Envelope.Payload) > maxDeviceBytes {
+		fail(w, http.StatusBadRequest, "the revocation is too large")
 		return
 	}
 	p, err := envelope.Verify(req.Envelope, s.store.ActiveKey, envelope.Options{Aud: "*", Types: []string{envelope.TypeRevoke}, Now: s.now(), AllowBroadcast: true, Seen: s.cmdSeen})
@@ -1010,7 +1029,7 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 		fail(w, http.StatusInternalServerError, "could not save")
 		return
 	}
-	// Their sessions and streams end now, and what they have begun.
+	// Their sessions and streams end now, and what they have begun; their commands go to nobody any more.
 	gone := map[string]bool{body.Kid: true}
 	for _, k := range taken {
 		gone[k] = true
@@ -1022,6 +1041,7 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 		}
 	}
 	s.endRequests(requestOf(r), func(q *request) bool { return gone[q.kid] })
+	s.dropCommandsOf(gone)
 	s.mu.Unlock()
 	// The others hear of it before anything else is written.
 	for k := range gone {

@@ -10,6 +10,7 @@ import (
 // document stays, and a request is refused (507) when nothing older is left to drop.
 
 type quota struct {
+	devices    int // in the list, but for those that wait for approval
 	projects   int // in all
 	projectsOf int // made by one device
 	events     int // of a project
@@ -28,6 +29,7 @@ type quota struct {
 
 // An event takes about 150 bytes of memory, a revision less: 60 MB in all at most.
 var defaultQuota = quota{
+	devices:  500,
 	projects: 200, projectsOf: 100,
 	events: 50_000, allEvents: 400_000, eventBytes: 64 << 20,
 	docs: 16, docBytes: 32 << 20,
