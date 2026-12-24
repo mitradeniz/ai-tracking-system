@@ -349,7 +349,41 @@ On 24 December 2026, with a hub, a tracker and an app window of their own on one
 | A project folder made to do harm | the project's information gave nothing away and ran nothing. The app itself could be made to touch files outside the folder: closed, with tests ([the rule](../../SECURITY.md)) |
 | A chat with *Edit files* leaving something in the shared git folder that runs later (25 December 2026; the real Codex 0.169, and for DeepSeek its sandbox without its AI) | closed for a worktree, with tests; what stays open with DeepSeek is in [the rule](../../SECURITY.md) |
 
-Not tried: two real computers, the phone's app, a server with its proxy, Windows and Linux, and an attack that goes on for days.
+Not tried: two real computers, a server with its proxy, Windows and Linux, and an attack that goes on for days.
+
+### The phone tried as an attacker
+
+On 25 December 2026, the release build (0.3.0) on an Android 15 emulator, with a trial hub and a trial computer. Never on a phone in use or a real hub.
+The build was signed with Android's test key. To get behind TLS and into the app's own folder, two copies of it were used that differ
+only in the manifest: one trusts a trial certificate, the other can also be debugged.
+
+| tried | outcome |
+|-------|---------|
+| Keys, passwords, addresses of servers and folders of the builder in the APK | none; only the example address `https://hub.example.com` |
+| Debugging it, reading its folder through `run-as` | refused |
+| Its service, its receiver, its files' provider, called from outside; the try-out screens | refused, or not there. Only the app's start can be called, and a library's receiver that Android keeps for `adb` |
+| A link or an intent of another app, also with nonsense and 3000 characters | opens a task's page at most; nothing is sent, answered or approved |
+| Android's backup, also set to "from phone to phone" | refused; a copy of the app with backup allowed was taken, so the test would have shown it |
+| A hub without encryption (`http://`), a false certificate in between | no connection, no word of the app in it |
+| Getting the keys out with the app's own rights | not exportable |
+| Signing with the fingerprint key without a finger, with the app's own rights | refused by Android's Keystore; after one more finger was added the key signs nothing any more |
+| Words of the plan, names and tokens in the app's folder and in the system's log | none; what is kept of documents is as the hub has it, closed |
+| A picture of the page before the fingerprint, the list of recent apps, the lock screen | black, empty, and nothing of the app |
+| A hub that is not honest: 21 kinds of answers and events, among them nested 4 million deep, a compressed one of 900 MB, redirects, nonsense, 5000 projects | the app went on, **but for one kind: see below** |
+| Harmful text in *Project info*: signs that turn the writing round or cannot be seen, HTML, links, 3000 characters, names of 400 | plain text, cut, addresses covered; names that are not whole are left out |
+
+Found:
+
+| weight | what | now |
+|--------|------|-----|
+| medium | **A hub could end the app** within half a minute after it was opened: an answer within the size limit, made of millions of `{}`, took all memory. Nothing could be read or signed that way, but the phone was of no use | closed: the parts of an answer and of an event are counted before it is read (`MAX_PARTS` in `Hub.kt`), with tests |
+| low | The keys that a hub gave were kept on the phone also when they opened nothing, up to 9 MB for each project | closed, with a test: only those that open are kept |
+| low | Android shows for a moment what was just copied; so it did with a chat's text | closed, with a test: marked as private, Android 13 and newer shows dots |
+| low | A task's page and the chat can be photographed, and stand in the list of recent apps | open, as said [above](#the-phones-two-keys): only the page before the fingerprint is kept from pictures |
+| low | A hub can keep the phone busy with events without an end, which costs battery | open: whoever runs the hub can do that; taking the hub out of the phone ends it |
+
+Only a real phone can show: keys in secure hardware (the emulator has none), a real fingerprint reader, a maker's own way of moving
+apps to a new phone, its own lock screen and list of recent apps, and what a phone with root gives away.
 
 ## Changing a chat's access from the phone
 
