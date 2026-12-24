@@ -31,6 +31,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Security
 
+- Phone: **a hub that means harm can no longer end the app.** An answer made of millions of tiny parts took all its memory. The phone also keeps no keys that open nothing, and Android no longer shows a chat's text when you copy it. [What was tried on the phone](docs/cloud/security.md#the-phone-tried-as-an-attacker)
 - **A Codex or DeepSeek chat in a git worktree can commit, and no longer change the repository's hooks and settings.** It got the whole shared `.git` folder; now it gets what a commit needs. Commits in a worktree also work again with Codex 0.169, which refused them. What is lost, and what DeepSeek's sandbox cannot guard, is in [agent-runners.md](docs/agent-runners.md#commits-in-a-worktree) and [SECURITY.md](SECURITY.md).
 - **What lies in a project's folder can no longer make the app touch files outside it.** The inbox for report files is always inside the project's repository, no link is followed, and files that were read are put away as `<name>.json.txt`. A chat with limited access gets a shared git folder only when that folder names the chat's folder too. **Update before you open a project somebody else made.**
 - Project info: a workflow file of more than 64 KB is named and not read, so that a very long one does not hold up the app.
@@ -38,6 +39,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **A chat closes only its own Terminal window when its task is done.** It looked for the window by the terminal's name, which macOS gives out again: with an older, ended window still open it could close that one, and its own stayed on the screen, looking frozen. It now learns its own window while it runs, closes no window when it is not sure, and asks again when Terminal answers late. *Show window* no longer brings such an ended window to the front either.
+- **A chat whose session ends by itself goes on by itself.** When its Terminal window is still there, nobody closed it: a new window opens on the same conversation, once an hour at most. The second time, the task waits for you and says why. What you closed or stopped is not opened again.
+- Chats are told to end only processes they started, by their id, and never by a pattern such as `pkill -f`: that could end the sessions of other chats.
 - Cloud: **a Mac set to "Only as a backup" gives your projects back.** It took them over when your main Mac was off, and then kept them until it was closed itself. Now it hands a project back once a Mac set to "This one first" has been there again for half a minute and has read what happened meanwhile. Chats at work on the backup work on, no task starts twice, and a Mac that comes and goes gets a project at most every ten minutes. Both Macs need this version; the server does not have to be updated.
 - Cloud: two Macs no longer both take themselves for the one that manages a project in the first moments after they connect.
 - `aitrack` (`aitrack serve`, `aitrack cloud …`) starts again: since *Project info* was added, the built command ended with an error.

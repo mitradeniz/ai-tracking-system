@@ -184,6 +184,9 @@ export function untilText(until: number): string {
   return d.toLocaleString(undefined, today ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+/** The end of the tracker's reason for a task whose Terminal window is gone. */
+const WINDOW_GONE = " Reply to go on (a new window continues the same conversation), send it again, or settle it if its work is done.";
+
 /** Reasons the tracker writes itself, shown in the UI language. Any other is a chat's own words, also one that only begins like these: it stays as it is. */
 export function localReason(reason: string, t: T): string {
   const limit = parseLimitReason(reason);
@@ -196,6 +199,12 @@ export function localReason(reason: string, t: T): string {
   if (reason.startsWith(unread)) return t("run_reason_unreadReport", { why: reason.slice(unread.length) });
   const watched = /^It watched ([\s\S]*) until (\d\d:\d\d) and has not gone on since\.$/.exec(reason);
   if (watched) return t("run_reason_watchedOut", { what: watched[1]!, time: watched[2]! });
+  // Only with the tracker's own end to it: a chat may write a sentence that begins like this.
+  if (reason.endsWith(WINDOW_GONE)) {
+    const twice = / It was opened again by itself less than an hour ago, so not once more\. Reply to go on/.test(reason);
+    if (twice) return t("run_reason_windowTwice");
+    if (reason.startsWith("Its Terminal window closed while it was at work on it, before it reported. Reply")) return t("run_reason_windowClosed");
+  }
   if (DEEPSEEK_NO_KEY.test(reason)) return t("err_deepseekKey");
   return reason;
 }
@@ -356,6 +365,7 @@ export function localMessage(message: string, t: T): string {
   if (m) return t(m[1] === "from the app" ? "msg_withYou_app" : "msg_withYou_window");
   if (message.startsWith("You asked its chat how it goes: the manager leaves this task alone")) return t("msg_askedStatus");
   if (message.startsWith("It did not go on in its Terminal window after all")) return t("msg_didNotGoOn");
+  if (message.startsWith("Its session ended by itself while it was at work, and its window was still there: the tracker opened")) return t("msg_openedAgain");
   m = /^Handed back to the manager(?: \((you said so to its chat|you asked the manager)\))?\.$/.exec(message);
   if (m) return t(m[1] === "you said so to its chat" ? "msg_handedBack_chat" : m[1] ? "msg_handedBack_manager" : "msg_handedBack");
   m = /^Manager: moved to (\S+)(?: — ([\s\S]*))?$/.exec(message);
