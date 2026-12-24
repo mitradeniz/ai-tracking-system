@@ -1,4 +1,4 @@
-/** The website (site/): two languages, no contact address, one script that asks and keeps nothing, nothing from other servers, no prices, and what a server and a shared link need. */
+/** The website (site/): twelve languages, no contact address, one script that asks and keeps nothing, nothing from other servers, no prices, and what a server and a shared link need. */
 
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
@@ -8,7 +8,11 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const PAGES = ["index.html", "tr/index.html"];
+const KEYS = ["en", "tr", "es", "zh", "hi", "ar", "pt", "fr", "de", "ru", "ja", "ko"];
+const folder = (key: string) => (key === "en" ? "" : `${key}/`);
+const PAGES = KEYS.map((k) => `${folder(k)}index.html`);
+type Words = { lang: string; dir: string; name: string; locale: string; hero: { head: string[] } };
+const languages = async () => ((await import(path.join(repo, "site/texts.mjs"))) as { languages: Record<string, Words> }).languages;
 
 describe.skipIf(process.platform === "win32")("the website", () => {
   let dir = "";
@@ -49,7 +53,7 @@ describe.skipIf(process.platform === "win32")("the website", () => {
     for (const p of PAGES) {
       const html = read(p);
       expect(html).not.toMatch(/<iframe|<form|<style|\son\w+=|style="/i);
-      expect(html.match(/<script[^]*?<\/script>/gi)).toEqual([`<script src="${p.startsWith("tr/") ? "../" : ""}site.js" defer></script>`]);
+      expect(html.match(/<script[^]*?<\/script>/gi)).toEqual([`<script src="${p === "index.html" ? "" : "../"}site.js" defer></script>`]);
       expect(html).toContain(`content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'"`);
       const loaded = [...html.matchAll(/<img[^>]* src="([^"]+)"|<link rel="(?:icon|apple-touch-icon|stylesheet)" href="([^"]+)"/g)].map((m) => m[1] ?? m[2]!);
       expect(loaded.length).toBeGreaterThan(9);
@@ -58,6 +62,11 @@ describe.skipIf(process.platform === "win32")("the website", () => {
       for (const [, file, w, h] of html.matchAll(/<img[^>]* src="([^"]+\.png)" width="(\d+)" height="(\d+)"/g)) expect(size(path.join(path.dirname(p), file!)), file).toEqual([Number(w), Number(h)]);
       const ids = new Set([...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));
       for (const [, to] of html.matchAll(/<a[^>]* href="#([^"]+)"/g)) expect(ids, p).toContain(to);
+      // Every language is one click away from every page, and the page says which one it is.
+      const menu = [...html.matchAll(/<a href="([^"]+)" lang="[^"]+" hreflang="[^"]+" dir="(?:ltr|rtl)" data-key="(\w+)"( aria-current="page")?>/g)];
+      expect(menu.map((m) => m[2])).toEqual(KEYS);
+      for (const [, to, key] of menu) expect(path.join(path.dirname(p), to!)).toBe(`${folder(key!)}index.html`);
+      expect(menu.filter((m) => m[3]).map((m) => `${folder(m[2]!)}index.html`)).toEqual([p]);
       for (const [, to] of html.matchAll(/<a[^>]* href="(https?:[^"]+)"/g)) expect(to).toMatch(/^https:\/\/github\.com\/mitradeniz\/ai-tracking-system(\/|$)/);
       // Files that the page sends to on GitHub: all on the one branch that build.mjs names, and there.
       const branch = /^const BRANCH = "(main|cloud)";$/m.exec(readFileSync(path.join(repo, "site/build.mjs"), "utf8"))![1]!;
@@ -121,35 +130,43 @@ describe.skipIf(process.platform === "win32")("the website", () => {
     }
   });
 
-  it("gives a shared link its own title, words and picture in each language", () => {
+  it("gives a shared link its own title, words and picture in each language", async () => {
     build();
-    for (const [p, lang, url] of [["index.html", "en", ""], ["tr/index.html", "tr", "tr/"]] as const) {
-      const html = read(p);
+    const all = await languages();
+    expect(Object.keys(all)).toEqual(KEYS);
+    for (const key of KEYS) {
+      const [html, url, t] = [read(`${folder(key)}index.html`), folder(key), all[key]!];
+      expect(html).toContain(`<html lang="${t.lang}" dir="${key === "ar" ? "rtl" : "ltr"}">`);
       const meta = (name: string) => new RegExp(`<meta (?:name|property)="${name}" content="([^"]+)">`).exec(html)?.[1];
       expect(meta("og:title")).toBe(/<title>([^<]+)</.exec(html)![1]);
       expect(meta("og:description")).toBe(meta("description"));
       expect(meta("og:url")).toBe(`https://aitrackingsystem.com/${url}`);
       expect(html).toContain(`<link rel="canonical" href="https://aitrackingsystem.com/${url}">`);
-      expect(meta("og:image")).toBe(`https://aitrackingsystem.com/share-${lang}.png`);
-      expect(size(`share-${lang}.png`)).toEqual([Number(meta("og:image:width")), Number(meta("og:image:height"))]);
-      for (const l of ["en", "tr", "x-default"]) expect(html).toContain(`<link rel="alternate" hreflang="${l}" href="https://aitrackingsystem.com/${l === "tr" ? "tr/" : ""}">`);
+      expect(meta("og:image")).toBe(`https://aitrackingsystem.com/share-${key}.png`);
+      expect(size(`share-${key}.png`)).toEqual([Number(meta("og:image:width")), Number(meta("og:image:height"))]);
+      expect(meta("og:locale")).toBe(t.locale);
+      expect([...html.matchAll(/<link rel="alternate" hreflang="([^"]+)" href="https:\/\/aitrackingsystem\.com\/([^"]*)">/g)].map((m) => [m[1], m[2]])).toEqual([...KEYS.map((k) => [all[k]!.lang, folder(k)]), ["x-default", ""]]);
     }
     // The words on the pictures come from share.html, which has them once more.
     const drawn = readFileSync(path.join(repo, "site/share.html"), "utf8");
-    for (const p of PAGES) for (const line of /<h1>(.+?)<\/h1>/.exec(read(p))![1]!.split(/<[^>]+>/).filter((x) => x.trim())) expect(drawn).toContain(`<span>${line.trim()}</span>`);
+    for (const key of KEYS) {
+      const card = new RegExp(`<div class="card" id="${key}"[^]*?<h1>(.+?)</h1>`).exec(drawn)?.[1];
+      expect(card, key).toBe(all[key]!.hero.head.map((line) => `<span>${line}</span>`).join(""));
+      expect(read(`${folder(key)}index.html`)).toContain(`<h1>${all[key]!.hero.head.map((line) => `<span>${line}</span>`).join(" ")}</h1>`);
+    }
     expect(there("share.html")).toBe(false);
   });
 
-  it("has what a server needs: both pages for search engines, and a page for a wrong address", () => {
+  it("has what a server needs: all pages for search engines, and a page for a wrong address", () => {
     expect(build("--publish").status).toBe(0);
     expect(read("robots.txt")).toBe("User-agent: *\nAllow: /\n\nSitemap: https://aitrackingsystem.com/sitemap.xml\n");
-    expect([...read("sitemap.xml").matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1])).toEqual(["https://aitrackingsystem.com/", "https://aitrackingsystem.com/tr/"]);
+    expect([...read("sitemap.xml").matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1])).toEqual(KEYS.map((k) => `https://aitrackingsystem.com/${folder(k)}`));
     const lost = read("404.html");
     expect(lost).toContain('<meta name="robots" content="noindex">');
     expect(lost).not.toMatch(/<script|<style|style="/i);
     // It is shown for an address in any folder, so nothing in it may start from where it is.
     const uses = [...lost.matchAll(/ (?:src|href)="([^"]+)"/g)].map((m) => m[1]!);
-    expect(uses).toEqual(expect.arrayContaining(["/", "/tr/", "/style.css", "/logo.svg", "/icon.svg"]));
+    expect(uses).toEqual(expect.arrayContaining([...KEYS.map((k) => `/${folder(k)}`), "/style.css", "/logo.svg", "/icon.svg"]));
     for (const to of uses) {
       expect(to).toMatch(/^\//);
       expect(there(to.endsWith("/") ? `${to}index.html` : to), to).toBe(true);
@@ -160,10 +177,19 @@ describe.skipIf(process.platform === "win32")("the website", () => {
     for (const p of PAGES) expect(read(p)).not.toContain('index.html"');
   });
 
-  it("says the same in both languages, and names no price", async () => {
-    const { en, tr } = (await import(path.join(repo, "site/texts.mjs"))) as { en: object; tr: object };
+  it("says the same in every language, and names no price", async () => {
+    const all = await languages();
     const shape = (v: unknown): unknown => (typeof v === "string" ? (/^T-\d+$/.test(v) ? v : "text") : typeof v !== "object" ? v : Array.isArray(v) ? v.map(shape) : Object.fromEntries(Object.entries(v as object).map(([k, x]) => [k, shape(x)])));
-    expect(shape(tr)).toEqual(shape(en));
-    expect(JSON.stringify([en, tr])).not.toMatch(/[$€₺]|\b(price|pay|paid|payment|subscri\w+|for free|buy|fiyat\w*|ücret\w*|öde(me|n|y)\w*|abone\w*|satın)\b/i);
+    /** What must be the same everywhere: versions, ports, ids. */
+    const facts = (v: unknown) => [...new Set(JSON.stringify(v).match(/macOS 13|Windows 10|Android 12|Node\.js 22\.12|Ubuntu 24\.04|JDK 17|37\.1|AES-256-GCM|127\.0\.0\.1|0\.3\.0|FSL-1\.1-ALv2|exe\b|AppImage/g))].sort();
+    expect(facts(all.en)).toHaveLength(13);
+    for (const key of KEYS) {
+      expect(shape(all[key]), key).toEqual(shape(all.en));
+      expect(facts(all[key]), key).toEqual(facts(all.en));
+      // The terminal knows its commands by these names in every language.
+      expect(JSON.stringify(all[key]), key).toContain("manifesto · needs · play · hub · guide · ra · stop · lang · whoami · sudo · clear");
+    }
+    expect(JSON.stringify(all)).not.toMatch(/gratis|gratuit|kostenlos|grátis|precio|preço|бесплатн|免费|価格|無料|무료|مجان|मुफ़्त/i);
+    expect(JSON.stringify([all.en, all.tr])).not.toMatch(/[$€₺]|\b(price|pay|paid|payment|subscri\w+|for free|buy|fiyat\w*|ücret\w*|öde(me|n|y)\w*|abone\w*|satın)\b/i);
   });
 });
