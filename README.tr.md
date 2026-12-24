@@ -169,6 +169,7 @@ Ayrıntı: [docs/agent-runners.md → The manager](docs/agent-runners.md#the-man
 
 | Gerekenler | Neden |
 | --- | --- |
+| **macOS 13, Windows 10** ya da yenisi, ya da 64 bit **Linux** masaüstü | Uygulama orada çalışır. |
 | **Node.js 22.12+** | Uygulamayı derlemek için. Kurulan uygulamanın ihtiyacı yok. |
 | **git** | Klonlamak ve güncellemek için. macOS'te: `xcode-select --install`. |
 | Bir yapay zekâ CLI'ı *(isteğe bağlı)* | Kendi kendine çalışan sohbetler için oturum açılmış `codex`, `claude`, `copilot` ya da `gemini`. Yoksa sohbetler kopyala-yapıştırla çalışır. |
