@@ -3,8 +3,8 @@
 // gemini, cursor, dsh, agy, text) and FAKE_SCENARIO what the agent does (done, ask, fail, sleep, hang: leaves a command in the background and waits, wait: blocked until FAKE_WAIT is done,
 // followups: done with work left for later, askonce: asks first and finishes after a reply, limit / limitonce: the
 // plan's usage limit is used up, always or until told to go on). A manager or plan-integration prompt is answered with FAKE_MANAGER_ANSWER
-// or FAKE_PLAN_ANSWER.
-import { appendFileSync } from "node:fs";
+// or FAKE_PLAN_ANSWER. FAKE_UNTIL names a file: the agent is at work until it is there (a minute at most).
+import { appendFileSync, existsSync } from "node:fs";
 
 const args = process.argv.slice(2);
 // `claude --help`: lists auto mode among the permission modes when FAKE_AUTO is set.
@@ -84,6 +84,7 @@ const final =
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 
+if (process.env.FAKE_UNTIL) for (let i = 0; i < 600 && !existsSync(process.env.FAKE_UNTIL); i += 1) await new Promise((r) => setTimeout(r, 100));
 if (scenario === "sleep") await new Promise((r) => setTimeout(r, 30_000));
 // hang: a chat that leaves a command in the background and waits, saying nothing (the manager still answers).
 if (scenario === "hang" && !role) {

@@ -8,6 +8,7 @@ import { boxJson, deviceCode, deviceId, encKeyRecord, exportPublicJwk, generateD
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { startServer } from "../src/index.ts";
 import { CloudAdmin } from "../src/cloud/admin.ts";
+import { Handover } from "../src/cloud/handover.ts";
 import { Lead } from "../src/cloud/lead.ts";
 import { CloudNode, CommandRunner, DEFAULT_POLICY, deviceKey, HubError, NodeFiles, readPolicy, TrustStore, type HubDevice, type NodeActions } from "../src/cloud/node.ts";
 import { Refusal } from "../src/cloud/tasks.ts";
@@ -790,6 +791,180 @@ describe("which computer manages a project", () => {
     expect(first.leads("p")).toBe(false);
     await pass(other, 40_000, second);
     expect(second.leads("p")).toBe(true);
+  });
+
+  /** Computers with a lease each and the way back from a backup, on one hub; each knows the others and what they did. */
+  const team = async (hub: FakeHub, roles: Record<string, "first" | "backup" | "never">) => {
+    const all: Record<string, { lead: Lead; hand: Handover; quiet: boolean; knows: boolean; gave: string[] }> = {};
+    for (const [me, role] of Object.entries(roles)) {
+      const mine = lead(hub, me, role);
+      const c = { lead: mine, hand: undefined as unknown as Handover, quiet: true, knows: true, gave: [] as string[] };
+      c.hand = new Handover(
+        {
+          role: () => role,
+          holder: (p) => (mine.state(p).here ? undefined : mine.state(p).holder),
+          ready: () => c.knows,
+          ask: async (to, p) => {
+            if (hub.down.has(me) || hub.down.has(to)) return null;
+            return all[to]!.hand.wanted(p).then((detail) => ({ ok: true, detail }), (e: Refusal) => ({ ok: false, detail: e.message, code: e.code }));
+          },
+          look: () => mine.tick(["p"]),
+          holds: (p) => mine.holds(p),
+          quiet: () => c.quiet,
+          give: async (p) => (await mine.give(p)) && c.gave.push(String(hub.now)) > 0,
+        },
+        () => hub.now,
+      );
+      all[me] = c;
+    }
+    const here = () => Object.keys(all).filter((k) => all[k]!.lead.leads("p"));
+    /** Time goes by for all that are on; never do two manage at once. Who managed, one after the other. */
+    const go = async (ms: number, ...off: string[]) => {
+      const was: string[] = [];
+      for (let t = 0; t < ms; t += 10_000) {
+        hub.now += 10_000;
+        for (const [k, c] of Object.entries(all)) {
+          if (off.includes(k)) continue;
+          await c.lead.tick(["p"]);
+          await c.hand.settle("p");
+          await c.hand.want(["p"]);
+          expect(here().length, `${here().join()} at ${hub.now}`).toBeLessThanOrEqual(1);
+          const now = here()[0];
+          if (now && was.at(-1) !== now) was.push(now);
+        }
+      }
+      return was;
+    };
+    // Each asks the hub as soon as it is connected, and knows of the others.
+    for (let i = 0; i < 2; i += 1) for (const c of Object.values(all)) await c.lead.tick(["p"]);
+    return { all, go, here };
+  };
+
+  it("does not think it is alone while it asks who has the project, nor beside another backup that is new too", async () => {
+    const hub = new FakeHub();
+    const b = lead(hub, "b", "backup");
+    await pass(hub, 40_000, b);
+    const client = hub.client("a");
+    const seen: boolean[] = [];
+    const a: Lead = new Lead({ call: async <T,>(method: string, p: string): Promise<T> => (seen.push(a.leads("p")), client.call<T>(method, p)) }, "a", path.join(dir, "lead-asks.json"), () => "first", () => undefined, { wall: () => hub.now, steady: () => hub.now });
+    await a.tick(["p"]);
+    expect([seen, a.state("p")]).toEqual([[false, false], { here: false, holder: "b" }]);
+    // Two backups that nobody knows of yet, on a hub where the project is free: one of them has it, after its time.
+    const other = new FakeHub();
+    const two = [lead(other, "c", "backup"), lead(other, "d", "backup")];
+    for (let i = 0; i < 6; i += 1) {
+      for (const l of two) {
+        await l.tick(["p"]);
+        expect(two.filter((x) => x.leads("p")).length, `at ${i}`).toBeLessThanOrEqual(1);
+      }
+      other.now += 10_000;
+    }
+    expect(two.filter((x) => x.leads("p"))).toHaveLength(1);
+  });
+
+  it("goes back from a backup to the computer that manages first, once that one stays and knows what happened", async () => {
+    const hub = new FakeHub();
+    const { all, go, here } = await team(hub, { first: "first", backup: "backup" });
+    await go(20_000);
+    expect(here()).toEqual(["first"]);
+    // Its lease runs out first, then the backup waits its time.
+    expect(await go(120_000, "first")).toEqual(["first", "backup"]);
+    // It is there again, and does not know everything yet: the backup goes on, however long that takes.
+    all.first!.hand.connected();
+    all.first!.knows = false;
+    expect(await go(600_000)).toEqual(["backup"]);
+    all.first!.knows = true;
+    // Not in the middle of something, and then without being asked again.
+    all.backup!.quiet = false;
+    expect(await go(60_000)).toEqual(["backup"]);
+    all.backup!.quiet = true;
+    expect(await all.backup!.hand.settle("p")).toBe(true);
+    expect(await go(20_000)).toEqual(["first"]);
+    expect(await go(3_600_000)).toEqual(["first"]);
+    expect(all.backup!.gave).toHaveLength(1);
+  });
+
+  it("does not ask before it was there for half a minute", async () => {
+    const hub = new FakeHub();
+    const { all, go } = await team(hub, { first: "first", backup: "backup" });
+    await go(60_000, "first");
+    all.first!.hand.connected();
+    expect(await go(20_000)).toEqual(["backup"]);
+    expect(await go(10_000)).toEqual(["first"]);
+  });
+
+  it("does not go to and fro: not between two backups or two that manage first, and not with one that comes and goes", async () => {
+    for (const roles of [{ a: "backup", b: "backup" }, { a: "first", b: "first" }, { a: "backup", b: "never" }] as const) {
+      const { all, go } = await team(new FakeHub(), roles);
+      expect(await go(4 * 3_600_000), JSON.stringify(roles)).toHaveLength(1);
+      expect([all.a!.gave, all.b!.gave]).toEqual([[], []]);
+    }
+    // One that manages first is there for a minute and gone for a minute, for two hours: it gets the project at most every ten minutes.
+    const { all, go } = await team(new FakeHub(), { first: "first", backup: "backup" });
+    for (let i = 0; i < 60; i += 1) {
+      await go(60_000, "first");
+      all.first!.hand.connected();
+      await go(60_000);
+    }
+    const { gave } = all.backup!;
+    expect(gave.length).toBeGreaterThan(1);
+    for (let i = 1; i < gave.length; i += 1) expect(Number(gave[i]) - Number(gave[i - 1])).toBeGreaterThanOrEqual(600_000);
+  });
+
+  it("asks one that does not do this only once an hour, and another one at once", async () => {
+    const now = { at: 1_000_000 };
+    const asked: string[] = [];
+    let holder = "old";
+    const hand = new Handover(
+      { role: () => "first", holder: () => holder, ready: () => true, ask: async (to) => (asked.push(to), { ok: false, detail: "not a command this app knows", code: "invalid" }), look: async () => undefined, holds: () => false, quiet: () => true, give: async () => false },
+      () => now.at,
+    );
+    for (let i = 0; i < 180; i += 1) {
+      now.at += 10_000;
+      await hand.want(["p"]);
+    }
+    expect(asked).toEqual(["old"]);
+    holder = "other";
+    await hand.want(["p"]);
+    expect(asked).toEqual(["old", "other"]);
+  });
+
+  it("has it again when nobody takes it, and when the hub did not hear that it was let go", async () => {
+    const hub = new FakeHub();
+    const [first, backup] = [lead(hub, "first"), lead(hub, "backup", "backup")];
+    await pass(hub, 40_000, backup);
+    // One that manages first gives nothing away, nor one that has nothing.
+    expect(await first.give("p")).toBe(false);
+    expect(await backup.give("p")).toBe(true);
+    expect(backup.state("p")).toEqual({ here: false, waiting: true });
+    await pass(hub, 10_000, backup);
+    expect(backup.leads("p")).toBe(false);
+    await pass(hub, 20_000, backup);
+    expect(backup.leads("p")).toBe(true);
+    // Letting go while a renewal is still on its way: it is not taken again behind its back.
+    const client = hub.client("slow");
+    const slow = new Lead(
+      { call: async <T,>(method: string, p: string): Promise<T> => (method === "POST" && (await new Promise((r) => setTimeout(r, 30))), client.call<T>(method, p)) },
+      "slow", path.join(dir, "lead-slow.json"), () => "backup", () => undefined, { wall: () => hub.now, steady: () => hub.now },
+    );
+    await backup.leave();
+    await pass(hub, 40_000, slow);
+    expect(slow.holds("p")).toBe(true);
+    const [, gave] = await Promise.all([slow.tick(["p"]), slow.give("p")]);
+    expect([gave, hub.lease.holder, slow.leads("p")]).toEqual([true, "", false]);
+    await pass(hub, 30_000, backup);
+    hub.down.add("backup");
+    expect(await backup.give("p")).toBe(false);
+    expect(backup.leads("p")).toBe(false);
+    hub.down.clear();
+    await pass(hub, 10_000, backup, first);
+    expect([backup.leads("p"), first.leads("p")]).toEqual([true, false]);
+    // Also not when it has it.
+    await backup.leave();
+    await first.tick(["p"]);
+    expect(first.holds("p")).toBe(true);
+    expect(await first.give("p")).toBe(false);
+    expect(first.holds("p")).toBe(true);
   });
 });
 

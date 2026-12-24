@@ -84,6 +84,7 @@ import { Others } from "./others.ts";
 import { Plans, type PlanChoice, type PlanFiles, type PlanQuestion, type PlanTrouble } from "./plans.ts";
 import { deviceKey, moveKeys, type DeviceKey } from "./device-key.ts";
 import { openKeychain, type SecretStore } from "./keychain.ts";
+import { Handover } from "./handover.ts";
 import { lastRole, Lead, LEAD_ROLES, RENEW_MS, type LeadRole, type LeadState } from "./lead.ts";
 import { NotTakenError, Refusal, type TaskActions } from "./tasks.ts";
 import { isComputer, plainName, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
@@ -143,7 +144,7 @@ const FIRST_ACTIONS: CommandAction[] = ["ping", "task.run", "task.reply", "task.
 
 /** Without a policy file: every low action. "access.set" only for who names it in the file. */
 export const DEFAULT_POLICY: Policy = {
-  allow: [...FIRST_ACTIONS, "task.answer", "task.show", "task.later", "task.stop", "task.take", "task.decide", "project.refresh"],
+  allow: [...FIRST_ACTIONS, "task.answer", "task.show", "task.later", "task.stop", "task.take", "task.decide", "project.refresh", "project.handover"],
 };
 
 /**
@@ -219,6 +220,8 @@ export interface NodeActions {
    * fails when it must not. Left out: this computer takes none.
    */
   take?(key: string, args: TakeArgs, here: Here, told: () => Promise<void>): Promise<string>;
+  /** Whether nothing is under way in a project that only the computer that manages it does: a look of the manager, giving out tasks. Left out: never anything. */
+  quiet?(key: string): boolean;
   /** The tasks for chats on other computers. Left out: none are sent. */
   shop?: Shop;
 }
@@ -671,6 +674,8 @@ export class CommandRunner {
     private readonly take?: (project: { key: string; hubId: string }, args: TakeArgs, from: string) => Promise<string>,
     /** Whether that computer manages the project now. Left out: no other one does, and no manager elsewhere answers a chat here. */
     private readonly managedBy: (hubId: string, kid: string) => Promise<boolean> = async () => false,
+    /** Another computer wants to manage the project in place of this one (handover.ts). Left out: it does not get it. */
+    private readonly handOver?: (hubId: string) => Promise<string>,
   ) {}
 
   /** The images of a message: the ones it already had, by their id, and new ones, taken from the hub. */
@@ -825,6 +830,14 @@ export class CommandRunner {
           if (!args) throw new Refusal("invalid", "task.take takes a task and a chat, and nothing else");
           if (!this.take) throw new Refusal("refused", "this computer takes no tasks from others");
           return { ...base, ok: true, detail: await this.take(local, args, v.kid) };
+        }
+        case "project.handover": {
+          // Only one of the person's computers can manage a project.
+          if (!isComputer(this.trust.get(v.kid))) throw new Refusal("refused", "only another computer of the person manages a project");
+          if (Object.keys(cmd.args ?? {}).length) throw new Refusal("invalid", "project.handover takes the project, and nothing else");
+          if (!this.handOver) throw new Refusal("refused", "this computer gives no project away");
+          // Not waited for here either: the hub is told what happened before that.
+          return { ...base, ok: true, detail: "it is being given", later: this.handOver(cmd.project).then((detail) => ({ ...base, ok: true, detail }), failed) };
         }
         case "project.refresh": {
           if (!isRefreshCommand(cmd.args)) throw new Refusal("invalid", "project.refresh takes the project, and nothing else");
@@ -1025,6 +1038,8 @@ const ASKS = "what the chats on other computers ask";
 const PONG_MS = 8_000;
 const ANSWER_MS = 60_000;
 const ANSWERED_MS = 45_000;
+/** How long another computer may take the wish to have a project from it. */
+const HANDOVER_MS = 20_000;
 
 /** What became of a command, until the hub has it. */
 interface Answer {
@@ -1106,6 +1121,9 @@ export class CloudNode {
   /** The content key used last per project, for a moment: many events are closed in a row. */
   private warm = new Map<string, { key: ContentKey; until: number }>();
   private leadTimer: NodeJS.Timeout | null = null;
+  /** The projects that go from a backup to a computer that manages first; those that this one is letting go. */
+  readonly handover: Handover;
+  private readonly leaving = new Set<string>();
   /** What did not reach the hub, until it is tried again; and what was told about each. */
   private readonly held = new Set<string>();
   private readonly said = new Map<string, string>();
@@ -1156,6 +1174,19 @@ export class CloudNode {
   ) {
     this.pace = { ...PACE, ...pace };
     this.trust = new TrustStore(files.trust);
+    this.handover = new Handover({
+      role: () => this.config.lead ?? "first",
+      holder: (p) => {
+        const { here, holder } = this.leadState(p);
+        return !here && holder && isComputer(this.trust.get(holder)) ? holder : undefined;
+      },
+      ready: (p) => this.knowsAll(p),
+      ask: (to, p) => this.ask(to, p, "project.handover", undefined, HANDOVER_MS),
+      look: () => this.leadTick(),
+      holds: (p) => this.connected && this.leadState(p).here && this.lead.holds(p),
+      quiet: (p) => this.quiet(p),
+      give: (p) => this.give(p),
+    });
     if (actions.plans) {
       this.plans = new Plans(files.plans, actions.plans, log);
       this.plans.onChange = () => this.onComputers();
@@ -1232,7 +1263,7 @@ export class CloudNode {
       computers: () => this.trust.list().filter(isComputer).map((k) => k.kid),
       takenOut: (kid) => this.trust.takenOut(kid),
     });
-    this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.leadState(p).here, this.client, async (kid) => (await this.registered(kid))?.jwk, this.actions.take && ((p, args, from) => this.takeTask(p, args, from)), (hubId, kid) => this.managedBy(hubId, kid)).remember(this.files.seen);
+    this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.leadState(p).here, this.client, async (kid) => (await this.registered(kid))?.jwk, this.actions.take && ((p, args, from) => this.takeTask(p, args, from)), (hubId, kid) => this.managedBy(hubId, kid), (hubId) => this.handover.wanted(hubId)).remember(this.files.seen);
     this.pusher = new EventPusher(this.client, this.files, this.eventsDir, (p, slot, seq, body) => this.seal(p, slot, seq, body));
     void this.loop();
     return true;
@@ -1348,7 +1379,38 @@ export class CloudNode {
   private leadState(hubId: string): LeadState {
     const s = this.lead.state(hubId);
     const behind = s.here && (this.connected || this.lead.holds(hubId)) && !this.caught.has(hubId) && Boolean(this.others?.computers().length) && this.projects().own.some((p) => p.hubId === hubId);
-    return behind ? { here: false, waiting: true } : s;
+    return behind || (s.here && this.leaving.has(hubId)) ? { here: false, waiting: true } : s;
+  }
+
+  /** Whether all that the others did and the newest plan are here: this computer could go on with the project where the one that has it stops. */
+  private knowsAll(hubId: string): boolean {
+    const p = this.projects().own.find((x) => x.hubId === hubId);
+    const { holder } = this.leadState(hubId);
+    return Boolean(p && holder && this.connected && !this.taking && this.caught.has(hubId) && !this.stale.has(hubId)) && !this.others?.missing(hubId).includes(holder!) && !this.plan(p!.key)?.trouble;
+  }
+
+  /** Nothing is under way in a project that only the computer that manages it does. */
+  private quiet(hubId: string): boolean {
+    return this.projects().own.some((p) => p.hubId === hubId && (this.actions.quiet?.(p.key) ?? true)) && !this.offers?.open(hubId);
+  }
+
+  /** From here on nothing starts by itself in a project. It goes only when the hub has all that happened here: whoever has it next goes by that. */
+  private async give(hubId: string): Promise<boolean> {
+    this.leaving.add(hubId);
+    try {
+      // The person may have begun something meanwhile.
+      if ((await this.hubHas(hubId)) && !this.held.has(`${hubId}/plan`) && this.quiet(hubId) && !this.stopped && (await this.lead.give(hubId))) return true;
+    } finally {
+      this.leaving.delete(hubId);
+    }
+    // It stays: what was not begun meanwhile is.
+    for (const p of this.projects().own) if (p.hubId === hubId) this.onLead(p.key);
+    return false;
+  }
+
+  /** Something here may be over: a project that another computer waits for can go. */
+  settled(): void {
+    if (this.connected && !this.stopped) for (const p of this.projects().own) void this.handover.settle(p.hubId).catch(() => undefined);
   }
 
   private leadChanged(hubId: string): void {
@@ -1387,7 +1449,9 @@ export class CloudNode {
       this.here = await readHere(this.files.here);
       void this.takeAll()
         .then(() => this.lookWhoIsOn())
-        .then(() => this.offerAll());
+        .then(() => this.offerAll())
+        .then(() => (this.connected && !this.stopped ? this.handover.want(this.projects().own.map((p) => p.hubId)) : undefined));
+      this.settled();
       // Changed by hand, in its file: what goes out follows it.
       const policy = JSON.stringify(await policyIn(this.files.policy));
       if (this.connected && this.policy !== undefined && policy !== this.policy) void this.pushAll().then(() => this.publishAll());
@@ -2046,6 +2110,7 @@ export class CloudNode {
         this.plans?.stale();
         this.askedOn.clear();
         this.connected = true;
+        this.handover.connected();
         this.lastError = this.lastProblem = undefined;
         this.held.clear();
         this.retryIn = RETRY_MS;
@@ -2155,7 +2220,7 @@ export class CloudNode {
     // A key does not belong in a log.
     if (secret) said.detail = "sent";
     // Another computer asks every minute whether this one is on, or for a free chat: nobody needs to read that.
-    const asks = outcome.action === "ping" || (outcome.action === "task.take" && outcome.code === "busy");
+    const asks = outcome.action === "ping" || ((outcome.action === "task.take" || outcome.action === "project.handover") && outcome.code === "busy");
     if (!asks || !this.others?.computers().includes(outcome.from ?? "")) await appendFile(this.files.log, JSON.stringify({ at: new Date().toISOString(), ...said }) + "\n", { mode: 0o600 }).catch(() => undefined);
     // The one who asked sees what became of it at once, not with the next change.
     if (outcome.ok && /^(?:manager|task|access)\./.test(outcome.action ?? "") && !secret) void this.publishAll();
