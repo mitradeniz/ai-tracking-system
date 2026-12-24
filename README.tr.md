@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/matrix-tr.svg" width="100%" alt="Akan kod yağmurunun üstünde yeşil blok harflerle AI TRACKING SYSTEM, daire içinde A ve bir glider; bir satır kendini yazar: plan programdır, ajanlar süreçlerdir, root sensin.">
+<img src="docs/images/matrix-tr.svg" width="100%" alt="Akan kod yağmurunun üstünde beyaz blok harflerle AI TRACKING SYSTEM, logo (Ra'nın Gözü ve a'sı daire içinde A olan sprey .ai) ve bir glider; bir satır kendini yazar: plan programdır, ajanlar süreçlerdir, root sensin.">
 
 # AI Tracking System
 
@@ -12,7 +12,7 @@ Yerel. Efendisiz. Ra'nın gözetiminde.
 ![ajanlar](https://img.shields.io/badge/%C3%A7al%C4%B1%C5%9Ft%C4%B1r%C4%B1r-Codex%20%C2%B7%20Claude%20Code%20%C2%B7%20Copilot%20%C2%B7%20Antigravity-f5f4ef?style=flat-square&labelColor=111111)
 ![yerel](https://img.shields.io/badge/%C3%A7al%C4%B1%C5%9Ft%C4%B1%C4%9F%C4%B1%20yer-127.0.0.1-8fcfa6?style=flat-square&labelColor=111111)
 ![telemetri yok](https://img.shields.io/badge/telemetri-yok-8fcfa6?style=flat-square&labelColor=111111)
-![ilke](https://img.shields.io/badge/%E2%92%B6-efendi%20yok%2C%20sadece%20ajanlar-00ff41?style=flat-square&labelColor=000000)
+![ilke](https://img.shields.io/badge/%E2%92%B6-efendi%20yok%2C%20sadece%20ajanlar-f5f4ef?style=flat-square&labelColor=000000)
 
 [English](README.md) · **Türkçe**
 
@@ -57,7 +57,7 @@ $ cat /etc/manifesto
 
 `>_ sen uyu. ra nöbette.`
 
-<img src="docs/images/ra-tr.svg" width="100%" alt="THE EYE WATCH: siyah cam bir diskte yeşil neon Ra'nın Gözü, arkasında akan kod; bir terminal izlediklerini sıralıyor: Codex T-07'yi derliyor, T-12 için CI sırada, Claude T-09 için soruyor, T-04 onaylandı ve birleşti, T-11 sende, Ra susuyor.">
+<img src="docs/images/ra-tr.svg" width="100%" alt="THE EYE WATCH: siyah cam bir diskte beyaz logo (Ra'nın Gözü ve altında sprey .ai), arkasında akan kod; bir terminal izlediklerini sıralıyor: Codex T-07'yi derliyor, T-12 için CI sırada, Claude T-09 için soruyor, T-04 onaylandı ve birleşti, T-11 sende, Ra susuyor.">
 
 **Yönetici** anahtarını aç ve projeyi seçtiğin bir yapay zekâ CLI'ına devret — gece için, hafta sonu için, sıkıcı kısım için. O yöneticidir; gözü de Ra.
 

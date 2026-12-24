@@ -81,7 +81,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - **Before you take a device out, you read which others go with it.** The hub also takes out the devices that were approved through it. Settings → Cloud, the phone's settings and its fingerprint dialog now name them, and say when the phone you hold is one of them. The list is up to date right after it. When the hub refuses because nobody would be left who can approve devices, the app says what to do.
 - **Before you stop trusting a device on a computer, you read which others lose its trust too.** *Stop trusting* in Settings → Cloud also ends the trust in the devices that were approved through it, on this computer only, and now names them. When it is only the one device, the question is as short as before.
-- The README's pictures of the board, still and moving, show the new logo and the interface of today.
+- The README's pictures of the board, still and moving, show the new logo and the interface of today; the two drawings at its top have the logo too, in black and white instead of green.
 - The sample texts where you write to the manager name tasks and chats of the example project.
 - Cloud: **`deploy/server-setup.sh` has no host name of its own any more.** Without `HUB_HOST` it stops before it changes anything and says what to write. A hub that is set up keeps its name: `sudo aitrack-hub-update` works as before.
 - The phone app has the project's version (0.3.0). When you pair a new phone, the hub's address is empty and yours to type: it stands in sight, with only an example in the field.
