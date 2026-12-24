@@ -3,7 +3,7 @@
   "computer": "d_jAlt0SsVQShTL7dDWw26zo",
   "board": {
     "v": 1,
-    "project": {"id": "landing-page", "name": "Example: SaaS landing page"},
+    "project": {"id": "landing-page", "name": "Example: SaaS landing page", "can": ["project.refresh"]},
     "counts": {"waiting": 4, "ready": 1, "dispatched": 0, "in_progress": 1, "blocked": 2, "review": 1, "done": 3, "failed": 2, "total": 14},
     "chats": [
       {"id": "claude-a", "name": "Claude A", "access": "edit", "can": ["access.set"]},
@@ -237,7 +237,7 @@
   },
   "newer": {
     "v": 1,
-    "project": {"id": "landing-page", "name": "Example: SaaS landing page", "colour": "green"},
+    "project": {"id": "landing-page", "name": "Example: SaaS landing page", "colour": "green", "can": ["project.paint", "project.refresh"]},
     "counts": {"waiting": 0, "ready": 1, "paused": 1, "blocked": 1, "total": 3},
     "weather": {"sunny": true},
     "chats": [
@@ -288,7 +288,7 @@
   },
   "newerRead": {
     "v": 1,
-    "project": {"id": "landing-page", "name": "Example: SaaS landing page"},
+    "project": {"id": "landing-page", "name": "Example: SaaS landing page", "can": ["project.refresh"]},
     "counts": {"waiting": 0, "ready": 1, "paused": 1, "blocked": 1, "total": 3},
     "chats": [
       {"id": "codex-a", "name": "Codex A", "access": "edit", "can": ["access.set"]},
@@ -393,6 +393,88 @@
       {"name": "a level in other letters", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "claude-a", "access": "Full"}}},
       {"name": "a list of levels", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "claude-a", "access": ["full"]}}},
       {"name": "a path for a chat", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "../../etc", "access": "full"}}}
+    ]
+  },
+  "info": {
+    "note": "The hub document \"info\": what the project is made of. \"doc\" has every field; \"empty\" stands in the place of one that is not told about any more, and is read as none; \"newer\" comes from a later app, and \"newerRead\" is what is left of it. \"commands\" go to the computer that manages the project, and only when \"can\" of the board's project names project.refresh; \"results\" are answers to it.",
+    "doc": {
+      "v": 1,
+      "at": "2026-01-15T08:20:00.000Z",
+      "about": "A page that tells about the product and takes signups.",
+      "tech": [
+        {"kind": "language", "name": "TypeScript", "versions": ["5.9.3"]},
+        {"kind": "library", "name": "react", "versions": ["19.3.1", "^18.0.0"]},
+        {"kind": "tool", "name": "Node.js", "versions": []}
+      ],
+      "parts": [
+        {"path": "api", "name": "@landing/server", "about": "Takes the signups.", "uses": ["TypeScript"]},
+        {"path": "docs", "uses": []}
+      ],
+      "commands": [
+        {"kind": "test", "command": "npm test"},
+        {"kind": "build", "command": "npm run build", "in": "api"},
+        {"kind": "check", "command": "go vet ./...", "in": "tools", "usual": true}
+      ],
+      "ci": {
+        "workflows": [
+          {
+            "name": "CI",
+            "on": [
+              {"event": "push", "branches": ["main", "release/**"], "tags": ["v*"]},
+              {"event": "schedule", "cron": ["0 5 * * 1"]}
+            ],
+            "jobs": [{"name": "Check", "kinds": ["check", "test", "build"]}, {"name": "pages", "kinds": ["deploy"]}, {"name": "notify", "kinds": []}]
+          }
+        ],
+        "others": ["GitLab CI"]
+      },
+      "runs": {
+        "problem": "offline",
+        "at": "2026-01-14T18:00:00.000Z",
+        "branches": [
+          {"name": "main", "main": true, "results": [{"workflow": "CI", "result": "success", "at": "2026-01-14T17:40:00.000Z"}]},
+          {"name": "signup-form", "current": true, "results": [{"workflow": "CI", "result": "failure", "at": "2026-01-14T17:55:00.000Z"}]}
+        ]
+      },
+      "problems": [{"file": "api/package.json", "why": "syntax"}],
+      "more": true
+    },
+    "empty": {"v": 1},
+    "newer": {
+      "v": 1,
+      "at": "2026-01-15T08:20:00.000Z",
+      "size": 5,
+      "tech": [{"kind": "language", "name": "TypeScript", "versions": [], "loved": true}, {"kind": "spell", "name": "Abracadabra", "versions": []}, 7],
+      "parts": [{"path": "api", "uses": [], "owner": "nobody"}, {"uses": []}],
+      "commands": [{"kind": "test", "command": "npm test"}, {"kind": "dance", "command": "npm run dance"}],
+      "ci": {"workflows": [{"name": "CI", "on": [{"event": "moonrise"}], "jobs": [{"name": "Check", "kinds": ["test", "juggle"]}]}], "others": [], "mood": "calm"},
+      "runs": {"problem": "moonless", "branches": [{"name": "main", "main": true, "results": [{"workflow": "CI", "result": "splendid", "at": "2026-01-14T17:40:00.000Z"}, {"workflow": "CI"}]}]},
+      "problems": [{"file": "go.mod", "why": "enchanted"}]
+    },
+    "newerRead": {
+      "v": 1,
+      "at": "2026-01-15T08:20:00.000Z",
+      "tech": [{"kind": "language", "name": "TypeScript", "versions": []}],
+      "parts": [{"path": "api", "uses": []}],
+      "commands": [{"kind": "test", "command": "npm test"}],
+      "ci": {"workflows": [{"name": "CI", "on": [{"event": "moonrise"}], "jobs": [{"name": "Check", "kinds": ["test"]}]}], "others": []},
+      "runs": {"problem": "failed", "branches": [{"name": "main", "main": true, "results": [{"workflow": "CI", "result": "other", "at": "2026-01-14T17:40:00.000Z"}]}]},
+      "problems": [{"file": "go.mod", "why": "unreadable"}]
+    },
+    "commands": [
+      {"name": "collects it again", "body": {"project": "landing-page", "action": "project.refresh"}},
+      {"name": "the same, as an app sends it that always has args", "body": {"project": "landing-page", "action": "project.refresh", "args": {}}}
+    ],
+    "invalid": [
+      {"name": "a folder", "body": {"project": "landing-page", "action": "project.refresh", "args": {"path": "../other"}}},
+      {"name": "a command", "body": {"project": "landing-page", "action": "project.refresh", "args": {"command": "npm test"}}},
+      {"name": "a repository", "body": {"project": "landing-page", "action": "project.refresh", "args": {"repo": "somebody/something"}}},
+      {"name": "a field with nothing in it", "body": {"project": "landing-page", "action": "project.refresh", "args": {"force": null}}}
+    ],
+    "results": [
+      {"name": "it was collected", "body": {"ok": true, "detail": "the project's information was collected"}},
+      {"name": "asked again within a minute", "body": {"ok": false, "detail": "it was collected a moment ago: ask again in a minute", "code": "busy"}},
+      {"name": "the computer does not find the code folder", "body": {"ok": false, "detail": "the project's information could not be collected", "code": "noFolder"}}
     ]
   },
   "results": [

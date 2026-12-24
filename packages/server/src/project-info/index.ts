@@ -4,6 +4,7 @@
  * nothing of what is kept.
  */
 
+import { EventEmitter } from "node:events";
 import { mkdir, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -36,7 +37,8 @@ export interface ProjectInfosOptions {
   mostMs?: number;
 }
 
-export class ProjectInfos {
+/** "collected": there is newer information about a project. */
+export class ProjectInfos extends EventEmitter<{ collected: [key: string] }> {
   private readonly running = new Map<string, Promise<void>>();
   private readonly failed = new Map<string, NonNullable<ProjectInfoState["failed"]>>();
   private readonly closing = new AbortController();
@@ -45,7 +47,14 @@ export class ProjectInfos {
     private readonly manager: ProjectManager,
     private readonly dataDir: string,
     private readonly options: ProjectInfosOptions = {},
-  ) {}
+  ) {
+    super();
+  }
+
+  /** The projects that something is collected about now. */
+  going(): string[] {
+    return [...this.running.keys()];
+  }
 
   /** The file by the project's own key, which the manager knows: no other name gets here. */
   private file(key: string): string {
@@ -102,6 +111,7 @@ export class ProjectInfos {
       if (runs.problem && runs.repo && before?.runs.at && before.runs.repo === runs.repo) info.runs = { ...before.runs, problem: runs.problem };
       await writePrivateAtomic(this.file(key), JSON.stringify(info) + "\n");
       this.failed.delete(key);
+      this.emit("collected", key);
     } catch (e) {
       if (this.closing.signal.aborted) return;
       const why = late.aborted ? "slow" : e instanceof CannotUpdate ? e.why : "failed";

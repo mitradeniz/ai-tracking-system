@@ -5,8 +5,8 @@
  * What a node does:
  * - signs in to the hub with its own key (P-256; in the Mac's Keychain or a file: device-key.ts);
  * - sends its projects' events to the hub (each once: the hub drops one it already has; without any
- *   text), and the board and the manager's state for the phone: all of it closed for the devices it
- *   trusts, so the hub stores what it cannot read (content.ts);
+ *   text), and the board, the manager's state and what the project is made of (info.ts) for the phone: all
+ *   of it closed for the devices it trusts, so the hub stores what it cannot read (content.ts);
  * - listens for commands and runs the ones that are signed by a key this computer trusts, are for
  *   it, are still valid, were not seen before and that its policy allows. The hub cannot change any
  *   of that: trust is kept here (trust.ts);
@@ -23,6 +23,7 @@ import {
   COMMAND_ACTIONS,
   CommandResultSchema,
   deviceId,
+  EMPTY_INFO,
   encKeyOf,
   encKeyRecord,
   EVENT_SOURCES,
@@ -31,6 +32,7 @@ import {
   grantKey,
   hubProjectId,
   ID_PATTERN,
+  isRefreshCommand,
   MAX_ENVELOPE_MS,
   MAX_PAYLOAD_CHARS,
   newPayload,
@@ -59,6 +61,7 @@ import {
   type Envelope,
   type FileRef,
   type PhoneBoard,
+  type PhoneInfo,
   type PublicJwk,
   type ResultCode,
   type Sealed,
@@ -140,7 +143,7 @@ const FIRST_ACTIONS: CommandAction[] = ["ping", "task.run", "task.reply", "task.
 
 /** Without a policy file: every low action. "access.set" only for who names it in the file. */
 export const DEFAULT_POLICY: Policy = {
-  allow: [...FIRST_ACTIONS, "task.answer", "task.show", "task.later", "task.stop", "task.take", "task.decide"],
+  allow: [...FIRST_ACTIONS, "task.answer", "task.show", "task.later", "task.stop", "task.take", "task.decide", "project.refresh"],
 };
 
 /**
@@ -200,6 +203,10 @@ export interface NodeActions {
    */
   board(key: string, allow: readonly CommandAction[]): unknown;
   manager(key: string): unknown;
+  /** What the project is made of, as the hub document "info" (info.ts); null: it was never collected here. Left out: not published. */
+  info?(key: string): Promise<PhoneInfo | null>;
+  /** Collects that again: done when it is over, or a Refusal. Left out: this computer does not. */
+  refresh?(key: string): Promise<string>;
   /** What the chats here ask, for the person's other computers (asks.ts). Left out: they are not told. */
   chats?(key: string, allow: readonly CommandAction[]): ChatsDoc | null;
   /** Puts what other computers did into the project's log, beside what happened here. Left out: it is not asked for. */
@@ -636,10 +643,12 @@ export interface CommandRun extends CommandOutcome {
    * it, the command may be somebody else's word, or have an answer of its own.
    */
   final?: boolean;
+  /** It was begun, and may take a minute: this is what became of it. */
+  later?: Promise<CommandRun>;
 }
 
-/** Commands about which tasks go out: for the computer that manages the project. */
-const FOR_LEAD: ReadonlySet<CommandAction> = new Set(["task.run", "task.handBack", "task.later"]);
+/** Commands about which tasks go out, and about what is published: for the computer that manages the project. */
+const FOR_LEAD: ReadonlySet<CommandAction> = new Set(["task.run", "task.handBack", "task.later", "project.refresh"]);
 
 /**
  * Runs a command that came over the hub, after every check. Never throws: whatever happens is the
@@ -750,6 +759,11 @@ export class CommandRunner {
     // And only while this computer manages the project: else the person read another one's board, which could say something
     // else than the chat here asks. What gives a right is answered at this computer then.
     const strong = () => leads && Boolean(this.trust.get(v.kid)?.strong);
+    const failed = (e: unknown): CommandRun => {
+      // A computer that does not manage the project may just not have that chat: another one does.
+      const code = e instanceof Refusal ? (e.code === "gone" && !leads && !e.here ? "elsewhere" : e.code) : undefined;
+      return { ...base, ok: false, ...(code && { code }), detail: (e as Error).message.slice(0, 1000) };
+    };
     try {
       switch (cmd.action) {
         case "task.run":
@@ -812,13 +826,17 @@ export class CommandRunner {
           if (!this.take) throw new Refusal("refused", "this computer takes no tasks from others");
           return { ...base, ok: true, detail: await this.take(local, args, v.kid) };
         }
+        case "project.refresh": {
+          if (!isRefreshCommand(cmd.args)) throw new Refusal("invalid", "project.refresh takes the project, and nothing else");
+          if (!this.actions.refresh) throw new Refusal("refused", "this computer does not collect it");
+          // Not waited for here: the next command may be the one that stops something.
+          return { ...base, ok: true, detail: "it is being collected", later: this.actions.refresh(local.key).then((detail) => ({ ...base, ok: true, detail }), failed) };
+        }
         default:
           return { ...base, ok: false, code: "invalid", detail: `${cmd.action} is not done by this version yet` };
       }
     } catch (e) {
-      // A computer that does not manage the project may just not have that chat: another one does.
-      const code = e instanceof Refusal ? (e.code === "gone" && !leads && !e.here ? "elsewhere" : e.code) : undefined;
-      return { ...base, ok: false, ...(code && { code }), detail: (e as Error).message.slice(0, 1000) };
+      return failed(e);
     }
   }
 }
@@ -1901,6 +1919,12 @@ export class CloudNode {
             await this.tell(p.hubId);
             await this.publish(p.hubId, "manager", out ? this.actions.manager(p.key) : EMPTY_MANAGER, !out);
           });
+          if (!this.actions.info) continue;
+          // While nothing was collected here, what another computer published before stays.
+          await this.attempt(`${p.hubId}/info`, async () => {
+            await this.tell(p.hubId);
+            await this.publish(p.hubId, "info", out ? await this.actions.info!(p.key) : EMPTY_INFO, !out);
+          });
         }
       } while (this.publishAgain && !this.stopped);
     } finally {
@@ -2077,6 +2101,16 @@ export class CloudNode {
     if (name === "result") return this.answered(String(value.jti), value.record);
     if (name !== "command") return;
     const outcome = await this.runner.run(value.envelope);
+    if (!outcome.later) return this.finished(outcome);
+    void outcome.later.then(async (then) => {
+      // Before the answer, so that whoever asked mostly finds it there.
+      if (then.ok) await this.publishAll();
+      await this.finished(then);
+    });
+  }
+
+  /** A command is over: into this computer's log, and its outcome to who sent it. */
+  private async finished(outcome: CommandRun): Promise<void> {
     const { secret, exp, final, ...said } = outcome;
     // A key does not belong in a log.
     if (secret) said.detail = "sent";

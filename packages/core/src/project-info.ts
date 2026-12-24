@@ -1,7 +1,7 @@
 /**
  * What a project is made of, as its files say it: technologies, parts, commands, and what runs on GitHub. A computer
- * collects it when the person asks for it (packages/server/src/project-info) and keeps it with the time. The app, and
- * later the hub and the phone, read this one form.
+ * collects it when the person asks for it (packages/server/src/project-info) and keeps it with the time. The app reads
+ * this form; what the phone gets of it is in phone-info.ts.
  *
  * Everything in it is shown as plain text. Nobody guesses: what the files do not say is missing, and a reader says so.
  */
@@ -53,8 +53,8 @@ export type FileProblem = (typeof FILE_PROBLEMS)[number];
 export type UpdateProblem = (typeof UPDATE_PROBLEMS)[number];
 
 const L = PROJECT_INFO_LIMITS;
-/** An entry that this version cannot read is left out; the others still count. */
-const list = <T extends z.ZodType>(item: T, most: number) =>
+/** A list of at most so many. An entry that this version cannot read is left out; the others still count. */
+export const boundedList = <T extends z.ZodType>(item: T, most: number) =>
   z.array(z.unknown()).transform((all): z.output<T>[] =>
     all.slice(0, most).flatMap((x) => {
       const r = item.safeParse(x);
@@ -65,9 +65,9 @@ const time = z.iso.datetime({ offset: true });
 const name = z.string().min(1).max(L.name);
 const about = z.string().min(1).max(L.about);
 /** Paths are relative to the code folder, with "/". */
-const names = list(name, L.few);
+const names = boundedList(name, L.few);
 
-const TechSchema = z.object({
+export const TechSchema = z.object({
   kind: z.enum(TECH_KINDS),
   name,
   /** As the files say it, so it may be a range ("^4.1"). Empty: they name none. */
@@ -76,7 +76,7 @@ const TechSchema = z.object({
   from: names,
 });
 
-const PartSchema = z.object({
+export const PartSchema = z.object({
   path: name,
   /** Its name in its own file, when that is another one than the folder's. */
   name: name.optional(),
@@ -87,7 +87,7 @@ const PartSchema = z.object({
   uses: names,
 });
 
-const CommandSchema = z.object({
+export const CommandSchema = z.object({
   kind: z.enum(COMMAND_KINDS),
   /** What one types. */
   command: name,
@@ -101,7 +101,7 @@ const CommandSchema = z.object({
   usual: z.boolean().optional(),
 });
 
-const EventSchema = z.object({
+export const WorkflowEventSchema = z.object({
   /** GitHub's word for it: "push", "pull_request", "schedule". */
   event: name,
   branches: names.optional(),
@@ -113,17 +113,17 @@ const EventSchema = z.object({
 const WorkflowSchema = z.object({
   file: name,
   name,
-  on: list(EventSchema, L.events),
-  jobs: list(z.object({ id: name, name, /** Empty: its steps do not tell. */ kinds: list(z.enum(JOB_KINDS), JOB_KINDS.length) }), L.jobs),
+  on: boundedList(WorkflowEventSchema, L.events),
+  jobs: boundedList(z.object({ id: name, name, /** Empty: its steps do not tell. */ kinds: boundedList(z.enum(JOB_KINDS), JOB_KINDS.length) }), L.jobs),
 });
 
-const BranchRunsSchema = z.object({
+export const BranchRunsSchema = z.object({
   name,
   /** The repository's main branch; the one the code folder is on. */
   main: z.boolean().optional(),
   current: z.boolean().optional(),
   /** The last run of each workflow. */
-  results: list(z.object({ workflow: name, result: z.enum(RUN_RESULTS).catch("other"), at: time }), L.results),
+  results: boundedList(z.object({ workflow: name, result: z.enum(RUN_RESULTS).catch("other"), at: time }), L.results),
 });
 
 export const ProjectInfoSchema = z.object({
@@ -132,11 +132,11 @@ export const ProjectInfoSchema = z.object({
   at: time,
   about: about.optional(),
   aboutFrom: name.optional(),
-  tech: list(TechSchema, L.tech),
-  parts: list(PartSchema, L.parts),
-  commands: list(CommandSchema, L.commands),
+  tech: boundedList(TechSchema, L.tech),
+  parts: boundedList(PartSchema, L.parts),
+  commands: boundedList(CommandSchema, L.commands),
   ci: z.object({
-    workflows: list(WorkflowSchema, L.workflows),
+    workflows: boundedList(WorkflowSchema, L.workflows),
     /** Other services the project has a file for. Only that it is there is known. */
     others: names,
   }),
@@ -147,10 +147,10 @@ export const ProjectInfoSchema = z.object({
     problem: z.enum(RUNS_PROBLEMS).optional().catch("failed"),
     /** When the results were read. With "problem" it is an earlier time. */
     at: time.optional(),
-    branches: list(BranchRunsSchema, 2),
+    branches: boundedList(BranchRunsSchema, 2),
   }),
   /** Files that were left out. */
-  problems: list(z.object({ file: name, why: z.enum(FILE_PROBLEMS).catch("unreadable") }), L.problems),
+  problems: boundedList(z.object({ file: name, why: z.enum(FILE_PROBLEMS).catch("unreadable") }), L.problems),
   /** The project has more than was looked at or is listed. */
   more: z.boolean().optional(),
 });
@@ -160,7 +160,7 @@ export type ProjectTech = z.infer<typeof TechSchema>;
 export type ProjectPart = z.infer<typeof PartSchema>;
 export type ProjectCommand = z.infer<typeof CommandSchema>;
 export type ProjectWorkflow = z.infer<typeof WorkflowSchema>;
-export type WorkflowEvent = z.infer<typeof EventSchema>;
+export type WorkflowEvent = z.infer<typeof WorkflowEventSchema>;
 export type BranchRuns = z.infer<typeof BranchRunsSchema>;
 
 /** What the app shows: the information, whether it is being collected now, and why that failed last. */

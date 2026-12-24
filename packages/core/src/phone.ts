@@ -12,6 +12,7 @@ import { z } from "zod";
 import type { CommandAction } from "./cloud.ts";
 import { COMMAND_ACTIONS } from "./cloud.ts";
 import { AWAY_WHY } from "./computers.ts";
+import { UPDATE_PROBLEMS } from "./project-info.ts";
 import { ID_PATTERN, PERMISSION_KINDS } from "./schema.ts";
 
 /**
@@ -156,7 +157,19 @@ export const PhoneTaskSchema = z.object({
 /** The hub document "board". */
 export const PhoneBoardSchema = z.object({
   v: z.number(),
-  project: z.object({ id: z.string(), name: z.string() }),
+  project: z.object({
+    id: z.string(),
+    name: z.string(),
+    /**
+     * The commands that do something for the whole project, of the ones this computer takes: "project.refresh", or
+     * nothing. Missing: it takes none, or its app is older.
+     */
+    can: z
+      .array(z.string())
+      .transform((all) => all.filter(isAction))
+      .optional()
+      .catch(undefined),
+  }),
   counts: z.record(z.string(), z.number()),
   chats: list(PhoneChatSchema).optional(),
   tasks: list(PhoneTaskSchema),
@@ -226,13 +239,14 @@ export function parseAccessCommand(args: unknown): AccessArgs | null {
 /**
  * Why a command was not done, for the phone to say in its own language ("detail" is English):
  * - gone: what it was about is not there any more (the question was answered or changed, the window closed)
- * - busy: not now, the chat is at work
+ * - busy: not now: the chat is at work, or it was done a moment ago (project.refresh)
  * - elsewhere: another computer has that chat, or manages the project
  * - refused: this computer does not take it (its policy, or a key it does not trust)
  * - strong: it needs a key that asks for the person each time it signs
  * - invalid: the command or its arguments are not ones this version knows
+ * - noFolder, tooWide, slow, failed: "project.refresh" collected nothing, and why (UPDATE_PROBLEMS)
  */
-export const RESULT_CODES = ["gone", "busy", "elsewhere", "refused", "strong", "invalid"] as const;
+export const RESULT_CODES = ["gone", "busy", "elsewhere", "refused", "strong", "invalid", ...UPDATE_PROBLEMS] as const;
 export type ResultCode = (typeof RESULT_CODES)[number];
 
 /** What goes back to the sender of a command, in its box. */
