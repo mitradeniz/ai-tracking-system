@@ -266,6 +266,7 @@ private fun askedText(action: String) = when (action) {
     "task.stop" -> Res.string.task_stop
     "task.answer" -> Res.string.asked_answer
     "task.reply" -> Res.string.asked_reply
+    "access.set" -> Res.string.access_title
     "manager.message", "manager.edit" -> Res.string.asked_message
     "manager.unsend" -> Res.string.asked_unsend
     "manager.stop" -> Res.string.asked_stop_look
@@ -304,6 +305,8 @@ private fun noticeText(say: Say) = when (say) {
     Say.NoAnswer -> Res.string.say_no_answer
     Say.Shown -> Res.string.say_shown
     Say.Done -> Res.string.say_done
+    Say.AccessSet -> Res.string.say_access_set
+    Say.ChatGone -> Res.string.say_chat_gone
     Say.Gone -> Res.string.say_gone
     Say.Busy -> Res.string.say_busy
     Say.Elsewhere -> Res.string.say_elsewhere

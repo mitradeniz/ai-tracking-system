@@ -106,8 +106,27 @@ class ReaderTest {
             val xml = File(res, "$folder/strings.xml").readText()
             val text = { name: String -> Regex("<string name=\"$name\">(.*?)</string>").find(xml)!!.groupValues[1].replace("%1\$s", "") }
             for (name in listOf("finger_set_up_text", "finger_sign_in_text")) assertTrue(PersonWords("t", null, null, text(name), "c").fits(1f, line), "$folder $name")
-            val titles = listOf("finger_set_up", "finger_sign_in", "finger_turn_off", "finger_right", "finger_let_in", "finger_let_in_computer", "finger_take_out", "finger_take_out_computer", "finger_take_out_unknown", "finger_message", "finger_message_change", "need_command", "need_network", "need_folder", "need_computer_use")
+            val titles = listOf("finger_set_up", "finger_sign_in", "finger_turn_off", "finger_right", "finger_let_in", "finger_let_in_computer", "finger_take_out", "finger_take_out_computer", "finger_take_out_unknown", "finger_message", "finger_message_change", "access_title", "need_command", "need_network", "need_folder", "need_computer_use")
             for (name in titles) assertTrue(PersonWords(text(name), cancel = "c").fits(1f, line), "$folder $name")
+        }
+    }
+
+    @Test
+    fun aChangeOfAccessNamesTheNewOneFirst() {
+        val res = File(generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "composeApp/src").exists() }, "composeApp/src/commonMain/composeResources")
+        for (folder in listOf("values", "values-tr")) {
+            val xml = File(res, "$folder/strings.xml").readText()
+            val text = { name: String -> Regex("<string name=\"$name\">(.*?)</string>").find(xml)!!.groupValues[1] }
+            for (to in listOf("readonly", "edit", "full")) for (from in listOf("readonly", "edit", "full") - to) {
+                val what = text("finger_access").replace("%1\$s", text("access_$to")).replace("%2\$s", text("access_$from"))
+                val all = PersonWords(text("access_title"), "Landing page", "$what\n${"Long name ".repeat(9)}· claude-a", text("access_${to}_text") + "\n" + text("access_goes_on"), "c")
+                for (room in Room.entries) {
+                    // A long name is read on the page before; in the dialog it never takes the place of what is given.
+                    assertFalse(all.fits(1f, room))
+                    assertTrue(all.short("r", room).body(room)!!.startsWith(what), "$folder $room $what")
+                }
+                assertTrue(all.copy(lead = "$what\nClaude A · claude-a").fits(1f, lines), "$folder: a usual one is whole in the dialog: $what")
+            }
         }
     }
 
@@ -165,7 +184,7 @@ class ReaderTest {
     @Test
     fun anAnswerSaysWhereAndToWhom() {
         val w = Waiting(id = "w", task = "T-04", kind = WaitingKind.Approval, agent = "claude-a", since = 0, question = "q", detail = "d", choices = listOf(Choice("Yes"), Choice("Approve", approve = true)), strong = true, need = Need.Network)
-        val view = ProjectView("landing-page", "Landing page", BoardDoc(chats = mapOf("claude-a" to "Claude A")))
+        val view = ProjectView("landing-page", "Landing page", BoardDoc(chats = listOf(BoardChat("claude-a", "Claude A"))))
         assertEquals(Confirm.Answer("Landing page", "Claude A", "T-04", Need.Network, "q", "d", "Yes"), view.confirm(w, w.choices[0]))
         assertNull(view.confirm(w, w.choices[1]).option)
         // Without a board the chat's id is still said.

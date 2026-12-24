@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,12 +20,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.ModalBottomSheet
@@ -167,6 +171,24 @@ fun Pairs(count: Int, item: @Composable (Int, Modifier) -> Unit) {
         for (i in 0 until count step 2) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
             item(i, Modifier.weight(1f).fillMaxHeight())
             if (i + 1 < count) item(i + 1, Modifier.weight(1f).fillMaxHeight()) else if (count > 2) Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+/** One of several, each on a line of its own. */
+@Composable
+fun <T> OneOf(all: List<T>, chosen: T, choose: (T) -> Unit, row: @Composable RowScope.(T) -> Unit) = Panel(Modifier.selectableGroup(), padding = PaddingValues(0.dp), gap = 0) {
+    val c = Look.current.colors
+    all.forEachIndexed { i, it ->
+        if (i > 0) HorizontalDivider(color = c.line)
+        Row(
+            Modifier.fillMaxWidth().selectable(it == chosen, role = Role.RadioButton) { choose(it) }.heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+        ) {
+            row(it)
+            Box(Modifier.size(20.dp).border(2.dp, if (it == chosen) c.main else c.line, CircleShape), Alignment.Center) {
+                if (it == chosen) Box(Modifier.size(10.dp).clip(CircleShape).background(c.main))
+            }
         }
     }
 }

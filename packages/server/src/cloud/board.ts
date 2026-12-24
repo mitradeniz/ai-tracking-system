@@ -31,6 +31,7 @@ import {
   type PersonAsk,
   type PersonNeed,
   type PhoneBoard,
+  type PhoneChat,
   type PhoneTask,
   type ProjectFile,
   type TaskIssue,
@@ -278,6 +279,15 @@ function commandsFor(state: BoardState, view: TaskView, waiting: readonly Waitin
   return state.allow ? out.filter((a) => state.allow!.includes(a)) : out;
 }
 
+/** A chat's access here, by the rules of the command that changes it (access in tasks.ts). */
+function accessOf(state: BoardState, chat: string): Pick<PhoneChat, "access" | "runs" | "can"> {
+  const runner = state.runners.settings.chats[chat];
+  const provider = runner?.provider ?? "manual";
+  if (provider === "manual" || provider === "custom") return { runs: provider };
+  // Named only when the policy does: unlike the others, no computer takes this one by itself.
+  return runner?.access ? { access: runner.access, ...(state.allow?.includes("access.set") && { can: ["access.set"] }) } : {};
+}
+
 /** How the chats run, for the rules about what a task asks. */
 const howItRuns = (state: BoardState) => ({
   planned: new Map(state.board.tasks.map((v) => [v.task.id, v.task.agent])),
@@ -330,7 +340,7 @@ export function boardDoc(state: BoardState, now = Date.now()): PhoneBoard {
     v: 1,
     project: { id: hubProjectId(project.project.id), name: one(project.project.name, PHONE_LIMITS.title) },
     counts: { ...board.counts },
-    chats: project.agents.map((a) => ({ id: a.id, name: one(a.name, PHONE_LIMITS.title) })),
+    chats: project.agents.map((a) => ({ id: a.id, name: one(a.name, PHONE_LIMITS.title), ...accessOf(state, a.id) })),
     tasks: board.tasks.map((view): PhoneTask => {
       const s = snaps.get(view.task.id)!;
       const agent = view.runtime.agent ?? view.task.agent;

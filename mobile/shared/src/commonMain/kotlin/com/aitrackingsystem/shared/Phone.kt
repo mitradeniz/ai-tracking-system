@@ -47,6 +47,12 @@ interface Phone {
     suspend fun later(project: String, task: String, at: Long?): Boolean
 
     /**
+     * Sets how much a chat may do from its next run on, signed by the person. Nothing is sent without that key, or when the
+     * computer does not take it. True when the computer did it.
+     */
+    suspend fun setAccess(project: String, chat: String, access: Access): Boolean
+
+    /**
      * Makes the key that asks for the person at each signature, and registers it under this name. A computer lets it in with
      * the code in UiState.strong. False: it was not made.
      */
@@ -72,6 +78,9 @@ fun stopKey(project: String) = "$project/stop"
 
 /** The name in UiState.busy of what is done with the phone's strong key itself, or with it to devices. */
 const val STRONG_KEY = "strong"
+
+/** The name in UiState.busy of a change of a chat's access. */
+fun accessKey(project: String, chat: String) = "$project/access/$chat"
 
 /** The name in UiState.busy of a command on its way. */
 fun busyKey(project: String, task: String, action: String) = "$project/$task/$action"
