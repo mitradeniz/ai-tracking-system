@@ -1,4 +1,4 @@
-import type { Agent, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
+import type { Agent, AwayWait, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
 import { modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
 import type { ChatRunner, CloudView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, PlanQuestion, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
@@ -16,9 +16,12 @@ export interface Model {
 
 export function buildModel(detail: ProjectDetail, runners: RunnerState | null = null): Model | null {
   if (!detail.project || !detail.board) return null;
-  // Tasks held back until a time are not to be sent now.
+  // Tasks held back until a time are not to be sent now; nor is one that another computer was sent and may have begun.
   const now = Date.now();
-  const held = new Set(Object.entries(runners?.settings.later ?? {}).filter(([, l]) => Date.parse(l.at) > now).map(([id]) => id));
+  const held = new Set([
+    ...Object.entries(runners?.settings.later ?? {}).filter(([, l]) => Date.parse(l.at) > now).map(([id]) => id),
+    ...Object.entries(runners?.away ?? {}).filter(([, w]) => isAsked(w)).map(([id]) => id),
+  ]);
   const project = detail.project;
   if (held.size) {
     const board = detail.board;
@@ -100,6 +103,15 @@ export function computerOf(model: Model, id: string | undefined, t: T): { name: 
   const c = model.runners?.computers?.find((x) => x.id === id);
   return { name: c?.name ?? t("computer_other"), off: c?.on === false };
 }
+
+/** Why a ready task waits for another computer, one line for each; "asked": one has it, or may have it. */
+export function awayLines(model: Model, waits: AwayWait[] | undefined, t: T): Array<{ why: AwayWait["why"]; name: string; text: string }> {
+  return (waits ?? []).map((w) => {
+    const { name } = computerOf(model, w.computer ?? "", t)!;
+    return { why: w.why, name, text: w.why === "limit" ? t(w.until ? "away_limit" : "away_limitOpen", { name, time: w.until ? untilText(Date.parse(w.until)) : "" }) : t(`away_${w.why}`, { name }) };
+  });
+}
+export const isAsked = (waits: AwayWait[] | undefined): boolean => waits?.some((w) => w.why === "asked" || w.why === "sent") === true;
 
 /** One field of what a side of a plan change has. Without a label: it is the only one. */
 export interface PlanLine {
@@ -217,6 +229,13 @@ export function localError(message: string, t: T): string {
   if (message === "The manager is carrying out what it decided; it ends in a moment.") return t("err_lookActing");
   const elsewhere = /^(\S+) is with a chat on another computer\./.exec(message);
   if (elsewhere) return t("err_elsewhere", { task: elsewhere[1]! });
+  const sentAway = /^(\S+) was sent to another computer \((.*)\), and it is not known yet/.exec(message);
+  if (sentAway) return t("err_sentAway", { task: sentAway[1]!, name: sentAway[2]! });
+  const signIn = /^(\S+) needs your own sign-ins/.exec(message);
+  if (signIn) return t("err_signIn", { task: signIn[1]! });
+  if (message.startsWith("This computer is not connected to your others")) return t("away_hub");
+  if (message.startsWith("Another computer manages this project now")) return t("err_awayLead");
+  if (message === "This project is not shared with another computer.") return t("err_awayAlone");
   if (message === "This was decided already.") return t("err_planDecided");
   const breaks = /^The plan does not allow it now: ([\s\S]+)$/.exec(message);
   if (breaks) return t("err_planRules", { why: breaks[1]! });
@@ -501,6 +520,8 @@ export function blockedNote(s: TaskSnapshot, t: T): string {
 export function cardNote(model: Model, s: TaskSnapshot, t: T): string {
   const wait = waitsForTasks(s);
   if (wait) return t("card_waitingFor", { tasks: wait.join(", ") });
+  const away = s.status === "ready" ? awayLines(model, model.runners?.away?.[s.id], t)[0] : undefined;
+  if (away) return `🖥 ${away.text}`;
   if (s.resumes?.length) return t("card_resumes", { tasks: s.resumes.join(", ") });
   if (s.status === "blocked" || s.status === "failed") return blockedNote(s, t);
   if (s.status === "waiting") {

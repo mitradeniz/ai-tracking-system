@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
+import { needsSignIn } from "@aitrack/core";
 import { api, copyText, type RunSummary } from "../api.ts";
 import { useI18n, type Key } from "../i18n.ts";
 import {
   agentName,
+  awayLines,
   closedIssuesOf,
   computerOf,
   contextPercent,
@@ -10,6 +12,7 @@ import {
   formatTime,
   formatTokens,
   heldUntil,
+  isAsked,
   lastRunOf,
   localMessage,
   localReason,
@@ -132,6 +135,20 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
     }
   };
 
+  const sendAway = async () => {
+    setBusy(true);
+    try {
+      const r = await api.sendAway(key, taskId, agent || undefined);
+      if (r.to) onInfo?.(t("away_taken", { task: taskId }));
+      else if (isAsked(r.waits)) onInfo?.(awayLines(model, r.waits, t).find((w) => w.why === "asked")!.text);
+      else onError(awayLines(model, r.waits, t).map((w) => w.text).join(" ") || t("away_none"));
+    } catch (e) {
+      onError(localError((e as Error).message, t));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const sendRun = async () => {
     setBusy(true);
     try {
@@ -207,6 +224,10 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
   const hasSession = Boolean(run?.sessionId || msgRunner?.sessionId);
   // Its chat is on another computer: from here it is only let go, approved or noted on.
   const elsewhere = snap.elsewhere ? computerOf(model, snap.computer, t) : null;
+  // No chat here can take it now: why no other computer has it, and whether one was asked and has not answered.
+  const waits = s === "ready" ? model.runners?.away?.[taskId] : undefined;
+  const asked = isAsked(waits);
+  const canSendAway = s === "ready" && !asked && model.runners?.others === true && (waits ? true : snap.dispatchable && !chosenRunner);
   const canMessage = Boolean(msgRunner) && hasSession && !running && !sendable && !elsewhere;
   const canRunFix = Boolean(chosenRunner) && (s === "ready" || s === "failed") && !elsewhere;
   const problems = problemsOf(model, snap, t);
@@ -363,17 +384,37 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
                   .join(", ")}
               </span>
             )}
-            {snap.dispatchable && <span className="small">{t("canSendNow")}</span>}
+            {snap.dispatchable && !waits && <span className="small">{t("canSendNow")}</span>}
+            {needsSignIn(task) && <span className="small muted">🔑 {t("te_signIn")}</span>}
             {elsewhere && <span className="small muted">{t(elsewhere.off ? "computer_taskOff" : "computer_task", { name: elsewhere.name })}</span>}
 
-            {sendable && (
+            {awayLines(model, waits, t).map((w) => (
+              <span key={w.text} className="small muted">
+                🖥 {w.text}
+              </span>
+            ))}
+            {asked && (
               <div className="actions">
+                <button className="btn" disabled={busy} title={t("away_backHint")} onClick={() => act("reopened")}>
+                  {t("away_back")}
+                </button>
+                <InfoTip text={t("away_backHint")} />
+              </div>
+            )}
+
+            {sendable && !asked && (
+              <div className="actions">
+                {canSendAway && (
+                  <button className={`btn ${snap.dispatchable && !chosenRunner ? "go" : ""}`} disabled={busy} title={t("away_sendHint")} onClick={() => void sendAway()}>
+                    🖥 {t("away_send")}
+                  </button>
+                )}
                 {chosenRunner ? (
                   <button className={`btn ${snap.dispatchable ? "go" : ""}`} disabled={busy || s === "waiting"} onClick={sendRun}>
                     {t("run_send", { agent: agentName(model, agent) })}
                   </button>
                 ) : (
-                  <button className={`btn ${snap.dispatchable ? "go" : ""}`} disabled={busy} onClick={copyAndSend}>
+                  <button className={`btn ${snap.dispatchable && !canSendAway ? "go" : ""}`} disabled={busy} onClick={copyAndSend}>
                     {copied ? `✓ ${t("copied")}` : t("copyAndSend")}
                   </button>
                 )}

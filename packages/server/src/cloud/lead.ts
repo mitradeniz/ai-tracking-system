@@ -185,6 +185,11 @@ export class Lead {
     }
   }
 
+  /** Whether another computer manages a project, as the hub says at this moment. */
+  async isWith(project: string, kid: string): Promise<boolean> {
+    return (await this.client.call<Lease>("GET", `v1/projects/${project}/leases/lead`)).holder === kid;
+  }
+
   /** The hub says a lease changed: another device took it, or it is free. */
   noted(project: string, holder: string | undefined): void {
     if (holder === this.me) return;

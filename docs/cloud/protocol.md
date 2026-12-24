@@ -172,6 +172,7 @@ The envelope's `body` is `{"box": …}`; in the box:
 | `manager.unsend` | `id`: takes back a message it has not read | low |
 | `manager.image` | `id`: puts an image of the conversation on the hub for the asker; the result's `detail` is `{"file", "key"}` | low |
 | `access.set` | `chat`, `access`: sets how much this chat may do, `readonly`, `edit` or `full` ([below](#a-chats-access)) | **high**: only from a *strong* key (one that asks for Face ID or a fingerprint each time it signs), and only where `policy.json` names it |
+| `task.take` | `task`, `chat`, and nothing else: a chat on this computer begins a ready task ([below](#a-task-for-another-computer)) | low; only from the **computer** that manages the project |
 
 `images` is a list of at most 6: `{"file", "key"}` for a new image (see *Files*), `{"id"}` for one the
 message already had.
@@ -200,7 +201,7 @@ about](#which-projects-go-out). The outcome goes back to the sender and into the
 
   ```json
   {"allow": ["ping", "task.run", "task.reply", "task.handBack", "task.answer", "task.show", "task.later", "task.stop", "run.stop", "stop.all",
-    "manager.message", "manager.edit", "manager.unsend", "manager.image", "manager.stop", "access.set"]}
+    "manager.message", "manager.edit", "manager.unsend", "manager.image", "manager.stop", "task.take", "access.set"]}
   ```
 
 - Without a *strong* key the answer is `strong`, also for less access than the chat has. A level that is none of the three, or no
@@ -213,6 +214,67 @@ about](#which-projects-go-out). The outcome goes back to the sender and into the
   *strong* key. Before the signature it says the project, the chat by name and id, the access now and the new one, and that what goes on now keeps
   the one before. The access it names as the one now is the board's; what is signed is only the new one.
 - The change stands with those the person made in the app, marked as made from the phone, and the manager is told of it at its next looks.
+
+- **Not above the computer's own limit** ([below](#the-limit-of-a-computer)): more than that is `refused`, whatever the key is.
+
+### A task for another computer
+
+The computer that manages a project gives a ready task to a chat on another computer with `task.take`, when no chat of its own can have it
+now: the chat is not set up there, its account waits for a usage limit, or as many chats work there as may at once. A task that was begun stays with its
+computer: when what it waited for is done, only that computer is asked to go on with it.
+
+- **The command says which task and which chat, and no more.** One with anything else in it (an access, a folder, a text) is `invalid`. What the chat is
+  told is the plan that the computer it runs on has; which program, folder and access it runs with is set there.
+- **The other computer decides.** It takes the command only from a device that the person let in as a computer, and only from the one that, by its own look at
+  the lease, manages the project; else it is `refused` or `elsewhere`. It first takes the newest events and the newest plan. Then the task has to be ready and the chat
+  free, set up and within the limit, and automatic dispatch has to be on there. *Stop everything* on that computer turns that off, so nothing begins there after it.
+- **The answer** is signed like every result. `detail` is JSON: `{"event": "<id>"}`, the event with which it began there, or, with the code `busy`,
+  `{"why": "…", "until"?: "<time>"}`:
+
+  | why | |
+  |-----|---|
+  | `setup` | the chat is not set up to run there |
+  | `auto` | automatic dispatch is off there |
+  | `busy`, `full` | the chat is at work; as many chats work there as may at once |
+  | `limit` | its account waits for its usage limit, until then |
+  | `access` | the chat may do more than that computer lets other devices start |
+  | `main` | the task needs the person's sign-ins, and that is not the main computer |
+  | `apart` | it does not have the same plan or the same news, or the task is not ready there |
+  | `failed` | the chat could not be started; why stands in the app there |
+
+**One task, one computer.** Three things see to it:
+
+1. The managing computer writes down that it sent a task, and to whom, before the command goes out (`sent.json`). From then on it gives the task to nobody else and to no chat
+   of its own, also after a restart.
+2. An answer that does not come frees nothing: the other computer may have begun and gone off. The task goes on when that computer says no, when its events show what became
+   of it, or when the person takes it back. When the command can no longer be taken (a minute, and a minute for the clocks), the same computer is asked again; one that has begun says so and does
+   not begin twice.
+3. The other computer writes down that the task begins, puts that event on the hub, and reads what is new of the others, all before its chat starts. When the hub does not
+   take it within 15 seconds, or another computer had begun first, the chat does not start and the task is let go again.
+
+When another computer begins to manage the project meanwhile, there is no gap either: the one that begins a task asks the hub once more, after its event is there, whether
+the sender still manages the project, and does not begin when it does not. And whoever takes over reads what the others did up to that moment before it gives anything out.
+
+**When no computer takes it**, it waits in the plan as before, and the card and the task say why, for each computer. One that is off, or does not answer a signed `ping` within 8 seconds, is
+sent nothing. It is asked again when it is on; one that said no after a minute, then less and less often, up to every five minutes, and at once when something happens there.
+
+**Tasks that need the person's sign-ins** (a store, a console in the browser) have the tag `needs-sign-in`. Only the *main* computer takes them: the person chooses it in Settings → Cloud, or with
+`aitrack cloud main yes`. A computer that is not the main one does not start them itself either, as long as it trusts another computer. Without another computer the tag changes nothing.
+
+### The limit of a computer
+
+`computer.json` in the cloud folder says the most that other devices may let a chat do there, `access`: `readonly`, `edit` or `full` (the default), and whether it is the `main` computer. It is set at the computer:
+in Settings → Cloud, or with `aitrack cloud access edit`. **No command changes it**, and it is not told to others. A file that cannot be read, or says something else, is taken as `readonly`
+and not the main computer.
+
+| what comes from another device | with the limit |
+|---|---|
+| `task.take` from another computer | a chat whose access is above the limit does not begin (`access`); one that runs with a command of its own counts as `full`. It is never started with less than it has: the person set that for a reason |
+| [`access.set`](#a-chats-access) from the phone | sets a chat to the limit at most. So the phone cannot lift a chat over the limit; nor can it lift one that is within it to make another computer's task do more than the limit |
+| `access.set` from another computer | never taken: it asks for a *strong* key, and a computer has none |
+| `task.run`, `task.reply` and the others from the phone | as before: the chat works with the access it has. The person who set the chat up decided about that |
+
+Together: the phone can change a chat's access up to the limit, and from then on tasks that other computers send run with that. The limit is what holds for both, and only the person at that computer changes it.
 
 ### A message to the manager
 

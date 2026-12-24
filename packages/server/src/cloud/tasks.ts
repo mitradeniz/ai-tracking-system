@@ -11,8 +11,11 @@ import {
   choiceMessage,
   handsToManager,
   windowAnswer,
+  withinAccess,
   wordsMessage,
   type AccessArgs,
+  type AccessLevel,
+  type NotTaken,
   type ResultCode,
   type TaskCommandArgs,
   type TaskView,
@@ -29,6 +32,13 @@ export class Refusal extends Error {
     message: string,
   ) {
     super(message);
+  }
+}
+
+/** A task another computer sent is not begun here: why, for its app to say. */
+export class NotTakenError extends Refusal {
+  constructor(why: NotTaken, until?: number) {
+    super("busy", JSON.stringify({ why, ...(until !== undefined && { until: new Date(until).toISOString() }) }));
   }
 }
 
@@ -57,6 +67,8 @@ interface App {
   state: (key: string) => BoardState;
   /** Notes what the person changed in the settings, where the changes made in the app are. */
   changed: (key: string, lines: string[]) => void;
+  /** The most the person lets another device set a chat here to (here.ts). Left out: anything. */
+  limit?: () => Promise<AccessLevel>;
 }
 
 /** An error of the app, with the code its status stands for here. */
@@ -65,7 +77,7 @@ const coded = (e: unknown, codes: Record<number, ResultCode>): unknown => {
   return code ? new Refusal(code, (e as Error).message) : e;
 };
 
-export function taskActions({ manager, runs, state, changed }: App): TaskActions {
+export function taskActions({ manager, runs, state, changed, limit }: App): TaskActions {
   const viewOf = (key: string, task: string): TaskView => {
     const view = manager.context(key).board.byId.get(task);
     if (!view) throw new Refusal("gone", `there is no task ${task} here`);
@@ -217,6 +229,8 @@ export function taskActions({ manager, runs, state, changed }: App): TaskActions
         if (provider === "manual") throw new Refusal("refused", `${chat} is not run by the app on this computer: its access is set where it runs`);
         if (provider === "custom") throw new Refusal("refused", `${chat} runs with a command of its own, which has no access levels`);
         if (before === access) return `${chat} has this access already: ${access}`;
+        const most = (await limit?.()) ?? "full";
+        if (!withinAccess(access, most)) throw new Refusal("refused", `this computer lets no other device allow a chat more than ${most}: that is changed at this computer only`);
         // As the person: what they locked is locked against the manager, not against them.
         await runs.saveChat(key, chat, { access });
         changed(key, [`${chat}: access ${before} → ${access} (from the phone, confirmed there)`]);

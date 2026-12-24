@@ -44,7 +44,10 @@ const many = (port: number, count: number) => Promise.all(Array.from({ length: c
 const status = (s: { got: string }) => Number(/^HTTP\/1\.1 (\d+)/.exec(s.got)?.[1] ?? 0);
 
 describe.skipIf(process.platform === "win32")("a tracker with few files left", () => {
-  /** The real program, with this many files at most. */
+  /**
+   * The real program, with this many files at most. It starts from its sources here, and Node opens many of those at
+   * once: on Linux 100 were too few for that now and then. (The app itself is one file.)
+   */
   async function serve(files: number) {
     const cli = path.join(import.meta.dirname, "../src/cli.ts");
     const child = spawn("sh", ["-c", `ulimit -n ${files}; exec "$0" "$@"`, process.execPath, "--import", import.meta.resolve("tsx"), cli, "serve", path.join(dir, "demo.aitrack"), "--port", "0", "--data-dir", path.join(dir, "data"), "--ui-dir", ui], { stdio: ["ignore", "pipe", "pipe"] });
@@ -59,7 +62,7 @@ describe.skipIf(process.platform === "win32")("a tracker with few files left", (
   }
 
   it("goes on when a page cannot be opened, and answers again when there is room", async () => {
-    const { address, port, headers, head, ended } = await serve(100);
+    const { address, port, headers, head, ended } = await serve(120);
     const live = await connection(port);
     live.write(ask(port, "GET", "/api/stream", head));
     await expect.poll(() => live.got).toContain("event: hello");
@@ -82,7 +85,7 @@ describe.skipIf(process.platform === "win32")("a tracker with few files left", (
   }, 40_000);
 
   it("has room for pages, the interface and hooks while one connection asks for more than it reads", async () => {
-    const { address, port, headers, head, ended } = await serve(100);
+    const { address, port, headers, head, ended } = await serve(120);
     const live = await connection(port);
     live.write(ask(port, "GET", "/api/stream", head));
     await expect.poll(() => live.got).toContain("event: hello");

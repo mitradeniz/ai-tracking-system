@@ -14,6 +14,7 @@ import path from "node:path";
 import { defaultDataDir, Store, sweepTempFiles } from "./store.ts";
 import { writeTell } from "./tell.ts";
 import { CloudAdmin } from "./cloud/admin.ts";
+import { readHere } from "./cloud/here.ts";
 import { boardDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type BoardState, type NodeActions } from "./cloud/node.ts";
 import { taskActions } from "./cloud/tasks.ts";
 import type { TrustStore } from "./cloud/trust.ts";
@@ -122,7 +123,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const admin = { node: (): CloudNode | null => null, plans: (): CloudNode | null => null, restart: async (): Promise<void> => undefined };
   const cloudFiles = new NodeFiles(path.join(dataDir, "cloud"), options.keychain);
   const cloudAdmin = options.cloud === false ? undefined : new CloudAdmin(dataDir, { node: () => admin.node(), restart: () => admin.restart() }, cloudFiles);
-  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin, plans: () => admin.plans() });
+  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin, plans: () => admin.plans(), away: () => admin.node() });
   const preferred = options.port ?? 4317;
   let port = -1;
   let lastError: unknown;
@@ -151,7 +152,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       const r = await runs.start(key, task);
       return `started ${task} (${r.id})`;
     },
-    tasks: taskActions({ manager, runs, state: boardState, changed: (key, lines) => supervisor.personChanged(key, lines) }),
+    tasks: taskActions({ manager, runs, state: boardState, changed: (key, lines) => supervisor.personChanged(key, lines), limit: async () => (await readHere(cloudFiles.here)).access }),
     handBack: async (key, task) => ((await runs.handBack(key, task, "app")) ? `${task} is the manager's again` : `${task} was not with you`),
     stopRuns: async (key) => `stopped ${(await runs.stopAll(key)).stopped}`,
     stopLook: async (key, then) => {
@@ -188,6 +189,17 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     },
     others: (key, events) => manager.addOthers(key, events),
     plans: { read: (key) => manager.planText(key), edit: (key, work) => manager.editPlan(key, work), busy: (key) => manager.busyTasks(key) },
+    take: (key, args, here, told) => runs.take(key, args, here, told),
+    shop: {
+      wanted: (key, asked) => runs.wanted(key, asked),
+      free: (key, task) => runs.free(key, task),
+      settled: (key, task, event) => {
+        const status = manager.context(key).board.byId.get(task)?.status;
+        return (event !== undefined && manager.hasEvent(key, event)) || (status !== "ready" && status !== "waiting");
+      },
+      began: (key, task) => runs.began(key, task),
+      lastAt: (key, chat) => manager.context(key).board.agents.find((a) => a.agent.id === chat)?.computer,
+    },
   };
   // The cloud hub: only on a computer set up for it. Its events go up as they are written.
   let cloud: CloudNode | null = null;
@@ -203,7 +215,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     failed?.stop();
     cloud = failed = null;
     if (options.cloud === false || closing) return;
-    const node = (latest = new CloudNode(cloudFiles, path.join(dataDir, "events"), actions, (m) => manager.emit("warning", new Error(m))));
+    const node = (latest = await new CloudNode(cloudFiles, path.join(dataDir, "events"), actions, (m) => manager.emit("warning", new Error(m))).prepare());
+    if (closing) return;
     node.onLead = (key) => {
       runs.leadChanged(key);
       if (runs.lead(key).here) supervisor.schedule(key);
@@ -224,6 +237,13 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   runs.computer = (key, id) => cloud?.computer(key, id) ?? { name: trusted?.get(id)?.name };
   runs.missing = (key) => cloud?.missing(key) ?? [];
   runs.plan = (key) => latest?.plan(key);
+  runs.mainHere = () => (cloud ?? failed)?.mainHere() ?? true;
+  runs.away = (key) => latest?.away(key) ?? {};
+  runs.others = (key) => cloud?.canSend(key) === true;
+  runs.onSpare = (key) => cloud?.offer(key);
+  // Also when the cloud is off: it may have begun there.
+  manager.sentTo = (key, task) => latest?.sentTo(key, task);
+  manager.takenBack = async (key, task) => latest?.takeBack(key, task);
   admin.plans = () => latest;
   admin.node = () => cloud;
   admin.restart = restartCloud;

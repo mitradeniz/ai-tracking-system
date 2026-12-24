@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { needsSignIn, SIGN_IN_TAG } from "@aitrack/core";
 import { api, type TaskPayload } from "../api.ts";
 import { useI18n } from "../i18n.ts";
 import { dependentsOf, nextTaskId, slugId, type Model } from "../model.ts";
@@ -42,7 +43,8 @@ export function TaskEditorDialog({
   const [scope, setScope] = useState(existing?.scope ?? "");
   const [milestone, setMilestone] = useState(existing?.milestone ?? "");
   const [estimate, setEstimate] = useState(existing?.estimateDays !== undefined ? String(existing.estimateDays) : "");
-  const [tags, setTags] = useState((existing?.tags ?? []).join(", "));
+  const [tags, setTags] = useState((existing?.tags ?? []).filter((x) => x !== SIGN_IN_TAG).join(", "));
+  const [signIn, setSignIn] = useState(existing ? needsSignIn(existing) : false);
   const [filter, setFilter] = useState("");
   const [newPrompt, setNewPrompt] = useState<{ title: string; body: string } | null>(null);
   const [removing, setRemoving] = useState(false);
@@ -87,10 +89,13 @@ export function TaskEditorDialog({
       scope,
       milestone,
       estimateDays: estimateNumber,
-      tags: tags
-        .split(",")
-        .map((x) => x.trim())
-        .filter(Boolean),
+      tags: [
+        ...tags
+          .split(",")
+          .map((x) => x.trim())
+          .filter((x) => x && x !== SIGN_IN_TAG),
+        ...(signIn ? [SIGN_IN_TAG] : []),
+      ],
     };
     try {
       await api.saveTask(model.detail.key, payload, existing ? "update" : "create");
@@ -365,6 +370,13 @@ export function TaskEditorDialog({
           </div>
           <details className="advanced">
             <summary>{t("np_advanced")}</summary>
+            <label className="check plain">
+              <input type="checkbox" checked={signIn} onChange={(e) => setSignIn(e.target.checked)} />
+              <span>
+                {t("te_signIn")}
+                <span className="small muted">{t("te_signInHint")}</span>
+              </span>
+            </label>
             <div className="field">
               <label htmlFor="te-description">{t("te_description")}</label>
               <textarea id="te-description" className="input" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />

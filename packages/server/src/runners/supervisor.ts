@@ -828,6 +828,7 @@ export class Supervisor extends EventEmitter {
         withPerson: Object.fromEntries(this.runs.withPerson(key)),
         glancing: Object.fromEntries(this.runs.glancing(key)),
         elsewhere: Object.fromEntries(board.tasks.filter((v) => heldElsewhere(v.runtime)).map((v) => [v.task.id, this.runs.computer(key, v.runtime.computer!).name ?? ""])),
+        away: Object.keys(this.runs.away(key)),
         running: this.runs.health(key),
         ...(effective.fullAuthority && { inspect: settings.provider === "claude" ? ("commands" as const) : ("sandbox" as const) }),
         app: this.appSettings(key),
@@ -2371,6 +2372,8 @@ export interface PromptContext {
   glancing?: Record<string, { agent: string; until: number }>;
   /** Tasks a chat on another computer has, with that computer's name ("" when it is not known). */
   elsewhere?: Record<string, string>;
+  /** Ready tasks that go to a chat on another computer as soon as one takes them. */
+  away?: string[];
   /** The runs going on now. */
   running?: RunHealth[];
   /** With full authority: it may run read-only commands (Claude Code), or what its CLI's sandbox allows. */
@@ -2550,6 +2553,7 @@ function planText(
   glancing: Record<string, { agent: string; until: number }> = {},
   phone?: PhoneWords,
   elsewhere: Record<string, string> = {},
+  away: string[] = [],
 ): string {
   return project.tasks
     .map((t) => {
@@ -2564,6 +2568,7 @@ function planText(
         at >= 0 ? `FIRST #${at + 1}` : "",
         l ? `LATER: held back until ${localTime(l.at)} (${l.by}${heldWords(l, 80)})` : "",
         t.id in elsewhere ? `ON ANOTHER COMPUTER${elsewhere[t.id] ? ` (${clip(elsewhere[t.id]!, 60)})` : ""}: its chat works on it there, and only that computer moves it on; do nothing on it` : "",
+        away.includes(t.id) && !(t.id in elsewhere) ? "FOR ANOTHER COMPUTER: no chat here can take it now; the app sends it to one of the person's other computers when a chat there is free" : "",
         phone?.tasks.has(t.id) ? "PHONE WORDS: the newest the person said here came without their fingerprint" : "",
         withPerson[t.id] ? `WITH THE PERSON: they talk with ${withPerson[t.id]!.agent} about it themselves` : "",
         glancing[t.id] && !withPerson[t.id] ? `THE PERSON ASKED ${glancing[t.id]!.agent} HOW IT GOES: leave it alone until ${localTime(glancing[t.id]!.until)}` : "",
@@ -2996,6 +3001,6 @@ CHATS (id | name | role${context.chats?.length ? " | CLI · model · effort · a
 ${chatsText(project, context.chats)}
 ${context.options?.length ? `\nCLI OPTIONS (models and efforts each CLI takes; "default" is the CLI's own)\n${context.options.join("\n")}\n` : ""}
 TASKS OF THE PLAN (id | title | chat | status | depends on | marks)
-${planText(project, board, context.firstUp, context.later, context.withPerson, context.glancing, context.phone, context.elsewhere)}
+${planText(project, board, context.firstUp, context.later, context.withPerson, context.glancing, context.phone, context.elsewhere, context.away)}
 `;
 }
