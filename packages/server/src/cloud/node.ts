@@ -1543,7 +1543,7 @@ export class CloudNode {
   /** Sends a command to another computer; done when that one has answered (its signature is checked), or no longer can. */
   private async ask(to: string, project: string, action: CommandAction, args: Record<string, unknown> | undefined, life: number, before?: (jti: string, until: number) => Promise<void>): Promise<CommandOutcome | null> {
     const enc = this.trust.get(to)?.enc;
-    if (!enc) return null;
+    if (!enc) throw new Error("that computer is not trusted here any more");
     let out = false;
     let id = "";
     const answer = new Promise<CommandOutcome | null>((done) => {

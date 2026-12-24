@@ -244,6 +244,8 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
     await auto(one, true);
     const r = await (two.app!.cloud as unknown as Asks).ask(one.kid, project, "task.take", args, 20_000);
     expect(r).toMatchObject({ ok: false, code: "elsewhere" });
+    // To one that is not trusted (any more) nothing goes, and the sender is told so: the task is free at once.
+    await expect(inside(one).ask(third.kid, project, "task.take", args, 20_000)).rejects.toThrow(/not trusted here/);
     expect(spy.state(two.key).runs).toEqual([]);
   });
 
