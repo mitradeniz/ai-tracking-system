@@ -32,7 +32,9 @@ Versions are the ones written in these files, not what is installed. Lock files 
 - **Text from files is shown as text**, one line each, never as a part of the page.
 - **Limits**: 512 KB a file, 300 files and 16 MB in all, 1000 folders, 3 levels deep, one minute. When one is reached, the screen says that there is more. A home folder is not read at all.
 
-What looks like a key is found by its form, so this is no reason to write one into a script. The information stays on this computer, in `~/.aitrack/project-info/` (readable only by you).
+What looks like a key is found by its form, so this is no reason to write one into a script. The information is kept on this computer, in `~/.aitrack/project-info/` (readable only by you).
+
+With the [cloud version](cloud/README.md) on, a part of it also goes to the phones and computers you trust, encrypted, so that the hub cannot read it. Not among it: where the code folder is, the repository's address, the scripts behind the commands, and which file said what. A phone may ask for a new collection, at most one a minute, and can say nothing about how it is done. [What goes out, and how to turn the command off](cloud/protocol.md#info).
 
 ## For the code
 

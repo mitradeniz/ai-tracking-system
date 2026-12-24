@@ -16,6 +16,7 @@ import { defaultDataDir, Store, sweepTempFiles } from "./store.ts";
 import { writeTell } from "./tell.ts";
 import { CloudAdmin } from "./cloud/admin.ts";
 import { readHere } from "./cloud/here.ts";
+import { infoActions } from "./cloud/info.ts";
 import { askedThere } from "./cloud/asks.ts";
 import { boardDoc, chatsDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type BoardState, type NodeActions } from "./cloud/node.ts";
 import { taskActions } from "./cloud/tasks.ts";
@@ -199,6 +200,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         return null;
       }
     },
+    ...infoActions(infos),
     others: (key, events) => manager.addOthers(key, events),
     plans: { read: (key) => manager.planText(key), edit: (key, work) => manager.editPlan(key, work), busy: (key) => manager.busyTasks(key) },
     take: (key, args, here, told) => runs.take(key, args, here, told),
@@ -295,6 +297,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   supervisor.on("manager", stateChanged);
   runs.on("runners", stateChanged);
   runs.on("run", stateChanged);
+  infos.on("collected", stateChanged);
   // Before anything starts by itself: whether another computer manages a project has to be known first.
   await restartCloud();
   await runs.init();
