@@ -4956,7 +4956,7 @@ else:
     else:
         print("busy" if own else "none")
 `;
-  async function inTerminal(cli: string, answerS = 10, waits = "[0, 1, 2, 4, 8, 15]") {
+  async function inTerminal(cli: string, answerS = 10, waits = "[0, 1, 2, 4, 8, 15]", files: Record<string, string> = {}) {
     const work = await mkdtemp(path.join(tmpdir(), "aitrack-own-"));
     const at = (name: string) => path.join(work, name);
     const quick = { "ANSWER_S = 10": `ANSWER_S = ${answerS}`, "STUCK_S = 10": "STUCK_S = 3", "LEFT_S = 30": "LEFT_S = 1", "[0, 1, 2, 4, 8, 15]": waits };
@@ -4970,6 +4970,8 @@ else:
     await writeFile(at("terminal.py"), TERMINAL);
     await writeFile(at("osascript"), `#!/bin/sh\nexec ${shq(python!)} ${shq(at("terminal.py"))} "$@"\n`);
     await writeFile(at("cli.sh"), `#!/bin/bash\n${cli}\n`);
+    // Before the session starts: it may need them at once.
+    for (const [name, text] of Object.entries(files)) await writeFile(at(name), text);
     await chmod(at("osascript"), 0o755);
     await chmod(at("cli.sh"), 0o755);
     await writeFile(at("windows"), "");
@@ -5081,11 +5083,7 @@ while True:
                 out = out[os.write(1, out):]
         open(work + "/wrote-%d" % (n // 15000), "w").close()
 `;
-  async function drawing() {
-    const t = await inTerminal(`exec ${shq(python!)} "$(dirname "$0")/draws.py"`);
-    await t.write("draws.py", DRAWS);
-    return t;
-  }
+  const drawing = () => inTerminal(`exec ${shq(python!)} "$(dirname "$0")/draws.py"`, 10, "[0, 1, 2, 4, 8, 15]", { "draws.py": DRAWS });
   const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `line ${String(from + i).padStart(6, "0")} of what the chat shows here`);
   const shownLines = (text: string) => text.match(/line \d{6} of what the chat shows here/g) ?? [];
 
