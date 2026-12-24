@@ -2068,13 +2068,13 @@ describe("provider adapters", () => {
 
   it("builds DeepSeek CLI's command line: one task per run, its model as an overlay, the same session next time", () => {
     const base = { ...DEFAULT_RUNNER, provider: "deepseek" as const };
-    const edit = buildInvocation({ runner: { ...base, model: "deepseek-v4-pro", effort: "high" }, prompt: "P", cwd: "/w", newSessionId: "u", addDirs: ["/plan", "/repo/.git"] });
+    const edit = buildInvocation({ runner: { ...base, model: "deepseek-v4-pro", effort: "high" }, prompt: "P", cwd: "/w", newSessionId: "u", addDirs: ["/plan"], git: { dirs: ["/repo/.git/objects"], files: ["/repo/.git/packed-refs"], never: [], dirsDo: true } });
     const patch = path.join(tmpdir(), "aitrack-deepseek", "deepseek-v4-pro-high.yml");
     expect(edit).toMatchObject({ command: "dsh", format: "dsh", stdin: "P" });
     expect(edit.args).toEqual([
       "--profile", "headless", "--patch", patch, "--json",
       "--permission-mode", "workspace-write", "--approval-policy", "never",
-      "--add-dir", "/plan", "--add-dir", "/repo/.git", "-",
+      "--add-dir", "/plan", "--add-dir", "/repo/.git/objects", "-",
     ]);
     expect(edit.sessionId).toBeUndefined();
     expect(edit.files).toEqual([{ path: patch, content: expect.stringContaining('model: "deepseek-v4-pro"') }]);
@@ -2087,6 +2087,66 @@ describe("provider adapters", () => {
     const full = buildInvocation({ runner: { ...base, access: "full", effort: "max" }, prompt: "P", cwd: "/w", newSessionId: "u" });
     expect(full.args).toContain("danger-full-access");
     expect(full.files![0]!.content).toContain('model: "deepseek-flash"');
+  });
+
+  it("gives a chat in a worktree what a commit needs, not the repository's hooks and settings", async () => {
+    const at = await realpath(dir);
+    const git = (...args: string[]) => execFileSync("git", ["-C", at, "-c", "user.name=T", "-c", "user.email=t@example.com", ...args], { stdio: "pipe" });
+    git("init", "-q", "-b", "main");
+    git("commit", "-q", "--allow-empty", "-m", "first");
+    git("worktree", "add", "-q", "tree");
+    await mkdir(path.join(at, "docs"));
+    const common = path.join(at, ".git");
+    const entry = path.join(common, "worktrees", "tree");
+    const added = (args: string[]) => args.filter((_, i) => args[i - 1] === "--add-dir");
+    const run = async (task: string, runner: Record<string, unknown>) => {
+      clearAutoModeCache();
+      const before = (await invocations()).length;
+      await setRunner(task === "T1" ? "a" : "b", { workdir: path.join(at, "tree"), ...runner });
+      expect((await call("POST", `/api/projects/${key}/tasks/${task}/run`, {})).status).toBe(201);
+      await waitFor(task, "done");
+      return (await invocations())[before]!.args;
+    };
+    try {
+      process.env.FAKE_PROFILES = "1";
+      const codex = await run("T1", { provider: "codex", network: true });
+      const rules = codex.find((a) => a.startsWith("permissions.aitrack.filesystem="))!;
+      expect(rules).toContain(`"${path.join(common, "objects")}"="write"`);
+      expect(rules).toContain(`"${entry}"="write"`);
+      expect(rules).toContain(`"${path.join(entry, "commondir")}"="read"`);
+      expect(rules).not.toContain(`"${common}"`);
+      expect(rules).not.toMatch(/hooks|\/config"/);
+      expect(codex).toEqual(expect.arrayContaining(['default_permissions="aitrack"', "permissions.aitrack.network.enabled=true"]));
+      // "-s" would put the profile aside.
+      expect(codex).not.toContain("-s");
+      expect(added(codex).filter((d) => d.includes(".git"))).toEqual([]);
+      process.env.FAKE_FORMAT = "dsh";
+      const deepseek = added(await run("T3", { provider: "deepseek" }));
+      // The plan's repository, folder by folder: its .git is not among them.
+      expect(deepseek).toEqual(expect.arrayContaining([path.join(at, "docs"), path.join(common, "objects"), entry]));
+      for (const d of [at, common, path.join(common, "hooks")]) expect(deepseek).not.toContain(d);
+    } finally {
+      delete process.env.FAKE_PROFILES;
+    }
+  });
+
+  it("gives Codex no git folder when its permissions cannot name single files", async () => {
+    const at = await realpath(dir);
+    const git = (...args: string[]) => execFileSync("git", ["-C", at, "-c", "user.name=T", "-c", "user.email=t@example.com", ...args], { stdio: "pipe" });
+    git("init", "-q", "-b", "main");
+    git("commit", "-q", "--allow-empty", "-m", "first");
+    git("worktree", "add", "-q", "tree");
+    clearAutoModeCache();
+    await setRunner("a", { provider: "codex", workdir: path.join(at, "tree") });
+    await call("POST", `/api/projects/${key}/tasks/T1/run`, {});
+    await waitFor("T1", "done");
+    const { args } = (await invocations())[0]!;
+    expect(args).toContain("workspace-write");
+    expect(args.join(" ")).not.toContain(".git");
+    // A path that Codex would read as a pattern, or could not take.
+    const odd = (p: string) => buildInvocation({ runner: { ...DEFAULT_RUNNER, provider: "codex" }, prompt: "P", cwd: "/w", newSessionId: "u", git: { dirs: [p], files: [], never: [], dirsDo: true } }).args;
+    for (const p of ["/a[b]/.git/objects", '/a"b/.git/objects', "/a*/.git/objects"]) expect(odd(p)).toContain("workspace-write");
+    expect(odd("/a b/é/.git/objects")).toContain('permissions.aitrack.filesystem={"/a b/é/.git/objects"="write"}');
   });
 
   it("reads DeepSeek CLI's events: session, tools, refused steps, tokens and the answer", () => {

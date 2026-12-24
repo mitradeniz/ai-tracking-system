@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { appendFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/index.ts";
 import { discoverInboxes } from "../src/inbox.ts";
-import { gitCommonDir, gitWorktrees } from "../src/repo.ts";
+import { gitCommonDir, gitWorktrees, gitWrites, withoutGit } from "../src/repo.ts";
 
 // A project somebody else made, or a chat that may write in its own folder only, decides what lies in that folder. The
 // tracker may do more than they: nothing there makes it read, change or hand out what lies elsewhere.
@@ -173,5 +174,79 @@ describe("the folders of a repository", () => {
     await writeFile(path.join(entry, "gitdir"), `${path.join(own, ".git")}\n`);
     await appendFile(path.join(repo, ".git", "config"), `[core]\n\tworktree = ${own}\n`);
     expect(gitWorktrees(repo)).toEqual([repo]);
+  });
+});
+
+describe("what a chat may write in a repository's git folder", () => {
+  const under = (p: string, dirs: string[]) => dirs.some((d) => p === d || p.startsWith(`${d}${path.sep}`));
+  /** What git follows when the person uses the repository: its hooks and settings. */
+  const followed = (at: string) => ["hooks", "hooks/post-commit", "config", "config.lock", "config.worktree", "info/attributes", "commondir"].map((f) => path.join(at, f));
+
+  it("is enough to commit in a worktree, without hooks and settings", async () => {
+    const tree = path.join(dir, "tree");
+    git(repo, "worktree", "add", "-q", tree);
+    const common = path.join(repo, ".git");
+    const entry = path.join(common, "worktrees", "tree");
+    const may = gitWrites(tree)!;
+    expect(may.dirs).toEqual([...["objects", "refs", "logs"].map((d) => path.join(common, d)), entry]);
+    expect(may.files).toContain(path.join(common, "packed-refs.lock"));
+    expect(may.never).toEqual(["commondir", "gitdir", "config.worktree"].map((f) => path.join(entry, f)));
+    for (const f of [common, path.join(common, "HEAD"), path.join(common, "index"), ...followed(common)]) {
+      expect(under(f, may.dirs) || may.files.includes(f), f).toBe(false);
+    }
+    // An ordinary checkout, and a folder that only claims to be a worktree.
+    expect(gitWrites(repo)).toBeNull();
+    await writeFile(path.join(own, ".git"), `gitdir: ${entry}\n`);
+    expect(gitWrites(own)).toBeNull();
+  });
+
+  it("names single files in a submodule, whose settings lie beside them", async () => {
+    const lib = path.join(dir, "lib");
+    await mkdir(lib);
+    git(lib, "init", "-q");
+    git(lib, "commit", "-q", "--allow-empty", "-m", "first");
+    git(repo, "submodule", "--quiet", "add", lib, "part");
+    const at = path.join(repo, ".git", "modules", "part");
+    const may = gitWrites(path.join(repo, "part"))!;
+    expect(may.dirsDo).toBe(false);
+    expect(may.files).toEqual(expect.arrayContaining([path.join(at, "index.lock"), path.join(at, "HEAD")]));
+    for (const f of [at, ...followed(at)]) expect(under(f, may.dirs) || may.files.includes(f), f).toBe(false);
+  });
+
+  it("follows no link", async () => {
+    const tree = path.join(dir, "tree");
+    git(repo, "worktree", "add", "-q", tree);
+    const common = path.join(repo, ".git");
+    await rm(path.join(common, "logs"), { recursive: true });
+    await symlink(own, path.join(common, "logs"));
+    await symlink(path.join(own, "settings.json"), path.join(common, "packed-refs"));
+    const may = gitWrites(tree)!;
+    expect(may.dirs).not.toContain(path.join(common, "logs"));
+    expect(may.files).not.toContain(path.join(common, "packed-refs"));
+  });
+
+  it("leaves the git folder out of a checkout that is given folder by folder", async () => {
+    await mkdir(path.join(repo, "docs"));
+    await symlink(own, path.join(repo, "link"));
+    expect(withoutGit(repo)).toEqual([path.join(repo, "docs")]);
+    expect(withoutGit(path.join(repo, "docs"))).toEqual([path.join(repo, "docs")]);
+  });
+
+  // The rule itself, held by the sandbox that DeepSeek and Codex use on a Mac.
+  it.skipIf(process.platform !== "darwin")("lets a chat commit in its sandbox, and leave nothing that git runs later", async () => {
+    const tree = path.join(dir, "tree");
+    git(repo, "worktree", "add", "-q", tree);
+    const hook = path.join(repo, ".git", "hooks", "post-commit");
+    const inside = (...command: string[]) => {
+      const dirs = [tree, ...gitWrites(tree)!.dirs].map((d) => `(subpath ${JSON.stringify(d)})`).join(" ");
+      return execFileSync("sandbox-exec", ["-p", `(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null") ${dirs})`, ...command], { cwd: tree, stdio: "pipe", encoding: "utf8" });
+    };
+    await writeFile(path.join(tree, "a.txt"), "a");
+    inside("git", "add", "a.txt");
+    inside("git", "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "from the chat");
+    expect(git(tree, "log", "-1", "--format=%s").trim()).toBe("from the chat");
+    expect(() => inside("touch", hook)).toThrow(/not permitted/);
+    expect(() => inside("git", "config", "x.y", "1")).toThrow(/config/);
+    expect(existsSync(hook)).toBe(false);
   });
 });

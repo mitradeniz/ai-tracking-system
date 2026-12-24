@@ -7,6 +7,11 @@
 import { appendFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
+// `codex sandbox --help`: a Codex that takes permission profiles when FAKE_PROFILES is set.
+if (args[0] === "sandbox" && args.includes("--help")) {
+  process.stdout.write(`Usage: codex sandbox [OPTIONS]\n${process.env.FAKE_PROFILES ? "  -P, --permission-profile <NAME>\n" : ""}`);
+  process.exit(0);
+}
 // `claude --help`: lists auto mode among the permission modes when FAKE_AUTO is set.
 if (args.includes("--help")) {
   const modes = ['"acceptEdits"', ...(process.env.FAKE_AUTO ? ['"auto"'] : []), '"bypassPermissions"', '"plan"'];

@@ -346,6 +346,7 @@ On 24 December 2026, with a hub, a tracker and an app window of their own on one
 | Texts from a plan, a chat or the phone as commands in a Terminal window | stayed words |
 | Keys in the logs of the hub and the computer | none |
 | A project folder made to do harm | the project's information gave nothing away and ran nothing. The app itself could be made to touch files outside the folder: closed, with tests ([the rule](../../SECURITY.md)) |
+| A chat with *Edit files* leaving something in the shared git folder that runs later (25 December 2026; the real Codex 0.169, and for DeepSeek its sandbox without its AI) | closed for a worktree, with tests; what stays open with DeepSeek is in [the rule](../../SECURITY.md) |
 
 Not tried: two real computers, the phone's app, a server with its proxy, Windows and Linux, and an attack that goes on for days.
 
