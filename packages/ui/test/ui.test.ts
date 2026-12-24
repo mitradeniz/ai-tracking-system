@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createElement, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { addDevice, Connected, goAlong, newDevice, NoKey, SettingsBroken, revokeDevice, SureNewDevice, SureOut } from "../src/components/Cloud.tsx";
+import { addDevice, Connected, goAlong, LeadNote, newDevice, NoKey, SettingsBroken, staysOnHub, StrangerNote, revokeDevice, SureNewDevice, SureOut } from "../src/components/Cloud.tsx";
 import { useNow } from "../src/components/Info.tsx";
 import { splitReport } from "../src/components/Markdown.tsx";
 import { tasksWithPerson } from "../src/components/PersonControl.tsx";
@@ -953,6 +953,41 @@ describe("taking a device out on the cloud screen", () => {
     expect(asks("untrust", [], "tr")).toContain('<span class="small grow">Burada güven kaldırılsın mı?</span>');
   });
 
+  it("says that a computer stays on the hub and can go on managing, and offers to revoke it too", () => {
+    const stays = (lang: Lang, names: string[], can: boolean) =>
+      renderToStaticMarkup(
+        createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(SureOut, { what: "untrust", along: [], stays: names, busy: false, onYes: () => undefined, onNo: () => undefined, ...(can && { onRevoke: () => undefined }) })),
+      );
+    const en = stays("en", ["Laptop", "Studio"], true);
+    expect(en).toContain("Stays on the hub: Laptop, Studio. A computer on the hub can go on managing your shared projects even when it is not trusted here.");
+    expect(en).toContain("revoke it on the hub too.");
+    // Revoking is first, and what was only a yes says now what it does.
+    expect([...en.matchAll(/<button[^>]*>([^<]+)</g)].map((m) => m[1])).toEqual(["Revoke on the hub too…", "Only stop trusting", "Cancel"]);
+    const tr = stays("tr", ["Laptop"], true);
+    expect(tr).toContain("Hub&#x27;da kalacak: Laptop. Hub&#x27;daki bir bilgisayar, burada güvenilmese de ortak projelerini yönetmeyi sürdürebilir.");
+    expect([...tr.matchAll(/<button[^>]*>([^<]+)</g)].map((m) => m[1])).toEqual(["Hub&#x27;dan da çıkar…", "Yalnız güveni kaldır", "Vazgeç"]);
+    // Without its key this computer cannot do it: it says where to.
+    const there = stays("tr", ["Laptop"], false);
+    expect(there).toContain("başka bir bilgisayarından hub&#x27;dan da çıkar");
+    expect([...there.matchAll(/<button[^>]*>([^<]+)</g)].map((m) => m[1])).toEqual(["Yalnız güveni kaldır", "Vazgeç"]);
+  });
+
+  it("knows which computers stay: those that go with it too, not a phone, and not one that is out already", () => {
+    const watch: CloudDevice = { kid: "d_watch", name: "Watch", kind: "app", state: "active", trusted: { name: "Watch", by: "Laptop" } };
+    const studio: CloudDevice = { kid: "d_studio", name: "Studio", kind: "node", state: "active", trusted: { name: "Studio", by: "Pad" } };
+    const laptop: CloudDevice = { kid: "d_laptop", name: "hub's name", kind: "node", state: "active", trusted: { name: "Laptop", by: "you", with: ["d_watch"] } };
+    const others = [watch, studio, laptop, { ...pad, trusted: { ...pad.trusted!, with: ["d_studio"] } }];
+    expect(staysOnHub(laptop, others)).toEqual(["Laptop"]);
+    expect(staysOnHub(watch, others)).toEqual([]);
+    // A phone that let a computer in: that one stays.
+    expect(staysOnHub(others[3]!, others)).toEqual(["Studio"]);
+    for (const state of ["revoked", "pending", "unlisted"]) expect(staysOnHub({ ...laptop, state }, others)).toEqual([]);
+    // Paired as one before the person was asked, whatever the hub calls it now.
+    expect(staysOnHub({ ...laptop, kind: "app", trusted: { name: "Laptop", by: "you", unconfirmed: true } }, others)).toEqual(["Laptop"]);
+    // The hub's list was not read yet: it may well be there.
+    expect(staysOnHub({ ...laptop, state: "unlisted" }, others, false)).toEqual(["Laptop"]);
+  });
+
   it("takes the names from this computer's list for trust, and from the hub's for revoking", () => {
     const laptop: CloudDevice = { kid: "d_laptop", name: "Laptop", kind: "node", state: "active", with: ["d_watch"], trusted: { name: "Laptop", by: "you", with: ["d_pad", "d_old"] } };
     const others: CloudDevice[] = [laptop, pad, { kid: "d_watch", name: "Watch", kind: "app", state: "active" }, { kid: "d_old", name: "Old phone", kind: "app", state: "unlisted", trusted: { name: "Old phone", by: "Laptop" } }];
@@ -969,6 +1004,60 @@ describe("taking a device out on the cloud screen", () => {
     for (const said of ["no device that can approve others would be left: approve another computer first, or revoke this one from there", "the last active device cannot be revoked"]) {
       await expect(with_({ hub: false, error: `The hub: ${said}` })).rejects.toThrow(/Pad cihazına güvenmiyor ama cihaz hub'da duruyor.*Önce başka bir bilgisayar onayla, sonra yeniden dene\.$/);
     }
+  });
+});
+
+describe("a project that an untrusted computer manages", () => {
+  const show = (lang: Lang, el: ReturnType<typeof createElement>) => renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, el));
+  const ID = "d_0123456789abcdef";
+  const header = (lang: Lang, lead: object) => show(lang, createElement(LeadNote, { model: { runners: { lead: { here: false, holder: ID, ...lead } } } as unknown as Model, onOpen: () => undefined }));
+  const view = (more: Partial<CloudView>): CloudView => ({ configured: true, enabled: true, hub: "https://hub.example.com", name: "Mini", kid: "d_me", code: "7Z9C-R8J2-4KQM-X0TB", listedAt: "2026-01-01T00:00:00.000Z", devices: [], ...more });
+
+  it("is a warning in the header that opens the devices, with the name or without, and never an id", () => {
+    expect(header("en", { name: "Old Mac", untrusted: true })).toMatch(/^<button class="count needs-you[^>]*>⚠ <span class="ellipsis">Managed by “Old Mac”, not trusted here<\/span><\/button>$/);
+    expect(header("tr", { name: "Old Mac", untrusted: true })).toContain("“Old Mac” yönetiyor, burada güvenilmiyor");
+    expect(header("en", { untrusted: true })).toContain("Managed by an untrusted computer");
+    expect(header("tr", { untrusted: true })).toContain("Güvenilmeyen bir bilgisayar yönetiyor");
+    // Another one of the person's: as before.
+    expect(header("en", { name: "Studio" })).toMatch(/^<span class="count lead-note"[^>]*>☁ Managed by Studio<\/span>$/);
+    for (const lang of ["en", "tr"] as Lang[]) for (const lead of [{ untrusted: true }, { name: "Old Mac", untrusted: true }, { name: "Studio" }]) expect(header(lang, lead)).not.toContain(ID);
+  });
+
+  it("is explained above the devices with what to do, and marked at the one that does it", () => {
+    const old: CloudDevice = { kid: ID, name: "Old Mac", kind: "node", state: "active" };
+    const twin: CloudDevice = { kid: "d_twin", name: "Old Mac", kind: "node", state: "active", trusted: { name: "Old Mac", by: "you", computer: true } };
+    const strangers = [{ kid: ID, name: "Old Mac", projects: ["Landing page", "Shop"] }];
+    const screen = (lang: Lang, more: Partial<CloudView>) => show(lang, createElement(Connected, { view: view({ devices: [twin, old], strangers, ...more }), busy: false, act: async () => true, error: null }));
+    const tr = screen("tr", {});
+    expect(tr).toContain("Bu bilgisayar “Old Mac” cihazına güvenmiyor ama şunları o yönetiyor: Landing page, Shop");
+    expect(tr).toContain("yanındaki İptal et&#x27;e bas");
+    expect(tr).toContain("ekranındaki kodu buraya yaz");
+    // Two of one name: only the one that manages says so.
+    const rows = tr.split("<li>").slice(1);
+    expect(rows.map((r) => r.includes("Şu an yönettiği: Landing page, Shop"))).toEqual([false, true]);
+    expect(screen("en", {})).toContain("“Old Mac” is not trusted by this computer, but manages: Landing page, Shop");
+    expect(show("en", createElement(StrangerNote, { view: view({ strangers: [{ kid: ID, projects: ["Shop"] }] }) }))).toContain("An untrusted computer manages: Shop");
+    expect(show("tr", createElement(StrangerNote, { view: view({ strangers: [{ kid: ID, projects: ["Shop"] }] }) }))).toContain("Güvenilmeyen bir bilgisayarın yönettikleri: Shop");
+    // Revoked, and not taken over yet: there is nothing left to press.
+    const out = screen("tr", { devices: [twin, { ...old, state: "revoked" }] });
+    expect(out).toContain("İptal edildi. Yaklaşık yarım dakika içinde senin bilgisayarlarından biri devralır.");
+    expect(out).not.toContain("yanındaki İptal et");
+    // A damaged list trusts nobody: that is the thing to repair, and revoking a computer of the person's would be wrong.
+    const damaged = screen("tr", { trustBroken: true });
+    expect(damaged).not.toContain("yönetiyor: Landing page");
+    expect(damaged).not.toContain("Şu an yönettiği");
+    for (const html of [tr, screen("en", {}), damaged]) expect(html).not.toContain(ID);
+  });
+
+  it("does not show who approved a device by an id, and says what to do when a task cannot be sent", () => {
+    const pad: CloudDevice = { kid: "d_pad", name: "Pad", kind: "app", state: "active", trusted: { name: "Pad" } };
+    const by = (trusted: CloudDevice["trusted"]) => show("en", createElement(Connected, { view: view({ devices: [{ ...pad, trusted }] }), busy: false, act: async () => true, error: null }));
+    expect(by({ name: "Pad" })).not.toContain("approved by");
+    expect(by({ name: "Pad", by: "Studio" })).toContain("approved by Studio");
+    const t = translator("tr");
+    expect(localError("A computer that is not trusted here manages this project now: revoke it, or trust it again with its code if it is yours.", t)).toBe(t("err_awayStranger"));
+    expect(localError("A-1 was sent to another computer (Studio), and it is not known yet whether it began there. Wait.", t)).toContain("A-1, Studio bilgisayarına gönderildi");
+    expect(localError("A-1 was sent to another computer, and it is not known yet whether it began there. Wait.", t)).toContain("A-1 başka bir bilgisayara gönderildi");
   });
 });
 

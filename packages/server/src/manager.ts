@@ -619,7 +619,7 @@ export class ProjectManager extends EventEmitter {
     return this.addEvent(key, { type: "note", task: taskId, message: message.slice(0, 2000), issues }, "ui");
   }
 
-  /** The name of the computer a task was sent to that has not said yet whether its chat began it (cloud version). */
+  /** The name of the computer a task was sent to that has not said yet whether its chat began it (cloud version); "" when none is known. */
   sentTo: (key: string, task: string) => string | undefined = () => undefined;
   /** The person lets such a task go: they reopened it here. */
   takenBack: (key: string, task: string) => Promise<void> = async () => undefined;
@@ -628,7 +628,7 @@ export class ProjectManager extends EventEmitter {
   refuseElsewhere(key: string, task: string): void {
     const view = this.context(key).board.byId.get(task);
     const asked = this.sentTo(key, task);
-    if (asked !== undefined) throw new HttpError(409, `${task} was sent to another computer (${asked}), and it is not known yet whether it began there. Wait for its answer, or take the task back first.`);
+    if (asked !== undefined) throw new HttpError(409, `${task} was sent to another computer${asked && ` (${asked})`}, and it is not known yet whether it began there. Wait for its answer, or take the task back first.`);
     if (view && heldElsewhere(view.runtime)) throw new HttpError(409, `${task} is with a chat on another computer. Go on with it there, or reopen it here first: then this computer can take it.`);
   }
 

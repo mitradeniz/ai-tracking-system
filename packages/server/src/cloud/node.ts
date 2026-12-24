@@ -86,7 +86,7 @@ import { deviceKey, moveKeys, type DeviceKey } from "./device-key.ts";
 import { openKeychain, type SecretStore } from "./keychain.ts";
 import { lastRole, Lead, LEAD_ROLES, RENEW_MS, type LeadRole, type LeadState } from "./lead.ts";
 import { NotTakenError, Refusal, type TaskActions } from "./tasks.ts";
-import { isComputer, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
+import { isComputer, plainName, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 import { words } from "./words.ts";
 
 export { ContentKeys, HubReader } from "./content.ts";
@@ -980,6 +980,13 @@ export class EventPusher {
   }
 }
 
+/** A device that is not trusted here and manages projects of this computer: the name the hub lists it under, if any, and the projects' names. */
+export interface Stranger {
+  kid: string;
+  name?: string;
+  projects: string[];
+}
+
 /** How the cloud side is doing, for the app's own screen. */
 export interface CloudStatus {
   hub: string;
@@ -1111,6 +1118,8 @@ export class CloudNode {
   private trusted = "";
   /** The hub's devices as of the last look: who is active, and their encryption keys. "looks" counts them. */
   private devices: HubDevice[] = [];
+  /** Whom the screens were told of as managing projects (nameLeads). */
+  private leadsNamed = "[]";
   private looks = 0;
   private looked = 0;
   private connected = false;
@@ -1294,12 +1303,41 @@ export class CloudNode {
     return this.client;
   }
 
-  /** The device that manages a project by its local key; a project the hub does not know is this computer's. */
-  leadOf(key: string): LeadState & { name?: string } {
+  /**
+   * The device that manages a project by its local key; a project the hub does not know is this computer's. "untrusted":
+   * it is not trusted here, and "name" is only what the hub lists it under. Without a name nobody knows one: its id says
+   * nothing to a person.
+   */
+  leadOf(key: string): LeadState & { name?: string; untrusted?: true } {
     const p = this.actions.projects().find((x) => x.key === key);
     if (!p) return { here: true };
     const s = this.leadState(p.hubId);
-    return s.holder ? { ...s, name: this.trust.get(s.holder)?.name ?? s.holder } : s;
+    if (!s.holder) return s;
+    const known = this.trust.get(s.holder);
+    if (known) return { ...s, name: known.name };
+    const listed = this.devices.find((d) => d.kid === s.holder)?.name;
+    return { ...s, untrusted: true, ...(listed && { name: plainName(listed) }) };
+  }
+
+  /** The devices that manage projects of this computer and are not trusted here, for the person: only they can end that. */
+  strangers(): Stranger[] {
+    const out = new Map<string, Stranger>();
+    for (const p of this.actions.projects()) {
+      const { holder, name, untrusted } = this.leadOf(p.key);
+      if (!untrusted || !holder) continue;
+      if (!out.has(holder)) out.set(holder, { kid: holder, ...(name && { name }), projects: [] });
+      out.get(holder)!.projects.push(p.name);
+    }
+    return [...out.values()];
+  }
+
+  /** The screens name whoever manages a project. That it is another one now, or that it is not trusted any more, changes nothing in who manages here (onLead), so they are told of it by this. */
+  private nameLeads(): void {
+    const named = this.actions.projects().map((p) => [p.key, this.leadOf(p.key)] as const).filter(([, l]) => l.holder);
+    const now = JSON.stringify(named.map(([key, { name, untrusted }]) => [key, name, untrusted]));
+    if (now === this.leadsNamed) return;
+    this.leadsNamed = now;
+    this.onComputers();
   }
 
   /**
@@ -1339,6 +1377,7 @@ export class CloudNode {
       // `aitrack cloud trust` and `untrust` are another process, and no word of them comes from the hub.
       await this.trust.load();
       const trusted = this.keysTrusted();
+      this.nameLeads();
       // None of this is waited for: the lead has to be renewed in time.
       if (this.connected && trusted !== this.trusted) {
         this.trusted = trusted;
@@ -1431,6 +1470,7 @@ export class CloudNode {
     this.warm.clear();
     if (await this.trust.sync(this.devices, this.client.key)) this.log("cloud: the devices this computer trusts changed");
     this.trusted = this.keysTrusted();
+    this.nameLeads();
   }
 
   private keysTrusted(): string {
@@ -1702,12 +1742,12 @@ export class CloudNode {
     return this.offers.send(key, p.hubId, task, chat);
   }
 
-  /** The computer a task was sent to that has not answered yet. */
+  /** The computer a task was sent to that has not answered yet, by its name; "" when it is not trusted here any more. */
   sentTo(key: string, task: string): string | undefined {
     if (!this.offers?.any) return undefined;
     const p = this.actions.projects().find((x) => x.key === key);
     const kid = p && this.offers?.to(p.hubId, task);
-    return kid && (this.trust.get(kid)?.name ?? kid);
+    return kid && (this.trust.get(kid)?.name ?? "");
   }
 
   /** Why ready tasks of a project wait for another computer. */
