@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { pictures } from "./pictures.mjs";
 import { languages } from "./texts.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -53,6 +54,18 @@ const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'no
 /** The words that the script needs, on the part of the page it works in. */
 const words = (o) => `data-words="${esc(JSON.stringify(o))}"`;
 
+/** The project's own code, for the standing stones: from the first function on, without comments and spaces. */
+const carved = (file) => {
+  const code = readFileSync(path.join(repo, file), "utf8").replace(/\/\*[^]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "");
+  const from = code.search(/^(export )?(async )?(function|func|class|fun|internal|data class) /m);
+  return [path.basename(file), code.slice(Math.max(0, from)).replace(/[^\x21-\x7e]+/g, "").slice(0, 420)];
+};
+const hall = (files) => `<div class="hall js-only"><canvas aria-hidden="true" data-code="${esc(JSON.stringify(files.map(carved)))}"></canvas></div>`;
+const HALLS = [
+  ["packages/core/src/seal.ts", "hub/server/server.go", "packages/server/src/manager.ts", "packages/core/src/cloud.ts", "hub/server/store.go"],
+  ["packages/server/src/cloud/offers.ts", "packages/core/src/computers.ts", "hub/server/stream.go", "packages/server/src/cloud/trust.ts"],
+].map(hall);
+
 /** The board to play with. Without the script it is not shown. */
 const play = (t, up) => `<section id="play" class="play js-only" ${words(t.play)}>
   <h2>${esc(t.play.head)}</h2>
@@ -80,6 +93,36 @@ ${t.play.tasks
   <p class="note">${esc(t.play.note)}</p>
 </section>`;
 
+/** A book's pages: what it is about, a page for each step, and at the end the order of the work. */
+const leaves = (b, l) => [
+  [b.id, b.caption, `<h3>${esc(b.head)}</h3><p>${esc(b.text)}</p>`],
+  ...b.how.map(([title, text], i) => [`${b.id}-${i + 1}`, "", `<h4>${esc(l.how)} · ${i + 1}</h4><h3>${esc(title)}</h3><p>${esc(text)}</p>`]),
+  [`rising-${b.order.length}`, "", `<h4>${esc(b.head)}</h4><h3>${esc(l.order)}</h3><ol class="order">${b.order.map((h) => `<li>${esc(h)}</li>`).join("")}</ol>`],
+];
+
+/** The shelf. Without the script the books lie open below each other. */
+const shelf = ({ books, ...l }, up) => {
+  l.books = Object.entries(books).map(([id, [spine, head, caption, text, how, order]]) => ({ id, spine, head, caption, text, how, order }));
+  const row = (books, from) => `<div class="shelf">
+${books.map((b, i) => `<button type="button" class="book b${from + i + 1}" aria-pressed="false"><span>${esc(b.spine)}</span></button>`).join("\n")}
+    </div>`;
+  return `<section id="library">
+  <h2>${esc(l.head)}</h2>
+  <p class="lead">${esc(l.text)}</p>
+  <div class="shelves js-only">
+    ${row(l.books.slice(0, 6), 0)}
+    ${row(l.books.slice(6), 6)}
+  </div>
+  <div class="table">
+${l.books.map((b, i) => `<article class="tome b${i + 1}">
+${leaves(b, l).map(([picture, under, text], k, all) => `<div class="spread"><div class="leaf picture"><figure><img src="${up}books/${picture}.svg" width="480" height="344" alt="" loading="lazy">${under ? `<figcaption>${esc(under)}</figcaption>` : ""}</figure>${k ? "" : `<div class="cover js-only" aria-hidden="true"><span>${esc(b.spine)}</span></div>`}</div><div class="leaf words">${text}<i class="folio">${k + 1} / ${all.length}</i></div></div>`).join("\n")}
+</article>`).join("\n")}
+  </div>
+  <p class="turns js-only"><button type="button" class="back" aria-label="${esc(l.back)}"><span>←</span></button><output></output><button type="button" class="next" aria-label="${esc(l.next)}"><span>→</span></button></p>
+  <p class="note">${esc(l.note)}</p>
+</section>`;
+};
+
 function page(key, t) {
   const up = key === "en" ? "" : "../";
   /** The start of another language's page; from the start page itself, to it, a dot. */
@@ -95,7 +138,7 @@ ${CSP}
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(t.title)}</title>
 <meta name="description" content="${esc(t.description)}">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#0b0806">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="AI Tracking System">
 <meta property="og:locale" content="${t.locale}">
@@ -115,8 +158,10 @@ ${all.map(([k, o]) => `<link rel="alternate" hreflang="${o.lang}" href="${url(k)
 <link rel="stylesheet" href="${up}style.css">
 <script src="${up}site.js" defer></script>
 </head>
-<body ${words({ stop: t.stop })}>
+<body>
 <a class="skip" href="#main">${esc(t.skip)}</a>
+<canvas class="wall js-only" aria-hidden="true"></canvas>
+<canvas class="gaze js-only" aria-hidden="true"></canvas>
 <header class="bar">
   <a class="name" href="#top"><img src="${up}logo.svg" width="1730" height="830" alt="AI Tracking System"></a>
   <nav>
@@ -130,13 +175,12 @@ ${all.map(([k, o]) => `<link rel="alternate" hreflang="${o.lang}" href="${url(k)
     <details class="langs"><summary aria-label="${esc(t.languages)}: ${t.name}">${t.name}</summary><ul>
 ${all.map(([k, o]) => `<li><a href="${to(k)}" lang="${o.lang}" hreflang="${o.lang}" dir="${o.dir}" data-key="${k}"${k === key ? ' aria-current="page"' : ""}>${o.name}</a></li>`).join("\n")}
     </ul></details>
-    <button type="button" class="halt js-only" data-do="stop"><i></i><span>${esc(t.stop[0])}</span></button>
   </nav>
+  <span class="perch js-only"></span>
 </header>
 <main id="main">
 
 <section class="hero" id="top">
-  <canvas aria-hidden="true"></canvas>
   <img class="eye no-js" src="${up}eye.svg" width="790" height="720" alt="">
   <div>
     <h1>${t.hero.head.map((s) => `<span>${esc(s)}</span>`).join(" ")}</h1>
@@ -165,7 +209,9 @@ ${pairs(t.many.items, "h3")}
   <p class="note">${esc(t.many.note)}</p>
 </section>
 
-<section class="paper creed" id="manifesto">
+${HALLS[0]}
+
+<section class="paper sheet creed" id="manifesto">
   <p class="prompt" dir="ltr">$ cat /etc/manifesto</p>
   <h2 class="hidden">${esc(t.manifesto.head)}</h2>
   <ul>
@@ -181,9 +227,11 @@ ${pairs(t.what.steps, "h3")}
   </ol>
 </section>
 
+${shelf(t.library, up)}
+
 ${play(t, up)}
 
-<section class="paper" id="can">
+<section class="paper lapis" id="can">
   <h2>${esc(t.can.head)}</h2>
   <ul class="grid three">
 ${pairs(t.can.items, "h3")}
@@ -217,7 +265,7 @@ ${pairs(t.computers.items, "strong")}
   </figure>
 </section>
 
-<section class="paper">
+<section class="paper sheet">
   <h2>${esc(t.way.head)}</h2>
   <p class="lead">${esc(t.way.text)}</p>
   <ol class="way" id="hub">
@@ -228,7 +276,7 @@ ${pairs(t.computers.items, "strong")}
   <p class="note js-only">${esc(t.way.live)}</p>
 </section>
 
-<section class="paper split" id="security">
+<section class="paper sheet split" id="security">
   <div>
     <h2>${esc(t.security.head)}</h2>
     <ul class="facts">
@@ -241,6 +289,8 @@ ${pairs(t.security.items, "strong")}
     <figcaption>${esc(t.security.caption)}</figcaption>
   </figure>
 </section>
+
+${HALLS[1]}
 
 <section id="needs">
   <h2>${esc(t.needs.head)}</h2>
@@ -258,14 +308,14 @@ ${pairs(t.needs.also, "h3").replaceAll("h3>", "h4>")}
   <p class="note"><a href="${readme}">${esc(t.needs.link)}</a></p>
 </section>
 
-<section class="paper">
+<section class="paper ochre">
   <h2>${esc(t.state.head)}</h2>
   <ul class="grid four">
 ${pairs([t.state.tried, t.state.untried, t.state.next, t.state.missing], "h3")}
   </ul>
 </section>
 
-<section class="paper" id="questions">
+<section class="paper ochre" id="questions">
   <h2>${esc(t.faq.head)}</h2>
   <div class="questions">
 ${t.faq.items.map(([ask, answer]) => `<details><summary>${esc(ask)}</summary><p>${esc(answer)}</p></details>`).join("\n")}
@@ -325,7 +375,7 @@ ${CSP}
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>${esc(en.lost[0])}</title>
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#0b0806">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
 </head>
@@ -364,15 +414,17 @@ writeFileSync(path.join(out, "404.html"), notFound());
 writeFileSync(path.join(out, "sitemap.xml"), sitemap());
 writeFileSync(path.join(out, "robots.txt"), `User-agent: *\nAllow: /\n\nSitemap: ${SITE}/sitemap.xml\n`);
 writeFileSync(path.join(out, "eye.svg"), eyeSvg);
+mkdirSync(path.join(out, "books"));
+for (const [id, svg] of Object.entries(pictures)) writeFileSync(path.join(out, "books", `${id}.svg`), svg);
 writeFileSync(path.join(out, "site.js"), readFileSync(path.join(here, "site.js"), "utf8").replace("{ eye: \"\", pupil: \"\" }", JSON.stringify({ eye: paths(EYE_PATHS), pupil: paths(PUPIL_PATHS) })));
 for (const file of ["style.css", "icon-180.png"]) cpSync(path.join(here, file), path.join(out, file));
 // The pictures are the README's own: one of each in the repository.
 for (const [from, to] of [
   ["docs/images/logo.svg", "logo.svg"],
-  ["docs/images/phone.png", "phone.png"],
+  ["site/phone.png", "phone.png"],
   ["docs/images/hero-dark.png", "board.png"],
-  ["docs/images/computers.png", "computers.png"],
-  ["docs/images/cloud.png", "cloud.png"],
+  ["site/computers.png", "computers.png"],
+  ["site/cloud.png", "cloud.png"],
   ["apps/desktop/build/icon.svg", "icon.svg"],
   // The phone app's own font.
   ["mobile/composeApp/src/commonMain/composeResources/font/jetbrains_mono_regular.ttf", "mono-400.ttf"],
