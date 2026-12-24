@@ -130,7 +130,7 @@ For chats that run in a sandbox without access to your localhost (cloud agents, 
 .aitrack/inbox/T-03-done-1762962000000.json
 ```
 
-The tracker scans, every few seconds, the inbox of the repository that holds the `.aitrack` file and — when `settings.repoPath` is set — of that repository and all its `git worktree`s. Processed files move to `.aitrack/inbox/processed/`; invalid ones to `.aitrack/inbox/rejected/` with an `.error.txt` next to them. Keep `.aitrack/inbox/` in `.gitignore`.
+The tracker scans, every few seconds, the inbox of the repository that holds the `.aitrack` file and — when `settings.repoPath` is set — of that repository and all its `git worktree`s. Processed files move to `.aitrack/inbox/processed/` as `<name>.json.txt`; invalid ones to `.aitrack/inbox/rejected/` with an `.error.txt` next to them. Links are not followed: neither the inbox nor a report file may be one. Keep `.aitrack/inbox/` in `.gitignore`.
 
 A cloud agent working on a remote branch cannot reach your disk; use channel 4 for those.
 

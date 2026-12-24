@@ -30,7 +30,7 @@ Versions are the ones written in these files, not what is installed. Lock files 
 - **`git` and `gh` only read** (`git config --get`, `git symbolic-ref`, `gh repo view`, `gh run list`), without a shell and with a limit in time. One that lies in the project's folder is not started. `gh` runs in an empty folder of the app's and gets the repository by its name.
 - **Taken out before anything is kept**: who signs in at the remote and with what, values of `env`, names of secrets and every other `${{ … }}` of a workflow, values given to variables and sign-in flags in a command, and what looks like a key.
 - **Text from files is shown as text**, one line each, never as a part of the page.
-- **Limits**: 512 KB a file, 300 files and 16 MB in all, 1000 folders, 3 levels deep, one minute. When one is reached, the screen says that there is more. A home folder is not read at all.
+- **Limits**: 512 KB a file (64 KB a workflow), 300 files and 16 MB in all, 1000 folders, 3 levels deep, one minute. When one is reached, the screen says that there is more. A home folder is not read at all.
 
 What looks like a key is found by its form, so this is no reason to write one into a script. The information is kept on this computer, in `~/.aitrack/project-info/` (readable only by you).
 
