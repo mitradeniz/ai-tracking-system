@@ -583,6 +583,13 @@ describe("refused steps and decisions", () => {
     // The person only asked its chat how it goes (the server's note, word for word).
     expect(localMessage("You asked its chat how it goes: the manager leaves this task alone until the chat answered, and for a moment after.", tr)).toBe(tr("msg_askedStatus"));
     expect(localMessage("It did not go on in its Terminal window after all: no turn started there, so it waits again.", tr)).toBe(tr("msg_didNotGoOn"));
+    // A Terminal window that ended while its chat was at work (the server's words).
+    const gone = "Reply to go on (a new window continues the same conversation), send it again, or settle it if its work is done.";
+    expect(localMessage("Its session ended by itself while it was at work, and its window was still there: the tracker opened a new window on the same conversation. The session in its Terminal window ended while it was at work on it (Claude Code ended with code 129), before it reported.", tr)).toBe(tr("msg_openedAgain"));
+    expect(localReason(`The session in its Terminal window ended while it was at work on it (Claude Code ended with code 143), before it reported. It was opened again by itself less than an hour ago, so not once more. ${gone}`, tr)).toBe(tr("run_reason_windowTwice"));
+    expect(localReason(`Its Terminal window closed while it was at work on it, before it reported. ${gone}`, tr)).toBe(tr("run_reason_windowClosed"));
+    // What it showed last is worth reading, and a chat's own words stay as they are.
+    for (const own of [`Its Terminal window ended 5 s after it opened (Claude Code ended with code 1), before it reported. It showed last: No conversation found ${gone}`, "Its Terminal window closed while it was at work on it, before it reported. What now?"]) expect(localReason(own, tr)).toBe(own);
     expect(localReason("Its report could not be read, so the tracker did not take it: pr: Invalid input", tr)).toBe(tr("run_reason_unreadReport", { why: "pr: Invalid input" }));
     expect(askedOfManager("🧭 Check T-F147-F1", tr)).toBe("🧭 T-F147-F1 görevini kontrol et");
     expect(askedOfManager("⚡ Optimize for tokens and speed", tr)).toBe(tr("mgr_optimizeAsked"));

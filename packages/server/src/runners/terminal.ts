@@ -172,48 +172,126 @@ function relayLines(relay: { script: string; ctl: string }, binary: string, args
  * The relay (Python 3, standard library only). It runs the CLI in a pseudo-terminal of its own,
  * passes the window's keys to it and its output to the window, keeps the output in <ctl>.screen,
  * types what the tracker writes to <ctl>.in, and writes <ctl>.relay while it runs and <ctl>.exit
- * when the CLI ends. Closing the window ends the CLI. In Terminal, once the CLI has ended, its window
- * closes too (only a window of one tab, with nothing running in it any more).
+ * when the CLI ends. Closing the window ends the CLI. In Terminal it learns which window is its own while
+ * the CLI runs and keeps that in <ctl>.window ("id 123"). Once the CLI has ended it writes there whether that
+ * window still stands ("open", "closed", "unknown"), and closes it (only a window of one tab, with nothing
+ * running in it any more).
  */
-export const RELAY = String.raw`import os, pty, select, signal, sys, termios, tty, fcntl
+export const RELAY = String.raw`import os, pty, select, signal, subprocess, sys, termios, threading, time, tty, fcntl
 
-FIND_WINDOW = '''on run argv
-  set t to item 1 of argv
+# How long Terminal may take to answer once.
+ANSWER_S = 10
+
+# Every window with its tabs: their terminal, and whether a program runs in them. A window being closed is left out.
+WINDOWS = '''on run
+  if application "Terminal" is not running then return "none"
+  set found to "windows" & linefeed
   tell application "Terminal"
     repeat with w in windows
-      repeat with b in tabs of w
-        if tty of b is t then return id of w
-      end repeat
+      try
+        set l to ((id of w) as text)
+        repeat with b in tabs of w
+          set l to l & " " & (tty of b) & "=" & (busy of b)
+        end repeat
+        set found to found & l & linefeed
+      end try
     end repeat
   end tell
-  return ""
+  return found
 end run'''
 
 CLOSE_WINDOW = '''on run argv
   set i to (item 1 of argv) as integer
+  set t to item 2 of argv
+  if application "Terminal" is not running then return "none"
   tell application "Terminal"
     repeat with w in windows
-      if id of w is i and (count of tabs of w) is 1 then
-        if busy of tab 1 of w is false then close w
-      end if
+      try
+        if id of w is i and (count of tabs of w) is 1 and tty of tab 1 of w is t then
+          if busy of tab 1 of w then return "busy"
+          close w
+          return "closed"
+        end if
+      end try
     end repeat
   end tell
+  return "none"
 end run'''
 
-def close_window():
-    # Terminal keeps a window whose session ended open ("[Process completed]"): it is closed a moment
-    # after the shell ends, when it has one tab and nothing runs in it.
-    if os.environ.get("TERM_PROGRAM") != "Apple_Terminal" or not os.isatty(0):
+def ask(script, *args):
+    # What Terminal answers, or None when it did not (busy, or not allowed): asked again then.
+    try:
+        r = subprocess.run(["osascript", "-e", script] + list(args), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=ANSWER_S)
+        return r.stdout.decode("utf-8", "replace").strip() if r.returncode == 0 else None
+    except Exception:
+        return None
+
+def windows(listing):
+    # The answer to WINDOWS as (id, {tty: busy}) of each window.
+    for line in listing.splitlines()[1:]:
+        wid, *tabs = line.split(" ")
+        if wid.isdigit():
+            yield wid, dict(t.rsplit("=", 1) for t in tabs if "=" in t)
+
+def own_window(listing, name):
+    # macOS gives a terminal's name (ttys006) out again, so an ended window left on the screen may carry
+    # this one's. Nothing runs in that one, and this session runs now: the one window with this name
+    # that is busy is its own. Not exactly one: not known, and no window is closed.
+    own = [wid for wid, tabs in windows(listing) if tabs.get(name) == "true"]
+    return own[0] if len(own) == 1 else None
+
+def note(ctl, text):
+    with open(ctl + ".window", "w", opener=private) as f:
+        f.write(text)
+
+def learn_window(ctl, name, own, over):
+    # Learned while the session runs, never looked up by the name once it ended.
+    for wait in (0, 1, 2, 5, 10, 30, 60, 120, 300):
+        if over.wait(wait):
+            return
+        wid = own_window(ask(WINDOWS) or "", name)
+        if wid:
+            note(ctl, "id " + wid)
+            own.append(wid)
+            return
+
+def standing(wid, name):
+    # Whether the session's own window is still on the screen; "unknown" when Terminal does not say.
+    for _ in range(4):
+        listing = ask(WINDOWS)
+        if listing is not None:
+            return "open" if any(w == wid and name in tabs for w, tabs in windows(listing)) else "closed"
+        time.sleep(1)
+    return "unknown"
+
+def leave_window(ctl, wid, name):
+    # Terminal keeps a window whose session ended ("[Process completed]"). A process of its own waits until
+    # the shell has ended, tells the tracker whether the window still stands (somebody who closes the window
+    # ends the session with it), and then closes that window: only this one, of one tab, with nothing in it.
+    if os.fork():
         return
     try:
-        import subprocess
-        found = subprocess.run(["osascript", "-e", FIND_WINDOW, os.ttyname(0)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=3)
-        wid = found.stdout.decode("utf-8", "replace").strip()
-        if not wid.isdigit():
-            return
-        subprocess.Popen(["/bin/sh", "-c", 'sleep 1; osascript -e "$0" "$1" >/dev/null 2>&1', CLOSE_WINDOW, wid], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    except Exception:
-        pass
+        os.setsid()
+        null = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+        os.closerange(3, 256)
+        time.sleep(1)
+        state = standing(wid, name)
+        if state == "open":
+            # A window closing slowly is not taken for one that stays.
+            time.sleep(1)
+            state = standing(wid, name)
+        # Not once the tracker has forgotten the window, with its files.
+        if os.path.exists(ctl + ".json"):
+            note(ctl, state)
+        if state != "closed":
+            for wait in (0, 1, 2, 4, 8, 15):
+                time.sleep(wait)
+                if ask(CLOSE_WINDOW, wid, name) in ("closed", "none"):
+                    break
+    finally:
+        os._exit(0)
 
 def private(name, flags):
     return os.open(name, flags, 0o600)
@@ -262,6 +340,12 @@ def main():
     saved = termios.tcgetattr(0) if tty_in else None
     if tty_in:
         tty.setraw(0)
+    # The session's own window in Terminal, learned beside the session.
+    own, over, learning = [], threading.Event(), None
+    own_tty = os.ttyname(0) if tty_in else ""
+    if tty_in and os.environ.get("TERM_PROGRAM") == "Apple_Terminal":
+        learning = threading.Thread(target=learn_window, args=(ctl, own_tty, own, over), daemon=True)
+        learning.start()
     typed = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
     keep = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
     screen = open(ctl + ".screen", "ab", buffering=0, opener=private)
@@ -320,9 +404,12 @@ def main():
         code = 0
         try:
             _, status = os.waitpid(pid, 0)
-            code = os.WEXITSTATUS(status) if os.WIFEXITED(status) else 1
+            code = os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
         except OSError:
             pass
+        # Its process id is nobody's any more.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
         with open(ctl + ".exit", "w", opener=private) as f:
             f.write(str(code))
         for name in (fifo, ctl + ".relay"):
@@ -332,7 +419,11 @@ def main():
                 pass
         os.close(typed)
         os.close(keep)
-        close_window()
+        over.set()
+        if learning:
+            learning.join(4)
+            if own:
+                leave_window(ctl, own[0], own_tty)
 
 main()
 `;
@@ -607,7 +698,7 @@ const SHOW_TERMINAL = `on run argv
   tell application "Terminal"
     repeat with w in windows
       repeat with b in tabs of w
-        if tty of b is t then
+        if tty of b is t and busy of b then
           if miniaturized of w then set miniaturized of w to false
           set selected tab of w to b
           set index of w to 1
