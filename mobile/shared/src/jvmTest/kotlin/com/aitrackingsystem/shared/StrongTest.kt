@@ -444,7 +444,7 @@ class StrongTest {
         assertEquals(listOf(Say.AccessSet, "access.set", "Claude A · claude-a"), listOf(notice.say, notice.of!!.action, notice.of!!.task))
         assertTrue(app.state.value.busy.isEmpty())
         // Off there, without effect, or not there: nobody is asked, and nothing goes.
-        for ((chat, say) in listOf("codex-a" to Say.Refused, "codex-b" to Say.Refused, "nobody" to Say.ChatGone)) {
+        for ((chat, say) in listOf("codex-a" to Say.Refused, "codex-b" to Say.Refused, "claude-b" to Say.Refused, "nobody" to Say.ChatGone)) {
             assertFalse(set(chat, Access.ReadOnly))
             assertEquals(say, app.state.value.notice!!.say, chat)
         }

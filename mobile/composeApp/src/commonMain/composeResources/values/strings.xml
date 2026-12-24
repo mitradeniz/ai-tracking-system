@@ -124,6 +124,7 @@
     <string name="access_full_text">It can do everything you can on that computer, without asking.</string>
     <string name="access_manual">Run by hand: this setting does nothing</string>
     <string name="access_custom">Runs with its own command: this setting does nothing</string>
+    <string name="access_elsewhere">Runs on another computer</string>
     <string name="access_change">Change</string>
     <string name="access_change_of">Change the access of %1$s</string>
     <string name="access_changing">Changing…</string>

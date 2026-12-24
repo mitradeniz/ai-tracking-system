@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { deviceCode, grantKey, newContentKey, readPhoneBoard, sealContent, type ContentKey } from "@aitrack/core";
+import { boardDoc } from "../src/cloud/board.ts";
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { deviceKey, EventPusher, HubClient, NodeFiles } from "../src/cloud/node.ts";
 import { eventOf, follow, Others } from "../src/cloud/others.ts";
@@ -339,6 +340,11 @@ describe.skipIf(!go)("two computers with one project", () => {
     await until(() => about(two, one)?.on === true, 15_000);
     expect(about(two, one)).toEqual({ id: one.kid, name: "Studio", on: true });
     expect(two.app!.manager.context(two.key).board.agents.map((a) => [a.agent.id, a.computer])).toEqual([["claude-a", one.kid], ["codex-a", undefined], ["codex-b", one.kid]]);
+    // Each tells the phone of the chats that run on the other one, and nothing of the access they would have here.
+    const runs = (c: Computer) => boardDoc({ project: c.app!.manager.context(c.key).project, board: c.app!.manager.context(c.key).board, runners: c.app!.runs.state(c.key), manager: c.app!.supervisor.state(c.key), allow: ["access.set"] }).chats!.filter((x) => x.runs === "elsewhere");
+    expect(runs(two).map((x) => x.id)).toEqual(["claude-a", "codex-b"]);
+    expect(runs(one).map((x) => x.id)).toEqual(["codex-a"]);
+    for (const x of [...runs(one), ...runs(two)]) expect(x).toEqual({ id: x.id, name: expect.any(String), runs: "elsewhere" });
 
     // What it did not do itself does not come back to it, and stands nowhere twice.
     await two.app!.cloud!.pushAll();
