@@ -11,7 +11,7 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.
 const KEYS = ["en", "tr", "es", "zh", "hi", "ar", "pt", "fr", "de", "ru", "ja", "ko"];
 const folder = (key: string) => (key === "en" ? "" : `${key}/`);
 const PAGES = KEYS.map((k) => `${folder(k)}index.html`);
-type Words = { lang: string; dir: string; name: string; locale: string; hero: { head: string[] } };
+type Words = { lang: string; dir: string; name: string; locale: string; hero: { head: string[] }; library: { books: Record<string, [string, string, string, string, string[][], string[]]> } };
 const languages = async () => ((await import(path.join(repo, "site/texts.mjs"))) as { languages: Record<string, Words> }).languages;
 
 describe.skipIf(process.platform === "win32")("the website", () => {
@@ -34,7 +34,7 @@ describe.skipIf(process.platform === "win32")("the website", () => {
   beforeAll(() => {
     dir = mkdtempSync(path.join(tmpdir(), "aitrack-site-"));
     cpSync(path.join(repo, "site"), path.join(dir, "site"), { recursive: true });
-    for (const folder of ["docs", "apps", "mobile"]) symlinkSync(path.join(repo, folder), path.join(dir, folder));
+    for (const folder of ["docs", "apps", "mobile", "packages", "hub"]) symlinkSync(path.join(repo, folder), path.join(dir, folder));
   });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -100,7 +100,7 @@ describe.skipIf(process.platform === "win32")("the website", () => {
     expect(read("style.css")).toContain("html:not(.js) .js-only, .js .no-js { display: none; }");
     for (const p of PAGES) {
       const html = read(p);
-      for (const part of ['<section id="play"', '<section class="talk', '<textarea class="says', '<button type="button" class="halt']) expect(html.split("\n").find((l) => l.includes(part)), part).toMatch(/js-only/);
+      for (const part of ['<section id="play"', '<section class="talk', '<textarea class="says', '<div class="hall']) expect(html.split("\n").find((l) => l.includes(part)), part).toMatch(/js-only/);
       expect(html).toContain('<p class="says no-js">');
     }
   });
@@ -117,7 +117,7 @@ describe.skipIf(process.platform === "win32")("the website", () => {
     }
   });
 
-  it("is black and white: colour comes only from the app's own pictures", () => {
+  it("keeps to the faded colours of the tomb's walls: nothing on it is glaring", () => {
     build();
     const css = read("style.css");
     expect(css).not.toMatch(/\b(rgba?|hsla?|oklch|oklab|lab|lch|color)\(/);
@@ -126,8 +126,23 @@ describe.skipIf(process.platform === "win32")("the website", () => {
     for (const c of colours) {
       const full = c.length <= 5 ? [...c.slice(1)].map((x) => x + x).join("") : c.slice(1, 7);
       const parts = [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
-      expect(Math.max(...parts) - Math.min(...parts), c).toBeLessThanOrEqual(12);
+      expect(Math.max(...parts) - Math.min(...parts), c).toBeLessThanOrEqual(160);
     }
+  });
+
+  it("has a shelf of books: each opens on pictures of its own, with a step on every page", async () => {
+    build();
+    const all = await languages();
+    for (const key of KEYS) {
+      const books = Object.entries(all[key]!.library.books);
+      expect(books).toHaveLength(12);
+      const shelf = /<section id="library">[^]*?<\/section>/.exec(read(`${folder(key)}index.html`))![0];
+      expect(shelf.match(/<button type="button" class="book /g)).toHaveLength(12);
+      const shown = [...shelf.matchAll(/ src="(?:\.\.\/)?books\/([\w-]+)\.svg"/g)].map((m) => m[1]);
+      expect(shown).toEqual(books.flatMap(([id, book]) => [id, `${id}-1`, `${id}-2`, `${id}-3`, `rising-${book[5].length}`]));
+    }
+    // The pictures are drawings only: they load nothing and run nothing.
+    for (const [id] of Object.entries(all.en!.library.books)) expect(read(`books/${id}.svg`)).not.toMatch(/<script|<image|href=|\son\w+=|url\((?!#)/i);
   });
 
   it("gives a shared link its own title, words and picture in each language", async () => {
