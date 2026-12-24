@@ -20,6 +20,7 @@ import {
   waitingFor,
   type Model,
 } from "../model.ts";
+import { ComputerMark } from "./Cloud.tsx";
 import { Bang, InfoTip, useNow } from "./Info.tsx";
 import { RunnerBadge, StopButton, stopRun } from "./Runners.tsx";
 import { TaskCard } from "./TaskCard.tsx";
@@ -185,6 +186,7 @@ export function LanesView({
                 ) : (
                   agent.tool && <span className="badge">{agent.tool}</span>
                 )}
+                <ComputerMark model={model} id={av?.computer} last={!av?.holding.length} />
                 {(() => {
                   const ctxRun = lastContextRun(model, agent.id);
                   const pct = contextPercent(ctxRun);

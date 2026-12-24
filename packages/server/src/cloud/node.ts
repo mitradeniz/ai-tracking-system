@@ -60,11 +60,14 @@ import {
   type PhoneBoard,
   type PublicJwk,
   type ResultCode,
+  type Sealed,
   type TaskCommand,
   type TaskCommandArgs,
+  type TrackEvent,
 } from "@aitrack/core";
 import { createHash } from "node:crypto";
 import { ContentKeys, HubReader } from "./content.ts";
+import { Others } from "./others.ts";
 import { deviceKey, moveKeys, type DeviceKey } from "./device-key.ts";
 import { openKeychain, type SecretStore } from "./keychain.ts";
 import { lastRole, Lead, LEAD_ROLES, RENEW_MS, type LeadRole, type LeadState } from "./lead.ts";
@@ -186,6 +189,8 @@ export interface NodeActions {
    */
   board(key: string, allow: readonly CommandAction[]): unknown;
   manager(key: string): unknown;
+  /** Puts what other computers did into the project's log, beside what happened here. Left out: it is not asked for. */
+  others?(key: string, events: TrackEvent[]): Promise<unknown>;
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -290,6 +295,10 @@ export class NodeFiles {
   }
   get lead() {
     return path.join(this.dir, "lead.json");
+  }
+  /** How far this computer is with the events of the others (others.ts). */
+  get others() {
+    return path.join(this.dir, "others.json");
   }
 }
 
@@ -766,7 +775,31 @@ export function eventDoc(oid: string, event: Record<string, unknown>): Record<st
   // Date.parse alone finds a year in many a text.
   const at = /^\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)$/.test(String(event.ts)) ? Date.parse(String(event.ts)) : NaN;
   const source = EVENT_SOURCES.find((x) => x === event.source);
-  return { id: oid, type, ...(task && { task }), ...(agent && { agent }), ...(!Number.isNaN(at) && { ts: new Date(at).toISOString() }), ...(source && { source }) };
+  // Without it a task that only waits for others would look like one that asks something.
+  const waitsFor = type === "blocked" && Array.isArray(event.waitingFor) ? event.waitingFor.flatMap((v) => name(v) ?? []).slice(0, PHONE_LIMITS.waitsFor) : [];
+  return { id: oid, type, ...(task && { task }), ...(agent && { agent }), ...(!Number.isNaN(at) && { ts: new Date(at).toISOString() }), ...(source && { source }), ...(waitsFor.length && { waitsFor }) };
+}
+
+const idFor = (id: string, round = 0): string => {
+  const oid = round ? `${round}.${id}` : id;
+  return /^[\w.:-]{1,128}$/.test(oid) ? oid : `h.${createHash("sha256").update(oid).digest("base64url")}`;
+};
+
+/** What was sent of one events file, besides how far it got in it. */
+interface Sent {
+  /** The number of the event sent last: the next one names it, so that a reader finds out when one is left out. */
+  prev?: number;
+  /** The content key the first of them was closed with, and the computers trusted here when something was sent last. */
+  key?: string;
+  of?: string[];
+  /** How often all of them went again. */
+  round?: number;
+}
+
+interface PushState {
+  offsets?: Record<string, number>;
+  lines?: Record<string, number>;
+  sent?: Record<string, Sent>;
 }
 
 /** Sends each project's new events to the hub; remembers how far it got in each events file. */
@@ -776,21 +809,39 @@ export class EventPusher {
     private readonly files: NodeFiles,
     private readonly eventsDir: string,
     /** Closes one event for the devices this computer trusts. */
-    private readonly seal: (hubId: string, slot: string, seq: number, body: unknown) => Promise<unknown>,
+    private readonly seal: (hubId: string, slot: string, seq: number, body: unknown) => Promise<Pick<Sealed, "key">>,
   ) {}
 
-  /** Sends what is new in one project's events file; returns how many the hub took. */
-  async push(key: string, hubId: string): Promise<number> {
+  /**
+   * Sends what is new in one project's events file; returns how many the hub took. "readers": the other computers
+   * trusted here, and the id of the content key they were given.
+   */
+  async push(key: string, hubId: string, readers?: { of: string[]; key: string }): Promise<number> {
     const file = path.join(this.eventsDir, `${key}.jsonl`);
     if (!existsSync(file)) return 0;
-    const state = await readJson<{ offsets?: Record<string, number>; lines?: Record<string, number> }>(this.files.state, {});
-    const offsets = state.offsets ?? {};
+    const state = await readJson<PushState>(this.files.state, {});
+    const offsets = (state.offsets ??= {});
     const lineOf = (state.lines ??= {});
+    const sent = ((state.sent ??= {})[key] ??= {});
     let offset = offsets[key] ?? 0;
     const size = (await stat(file)).size;
     // A file that got shorter was rewritten: from the start again (the hub drops what it has).
     if (size < offset || lineOf[key] === undefined) offset = 0;
-    if (offset === 0) lineOf[key] = 0;
+    // A computer that is trusted since cannot open what was closed with an earlier key. It needs all of it, or it takes
+    // what is done here for work to do: all goes again, under other ids, as the hub keeps what it has.
+    const of = readers?.of ?? [];
+    if (of.some((kid) => !sent.of?.includes(kid)) && offset > 0 && sent.key !== readers!.key) {
+      offset = 0;
+      sent.round = (sent.round ?? 0) + 1;
+    }
+    if (offset === 0) {
+      offsets[key] = lineOf[key] = sent.prev = 0;
+      delete sent.key;
+    }
+    if (of.join() !== (sent.of ?? []).join()) {
+      sent.of = of;
+      await writeSecretJson(this.files.state, state);
+    }
     if (size === offset) return 0;
     const fh = await open(file, "r");
     let taken = 0;
@@ -804,6 +855,7 @@ export class EventPusher {
       const batch: Array<{ oid: string; event: unknown }> = [];
       let consumed = 0;
       let line = lineOf[key]!;
+      let { prev } = sent;
       const flush = async () => {
         if (!batch.length) return;
         const r = await this.client.call<{ accepted: number }>("POST", `v1/projects/${hubId}/events`, { events: batch });
@@ -811,7 +863,8 @@ export class EventPusher {
         batch.length = 0;
         offsets[key] = offset + consumed;
         lineOf[key] = line;
-        await writeSecretJson(this.files.state, { ...state, offsets });
+        sent.prev = prev;
+        await writeSecretJson(this.files.state, state);
       };
       for (const text of lines) {
         consumed += Buffer.byteLength(text, "utf8") + 1;
@@ -824,17 +877,22 @@ export class EventPusher {
           continue;
         }
         if (!event || typeof event !== "object" || typeof event.id !== "string" || !event.id) continue;
-        const oid = /^[\w.:-]{1,128}$/.test(event.id) ? event.id : `h.${createHash("sha256").update(event.id).digest("base64url")}`;
-        const doc = eventDoc(oid, event);
+        // Its own id stays the same however often it goes: who has it already knows it by that.
+        const doc = eventDoc(idFor(event.id), event);
         if (!doc) continue;
-        batch.push({ oid, event: await this.seal(hubId, `event:${oid}`, line, doc) });
+        const oid = idFor(event.id, sent.round);
+        const closed = await this.seal(hubId, `event:${oid}`, line, { ...doc, ...(prev !== undefined && { prev }) });
+        // Of one that was sent by an older version it is not known: then it is not written down later either.
+        if (prev === 0) sent.key = closed.key;
+        batch.push({ oid, event: closed });
+        prev = line;
         // Far below what the hub takes at a time (4 MB): each is a few hundred bytes.
         if (batch.length >= 200) await flush();
       }
       await flush();
       offsets[key] = offset + consumed;
       lineOf[key] = line;
-      await writeSecretJson(this.files.state, { ...state, offsets });
+      await writeSecretJson(this.files.state, state);
     } finally {
       await fh.close();
     }
@@ -866,9 +924,12 @@ const OPEN_MS = 20_000;
 /** What did not reach the hub goes again after this long, and twice as long each time it fails again. */
 const RETRY_MS = 1_000;
 const RETRY_MOST_MS = 30_000;
+/** How often it is looked whether the other computers of the projects are on. */
+const LOOK_ON_MS = 60_000;
 /** The device list and the answers, among the things that go again; the others are named by their project. */
 const DEVICES = "the device list";
 const ANSWERS = "the answer to a command";
+const OTHERS = "events of other computers";
 
 /** What became of a command, until the hub has it. */
 interface Answer {
@@ -926,6 +987,16 @@ export class CloudNode {
   private keys!: ContentKeys;
   private lead!: Lead;
   private leading = false;
+  private others?: Others;
+  /** Projects whose other computers' events were read since this one is connected; and those with something new since. */
+  private readonly caught = new Set<string>();
+  private readonly stale = new Set<string>();
+  private taking: Promise<void> | null = null;
+  private takeAgain = false;
+  /** The other computers trusted here, as of the last look; which of them were on, and when that was asked. */
+  private computers = "";
+  private readonly on = new Map<string, boolean>();
+  private readonly askedOn = new Map<string, number>();
   /** The content key used last per project, for a moment: many events are closed in a row. */
   private warm = new Map<string, { key: ContentKey; until: number }>();
   private leadTimer: NodeJS.Timeout | null = null;
@@ -964,6 +1035,8 @@ export class CloudNode {
   private keyWork = new Map<string, Promise<unknown>>();
   /** Called with a local project's key when this computer starts or stops managing it. */
   onLead: (key: string) => void = () => undefined;
+  /** Called when another computer was switched on or off, or events of one are missing or came after all. */
+  onComputers: () => void = () => undefined;
 
   constructor(
     private readonly files: NodeFiles,
@@ -998,7 +1071,9 @@ export class CloudNode {
     this.keys = await new ContentKeys(this.files.keys, key).load();
     this.lead = await new Lead(this.client, key.kid, this.files.lead, () => config.lead ?? "first", (p) => this.leadChanged(p)).load();
     this.watchLead();
-    this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.lead.leads(p), this.client, async (kid) => (await this.registered(kid))?.jwk).remember(this.files.seen);
+    const take = this.actions.others?.bind(this.actions);
+    if (take) this.others = await new Others(this.files.others, `${config.hub} ${config.hubId}`, new HubReader(this.client, key, this.trust, this.keys), this.trust, take, this.log).load();
+    this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.leadState(p).here, this.client, async (kid) => (await this.registered(kid))?.jwk).remember(this.files.seen);
     this.pusher = new EventPusher(this.client, this.files, this.eventsDir, (p, slot, seq, body) => this.seal(p, slot, seq, body));
     void this.loop();
     return true;
@@ -1021,6 +1096,7 @@ export class CloudNode {
     if (this.leadTimer) clearInterval(this.leadTimer);
     this.retrying?.();
     if (this.connected) void this.lead?.leave();
+    this.others?.stop();
     this.abort?.abort();
     this.goOn();
   }
@@ -1069,8 +1145,18 @@ export class CloudNode {
   leadOf(key: string): LeadState & { name?: string } {
     const p = this.actions.projects().find((x) => x.key === key);
     if (!p) return { here: true };
-    const s = this.lead.state(p.hubId);
+    const s = this.leadState(p.hubId);
     return s.holder ? { ...s, name: this.trust.get(s.holder)?.name ?? s.holder } : s;
+  }
+
+  /**
+   * Who manages a project. Not this computer before it knows what the others did: it would send out again what is
+   * done there. (With a hub that is down it goes by what it knows.)
+   */
+  private leadState(hubId: string): LeadState {
+    const s = this.lead.state(hubId);
+    const behind = s.here && this.connected && !this.caught.has(hubId) && Boolean(this.others?.computers().length) && this.projects().own.some((p) => p.hubId === hubId);
+    return behind ? { here: false, waiting: true } : s;
   }
 
   private leadChanged(hubId: string): void {
@@ -1091,11 +1177,13 @@ export class CloudNode {
       // `aitrack cloud trust` and `untrust` are another process, and no word of them comes from the hub.
       await this.trust.load();
       const trusted = this.keysTrusted();
+      // None of this is waited for: the lead has to be renewed in time.
       if (this.connected && trusted !== this.trusted) {
         this.trusted = trusted;
-        // Not waited for: the lead has to be renewed in time.
         void this.trustChanged();
       }
+      for (const p of projects) if (this.others?.due(p)) this.stale.add(p);
+      void this.takeAll().then(() => this.lookWhoIsOn());
       // Changed by hand, in its file: what goes out follows it.
       const policy = JSON.stringify(await policyIn(this.files.policy));
       if (this.connected && this.policy !== undefined && policy !== this.policy) void this.pushAll().then(() => this.publishAll());
@@ -1136,7 +1224,7 @@ export class CloudNode {
   private again(what: string, e: Error): void {
     if (this.stopped) return;
     this.held.add(what);
-    if (this.said.get(what) !== e.message) this.log(`cloud: could not send ${what}: ${e.message}; it goes again by itself`);
+    if (this.said.get(what) !== e.message) this.log(`cloud: could not ${what.endsWith(OTHERS) ? "take" : "send"} ${what}: ${e.message}; it goes again by itself`);
     this.said.set(what, e.message);
     // Not connected: once it is, everything goes again (loop).
     if (this.retrying || !this.connected) return;
@@ -1156,6 +1244,7 @@ export class CloudNode {
     await this.answersAgain();
     // The board gives the key too, but another computer may be the one that publishes it.
     for (const p of keys) await this.attempt(`${p.hubId}/keys`, () => this.contentKey(p.hubId));
+    await this.takeAll();
     await this.pushAll();
     await this.publishAll();
     if (!this.held.size) this.retryIn = RETRY_MS;
@@ -1220,7 +1309,7 @@ export class CloudNode {
     });
   }
 
-  private async seal(hubId: string, slot: string, seq: number, body: unknown): Promise<unknown> {
+  private async seal(hubId: string, slot: string, seq: number, body: unknown): Promise<Sealed> {
     const me = this.client.key;
     let w = this.warm.get(hubId);
     if (!w || w.until < Date.now()) {
@@ -1241,6 +1330,101 @@ export class CloudNode {
     });
   }
 
+  // --- the other computers -----------------------------------------------------------------------
+
+  /**
+   * Takes what the other computers did, in the projects where something may be new; done when all of it is here that
+   * the hub has now. Without another computer that is trusted here the hub is not asked.
+   */
+  private takeAll(): Promise<void> {
+    this.takeAgain = true;
+    return (this.taking ??= this.takeEach());
+  }
+
+  private async takeEach(): Promise<void> {
+    await undefined; // Noted as going on first.
+    try {
+      while (this.takeAgain && this.others) {
+        this.takeAgain = false;
+        const { others } = this;
+        const before = this.lacking();
+        const alone = !this.computersNow();
+        for (const { key, hubId } of this.projects().own) {
+          const first = !this.caught.has(hubId);
+          if (!this.connected || this.stopped) return;
+          if (!first && !this.stale.has(hubId)) continue;
+          this.stale.delete(hubId);
+          let read = alone || (await this.goesOut(hubId)) !== true;
+          if (!read) {
+            await this.attempt(`${hubId}/${OTHERS}`, async () => {
+              await this.tell(hubId);
+              await others.take(key, hubId);
+              read = true;
+            });
+          }
+          if (!read) this.stale.add(hubId);
+          else if (first) {
+            this.caught.add(hubId);
+            if (!alone && this.lead.leads(hubId)) this.onLead(key);
+          }
+        }
+        if (this.lacking() !== before) this.onComputers();
+      }
+    } finally {
+      // In the same moment as the last look at "takeAgain": what comes in after it starts a new one.
+      this.taking = null;
+    }
+  }
+
+  private lacking(): string {
+    return JSON.stringify(this.projects().own.map((p) => this.others?.missing(p.hubId)));
+  }
+
+  /** The other computers trusted here. When they are not the same as before, all projects are looked at again. */
+  private computersNow(): string {
+    const now = (this.others?.computers() ?? []).join();
+    if (now !== this.computers) {
+      this.caught.clear();
+      this.takeAgain = true;
+    }
+    this.computers = now;
+    return now;
+  }
+
+  /**
+   * Whether the other computers that did something in a project here are on: whether the hub has them connected now. It
+   * has no list of that, but says it of each command. By the hub's word, and only for the screen.
+   */
+  private async lookWhoIsOn(): Promise<void> {
+    if (!this.connected || !this.others) return;
+    const before = JSON.stringify([...this.on]);
+    const at = new Map(this.projects().own.flatMap((p) => this.others!.seen(p.hubId).map((kid) => [kid, p.hubId] as const)));
+    for (const kid of this.on.keys()) if (!at.has(kid)) this.on.delete(kid);
+    for (const [kid, project] of at) {
+      const enc = this.trust.get(kid)?.enc;
+      // Each at its own times: one that is heard of for the first time does not wait for the others' next look.
+      if (!enc || performance.now() - (this.askedOn.get(kid) ?? -Infinity) < LOOK_ON_MS) continue;
+      this.askedOn.set(kid, performance.now());
+      const on = await this.client.command({ kid, enc }, project, "ping").then((r) => r.delivered === true, (e) => (e instanceof HubError && !mayPass(e) ? false : undefined));
+      if (on !== undefined) this.on.set(kid, on);
+    }
+    if (JSON.stringify([...this.on]) !== before) this.onComputers();
+  }
+
+  /** What is known of another computer: its name when it is trusted here, whether it is on, whether events of it are missing in a project. */
+  computer(key: string, kid: string): { name?: string; on?: boolean; missing?: true } {
+    const p = this.actions.projects().find((x) => x.key === key);
+    const name = this.trust.get(kid)?.name;
+    const on = this.connected ? this.on.get(kid) : undefined;
+    return { ...(name !== undefined && { name }), ...(on !== undefined && { on }), ...(p && this.others?.missing(p.hubId).includes(kid) && { missing: true as const }) };
+  }
+
+  /** The other computers of which events are missing here. */
+  missing(key: string): string[] {
+    const p = this.actions.projects().find((x) => x.key === key);
+    return (p && this.others?.missing(p.hubId)) ?? [];
+  }
+
   // --- sending -----------------------------------------------------------------------------------
 
   /** A project's events changed: send what is new (one push at a time; a change meanwhile pushes again). */
@@ -1258,7 +1442,9 @@ export class CloudNode {
           if ((await this.goesOut(p.hubId)) !== true) continue;
           await this.attempt(`${p.hubId}/events`, async () => {
             await this.tell(p.hubId);
-            await this.pusher.push(p.key, p.hubId);
+            // Another computer gets the key with the first look, not with the next event: it knows by then what it lacks.
+            const of = this.others?.computers() ?? [];
+            await this.pusher.push(p.key, p.hubId, of.length ? { of, key: (await this.contentKey(p.hubId)).id } : undefined);
           });
         }
       } while (this.pushAgain && !this.stopped);
@@ -1279,7 +1465,7 @@ export class CloudNode {
       do {
         this.publishAgain = false;
         for (const p of this.projects().own) {
-          if (!this.lead.leads(p.hubId)) continue;
+          if (!this.leadState(p.hubId).here) continue;
           const out = await this.goesOut(p.hubId);
           if (out === undefined) continue;
           await this.attempt(`${p.hubId}/board`, async () => {
@@ -1362,11 +1548,17 @@ export class CloudNode {
         // of them. The other way round it was in neither, and trusted here until the next connection.
         const body = await within(OPEN_MS, "the hub did not answer", this.client.stream("", abort.signal));
         await this.lookAtDevices();
+        // What the others did meanwhile comes before this computer manages anything.
+        this.caught.clear();
+        for (const p of this.projects().own) this.stale.add(p.hubId);
+        this.others?.connected();
+        this.askedOn.clear();
         this.connected = true;
         this.lastError = this.lastProblem = undefined;
         this.held.clear();
         this.retryIn = RETRY_MS;
         await this.answersAgain();
+        await this.takeAll();
         await this.leadTick();
         await this.pushAll();
         await this.publishAll();
@@ -1415,6 +1607,18 @@ export class CloudNode {
       await this.trustChanged();
       return;
     }
+    if (name === "event" || name === "key") {
+      // Something new of another computer, or the key for what it closed. Not waited for: commands go on.
+      const from = String(name === "event" ? value.origin : value.from);
+      if (!this.others?.computers().includes(from)) return;
+      if (name === "event" && this.on.get(from) === false) {
+        this.on.set(from, true);
+        this.onComputers();
+      }
+      this.stale.add(String(value.project));
+      void this.takeAll().then(() => this.lookWhoIsOn());
+      return;
+    }
     if (name === "lease" && value.name === "lead") {
       const holder = typeof value.holder === "string" && value.holder ? value.holder : undefined;
       this.lead.noted(String(value.project), holder);
@@ -1426,7 +1630,8 @@ export class CloudNode {
     const { secret, exp, final, ...said } = outcome;
     // A key does not belong in a log.
     if (secret) said.detail = "sent";
-    await appendFile(this.files.log, JSON.stringify({ at: new Date().toISOString(), ...said }) + "\n", { mode: 0o600 }).catch(() => undefined);
+    // Another computer asks every minute whether this one is on: nobody needs to read that.
+    if (outcome.action !== "ping" || !this.others?.computers().includes(outcome.from ?? "")) await appendFile(this.files.log, JSON.stringify({ at: new Date().toISOString(), ...said }) + "\n", { mode: 0o600 }).catch(() => undefined);
     // The one who asked sees what became of it at once, not with the next change.
     if (outcome.ok && /^(?:manager|task|access)\./.test(outcome.action ?? "") && !secret) void this.publishAll();
     // The hub sends commands again that it has no answer to, after each new connection. What such a one did is on
@@ -1452,6 +1657,9 @@ export class CloudNode {
     // Not after the list is there: the hub can take its time with it, and events are closed meanwhile.
     this.warm.clear();
     await this.attempt(DEVICES, () => this.lookAtDevices());
+    // A computer that is new here: what it did is taken, and it gets what happened here.
+    await this.takeAll();
+    if (this.computers) await this.pushAll();
     await this.publishAll();
   }
 

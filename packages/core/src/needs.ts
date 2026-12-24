@@ -223,7 +223,8 @@ export function needsPerson(view: PersonView): Map<string, PersonNeed> {
   const out = new Map<string, PersonNeed>();
   const on = Boolean(view.manager?.settings.enabled);
   const settings = view.manager?.settings;
-  const waits = (s: TaskSnapshot) => s.status === "blocked" || s.status === "failed" || s.status === "review" || asksWhileWatching(s);
+  // What a chat on another computer asks is answered there: here is only that it stopped, not what it wrote.
+  const waits = (s: TaskSnapshot) => !s.elsewhere && (s.status === "blocked" || s.status === "failed" || s.status === "review" || asksWhileWatching(s));
   const left = new Map<string, string>();
   if (on) {
     // The newest message about a task is the one that counts.
@@ -247,6 +248,11 @@ export function needsPerson(view: PersonView): Map<string, PersonNeed> {
     // The person talks with its chat themselves: its question or its report waits for them.
     if (talksWithChat(view, s)) {
       add("talking", asks);
+      continue;
+    }
+    // Given up on another computer, which keeps why: the manager here cannot tell what to do about it.
+    if (s.status === "failed" && s.computer !== undefined) {
+      add("waits", asks);
       continue;
     }
     if (on) {

@@ -368,8 +368,9 @@ The manager and automatic dispatch of a project run on the device that holds its
 by a clock that never goes back. Without the hub, a computer goes on only when no other device asked for
 the lease in the last day (the hub names them as `seekers`). A computer whose key or settings for the hub (`config.json`)
 cannot be read does the same: it was set up, so it does not take itself for the only one. Its role stands in `lead.json` too, and
-counts then. Only the lead publishes the project's
-documents; events come from the computer they happened on. The hub writes down who holds a lease: after a restart
+counts then. While other computers are trusted and the hub is there, a computer also has to know
+[what they did](#events-of-other-computers) before it goes on as the lead: else it would send out again what is done there.
+Only the lead publishes the project's documents; events come from the computer they happened on. The hub writes down who holds a lease: after a restart
 the holder has it for its 30 seconds once more, so that no other computer gets it while the first still counts on it.
 
 ## Documents a computer publishes
@@ -393,19 +394,46 @@ the hub stays, and the app says so.
 
 ### Events
 
-An event is `{id, type, task?, agent?, ts?, source?}`: what happened to which task, when, by which chat, and
-whether a run, a hook or the app wrote it. **Nothing that anybody wrote is in it**: every device the
+An event is `{id, type, task?, agent?, ts?, source?, waitsFor?, prev?}`: what happened to which task, when, by which
+chat, whether a run, a hook or the app wrote it, and the tasks a blocked one waits for (their ids). **Nothing that anybody wrote is in it**: every device the
 computer trusts can open events, and no device shows them today; the phone has its texts from `board`, cleaned. The
 fields are named one by one in `eventDoc` (`packages/server/src/cloud/node.ts`), so one that comes later stays on the
-computer until somebody lets it out. A computer that needs more of another one's events will need a key that only
-computers get. Versions until December 2026 sent events whole:
+computer until somebody lets it out. Versions until December 2026 sent events whole:
 [what to do about those](deploy.md#events-of-earlier-versions).
+
+`seq` in the closed part is the computer's own number of the event (it grows, with gaps), and `prev` the number of the
+one it sent before: `0` for the first, left out when it does not know. `oid` is the event's `id`. When a computer is
+trusted that cannot open what was closed with an earlier key, the project's events go again, with `oid`
+`<how often>.<id>`; `id` stays, so whoever has the event knows it.
+
+### Events of other computers
+
+A computer takes the events of the other computers it trusts into its own board (`packages/server/src/cloud/others.ts`),
+after each connection before it manages anything, and when the stream says `event` or `key`:
+
+- **Whose**: of keys the person said are computers (`kind: "node"`, by a typed code or a signed approval). Not a phone's,
+  nor those of a computer that was not confirmed as one or was taken out. What came before it was taken out stays.
+- **What**: only the fields above; `ts` counts at the latest as when the event was signed. An `id` that is there already
+  is passed over. They are kept beside this computer's own (`events/<project>.others.jsonl`) and never sent on.
+- **Which count**: a task is with the computer that began it until it is done, failed or reopened. Meanwhile only that
+  computer's events say how it goes, but for `reopened` and `approved` of the person in the app (`source: "ui"`), from
+  any computer. After that any may begin it. The rule is `counts` in `packages/core/src/board.ts`; each computer comes
+  to the same board by it. To go on with a task elsewhere: reopen it, then send it there.
+- **Gaps**: when `prev` names a number that did not come, events are missing. They are asked for again from the last one
+  before the gap: at once, with each connection and every hour. What stays missing, or closed, is said in the app.
+  When the hub's `last` is lower than what was read, its numbers began anew and all is read again.
+- **Who is on**: the hub does not list who is connected. A computer sends the ones whose events it has a `ping` a
+  minute and shows by `delivered` whether they are.
+
+Texts stay on the computer they were written on: another one sees that a chat stopped, not what it asks. Showing that
+too would need a content key that only computers get.
 
 ### `board`
 
 `{v, project: {id, name}, counts, chats?: […], tasks: […], waiting?: […]}`. Example with every field:
 `protocol/vectors/phone.json`. Written by `packages/server/src/cloud/board.ts`, by the rule in
-`packages/core/src/needs.ts`. Not there yet: a task's `computer` (computers do not share one board).
+`packages/core/src/needs.ts`. A task whose chat is on another computer has `computer` and no `can`, and nothing of it
+is in `waiting`: what it asks is known on that computer only.
 
 A chat:
 

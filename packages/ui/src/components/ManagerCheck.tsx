@@ -8,7 +8,9 @@ const CHECKABLE = new Set(["dispatched", "in_progress", "blocked", "failed", "re
 
 /** Whether the manager can be asked to check a task now: it is on, and the task is not finished or waiting to start. */
 export function canCheck(model: Model, taskId: string): boolean {
-  const status = model.snap.get(taskId)?.status;
+  const { status, elsewhere } = model.snap.get(taskId) ?? {};
+  // Its chat is on another computer: the manager here can only leave it alone.
+  if (elsewhere) return false;
   return Boolean(model.runners?.manager?.settings.enabled) && Boolean(status && CHECKABLE.has(status));
 }
 
