@@ -29,6 +29,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Cloud: **a computer that you stopped trusting no longer holds up your projects without a word.** It stays on the hub until you revoke it, and can go on managing a shared project there; automatic dispatch then stood still on your other computers, and the app showed a device id. Now *Stop trusting* says so and offers to revoke it too. While a computer that is not trusted manages a project, the project's header and Settings → Cloud say which one, and what to do.
 - Phone: right after you set up, cancel or turn off the fingerprint key, the screen shows it at once. On a busy phone it could show the state before for a moment, with the button to set the key up free again.
 - Phone: when you cancel the fingerprint key and set up a new one at once, the code on the screen is always the new key's. Very rarely the deleted key's code stayed there, and approving that one did nothing.
 - Cloud: a ready task that your other Mac was asked to take, and did not, goes to a free chat on this one at once. Until now it could stay ready until something else happened in the project.

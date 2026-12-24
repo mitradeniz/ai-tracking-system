@@ -22,7 +22,8 @@ export const CLOUD_HELP = `aitrack cloud — this computer and the cloud hub
   --strong: the device's key asks for you (Face ID, fingerprint) each time it signs.
   --computer: it is another computer of yours. Only computers and strong keys may approve and
       revoke devices for the others; say it only when the code is on a computer's screen.
-  aitrack cloud untrust <kid>             Stop taking its commands here.
+  aitrack cloud untrust <kid>             Stop taking its commands here. It stays on the hub: a computer there can go on
+                                          managing shared projects, and nothing starts here by itself then.
   aitrack cloud revoke <kid>              Revoke a device on the hub (and here).
   aitrack cloud lead first | backup | never
       Which computer manages a project (the manager and automatic dispatch) when several have it:
@@ -84,7 +85,7 @@ export async function cloudCommand(args: string[]): Promise<void> {
       if (v.trustBroken) out("The list of trusted devices is damaged and cannot be read: nobody is trusted now. For each device you still use: aitrack cloud trust <the code on its screen>. The damaged file is kept.");
       const trusted = (v.devices ?? []).filter((d) => d.trusted);
       out(`Trusted devices (${trusted.length}):`);
-      for (const d of trusted) out(`  ${d.kid}  ${d.trusted!.name}${d.trusted!.strong ? "  [strong]" : ""}${d.trusted!.computer ? "  [computer]" : d.trusted!.unconfirmed ? "  [computer, not confirmed]" : ""}  by ${d.trusted!.by}`);
+      for (const d of trusted) out(`  ${d.kid}  ${d.trusted!.name}${d.trusted!.strong ? "  [strong]" : ""}${d.trusted!.computer ? "  [computer]" : d.trusted!.unconfirmed ? "  [computer, not confirmed]" : ""}  by ${d.trusted!.by ?? "a device that is not trusted here"}`);
       return;
     }
     case "devices": {
@@ -92,7 +93,7 @@ export async function cloudCommand(args: string[]): Promise<void> {
       if (v.error) throw new Error(v.error);
       for (const d of v.devices ?? []) {
         // Its code is not printed: it has to come from the device's own screen.
-        const note = d.me ? "  this computer" : d.trusted ? `  trusted here as ${d.trusted.name}` : d.state === "pending" ? "  waits: approve it with the code on its screen" : "";
+        const note = d.me ? "  this computer" : d.trusted ? `  trusted here as ${d.trusted.name}` : d.state === "pending" ? "  waits: approve it with the code on its screen" : d.state === "active" ? "  not trusted here" : "";
         out(`${d.kid}  ${d.state.padEnd(8)} ${d.kind.padEnd(8)} ${d.name}${note}`);
       }
       return;
@@ -109,7 +110,7 @@ export async function cloudCommand(args: string[]): Promise<void> {
     }
     case "untrust":
       if (!rest[0]) throw new Error("Give the device's id.");
-      out((await admin.untrust(rest[0])) ? "No longer trusted here." : "It was not trusted here.");
+      out((await admin.untrust(rest[0])) ? `No longer trusted here. If it is still on the hub, it can go on managing shared projects there. To take it out: aitrack cloud revoke ${rest[0]}` : "It was not trusted here.");
       return;
     case "revoke": {
       if (!rest[0]) throw new Error("Give the device's id.");

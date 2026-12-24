@@ -298,8 +298,8 @@ export interface RunnerState {
   runs: RunSummary[];
   errors: Record<string, string>;
   hooks: { claude: string; codex: string; generic: string };
-  /** Another computer manages the project now, or it is not known yet which one does (cloud version). */
-  lead?: { here: boolean; name?: string; waiting?: boolean };
+  /** Another computer manages the project now, or it is not known yet which one does (cloud version). "untrusted": one that is not trusted here; its name is the hub's word. */
+  lead?: { here: boolean; name?: string; untrusted?: true; waiting?: boolean };
   /** Other computers whose chats did something in the project: whether they are on, and whether some of it is missing here. */
   computers?: Array<{ id: string; name?: string; on?: boolean; missing?: boolean }>;
   /** What chats on other computers ask, by task. */
@@ -336,9 +336,10 @@ export interface CloudDevice {
   me?: boolean;
   /**
    * "unconfirmed": paired as a computer before the person was asked whether it is one. "with": the ids of
-   * the devices that are no longer trusted here either when the person stops trusting it.
+   * the devices that are no longer trusted here either when the person stops trusting it. "by": "you", or
+   * the device that approved it; missing when that one is not trusted here.
    */
-  trusted?: { name: string; strong?: boolean; computer?: boolean; unconfirmed?: boolean; by: string; with?: string[] };
+  trusted?: { name: string; strong?: boolean; computer?: boolean; unconfirmed?: boolean; by?: string; with?: string[] };
   strong?: boolean;
   /** The ids of the devices that go with it when it is revoked here, by the hub's list. */
   with?: string[];
@@ -373,6 +374,8 @@ export interface CloudView {
   /** "sameId": projects here that would be one project on the hub, so none of them is on it. */
   status?: { connected: boolean; error?: string; problem?: HubProblem; sameId?: string[] };
   devices?: CloudDevice[];
+  /** Devices that manage projects of this computer and are not trusted here: the name the hub has for each, if any, and the projects. */
+  strangers?: Array<{ kid: string; name?: string; projects: string[] }>;
   /**
    * This computer's key could not be read ("problem" is one of the key's; there is no "code" then), or the
    * devices could not: they are the ones of "listedAt", or none were read yet.

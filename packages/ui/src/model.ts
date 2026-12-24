@@ -229,12 +229,13 @@ export function localError(message: string, t: T): string {
   if (message === "The manager is carrying out what it decided; it ends in a moment.") return t("err_lookActing");
   const elsewhere = /^(\S+) is with a chat on another computer\./.exec(message);
   if (elsewhere) return t("err_elsewhere", { task: elsewhere[1]! });
-  const sentAway = /^(\S+) was sent to another computer \((.*)\), and it is not known yet/.exec(message);
-  if (sentAway) return t("err_sentAway", { task: sentAway[1]!, name: sentAway[2]! });
+  const sentAway = /^(\S+) was sent to another computer(?: \((.*)\))?, and it is not known yet/.exec(message);
+  if (sentAway) return sentAway[2] ? t("err_sentAway", { task: sentAway[1]!, name: sentAway[2] }) : t("err_sentAwayOther", { task: sentAway[1]! });
   const signIn = /^(\S+) needs your own sign-ins/.exec(message);
   if (signIn) return t("err_signIn", { task: signIn[1]! });
   if (message.startsWith("This computer is not connected to your others")) return t("away_hub");
   if (message.startsWith("Another computer manages this project now")) return t("err_awayLead");
+  if (message.startsWith("A computer that is not trusted here manages this project now")) return t("err_awayStranger");
   if (message === "This project is not shared with another computer.") return t("err_awayAlone");
   if (message === "This was decided already.") return t("err_planDecided");
   const breaks = /^The plan does not allow it now: ([\s\S]+)$/.exec(message);
