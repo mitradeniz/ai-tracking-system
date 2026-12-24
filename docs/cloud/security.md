@@ -301,8 +301,8 @@ long lists of devices, approvals, fingerprints and names. These small ones are o
 - **The hub's list of devices has no end.** Devices that were taken out stay in it, and a computer that you let in can make it large. Commands that
   a device had sent before it was taken out are still handed on; the computers refuse them.
 - **The first start of a newer hub on a full disk fails** until there is room; nothing is lost ([before an update](deploy.md#updates)).
-- **When Android ends the app altogether**, the notifications that are there already are not covered until it starts again, also when the
-  phone was taken out meanwhile.
+- **When Android ends the app altogether**, nobody rewrites the notifications that are there until it starts again. The lock screen shows none
+  with details even then, but on the unlocked phone they stay, also when the phone was taken out meanwhile.
 - **A project that made room on the hub and is made again** sends no new events to devices that stay connected, until they connect anew. No app
   shows events.
 
