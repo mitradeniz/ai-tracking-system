@@ -1,0 +1,274 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { deviceCode } from "@aitrack/core";
+import { cloudCommand } from "../src/cloud/cli.ts";
+import { deviceKey, HubClient, NodeFiles } from "../src/cloud/node.ts";
+import { openElsewhere, projectsElsewhere, type Elsewhere, type HubProject } from "../src/cloud/open-project.ts";
+import type { TrustedKey } from "../src/cloud/trust.ts";
+import { startServer, type RunningServer } from "../src/index.ts";
+import { go, repo, startCounter, startHub, until, type TestHub } from "./hub.ts";
+
+const example = async () => JSON.parse(await readFile(path.join(repo, "examples", "landing-page.aitrack"), "utf8")) as Record<string, unknown> & { project: object; settings?: object; tasks: Array<{ id: string; title: string; agent: string }> };
+
+// The acceptance of ATS-39-F1: two apps with a data folder each and the real Go hub; the second one has no copy.
+describe.skipIf(!go)("opening a project of another computer", () => {
+  const token = "0123456789abcdef0123456789abcdef";
+  let dir: string;
+  let hub: TestHub;
+  /** Between the second computer and the hub. */
+  let between: Awaited<ReturnType<typeof startCounter>>;
+  let one: Computer;
+  const open: Computer[] = [];
+
+  interface Computer {
+    name: string;
+    code: string;
+    data: string;
+    client: HubClient;
+    app?: RunningServer;
+  }
+  const computer = async (name: string, url: string): Promise<Computer> => {
+    const data = path.join(dir, name);
+    const files = new NodeFiles(path.join(data, "cloud"));
+    await mkdir(files.dir, { recursive: true });
+    await writeFile(files.config, JSON.stringify({ hub: url, hubId: "hub.test", name, lead: name === "Studio" ? "first" : "backup" }));
+    const key = await deviceKey(files);
+    return { name, code: await deviceCode(key.jwk), data, client: new HubClient({ hub: hub.url, hubId: "hub.test", name }, key) };
+  };
+  const aitrack = (c: Computer, ...args: string[]) => cloudCommand([...args, "--data-dir", c.data]);
+  const start = async (c: Computer, projects: string[] = []) => {
+    c.app = await startServer({ port: 0, dataDir: c.data, projects, watch: false, controlToken: token, managerDelayMs: 60_000 });
+    open.push(c);
+    await until(() => c.app!.cloud?.status().connected === true, 15_000);
+  };
+  const ask = async <T = object>(c: Computer, method: string, at: string, body?: object) => {
+    const r = await fetch(`${c.app!.url}/api/cloud/projects${at}`, { method, headers: { "x-aitrack-token": token, "content-type": "application/json" }, ...(body && { body: JSON.stringify(body) }) });
+    return { status: r.status, body: (await r.json()) as T & { error?: string } };
+  };
+  const list = async (c: Computer) => (await ask<{ projects: HubProject[] }>(c, "GET", "")).body.projects;
+  const openIt = (c: Computer, id: string, folder: string) => ask<{ key: string; filePath: string; name: string }>(c, "POST", "/open", { id, folder });
+  /** A project of the first computer. */
+  const project = async (id: string) => {
+    const file = path.join(dir, "Studio-plans", `${id}.aitrack`);
+    await mkdir(path.dirname(file), { recursive: true });
+    const plan = await example();
+    await writeFile(file, JSON.stringify({ ...plan, project: { ...plan.project, id, name: `Page ${id}` }, settings: { ...plan.settings, repoPath: "../code-of-Studio" } }));
+    return { file, key: (await one.app!.manager.addProject(file)).key };
+  };
+  const folder = async (name: string) => {
+    const at = path.join(dir, name);
+    await mkdir(at, { recursive: true });
+    return at;
+  };
+  const title = async (file: string, id: string) => (JSON.parse(await readFile(file, "utf8")) as { tasks: Array<{ id: string; title: string }> }).tasks.find((t) => t.id === id)?.title;
+  const change = (c: Computer, key: string, id: string, to: string) => {
+    const t = c.app!.manager.context(key).board.byId.get(id)!.task;
+    return c.app!.manager.saveTask(key, { id, title: to, agent: t.agent }, "update");
+  };
+
+  beforeAll(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "aitrack-open-"));
+    hub = await startHub(dir);
+    between = await startCounter(hub.url);
+    one = await computer("Studio", hub.url);
+    await one.client.register(hub.setupCode, "node");
+  }, 120_000);
+  beforeEach(() => start(one));
+  afterEach(async () => {
+    between.state.change = undefined;
+    for (const c of open.splice(0).reverse()) await c.app?.close();
+  });
+  afterAll(async () => {
+    between?.stop();
+    await hub?.stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  /** A second computer that both sides call one. */
+  const second = async (name: string) => {
+    const two = await computer(name, between.url);
+    await two.client.register(undefined, "node");
+    await aitrack(one, "approve", two.code, "--computer");
+    await aitrack(two, "trust", one.code, "--computer");
+    await one.app!.cloud!.trustChanged();
+    return two;
+  };
+
+  it("says what is missing until both trust each other, then opens it without a copy, and the plan is shared both ways", { timeout: 60_000 }, async () => {
+    const { file, key } = await project("first-page");
+    const two = await computer("Mini", between.url);
+    await two.client.register(undefined, "node");
+    // Let in on the hub, but the first one's own list does not have it: it keeps its plan.
+    const { kid, jwk } = two.client.key;
+    await one.client.approve({ kid, name: two.name, kind: "node", jwk });
+    await start(two);
+    await until(async () => (await list(two)).some((p) => p.id === "first-page"), 15_000);
+    expect(await list(two)).toEqual([{ id: "first-page", why: "none" }]);
+
+    await aitrack(one, "trust", two.code, "--computer");
+    await one.app!.cloud!.trustChanged();
+    await until(async () => (await list(two))[0]?.why !== "none", 15_000);
+    // Its writer is not trusted here yet: nothing of the plan is shown or taken.
+    expect(await list(two)).toEqual([{ id: "first-page", why: "untrusted" }]);
+    const code = await folder("code-of-Mini");
+    await writeFile(path.join(code, "index.html"), "<h1>mine</h1>");
+    expect(await openIt(two, "first-page", code)).toMatchObject({ status: 409, body: { error: expect.stringContaining("untrusted") as string } });
+    expect(await readdir(code)).toEqual(["index.html"]);
+
+    await aitrack(two, "trust", one.code, "--computer");
+    expect(await list(two)).toEqual([{ id: "first-page", name: "Page first-page", tasks: (await example()).tasks.length, by: "Studio" }]);
+    const opened = await openIt(two, "first-page", code);
+    const here = path.join(code, "first-page.aitrack");
+    expect(opened).toMatchObject({ status: 201, body: { filePath: here, name: "Page first-page" } });
+    expect((await readdir(code)).sort()).toEqual(["first-page.aitrack", "index.html"]);
+    const made = JSON.parse(await readFile(here, "utf8")) as { project: { id: string }; settings: { repoPath: string } };
+    expect([made.project.id, made.settings.repoPath]).toEqual(["first-page", "."]);
+    expect(two.app!.runs.state(opened.body.key).defaultWorkdir).toBe(code);
+    expect(await list(two)).toEqual([]);
+    expect(await openIt(two, "first-page", await folder("elsewhere"))).toMatchObject({ status: 409, body: { error: "This project is on this computer already." } });
+
+    await change(one, key, "T-01", "By the first");
+    await until(async () => (await title(here, "T-01")) === "By the first", 15_000);
+    await change(two, opened.body.key, "T-02", "By the second");
+    await until(async () => (await title(file, "T-02")) === "By the second", 15_000);
+    expect([one.app!.runs.state(key).plan, two.app!.runs.state(opened.body.key).plan]).toEqual([undefined, undefined]);
+    // The first one manages it: the new copy sends nothing out.
+    await until(() => two.app!.cloud!.leadOf(opened.body.key).name === "Studio", 15_000);
+
+    // Taken off the list and opened again in the same place: with what changed meanwhile, and as no change of its own.
+    await two.app!.manager.removeProject(opened.body.key);
+    await rm(here);
+    await change(one, key, "T-01", "Later");
+    expect((await openIt(two, "first-page", code)).status).toBe(201);
+    await until(async () => (await title(here, "T-01")) === "Later", 15_000);
+    await two.app!.cloud!.pushAll();
+    expect([await title(file, "T-01"), await title(file, "T-02")]).toEqual(["Later", "By the second"]);
+  });
+
+  it("never writes over a file, and opens nothing the policy leaves out", { timeout: 60_000 }, async () => {
+    await project("second-page");
+    const two = await second("Travel");
+    await start(two);
+    const of = async () => (await list(two)).find((p) => p.id === "second-page");
+    await until(async () => (await of())?.name === "Page second-page", 15_000);
+
+    // The repository brings the project's file along, under another name.
+    const cloned = await folder("cloned");
+    const theirs = JSON.stringify({ ...(await example()), project: { id: "Second Page", name: "Cloned" } });
+    await writeFile(path.join(cloned, "plan.aitrack"), theirs);
+    expect(await openIt(two, "second-page", cloned)).toMatchObject({ status: 409, body: { error: `The project's file is in this folder already: ${path.join(cloned, "plan.aitrack")}` } });
+    expect([await readdir(cloned), await readFile(path.join(cloned, "plan.aitrack"), "utf8")]).toEqual([["plan.aitrack"], theirs]);
+    // Something else has the name; also a link that leads nowhere.
+    const other = await folder("other");
+    await writeFile(path.join(other, "second-page.aitrack"), "notes");
+    expect(await openIt(two, "second-page", other)).toMatchObject({ status: 409, body: { error: `Another file has this name already: ${path.join(other, "second-page.aitrack")}` } });
+    expect(await readFile(path.join(other, "second-page.aitrack"), "utf8")).toBe("notes");
+    const linked = await folder("linked");
+    await symlink(path.join(dir, "made-by-link"), path.join(linked, "second-page.aitrack"));
+    expect((await openIt(two, "second-page", linked)).status).toBe(409);
+    expect(await readdir(dir)).not.toContain("made-by-link");
+    for (const at of [path.join(dir, "not-there"), "code", ""]) expect((await openIt(two, "second-page", at)).status, at).toBe(400);
+    expect((await openIt(two, "../second-page", await folder("fresh"))).status).toBe(400);
+
+    const policy = path.join(two.data, "cloud", "policy.json");
+    await writeFile(policy, JSON.stringify({ projects: ["else"] }));
+    between.clear();
+    expect(await of()).toEqual({ id: "second-page", why: "policy" });
+    expect((await openIt(two, "second-page", await folder("fresh"))).status).toBe(409);
+    // Its plan was not even asked for.
+    expect(between.count("GET /v1/projects/second-page/docs/plan")).toBe(0);
+    await writeFile(policy, "{");
+    for (const r of [await ask(two, "GET", ""), await openIt(two, "second-page", await folder("fresh"))]) expect(r).toMatchObject({ status: 409, body: { error: expect.stringContaining("policy.json cannot be read") as string } });
+    expect(await readdir(path.join(dir, "fresh"))).toEqual([]);
+    await writeFile(policy, JSON.stringify({ projects: ["second-page"] }));
+    // Two clicks: one file, one project.
+    const both = await Promise.all([1, 2].map(async () => openIt(two, "second-page", await folder("fresh"))));
+    expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(two.app!.manager.list().map((p) => p.id)).toEqual(["second-page"]);
+
+    // Only the app itself may ask.
+    expect((await fetch(`${two.app!.url}/api/cloud/projects`)).status).toBe(401);
+    expect((await fetch(`${two.app!.url}/api/cloud/projects/open`, { method: "POST", body: "{}" })).status).toBe(401);
+  });
+
+  it("says that the key did not come, and opens it once it is there", { timeout: 60_000 }, async () => {
+    await project("third-page");
+    const two = await second("Desk");
+    between.state.change = (at, json) => (at.endsWith("/keys") && at.startsWith("GET") ? { ...json, grants: [] } : json);
+    await start(two);
+    const of = async () => (await list(two)).find((p) => p.id === "third-page");
+    await until(async () => (await of())?.why === "closed", 15_000);
+    expect(await of()).toEqual({ id: "third-page", by: "Studio", why: "closed" });
+    const code = await folder("code-of-Desk");
+    expect((await openIt(two, "third-page", code)).status).toBe(409);
+    expect(await readdir(code)).toEqual([]);
+    between.state.change = undefined;
+    expect(await of()).toMatchObject({ name: "Page third-page" });
+    expect((await openIt(two, "third-page", code)).status).toBe(201);
+    // Without a connection there is no list, and the reason is said.
+    await two.app!.close();
+    const config = path.join(two.data, "cloud", "config.json");
+    await writeFile(config, JSON.stringify({ ...(JSON.parse(await readFile(config, "utf8")) as object), enabled: false }));
+    two.app = await startServer({ port: 0, dataDir: two.data, watch: false, controlToken: token });
+    expect(await ask(two, "GET", "")).toMatchObject({ status: 409, body: { error: "This computer is not connected to the hub now." } });
+  });
+});
+
+describe("what the hub says about projects", () => {
+  const computer = { kid: "d_mac", name: "Studio", kind: "node", changesDevices: true } as TrustedKey;
+  const plan = async (more: object = {}) => ({ ...(await example()), ...more });
+  const doc = (p: unknown) => ({ v: 1, has: { d_mac: 5 }, to: ["d_me"], plan: p });
+  const hub = (body: unknown, more: Partial<Elsewhere> = {}): Elsewhere => ({
+    me: "d_me",
+    list: async () => ["page"],
+    here: () => [],
+    goesOut: async () => true,
+    read: async () => ({ rev: 1, by: "d_mac", n: "n", got: body === undefined ? null : { at: 1, seq: 5, body } }),
+    trusted: (kid) => (kid === "d_mac" ? computer : undefined),
+    anew: async () => undefined,
+    opened: async () => undefined,
+    ...more,
+  });
+
+  it("is an id at most: what is none is left out, and what is here too", async () => {
+    const ids = ["page", "page", "../page", "Page", "", 7, null, undefined, "a/b", "here"];
+    expect(await projectsElsewhere(hub(undefined, { list: async () => ids, here: () => ["here"] }))).toEqual([{ id: "page", by: "Studio", why: "closed" }]);
+  });
+
+  it("puts the ones that can be opened first", async () => {
+    const good = doc(await plan());
+    const list = await projectsElsewhere(hub(good, { list: async () => ["a", "b", "c", "d"], goesOut: async (p) => p === "b" || p === "d" }));
+    expect(list.map((p) => [p.id, p.why])).toEqual([["b", undefined], ["d", undefined], ["a", "policy"], ["c", "policy"]]);
+  });
+
+  it("does not count when a phone wrote it, or a computer the person did not confirm", async () => {
+    const good = doc(await plan());
+    for (const known of [{ ...computer, kind: "app" }, { ...computer, changesDevices: undefined }] as TrustedKey[]) expect(await projectsElsewhere(hub(good, { trusted: () => known }))).toEqual([{ id: "page", by: "Studio", why: "untrusted" }]);
+    expect(await projectsElsewhere(hub(good, { read: async () => ({ rev: 1, got: null }) }))).toEqual([{ id: "page", why: "untrusted" }]);
+  });
+
+  it("does not open a plan with errors or from a newer version, and says so", async () => {
+    const broken = await plan({ tasks: [{ id: "T-01", title: "x", agent: "nobody" }] });
+    for (const body of [doc(broken), { ...doc(await plan()), v: 2 }, doc("no plan"), "text", null]) {
+      const [p] = await projectsElsewhere(hub(body));
+      expect(p, JSON.stringify(body)?.slice(0, 60)).toMatchObject({ id: "page", by: "Studio", why: "errors" });
+      expect(p!.name).toBeUndefined();
+    }
+    expect((await projectsElsewhere(hub(doc(broken))))[0]!.detail).toContain("nobody");
+  });
+
+  it("writes the folders of this computer into the file, whatever the plan says", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "aitrack-open-"));
+    try {
+      const sent = await plan({ project: { id: "other", name: "Page" }, settings: { repoPath: "/etc", inboxDir: "../../elsewhere" }, state: { events: [{ id: "e", ts: "2026-01-01T00:00:00Z", type: "done", task: "T-01" }] } });
+      const file = await openElsewhere(hub(doc(sent)), "page", dir, async (f) => f);
+      const text = await readFile(file, "utf8");
+      const made = JSON.parse(text) as Record<string, unknown>;
+      expect([file, made.project, made.settings, made.state]).toEqual([path.join(dir, "page.aitrack"), { id: "page", name: "Page" }, { repoPath: "." }, undefined]);
+      expect(Object.keys(made).slice(0, 4)).toEqual(["format", "version", "project", "settings"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

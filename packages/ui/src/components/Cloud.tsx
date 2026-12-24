@@ -7,7 +7,7 @@ import { InfoTip } from "./Info.tsx";
 import { Segmented } from "./Settings.tsx";
 
 /** The hub: setting this computer up for it, the devices it trusts, and which computer manages. */
-export function CloudDialog({ onClose, onInfo }: { onClose: () => void; onInfo: (message: string) => void }) {
+export function CloudDialog({ onClose, onInfo, onProjects }: { onClose: () => void; onInfo: (message: string) => void; onProjects: () => void }) {
   const { t } = useI18n();
   const [view, setView] = useState<CloudView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -68,6 +68,14 @@ export function CloudDialog({ onClose, onInfo }: { onClose: () => void; onInfo: 
       {view?.configBroken && <SettingsBroken />}
       {view && !view.configured && (keyNote(view, t) ? <NoKey view={view} busy={busy} act={act} /> : <Setup busy={busy} act={act} />)}
       {view?.configured ? <Connected view={view} busy={busy} act={act} error={said} /> : said}
+      {view?.configured && view.enabled && (
+        <div className="row hub-link">
+          <span className="small muted grow">{t("hub_intro")}</span>
+          <button className="btn" onClick={onProjects}>
+            {t("hub_title")}
+          </button>
+        </div>
+      )}
     </Dialog>
   );
 }
