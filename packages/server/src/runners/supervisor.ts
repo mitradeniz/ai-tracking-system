@@ -616,7 +616,7 @@ export class Supervisor extends EventEmitter {
 
   /** The person names a task in words that count in full: what they last said there from a phone is not the newest any more. */
   private async confirms(key: string, text: string): Promise<void> {
-    await this.runs.personConfirms(key, [...this.runs.phoneWords(key)].filter((task) => namesTask(text, task)));
+    await this.runs.personConfirms(key, [...this.runs.phoneWords(key)].filter((task) => namesId(text, task)));
   }
 
   /** What the person wrote, checked: a text, images of this project, or both. */
@@ -745,7 +745,7 @@ export class Supervisor extends EventEmitter {
     const { project, board, filePath } = this.manager.context(key);
     const ctxPlan = planFolder(filePath);
     // A look the person asked for also shows what was left for them, and the tasks their message names.
-    const named = new Set(asked ? board.tasks.map((v) => v.task.id).filter((id) => messages.some((m) => namesTask(m, id))) : []);
+    const named = new Set(asked ? board.tasks.filter((v) => messages.some((m) => namesTask(m, v.task))).map((v) => v.task.id) : []);
     const attention = this.attention(key, board, effective, trigger === "manual" || asked, named);
     // A task whose chat the person just asked how it goes is looked at again once that is over.
     const glances = [...this.runs.glancing(key).values()].map((g) => g.until);
@@ -1154,8 +1154,8 @@ export class Supervisor extends EventEmitter {
     // for one those words name, and while the manager still reads them for the settings and chats too. Their
     // message to the manager that counts in full comes before all of it.
     const asksInFull = countsInFull(run);
-    const fromAPhone = (task: string | undefined) =>
-      everyday || (!countsInFull(run, task) && task !== undefined && (phone.tasks.has(task) || this.runs.phoneWords(key).has(task) || phone.words.some((w) => namesTask(w, task))));
+    const named = (task: string) => phone.words.some((w) => namesTask(w, this.manager.context(key).board.byId.get(task)?.task ?? { id: task }));
+    const fromAPhone = (task: string | undefined) => everyday || (!countsInFull(run, task) && task !== undefined && (phone.tasks.has(task) || this.runs.phoneWords(key).has(task) || named(task)));
     const needsFull = (type: string, task: string | undefined, a: Record<string, unknown>) => {
       if (everyday || asksInFull || !OF_PROJECT.has(type)) return fromAPhone(task);
       if (phone.words.length) return true;
@@ -2674,12 +2674,26 @@ function lastEvent(v: TaskView): string | undefined {
   return undefined;
 }
 
-/** Whether the person's message names a task by its id ("T-F145", not "T-F145-F1"). */
-export function namesTask(message: string, id: string): boolean {
-  const at = message.indexOf(id);
-  if (at < 0) return false;
-  const re = new RegExp(`(^|[^\\w-])${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "u");
-  return re.test(message);
+const quoted = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Whether the person's message names a task by its id, as it is written ("T-F145", not "T-F145-F1"). */
+export function namesId(message: string, id: string): boolean {
+  return message.includes(id) && new RegExp(`(^|[^\\w-])${quoted(id)}(?![\\w-])`, "u").test(message);
+}
+
+/** A text without what people leave out on a phone: capitals, accents (Turkish ı and İ are an i), a second space. */
+const folded = (s: string) => s.normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, "").toUpperCase().toLowerCase().replace(/\s+/g, " ").trim();
+
+/**
+ * Whether the person's message speaks of a task: by its id in any case, or by its title, which may have an ending of
+ * its language ("Login page" in "Login pages", a short one only as a word). Rather once too often: it decides what
+ * waits for the person, and which tasks the manager is shown. What ends such a wait takes the id itself (namesId).
+ */
+export function namesTask(message: string, task: { id: string; title?: string }): boolean {
+  const text = folded(message);
+  if (namesId(text, folded(task.id))) return true;
+  const title = folded(task.title ?? "");
+  return title !== "" && new RegExp(`(^|[^\\p{L}\\p{N}])${quoted(title)}${title.length < 4 ? "(?![\\p{L}\\p{N}])" : ""}`, "u").test(text);
 }
 
 function attentionText(a: Attention, settings: ManagerSettings): string {

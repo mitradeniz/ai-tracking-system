@@ -19,7 +19,7 @@ import {
 import { HttpError, type ProjectManager } from "../manager.ts";
 import type { PersonKey, RunManager } from "../runners/runs.ts";
 import { asRemoteMessage } from "../runners/terminal.ts";
-import { atWorkOn, canStart, chatBusy, inWindow, takesReply, waitingNow, type BoardState } from "./board.ts";
+import { asksForRight, atWorkOn, canStart, chatBusy, inWindow, takesReply, waitingNow, type BoardState } from "./board.ts";
 
 /** A command that is not done, with why for the phone to say in its own language. */
 export class Refusal extends Error {
@@ -84,14 +84,11 @@ export function taskActions({ manager, runs, state }: App): TaskActions {
 
   /**
    * A chat that asks for a right in the background goes on with a "yes" in any words, about any of its tasks.
-   * So while it asks, words need the key its options need. (Refused steps stay refused whatever is written, and
-   * a Terminal window that asks takes no words.)
+   * So while it asks, words need the key its options need, also when the manager may give that right by itself.
+   * (Refused steps stay refused whatever is written, and a Terminal window that asks takes no words.)
    */
   const mayWrite = (key: string, agent: string, strong: boolean) => {
-    if (strong) return;
-    const now = state(key);
-    const asks = waitingNow(now).some(({ entry, from }) => entry.strong && (from.from === "issue" || from.from === "reason") && entry.agent === agent);
-    if (asks) throw new Refusal("strong", `${agent} asks for a right: answer it at the computer, or with a key that asks for the person (Face ID, fingerprint)`);
+    if (!strong && asksForRight(state(key), agent)) throw new Refusal("strong", `${agent} asks for a right: answer it at the computer, or with a key that asks for the person (Face ID, fingerprint)`);
   };
   const personKey = (strong: boolean) => (strong ? "strong" : "everyday") as PersonKey;
 

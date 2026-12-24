@@ -17,9 +17,11 @@ import {
   type TaskIssue,
   type TrackEvent,
   type Waiting,
+  PHONE_LIMITS,
   PHONE_REPLY,
   REFUSED,
   replyWords,
+  WINDOW_ASKS,
 } from "@aitrack/core";
 import type { BoardState } from "../src/cloud/board.ts";
 import { waitingNow } from "../src/cloud/board.ts";
@@ -454,11 +456,15 @@ describe("an answer from the phone", () => {
   const shape: TaskIssue = { title: "Round or square?", kind: "needs-you" };
 
   /** The app after this event, with stand-ins for what it does. */
-  function setup(event: Partial<TrackEvent>, more: { language?: "tr"; session?: boolean; runs?: object[]; windows?: object[] } = {}) {
+  function setup(event: Partial<TrackEvent>, more: { language?: "tr"; session?: boolean; runs?: object[]; windows?: object[]; manager?: object; others?: Array<Partial<TrackEvent>> } = {}) {
     const p = project(more.language);
-    const board = computeBoard(p, [{ id: "e1", ts: "2026-01-15T09:00:00.000Z", task: "T1", agent: "a", source: "runner", type: "blocked", reason: "Which?", ...structuredClone(event) } as TrackEvent]);
+    const others = (more.others ?? []).map((e, i) => {
+      p.tasks.push({ ...p.tasks[0]!, id: `O${i}`, title: `Other ${i}` });
+      return { id: `o${i}`, ts: "2026-01-14T09:00:00.000Z", task: `O${i}`, agent: "a", source: "runner", type: "blocked", reason: "Which?", ...structuredClone(e) } as TrackEvent;
+    });
+    const board = computeBoard(p, [...others, { id: "e1", ts: "2026-01-15T09:00:00.000Z", task: "T1", agent: "a", source: "runner", type: "blocked", reason: "Which?", ...structuredClone(event) } as TrackEvent]);
     const session = more.session === false ? {} : { sessionId: "s" };
-    const state = { project: p, board, runners: { settings: { chats: { a: { provider: "codex", ...session }, b: { provider: "codex", ...session } } }, runs: more.runs ?? [], windows: more.windows ?? [] }, manager: { settings: { enabled: false }, log: [], left: [] } } as unknown as BoardState;
+    const state = { project: p, board, runners: { settings: { chats: { a: { provider: "codex", ...session }, b: { provider: "codex", ...session } } }, runs: more.runs ?? [], windows: more.windows ?? [] }, manager: { settings: more.manager ?? { enabled: false }, log: [], left: [] } } as unknown as BoardState;
     const reply = vi.fn(async (..._a: unknown[]): Promise<object> => ({ state: "running" }));
     const start = vi.fn(async (..._a: unknown[]): Promise<object> => ({ state: "running" }));
     const setIssueStates = vi.fn(async (..._a: unknown[]) => ({}));
@@ -566,6 +572,39 @@ describe("an answer from the phone", () => {
     const steps = setup({ issues: [{ title: `${REFUSED}Bash npm test`, kind: "error" }] });
     await steps.actions.reply("p", "T1", "Go on without the tests", false);
     expect(steps.reply).toHaveBeenCalledTimes(1);
+  });
+
+  it("sees that a chat asks for a right also when its question is not in the list of what waits for the person", async () => {
+    const right: TaskIssue = { title: "May I run npm ci?", kind: "needs-you", permission: { kind: "command", value: "npm ci" }, choices: [{ label: "Yes" }, { label: "No" }] };
+    const window: TaskIssue = { title: `${WINDOW_ASKS}May I?`, kind: "needs-you", choices: [{ label: "Yes", reply: "⧉ answer 0" }, { label: "No", reply: "⧉ answer 1" }] };
+    const authority = { manager: { enabled: true, fullAuthority: true } };
+    const open = Array.from({ length: PHONE_LIMITS.waiting }, () => ({ issues: [colour] }));
+    const cases: Array<[string, ReturnType<typeof setup>]> = [
+      ["the manager may give it", setup({ issues: [right] }, authority)],
+      ["the manager may give it, and it is why the chat stopped", setup({ reason: "Needs you: the network is off, npm ci: getaddrinfo ENOTFOUND" }, authority)],
+      ["a text that would pick an option in a window", setup({ issues: [window] }, authority)],
+      ["about another of its tasks, which the manager may answer", setup({ issues: [colour] }, { ...authority, others: [{ issues: [right] }] })],
+      ["more questions are open than the phone's list holds", setup({ issues: [right] }, { others: open })],
+      ["it waits for another task as well", setup({ issues: [right], waitingFor: ["O0"] }, { others: [{ issues: [colour] }] })],
+    ];
+    for (const [what, s] of cases) {
+      expect(await refused(s.actions.reply("p", "T1", "Yes, go on", false)), what).toBe("strong");
+      expect(s.reply).not.toHaveBeenCalled();
+      await s.actions.reply("p", "T1", "Yes, go on", true);
+      expect(s.reply, what).toHaveBeenCalledTimes(1);
+    }
+    // What asks for none, was answered, is over or another chat's holds nobody up.
+    const free: Array<[string, ReturnType<typeof setup>]> = [
+      ["a decision", setup({ issues: [colour] }, authority)],
+      ["given already", setup({ issues: [{ ...right, state: "resolved" }, colour] }, authority)],
+      ["a finished task", setup({ issues: [colour] }, { ...authority, others: [{ type: "approved", issues: [right] }] })],
+      ["another chat", setup({ issues: [colour] }, { ...authority, others: [{ agent: "b", issues: [right] }] })],
+      ["refused steps", setup({ issues: [{ title: `${REFUSED}Bash npm test`, kind: "error" }] }, authority)],
+    ];
+    for (const [what, s] of free) {
+      await s.actions.reply("p", "T1", "Go on", false);
+      expect(s.reply, what).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("starts a failed task again with the words when there is no conversation to go on with", async () => {
