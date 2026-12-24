@@ -5,7 +5,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { heldElsewhere, PHONE_LIMITS, readChatsDoc, type AskedThere, type Board, type ChatsDoc, type Waiting } from "@aitrack/core";
+import { heldElsewhere, MANAGER_LAST, PHONE_LIMITS, plainQuestion, readChatsDoc, type AskedThere, type Board, type ChatsDoc, type Waiting } from "@aitrack/core";
 import type { HubReader } from "./content.ts";
 import { words } from "./words.ts";
 
@@ -61,7 +61,12 @@ export function askedThere(board: Board, docs: ReadonlyMap<string, ChatsDoc>): R
     if (!held && status !== "failed") continue;
     const waiting = doc!.waiting.filter((w) => w.task === task.id && w.agent === agent).map(again);
     if (!waiting.length) continue;
-    if (held) out[task.id] = { computer: computer!, waiting, ...(there.answer && { answer: true }) };
+    if (held) {
+      // Looked at here too: the word of that computer is not enough for the manager here to answer it.
+      const manager = there.answer && there.manager && waiting.every(plainQuestion);
+      const last = manager ? words(there.last, MANAGER_LAST).text : "";
+      out[task.id] = { computer: computer!, waiting, ...(there.answer && { answer: true }), ...(manager && { manager: true, ...(last && { last }) }) };
+    }
     // It gave up, and may go on anywhere: only why is of use here.
     else out[task.id] = { computer: computer!, waiting: waiting.map(({ choices: _c, text: _t, ...w }) => w) };
   }

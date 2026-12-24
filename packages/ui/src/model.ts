@@ -523,6 +523,9 @@ export function cardNote(model: Model, s: TaskSnapshot, t: T): string {
   const away = s.status === "ready" ? awayLines(model, model.runners?.away?.[s.id], t)[0] : undefined;
   if (away) return `🖥 ${away.text}`;
   if (s.resumes?.length) return t("card_resumes", { tasks: s.resumes.join(", ") });
+  // A chat on another computer: its reason stays there, and what it asks comes here.
+  const theirs = s.elsewhere ? model.runners?.asks?.[s.id]?.waiting[0]?.question : undefined;
+  if (theirs) return t("card_asks", { text: theirs });
   if (s.status === "blocked" || s.status === "failed") return blockedNote(s, t);
   if (s.status === "waiting") {
     const open = s.reasons.filter((r) => r.kind === "dependency").map((r) => (r.kind === "dependency" ? r.task : ""));

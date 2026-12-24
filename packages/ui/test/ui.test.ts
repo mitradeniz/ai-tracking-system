@@ -12,7 +12,7 @@ import { ApiError, type CloudDevice, type CloudView, type RunSummary } from "../
 import { I18nContext, translator, type Lang } from "../src/i18n.ts";
 import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy, windowPick } from "../src/problemActions.ts";
-import { needsYou, needsYouNote, waitingForYou } from "../src/waiting.ts";
+import { managerAnswersThere, needsYou, needsYouNote, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
 
 describe("permission rules", () => {
@@ -743,6 +743,23 @@ describe("refused steps and decisions", () => {
     expect(next.find((w) => w.task === "T1")!.id).not.toBe(items.find((w) => w.task === "T1")!.id);
     // A task that came back here since is not theirs any more.
     expect(needsYou(model({ asks: { T2: asks.T1 } }), tr).has("T2")).toBe(false);
+
+    // A plain question that the manager here answers is nobody's to look at, until it leaves it to the person.
+    const plain = { T1: { computer: "d_x", answer: true, manager: true, waiting: [asks.T1.waiting[0]] } };
+    const left = { ...manager, left: [{ task: "T1", message: "Which red is yours to say." }] };
+    expect(needsYou(model({ asks: plain }), tr).has("T1")).toBe(false);
+    expect(managerAnswersThere(model({ asks: plain }), "T1")).toBe(true);
+    // Its card says what is asked all the same.
+    expect(cardNote(model({ asks: plain }), model({ asks: plain }).snap.get("T1")!, tr)).toBe("Soruyor: Red or orange?");
+    expect(waitingForYou(model({ asks: plain }), [], manager.settings as never, tr).map((w) => w.task)).not.toContain("T1");
+    expect(needsYou(model({ asks: plain, manager: left }), tr).get("T1")).toBe("Which red is yours to say.");
+    expect(waitingForYou(model({ asks: plain }), [], manager.settings as never, tr, left.left).find((w) => w.task === "T1")).toMatchObject({ message: "Which red is yours to say.", what: "Red or orange?" });
+    expect(managerAnswersThere(model({ asks: plain, manager: left }), "T1")).toBe(false);
+    // Nor with the manager off, or while another computer manages the project.
+    for (const more of [{ manager: { ...left, settings: { enabled: false } } }, away]) {
+      expect(needsYou(model({ asks: plain, ...more }), tr).get("T1")).toBe("Red or orange?");
+      expect(managerAnswersThere(model({ asks: plain, ...more }), "T1")).toBe(false);
+    }
   });
 
   it("lists a task the person talks about with its chat without its problems: the talk is there", () => {

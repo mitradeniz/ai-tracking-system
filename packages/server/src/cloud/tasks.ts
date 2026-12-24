@@ -23,7 +23,7 @@ import {
 import { HttpError, type ProjectManager } from "../manager.ts";
 import type { PersonKey, RunManager } from "../runners/runs.ts";
 import { asRemoteMessage } from "../runners/terminal.ts";
-import { asksForRight, atWorkOn, canStart, chatBusy, inWindow, runsElsewhere, takesReply, waitingNow, type BoardState } from "./board.ts";
+import { asksForRight, atWorkOn, canStart, chatBusy, inWindow, notForManager, runsElsewhere, takesReply, waitingNow, type BoardState } from "./board.ts";
 
 /** A command that is not done, with why for the phone to say in its own language. */
 export class Refusal extends Error {
@@ -52,6 +52,11 @@ export interface TaskActions {
   reply(key: string, task: string, text: string, strong: boolean): Promise<string>;
   /** Answers what waits for the person. */
   answer(key: string, args: TaskCommandArgs<"task.answer">, strong: boolean): Promise<string>;
+  /**
+   * The manager of the project answers from the computer that manages it: plain questions only, whatever it sends. The
+   * caller has checked that it comes from that computer.
+   */
+  decide(key: string, args: TaskCommandArgs<"task.answer">): Promise<string>;
   /** Brings the Terminal window of the task's chat to the front. */
   show(key: string, task: string): Promise<string>;
   /** Holds the task back until a time, or lets it go. */
@@ -126,21 +131,30 @@ export function taskActions({ manager, runs, state, changed, limit }: App): Task
     if (run.state === "failed") throw new Error(run.error ?? `${agent} did not take it`);
   };
 
-  const answer = async (key: string, args: TaskCommandArgs<"task.answer">, strong: boolean): Promise<string> => {
+  /** The question an answer names, with the others that wait: by its id, so an answer to one that is closed or has changed finds none. */
+  const asked = (key: string, args: TaskCommandArgs<"task.answer">) => {
     const now = waitingNow(state(key));
     const item = now.find((w) => w.entry.id === args.id && w.entry.task === args.task);
     if (!item) {
       const runtime = state(key).board.byId.get(args.task)?.runtime;
       throw new Refusal("gone", "that question is not open any more: it was answered, or it changed", Boolean(runtime?.agent) && runtime!.computer === undefined);
     }
-    const { entry, from } = item;
-    const view = viewOf(key, args.task);
-    const agent = chatOf(view);
-    const { language } = manager.context(key).project.settings;
+    const { from } = item;
     const close = async () => {
       // The chat may have written new problems meanwhile: then this one is not there to close.
       if (from.from === "issue") await manager.setIssueStates(key, args.task, [{ index: from.index, title: from.issue.title }], "resolved").catch(() => undefined);
     };
+    // Named when the chat asks other things too (not by words of its own that would hand the task back).
+    const title = from.from === "issue" ? from.issue.title : from.from === "reason" ? from.reason.replace(/^Needs you: /, "") : "";
+    const others = now.some((w) => w !== item && w.entry.task === args.task && w.entry.text);
+    return { ...item, close, title, name: others && title && !handsToManager(title) ? title : "" };
+  };
+
+  const answer = async (key: string, args: TaskCommandArgs<"task.answer">, strong: boolean): Promise<string> => {
+    const { entry, from, close, name } = asked(key, args);
+    const view = viewOf(key, args.task);
+    const agent = chatOf(view);
+    const { language } = manager.context(key).project.settings;
 
     if (args.choice !== undefined) {
       if (entry.strong && !strong) throw new Refusal("strong", "this gives the chat a right: answer it at the computer, or with a key that asks for the person (Face ID, fingerprint)");
@@ -169,12 +183,30 @@ export function taskActions({ manager, runs, state, changed, limit }: App): Task
     mayWrite(key, agent, strong);
     // "How is it going?" is no answer, and "go on with the manager" leaves the question to it.
     const answers = !asksStatus(text) && !handsToManager(text);
-    // Named when the chat asks other things too (not by words of its own that would hand the task back).
-    const title = from.from === "issue" ? from.issue.title : from.from === "reason" ? from.reason.replace(/^Needs you: /, "") : "";
-    const named = title && !handsToManager(title);
-    const others = now.some((w) => w !== item && w.entry.task === args.task && w.entry.text);
-    await deliver(key, view, answers && others && named ? wordsMessage(title, text, language) : text, personKey(strong));
+    await deliver(key, view, answers && name ? wordsMessage(name, text, language) : text, personKey(strong));
     if (answers) await close();
+    return `sent to ${agent}`;
+  };
+
+  const decide = async (key: string, args: TaskCommandArgs<"task.answer">): Promise<string> => {
+    const { entry, from, close, title, name } = asked(key, args);
+    // By what waits here now, not by what this computer told the other one before.
+    const not = notForManager(state(key), args.task);
+    if (not) throw new Refusal("refused", `the person answers this themselves: ${not}`);
+    const view = viewOf(key, args.task);
+    const agent = chatOf(view);
+    const { language } = manager.context(key).project.settings;
+    const option = args.choice !== undefined && from.from === "issue" ? from.issue.choices?.[args.choice] : undefined;
+    if (args.choice === undefined ? !entry.text : !option || !entry.choices?.[args.choice]) throw new Refusal("invalid", "that question has no such answer");
+    const text = plain(option ? choiceMessage(title, option, language) : name ? wordsMessage(name, args.text!, language) : args.text!);
+    free(key, agent);
+    // As the manager's words, not the person's: the task does not become theirs by it.
+    const run = await runs.reply(key, agent, text, args.task).catch((e) => {
+      throw coded(e, { 409: "busy" });
+    });
+    if (run.state === "failed") throw new Error(run.error ?? `${agent} did not take it`);
+    await close();
+    await manager.addEvent(key, { type: "note", task: args.task, message: `Manager: ${option ? `chose "${option.label}" for "${title}"` : `replied — ${args.text}`}`.slice(0, 2000) }, "manager").catch(() => undefined);
     return `sent to ${agent}`;
   };
 
@@ -198,6 +230,7 @@ export function taskActions({ manager, runs, state, changed, limit }: App): Task
         return `sent to ${agent}`;
       }),
     answer: (key, args, strong) => inTurn(() => answer(key, args, strong)),
+    decide: (key, args) => inTurn(() => decide(key, args)),
     show: async (key, task) => {
       const view = viewOf(key, task);
       const agent = chatOf(view);

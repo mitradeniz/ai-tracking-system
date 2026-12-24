@@ -1,4 +1,4 @@
-import { asksWhileWatching, needsPerson, notesForPerson, openAsks, WINDOW_ASKS, withoutAnswered, type PersonNeed, type PersonView, type Waiting } from "@aitrack/core";
+import { asksWhileWatching, leftThere, needsPerson, notesForPerson, openAsks, waitsThere, WINDOW_ASKS, withoutAnswered, type PersonNeed, type PersonView, type Waiting } from "@aitrack/core";
 import type { ManagerRun, ManagerSettings } from "./api.ts";
 import type { T } from "./i18n.ts";
 import { localReason, problemCard, viewOf, withPerson, type Model, type Problem } from "./model.ts";
@@ -23,12 +23,23 @@ export interface WaitingItem {
 /** What a chat on another computer asks, in a line. */
 export const askText = (w: Waiting, t: T): string => w.question ?? t(`asks_${w.kind}`);
 
-/** What the tasks ask that chats on other computers have, by task. (One that failed there is not theirs any more.) */
-const askedElsewhere = (model: Model): Array<[string, Waiting[]]> =>
-  Object.entries(model.runners?.asks ?? {}).flatMap(([id, asked]) => (model.snap.get(id)?.elsewhere ? [[id, asked.waiting] as [string, Waiting[]]] : []));
-
 /** The manager, when it looks at this project here: while another computer manages it, it does nothing for the chats on this one. */
 const managerHere = (model: Model, manager: PersonView["manager"]): PersonView["manager"] => (model.runners?.lead?.here === false ? undefined : manager);
+
+/** Whether the manager here answers what a chat on another computer asks about this task. */
+export function managerAnswersThere(model: Model, id: string): boolean {
+  const asked = model.runners?.asks?.[id];
+  return Boolean(asked && model.snap.get(id)?.elsewhere && !waitsThere(id, asked, managerHere(model, model.runners?.manager)));
+}
+
+/**
+ * What the tasks ask the person that chats on other computers have, by task, with what the manager wrote when it left
+ * them the question. (One that failed there is not theirs any more.)
+ */
+const askedElsewhere = (model: Model, manager = managerHere(model, model.runners?.manager)): Array<{ task: string; asks: Waiting[]; message?: string }> =>
+  Object.entries(model.runners?.asks ?? {}).flatMap(([task, asked]) =>
+    model.snap.get(task)?.elsewhere && waitsThere(task, asked, manager) ? [{ task, asks: asked.waiting, message: asked.manager && leftThere(task, manager) }] : [],
+  );
 
 /** A short, stable fingerprint of a text (FNV-1a). */
 function fingerprint(text: string): string {
@@ -51,7 +62,8 @@ export function waitingForYou(
   left: Array<{ task: string; message: string }> = [],
 ): WaitingItem[] {
   const view = viewOf(model);
-  const needs = needsPerson({ ...view, tasks: [...model.snap.values()], manager: managerHere(model, { settings: { ...settings, enabled: true }, log, left }) });
+  const manager = managerHere(model, { settings: { ...settings, enabled: true }, log, left });
+  const needs = needsPerson({ ...view, tasks: [...model.snap.values()], manager });
   const sign = (parts: string[]) => fingerprint(parts.join("\u0000"));
   // The full access warning is on the board and in its window; the eye does not list it.
   const items = [...needs.values()].filter((need) => need.why !== "warning").map((need) => {
@@ -61,7 +73,7 @@ export function waitingForYou(
     const what = message === undefined && !problems.length ? whyText(model, need, t) : undefined;
     return { id: sign([need.task, message ?? what ?? "", ...problems.map((p) => p.title)]), task: need.task, message, problems, ...(what && { what }) };
   });
-  const theirs = askedElsewhere(model).map(([task, asks]) => ({ id: sign([task, ...asks.map((w) => w.id)]), task, problems: [], what: askText(asks[0]!, t) }));
+  const theirs = askedElsewhere(model, manager).map(({ task, asks, message }) => ({ id: sign([task, ...asks.map((w) => w.id), ...(message ? [message] : [])]), task, ...(message && { message }), problems: [], what: askText(asks[0]!, t) }));
   return [...items, ...theirs, ...notesForPerson(log, view.planned).map((message) => ({ id: sign(["", message]), message, problems: [] }))];
 }
 
@@ -79,7 +91,7 @@ export function needsYou(model: Model, t: T): Map<string, string> {
   if (cached) return cached;
   const out = new Map<string, string>();
   for (const need of needsPerson({ ...viewOf(model), tasks: [...model.snap.values()], manager: managerHere(model, model.runners?.manager) }).values()) out.set(need.task, whyText(model, need, t));
-  for (const [task, asks] of askedElsewhere(model)) out.set(task, askText(asks[0]!, t));
+  for (const { task, asks, message } of askedElsewhere(model)) out.set(task, message ?? askText(asks[0]!, t));
   forYouCache.set(model, out);
   return out;
 }

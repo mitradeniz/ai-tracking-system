@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { createInterface } from "node:readline";
-import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, handsToManager, heldElsewhere, limitReason, needsSignIn, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, STOPPED_BY_PERSON, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, withinAccess, type AgentView, type AskedThere, type AwayWait, type Board, type Report, type TaskIssue, type TaskView } from "@aitrack/core";
+import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, handsToManager, heldElsewhere, limitReason, needsSignIn, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, STOPPED_BY_PERSON, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, withinAccess, type AgentView, type Answered, type AskedThere, type AwayWait, type Board, type Report, type TaskCommandArgs, type TaskIssue, type TaskView } from "@aitrack/core";
 import type { Here } from "../cloud/here.ts";
 import type { Wish } from "../cloud/offers.ts";
 import { NotTakenError } from "../cloud/tasks.ts";
@@ -2958,6 +2958,8 @@ export class RunManager extends EventEmitter {
   others: (key: string) => boolean = () => false;
   /** What the chats on other computers ask about the tasks of this board (cloud version). */
   asks: (key: string, board: Board) => Record<string, AskedThere> = () => ({});
+  /** The manager answers a question of a chat on another computer, which looks itself whether it may (cloud version). */
+  answerThere: (key: string, computer: string, args: TaskCommandArgs<"task.answer">) => Promise<Answered> = async () => "hub";
 
   /** What is known of another computer, and which ones did something that is missing here (cloud version). */
   computer: (key: string, id: string) => ComputerInfo = () => ({});

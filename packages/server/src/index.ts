@@ -145,7 +145,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   /** What the phone's board is made from, and what an answer from the phone is compared with. */
   const boardState = (key: string): BoardState => {
     const { project, board } = manager.context(key);
-    return { project, board, runners: runs.state(key), manager: supervisor.state(key), windowAsks: (agent) => runs.terminals.of(key, agent)?.question };
+    return { project, board, runners: runs.state(key), manager: supervisor.state(key), windowAsks: (agent) => runs.terminals.of(key, agent)?.question, glancing: (task) => runs.glancing(key).has(task) };
   };
   const actions: NodeActions = {
     projects: () => hubProjects(manager.list().map((p) => ({ key: p.key, id: p.id ?? undefined, name: p.name }))),
@@ -230,7 +230,11 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       if (runs.lead(key).here) supervisor.schedule(key);
     };
     node.onComputers = () => {
-      for (const p of manager.list()) runs.emit("runners", { key: p.key });
+      for (const p of manager.list()) {
+        runs.emit("runners", { key: p.key });
+        // A chat there may ask something that the manager here answers.
+        supervisor.schedule(p.key);
+      }
     };
     trusted = await node.trust.load().catch(() => node.trust);
     const started = await node.start().catch((e: Error) => {
@@ -248,6 +252,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   runs.mainHere = () => (cloud ?? failed)?.mainHere() ?? true;
   runs.away = (key) => latest?.away(key) ?? {};
   runs.asks = (key, board) => (cloud ? askedThere(board, cloud.theirChats(key)) : {});
+  runs.answerThere = async (key, computer, args) => (cloud ? cloud.answerThere(key, computer, args, "manager") : "hub");
   runs.others = (key) => cloud?.canSend(key) === true;
   runs.onSpare = (key) => cloud?.offer(key);
   // Also when the cloud is off: it may have begun there.
@@ -269,11 +274,16 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   // is busy, a task is the person's or was handed back, held back until a time): published at most every
   // 3 seconds, and only what changed.
   let stateTimer: NodeJS.Timeout | null = null;
+  let readTimer: NodeJS.Timeout | undefined;
   const stateChanged = () => {
     if (stateTimer || !cloud) return;
     stateTimer = setTimeout(() => {
       stateTimer = null;
       void cloud?.publishAll();
+      // Nothing says when the person has read how a chat gets on: from then on a manager elsewhere may answer it again.
+      const read = manager.list().flatMap((p) => [...runs.glancing(p.key).values()].map((g) => g.until));
+      clearTimeout(readTimer);
+      if (read.length) readTimer = setTimeout(stateChanged, Math.max(0, Math.min(...read) - Date.now()) + 500).unref();
     }, 3000);
     stateTimer.unref?.();
   };

@@ -4,6 +4,7 @@
  */
 
 import { z } from "zod";
+import { onlyPersonGives } from "./person.ts";
 import { PHONE_LIMITS, WaitingSchema, type Waiting } from "./phone.ts";
 import { ID_PATTERN } from "./schema.ts";
 
@@ -17,6 +18,10 @@ const ThereSchema = z.object({
   at: z.string().max(40).optional(),
   /** Its chat takes an answer now. */
   answer: z.boolean().optional(),
+  /** The manager of the project may answer it too: a plain question, and the person has not kept the task for themselves there. */
+  manager: z.boolean().optional(),
+  /** With "manager": what its chat wrote last, which the question may be about. */
+  last: z.string().optional(),
 });
 
 /** A task that a chat on that computer has. */
@@ -30,6 +35,22 @@ export interface ChatsDoc {
 }
 
 const MOST_TASKS = 2000;
+
+/** The longest last message of a chat that the manager on another computer gets. A longer one is not cut: the person reads it. */
+export const MANAGER_LAST = 4000;
+
+/**
+ * Whether a manager may answer it: an option or words that only say how the work goes on. Not what gives a chat a right, a
+ * sign-in, finished work, nor a question whose words are about what only the person gives. The computer the chat runs on
+ * goes by this, and so does the one whose manager would answer.
+ */
+export const plainQuestion = (w: Waiting): boolean =>
+  w.kind === "decision" &&
+  !w.strong &&
+  !w.need &&
+  Boolean(w.question && (w.text || w.choices?.length)) &&
+  !w.choices?.some((c) => c.act) &&
+  ![w.question, w.detail, ...(w.choices ?? []).map((c) => c.label)].some(onlyPersonGives);
 
 /** The document as this version understands it; null when it is not one. An entry that cannot be read is left out. */
 export function readChatsDoc(value: unknown): ChatsDoc | null {
@@ -50,6 +71,10 @@ export interface AskedThere {
   waiting: Waiting[];
   /** It takes an answer from here. What gives a chat a right is answered at that computer only. */
   answer?: true;
+  /** The manager may answer it too, when it is on and manages the project here. */
+  manager?: true;
+  /** With "manager": what its chat wrote last. */
+  last?: string;
 }
 
 /**

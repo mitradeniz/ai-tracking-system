@@ -140,7 +140,7 @@ const FIRST_ACTIONS: CommandAction[] = ["ping", "task.run", "task.reply", "task.
 
 /** Without a policy file: every low action. "access.set" only for who names it in the file. */
 export const DEFAULT_POLICY: Policy = {
-  allow: [...FIRST_ACTIONS, "task.answer", "task.show", "task.later", "task.stop", "task.take"],
+  allow: [...FIRST_ACTIONS, "task.answer", "task.show", "task.later", "task.stop", "task.take", "task.decide"],
 };
 
 /**
@@ -660,6 +660,8 @@ export class CommandRunner {
     private readonly registered: (kid: string) => Promise<PublicJwk | undefined> = async () => undefined,
     /** Another computer gives a chat here a task. Left out: this one takes none. */
     private readonly take?: (project: { key: string; hubId: string }, args: TakeArgs, from: string) => Promise<string>,
+    /** Whether that computer manages the project now. Left out: no other one does, and no manager elsewhere answers a chat here. */
+    private readonly managedBy: (hubId: string, kid: string) => Promise<boolean> = async () => false,
   ) {}
 
   /** The images of a message: the ones it already had, by their id, and new ones, taken from the hub. */
@@ -756,6 +758,14 @@ export class CommandRunner {
           return { ...base, ok: true, detail: await this.actions.tasks.reply(local.key, arg("task"), arg("text").slice(0, 20_000), strong()) };
         case "task.answer":
           return { ...base, ok: true, detail: await this.actions.tasks.answer(local.key, given("task.answer"), strong()) };
+        case "task.decide": {
+          // The manager's answer, from the computer it works on. The person answers with task.answer, from a phone too.
+          if (!isComputer(this.trust.get(v.kid))) throw new Refusal("refused", "only another computer of the person answers for the manager");
+          const args = parseTaskCommand("task.answer", cmd.args);
+          if (!args) throw new Refusal("invalid", "task.decide was not given what it takes");
+          if (!(await this.managedBy(cmd.project, v.kid))) throw new Refusal("elsewhere", "you do not manage this project now");
+          return { ...base, ok: true, detail: await this.actions.tasks.decide(local.key, args) };
+        }
         case "task.show":
           return { ...base, ok: true, detail: await this.actions.tasks.show(local.key, given("task.show").task) };
         case "task.later":
@@ -1195,7 +1205,7 @@ export class CloudNode {
       computers: () => this.trust.list().filter(isComputer).map((k) => k.kid),
       takenOut: (kid) => this.trust.takenOut(kid),
     });
-    this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.leadState(p).here, this.client, async (kid) => (await this.registered(kid))?.jwk, this.actions.take && ((p, args, from) => this.takeTask(p, args, from))).remember(this.files.seen);
+    this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.leadState(p).here, this.client, async (kid) => (await this.registered(kid))?.jwk, this.actions.take && ((p, args, from) => this.takeTask(p, args, from)), (hubId, kid) => this.managedBy(hubId, kid)).remember(this.files.seen);
     this.pusher = new EventPusher(this.client, this.files, this.eventsDir, (p, slot, seq, body) => this.seal(p, slot, seq, body));
     void this.loop();
     return true;
@@ -1597,22 +1607,24 @@ export class CloudNode {
   }
 
   /**
-   * The person answers a chat on another computer from here. It is asked first whether it is there, so that nothing is
-   * sent that nobody hears. It looks itself whether the question is open and what the answer may do.
+   * The person, or the manager while this computer manages the project, answers a chat on another computer from here. It is
+   * asked first whether it is there, so that nothing is sent that nobody hears. It looks itself whether the question is
+   * open and what the answer may do.
    */
-  async answerThere(key: string, to: string, args: TaskCommandArgs<"task.answer">): Promise<Answered> {
+  async answerThere(key: string, to: string, args: TaskCommandArgs<"task.answer">, by: "person" | "manager" = "person"): Promise<Answered> {
     const p = this.projects().own.find((x) => x.key === key);
-    if (!p || !this.others?.computers().includes(to)) return "refused";
+    if (!p || !this.others?.computers().includes(to) || (by === "manager" && !this.leadState(p.hubId).here)) return "refused";
     if (!this.connected) return "hub";
     const pong = await soon(this.ask(to, p.hubId, "ping", undefined, PONG_MS).catch(() => null), PONG_MS);
     if (!pong) return "off";
     if (!pong.ok) return "refused";
-    const got = await soon(this.ask(to, p.hubId, "task.answer", { ...args }, ANSWER_MS).catch(() => "unsent" as const), ANSWERED_MS);
+    const got = await soon(this.ask(to, p.hubId, by === "manager" ? "task.decide" : "task.answer", { ...args }, ANSWER_MS).catch(() => "unsent" as const), ANSWERED_MS);
     if (got === "unsent") return "hub";
     if (!got) return "unknown";
     if (got.ok) return "sent";
     const { code } = got;
-    return code === "gone" || code === "elsewhere" ? "gone" : code === "busy" || code === "strong" ? code : code === "refused" || code === "invalid" ? "refused" : "failed";
+    // To the manager "elsewhere" says that it does not manage the project any more.
+    return code === "gone" || (code === "elsewhere" && by === "person") ? "gone" : code === "busy" || code === "strong" ? code : code === "refused" || code === "invalid" || code === "elsewhere" ? "refused" : "failed";
   }
 
   // --- tasks for another computer (offers.ts) ----------------------------------------------------
@@ -1723,6 +1735,12 @@ export class CloudNode {
       // One that manages it from now on reads that event before it gives anything out (leadChanged). One that did so already may not have.
       if (!(await this.lead.isWith(hubId, from))) throw new Error("another computer manages the project now");
     });
+  }
+
+  /** Whether another computer manages a project, by what is known here and by what the hub says at this moment. */
+  private async managedBy(hubId: string, kid: string): Promise<boolean> {
+    const lead = this.leadState(hubId);
+    return !lead.here && lead.holder === kid && (await this.lead.isWith(hubId, kid));
   }
 
   /** Takes what is new of the other computers now. Whether all of it is here. */
