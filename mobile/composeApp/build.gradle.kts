@@ -17,6 +17,8 @@ kotlin {
         minSdk = libs.versions.android.minSdk.get().toInt()
         // The fonts and texts in composeResources go into the app.
         androidResources { enable = true }
+        // What needs Android, tested without a phone: ./gradlew :composeApp:testAndroidHostTest
+        withHostTest { isIncludeAndroidResources = true }
     }
     if (ios) {
         listOf(iosX64(), iosArm64(), iosSimulatorArm64()).forEach {
@@ -39,6 +41,10 @@ kotlin {
         }
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
+        }
+        getByName("androidHostTest").dependencies {
+            implementation(libs.kotlin.test.junit)
+            implementation(libs.robolectric)
         }
     }
 }

@@ -92,6 +92,7 @@ Not yet, on iOS: the key that asks for the person, and notifications.
 |--------|------|
 | `shared/` | protocol (base64url, SHA-256, DER → r‖s, envelopes, device id), the hub client (Ktor, server-sent events), the app's state. Platform parts: Android Keystore signer, iOS preferences, HTTP engines |
 | `shared/src/commonTest`, `jvmTest` | tests against the values in `protocol/vectors/` (envelopes, sealed content, the board and its commands): `./gradlew :shared:jvmTest` |
+| `composeApp/src/androidHostTest` | tests of what needs Android, on the computer with Robolectric (the notifications): `./gradlew :composeApp:testAndroidHostTest`. The first run loads Android's own code, about 300 MB |
 | `composeApp/` | the screens (Compose Multiplatform), iOS `MainViewController` |
 | `androidApp/` | the installable Android app: `MainActivity` and the manifest. A module of its own because the Android Gradle plugin 9 no longer builds an app out of a multiplatform module |
 | `iosApp/iosApp/` | the Swift entry and the Secure Enclave signer (CryptoKit) |
@@ -121,6 +122,9 @@ app keeps its own connection to your hub and shows the notifications itself.
 - **On the lock screen** it says "Something waits for you" and nothing else, whatever the phone's own setting for lock
   screens is: the app rewrites its notifications when the screen goes off, and gives the details back when the phone is
   unlocked (`Bell.kt`). It needs no connection for that; what it has no board for says no details until there is one again.
+  One with details is marked so that Android itself keeps it off the lock screen. So when the system has ended the app and nobody is left to
+  rewrite it, the lock screen shows nothing of it, or only how many tasks wait. That is Android's work on a phone that is locked with a PIN, a pattern, a
+  password, a finger or a face; one without such a lock shows the details to whoever picks it up.
 - **When you take the phone out in the app**, and when you turn notifications off, all of them go. When it was taken out on a
   computer the phone only hears that the hub refuses it, which nobody has signed: the notifications that are there stay and say no
   details any more, also on an unlocked phone. If the hub lets the phone in again they are not told a second time.
@@ -269,7 +273,7 @@ and the Android SDK with platform 37.1, found through `ANDROID_HOME` or `sdk.dir
 
 ```sh
 cd mobile
-./gradlew :shared:jvmTest :composeApp:assembleDebug
+./gradlew :shared:jvmTest :composeApp:testAndroidHostTest :composeApp:assembleDebug
 ```
 
 This is the debug build, for developing: it can be debugged, has the trial screens and talks to a hub without https on this computer. The one for a phone

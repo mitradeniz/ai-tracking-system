@@ -6,11 +6,12 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import com.aitrackingsystem.app.res.*
-import com.aitrackingsystem.shared.AppModel
 import com.aitrackingsystem.shared.Asked
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.Prefs
 import com.aitrackingsystem.shared.Told
+import com.aitrackingsystem.shared.UiState
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.onCompletion
@@ -25,8 +26,8 @@ import java.util.Calendar
 class Bell(private val context: Context, private val prefs: Prefs, private val settings: Settings, private val icon: Int, private val open: (Opening?) -> PendingIntent) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
-    /** What a notification says now, so that it is written again only when that changes. */
-    private data class Words(val title: String, val text: String?, val project: String?)
+    /** What a notification says now, so that it is written again only when that changes. "details": not for everybody. */
+    private data class Words(val title: String, val text: String?, val project: String?, val details: Boolean)
 
     private val written = mutableMapOf<String, Words>()
     private var grouped = 0
@@ -67,12 +68,12 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
      * details, whatever the phone's own settings are, and whether there is a connection or not. "again": the phone (or the
      * app) started anew, which took the notifications away: what was told already comes back without a sound.
      */
-    suspend fun follow(model: AppModel, looking: () -> Boolean, locked: StateFlow<Boolean>, again: Boolean) {
+    suspend fun follow(states: Flow<UiState>, looking: () -> Boolean, locked: StateFlow<Boolean>, again: Boolean) {
         val told = Told(prefs)
         val mine = Any()
         synchronized(this) { turn = mine }
         var restore = again
-        combine(model.state, locked, ::Pair).onCompletion { synchronized(this@Bell) { if (turn === mine) turn = null } }.collect { (state, hidden) ->
+        combine(states, locked, ::Pair).onCompletion { synchronized(this@Bell) { if (turn === mine) turn = null } }.collect { (state, hidden) ->
             val c = told.next(state, looking())
             // One that the person has swiped away is not written again.
             val all = manager.activeNotifications
@@ -96,7 +97,7 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
 
     /** Takes the details out of one that is there. */
     private suspend fun Any.cover(key: String, old: Notification) =
-        write(key, Words(getString(Res.string.notice_hidden), null, null), true) { notification(it, old.channelId, old.`when`, old.contentIntent) }
+        write(key, covered(), true) { notification(it, old.channelId, old.`when`, old.contentIntent) }
 
     /**
      * Nobody will hide what is there when the phone is locked: all of it says no details from now on. "ending": the one whose turn
@@ -154,29 +155,32 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
 
     private suspend fun words(a: Asked, hidden: Boolean, several: Boolean): Words {
         useLanguage(settings.language)
-        if (hidden) return Words(getString(Res.string.notice_hidden), null, null)
+        if (hidden) return covered()
         val w = a.waiting
         val who = a.view.board?.chat(w.agent) ?: getString(Res.string.ask_someone)
         val (reason, args) = w.question?.let(::reasonWords) ?: (whatWords(w.kind) to emptyList())
         val text = if (reason == null) w.question else getString(reason, *args.toTypedArray())
-        return Words("${w.task} · ${getString(askWords(w.kind), who)}", text?.take(MAX_TEXT), a.view.name.takeIf { several })
+        return Words("${w.task} · ${getString(askWords(w.kind), who)}", text?.take(MAX_TEXT), a.view.name.takeIf { several }, details = true)
     }
 
-    private suspend fun notification(words: Words, channel: String, since: Long, tap: PendingIntent): Notification {
-        fun made(w: Words) = Notification.Builder(context, channel)
+    private suspend fun covered() = Words(getString(Res.string.notice_hidden), null, null, details = false)
+
+    /**
+     * One with details is not for the lock screen at all, and Android itself sees to that. So it is not read there either when the
+     * phone is locked and nobody is left to put the one without details in its place: the system may have ended the app.
+     */
+    private fun notification(words: Words, channel: String, since: Long, tap: PendingIntent): Notification =
+        Notification.Builder(context, channel)
             .setSmallIcon(icon)
-            .setContentTitle(w.title).setContentText(w.text).setSubText(w.project)
-            .setStyle(w.text?.let { Notification.BigTextStyle().bigText(it) })
+            .setContentTitle(words.title).setContentText(words.text).setSubText(words.project)
+            .setStyle(words.text?.let { Notification.BigTextStyle().bigText(it) })
             .setWhen(since).setShowWhen(true)
             .setCategory(Notification.CATEGORY_REMINDER)
             .setGroup(LOUD).setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
-        return made(words)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setPublicVersion(made(Words(getString(Res.string.notice_hidden), null, null)).build())
+            .setVisibility(if (words.details) Notification.VISIBILITY_SECRET else Notification.VISIBILITY_PUBLIC)
             .setContentIntent(tap)
             .setAutoCancel(true).setOnlyAlertOnce(true)
             .build()
-    }
 
     private fun minuteOfDay() = Calendar.getInstance().run { get(Calendar.HOUR_OF_DAY) * 60 + get(Calendar.MINUTE) }
 
