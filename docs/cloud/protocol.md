@@ -252,6 +252,9 @@ computer: when what it waited for is done, only that computer is asked to go on 
 3. The other computer writes down that the task begins, puts that event on the hub, and reads what is new of the others, all before its chat starts. When the hub does not
    take it within 15 seconds, or another computer had begun first, the chat does not start and the task is let go again.
 
+When another computer begins to manage the project meanwhile, there is no gap either: the one that begins a task asks the hub once more, after its event is there, whether
+the sender still manages the project, and does not begin when it does not. And whoever takes over reads what the others did up to that moment before it gives anything out.
+
 **When no computer takes it**, it waits in the plan as before, and the card and the task say why, for each computer. One that is off, or does not answer a signed `ping` within 8 seconds, is
 sent nothing. It is asked again when it is on; one that said no after a minute, then less and less often, up to every five minutes, and at once when something happens there.
 
