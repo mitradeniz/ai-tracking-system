@@ -12,6 +12,8 @@ import { PROJECT_INFO_LIMITS, type FileProblem } from "@aitrack/core";
 export const LIMITS = {
   /** Bytes of one file, and of all. */
   file: 512 * 1024,
+  /** Of one workflow: taking YAML apart takes the square of its length, and the whole app waits meanwhile. */
+  workflow: 64 * 1024,
   all: 16 * 1024 * 1024,
   files: 300,
   folders: 1000,
@@ -145,6 +147,7 @@ export class ProjectFiles {
       return null;
     }
     const at = path.join(this.root, rel);
+    const most = WORKFLOW.test(rel) ? LIMITS.workflow : LIMITS.file;
     try {
       const folder = path.dirname(at);
       if ((await realpath(folder)) !== folder || (await lstat(at)).isSymbolicLink()) {
@@ -156,9 +159,9 @@ export class ProjectFiles {
       try {
         const s = await file.stat();
         if (!s.isFile()) throw new Error("not a file");
-        const bytes = Buffer.alloc(Math.min(s.size, LIMITS.file) + 1);
+        const bytes = Buffer.alloc(Math.min(s.size, most) + 1);
         const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
-        if (s.size > LIMITS.file || bytesRead > LIMITS.file) {
+        if (s.size > most || bytesRead > most) {
           this.problem(rel, "tooLarge");
           return null;
         }

@@ -230,6 +230,16 @@ describe("what is not read", () => {
     expect(info.parts).toEqual([{ path: "api", name: "@shop/api", uses: [] }]);
   });
 
+  it("takes no workflow apart that is so long that the app would stand still", async () => {
+    const jobs = (n: number) => `on: push\njobs:\n${Array.from({ length: n }, (_, i) => ` k${i}: 1`).join("\n")}\n`;
+    await put({ ".github/workflows/long.yml": jobs(40_000), ".github/workflows/usual.yml": jobs(3) });
+    const from = performance.now();
+    const info = await collect();
+    expect(info.problems).toEqual([{ file: ".github/workflows/long.yml", why: "tooLarge" }]);
+    expect(info.ci.workflows.map((w) => w.file)).toEqual([".github/workflows/usual.yml"]);
+    expect(performance.now() - from).toBeLessThan(10_000);
+  });
+
   it("stops at its limits and says that there is more", async () => {
     await put(Object.fromEntries(Array.from({ length: LIMITS.files + 20 }, (_, i) => [`p${i}/package.json`, `{"dependencies":{"lib-${i}":"1.0.${i}"}}`])));
     const info = await collect();
