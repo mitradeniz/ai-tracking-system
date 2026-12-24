@@ -225,6 +225,8 @@ An Android phone has one key for every day and, when the person sets it up, a se
 - **The hub's word alone deletes no key.** The phone deletes its fingerprint key when it has the signature of a device that may
   take it out. When the hub only says so, the key stays, the settings say it, and the person can delete it there.
 - **No other app draws over this one** while it is open (`setHideOverlayWindows`): not over a code, nor over what is approved.
+- **No picture of the page that is read before the fingerprint** (`FLAG_SECURE`): no screenshot, no recording, and an empty card in the list of
+  recent apps. It holds for that page only. The question's card and the task's screen, where the same command can be read, can be photographed as before.
 - **Not confirmed means not sent**: nothing leaves the phone, and nothing is tried with the other key.
 - **Only "class 3" biometrics** count, Android's strongest class. Face unlock on most phones is not in it. A phone without it
   says what cannot be done there and that the computer does it; everything else works.
@@ -262,6 +264,18 @@ What it does not do:
   install apps, whichever build is there. The app does not look whether it is on.
 - **Another key is another app for Android:** the old one is taken out and uninstalled, and the phone is paired again.
   [The steps](../../mobile/README.md#on-your-own-phone).
+
+### Keys that are not in secure hardware
+
+Android's Keystore keeps keys in the phone's secure hardware when it has some, and in software when not. The app asks Android which it is and says it
+in the settings (*This phone*), for the key it signs with (of its two the one kept worse) and the one it reads with. It keeps no phone out.
+
+- **In software** somebody who controls the phone's system can copy the key: the one it signs with, to send commands as this phone until it is taken out; the
+  one it reads with, to read what is closed for this phone.
+- **The two can differ.** For phones whose key hardware is older than KeyMint, Android makes and uses the key that opens in software, also from Android 13 on (`generateKey` in its `km_compat.cpp`).
+  On Android 12 that key is in the app (below), and the settings call that software too.
+- **It is the phone's own word**, for the person who holds it. No computer checks it: a computer that wanted to would need a proof signed by the phone's maker (key attestation),
+  which the app does not send.
 
 ### Android 12: the encryption key is in the app
 

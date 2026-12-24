@@ -86,6 +86,11 @@ data class ProjectView(
     val on: Boolean? = null,
 )
 
+/** A hub on this computer, or on the one the emulator runs on: the only ones that need no https. By the whole name, as "localhost.example.com" is somebody else's. */
+private val LOCAL = Regex("http://(localhost|127\\.0\\.0\\.1|10\\.0\\.2\\.2)(:[0-9]{1,5})?(/.*)?")
+
+internal fun isLocal(url: String) = LOCAL.matches(url)
+
 /** The way to the hub. */
 enum class Link { Connecting, Live, Lost, /** The hub does not know this phone (any more). */ Refused }
 
@@ -292,8 +297,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     override fun register(url: String, name: String, computerCode: String) = register(url, name, computerCode, hubIdOf(url))
 
     fun register(url: String, name: String, computerCode: String, hubId: String) {
-        val local = url.startsWith("http://127.0.0.1") || url.startsWith("http://localhost") || url.startsWith("http://10.0.2.2")
-        if (!url.startsWith("https://") && !local) return say(Say.HttpsOnly)
+        if (!url.startsWith("https://") && !isLocal(url)) return say(Say.HttpsOnly)
         val code = parseDeviceCode(computerCode) ?: return say(Say.NotACode)
         if (code == envelopes.code) return say(Say.OwnCode)
         prefs.set("hub", url)

@@ -19,6 +19,10 @@ expect fun SystemBack(enabled: Boolean, onBack: () -> Unit)
 @Composable
 expect fun SystemBars(dark: Boolean)
 
+/** While this is shown, nobody gets a picture of the app: no screenshot, no recording, and none in the list of recent apps. */
+@Composable
+expect fun Unpictured()
+
 /** What is inside in this language ("tr", "en"); null: the phone's own. */
 @Composable
 expect fun InLanguage(tag: String?, content: @Composable () -> Unit)
