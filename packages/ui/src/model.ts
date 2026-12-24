@@ -16,9 +16,12 @@ export interface Model {
 
 export function buildModel(detail: ProjectDetail, runners: RunnerState | null = null): Model | null {
   if (!detail.project || !detail.board) return null;
-  // Tasks held back until a time are not to be sent now.
+  // Tasks held back until a time are not to be sent now; nor is one that another computer was sent and may have begun.
   const now = Date.now();
-  const held = new Set(Object.entries(runners?.settings.later ?? {}).filter(([, l]) => Date.parse(l.at) > now).map(([id]) => id));
+  const held = new Set([
+    ...Object.entries(runners?.settings.later ?? {}).filter(([, l]) => Date.parse(l.at) > now).map(([id]) => id),
+    ...Object.entries(runners?.away ?? {}).filter(([, w]) => isAsked(w)).map(([id]) => id),
+  ]);
   const project = detail.project;
   if (held.size) {
     const board = detail.board;

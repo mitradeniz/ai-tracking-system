@@ -227,7 +227,7 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
   // No chat here can take it now: why no other computer has it, and whether one was asked and has not answered.
   const waits = s === "ready" ? model.runners?.away?.[taskId] : undefined;
   const asked = isAsked(waits);
-  const canSendAway = s === "ready" && !asked && model.runners?.others === true && (!chosenRunner || Boolean(waits));
+  const canSendAway = s === "ready" && !asked && model.runners?.others === true && (waits ? true : snap.dispatchable && !chosenRunner);
   const canMessage = Boolean(msgRunner) && hasSession && !running && !sendable && !elsewhere;
   const canRunFix = Boolean(chosenRunner) && (s === "ready" || s === "failed") && !elsewhere;
   const problems = problemsOf(model, snap, t);

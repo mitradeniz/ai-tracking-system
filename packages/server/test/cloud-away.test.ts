@@ -199,6 +199,8 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
     expect(await ask(two, project)).toEqual(yes);
     expect(await ask(two, project, "A-2")).toEqual(no("busy"));
     await chat(two, "here");
+    // A chat that is free, for a task that is not for it.
+    expect(await ask(two, project, "A-2", "here")).toEqual(no("apart"));
     await two.app!.runs.saveProject(two.key, { maxConcurrent: 1 });
     expect(await ask(two, project, "B-1", "here")).toEqual(no("full"));
     await until(async () => (await began("A-1")).length > 0);
@@ -414,6 +416,8 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
     expect(await set({ access: "edit" })).toMatchObject({ code: 200, access: "edit", main: false });
     expect(await set({ access: "admin" })).toMatchObject({ code: 400 });
     expect(await set({ main: true })).toMatchObject({ code: 200, access: "edit", main: true });
+    // At once, not at the next look some seconds later.
+    await until(() => status(one, "S-1") !== "ready", 2_500);
     await until(() => status(one, "S-1") === "done", 15_000);
     expect(await began("S-1")).toEqual(["Studio"]);
   });
