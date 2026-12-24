@@ -1,0 +1,35 @@
+# For the files as they are now, beside ../.gitleaks.toml: what is personal rather than secret. It has only its own
+# rules: an extended file would not bring its allowlists for single rules along (gitleaks 8.30.1). See scripts/audit-secrets.mjs.
+title = "AI Tracking System, the files"
+
+[[rules]]
+id = "home-folder"
+description = "The home folder of a real person: write /Users/me"
+regex = '''/(?:Users|home)/([A-Za-z0-9._-]+)'''
+secretGroup = 1
+[[rules.allowlists]]
+description = "Made-up names, and those of build machines."
+regexes = ['''^(?:me|you|a|somebody|someone|zebra|runner|linuxbrew|user|username|name|projects|settings|x\.ts|\.*)$''']
+
+[[rules]]
+id = "own-server"
+description = "The address of a server of ours: write hub.example.com"
+regex = '''(?i)\b([a-z0-9-]+\.aitrackingsystem\.com)\b'''
+secretGroup = 1
+[[rules.allowlists]]
+description = "The website."
+regexes = ['''(?i)^www\.''']
+
+[[rules]]
+id = "public-ip"
+description = "An address on the internet: write one of 192.0.2.0/24, 198.51.100.0/24 or 203.0.113.0/24"
+regex = '''(?:^|[^0-9.])((?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3})(?:[^0-9.]|$)'''
+secretGroup = 1
+[[rules.allowlists]]
+description = "Addresses for examples, inside a network, and of this computer."
+regexes = ['''^(?:0|10|127)\.''', '''^192\.168\.''', '''^172\.(?:1[6-9]|2[0-9]|3[01])\.''', '''^169\.254\.''', '''^100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.''', '''^192\.0\.2\.''', '''^198\.51\.100\.''', '''^203\.0\.113\.''', '''^255\.''']
+[[rules.allowlists]]
+description = "Looks like an address inside a network and is none: the test that the app takes it for a foreign one."
+condition = "AND"
+paths = ['''/AppModelTest\.kt$''']
+regexes = ['''^110\.0\.2\.2$''']
