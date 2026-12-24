@@ -59,6 +59,7 @@ import {
   type PhoneBoard,
   type PublicJwk,
   type ResultCode,
+  type Sealed,
   type TaskCommand,
   type TaskCommandArgs,
   type TrackEvent,
@@ -802,7 +803,7 @@ export class EventPusher {
     private readonly files: NodeFiles,
     private readonly eventsDir: string,
     /** Closes one event for the devices this computer trusts. */
-    private readonly seal: (hubId: string, slot: string, seq: number, body: unknown) => Promise<unknown>,
+    private readonly seal: (hubId: string, slot: string, seq: number, body: unknown) => Promise<Pick<Sealed, "key">>,
   ) {}
 
   /**
@@ -829,8 +830,7 @@ export class EventPusher {
     }
     if (offset === 0) {
       offsets[key] = lineOf[key] = sent.prev = 0;
-      if (readers) sent.key = readers.key;
-      else delete sent.key;
+      delete sent.key;
     }
     if (of.join() !== (sent.of ?? []).join()) {
       sent.of = of;
@@ -875,7 +875,10 @@ export class EventPusher {
         const doc = eventDoc(idFor(event.id), event);
         if (!doc) continue;
         const oid = idFor(event.id, sent.round);
-        batch.push({ oid, event: await this.seal(hubId, `event:${oid}`, line, { ...doc, ...(prev !== undefined && { prev }) }) });
+        const closed = await this.seal(hubId, `event:${oid}`, line, { ...doc, ...(prev !== undefined && { prev }) });
+        // Of one that was sent by an older version it is not known: then it is not written down later either.
+        if (prev === 0) sent.key = closed.key;
+        batch.push({ oid, event: closed });
         prev = line;
         // Far below what the hub takes at a time (4 MB): each is a few hundred bytes.
         if (batch.length >= 200) await flush();
@@ -1300,7 +1303,7 @@ export class CloudNode {
     });
   }
 
-  private async seal(hubId: string, slot: string, seq: number, body: unknown): Promise<unknown> {
+  private async seal(hubId: string, slot: string, seq: number, body: unknown): Promise<Sealed> {
     const me = this.client.key;
     let w = this.warm.get(hubId);
     if (!w || w.until < Date.now()) {

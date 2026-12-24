@@ -889,6 +889,7 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
                     <div className="when">
                       {formatTime(e.ts, lang)} · {t(`type_${e.type}`)} · {e.source}
                       {e.agent ? ` · ${agentName(model, e.agent)}` : ""}
+                      {e.origin && ` · 🖥 ${computerOf(model, e.origin, t)!.name}`}
                     </div>
                     {e.reason && <div>{localReason(e.reason, t)}</div>}
                     {e.message && e.message !== e.reason && <div className="pre-wrap clamp">{localMessage(e.message, t)}</div>}

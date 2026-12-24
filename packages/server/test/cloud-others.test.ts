@@ -4,12 +4,13 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { deviceCode, grantKey, newContentKey, readPhoneBoard, sealContent, type ContentKey } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
-import { deviceKey, HubClient, NodeFiles } from "../src/cloud/node.ts";
+import { deviceKey, EventPusher, HubClient, NodeFiles } from "../src/cloud/node.ts";
 import { eventOf, follow, Others } from "../src/cloud/others.ts";
 import type { OpenedEvent } from "../src/cloud/content.ts";
 import type { TrustStore } from "../src/cloud/trust.ts";
 import { startServer, type RunningServer } from "../src/index.ts";
-import { managerPrompt, type ManagerSettings } from "../src/runners/supervisor.ts";
+import type { ManagerSettings } from "../src/runners/store.ts";
+import { managerPrompt } from "../src/runners/supervisor.ts";
 import { go, repo, startCounter, startHub, until, type TestHub } from "./hub.ts";
 
 const AT = Date.parse("2026-01-15T09:00:00Z");
@@ -115,6 +116,18 @@ describe("reading what the others did", () => {
     expect(hub.asked).toEqual([4, 0]);
   });
 
+  it("is not kept busy by a hub that says there is less than nothing", async () => {
+    const { hub, does, open, ids } = await reading("less.json");
+    does("d_x", "a");
+    const others = await open();
+    const reader = (others as unknown as { reader: { events: (p: string, after?: number) => Promise<{ end: number }> } }).reader;
+    const { events } = reader;
+    reader.events = async (p, after) => ({ ...(await events(p, after)), end: -1 });
+    await others.take("p", "demo");
+    await others.take("p", "demo");
+    expect([ids(), hub.asked]).toEqual(["a", [0, 1, 0]]);
+  });
+
   it("takes nothing of a phone, of a computer nobody confirmed or of one that was taken out, and asks for nothing then", async () => {
     const { hub, trusted, does, open, ids } = await reading("who.json");
     does("d_x", "a");
@@ -183,6 +196,46 @@ describe("reading what the others did", () => {
     log.set = set;
     await others.take("p", "demo");
     expect([...log]).toEqual([["a", "d_x note"]]);
+  });
+});
+
+describe("a computer that is trusted later", () => {
+  it("is sent all once more when it cannot open the first of it, and only then", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "aitrack-push-"));
+    const files = new NodeFiles(path.join(dir, "cloud"));
+    await mkdir(files.dir);
+    const add = (...ids: string[]) => writeFile(path.join(dir, "p.jsonl"), ids.map((id) => `${JSON.stringify({ id, type: "note", task: "T-01" })}\n`).join(""), { flag: "a" });
+    let key = "k1";
+    const sent: Array<[oid: string, id: string, seq: number, prev?: number]> = [];
+    const client = { call: async (_m: string, _p: string, body: { events: Array<{ oid: string; event: { body: { id: string; prev?: number }; seq: number } }> }) => (sent.push(...body.events.map(({ oid, event: e }): [string, string, number, number?] => [oid, e.body.id, e.seq, e.body.prev])), { accepted: body.events.length }) };
+    const push = async (...of: string[]) => {
+      sent.length = 0;
+      await new EventPusher(client as never, files, dir, async (_h, _s, seq, body) => ({ key, seq, body })).push("p", "demo", of.length ? { of, key } : undefined);
+      return sent.splice(0);
+    };
+    await add("a", "b");
+    await writeFile(path.join(dir, "p.jsonl"), "not an event\n", { flag: "a" });
+    expect(await push()).toEqual([["a", "a", 1, 0], ["b", "b", 2, 1]]);
+    // It gets the key they were closed with.
+    expect(await push("x")).toEqual([]);
+    await add("c");
+    expect(await push("x")).toEqual([["c", "c", 4, 2]]);
+    // Another key since: whoever was there has the first one, a new one has not.
+    key = "k2";
+    expect(await push("x")).toEqual([]);
+    expect(await push("x", "y")).toEqual([["1.a", "a", 1, 0], ["1.b", "b", 2, 1], ["1.c", "c", 4, 2]]);
+    expect(await push("x", "y")).toEqual([]);
+    // Taken out and trusted again: like a new one.
+    key = "k3";
+    expect(await push("y")).toEqual([]);
+    expect((await push("x", "y")).map(([oid]) => oid)).toEqual(["2.a", "2.b", "2.c"]);
+    // What an older version sent names nothing before it, and nobody knows its key.
+    await writeFile(files.state, JSON.stringify({ offsets: { p: 1 }, lines: { p: 1 } }));
+    await writeFile(path.join(dir, "p.jsonl"), "\n");
+    await add("d");
+    expect(await push()).toEqual([["d", "d", 2, undefined]]);
+    expect((await push("x")).map(([oid, , , prev]) => [oid, prev])).toEqual([["1.d", 0]]);
+    await rm(dir, { recursive: true, force: true });
   });
 });
 

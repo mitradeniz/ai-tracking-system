@@ -202,6 +202,7 @@ export class HubReader {
     const closed: Array<{ by: string; key: string; place: number }> = [];
     let last = after;
     for (const e of r.events) {
+      if (!Number.isSafeInteger(e?.seq)) continue;
       last = Math.max(last, e.seq);
       const slot = `event:${e.oid}`;
       const s = await trustedSeal(e.event, project, slot, (k) => this.trust.get(k)?.jwk);

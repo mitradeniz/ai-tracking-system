@@ -165,10 +165,14 @@ export class Others {
     await this.opened(project, r);
     for (;;) {
       const page = await this.read(key, project, r, r.after);
-      if (page.end < r.after) {
+      if (r.after > 0 && page.end < r.after) {
         // The hub's numbers began anew: it was set up again, or an older copy of it was put back.
         r.after = 0;
-        for (const s of Object.values(r.from)) s.place = 0;
+        for (const s of Object.values(r.from)) {
+          s.place = 0;
+          delete s.closed;
+          for (const g of s.gaps ?? []) Object.assign(g, { from: 0, to: page.end });
+        }
         continue;
       }
       const more = page.last > r.after && page.last < page.end;
