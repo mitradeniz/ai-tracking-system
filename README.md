@@ -169,6 +169,7 @@ Switch on **Auto-dispatch** and free chats start their ready tasks on their own;
 
 | You need | Why |
 | --- | --- |
+| **macOS 13, Windows 10** or newer, or a 64-bit **Linux** desktop | The app runs there. |
 | **Node.js 22.12+** | To build the app. The installed app does not need it. |
 | **git** | To clone and to update. On macOS: `xcode-select --install`. |
 | An AI CLI *(optional)* | `codex`, `claude`, `copilot` or `gemini`, signed in, for chats that run themselves. Without one, chats work by copy and paste. |

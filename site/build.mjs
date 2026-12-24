@@ -1,4 +1,4 @@
-// Builds the website into site/dist: plain HTML and CSS, English at /, Turkish at /tr/. No packages, no script on the page.
+// Builds the website into site/dist: plain HTML and CSS and one script, English at /, Turkish at /tr/. No packages.
 //   node site/build.mjs                 to look at it: open site/dist/index.html
 //   node site/build.mjs --publish       for the server: links end in / there
 //   node site/build.mjs --out <folder>  somewhere else
@@ -29,11 +29,52 @@ const index = publish ? "" : "index.html";
 
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
+/**
+ * The Eye of Ra alone, out of the logo as the person chose it: the paths of docs/images/logo.svg by their place in it,
+ * without the sprayed drops and the .ai. The pupil stands apart, as it looks around.
+ */
+const EYE_PATHS = [0, 1, 2, 4, 5, 6, 8, 9, 10, 15, 16, 17, 19, 20, 21, 23, 24];
+const PUPIL_PATHS = [13, 14];
+const logo = [...readFileSync(path.join(repo, "docs/images/logo.svg"), "utf8").matchAll(/<path d="([^"]+)"/g)].map((m) => m[1]);
+if (logo.length !== 56) stop("docs/images/logo.svg is another drawing now: look up the eye's paths in it anew.");
+const paths = (list) => list.map((i) => logo[i]).join(" ");
+const eyeSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="125 195 790 720"><path fill="#fff" d="${paths([...EYE_PATHS, ...PUPIL_PATHS])}"/></svg>\n`;
+
 /** What the hub has in hand, as a picture: letters without a meaning, the same at each build. */
 const noise = createHash("sha512").update("what the hub sees").digest("base64url").slice(0, 84);
 
 const url = (lang) => `${SITE}/${lang === "en" ? "" : "tr/"}`;
-const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">`;
+const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">`;
+
+/** The words that the script needs, on the part of the page it works in. */
+const words = (o) => `data-words="${esc(JSON.stringify(o))}"`;
+
+/** The board to play with. Without the script it is not shown. */
+const play = (t, up) => `<section id="play" class="play js-only" ${words(t.play)}>
+  <h2>${esc(t.play.head)}</h2>
+  <p class="lead">${esc(t.play.text)}</p>
+  <div class="desk">
+    <div class="lanes">
+${t.play.lanes
+  .map(
+    (name, i) => `<section class="lane"><h3>${esc(name)} <small></small></h3><ol>
+${t.play.tasks
+  .filter((k) => k.lane === i)
+  .map((k) => `<li><button type="button" class="task" data-id="${k.id}"><span class="id">${k.id}</span><b>${esc(k.title)}</b><span class="now"></span></button></li>`)
+  .join("\n")}
+</ol></section>`,
+  )
+  .join("\n")}
+    </div>
+    <section class="hand" aria-live="polite"><h3>${esc(t.play.hand)}</h3><img src="${up}eye.svg" width="790" height="720" alt=""><p class="asks"></p><div class="answers"></div></section>
+  </div>
+  <div class="controls">
+    <button type="button" class="switch" role="switch" aria-checked="false" data-do="ra">${esc(t.play.ra)}</button>
+    <button type="button" class="plain" data-do="again">${esc(t.play.again)}</button>
+    <p class="log" role="log"></p>
+  </div>
+  <p class="note">${esc(t.play.note)}</p>
+</section>`;
 
 function page(t) {
   const up = t.lang === "en" ? "" : "../";
@@ -68,43 +109,60 @@ ${CSP}
 <link rel="icon" href="${up}icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="${up}icon-180.png">
 <link rel="stylesheet" href="${up}style.css">
+<script src="${up}site.js" defer></script>
 </head>
-<body>
+<body ${words({ stop: t.stop })}>
 <a class="skip" href="#main">${esc(t.skip)}</a>
 <header class="bar">
-  <a class="name" href="#top">AI Tracking System</a>
+  <a class="name" href="#top"><img src="${up}logo.svg" width="1730" height="830" alt="AI Tracking System"></a>
   <nav>
-    <a class="wide" href="#how">${esc(t.nav.how)}</a>
+    <a class="wide" href="#what">${esc(t.nav.what)}</a>
+    <a class="wide js-only" href="#play">${esc(t.nav.play)}</a>
     <a class="wide" href="#phone">${esc(t.nav.phone)}</a>
-    <a class="wide" href="#computers">${esc(t.nav.computers)}</a>
+    <a class="wide" href="#needs">${esc(t.nav.needs)}</a>
     <a class="wide" href="#questions">${esc(t.nav.questions)}</a>
     <a href="#setup">${esc(t.nav.setup)}</a>
     <a href="${GITHUB}">GitHub</a>
     <a href="${other}" lang="${t.other.lang}" hreflang="${t.other.lang}">${t.other.label}</a>
+    <button type="button" class="halt js-only" data-do="stop"><i></i><span>${esc(t.stop[0])}</span></button>
   </nav>
 </header>
 <main id="main">
 
 <section class="hero" id="top">
+  <canvas aria-hidden="true"></canvas>
+  <img class="eye no-js" src="${up}eye.svg" width="790" height="720" alt="">
   <div>
-    <img class="logo" src="${up}logo.svg" width="1730" height="830" alt="${esc(t.hero.logoAlt)}">
     <h1>${t.hero.head.split(/(?<=\.) /).map((s) => `<span>${esc(s)}</span>`).join(" ")}</h1>
     <p class="lead">${esc(t.hero.text)}</p>
     <p class="do"><a class="button" href="#setup">${esc(t.hero.setup)}</a> <a href="${GITHUB}">${esc(t.hero.source)}</a></p>
   </div>
-  ${screen(1, t.phone.screens[0][2], false)}
 </section>
 
-<section class="paper" id="how">
+<section class="paper creed" id="manifesto">
+  <p class="prompt">$ cat /etc/manifesto</p>
+  <h2 class="hidden">${esc(t.manifesto.head)}</h2>
+  <ul>
+${t.manifesto.lines.map(([head, text]) => `<li><strong>${esc(head)}</strong> <span>${esc(text)}</span></li>`).join("\n")}
+  </ul>
+</section>
+
+<section id="what">
   <h2>${esc(t.what.head)}</h2>
+  <p class="lead">${esc(t.what.text)}</p>
   <ol class="grid three steps">
 ${pairs(t.what.steps, "h3")}
   </ol>
-  <a class="shot" href="${up}board.png"><img src="${up}board.png" width="2880" height="1720" alt="${esc(t.what.imageAlt)}" loading="lazy"></a>
-  <ul class="grid four">
-${pairs(t.what.items, "h3")}
+</section>
+
+${play(t, up)}
+
+<section class="paper" id="can">
+  <h2>${esc(t.can.head)}</h2>
+  <ul class="grid three">
+${pairs(t.can.items, "h3")}
   </ul>
-  <p class="note">${esc(t.what.local)} <a href="${readme}">${esc(t.what.localLink)}</a></p>
+  <a class="shot" href="${up}board.png"><img src="${up}board.png" width="2880" height="1720" alt="${esc(t.can.imageAlt)}" loading="lazy"></a>
 </section>
 
 <section id="phone">
@@ -136,11 +194,12 @@ ${pairs(t.computers.items, "strong")}
 <section class="paper">
   <h2>${esc(t.way.head)}</h2>
   <p class="lead">${esc(t.way.text)}</p>
-  <ol class="way">
-    <li><h3>${esc(t.way.computer[0])}</h3><p class="says">${esc(t.way.message)}</p><p>${esc(t.way.computer[1])}</p></li>
+  <ol class="way" id="hub">
+    <li><h3>${esc(t.way.computer[0])}</h3><p class="says no-js">${esc(t.way.message)}</p><textarea class="says js-only" rows="3" maxlength="90" aria-label="${esc(t.way.type)}">${esc(t.way.message)}</textarea><p>${esc(t.way.computer[1])}</p></li>
     <li class="hub"><h3>${esc(t.way.hub[0])}</h3><p class="says" role="img" aria-label="${esc(t.way.noiseLabel)}">${noise}</p><p>${esc(t.way.hub[1])}</p></li>
     <li><h3>${esc(t.way.phone[0])}</h3><p class="says">${esc(t.way.message)}</p><p>${esc(t.way.phone[1])}</p></li>
   </ol>
+  <p class="note js-only">${esc(t.way.live)}</p>
 </section>
 
 <section class="paper split" id="security">
@@ -157,6 +216,22 @@ ${pairs(t.security.items, "strong")}
   </figure>
 </section>
 
+<section id="needs">
+  <h2>${esc(t.needs.head)}</h2>
+  <p class="lead">${esc(t.needs.text)}</p>
+  <table>
+    <thead><tr>${t.needs.columns.map((c) => `<th scope="col">${esc(c)}</th>`).join("")}</tr></thead>
+    <tbody>
+${t.needs.rows.map(([name, does, needs]) => `<tr><th scope="row">${esc(name)}</th><td>${esc(does)}</td><td>${esc(needs)}</td></tr>`).join("\n")}
+    </tbody>
+  </table>
+  <h3 class="also">${esc(t.needs.alsoHead)}</h3>
+  <ul class="grid three">
+${pairs(t.needs.also, "h3").replaceAll("h3>", "h4>")}
+  </ul>
+  <p class="note"><a href="${readme}">${esc(t.needs.link)}</a></p>
+</section>
+
 <section class="paper">
   <h2>${esc(t.state.head)}</h2>
   <ul class="grid four">
@@ -169,6 +244,17 @@ ${pairs([t.state.tried, t.state.untried, t.state.next, t.state.missing], "h3")}
   <div class="questions">
 ${t.faq.items.map(([ask, answer]) => `<details><summary>${esc(ask)}</summary><p>${esc(answer)}</p></details>`).join("\n")}
   </div>
+</section>
+
+<section class="talk js-only" id="terminal" ${words({ ...t.term, creed: t.manifesto.lines, needs: t.needs.rows })}>
+  <h2>${esc(t.term.head)}</h2>
+  <p class="lead">${esc(t.term.text)}</p>
+  <div class="term">
+    <img src="${up}eye.svg" width="790" height="720" alt="">
+    <div class="out" role="log"></div>
+    <label><span aria-hidden="true">root:~$</span><input type="text" aria-label="${esc(t.term.label)}" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40"></label>
+  </div>
+  <p class="chips">${t.term.chips.map((c) => `<button type="button" class="plain">${c}</button>`).join(" ")}</p>
 </section>
 
 <section class="split" id="setup">
@@ -247,6 +333,8 @@ writeFileSync(path.join(out, "tr/index.html"), page(tr));
 writeFileSync(path.join(out, "404.html"), notFound());
 writeFileSync(path.join(out, "sitemap.xml"), sitemap());
 writeFileSync(path.join(out, "robots.txt"), `User-agent: *\nAllow: /\n\nSitemap: ${SITE}/sitemap.xml\n`);
+writeFileSync(path.join(out, "eye.svg"), eyeSvg);
+writeFileSync(path.join(out, "site.js"), readFileSync(path.join(here, "site.js"), "utf8").replace("{ eye: \"\", pupil: \"\" }", JSON.stringify({ eye: paths(EYE_PATHS), pupil: paths(PUPIL_PATHS) })));
 for (const file of ["style.css", "icon-180.png", "share-en.png", "share-tr.png"]) cpSync(path.join(here, file), path.join(out, file));
 // The pictures are the README's own: one of each in the repository.
 for (const [from, to] of [
@@ -256,5 +344,9 @@ for (const [from, to] of [
   ["docs/images/computers.png", "computers.png"],
   ["docs/images/cloud.png", "cloud.png"],
   ["apps/desktop/build/icon.svg", "icon.svg"],
+  // The phone app's own font.
+  ["mobile/composeApp/src/commonMain/composeResources/font/jetbrains_mono_regular.ttf", "mono-400.ttf"],
+  ["mobile/composeApp/src/commonMain/composeResources/font/jetbrains_mono_bold.ttf", "mono-700.ttf"],
+  ["mobile/composeApp/src/commonMain/composeResources/files/licenses/JetBrainsMono-OFL.txt", "font-license.txt"],
 ]) cpSync(path.join(repo, from), path.join(out, to));
 console.log(path.join(out, "index.html"));
