@@ -292,9 +292,11 @@ class AppModelTest {
 
         override suspend fun events(url: String, token: String, onEvent: suspend (HubEvent) -> Unit) {
             if (!up) throw IOException("no hub")
+            // The one that is open now: after "hello" the hub may be down already, and the next one is not this connection's.
+            val mine = stream
             opening()
             if (!silent) onEvent(HubEvent("hello", hello()))
-            for (e in stream) onEvent(e)
+            for (e in mine) onEvent(e)
         }
     }
 

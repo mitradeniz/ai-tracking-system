@@ -117,6 +117,7 @@
     <string name="access_full_text">O bilgisayarda senin yapabildiğin her şeyi, sormadan yapabilir.</string>
     <string name="access_manual">Elle çalıştırılıyor: bu ayarın etkisi yok</string>
     <string name="access_custom">Kendi komutuyla çalışıyor: bu ayarın etkisi yok</string>
+    <string name="access_elsewhere">Başka bilgisayarda çalışıyor</string>
     <string name="access_change">Değiştir</string>
     <string name="access_change_of">Erişimi değiştir: %1$s</string>
     <string name="access_changing">Değiştiriliyor…</string>

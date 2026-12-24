@@ -41,8 +41,8 @@ data class BoardDoc(
 /** How much a chat may do without asking (ACCESS_LEVELS in packages/core/src/phone.ts), from the least to the most. */
 enum class Access(val wire: String) { ReadOnly("readonly"), Edit("edit"), Full("full") }
 
-/** Why the access setting does nothing for a chat: the person runs it, or a command of its own does. */
-enum class NoAccess { Manual, Custom }
+/** Why the computer's access setting says nothing of a chat: the person runs it, a command of its own does, or another computer. */
+enum class NoAccess { Manual, Custom, Elsewhere }
 
 data class BoardChat(
     val id: String,
@@ -159,7 +159,7 @@ private fun readChat(e: JsonElement): BoardChat {
     val o = e as JsonObject
     // A level that this version does not know is none it could show as the one before, so nothing is offered then.
     val access = word(o["access"])?.let { w -> Access.entries.find { it.wire == w } }
-    val without = when (word(o["runs"])) { "manual" -> NoAccess.Manual; "custom" -> NoAccess.Custom; else -> null }
+    val without = when (word(o["runs"])) { "manual" -> NoAccess.Manual; "custom" -> NoAccess.Custom; "elsewhere" -> NoAccess.Elsewhere; else -> null }
     val can = (o["can"] as? JsonArray)?.any { word(it) == "access.set" } == true
     return BoardChat(id, name, access, without, changes = can && access != null && without == null && taskId.matches(id))
 }

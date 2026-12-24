@@ -267,6 +267,33 @@ describe("the board for the phone", () => {
     expect(chats(undefined, ["access.set"])).toEqual({ ...a, runs: "manual" });
   });
 
+  it("says of a chat at work on another computer only that, and offers no change of its access", () => {
+    const chat = (events: Ev[], a: object, id = "a") => doc(state(events, { chats: { a, b: { provider: "claude", access: "edit" } }, allow: ["access.set"] })).chats!.find((c) => c.id === id);
+    const there = (type: TrackEvent["type"], task = "T1"): Ev => ({ type, task, origin: "d_x" });
+    const elsewhere = { id: "a", name: "Codex A", runs: "elsewhere" };
+    const here = { id: "a", name: "Codex A", access: "full", can: ["access.set"] };
+    const codex = { provider: "codex", access: "full" };
+    // Whatever is set here: it is not what the chat has there.
+    for (const a of [codex, { provider: "custom" }, { provider: "manual" }]) {
+      for (const events of [[there("dispatched")], [there("started")], [there("started"), there("blocked")]]) expect(chat(events, a)).toEqual(elsewhere);
+    }
+    // The other chats of the project are told as before.
+    expect(chat([there("started")], codex, "b")).toMatchObject({ access: "edit", can: ["access.set"] });
+    // It has nothing there any more: what is set here holds for its next run. One that nothing here runs is still the other computer's.
+    for (const over of ["done", "failed"] as const) {
+      expect(chat([there("started"), there(over)], codex)).toEqual(here);
+      expect(chat([there("started"), there(over)], { provider: "manual" })).toEqual(elsewhere);
+    }
+    // At work here, also with a task there; and let go in the app.
+    expect(chat([{ type: "started" }], codex)).toEqual(here);
+    expect(chat([{ type: "started" }, there("started", "T2")], codex)).toEqual(here);
+    expect(chat([there("started"), { type: "reopened", source: "ui" }], codex)).toEqual(here);
+    expect(chat([there("started"), { type: "reopened", source: "ui" }], { provider: "manual" })).toEqual({ id: "a", name: "Codex A", runs: "manual" });
+    // What is written can be read again.
+    const written = doc(state([there("started")]));
+    expect(readPhoneBoard(JSON.parse(JSON.stringify(written)))).toEqual(written);
+  });
+
   it("closes only the question that an answer names, and keeps the others with their ids", () => {
     const shape: TaskIssue = { title: "Round or square?", kind: "needs-you", choices: [{ label: "Round" }, { label: "Square" }] };
     const asked = [blocked([colour, shape])];

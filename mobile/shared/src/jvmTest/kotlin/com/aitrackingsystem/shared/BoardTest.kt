@@ -53,7 +53,8 @@ class BoardTest {
                 BoardChat("claude-a", "Claude A", Access.Edit, changes = true),
                 BoardChat("codex-a", "Codex A", Access.Full, changes = true),
                 BoardChat("codex-b", "Codex B", without = NoAccess.Custom),
-                BoardChat("claude-b", "Claude B", without = NoAccess.Manual),
+                BoardChat("claude-b", "Claude B", without = NoAccess.Elsewhere),
+                BoardChat("claude-c", "Claude C", without = NoAccess.Manual),
             ),
             board.chats,
         )
@@ -62,7 +63,7 @@ class BoardTest {
         assertEquals(listOf(BoardChat("a", "A")), chats("""[{"id":"a","name":"A"}]"""))
         assertEquals(listOf(BoardChat("a", "A", Access.Edit)), chats("""[{"id":"a","name":"A","access":"edit"}]"""))
         // A level it does not know, one that has no effect, an id no command could name: nothing is offered.
-        for (no in listOf(""""access":"dream"""", """"access":7""", """"runs":"manual"""", """"access":"full","runs":"custom"""", """"x":1""")) {
+        for (no in listOf(""""access":"dream"""", """"access":7""", """"runs":"manual"""", """"access":"full","runs":"custom"""", """"access":"full","runs":"elsewhere"""", """"x":1""")) {
             assertFalse(chats("""[{"id":"a","name":"A",$no,"can":["access.set"]}]""").single().changes, no)
         }
         assertFalse(chats("""[{"id":"../a","name":"A","access":"edit","can":["access.set"]}]""").single().changes)

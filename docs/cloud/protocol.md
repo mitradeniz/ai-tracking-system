@@ -205,7 +205,7 @@ about](#which-projects-go-out). The outcome goes back to the sender and into the
 
 - Without a *strong* key the answer is `strong`, also for less access than the chat has. A level that is none of the three, or no
   `chat`, is `invalid`: it is never read as another level. A chat the project does not have is `gone`. One that the app does not run on this
-  computer, or that runs with a command of its own, is `refused`: the setting would change nothing there.
+  computer, or that runs with a command of its own, is `refused`: the setting would change nothing there. One that runs on another computer (`runs: "elsewhere"` on the board) is `elsewhere`.
 - What the person locked in the chat's settings is locked against the manager, not against this command. Nothing but the access changes.
 - **What goes on now keeps the access it began with**: a run in the background until it ends, a Terminal window until it closes. The
   answer's `detail` says so. Whoever takes a right away from a chat at work stops it too (`task.stop`), or closes its window.
@@ -480,11 +480,11 @@ A chat:
 |-------|------|
 | `id`, `name` | as in the plan |
 | `access?` | what it may do from its next run on, on the computer that wrote the board: `readonly`, `edit` or `full` |
-| `runs?` | in place of `access`, why that setting has no effect there: `manual` (nothing on that computer runs the chat) or `custom` (a command of its own does, which has no levels) |
+| `runs?` | in place of `access`, why that computer's setting says nothing of the chat: `manual` (nothing on that computer runs it), `custom` (a command of its own does, which has no levels) or `elsewhere` (it runs on another computer: the tasks it has now are all there, or it has none, its last one was there and nothing on this one runs it) |
 | `can?` | `["access.set"]` where this computer's policy names [that command](#a-chats-access) and the setting has an effect. Left out: the phone shows no button |
 
 With neither `access` nor `runs` the computer's app is older: the phone shows nothing about access then. A level or a reason the reader does
-not know is left out, the chat's name stays, and nothing is offered.
+not know is left out, the chat's name stays, and nothing is offered. So an app from before `elsewhere` shows nothing about the access of such a chat.
 
 A task:
 
