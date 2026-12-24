@@ -61,7 +61,8 @@ Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the wo
    type it on an active computer: Settings → Cloud → Approve a device (or `aitrack cloud approve
    <code>`). Take it from the device's own screen, not from anywhere else. Another computer needs your word
    that it is one, as computers may let devices in and take them out: tick *That device is a computer* (or add
-   `--computer`). Then do the same on the new one with the code of the first. For a phone leave it unticked; how
+   `--computer`). Then do the same on the new one with the code of the first. A project of the first one opens there with
+   *Open project file* → *From another computer…*: you show the folder with its code, and the plan comes from the hub. For a phone leave it unticked; how
    the app gets onto the phone: [mobile/README.md](../../mobile/README.md#on-your-own-phone).
    If the hub says that too many devices wait for approval, strangers have taken the places: let the new device register
    from a network where one of yours is connected to the hub (at home, a phone on the Wi-Fi). There it always finds one.

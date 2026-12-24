@@ -21,7 +21,7 @@ import { readJson, writeSecretJson } from "./trust.ts";
 type Has = Record<string, number>;
 
 /** What a revision holds. */
-interface PlanDoc {
+export interface PlanDoc {
   v: 1;
   has: Has;
   /** The computers its writer gave the key to: another one cannot open it. */
@@ -127,8 +127,8 @@ const newest = (...all: Has[]): Has => {
   for (const has of all) for (const [kid, seq] of Object.entries(has)) out.set(kid, Math.max(out.get(kid) ?? 0, seq));
   return Object.fromEntries(out);
 };
-const errorsIn = (plan: PlanJson): string => checkProject(plan).issues.filter((i) => i.level === "error").map((i) => i.message).join(" ");
-const textOf = (plan: PlanJson) => JSON.stringify(plan, null, 2) + "\n";
+export const errorsIn = (plan: PlanJson): string => checkProject(plan).issues.filter((i) => i.level === "error").map((i) => i.message).join(" ");
+export const textOf = (plan: PlanJson) => JSON.stringify(plan, null, 2) + "\n";
 
 /** The plan in a text, or undefined when it has errors: then nothing is taken into it, and it goes nowhere. */
 function planIn(text: string): PlanJson | undefined {
@@ -140,7 +140,7 @@ function planIn(text: string): PlanJson | undefined {
   }
 }
 
-function docIn(got: Content | null): PlanDoc | null {
+export function docIn(got: Content | null): PlanDoc | null {
   const d = got?.body as Partial<PlanDoc> | null | undefined;
   if (!isObject(d) || d.v !== 1 || !Array.isArray(d.to) || !isObject(d.plan) || !isObject(d.has) || !Object.values(d.has).every((n) => Number.isSafeInteger(n) && (n as number) >= 0)) return null;
   return d as PlanDoc;
@@ -216,6 +216,29 @@ export class Plans {
       if (project === undefined) all.clear();
       else all.delete(project);
     }
+  }
+
+  /** The projects whose copy is still open here, also one whose file has errors now and does not say which project it is. */
+  async here(): Promise<string[]> {
+    const out: string[] = [];
+    for (const [project, { key }] of [...this.saved]) {
+      try {
+        await this.files.read(key);
+        out.push(project);
+      } catch {
+        // Taken off the list, or its file is gone.
+      }
+    }
+    return out;
+  }
+
+  /** A new copy of a project comes from the hub: the one that was here before is not what it is compared with. What waits for the person stays. */
+  anew(project: string): Promise<void> {
+    return this.inTurn(project, async () => {
+      const s = this.saved.get(project);
+      if (s) await this.save(project, { key: "", has: {}, held: (s.taking ?? s).held });
+      this.stale(project);
+    });
   }
 
   /** One thing after the other for each project. */

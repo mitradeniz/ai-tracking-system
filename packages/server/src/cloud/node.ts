@@ -67,6 +67,7 @@ import {
 } from "@aitrack/core";
 import { createHash } from "node:crypto";
 import { ContentKeys, HubReader, planKey } from "./content.ts";
+import type { Elsewhere } from "./open-project.ts";
 import { Others } from "./others.ts";
 import { Plans, type PlanChoice, type PlanFiles, type PlanQuestion, type PlanTrouble } from "./plans.ts";
 import { deviceKey, moveKeys, type DeviceKey } from "./device-key.ts";
@@ -996,6 +997,7 @@ export class CloudNode {
   private lead!: Lead;
   private leading = false;
   private others?: Others;
+  private reader?: HubReader;
   private readonly plans?: Plans;
   /** Projects whose other computers' events were read since this one is connected; and those with something new since. */
   private readonly caught = new Set<string>();
@@ -1087,7 +1089,7 @@ export class CloudNode {
     this.lead = await new Lead(this.client, key.kid, this.files.lead, () => config.lead ?? "first", (p) => this.leadChanged(p)).load();
     this.watchLead();
     const take = this.actions.others?.bind(this.actions);
-    const reader = new HubReader(this.client, key, this.trust, this.keys);
+    const reader = (this.reader = new HubReader(this.client, key, this.trust, this.keys));
     if (take) this.others = await new Others(this.files.others, `${config.hub} ${config.hubId}`, reader, this.trust, take, this.log).load();
     this.plans?.connect({
       me: key.kid,
@@ -1501,6 +1503,30 @@ export class CloudNode {
     const { plans, hubId } = this.planOf(key);
     await plans.join(key, hubId);
     await this.pushAll();
+  }
+
+  /** For opening a project that is on the hub and not here (open-project.ts); undefined while there is no connection. */
+  elsewhere(): Elsewhere | undefined {
+    const { reader } = this;
+    if (!reader || !this.connected) return undefined;
+    return {
+      me: this.client.key.kid,
+      list: async () => ((await this.client.call<{ projects?: Array<{ id?: unknown }> }>("GET", "v1/projects")).projects ?? []).map((p) => p?.id),
+      here: async () => [...this.actions.projects().map((p) => p.hubId), ...((await this.plans?.here()) ?? [])],
+      goesOut: (p) => this.goesOut(p),
+      read: (p) => reader.plan(p),
+      trusted: (kid) => this.trust.get(kid),
+      anew: async (p) => {
+        // It does not manage it by what it knew then.
+        this.caught.delete(p);
+        await this.plans?.anew(p);
+      },
+      opened: async () => {
+        await this.leadTick();
+        await this.takeAll();
+        await this.pushAll();
+      },
+    };
   }
 
   // --- sending -----------------------------------------------------------------------------------
