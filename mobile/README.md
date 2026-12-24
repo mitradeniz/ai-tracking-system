@@ -76,7 +76,8 @@ What it does now:
 - **Images** in the conversation: up to 6 in a message, from the system's photo picker or the camera app; neither needs
   a permission. The phone makes them anew from their pixels, upright and at most 2000 long (`Photos.android.kt`), and
   takes out whatever else is in the file, such as where it was taken, before it is sent (`shared/…/Pictures.kt`): an
-  image that cannot be cleaned is not sent. Tapped, an image is shown large. They are kept in memory only.
+  image that cannot be cleaned is not sent. Tapped, an image is shown large. They are kept in memory only: the file the camera writes
+  is deleted as soon as the camera closes, with a photo or without, and one that was left when the system ended the app goes with the next start.
 - **What is written stays** until the computer took it (`Drafts.kt`), one draft for each project, also when a message is
   changed in between. When the system ends the app in the background the words come back, the images do not. The
   field says how far a message is; when the computer does not answer it says that it is not known whether it arrived.
@@ -92,7 +93,7 @@ Not yet, on iOS: the key that asks for the person, and notifications.
 |--------|------|
 | `shared/` | protocol (base64url, SHA-256, DER → r‖s, envelopes, device id), the hub client (Ktor, server-sent events), the app's state. Platform parts: Android Keystore signer, iOS preferences, HTTP engines |
 | `shared/src/commonTest`, `jvmTest` | tests against the values in `protocol/vectors/` (envelopes, sealed content, the board and its commands): `./gradlew :shared:jvmTest` |
-| `composeApp/src/androidHostTest` | tests of what needs Android, on the computer with Robolectric (the notifications): `./gradlew :composeApp:testAndroidHostTest`. The first run loads Android's own code, about 300 MB |
+| `composeApp/src/androidHostTest` | tests of what needs Android, on the computer with Robolectric (the notifications, the camera's file, the page that gives no screenshot): `./gradlew :composeApp:testAndroidHostTest`. The first run loads Android's own code, about 300 MB |
 | `composeApp/` | the screens (Compose Multiplatform), iOS `MainViewController` |
 | `androidApp/` | the installable Android app: `MainActivity` and the manifest. A module of its own because the Android Gradle plugin 9 no longer builds an app out of a multiplatform module |
 | `iosApp/iosApp/` | the Swift entry and the Secure Enclave signer (CryptoKit) |
@@ -308,6 +309,29 @@ In Android Studio: open `mobile/` and run the `androidApp` configuration.
 Kotlin plugin names the newest Gradle and Android plugin it works with
 ([table](https://kotlinlang.org/docs/gradle-configure-project.html)), so do not take a newer one that
 Android Studio offers without looking there.
+
+### Updating a library
+
+Gradle takes a library only when its SHA-256 is the one in `gradle/verification-metadata.xml`, so that nobody can exchange it on the way or
+at its source later. Another version is refused until its checksums are there too:
+
+1. Change the version in `gradle/libs.versions.toml` (which ones go together: above) and build. It stops with *Dependency verification failed*
+   and names the files. When you changed **no** version, do not go on: a file is not what it was.
+2. Let Gradle add the checksums of what it loads now:
+
+   ```sh
+   ./gradlew --write-verification-metadata sha256 :shared:jvmTest :composeApp:testAndroidHostTest :androidApp:assembleDebug :androidApp:assembleRelease
+   ```
+
+3. Look at `git diff gradle/verification-metadata.xml`. Only libraries that belong to the update may be new, and no line that was there may have
+   changed. Gradle believes what it loaded at that moment: for a library that matters, compare with the checksum its maker publishes.
+   Commit the file with the version. Entries of old versions do no harm; Gradle never removes them.
+
+The file has what the Android app, its tests and the release build load. The Android build's own tool `aapt2` is another file on each system; those
+for macOS, Linux and Windows are in it for the version used now. After an update of the Android plugin on one system, the first build on
+another asks for step 2 there. Not in it: the iOS targets (step 2 with `-Paitrack.ios=true`), and what does not come through Gradle's libraries, which are the
+Android SDK and the copy of Android that Robolectric loads for the tests. Android Studio's sources and descriptions are let through unchecked, as they never go into the app.
+Gradle itself is checked by `distributionSha256Sum` in `gradle/wrapper/gradle-wrapper.properties`.
 
 **iOS** is behind a Gradle property, as it needs Xcode and a large compiler download:
 `./gradlew -Paitrack.ios=true …` adds the iOS targets. Create the Xcode project with Android Studio's KMP
