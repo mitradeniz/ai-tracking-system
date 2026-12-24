@@ -33,6 +33,9 @@ export interface TrustedKey {
   addedAt: string;
 }
 
+/** Whether the person said of this device that it is a computer, here or on the one that let it in: not only it itself. */
+export const isComputer = (k: TrustedKey | undefined): boolean => k?.kind === "node" && k.changesDevices === true;
+
 /** A device as the hub lists it. Its id is worked out from its key, never taken from the hub. */
 export interface HubDevice {
   kid: string;

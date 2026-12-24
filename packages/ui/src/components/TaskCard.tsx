@@ -17,6 +17,7 @@ import {
 } from "../model.ts";
 import { asksWhileWatching, openAsks, withoutAnswered } from "@aitrack/core";
 import { needsYou, needsYouNote } from "../waiting.ts";
+import { ComputerMark } from "./Cloud.tsx";
 import { Bang, useNow } from "./Info.tsx";
 import { HandBack } from "./PersonControl.tsx";
 import { ShowWindow } from "./ShowWindow.tsx";
@@ -84,6 +85,7 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
             👤 {t("withYou_mark")}
           </span>
         )}
+        {snap.elsewhere && <ComputerMark model={model} id={snap.computer} className="later-mark" />}
         <span className="spacer" />
         {run && (
           <span className="run-time mono" title={run.lastActivity}>

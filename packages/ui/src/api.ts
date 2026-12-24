@@ -289,6 +289,8 @@ export interface RunnerState {
   hooks: { claude: string; codex: string; generic: string };
   /** Another computer manages the project now, or it is not known yet which one does (cloud version). */
   lead?: { here: boolean; name?: string; waiting?: boolean };
+  /** Other computers whose chats did something in the project: whether they are on, and whether some of it is missing here. */
+  computers?: Array<{ id: string; name?: string; on?: boolean; missing?: boolean }>;
   /** Chats whose Terminal window is open: the task in it, whether it works, and the question it asks. */
   windows?: Array<{
     agent: string;

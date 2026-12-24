@@ -28,7 +28,9 @@ describe("an event on its way to the hub", () => {
     // Every field an event can have: one that comes later has to be thought about here.
     expect(Object.keys(full).sort()).toEqual(Object.keys(EventSchema.shape).sort());
     expect(EventSchema.safeParse(full).success).toBe(true);
-    expect(eventDoc("ev-1", full)).toEqual({ id: "ev-1", ts: "2026-01-15T09:00:00.000Z", task: "T-01", agent: "codex-a", type: "blocked", source: "runner" });
+    expect(eventDoc("ev-1", full)).toEqual({ id: "ev-1", ts: "2026-01-15T09:00:00.000Z", task: "T-01", agent: "codex-a", type: "blocked", source: "runner", waitsFor: ["T-02"] });
+    // The tasks it waits for by their ids, and nothing in their place.
+    expect(eventDoc("e", { type: "blocked", waitingFor: ["T-02", TELLING, SECRETS.token, 7, "T-03"] })).toEqual({ id: "e", type: "blocked", waitsFor: ["T-02", "T-03"] });
     expect(eventDoc("ev-1", { ...full, later: TELLING })).not.toHaveProperty("later");
     for (const type of EVENT_TYPES) expect(eventDoc("e", { type })).toEqual({ id: "e", type });
   });
@@ -133,7 +135,7 @@ describe.skipIf(!go)("what a phone can open on the hub", () => {
     const { events } = await phone.reader.events<Record<string, unknown>>(PROJECT);
     expect(events.map((e) => e.body.id)).toEqual(written.map((l) => (JSON.parse(l) as { id: string }).id));
     expect(leaks(events)).toEqual([]);
-    expect(events.map((e) => e.body)).toContainEqual({ id: expect.any(String), ts: expect.any(String), task: "T-01", agent: "codex-a", type: "blocked", source: "http" });
+    expect(events.map((e) => e.body)).toContainEqual({ id: expect.any(String), ts: expect.any(String), task: "T-01", agent: "codex-a", type: "blocked", source: "http", prev: expect.any(Number) });
     const opens = phone.reader as unknown as { open(value: unknown, project: string, slot: string): Promise<Content<unknown> | null> };
     for (const name of ["board", "manager"]) {
       const { revisions } = await phone.client.call<{ revisions: Array<{ rev: number }> }>("GET", `v1/projects/${PROJECT}/docs/${name}/history`);

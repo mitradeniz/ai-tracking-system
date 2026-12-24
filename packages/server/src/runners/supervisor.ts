@@ -8,6 +8,7 @@ import {
   asksStatus,
   explainStep,
   givesRight,
+  heldElsewhere,
   jsonObjectsIn,
   neededPermission,
   parseLimitReason,
@@ -822,6 +823,7 @@ export class Supervisor extends EventEmitter {
         later: this.runs.store.later(key),
         withPerson: Object.fromEntries(this.runs.withPerson(key)),
         glancing: Object.fromEntries(this.runs.glancing(key)),
+        elsewhere: Object.fromEntries(board.tasks.filter((v) => heldElsewhere(v.runtime)).map((v) => [v.task.id, this.runs.computer(key, v.runtime.computer!).name ?? ""])),
         running: this.runs.health(key),
         ...(effective.fullAuthority && { inspect: settings.provider === "claude" ? ("commands" as const) : ("sandbox" as const) }),
         app: this.appSettings(key),
@@ -1057,6 +1059,8 @@ export class Supervisor extends EventEmitter {
     const glancing = this.runs.glancing(key);
     for (const view of board.tasks) {
       if (held.has(view.task.id) || yours.has(view.task.id) || glancing.has(view.task.id)) continue;
+      // On another computer, which keeps what its chat asks and why it gave up: nothing here could decide on it.
+      if (heldElsewhere(view.runtime) || (view.status === "failed" && view.runtime.computer !== undefined)) continue;
       if (!withLeft && this.leftFor.get(`${key}\u0000${view.task.id}`) === taskPrint(view)) continue;
       // Finished work that waits for approval, when the person let the manager approve it.
       if (view.status === "review") {
@@ -1953,6 +1957,7 @@ export class Supervisor extends EventEmitter {
   private async settle(key: string, task: string, to: string, why: string): Promise<string> {
     const view = this.manager.context(key).board.byId.get(task);
     if (!view) throw new Error("Unknown task.");
+    this.manager.refuseElsewhere(key, task);
     if (view.status !== "dispatched" && view.status !== "in_progress" && view.status !== "blocked") {
       throw new Error(`It is ${view.status}; only a task sent, in progress or blocked is settled.`);
     }
@@ -1984,6 +1989,7 @@ export class Supervisor extends EventEmitter {
     if (!view) throw new Error("Unknown task.");
     const to = String(a.to ?? "").trim();
     if (!project.agents.some((x) => x.id === to)) throw new Error(`Unknown chat "${to}".`);
+    this.manager.refuseElsewhere(key, task);
     if (["dispatched", "in_progress", "review", "done"].includes(view.status)) throw new Error(`It is ${view.status}; only a task that waits, is ready, blocked or failed moves.`);
     const holder = view.runtime.agent;
     if (to === view.task.agent && (!holder || holder === to)) throw new Error(`It is ${to}'s task already.`);
@@ -2004,6 +2010,7 @@ export class Supervisor extends EventEmitter {
     if (count > MAX_DROPS) throw new Error(`At most ${MAX_DROPS} tasks are taken out in one look.`);
     const view = this.manager.context(key).board.byId.get(task);
     if (!view) throw new Error("Unknown task.");
+    this.manager.refuseElsewhere(key, task);
     if (view.status !== "waiting" && view.status !== "ready") throw new Error("Only a task no chat has started is taken out of the plan.");
     const why = typeof a.note === "string" ? clip(a.note, 500) : "";
     if (!why) throw new Error("Say why it is not needed: the task it duplicates or that covers it.");
@@ -2356,6 +2363,8 @@ export interface PromptContext {
   withPerson?: Record<string, { agent: string; since: string }>;
   /** Tasks whose chat the person just asked how it goes: left alone until then (epoch ms). */
   glancing?: Record<string, { agent: string; until: number }>;
+  /** Tasks a chat on another computer has, with that computer's name ("" when it is not known). */
+  elsewhere?: Record<string, string>;
   /** The runs going on now. */
   running?: RunHealth[];
   /** With full authority: it may run read-only commands (Claude Code), or what its CLI's sandbox allows. */
@@ -2534,6 +2543,7 @@ function planText(
   withPerson: Record<string, { agent: string }> = {},
   glancing: Record<string, { agent: string; until: number }> = {},
   phone?: PhoneWords,
+  elsewhere: Record<string, string> = {},
 ): string {
   return project.tasks
     .map((t) => {
@@ -2547,6 +2557,7 @@ function planText(
       const marks = [
         at >= 0 ? `FIRST #${at + 1}` : "",
         l ? `LATER: held back until ${localTime(l.at)} (${l.by}${heldWords(l, 80)})` : "",
+        t.id in elsewhere ? `ON ANOTHER COMPUTER${elsewhere[t.id] ? ` (${clip(elsewhere[t.id]!, 60)})` : ""}: its chat works on it there, and only that computer moves it on; do nothing on it` : "",
         phone?.tasks.has(t.id) ? "PHONE WORDS: the newest the person said here came without their fingerprint" : "",
         withPerson[t.id] ? `WITH THE PERSON: they talk with ${withPerson[t.id]!.agent} about it themselves` : "",
         glancing[t.id] && !withPerson[t.id] ? `THE PERSON ASKED ${glancing[t.id]!.agent} HOW IT GOES: leave it alone until ${localTime(glancing[t.id]!.until)}` : "",
@@ -2979,6 +2990,6 @@ CHATS (id | name | role${context.chats?.length ? " | CLI · model · effort · a
 ${chatsText(project, context.chats)}
 ${context.options?.length ? `\nCLI OPTIONS (models and efforts each CLI takes; "default" is the CLI's own)\n${context.options.join("\n")}\n` : ""}
 TASKS OF THE PLAN (id | title | chat | status | depends on | marks)
-${planText(project, board, context.firstUp, context.later, context.withPerson, context.glancing, context.phone)}
+${planText(project, board, context.firstUp, context.later, context.withPerson, context.glancing, context.phone, context.elsewhere)}
 `;
 }

@@ -15,6 +15,7 @@ import {
   upsertTaskInFile,
   EventSchema,
   FILE_EXTENSION,
+  heldElsewhere,
   newEventId,
   nextTasksFor,
   parseProjectFile,
@@ -46,9 +47,15 @@ export interface ProjectHandle extends RegistryEntry {
   project: ProjectFile | null;
   issues: Issue[];
   mtimeMs: number;
+  /** What happened on this computer. */
   events: TrackEvent[];
+  /** What happened on other computers that have the project, as they signed it (cloud version). */
+  others: TrackEvent[];
   inboxDirs: string[];
 }
+
+/** All that happened to a project's tasks, wherever it did. */
+const allEvents = (h: ProjectHandle): TrackEvent[] => (h.others.length ? [...h.events, ...h.others] : h.events);
 
 export interface ProjectSummary {
   key: string;
@@ -141,7 +148,7 @@ export class ProjectManager extends EventEmitter {
     this.timer = null;
   }
 
-  private async load(entry: RegistryEntry, existingEvents?: TrackEvent[]): Promise<ProjectHandle> {
+  private async load(entry: RegistryEntry, known?: Pick<ProjectHandle, "events" | "others">): Promise<ProjectHandle> {
     let text = "";
     let mtimeMs = 0;
     try {
@@ -153,13 +160,17 @@ export class ProjectManager extends EventEmitter {
         project: null,
         issues: [{ level: "error", path: "", message: `Cannot read ${entry.filePath}: ${(e as Error).message}` }],
         mtimeMs: 0,
-        events: existingEvents ?? (await this.store.readEvents(entry.key)),
+        ...(await this.happened(entry.key, known)),
         inboxDirs: [],
       };
     }
     const { project, issues } = parseProjectFile(text);
-    const events = existingEvents ?? (await this.store.readEvents(entry.key));
-    return { ...entry, project, issues, mtimeMs, events, inboxDirs: [] };
+    return { ...entry, project, issues, mtimeMs, ...(await this.happened(entry.key, known)), inboxDirs: [] };
+  }
+
+  /** The events of a project: the ones in memory, or what the files say. */
+  private async happened(key: string, known?: Pick<ProjectHandle, "events" | "others">): Promise<Pick<ProjectHandle, "events" | "others">> {
+    return known ? { events: known.events, others: known.others } : { events: await this.store.readEvents(key), others: await this.store.readOthers(key) };
   }
 
   private async checkFiles(): Promise<void> {
@@ -249,7 +260,7 @@ export class ProjectManager extends EventEmitter {
   }
 
   private summary(h: ProjectHandle): ProjectSummary {
-    const board = h.project ? computeBoard(h.project, h.events) : null;
+    const board = h.project ? computeBoard(h.project, allEvents(h)) : null;
     return {
       key: h.key,
       filePath: h.filePath,
@@ -283,12 +294,12 @@ export class ProjectManager extends EventEmitter {
   context(key: string): { key: string; filePath: string; project: ProjectFile; board: Board } {
     const h = this.get(key);
     const project = this.requireProject(h);
-    return { key, filePath: h.filePath, project, board: computeBoard(project, h.events) };
+    return { key, filePath: h.filePath, project, board: computeBoard(project, allEvents(h)) };
   }
 
   detail(key: string): ProjectDetail {
     const h = this.get(key);
-    const board = h.project ? computeBoard(h.project, h.events) : null;
+    const board = h.project ? computeBoard(h.project, allEvents(h)) : null;
     let project: Omit<ProjectFile, "state"> | null = null;
     if (h.project) {
       const { state: _state, ...rest } = h.project;
@@ -299,7 +310,7 @@ export class ProjectManager extends EventEmitter {
       project,
       issues: h.issues,
       board: board ? serializeBoard(board) : null,
-      events: [...h.events].sort((a, b) => (a.ts < b.ts ? -1 : 1)).slice(-2000),
+      events: [...allEvents(h)].sort((a, b) => (a.ts < b.ts ? -1 : 1)).slice(-2000),
       inboxDirs: h.inboxDirs,
       serverUrl: this.serverUrl,
     };
@@ -314,7 +325,7 @@ export class ProjectManager extends EventEmitter {
       const handle = await this.load(entry);
       // Import events embedded in the file (an exported snapshot) that the log does not have yet.
       if (handle.project?.state?.events.length) {
-        const known = new Set(handle.events.map((e) => e.id));
+        const known = new Set(allEvents(handle).map((e) => e.id));
         const fresh = handle.project.state.events.filter((e) => !known.has(e.id)).map((e) => ({ ...e }));
         await this.store.appendEvents(key, fresh);
         handle.events.push(...fresh);
@@ -369,12 +380,12 @@ export class ProjectManager extends EventEmitter {
 
   async reload(key: string): Promise<void> {
     const h = this.get(key);
-    let next = await this.load(h, h.events);
+    let next = await this.load(h, h);
     // An editor or another program may still be writing the file: read it again a moment later
     // before replacing a good plan with errors, so the board does not vanish for a second.
     if (h.project && !next.project) {
       await new Promise((resolve) => setTimeout(resolve, 300));
-      next = await this.load(h, h.events);
+      next = await this.load(h, h);
     }
     next.inboxDirs = h.inboxDirs;
     this.handles.set(key, next);
@@ -394,7 +405,7 @@ export class ProjectManager extends EventEmitter {
   async removeAgent(key: string, agentId: string, reassignTo?: string): Promise<ProjectSummary> {
     const h = this.get(key);
     const project = this.requireProject(h);
-    const board = computeBoard(project, h.events);
+    const board = computeBoard(project, allEvents(h));
     const holding = board.agents.find((a) => a.agent.id === agentId)?.holding ?? [];
     if (holding.length > 0) {
       throw new HttpError(409, `This chat is still working on ${holding.join(", ")}. Mark those tasks done, failed or reopened first.`);
@@ -413,7 +424,7 @@ export class ProjectManager extends EventEmitter {
   async removeTask(key: string, taskId: string): Promise<ProjectSummary> {
     const h = this.get(key);
     const project = this.requireProject(h);
-    const status = computeBoard(project, h.events).byId.get(taskId)?.status;
+    const status = computeBoard(project, allEvents(h)).byId.get(taskId)?.status;
     if (status === "dispatched" || status === "in_progress" || status === "blocked" || status === "review") {
       throw new HttpError(409, `${taskId} is with a chat right now. Mark it done, failed or reopen it before removing it.`);
     }
@@ -552,6 +563,12 @@ export class ProjectManager extends EventEmitter {
     return this.addEvent(key, { type: "note", task: taskId, message: message.slice(0, 2000), issues }, "ui");
   }
 
+  /** Refused while a chat on another computer has the task: only that computer moves it on. Reopening it lets it go. */
+  refuseElsewhere(key: string, task: string): void {
+    const view = this.context(key).board.byId.get(task);
+    if (view && heldElsewhere(view.runtime)) throw new HttpError(409, `${task} is with a chat on another computer. Go on with it there, or reopen it here first: then this computer can take it.`);
+  }
+
   async addEvent(key: string, input: Record<string, unknown>, source: EventSource): Promise<TrackEvent> {
     const h = this.get(key);
     const project = this.requireProject(h);
@@ -559,6 +576,8 @@ export class ProjectManager extends EventEmitter {
     if (!UI_EVENT_TYPES.has(type)) throw new HttpError(400, `Unknown event type "${type}"`);
     const task = String(input.task ?? "");
     if (!project.tasks.some((t) => t.id === task)) throw new HttpError(400, `Unknown task "${task}"`);
+    // The person sets a status by hand. Another computer's chat has the task: what is written here would not count.
+    if (source === "ui" && !["note", "reopened", "approved"].includes(type)) this.refuseElsewhere(key, task);
     // Waiting for tasks that wait for it (through their waits or the plan) would leave all of them stuck.
     if (type === "blocked" && Array.isArray(input.waitingFor) && input.waitingFor.length) {
       const round = this.waitCycle(key, task, input.waitingFor.map(String));
@@ -586,6 +605,22 @@ export class ProjectManager extends EventEmitter {
     this.changed(key);
     this.emit("activity", { key, event: parsed.data, projectName: project.project.name });
     return parsed.data;
+  }
+
+  /**
+   * Takes what other computers did, as they signed it (cloud/others.ts). An event that is here already, from this
+   * computer or another, is not taken again. Returns how many were new.
+   */
+  async addOthers(key: string, events: TrackEvent[]): Promise<number> {
+    const h = this.get(key);
+    const known = new Set(allEvents(h).map((e) => e.id));
+    const fresh = events.filter((e) => e.origin !== undefined && !known.has(e.id) && known.add(e.id));
+    if (!fresh.length) return 0;
+    await this.store.appendOthers(key, fresh);
+    // Looked up again: the plan may have been read anew meanwhile.
+    this.handles.get(key)?.others.push(...fresh);
+    this.changed(key);
+    return fresh.length;
   }
 
   /** Records a report from an agent. Finds the project by id, by key, or by the task id. */
@@ -635,7 +670,7 @@ export class ProjectManager extends EventEmitter {
     }
 
     const project = target.project as ProjectFile;
-    const board = computeBoard(project, target.events);
+    const board = computeBoard(project, allEvents(target));
     const agent = report.agent ?? board.byId.get(report.task)?.runtime.agent ?? project.tasks.find((t) => t.id === report.task)?.agent;
     const next = agent ? nextTasksFor(board, agent).map((v) => ({ id: v.task.id, title: v.task.title })) : [];
     return { key: target.key, task: report.task, status: board.byId.get(report.task)?.status ?? "unknown", next };
@@ -734,7 +769,7 @@ export class ProjectManager extends EventEmitter {
 
   next(key: string, agentId: string): { tasks: { id: string; title: string }[]; prompt: string | null } {
     const project = this.requireProject(this.get(key));
-    const board = computeBoard(project, this.get(key).events);
+    const board = computeBoard(project, allEvents(this.get(key)));
     const tasks = nextTasksFor(board, agentId).map((v) => ({ id: v.task.id, title: v.task.title }));
     const first = tasks[0];
     return { tasks, prompt: first ? this.taskPrompt(key, first.id, agentId) : null };
@@ -743,7 +778,8 @@ export class ProjectManager extends EventEmitter {
   exportText(key: string, includeState: boolean): { fileName: string; text: string } {
     const h = this.get(key);
     const project = this.requireProject(h);
-    const text = serializeProject(project, includeState ? { events: h.events } : {});
+    // Whoever opens it has none of these computers: there it is all what happened.
+    const text = serializeProject(project, includeState ? { events: allEvents(h).map(({ origin: _origin, ...e }) => e) } : {});
     return { fileName: `${project.project.id}${FILE_EXTENSION}`, text };
   }
 
