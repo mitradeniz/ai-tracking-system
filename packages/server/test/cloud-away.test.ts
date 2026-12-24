@@ -415,6 +415,9 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
     };
     expect(await set({ access: "edit" })).toMatchObject({ code: 200, access: "edit", main: false });
     expect(await set({ access: "admin" })).toMatchObject({ code: 400 });
+    // Nothing else is about to look for work: it goes because of the setting.
+    await new Promise((done) => setTimeout(done, 3000));
+    expect(status(one, "S-1")).toBe("ready");
     expect(await set({ main: true })).toMatchObject({ code: 200, access: "edit", main: true });
     // At once, not at the next look some seconds later.
     await until(() => status(one, "S-1") !== "ready", 2_500);
