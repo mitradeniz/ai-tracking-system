@@ -9,6 +9,7 @@ import {
   createEmptyProject,
   EditError,
   extractProjectJson,
+  needsSignIn,
   nextTaskId,
   parseProjectFile,
   promptUsage,
@@ -17,6 +18,7 @@ import {
   removePromptFromFile,
   removeTaskFromFile,
   serializeProject,
+  SIGN_IN_TAG,
   slugId,
   updateProjectInfoInFile,
   withSuggestions,
@@ -185,6 +187,28 @@ describe("authoring with AI", () => {
     const bad = readGeneratedProject(JSON.stringify({ ...doc, tasks: [{ id: "T-01", title: "One", agent: "nobody" }] }), { projectId: "shop", projectName: "Shop" });
     expect(bad.issues.some((i) => i.level === "error" && /unknown agent/.test(i.message))).toBe(true);
     expect(readGeneratedProject("sorry", { projectId: "s", projectName: "S" }).issues[0]?.message).toMatch(/JSON/);
+  });
+
+  it("tells the AI when a task needs the person's sign-ins, and keeps the mark of a plan that has it", () => {
+    const [, rule = ""] = /\n(TASKS THAT NEED THE PERSON'S SIGN-INS\n[^]*?)\n\n/.exec(AUTHORING_INSTRUCTIONS) ?? [];
+    expect(rule).toContain(`Add the tag "${SIGN_IN_TAG}" to tags`);
+    expect(rule).toContain("Do not add it for");
+    const doc = {
+      format: "aitrack",
+      version: 1,
+      project: { id: "x", name: "X" },
+      agents: [{ id: "claude-a", name: "Claude A" }],
+      tasks: [
+        { id: "T-01", title: "Build the release", agent: "claude-a", instructions: "x", acceptance: "The build passes.", tags: ["release"] },
+        { id: "T-02", title: "Fill in the store page", agent: "claude-a", dependsOn: ["T-01"], instructions: "x", acceptance: "The draft is saved.", tags: ["release", "needs-sign-in"] },
+      ],
+      suggestions: [{ id: "alerts", kind: "operations", title: "Alerts", why: "x", tasks: [{ id: "S-01", title: "Alerts in the cloud console", agent: "claude-a", instructions: "x", tags: ["needs-sign-in"] }] }],
+    };
+    const res = readGeneratedProject(JSON.stringify(doc), { projectId: "shop", projectName: "Shop" });
+    expect(res.issues).toEqual([]);
+    const saved = parseProjectFile(withSuggestions(res.text!, res.suggestions, ["alerts"]));
+    expect(saved.issues).toEqual([]);
+    expect(saved.project!.tasks.map((t) => [t.id, needsSignIn(t)])).toEqual([["T-01", false], ["T-02", true], ["S-01", true]]);
   });
 
   it("asks the AI to set up the team when the person leaves it to it", () => {
