@@ -167,6 +167,8 @@ export interface ManagerState {
   unseen: number;
   /** What it keeps across looks, oldest first. */
   notes: ManagerNote[];
+  /** What the person changed in the settings lately, newest first. */
+  changes: SettingsChange[];
   /** Tasks it left for the person that still wait as it left them (however many looks ago), with what it wrote. */
   left: Array<{ task: string; message: string }>;
   /** The look going on now. */
@@ -353,7 +355,7 @@ async function withWorktrees(folders: string[]): Promise<string[]> {
   return [...out];
 }
 
-/** At most this many settings changes of the person are kept for the manager. */
+/** At most this many settings changes of the person are kept, for the manager and for the list in its settings. */
 const MAX_CHANGES = 20;
 /** At most this many standing notes; a new one pushes out the oldest. */
 export const MAX_NOTES = 20;
@@ -484,6 +486,7 @@ export class Supervisor extends EventEmitter {
       approvals: approvals.slice(-50).reverse(),
       unseen: approvals.filter((a) => !a.seen).length,
       notes: [...this.notes(key)],
+      changes: [...this.settingsChanges(key)].reverse(),
       left: this.leftForPerson(key),
       ...(this.pending.get(key)?.length && { queued: this.pending.get(key)!.map(shownMessage) }),
       ...(this.live.has(key) && { live: { ...this.live.get(key)!, about: [...this.live.get(key)!.about] } }),
@@ -2127,6 +2130,7 @@ export class Supervisor extends EventEmitter {
     for (const text of clean) list.push({ at, text });
     if (list.length > MAX_CHANGES) list.splice(0, list.length - MAX_CHANGES);
     this.persist(key);
+    this.changed(key);
   }
 
   /** The app's settings the manager is shown. */

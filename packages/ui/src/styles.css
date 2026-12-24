@@ -5936,6 +5936,18 @@ details.advanced[open] {
   min-width: 0;
 }
 
+/* What the person changed in the settings, newest first. */
+.facts.changes {
+  max-height: 260px;
+}
+.facts.changes time {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.facts.changes .grow {
+  overflow-wrap: anywhere;
+}
+
 /* Tasks put first for automatic dispatch, in order. */
 .first-up {
   list-style: none;
