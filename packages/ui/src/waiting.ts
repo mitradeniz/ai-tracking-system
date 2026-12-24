@@ -1,4 +1,4 @@
-import { asksWhileWatching, needsPerson, notesForPerson, openAsks, WINDOW_ASKS, withoutAnswered, type PersonNeed } from "@aitrack/core";
+import { asksWhileWatching, needsPerson, notesForPerson, openAsks, WINDOW_ASKS, withoutAnswered, type PersonNeed, type PersonView, type Waiting } from "@aitrack/core";
 import type { ManagerRun, ManagerSettings } from "./api.ts";
 import type { T } from "./i18n.ts";
 import { localReason, problemCard, viewOf, withPerson, type Model, type Problem } from "./model.ts";
@@ -16,7 +16,19 @@ export interface WaitingItem {
   message?: string;
   /** The task's problems that need the person: a permission, refused steps, a decision, a question. */
   problems: Problem[];
+  /** What to call it when neither says it: what a chat on another computer asks, or how the task stands. */
+  what?: string;
 }
+
+/** What a chat on another computer asks, in a line. */
+export const askText = (w: Waiting, t: T): string => w.question ?? t(`asks_${w.kind}`);
+
+/** What the tasks ask that chats on other computers have, by task. (One that failed there is not theirs any more.) */
+const askedElsewhere = (model: Model): Array<[string, Waiting[]]> =>
+  Object.entries(model.runners?.asks ?? {}).flatMap(([id, asked]) => (model.snap.get(id)?.elsewhere ? [[id, asked.waiting] as [string, Waiting[]]] : []));
+
+/** The manager, when it looks at this project here: while another computer manages it, it does nothing for the chats on this one. */
+const managerHere = (model: Model, manager: PersonView["manager"]): PersonView["manager"] => (model.runners?.lead?.here === false ? undefined : manager);
 
 /** A short, stable fingerprint of a text (FNV-1a). */
 function fingerprint(text: string): string {
@@ -39,16 +51,18 @@ export function waitingForYou(
   left: Array<{ task: string; message: string }> = [],
 ): WaitingItem[] {
   const view = viewOf(model);
-  const needs = needsPerson({ ...view, tasks: [...model.snap.values()], manager: { settings: { ...settings, enabled: true }, log, left } });
+  const needs = needsPerson({ ...view, tasks: [...model.snap.values()], manager: managerHere(model, { settings: { ...settings, enabled: true }, log, left }) });
   const sign = (parts: string[]) => fingerprint(parts.join("\u0000"));
   // The full access warning is on the board and in its window; the eye does not list it.
   const items = [...needs.values()].filter((need) => need.why !== "warning").map((need) => {
     const review = model.snap.get(need.task)!.status === "review";
     const message = need.why === "talking" ? t(review ? "withYou_review" : "withYou_wait") : need.why === "review" ? t("needs_review") : need.message;
     const problems = cards(model, need, t);
-    return { id: sign([need.task, message ?? "", ...problems.map((p) => p.title)]), task: need.task, message, problems };
+    const what = message === undefined && !problems.length ? whyText(model, need, t) : undefined;
+    return { id: sign([need.task, message ?? what ?? "", ...problems.map((p) => p.title)]), task: need.task, message, problems, ...(what && { what }) };
   });
-  return [...items, ...notesForPerson(log, view.planned).map((message) => ({ id: sign(["", message]), message, problems: [] }))];
+  const theirs = askedElsewhere(model).map(([task, asks]) => ({ id: sign([task, ...asks.map((w) => w.id)]), task, problems: [], what: askText(asks[0]!, t) }));
+  return [...items, ...theirs, ...notesForPerson(log, view.planned).map((message) => ({ id: sign(["", message]), message, problems: [] }))];
 }
 
 const forYouCache = new WeakMap<Model, Map<string, string>>();
@@ -64,7 +78,8 @@ export function needsYou(model: Model, t: T): Map<string, string> {
   const cached = forYouCache.get(model);
   if (cached) return cached;
   const out = new Map<string, string>();
-  for (const need of needsPerson({ ...viewOf(model), tasks: [...model.snap.values()], manager: model.runners?.manager }).values()) out.set(need.task, whyText(model, need, t));
+  for (const need of needsPerson({ ...viewOf(model), tasks: [...model.snap.values()], manager: managerHere(model, model.runners?.manager) }).values()) out.set(need.task, whyText(model, need, t));
+  for (const [task, asks] of askedElsewhere(model)) out.set(task, askText(asks[0]!, t));
   forYouCache.set(model, out);
   return out;
 }
@@ -84,7 +99,9 @@ function whyText(model: Model, need: PersonNeed, t: T): string {
       return cards(model, need, t)[0]!.title.slice(WINDOW_ASKS.length);
     case "waits":
       if (asksWhileWatching(s)) return openAsks(s.issues)[0]!.issue.title;
-      return s.reason ? localReason(s.reason, t) : t(`status_${s.status}`);
+      if (s.reason) return localReason(s.reason, t);
+      // It gave up on another computer, which says why.
+      return ((there) => (there ? askText(there, t) : t(`status_${s.status}`)))(model.runners?.asks?.[need.task]?.waiting[0]);
   }
 }
 
@@ -95,5 +112,6 @@ export function needsYouNote(model: Model, id: string, status: string, t: T): st
   const why = forYou.get(id);
   if (withPerson(model, id) && why) return why;
   if (status === "review") return t("needs_review");
-  return model.runners?.manager?.settings.enabled && why ? why : null;
+  // Of a chat on another computer only this says what it asks.
+  return (model.runners?.manager?.settings.enabled || model.runners?.asks?.[id]) && why ? why : null;
 }

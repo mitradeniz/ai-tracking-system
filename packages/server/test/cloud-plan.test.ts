@@ -138,8 +138,8 @@ describe.skipIf(!go)("the plan of two computers", () => {
     await two.app!.manager.reload(two.key);
     await until(async () => (await title(one, "T-52")) === "In an editor", 15_000);
     expect([(await plan(one)).settings.repoPath, (await plan(two)).settings.repoPath]).toEqual(["../code-of-Studio", "../code-of-Mini"]);
-    // The board follows, and nobody has a question.
-    expect(one.app!.manager.context(one.key).board.byId.get("T-52")?.task.title).toBe("In an editor");
+    // The board follows, a moment after the file, and nobody has a question.
+    await until(() => one.app!.manager.context(one.key).board.byId.get("T-52")?.task.title === "In an editor");
     expect([await questions(one), await questions(two), one.app!.runs.state(one.key).plan]).toEqual([[], [], undefined]);
     // Quiet once both have it.
     const [n, puts] = [(await history()).length, between.count(`PUT /v1/projects/${PROJECT}/docs/plan`)];

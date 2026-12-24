@@ -30,6 +30,8 @@ export class Refusal extends Error {
   constructor(
     readonly code: ResultCode,
     message: string,
+    /** The chat that has the task is on this computer: no other one has what is "gone" here. */
+    readonly here = false,
   ) {
     super(message);
   }
@@ -127,7 +129,10 @@ export function taskActions({ manager, runs, state, changed, limit }: App): Task
   const answer = async (key: string, args: TaskCommandArgs<"task.answer">, strong: boolean): Promise<string> => {
     const now = waitingNow(state(key));
     const item = now.find((w) => w.entry.id === args.id && w.entry.task === args.task);
-    if (!item) throw new Refusal("gone", "that question is not open any more: it was answered, or it changed");
+    if (!item) {
+      const runtime = state(key).board.byId.get(args.task)?.runtime;
+      throw new Refusal("gone", "that question is not open any more: it was answered, or it changed", Boolean(runtime?.agent) && runtime!.computer === undefined);
+    }
     const { entry, from } = item;
     const view = viewOf(key, args.task);
     const agent = chatOf(view);

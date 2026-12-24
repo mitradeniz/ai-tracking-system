@@ -64,7 +64,8 @@ export interface Line {
   answer(to: string, jti: string): Promise<CommandOutcome | null>;
 }
 
-const wait = <T>(work: Promise<T>, ms: number): Promise<T | undefined> => {
+/** What comes of it within this time; undefined when nothing does. */
+export const wait = <T>(work: Promise<T>, ms: number): Promise<T | undefined> => {
   let timer: NodeJS.Timeout;
   return Promise.race([work, new Promise<undefined>((done) => (timer = setTimeout(() => done(undefined), ms)))]).finally(() => clearTimeout(timer));
 };

@@ -15,7 +15,8 @@ import { defaultDataDir, Store, sweepTempFiles } from "./store.ts";
 import { writeTell } from "./tell.ts";
 import { CloudAdmin } from "./cloud/admin.ts";
 import { readHere } from "./cloud/here.ts";
-import { boardDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type BoardState, type NodeActions } from "./cloud/node.ts";
+import { askedThere } from "./cloud/asks.ts";
+import { boardDoc, chatsDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type BoardState, type NodeActions } from "./cloud/node.ts";
 import { taskActions } from "./cloud/tasks.ts";
 import type { TrustStore } from "./cloud/trust.ts";
 
@@ -180,6 +181,13 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         return null;
       }
     },
+    chats: (key, allow) => {
+      try {
+        return chatsDoc({ ...boardState(key), allow });
+      } catch {
+        return null;
+      }
+    },
     manager: (key) => {
       try {
         return managerDoc(supervisor.state(key));
@@ -239,6 +247,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   runs.plan = (key) => latest?.plan(key);
   runs.mainHere = () => (cloud ?? failed)?.mainHere() ?? true;
   runs.away = (key) => latest?.away(key) ?? {};
+  runs.asks = (key, board) => (cloud ? askedThere(board, cloud.theirChats(key)) : {});
   runs.others = (key) => cloud?.canSend(key) === true;
   runs.onSpare = (key) => cloud?.offer(key);
   // Also when the cloud is off: it may have begun there.
