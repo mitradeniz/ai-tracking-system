@@ -95,8 +95,13 @@ fun AccessPanel(view: ProjectView, state: UiState, desk: Desk) {
 @Composable
 private fun About(chat: BoardChat, busy: Boolean, modifier: Modifier) = Column(modifier, Arrangement.spacedBy(2.dp)) {
     Text(chat.name.ifEmpty { chat.id }, color = Look.current.colors.strong)
-    val access = chat.access
-    Small(stringResource(if (busy) Res.string.access_changing else if (access != null) accessName(access) else if (chat.without == NoAccess.Custom) Res.string.access_custom else Res.string.access_manual))
+    val says = if (busy) Res.string.access_changing else when (chat.without) {
+        NoAccess.Manual -> Res.string.access_manual
+        NoAccess.Custom -> Res.string.access_custom
+        NoAccess.Elsewhere -> Res.string.access_elsewhere
+        null -> chat.access?.let(::accessName)
+    }
+    says?.let { Small(stringResource(it)) }
 }
 
 /** Before the fingerprint: which chat, what it may do now and then, and that what it does now goes on as it began. */
