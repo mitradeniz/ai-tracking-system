@@ -21,6 +21,7 @@ import {
   type TrackEvent,
   asksStatus,
   handsToManager,
+  onlyPersonGives,
   waitsForPerson,
   watchKind,
 } from "../src/index.ts";
@@ -577,6 +578,42 @@ describe("what a chat says about the person", () => {
       expect(handsToManager(text), text).toBe(true);
     }
     for (const text of ["yönetici ne dedi?", "yöneticinin notuna bak", "done yap"]) expect(handsToManager(text), text).toBe(false);
+  });
+
+  it("knows a question about what only the person gives: a permission, an account, a sign-in, a secret", () => {
+    for (const text of [
+      "May I have full access?",
+      "Do you give me permission to delete the branch?",
+      "Do you trust the files in this folder?",
+      "Please log in to the store",
+      "Is the login ready?",
+      "Which Google account?",
+      "What is the API key?",
+      "Send me the verification code",
+      "GİRİŞ YAPMAN GEREKİYOR",
+      "Oturumu açar mısın?",
+      "Hangi hesapla devam edeyim, hesabın var mı?",
+      "Şifre ne?",
+      "Tam erişim lazım",
+      "Silmem için izin verir misin?",
+      "İznin var mı?",
+      "Klasöre güveniyor musun?",
+    ])
+      expect(onlyPersonGives(text), text).toBe(true);
+    for (const text of [
+      "Red or orange?",
+      "Should the login page be blue?",
+      "Is the sign-in button on the left?",
+      "Does the accounts table keep the old rows?",
+      "Do I go on with the second page?",
+      "Giriş sayfası mavi mi olsun?",
+      "Toplamı burada mı hesaplayayım?",
+      "Hesap sayfası ayrı mı dursun?",
+      "Planı uygulayayım mı?",
+      "",
+      undefined,
+    ])
+      expect(onlyPersonGives(text), text).toBe(false);
   });
 
   it("tells a question that only asks how it goes from what tells the chat what to do", () => {

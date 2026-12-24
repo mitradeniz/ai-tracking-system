@@ -2,13 +2,14 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { computeBoard, deviceCode, openContent, PHONE_LIMITS, ProjectFileSchema, readChatsDoc, readPhoneBoard, type AskedThere, type ChatsDoc, type CommandResult, type PhoneBoard, type TaskIssue, type TrackEvent, type Waiting } from "@aitrack/core";
+import { computeBoard, deviceCode, openContent, PHONE_LIMITS, ProjectFileSchema, readChatsDoc, readPhoneBoard, REFUSED, WINDOW_ASKS, type AskedThere, type ChatsDoc, type CommandResult, type PhoneBoard, type TaskIssue, type TrackEvent, type Waiting } from "@aitrack/core";
 import { askedThere, Asks, chatsName, filled } from "../src/cloud/asks.ts";
-import { boardDoc, chatsDoc, waitingNow, type BoardState } from "../src/cloud/board.ts";
+import { boardDoc, chatsDoc, notForManager, waitingNow, type BoardState } from "../src/cloud/board.ts";
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { deviceKey, HubClient, NodeFiles } from "../src/cloud/node.ts";
 import { HIDDEN } from "../src/cloud/words.ts";
 import { startServer, type RunningServer } from "../src/index.ts";
+import { GLANCE_MS } from "../src/runners/runs.ts";
 import { go, readable, repo, startCounter, startHub, until, wordsIn, type TestHub } from "./hub.ts";
 
 const NOW = Date.parse("2026-01-15T12:00:00.000Z");
@@ -28,13 +29,14 @@ const colour: TaskIssue = { title: "Red or orange?", detail: "Both are in /Users
 const right: TaskIssue = { title: "I need npm ci", kind: "needs-you", permission: { kind: "command", value: "npm ci" }, choices: [{ label: "Allow", reply: "yes" }, { label: "No", reply: "no" }] };
 
 /** The state of a computer after these events of T1; "there": they happened on another one. */
-function state(events: Array<Partial<TrackEvent> & { type: TrackEvent["type"] }>, more: { there?: boolean; manager?: boolean; leads?: boolean; asks?: Record<string, AskedThere>; allow?: BoardState["allow"] } = {}): BoardState {
+function state(events: Array<Partial<TrackEvent> & { type: TrackEvent["type"] }>, more: { there?: boolean; manager?: boolean; left?: string; leads?: boolean; asks?: Record<string, AskedThere>; allow?: BoardState["allow"]; withPerson?: boolean; later?: string; provider?: string; glancing?: boolean } = {}): BoardState {
   const all = events.map((e, i) => ({ id: `e${i}`, ts: at(i), task: "T1", agent: "a", source: "runner", ...(more.there && { origin: "d_x" }), ...e })) as TrackEvent[];
   return {
     project,
     board: computeBoard(project, all),
-    runners: { settings: { chats: { a: { provider: "codex", sessionId: "s1" }, b: { provider: "claude" } } }, runs: [], windows: [], ...(more.leads === false && { lead: { here: false, name: "Studio" } }), ...(more.asks && { asks: more.asks }) } as unknown as BoardState["runners"],
-    manager: { settings: { enabled: more.manager === true }, log: [], left: [] } as unknown as BoardState["manager"],
+    runners: { settings: { chats: { a: { provider: more.provider ?? "codex", sessionId: "s1" }, b: { provider: "claude" } }, ...(more.withPerson && { withPerson: { T1: { agent: "a", since: at(2) } } }), ...(more.later && { later: { T1: { at: more.later, by: "person" } } }) }, runs: [], windows: [], ...(more.leads === false && { lead: { here: false, name: "Studio" } }), ...(more.asks && { asks: more.asks }) } as unknown as BoardState["runners"],
+    manager: { settings: { enabled: more.manager === true }, log: [], left: more.left ? [{ task: "T1", message: more.left }] : [] } as unknown as BoardState["manager"],
+    ...(more.glancing && { glancing: () => true }),
     ...(more.allow && { allow: more.allow }),
   };
 }
@@ -45,7 +47,7 @@ describe("what the chats on a computer ask, for the others", () => {
   it("has the question as the board has it, and nothing of the plan or of what an option tells the chat", () => {
     const s = state(asks(colour));
     const doc = chatsDoc(s);
-    expect(doc.tasks).toEqual([{ id: "T1", status: "blocked", agent: "a", at: at(1), answer: true }]);
+    expect(doc.tasks).toEqual([{ id: "T1", status: "blocked", agent: "a", at: at(1), answer: true, manager: true, last: "The form works." }]);
     expect(doc.waiting).toEqual(boardDoc(s, NOW).waiting);
     expect(doc.waiting).toEqual([expect.objectContaining({ task: "T1", kind: "decision", question: "Red or orange?", detail: "Both are in tokens.css.", text: true })]);
     expect(JSON.stringify(doc)).not.toMatch(/PLAN-TEXT|FIX-PROMPT|REPLY-TEXT|somebody/);
@@ -61,6 +63,47 @@ describe("what the chats on a computer ask, for the others", () => {
     expect(doc.tasks[0]).not.toHaveProperty("answer");
     // With an ordinary question beside it, that one can be answered.
     expect(chatsDoc(state(asks(right, colour))).tasks[0]).toMatchObject({ answer: true });
+  });
+
+  it("says which questions a manager elsewhere may answer: plain ones, that the person did not keep", () => {
+    const may = (events: Parameters<typeof state>[0], more: Parameters<typeof state>[1] = {}) => {
+      const s = state(events, { leads: false, ...more });
+      const there = chatsDoc(s).tasks[0];
+      // What it tells the others and what it goes by when an answer comes are the same.
+      expect(there?.manager === true).toBe(notForManager(s, "T1") === undefined && there?.answer === true);
+      return there?.manager === true;
+    };
+    const says = (title: string, more: Partial<TaskIssue> = {}) => may(asks({ title, kind: "needs-you", ...more }));
+    expect(may(asks(colour))).toBe(true);
+    expect(says("Shall I go on with the second page?")).toBe(true);
+    expect(may([{ type: "started" }, { type: "blocked", reason: "Which font?" }])).toBe(true);
+    expect(may([{ type: "started" }, { type: "progress", message: "The plan is written. Shall I go ahead?" }, { type: "blocked", reason: "Waiting for your reply." }])).toBe(true);
+    // A right, named by the chat, read from its words by the app, or asked for beside the plain question. Refused steps too.
+    expect(may(asks(right))).toBe(false);
+    expect(may(asks(right, colour))).toBe(false);
+    expect(says("npm install could not resolve host registry.npmjs.org")).toBe(false);
+    expect(may(asks({ title: "A test is red", kind: "error" }, colour))).toBe(true);
+    expect(may(asks({ title: `${REFUSED}Bash rm -rf build`, kind: "error" }, colour))).toBe(false);
+    expect(may(asks({ title: `${WINDOW_ASKS}Which one?`, kind: "needs-you", choices: [{ label: "Yes" }, { label: "No" }] }))).toBe(false);
+    // Full access, an account, a sign-in, a secret: also only in what an option would tell the chat, or behind the part others get.
+    for (const text of ["I need full access to go on", "Which Apple account shall I use?", "Hangi hesabı kullanayım?", "GitHub'a giriş yapar mısın?", "Please sign in to the store", "What is the staging password?", "Doğrulama kodu nedir?"]) expect(says(text), text).toBe(false);
+    expect(says("Which way?", { choices: [{ label: "The first", reply: "Use the person's password" }, { label: "The second" }] })).toBe(false);
+    expect(says("Which way?", { detail: `${"x ".repeat(PHONE_LIMITS.detail)} and then delete it` })).toBe(false);
+    expect(says("Is TOKEN=abc123 right?")).toBe(false);
+    expect(may([{ type: "started" }, { type: "blocked", reason: "Sign-in to the store", issues: [colour] }])).toBe(false);
+    expect(may([{ type: "started" }, { type: "progress", message: "I need your password for the store. Shall I go ahead?" }, { type: "blocked", reason: "Waiting for your reply." }])).toBe(false);
+    expect(may([{ type: "started" }, { type: "progress", message: `${"All of it. ".repeat(500)}Shall I go ahead?` }, { type: "blocked", reason: "Waiting for your reply." }])).toBe(false);
+    // Finished work and a failure are no questions, and what the person keeps stays theirs.
+    expect(may([{ type: "started" }, { type: "done" }])).toBe(false);
+    expect(may([{ type: "started" }, { type: "failed", reason: "Tests are red" }])).toBe(false);
+    expect(may([{ type: "started" }, { type: "blocked", reason: "Stopped from the tracker. Reply to continue or send it again." }])).toBe(false);
+    expect(may(asks(colour), { withPerson: true })).toBe(false);
+    expect(may(asks(colour), { glancing: true })).toBe(false);
+    expect(may(asks(colour), { later: new Date(Date.now() + 3_600_000).toISOString() })).toBe(false);
+    expect(may(asks(colour), { later: at(3) })).toBe(true);
+    // Its policy takes answers, but not a manager's.
+    expect(may(asks(colour), { allow: ["ping", "task.answer"] })).toBe(false);
+    expect(may(asks(colour), { allow: ["ping", "task.answer", "task.decide"] })).toBe(true);
   });
 
   it("is about this computer's chats only, and takes no answer that its policy does not, nor for one that failed", () => {
@@ -96,7 +139,7 @@ describe("what the chats on the other computers ask", () => {
   const read = (d: ChatsDoc, b = board, kid = "d_x") => askedThere(b, new Map([[kid, d]]));
 
   it("is with the task that computer has, and with no other", () => {
-    expect(read(doc)).toEqual({ T1: { computer: "d_x", waiting: doc.waiting, answer: true } });
+    expect(read(doc)).toEqual({ T1: { computer: "d_x", waiting: doc.waiting, answer: true, manager: true, last: "The form works." } });
     // Another computer's word about it, a task that is here, one the chat went on with, another chat's.
     expect(read(doc, board, "d_y")).toEqual({});
     expect(read(doc, state(stopped).board)).toEqual({});
@@ -120,8 +163,40 @@ describe("what the chats on the other computers ask", () => {
     expect(read({ ...doc, waiting: [{ ...w, choices: ["1", "2", "3", "4", "5", "6"].map((label) => ({ label })) }] }).T1!.waiting[0]!.choices).toBeUndefined();
   });
 
+  it("is the manager's only when it is a plain question by this computer's look too", () => {
+    const [w] = doc.waiting;
+    const of = (more: Partial<Waiting>, task: Partial<ChatsDoc["tasks"][number]> = {}) => read({ ...doc, tasks: [{ ...doc.tasks[0]!, ...task }], waiting: [{ ...w!, ...more }] }).T1!.manager;
+    expect(of({})).toBe(true);
+    // Whatever that computer says.
+    expect(of({ strong: true })).toBeUndefined();
+    expect(of({ kind: "approval" })).toBeUndefined();
+    expect(of({ kind: "signIn" })).toBeUndefined();
+    expect(of({ need: "command" })).toBeUndefined();
+    expect(of({ question: "Which account?" })).toBeUndefined();
+    expect(of({ detail: "It needs full access." })).toBeUndefined();
+    expect(of({ choices: [{ label: "Approve", act: "approve" }] })).toBeUndefined();
+    expect(of({}, { answer: undefined })).toBeUndefined();
+    expect(of({}, { manager: undefined })).toBeUndefined();
+    expect(read({ ...doc, tasks: [{ ...doc.tasks[0]!, last: "Its key is in /Users/somebody/.ssh/key, API_KEY=abc123" }] }).T1!.last).toBe(`Its key is in key, API_KEY=${HIDDEN}`);
+  });
+
+  it("waits for nobody on the board while the manager answers it, and for the person once it left it to them", () => {
+    const shown = (more: Parameters<typeof state>[1]) => {
+      const b = boardDoc(state(stopped, { there: true, asks: read(doc), ...more }), NOW);
+      return { waiting: b.waiting!, task: b.tasks[0]! };
+    };
+    const quiet = shown({ manager: true });
+    expect(quiet.waiting).toEqual([]);
+    expect(quiet.task).toMatchObject({ shown: "blocked", computer: "d_x" });
+    expect(quiet.task).not.toHaveProperty("can");
+    expect(shown({ manager: true, left: "Which red is yours to say." })).toMatchObject({ waiting: [{ question: "Red or orange?", note: "Which red is yours to say." }], task: { shown: "needs_you", can: ["task.answer"] } });
+    // Not the manager's: it is off, or another computer manages the project.
+    for (const more of [{ manager: false }, { manager: true, leads: false }]) expect(shown(more)).toMatchObject({ waiting: [{ question: "Red or orange?" }], task: { shown: "needs_you", can: ["task.answer"] } });
+    expect(shown({ manager: true, asks: read({ ...doc, tasks: [{ ...doc.tasks[0]!, manager: undefined }] }) }).waiting).toHaveLength(1);
+  });
+
   it("goes on the phone's board, marked as the person's, with the one button that does something there", () => {
-    const s = state(stopped, { there: true, manager: true, asks: read(doc) });
+    const s = state(stopped, { there: true, asks: read(doc) });
     const b = boardDoc(s, NOW);
     expect(b.waiting).toEqual(doc.waiting);
     expect(b.tasks[0]).toMatchObject({ shown: "needs_you", computer: "d_x", can: ["task.answer"] });
@@ -224,8 +299,8 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     return { name, kid: key.kid, code: await deviceCode(key.jwk), data, plan, client: new HubClient({ hub: hub.url, hubId: "hub.test", name }, key), key: "" };
   };
   const aitrack = (c: Computer, ...args: string[]) => cloudCommand([...args, "--data-dir", c.data]);
-  const start = async (c: Computer) => {
-    c.app = await startServer({ port: 0, dataDir: c.data, projects: [c.plan], watch: false, controlToken: token, managerDelayMs: 60_000 });
+  const start = async (c: Computer, more: { managerDelayMs?: number; managerRetryMs?: number[] } = {}) => {
+    c.app = await startServer({ port: 0, dataDir: c.data, projects: [c.plan], watch: false, controlToken: token, managerDelayMs: 60_000, ...more });
     c.key = c.app.manager.list()[0]!.key;
     await until(() => c.app!.cloud?.status().connected === true, 15_000);
   };
@@ -258,7 +333,7 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     await until(async () => ((b = await board()), Boolean(find())), 15_000, 200);
     return { w: find()!, b: b! };
   };
-  const send = async (from: Phone, to: Computer, action: "task.answer" | "task.reply", args: object): Promise<CommandResult> => {
+  const send = async (from: Phone, to: Computer, action: "task.answer" | "task.reply" | "task.decide", args: object): Promise<CommandResult> => {
     const { enc, jwk } = to.client.key;
     const { jti } = await from.client.command({ kid: to.kid, enc }, PROJECT, action, args as Record<string, unknown>);
     let r: CommandResult | null = null;
@@ -266,7 +341,23 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     return r!;
   };
   /** What chats were told, with the folder they work in. */
-  const told = async () => (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean).map((l) => JSON.parse(l) as { stdin: string; cwd: string }).map((l) => `${path.basename(l.cwd)}: ${l.stdin}`);
+  const spoken = async () => (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean).map((l) => JSON.parse(l) as { stdin: string; cwd: string }).map((l) => `${path.basename(l.cwd)}: ${l.stdin}`);
+  const told = async () => (await spoken()).filter((l) => !l.includes("You are the manager of the project"));
+  const prompts = async () => (await spoken()).filter((l) => l.includes("You are the manager of the project"));
+  /** What the chat on the second computer was told. */
+  const there = async () => (await told()).filter((l) => l.startsWith("Mini-plan: "));
+  /** What a manager answers with from now on, whatever it is shown. */
+  const decides = (...actions: object[]) => void (process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions, summary: "Looked." }));
+  const managerOn = (c: Computer, more: object = {}) => c.app!.supervisor.setSettings(c.key, { enabled: true, provider: "codex", binary: FAKE, ...more });
+  /** A look that ended, the newest first, once there are this many. */
+  const looks = async (c: Computer, n: number) => {
+    const ended = () => c.app!.supervisor.state(c.key).log.filter((r) => r.state === "done");
+    await until(() => ended().length >= n, 20_000);
+    return ended();
+  };
+  /** An answer as a manager's, sent without asking the app here whether it may be: the other computer has to see to it. */
+  const asManager = (from: Computer, to: Computer, args: object) =>
+    (from.app!.cloud as unknown as { ask: (to: string, project: string, action: string, args: object, life: number) => Promise<CommandResult | null> }).ask(to.kid, PROJECT, "task.decide", args, 20_000);
   const leads = (c: Computer) => until(() => c.app!.runs.lead(c.key).here, 50_000);
 
   beforeAll(async () => {
@@ -274,12 +365,12 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
   });
   afterEach(async () => {
     for (const close of open.splice(0).reverse()) await close();
-    for (const k of ["FAKE_LOG", "FAKE_SCENARIO", "AITRACK_NO_LOGIN_SHELL"]) if (env[k] === undefined) delete process.env[k];
+    for (const k of ["FAKE_LOG", "FAKE_SCENARIO", "FAKE_MANAGER_ANSWER", "AITRACK_NO_LOGIN_SHELL"]) if (env[k] === undefined) delete process.env[k];
   });
   afterAll(() => rm(root, { recursive: true, force: true }));
 
   /** Both on, the first one manages, each trusts the other, and two phones that both trust. The chat "there" is set up on the second. */
-  const both = async (name: string) => {
+  const both = async (name: string, more: Parameters<typeof start>[1] = {}) => {
     dir = path.join(root, name);
     await mkdir(dir);
     log = path.join(dir, "told.log");
@@ -306,9 +397,9 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
       await p.trust.sync(await p.client.devices());
     }
     open.push(() => quit(one), () => quit(two));
-    await start(one);
+    await start(one, more);
     await leads(one);
-    await start(two);
+    await start(two, more);
     await until(() => two.app!.runs.lead(two.key).name === "Studio", 15_000);
     for (const [c, chat] of [[one, "here"], [two, "there"]] as const) await c.app!.runs.saveChat(c.key, chat, { provider: "codex", binary: FAKE, sessionId: "fake-session", workdir: path.dirname(c.plan) });
   };
@@ -481,6 +572,205 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     // Not by the look at who is on, which comes now and then and would tell it too.
     Object.assign(one.app!.cloud!, { lookWhoIsOn: async () => undefined });
     await toldOf(() => known(one, "A-2") === undefined, () => aitrack(one, "revoke", two.kid));
+  });
+
+  it("the manager of the project answers a plain question there once, and it closes on both", { timeout: 90_000 }, async () => {
+    await both("Manager", { managerDelayMs: 100 });
+    decides({ type: "choose", task: "A-1", issue: 0, choice: 1 });
+    await ask(two, "A-1", "there", colour);
+    expect(await asked(one, "A-1", "Red or orange?")).toMatchObject({ manager: true, last: "Sayfa hazır." });
+    // Off, it looks at nothing. The person asks it all the same: that task is not among those it may act on.
+    await one.app!.supervisor.setSettings(one.key, { enabled: false, provider: "codex", binary: FAKE });
+    await one.app!.supervisor.message(one.key, "Answer A-1", { strong: true });
+    expect((await looks(one, 1))[0]!.actions).toMatchObject([{ type: "choose", task: "A-1", ok: false }]);
+    expect(await there()).toEqual([]);
+    expect((await prompts())[0]).toMatch(/^A-1 \|.*ON ANOTHER COMPUTER \(Mini\).*do nothing on it/m);
+
+    await managerOn(one);
+    expect((await looks(one, 2))[0]).toMatchObject({ trigger: "auto", forYou: [], actions: [{ type: "choose", task: "A-1", ok: true, detail: "Red or orange? → Orange" }] });
+    await until(async () => (await there()).length === 1, 15_000);
+    expect((await there())[0]).toMatch(/Red or orange\?[\s\S]*Orange[\s\S]*REPLY-TEXT/);
+    const [, prompt] = await prompts();
+    expect(prompt).toMatch(/^### A-1 · There · chat there ON ANOTHER COMPUTER \(Mini\) · blocked · IT ASKS/m);
+    expect(prompt).toContain("Last message: Sayfa hazır.\nQuestions:\n  [0] Red or orange? — Both are in tokens.css. | options: [0] Red (recommended), [1] Orange");
+    expect(prompt).toMatch(/^A-1 \|.*answer what it asks \(under ATTENTION\), and do nothing else on it/m);
+    await until(() => status(one, "A-1") === "done" && known(one, "A-1") === undefined, 15_000);
+    // In the task's history on the computer it is on.
+    const notes = (c: Computer, task: string) => c.app!.manager.context(c.key).board.byId.get(task)!.runtime.history.flatMap((e) => (e.type === "note" ? [e.message] : []));
+    expect(notes(two, "A-1")).toContain('Manager: chose "Orange" for "Red or orange?"');
+    // The manager's words: the task did not become the person's by them.
+    expect(two.app!.runs.withPerson(two.key).size).toBe(0);
+
+    // In words. The person was asked neither time.
+    decides({ type: "reply", task: "A-2", text: "Yes, the second page too." });
+    await until(async () => (await board())?.waiting?.length === 0, 15_000, 200);
+    const asking = new Set<string | undefined>();
+    const watch = setInterval(() => void board().then((b) => b?.waiting?.forEach((w) => asking.add(w.question ?? w.kind))), 100);
+    await ask(two, "A-2", "there", { title: "Shall I go on with the second page?", kind: "needs-you" });
+    await until(async () => (await there()).length === 2, 20_000);
+    expect((await there())[1]).toMatch(/^Mini-plan: Yes, the second page too\./);
+    await until(() => status(one, "A-2") === "done", 15_000);
+    clearInterval(watch);
+    expect([...asking]).toEqual([]);
+    expect(notes(two, "A-2")).toContain("Manager: replied — Yes, the second page too.");
+    // Nothing is left to decide: no more looks at it.
+    await new Promise((r) => setTimeout(r, 700));
+    expect((await prompts()).filter((l) => /^### A-/m.test(l))).toHaveLength(2);
+    expect(await there()).toHaveLength(2);
+  });
+
+  it("what gives a right, or is about an account, waits for the person whatever a manager says", { timeout: 90_000 }, async () => {
+    await both("ManagerRight", { managerDelayMs: 100 });
+    decides({ type: "choose", task: "A-1", issue: 0, choice: 0 }, { type: "reply", task: "A-2", text: "Yes, do it." });
+    await ask(two, "A-1", "there", right);
+    // A plain one, but its chat asks for a right in another task: it would take a "yes" for that too.
+    await ask(two, "A-2", "there", colour);
+    await managerOn(one, { fullAuthority: true });
+    const first = (await shown("A-1", "I need npm ci")).w;
+    const second = (await shown("A-2", "Red or orange?")).w;
+    expect([(await asked(one, "A-1", "I need npm ci")).manager, (await asked(one, "A-2", "Red or orange?")).manager]).toEqual([undefined, undefined]);
+    await one.app!.supervisor.message(one.key, "Answer A-1 and A-2", { strong: true });
+    expect((await looks(one, 1))[0]!.actions).toMatchObject([{ task: "A-1", ok: false }, { task: "A-2", ok: false }]);
+    // Sent all the same: that computer refuses it.
+    expect(await one.app!.cloud!.answerThere(one.key, two.kid, { task: "A-1", id: first.id, choice: 0 }, "manager")).toBe("refused");
+    for (const args of [{ task: "A-1", id: first.id, choice: 0 }, { task: "A-1", id: first.id, text: "Yes" }, { task: "A-2", id: second.id, choice: 0 }, { task: "A-2", id: second.id, text: "Yes" }])
+      expect(await asManager(one, two, args)).toMatchObject({ ok: false, code: "refused", detail: expect.stringContaining("the person answers this themselves") });
+    // Without the right beside it: an account.
+    await ask(two, "A-1", "there", { title: "Which Apple account shall I use?", kind: "needs-you", choices: [{ label: "The old one" }, { label: "The new one" }] });
+    const { id } = (await asked(one, "A-1", "Which Apple account shall I use?")).waiting[0]!;
+    expect(known(one, "A-1")).not.toHaveProperty("manager");
+    expect(await asManager(one, two, { task: "A-1", id, choice: 0 })).toMatchObject({ ok: false, code: "refused" });
+    expect(await there()).toEqual([]);
+    // The one beside it is the manager's now, and only that.
+    await until(() => known(one, "A-2")?.manager === true, 15_000);
+    await until(async () => (await there()).length === 1, 20_000);
+    expect((await there())[0]).toContain("Yes, do it.");
+    expect(status(two, "A-1")).toBe("blocked");
+    // The person answers what waited for them.
+    expect(await send(phone, two, "task.answer", { task: "A-1", id, choice: 1 })).toMatchObject({ ok: true });
+  });
+
+  it("no manager answers but the one of the computer that manages the project", { timeout: 90_000 }, async () => {
+    await both("ManagerElsewhere", { managerDelayMs: 100 });
+    decides({ type: "choose", task: "H-1", issue: 0, choice: 0 });
+    await ask(one, "H-1", "here", colour);
+    expect(await asked(two, "H-1", "Red or orange?")).toMatchObject({ computer: one.kid });
+    const { id } = known(two, "H-1")!.waiting[0]!;
+    // The second one's manager is on, and is asked by the person.
+    await managerOn(two, { fullAuthority: true });
+    await two.app!.supervisor.message(two.key, "Answer H-1", { strong: true });
+    expect((await looks(two, 1))[0]!.actions).toMatchObject([{ task: "H-1", ok: false }]);
+    expect(await two.app!.cloud!.answerThere(two.key, one.kid, { task: "H-1", id, choice: 0 }, "manager")).toBe("refused");
+    expect(await asManager(two, one, { task: "H-1", id, choice: 0 })).toMatchObject({ ok: false, code: "elsewhere" });
+    // A third computer that both trust, to the one that does not manage it either; and the phones, which are no computer.
+    const third = await computer("third", hub.url, "backup");
+    await third.client.register(undefined, "node");
+    await aitrack(one, "approve", third.code, "--computer");
+    await until(() => two.app!.cloud!.trust.get(third.kid) !== undefined, 15_000);
+    await ask(two, "A-1", "there", colour);
+    const theirs = (await asked(one, "A-1", "Red or orange?")).waiting[0]!.id;
+    const { jti } = await third.client.command({ kid: two.kid, enc: two.client.key.enc }, PROJECT, "task.decide", { task: "A-1", id: theirs, choice: 0 });
+    let r: CommandResult | null = null;
+    await until(async () => Boolean((r = await third.client.result(jti, { kid: two.kid, jwk: two.client.key.jwk }))), 15_000, 200);
+    expect(r).toMatchObject({ ok: false, code: "elsewhere" });
+    for (const p of [phone, strong]) expect(await send(p, two, "task.decide", { task: "A-1", id: theirs, choice: 0 })).toMatchObject({ ok: false, code: "refused" });
+    // The policy of that computer has the last word.
+    await writeFile(new NodeFiles(path.join(two.data, "cloud")).policy, JSON.stringify({ allow: ["ping", "task.answer"] }));
+    expect(await asManager(one, two, { task: "A-1", id: theirs, choice: 0 })).toMatchObject({ ok: false, code: "refused" });
+    await until(() => known(one, "A-1")?.manager === undefined && known(one, "A-1")?.answer === true, 20_000);
+    expect(await told()).toEqual([]);
+    expect([status(one, "H-1"), status(two, "A-1")]).toEqual(["blocked", "blocked"]);
+  });
+
+  it("the person was first: the manager's answer comes to nothing, and what the person keeps is theirs", { timeout: 120_000 }, async () => {
+    await both("ManagerSecond", { managerDelayMs: 100 });
+    decides({ type: "choose", task: "A-1", issue: 0, choice: 1 });
+    await ask(two, "A-1", "there", colour);
+    const { id } = (await asked(one, "A-1", "Red or orange?")).waiting[0]!;
+    // On the phone, while the manager's answer is on its way.
+    const really = one.app!.runs.answerThere;
+    one.app!.runs.answerThere = async (...a) => {
+      expect(await send(phone, two, "task.answer", { task: "A-1", id, choice: 0 })).toMatchObject({ ok: true });
+      return really(...a);
+    };
+    await managerOn(one);
+    expect((await looks(one, 1))[0]!.actions).toMatchObject([{ type: "choose", task: "A-1", ok: true, detail: expect.stringContaining("nothing was sent") }]);
+    one.app!.runs.answerThere = really;
+    await until(() => status(one, "A-1") === "done", 15_000);
+    expect(await there()).toHaveLength(1);
+    expect((await there())[0]).toContain("Red");
+    expect((await there())[0]).not.toContain('"Orange"');
+
+    // Both at the same moment: one of them.
+    await one.app!.supervisor.setSettings(one.key, { enabled: false });
+    await ask(two, "A-2", "there", colour);
+    const next = (await asked(one, "A-2", "Red or orange?")).waiting[0]!.id;
+    const got = await Promise.all([asManager(one, two, { task: "A-2", id: next, choice: 1 }), send(phone, two, "task.answer", { task: "A-2", id: next, choice: 0 })]);
+    expect(got.filter((r) => r!.ok)).toHaveLength(1);
+    expect(["gone", "busy"]).toContain(got.find((r) => !r!.ok)!.code);
+    await until(() => status(one, "A-2") === "done", 15_000);
+    expect(await there()).toHaveLength(2);
+  });
+
+  it("a task the person works on there is theirs until they hand it back", { timeout: 90_000 }, async () => {
+    await both("ManagerWithPerson", { managerDelayMs: 100 });
+    decides({ type: "reply", task: "A-1", text: "Red." });
+    await ask(two, "A-1", "there", colour);
+    await two.app!.runs.setWithPerson(two.key, "A-1", true);
+    await until(() => known(one, "A-1") !== undefined && known(one, "A-1")!.manager === undefined, 15_000);
+    await managerOn(one);
+    const { w } = await shown("A-1", "Red or orange?");
+    expect(await asManager(one, two, { task: "A-1", id: w.id, text: "Red." })).toMatchObject({ ok: false, code: "refused" });
+    // Handed back, but they just asked its chat how it goes: it is left alone while they read the answer.
+    const { glances } = two.app!.runs as unknown as { glances: Map<string, { agent: string; at: number; answered?: number }> };
+    await two.app!.runs.setWithPerson(two.key, "A-1", false);
+    glances.set(`${two.key}\u0000A-1`, { agent: "there", at: Date.now(), answered: Date.now() });
+    expect(await asManager(one, two, { task: "A-1", id: w.id, text: "Red." })).toMatchObject({ ok: false, code: "refused", detail: expect.stringContaining("how it goes") });
+    expect(await there()).toEqual([]);
+    expect(await prompts()).toEqual([]);
+    // They have read it: nothing happens there then, and still it is the manager's again, and off the phone's list.
+    glances.clear();
+    glances.set(`${two.key}\u0000A-1`, { agent: "there", at: Date.now(), answered: Date.now() - GLANCE_MS + 6000 });
+    two.app!.runs.emit("runners", { key: two.key });
+    await until(async () => (await there()).length === 1, 20_000);
+    expect((await there())[0]).toContain("Red.");
+    await until(async () => (await board())?.waiting?.length === 0, 15_000, 200);
+  });
+
+  it("an answer that does not get there is decided again a few times, and then it is the person's", { timeout: 90_000 }, async () => {
+    await both("ManagerUnheard", { managerDelayMs: 50, managerRetryMs: [300] });
+    decides({ type: "reply", task: "A-1", text: "Red, please." });
+    await ask(two, "A-1", "there", colour);
+    await asked(one, "A-1", "Red or orange?");
+    // Its computer is off: nobody looks at it, and it comes back by itself.
+    const [computer, really] = [one.app!.runs.computer, one.app!.runs.answerThere];
+    one.app!.runs.computer = (...a) => ({ ...computer(...a), on: false });
+    await managerOn(one);
+    await new Promise((r) => setTimeout(r, 600));
+    expect(await prompts()).toEqual([]);
+    one.app!.runs.computer = computer;
+    let sent = 0;
+    one.app!.runs.answerThere = async () => ((sent += 1), "unknown");
+    one.app!.cloud!.onComputers();
+    const log = await looks(one, 3);
+    expect(log.map((r) => r.forYou.length)).toEqual([1, 0, 0]);
+    expect(log[2]!.actions).toMatchObject([{ ok: false, detail: expect.stringContaining("Not now: Mini did not say") }]);
+    // On the phone with why, and the manager does not look at it again by itself.
+    await until(async () => (await board())?.waiting?.some((w) => w.task === "A-1" && /3 tries/.test(w.note ?? "")) === true, 15_000, 200);
+    await new Promise((r) => setTimeout(r, 700));
+    expect([sent, (await prompts()).length]).toEqual([3, 3]);
+    // It stays theirs when the app starts again; another question is a new one.
+    one.app!.runs.answerThere = really;
+    await quit(one);
+    await start(one, { managerDelayMs: 50 });
+    await leads(one);
+    await asked(one, "A-1", "Red or orange?");
+    await shown("A-1", "Red or orange?");
+    await new Promise((r) => setTimeout(r, 700));
+    expect([await there(), (await prompts()).length]).toEqual([[], 3]);
+    await ask(two, "A-1", "there", { ...colour, title: "Which font?" });
+    await until(async () => (await there()).length === 1, 20_000);
+    await until(() => status(one, "A-1") === "done", 15_000);
   });
 
   it("without another computer nothing of it goes out, and with one that the policy leaves out neither", { timeout: 90_000 }, async () => {

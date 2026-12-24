@@ -107,3 +107,28 @@ export function asksStatus(text: string | null | undefined): boolean {
   if (!t || t.split(" ").length > 7) return false;
   return ASKS_STATUS.test(t);
 }
+
+/**
+ * Words about what only the person has or gives: a permission, full access, trust in a folder, an account, a sign-in, a
+ * secret. ("account page" and "hesapla" are about something else.)
+ */
+const PERSONS: RegExp[] = [
+  /\b(?:log|sign)(?:ged|ging|ing|ned|s)?[- ]?(?:in|on)(?:to)?\b(?![- ](?:page|form|button|screen|field|flow|link|menu)s?\b)/u,
+  /\b(?:pass(?:word|phrase|code|key)s?|credentials?|2fa|mfa|otp|two[- ]factor|one[- ]time (?:code|pass\w*)|(?:verification|security|recovery|setup) codes?|(?:api|access|secret|private|license)[- _]?keys?|(?:access|auth|bearer|personal|github|npm) tokens?|secrets)\b/u,
+  /\baccounts?\b(?! (?:page|form|table|model|menu|screen|list|button)s?\b)/u,
+  /\bfull access\b|\bbypass(?:ing)? permissions?\b|\bpermissions? (?:to|for)\b|\b(?:your|give|grant|need|ask for|without) (?:me |the |a |an |any )?permissions?\b/u,
+  /\btrust\b[^.?!]{0,40}\b(?:folder|directory|workspace)\b/u,
+  /giriş(?:i|ini|in|iniz|inizi)? (?:yap|gerek|lazım|bilgi|kod|izn)|oturum(?:u|unu|unuzu)? aç/u,
+  /şifre|parola|kimlik bilgi|(?:doğrulama|güvenlik|kurtarma|onay) kodu|tek kullanımlık|iki (?:adımlı|aşamalı|faktörlü)|(?:api|erişim|gizli|özel|lisans) (?:anahtar|belirtec)/u,
+  /(?:^|[^\p{L}])hesa(?:p(?!la)|b(?!a kat))(?!\p{L}* (?:sayfa|ekran|tablo|menü|liste|form))/u,
+  /tam erişim|tam yetki|(?:^|[^\p{L}])izin (?:ver|gerek|lazım|isti|iste)|(?:^|[^\p{L}])izn(?:e|in|iniz|ini)(?=[^\p{L}]|$)|(?:klasör|dizin|proje)\p{L}* güven/u,
+];
+
+/**
+ * Whether a question is about something only the person gives: a permission, full access, a folder to trust, an account, a
+ * sign-in or a secret. Rather once too often: the person then answers a question that a manager could have answered.
+ */
+export function onlyPersonGives(text: string | null | undefined): boolean {
+  const t = (text ?? "").replace(/İ/g, "i").toLowerCase().replace(/\s+/g, " ");
+  return PERSONS.some((re) => re.test(t));
+}

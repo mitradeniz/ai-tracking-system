@@ -173,6 +173,7 @@ The envelope's `body` is `{"box": …}`; in the box:
 | `manager.image` | `id`: puts an image of the conversation on the hub for the asker; the result's `detail` is `{"file", "key"}` | low |
 | `access.set` | `chat`, `access`: sets how much this chat may do, `readonly`, `edit` or `full` ([below](#a-chats-access)) | **high**: only from a *strong* key (one that asks for Face ID or a fingerprint each time it signs), and only where `policy.json` names it |
 | `task.take` | `task`, `chat`, and nothing else: a chat on this computer begins a ready task ([below](#a-task-for-another-computer)) | low; only from the **computer** that manages the project |
+| `task.decide` | as `task.answer`: the manager of the project answers a plain question of a chat on this computer ([below](#the-managers-answer)) | low; only from the **computer** that manages the project |
 
 `images` is a list of at most 6: `{"file", "key"}` for a new image (see *Files*), `{"id"}` for one the
 message already had.
@@ -201,7 +202,7 @@ about](#which-projects-go-out). The outcome goes back to the sender and into the
 
   ```json
   {"allow": ["ping", "task.run", "task.reply", "task.handBack", "task.answer", "task.show", "task.later", "task.stop", "run.stop", "stop.all",
-    "manager.message", "manager.edit", "manager.unsend", "manager.image", "manager.stop", "task.take", "access.set"]}
+    "manager.message", "manager.edit", "manager.unsend", "manager.image", "manager.stop", "task.take", "task.decide", "access.set"]}
   ```
 
 - Without a *strong* key the answer is `strong`, also for less access than the chat has. A level that is none of the three, or no
@@ -493,22 +494,23 @@ after each connection before it manages anything, and when the stream says `even
 - **Who is on**: the hub does not list who is connected. A computer sends the ones whose events it has a `ping` a
   minute and shows by `delivered` whether they are.
 
-Events have no words in them. What a chat asks comes in a document (next); what else it writes stays on the computer it
-was written on.
+Events have no words in them. What a chat asks comes in a document (next), with what it wrote last when the manager may answer it;
+what else it writes stays on the computer it was written on.
 
 ### What the chats on a computer ask
 
 Each computer writes one document per project for the person's other computers (`packages/core/src/asks.ts`,
 `packages/server/src/cloud/asks.ts`):
 
-`{v: 1, tasks: [{id, status, agent?, at?, answer?}], waiting: […], fill}`
+`{v: 1, tasks: [{id, status, agent?, at?, answer?, manager?, last?}], waiting: […], fill}`
 
 - **Name**: `chats-` and the first 32 hex digits of the SHA-256 of its device id. It counts only when that device signed it
   and is a computer trusted by the reader.
 - **Key**: the writer's second key, the one of the [plan](#the-plan), which no phone gets. A computer that is taken out opens
   nothing that is written afterwards.
 - `tasks`: the tasks its own chats have (`dispatched`, `in_progress`, `blocked`, `review`, `failed`). `answer`: this computer
-  takes `task.answer` for it now, by its state and its `policy.json`.
+  takes `task.answer` for it now, by its state and its `policy.json`. `manager`: it takes `task.decide` too
+  ([which questions](#the-managers-answer)); only then `last` has what the chat wrote last, cleaned, as the question may be about that.
 - `waiting`: entries as in [`board`](#board), by the same rule and cleaned in the same way. **What is `strong` comes without
   `choices`, always**: it is seen everywhere and answered on the computer the chat runs on.
 - **When**: as the board, about 3 seconds after something changed. `at` is in it, so it changes with all that its chats do and not only
@@ -520,8 +522,8 @@ A reader shows an entry only while its own board says the same: the task is with
 It cleans the texts once more, and leaves out the `choices` of what is `strong` whatever the document says. Of a task that `failed`
 there it takes only why.
 
-The computer that manages the project puts the entries into its `board`. Such a task has `computer`, `shown: "needs_you"` and
-`can: ["task.answer"]`, and the phone sends the answer to that computer, not to the writer of the board.
+The computer that manages the project puts the entries into its `board`, but those that its manager answers. Such a task has `computer`,
+`shown: "needs_you"` and `can: ["task.answer"]`, and the phone sends the answer to that computer, not to the writer of the board.
 
 **The answer** is [`task.answer`](#the-task-screen), from the phone or from another computer, signed for the computer the chat runs on.
 It names the question by its `id`, so an answer to one that was closed or has changed does nothing (`gone`). Another computer
@@ -529,6 +531,26 @@ sends a `ping` first and nothing more when no answer comes within 8 seconds: not
 When it does not hear what became of an answer it says so; sent again, the same answer is still taken once.
 On a computer that does not manage the project no key counts as *strong* for a question or a message: what the person read there
 came from another computer's board.
+
+#### The manager's answer
+
+The manager looks at the chats of every computer where the project is managed, and nowhere else. It answers a question of a chat on another
+computer with `task.decide`, which takes what `task.answer` takes and is sent in the same way.
+
+- **Only plain questions**: `decision`, answered in words or with an option. Not what is `strong` or has a `need`, a sign-in, finished
+  work, a failure, or a question whose words are about a permission, full access, a folder to trust, an account, a sign-in or a secret
+  (`onlyPersonGives` in `packages/core/src/person.ts`; rather once too often). A task is the manager's only when all it asks is plain, its chat asks for
+  no right in any task, and nothing of it was cut or taken out.
+- **Not what the person keeps**: a task they work on with its chat themselves, one they stopped or put off, one whose chat they just
+  asked how it goes.
+- **Both computers check.** The one the chat runs on marks such a task with `manager`. The other one looks at the question again before its
+  manager sees it. When the answer comes, the first one goes by what waits there then: `refused` when it is not such a question.
+- **Only the manager of the project.** The command counts from a device that the person let in as a computer, and only while that one holds
+  the lease, by what this computer knows and by what the hub says at that moment; else it is `elsewhere`. From a phone it is `refused`.
+- **Once.** It names the question by its `id`. Whoever answers first, the person or the manager, closes it; the other answer finds nothing (`gone`).
+- The chat gets it as the manager's words: the task does not become the person's, and its history says what the manager answered.
+- The question waits for the person when the manager leaves it to them (`note` says why), when three answers in a row did not arrive, when the manager
+  is off, and with a computer whose version or `policy.json` does not know `task.decide`. Whether the manager is on is the setting of the computer that manages the project.
 
 ### The plan
 

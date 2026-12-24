@@ -38,7 +38,8 @@ export function PersonControl({ model, taskId, onInfo, onError }: { model: Model
       </div>
     );
   }
-  if (!model.runners?.manager?.settings.enabled) return null;
+  // The manager on another computer answers the chats here too: what it asks can be kept from that one as well.
+  if (!model.runners?.manager?.settings.enabled && model.runners?.lead?.here !== false) return null;
   return (
     <div className="row later-row">
       <button className="btn small ghost" disabled={busy} onClick={() => void set(true)}>

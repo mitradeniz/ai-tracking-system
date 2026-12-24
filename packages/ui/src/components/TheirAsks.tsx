@@ -3,7 +3,7 @@ import { useState } from "react";
 import { api } from "../api.ts";
 import { useI18n } from "../i18n.ts";
 import { computerOf, localError, type Model } from "../model.ts";
-import { askText } from "../waiting.ts";
+import { askText, managerAnswersThere } from "../waiting.ts";
 import { Markdown } from "./Markdown.tsx";
 
 /**
@@ -18,6 +18,8 @@ export function TheirAsks({ model, taskId, compact, onInfo, onError }: { model: 
   if (!asked) return null;
   const { name, off } = computerOf(model, asked.computer, t)!;
   const small = compact ? "tiny" : "small";
+  // The person may still be first: of two answers the first one counts.
+  const managers = managerAnswersThere(model, taskId);
 
   const answer = async (w: Waiting, what: { choice: number } | { text: string }, label?: string) => {
     setBusy(true);
@@ -41,7 +43,7 @@ export function TheirAsks({ model, taskId, compact, onInfo, onError }: { model: 
         const text = texts[w.id] ?? "";
         const send = () => void answer(w, { text: text.trim() });
         return (
-          <div key={w.id} className={compact ? "mini-problem needs-you" : "problem needs-you"}>
+          <div key={w.id} className={`${compact ? "mini-problem" : "problem"}${managers ? "" : " needs-you"}`}>
             <div className={compact ? "mini-problem-title" : "problem-head"}>
               <span className="bang" aria-hidden="true">
                 !
@@ -89,6 +91,7 @@ export function TheirAsks({ model, taskId, compact, onInfo, onError }: { model: 
                 </div>
               </div>
             )}
+            {managers && <div className="small muted">{t("asks_manager")}</div>}
             {/* Why it cannot be answered from here now. */}
             {off ? <div className="small muted">{t("asks_off", { name })}</div> : w.strong ? <div className="small muted">{t("asks_strong", { name })}</div> : !asked.answer && model.snap.get(taskId)?.elsewhere && <div className="small muted">{t("asks_there", { name })}</div>}
           </div>
