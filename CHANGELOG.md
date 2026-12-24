@@ -28,6 +28,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Phone: right after you set up, cancel or turn off the fingerprint key, the screen shows it at once. On a busy phone it could show the state before for a moment, with the button to set the key up free again.
+- Phone: when you cancel the fingerprint key and set up a new one at once, the code on the screen is always the new key's. Very rarely the deleted key's code stayed there, and approving that one did nothing.
 - Cloud: a ready task that your other Mac was asked to take, and did not, goes to a free chat on this one at once. Until now it could stay ready until something else happened in the project.
 - Cloud: a Mac that starts to manage a project while its own connection to the hub is still coming back first reads what the other Macs did and the newest plan. Until now it could go on with what it knew from before, and send out a task again that was done elsewhere.
 - Cloud: when a Mac slept and manages the project again after it wakes, it reads the same first. Until now nothing in the app noticed that it had stopped managing meanwhile.
