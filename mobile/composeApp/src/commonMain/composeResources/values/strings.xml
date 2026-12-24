@@ -220,6 +220,13 @@
     <string name="set_computers">Devices this phone believes</string>
     <string name="set_code_check">Your computer, and the devices it approved. Each shows the same code on its own screen.</string>
     <string name="set_this_phone">This phone</string>
+    <string name="keys_signs">The key it signs with</string>
+    <string name="keys_opens">The key it reads with</string>
+    <string name="keys_hardware">In the phone's secure hardware</string>
+    <string name="keys_software">In software, not in secure hardware</string>
+    <string name="keys_unknown">The phone does not say where it is</string>
+    <string name="keys_signs_software">Everything works. But somebody who takes over the phone's system could copy this key and send commands as this phone. Take the phone out when you lose it or no longer trust it.</string>
+    <string name="keys_opens_software">Everything works. But somebody who takes over the phone's system could copy this key and read what is sent to this phone. They cannot send commands with it.</string>
     <string name="set_remove">Remove this phone</string>
     <string name="set_remove_text">The hub and your computer stop taking this phone, and its keys and the last board are deleted here. To use it again, pair it again with a new code.</string>
     <string name="set_remove_yes">Yes, remove it</string>

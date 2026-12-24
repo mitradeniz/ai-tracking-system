@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,16 +35,20 @@ import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.Away
 import com.aitrackingsystem.shared.DeviceView
+import com.aitrackingsystem.shared.KeyPlace
+import com.aitrackingsystem.shared.KeyPlaces
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.UiState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (() -> Unit)?, alerts: Alerts?, back: () -> Unit) = Scrolling(gap = 20) {
+fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (() -> Unit)?, alerts: Alerts?, keys: (() -> KeyPlaces)?, back: () -> Unit) = Scrolling(gap = 20) {
     BackTo(stringResource(Res.string.back), back)
     Title(stringResource(Res.string.settings), 28.sp)
     if (alerts != null) Section(stringResource(Res.string.set_alerts)) { AlertsPanel(alerts, settings) }
@@ -94,8 +99,31 @@ fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (()
             Text(state.name, color = Look.current.colors.strong)
             Code(state.code, 15.sp)
         }
+        KeysPanel(keys, state.strong?.stage)
         if (onLeft != null) Remove(model, state.strong?.stage == StrongView.Stage.On, goWithStrong(state), onLeft)
     }
+}
+
+/** Who keeps the phone's keys, and what it means when that is not its secure hardware. "since": looked at again when it changes. */
+@Composable
+private fun KeysPanel(keys: (() -> KeyPlaces)?, since: Any?) {
+    val at by produceState<KeyPlaces?>(null, keys, since) { value = keys?.let { withContext(Dispatchers.Default) { it() } } }
+    val places = at ?: return
+    Panel {
+        KeyFact(stringResource(Res.string.keys_signs), places.signs, stringResource(Res.string.keys_signs_software))
+        KeyFact(stringResource(Res.string.keys_opens), places.opens, stringResource(Res.string.keys_opens_software))
+    }
+}
+
+@Composable
+private fun KeyFact(name: String, place: KeyPlace, means: String) = Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    val soft = place == KeyPlace.Software
+    Small(name)
+    Text(
+        stringResource(when (place) { KeyPlace.Hardware -> Res.string.keys_hardware; KeyPlace.Software -> Res.string.keys_software; KeyPlace.Unknown -> Res.string.keys_unknown }),
+        color = if (soft) Look.current.colors.warn else Look.current.colors.strong,
+    )
+    if (soft) Small(means)
 }
 
 /** Takes the phone out, asked twice; on this phone alone only when the hub could not be told. */
