@@ -253,7 +253,7 @@ describe.skipIf(!go)("the plan of two computers", () => {
     const evil = await plan(one);
     delete evil.settings.repoPath;
     evil.tasks[0]!.title = "By a phone";
-    const signed = await sealContent(phone.key.sign, phone.key.kid, key, PROJECT, "doc:plan", { at: Date.now(), seq: Date.now() * 2, body: { v: 1, has: { [one.kid]: Date.now() * 2, [two.kid]: Date.now() * 2 }, plan: evil } });
+    const signed = await sealContent(phone.key.sign, phone.key.kid, key, PROJECT, "doc:plan", { at: Date.now(), seq: Date.now() * 2, body: { v: 1, has: { [one.kid]: Date.now() * 2, [two.kid]: Date.now() * 2 }, to: [one.kid, two.kid], plan: evil } });
     await expect(phone.client.call("PUT", `v1/projects/${PROJECT}/docs/plan`, { base: rev, body: signed })).rejects.toMatchObject({ status: 403 });
     between.state.change = (at, json) => (at === `GET /v1/projects/${PROJECT}/docs/plan` ? { rev: rev + 1, at: Date.now(), by: one.kid, body: signed } : json);
     between.cut();
@@ -285,7 +285,10 @@ describe.skipIf(!go)("the plan of two computers", () => {
     const before = await plan(two);
     await change(one, "T-08", { title: "Only here" });
     await one.app!.cloud!.pushAll();
+    between.clear();
     await two.app!.cloud!.pushAll();
+    await until(() => !(two.app!.cloud as unknown as { pushing: boolean }).pushing, 15_000);
+    expect(between.asked.filter((a) => a.includes("/docs/plan"))).toEqual([]);
     expect([await plan(two), await readdir(path.join(two.data, "cloud", "plans")).catch(() => [])]).toEqual([before, []]);
     await quit(two);
     two.app = await startServer({ port: 0, dataDir: two.data, projects: [two.file], watch: false, controlToken: token, cloud: false });

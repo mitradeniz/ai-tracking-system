@@ -48,7 +48,8 @@ async function computer(name: string, start = plan()) {
     late: async (): Promise<void> => undefined,
     /** Called between the reading of the file and its writing. */
     between: async (): Promise<void> => undefined,
-    write: true,
+    /** The app ends before it writes the file, or right after that. */
+    ends: undefined as "before" | "after" | undefined,
     puts: 0,
     plans: undefined as unknown as Plans,
     read: async () => JSON.parse(await readFile(file, "utf8")) as ReturnType<typeof plan>,
@@ -90,8 +91,8 @@ async function computer(name: string, start = plan()) {
         edit: async (_k, work) => {
           const next = await work(await readFile(file, "utf8"));
           await c.between();
-          if (next !== undefined && c.write) await writeFile(file, next);
-          if (!c.write) throw new Error("the app ended");
+          if (next !== undefined && c.ends !== "before") await writeFile(file, next);
+          if (c.ends) throw new Error("the app ended");
         },
         busy: () => c.busy,
       }, (m) => void c.told.push(m)).load();
@@ -237,27 +238,32 @@ describe("when something goes wrong on the way", () => {
     await a.edit((p) => void ((p.tasks[0]!.title = "By A"), (p.tasks[2]!.title = "Else")));
     await b.edit((p) => void ((p.tasks[0]!.title = "By B"), (p.tasks[1]!.title = "Second")));
     await a.sync();
-    // Before the file is written.
-    b.write = false;
-    await expect(b.sync()).rejects.toThrow("the app ended");
-    b.write = true;
-    await b.start();
-    expect((await b.task("T-01"))!.title).toBe("By B");
-    await b.sync();
     const settled = async () => [(await b.task("T-01"))!.title, (await b.task("T-02"))!.title, (await b.task("T-03"))!.title, await b.asks()];
-    expect(await settled()).toEqual(["By A", "Second", "Else", [["both", "T-01/title", "d_a"]]]);
-    // After it, before that is noted: the state still says "on its way".
-    const state = path.join(dir, "d_b", "demo.json");
-    const s = JSON.parse(await readFile(state, "utf8")) as { common: object; has: object; held: object[] };
-    const text = await readFile(b.file, "utf8");
-    const { createHash } = await import("node:crypto");
-    const old = { ...revs[0]!, plan: (revs[0]!.body as { plan: object }).plan };
-    const half = (hash: string) => JSON.stringify({ key: "key", has: { d_a: old.seq }, held: [], common: { rev: 1, by: old.by, n: old.n, seq: old.seq, plan: old.plan }, taking: { common: s.common, has: s.has, held: s.held, text: hash } });
-    b.plans.stop();
-    await writeFile(state, half(createHash("sha256").update(text).digest("hex")));
-    await b.start();
+    for (const [ends, title] of [["before", "By B"], ["after", "By A"]] as const) {
+      b.ends = ends;
+      await expect(b.sync()).rejects.toThrow("the app ended");
+      b.ends = undefined;
+      await b.start();
+      expect((await b.task("T-01"))!.title).toBe(title);
+      if (ends === "after") expect(b.plans.state("key", "demo")).toEqual({ questions: 1 });
+    }
     await b.sync();
     expect(await settled()).toEqual(["By A", "Second", "Else", [["both", "T-01/title", "d_a"]]]);
+    // The same, and the file was changed before the app started again.
+    await a.sync();
+    await a.edit((p) => void (p.tasks[1]!.title = "By A too"));
+    await b.edit((p) => void (p.tasks[1]!.title = "By B too"));
+    await a.sync();
+    b.ends = "after";
+    await expect(b.sync()).rejects.toThrow("the app ended");
+    b.ends = undefined;
+    await b.edit((p) => void (p.tasks[2]!.title = "Later"));
+    await b.start();
+    await b.sync();
+    expect((await settled()).slice(0, 3)).toEqual(["By A", "By A too", "Later"]);
+    expect((await b.asks()).map(([, at]) => at)).toEqual(["T-01/title", "T-02/title"]);
+    await b.edit((p) => void ((p.tasks[1]!.title = "Second"), (p.tasks[2]!.title = "Else")));
+    await b.sync();
     await a.sync();
     expect([(await a.task("T-01"))!.title, (await a.task("T-02"))!.title]).toEqual(["By A", "Second"]);
   });
@@ -271,6 +277,8 @@ describe("when something goes wrong on the way", () => {
     await expect(a.sync()).rejects.toThrow("ended");
     a.after = () => undefined;
     await a.start();
+    await a.sync();
+    expect(revs.length).toBe(2);
     await a.edit((p) => void (p.tasks[1]!.title = "Second"));
     await a.sync();
     expect([revs.length, await a.asks()]).toEqual([3, []]);

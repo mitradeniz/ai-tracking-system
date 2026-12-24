@@ -75,6 +75,14 @@ describe("a plan on two computers", () => {
     expect(task(plan, "T-02").prompts).toEqual(["ctx", "p2", "p1"]);
     // The same change on both is no question.
     expect(merge(theirs, theirs)).toMatchObject({ held: [], plan: theirs });
+    // It is asked no more when the other takes theirs back; but what was changed here since then stays.
+    const back = with_((p) => void (task(p, "T-01").title = "One"), plan);
+    expect([merge(plan, back, { again: held }, plan).asked, task(merge(plan, back, { again: held }, plan).plan, "T-01").title]).toEqual([[["both", "prompts/p1/body"]], "Mine"]);
+    const later = with_((p) => void (task(p, "T-01").title = "Later"), plan);
+    expect(task(merge(later, back, { again: held }, plan).plan, "T-01").title).toBe("One");
+    expect(merge(later, back, { again: held }, plan).held.map((h) => h.now).sort()).toEqual(["Later", "Mine", "My step."]);
+    const same = with_((p) => void (task(p, "T-01").title = "Theirs too"), with_((p) => void (task(p, "T-01").title = "One"), plan));
+    expect(task(merge(same, back, { again: held }, back).plan, "T-01").title).toBe("Theirs too");
     // The person takes the own one after all.
     expect(task(forceChange(plan, held[1]!, file), "T-01").title).toBe("Mine");
   });
