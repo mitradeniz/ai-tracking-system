@@ -21,7 +21,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - **A plan written by an AI marks the tasks that need your sign-in**, such as work in an app store or a console in the browser, so with several computers they go only to your main one. Until now you set the mark by hand in each task. The instructions you copy for another AI say it too. `docs/authoring-with-ai.md`
-- The website for the cloud version is in the repository (`site/`), in English and Turkish: how the work goes, the phone, several computers, security in short, common questions, and what the setup takes, with the way to the guide. Not published yet. [site/README.md](site/README.md)
+- The website for the cloud version is in the repository (`site/`), in twelve languages (English, Turkish, Spanish, Chinese, Hindi, Arabic, Portuguese, French, German, Russian, Japanese, Korean): many computers and AI tools under one manager, what the app is for and what it can do, the phone, several computers, security in short, common questions, where it runs and what it needs, and the way to the setup guide. The Eye of Ra comes out of a black and white rain and looks at you; you can run a small swarm on the page, type a message and see what the hub gets of it, and talk to a terminal. Not published yet. [site/README.md](site/README.md)
 - The READMEs show what the cloud version and the phone app do, and send you to [the website](https://aitrackingsystem.com) for download and setup. The steps are now all in [docs/cloud/deploy.md](docs/cloud/deploy.md#the-whole-way-from-the-start) and [mobile/README.md](mobile/README.md#on-your-own-phone).
 
 ### Fixed
