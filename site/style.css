@@ -1,0 +1,110 @@
+/* Black and white, like the logo. Colour comes only from the app's own pictures. No fonts from elsewhere. */
+:root {
+  --ink: #000;
+  --paper: #f5f4ef;
+  --soft-on-ink: #b5b4ae;
+  --soft-on-paper: #4c4b47;
+  --edge: clamp(1.25rem, 5vw, 4.5rem);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+* { box-sizing: border-box; margin: 0; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body {
+  background: var(--ink); color: var(--paper);
+  font: 1.0625rem/1.6 -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", Roboto, Arial, sans-serif;
+}
+img { max-width: 100%; height: auto; display: block; }
+ul, ol { list-style: none; padding: 0; }
+a { color: inherit; text-underline-offset: .2em; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid currentColor; outline-offset: 4px; }
+
+h1, h2 { font-weight: 800; letter-spacing: -.025em; line-height: 1; text-wrap: balance; }
+h1 { font-size: clamp(2.6rem, 6.4vw, 5.25rem); }
+h1 span { display: block; }
+h2 { font-size: clamp(2rem, 4.6vw, 3.5rem); }
+h3 { font-size: 1.125rem; line-height: 1.3; }
+.lead { font-size: 1.1875rem; line-height: 1.55; max-width: 38em; margin-top: 1.25rem; }
+
+.skip { position: absolute; left: -99rem; }
+.skip:focus { left: 1rem; top: 1rem; z-index: 1; background: var(--paper); color: var(--ink); padding: .75rem 1rem; }
+
+.bar { display: flex; flex-wrap: wrap; gap: .5rem 2rem; justify-content: space-between; align-items: center; padding: .75rem var(--edge); }
+.bar nav { display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+.bar a { display: inline-block; padding: .5rem 0; text-decoration: none; }
+.bar a:hover { text-decoration: underline; }
+.name { font-weight: 800; letter-spacing: -.02em; }
+footer.bar { color: var(--soft-on-ink); padding-block: 2rem; font-size: .9375rem; }
+
+section { padding: clamp(4rem, 9vw, 7.5rem) var(--edge); }
+section > *, .bar { max-width: calc(76rem + 2 * var(--edge)); margin-inline: auto; }
+section > .lead { margin-inline: auto; max-width: 76rem; padding-right: max(0px, 100% - 42rem); }
+section > h2, section > ul, section > ol, section > .shot, section > .note { max-width: 76rem; }
+.paper { background: var(--paper); color: var(--ink); }
+.paper + .paper { padding-top: 0; }
+section li p { color: var(--soft-on-ink); }
+.paper li p { color: var(--soft-on-paper); }
+
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 20rem); gap: clamp(2rem, 6vw, 6rem); align-items: center; max-width: calc(76rem + 2 * var(--edge)); margin-inline: auto; padding-top: clamp(1.5rem, 4vw, 3rem); }
+.hero > * { margin-inline: 0; }
+.logo { width: min(24rem, 72%); margin: 0 0 2.25rem -.4rem; }
+.do { display: flex; flex-wrap: wrap; gap: 1rem 1.75rem; align-items: center; margin-top: 2rem; }
+.button { background: var(--paper); color: var(--ink); font-weight: 700; text-decoration: none; padding: .9rem 1.4rem; }
+.button:hover { background: #fff; text-decoration: underline; text-decoration-thickness: 2px; }
+
+/* phone.png has four phones side by side, each 412 of its 1724 pixels wide; each of these shows one. */
+.screen { width: 100%; aspect-ratio: 412 / 905; object-fit: cover; object-position: .15% 0; }
+.s2 { object-position: 33.4% 0; }
+.s3 { object-position: 66.6% 0; }
+.s4 { object-position: 99.85% 0; }
+
+.shot { display: block; margin-top: 3rem; }
+.shot img { width: 100%; }
+.grid { display: grid; gap: 2rem clamp(1.5rem, 3vw, 2.5rem); margin-top: 3rem; }
+.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.grid li { border-top: 3px solid currentColor; padding-top: 1rem; }
+.grid p, .screens p { margin-top: .4rem; }
+.note { margin-top: 3rem; }
+
+.screens { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2rem clamp(1rem, 2.5vw, 2rem); margin-top: 3rem; }
+.screens h3 { margin-top: 1.25rem; }
+
+/* The same question on both ends; in the middle it is closed. */
+.way { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3.5rem; margin-top: 3rem; }
+.way li { position: relative; display: flex; flex-direction: column; gap: .75rem; }
+.way .says { flex: 1; min-height: 9.5rem; display: grid; align-content: center; padding: 1.25rem; border: 3px solid var(--ink); color: var(--ink); font-size: 1.375rem; font-weight: 700; line-height: 1.25; }
+.way .hub .says { background: var(--ink); color: var(--paper); font: 400 1rem/1.5 var(--mono); overflow-wrap: anywhere; }
+.way li + li::before { content: "→"; position: absolute; left: -3.5rem; width: 3.5rem; top: 5.6rem; text-align: center; font-size: 1.75rem; line-height: 1; }
+
+.split { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 3rem clamp(2.5rem, 7vw, 6rem); align-items: start; padding-inline: max(var(--edge), (100% - 76rem) / 2); }
+.split > * { margin-inline: 0; }
+.facts { margin: 2.25rem 0 1.75rem; }
+.facts li { padding: .9rem 0; border-top: 1px solid #c9c7bf; }
+figcaption { margin-top: .9rem; font-size: .9375rem; color: var(--soft-on-paper); }
+
+.address { margin-top: 2rem; font-size: clamp(1.25rem, 2.6vw, 1.75rem); font-weight: 700; overflow-wrap: anywhere; }
+.unset { border: 3px dashed var(--paper); padding: 1.25rem; }
+.need { margin: .75rem 0 2rem; }
+.need li { padding: .7rem 0; border-top: 1px solid #45443f; }
+
+@media (max-width: 60rem) {
+  .four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .screens { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2.5rem 1.25rem; }
+  .split { grid-template-columns: minmax(0, 1fr); }
+  .split figure { max-width: 30rem; }
+}
+@media (max-width: 45rem) {
+  .bar .wide { display: none; }
+  .bar nav { gap: 0 1.1rem; }
+  .hero { grid-template-columns: minmax(0, 1fr); }
+  .hero .screen { max-width: 17rem; margin-inline: auto; }
+  .three, .way { grid-template-columns: minmax(0, 1fr); }
+  .way .says { min-height: 6rem; }
+  .way li + li::before { content: "↓"; left: 0; width: 100%; top: -2.75rem; }
+}
+@media (max-width: 30rem) {
+  .four { grid-template-columns: minmax(0, 1fr); }
+  .screens p { font-size: .9375rem; line-height: 1.45; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

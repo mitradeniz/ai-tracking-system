@@ -537,6 +537,7 @@ apps/desktop        Electron kabuğu: pencereler, kayan pencere, göz, uygulama 
 hub/ deploy/        hub (Go, yalnız standart kütüphane) ve onu sunucuya kuranlar
 mobile/             Android uygulaması (Kotlin, Compose Multiplatform)
 protocol/           TypeScript, Go ve Kotlin kodunun birlikte sınandığı örnekler
+site/               web sitesi: iki dilde sade sayfalar
 schema/ examples/ scripts/ docs/
 ```
 
