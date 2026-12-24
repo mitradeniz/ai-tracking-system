@@ -25,6 +25,7 @@ import com.aitrackingsystem.shared.KeystoreCrypto
 import com.aitrackingsystem.shared.KeystorePersonKey
 import com.aitrackingsystem.shared.KeystoreSigner
 import com.aitrackingsystem.shared.forgetKeystoreKeys
+import com.aitrackingsystem.shared.keystorePlaces
 import com.aitrackingsystem.shared.Reader
 import com.aitrackingsystem.shared.UiState
 import kotlinx.coroutines.Job
@@ -136,6 +137,8 @@ class TrackerApp : Application() {
         }, Handler(Looper.getMainLooper()))
     }
 
+    fun keyPlaces() = keystorePlaces(keys)
+
     /** The phone was taken out: new keys, and so a new code. */
     fun startAnew() {
         forgetKeystoreKeys(keys)
@@ -157,7 +160,7 @@ class MainActivity : ComponentActivity() {
         val alerts = PhoneAlerts(this, app).also { alerts = it }
         // Not again when it is made anew, or comes back from the list of recent apps.
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) opening = openingOf(intent)
-        setContent { App(app.model, app.settings, app.drafts, app::startAnew, alerts, app.reader, opening) { opening = null } }
+        setContent { App(app.model, app.settings, app.drafts, app::startAnew, alerts, app.reader, app::keyPlaces, opening) { opening = null } }
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -264,6 +264,18 @@ What it does not do:
 - **Another key is another app for Android:** the old one is taken out and uninstalled, and the phone is paired again.
   [The steps](../../mobile/README.md#on-your-own-phone).
 
+### Keys that are not in secure hardware
+
+Android's Keystore keeps keys in the phone's secure hardware when it has some, and in software when not. The app asks Android which it is and says it
+in the settings (*This phone*), for the key it signs with (of its two the one kept worse) and the one it reads with. It keeps no phone out.
+
+- **In software** somebody who controls the phone's system can copy the key: the one it signs with, to send commands as this phone until it is taken out; the
+  one it reads with, to read what is closed for this phone.
+- **The two can differ.** For phones whose key hardware is older than KeyMint, Android makes and uses the key that opens in software, also from Android 13 on (`generateKey` in its `km_compat.cpp`).
+  On Android 12 that key is in the app (below), and the settings call that software too.
+- **It is the phone's own word**, for the person who holds it. No computer checks it: a computer that wanted to would need a proof signed by the phone's maker (key attestation),
+  which the app does not send.
+
 ### Android 12: the encryption key is in the app
 
 A phone has another key besides those it signs with: the one that *opens* what is closed for the phone.

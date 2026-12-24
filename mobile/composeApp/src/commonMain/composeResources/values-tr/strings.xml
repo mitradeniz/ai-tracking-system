@@ -210,6 +210,13 @@
     <string name="set_computers">Bu telefonun güvendiği cihazlar</string>
     <string name="set_code_check">Bilgisayarın ve onun onayladığı cihazlar. Her biri aynı kodu kendi ekranında gösterir.</string>
     <string name="set_this_phone">Bu telefon</string>
+    <string name="keys_signs">İmza attığı anahtar</string>
+    <string name="keys_opens">Okuduğu anahtar</string>
+    <string name="keys_hardware">Telefonun güvenli donanımında</string>
+    <string name="keys_software">Güvenli donanımda değil, yazılımda</string>
+    <string name="keys_unknown">Telefon nerede olduğunu söylemiyor</string>
+    <string name="keys_signs_software">Her şey çalışır. Ama telefonun sistemini ele geçiren biri bu anahtarı kopyalayıp bu telefon gibi komut gönderebilir. Telefonu kaybedersen ya da artık güvenmiyorsan kaldır.</string>
+    <string name="keys_opens_software">Her şey çalışır. Ama telefonun sistemini ele geçiren biri bu anahtarı kopyalayıp bu telefona gönderilenleri okuyabilir. Onunla komut gönderemez.</string>
     <string name="set_remove">Bu telefonu kaldır</string>
     <string name="set_remove_text">Hub ve bilgisayarın bu telefonu artık kabul etmez; anahtarları ve son pano telefondan silinir. Yeniden kullanmak için yeni bir kodla eşleştirirsin.</string>
     <string name="set_remove_yes">Evet, kaldır</string>

@@ -18,6 +18,8 @@ import com.aitrackingsystem.shared.DeviceView
 import com.aitrackingsystem.shared.Earlier
 import com.aitrackingsystem.shared.Jwk
 import com.aitrackingsystem.shared.KeyGone
+import com.aitrackingsystem.shared.KeyPlace
+import com.aitrackingsystem.shared.KeyPlaces
 import com.aitrackingsystem.shared.KeystorePersonKey
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.ManagerDoc
@@ -74,7 +76,10 @@ class ExampleActivity : ComponentActivity() {
         val drafts = Drafts()
         // --es alerts all|missing: with the notifications' part, everything in place or not.
         val alerts = asked("alerts")?.let { ExampleAlerts(settings, it == "all") }
-        setContent { App(phone, settings, drafts, alerts = alerts, reader = reader) }
+        // --es keys hardware|software|unknown, or two of them with a comma: the key that signs, the one that opens. "phone": where the app's own are.
+        val keys = if (asked("keys") == "phone") (application as TrackerApp)::keyPlaces
+        else asked("keys")?.split(',')?.map { n -> KeyPlace.entries.first { it.name.equals(n, ignoreCase = true) } }?.let { { KeyPlaces(it.first(), it.last()) } }
+        setContent { App(phone, settings, drafts, alerts = alerts, reader = reader, keys = keys) }
     }
 }
 

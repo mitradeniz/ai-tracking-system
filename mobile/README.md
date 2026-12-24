@@ -159,6 +159,9 @@ the key in its folder, so that it can still open what computers close for it; re
 Keystore (`PhoneCrypto.kt`)
 ([what that risks, and why](../docs/cloud/security.md#android-12-the-encryption-key-is-in-the-app)).
 
+**Whether secure hardware keeps them** stands in the settings under *This phone*, for the key it signs with and the one it reads with
+(`KeystorePlaces.kt`; Android's own word, `KeyInfo.securityLevel`). A phone without such hardware works all the same; the settings then say what that means.
+
 ## Looks and the eye
 
 `composeApp/…/Look.kt` has the three looks (green, Ra, liquid glass): colors, corners and font, in one place.
@@ -185,6 +188,7 @@ A debug build has the whole app on the contract's example board (`protocol/vecto
 Nothing is sent: a command only looks as if a computer did it. `--es board board|older|newer` (a computer of today,
 from before, from after), `--es away hub|computer`, `--es clock ahead|behind`, `--es look …`, `--es language tr|en`,
 `--es alerts all|missing` (the notifications' part, with the phone's permissions in place or not),
+`--es keys hardware|software|unknown|phone` (where the keys are; two with a comma: the one that signs, the one that opens; `phone`: where the app's own are),
 `--es strong none|notsetup|off|waiting|on|doubt|gone` (the fingerprint key; `on` opens the system's real dialog, with a key of the
 example's own) and `--es long yes` (words that the dialog has no room for).
 
