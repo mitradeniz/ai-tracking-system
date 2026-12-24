@@ -157,7 +157,7 @@ describe("the board for the phone", () => {
     expect(full.detail).toBe("It needs npm ci.\nnpm ci");
     expect(only(state([blocked([need("npm", "It needs npm ci.")])])).detail).toBe("It needs npm ci.\nnpm");
     expect(only(state([blocked([need("npm ci", "It needs that.")])])).detail).toBe("It needs that.\nnpm ci");
-    for (const issue of [need(undefined, "Something."), need("npm ci", `npm ci ${"x".repeat(3000)}`), need("rm -rf /Users/mitra/work", undefined), need("X_TOKEN=abc npm publish", undefined), need("npm\u202e ci", undefined)]) {
+    for (const issue of [need(undefined, "Something."), need("npm ci", `npm ci ${"x".repeat(3000)}`), need("rm -rf /Users/somebody/work", undefined), need("X_TOKEN=abc npm publish", undefined), need("npm\u202e ci", undefined)]) {
       const e = only(state([blocked([issue])]));
       expect(e.strong, issue.detail).toBe(true);
       expect(e.choices, issue.detail).toBeUndefined();
@@ -185,7 +185,7 @@ describe("the board for the phone", () => {
     // The window is gone, asks something else now, asks with a path or more options, or about the whole computer.
     none(card(q));
     none(card(q), { ...q, text: "Do you want to proceed? — rm -rf build", command: "rm -rf build" });
-    none(card({ ...q, command: "cat /Users/mitra/x", text: "Do you want to proceed? — cat /Users/mitra/x" }), { ...q, command: "cat /Users/mitra/x", text: "Do you want to proceed? — cat /Users/mitra/x" });
+    none(card({ ...q, command: "cat /Users/somebody/x", text: "Do you want to proceed? — cat /Users/somebody/x" }), { ...q, command: "cat /Users/somebody/x", text: "Do you want to proceed? — cat /Users/somebody/x" });
     for (const command of ["cat <<EOF\n… +12 lines", "npm run build && …", "echo a\n+ 3 more lines"]) {
       const part = { ...q, command, text: `Do you want to proceed? — ${command.replace(/\s+/g, " ")}` };
       none(card(part), part);
@@ -205,8 +205,8 @@ describe("the board for the phone", () => {
 
   it("offers no options that read the same once something was taken out", () => {
     const pick = (a: string, b: string) => only(state([blocked([{ title: "Which folder?", kind: "needs-you", choices: [{ label: a }, { label: b }] }])]));
-    expect(pick("/Users/mitra/one", "/Users/mitra/two").choices).toEqual([{ label: "one" }, { label: "two" }]);
-    const same = pick("/Users/mitra/one/web", "/Users/mitra/two/web");
+    expect(pick("/Users/somebody/one", "/Users/somebody/two").choices).toEqual([{ label: "one" }, { label: "two" }]);
+    const same = pick("/Users/somebody/one/web", "/Users/somebody/two/web");
     expect(same.choices).toBeUndefined();
     expect(same.text).toBe(true);
   });
@@ -227,7 +227,7 @@ describe("the board for the phone", () => {
   });
 
   it("says why a ready task waits for other computers, by their names and not their ids", () => {
-    const computers = [{ id: "d_x", name: "Mac Studio" }, { id: "d_y", name: "Air of /Users/mitra/desk" }, { id: "d_z" }];
+    const computers = [{ id: "d_x", name: "Mac Studio" }, { id: "d_y", name: "Air of /Users/somebody/desk" }, { id: "d_z" }];
     const away = { T1: [{ computer: "d_x", why: "limit" as const, until: "2026-01-15T14:00:00Z" }, { computer: "d_y", why: "off" as const }, { computer: "d_z", why: "main" as const }] };
     const s = state([], { away, computers });
     expect(task(s).away).toEqual([{ why: "limit", name: "Mac Studio", until: "2026-01-15T14:00:00.000Z" }, { why: "off", name: "Air of desk" }, { why: "main" }]);
@@ -369,9 +369,9 @@ describe("words that go into a document", () => {
   const text = (t: string, max = 1000) => words(t, max).text;
 
   it("cuts a path on the computer to its last part, and leaves other slashes alone", () => {
-    expect(text("Look at /Users/mitra/Documents/My\\ Project/src/a.ts:12, then `/Users/mitra/My Project/b.txt`.")).toBe("Look at a.ts:12, then `b.txt`.");
-    expect(text("cd ~/work/app && ls /tmp/x/y file:///Users/mitra/x/plan.md C:\\Users\\mitra\\x.txt")).toBe("cd app && ls y plan.md x.txt");
-    expect(text("/Users/mitra, /home/mitra/ and $HOME/.ssh/id_rsa")).toBe("~, ~ and id_rsa");
+    expect(text("Look at /Users/somebody/Documents/My\\ Project/src/a.ts:12, then `/Users/somebody/My Project/b.txt`.")).toBe("Look at a.ts:12, then `b.txt`.");
+    expect(text("cd ~/work/app && ls /tmp/x/y file:///Users/somebody/x/plan.md C:\\Users\\somebody\\x.txt")).toBe("cd app && ls y plan.md x.txt");
+    expect(text("/Users/somebody, /home/somebody/ and $HOME/.ssh/id_rsa")).toBe("~, ~ and id_rsa");
     for (const same of ["GET /api/signup, /home and https://x.com/home/settings", "packages/core/src/a.ts and src/home/x.ts", "and/or, ~5 minutes, T-01/T-02", "https://github.com/a/b/pull/4"]) expect(words(same, 1000)).toEqual({ text: same, whole: true });
   });
 

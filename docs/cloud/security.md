@@ -129,7 +129,7 @@ own key is a file of the same user. With a Developer ID certificate this is wort
 
 ## The hub
 
-- Go standard library only: no third-party code on the internet-facing part. Tests and `govulncheck` run locally: `npm run test:hub`, `npm run audit:hub` (no CI runners).
+- Go standard library only: no third-party code on the internet-facing part. Its tests run locally (`npm run test:hub`); `govulncheck` (`npm run audit:hub`) runs on every pull request too ([more](#keys-in-the-repository-and-known-holes)).
 - Runs as a static binary on a distroless, non-root image with a read-only root file system and no
   capabilities, behind Caddy (HTTPS). Only Caddy's ports are open to everyone. The way in to
   manage the server (SSH) is never left open to the internet; [Running the hub](deploy.md) says how to restrict it.
@@ -344,6 +344,45 @@ of devices, the commands of a device that was taken out, and projects that are m
 - **It stops at the limit of the computer** ([`computer.json`](protocol.md#the-limit-of-a-computer)), which no command changes. The limit is `full` until the person sets less.
 - **Looked at again with the button there: it stays off by default.** The reasons above hold as before, the person's own dialog on the phone is the only
   thing between a phone that was taken over and `full`, and turning it on once is a line in a file on the computer.
+
+## Keys in the repository, and known holes
+
+The repository is public, so a key in it is a key given away, also after it was taken out again.
+
+**Looked through on 24 December 2026**, on our own computer, with gitleaks 8.30.1, rules of our own and values hidden:
+
+| what | found |
+|------|-------|
+| the history of all branches and pull requests (565 commits, each version of each file, commit messages) | no key, token, password, signing key or `.env` |
+| the texts of the pull requests, and the logs and files of all 387 CI runs | none |
+| what is built: the Mac app, the release APK (not signed), the website | none; no source maps, and no folder of the computer they were built on |
+| the words in all 85 pictures there ever were (read by machine, small print not surely) | none; the codes of devices in them belong to try-outs, and such a code is no secret |
+
+What the tools marked was no secret each time: the test vectors' keys (made for them, used nowhere else), the control token the tests
+start their own server with, an example in a test and one in a guide, and in the logs commit numbers and data of tests.
+
+**On every pull request** (`.github/workflows/security.yml`; only reading rights, actions named by commit):
+
+- `npm run audit:secrets` looks through the branch's history and its files for keys, private keys as the app writes them, and files that hold
+  such; in the files also for home folders, addresses on the internet and addresses of our own servers. It says the rule, the file and the line, never the value.
+  What is no secret stands in an allowlist with its reason: `.gitleaks.toml`, `.github/gitleaks-files.toml`.
+  With made-up keys of eight kinds it was red each time, also for one that was taken out again in the next commit.
+- `npm run audit:hub` looks for known holes that the hub's code reaches. It also runs every Monday once this is on `main`, as holes are found in code that did not change.
+- GitHub's own scan for keys is on too, and refuses a push with one it knows.
+
+It does not find everything: a password that looks like a word, or a key in a picture, passes. When a real one is found: revoke it first, then take it out.
+
+**Known holes in what we use**, the same day:
+
+| where | result |
+|-------|--------|
+| what goes into the app (npm) | none |
+| tools for building and testing (npm) | none any more: `semver` 7.7.4 inside `electron-builder` was raised to 7.8.6 |
+| the hub (Go) | none with Go 1.27.5; 5 with 1.27.3, with which `hub/Dockerfile` does not build |
+| what goes into the Android app (172 packages) | none |
+| tools for building it (119 packages) | 6 packages inside Google's Android plugin 9.4.1: guava, commons-lang3, jose4j, jdom2, two of Bouncy Castle |
+
+The last six stay: they run only while we build, on our own files, and are not in the APK. They change with the Android plugin, and Kotlin 2.5.0 supports it up to 9.4.1.
 
 ## Not done yet
 

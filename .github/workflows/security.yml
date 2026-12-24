@@ -1,0 +1,51 @@
+name: Security
+
+# Keys and personal data in the repository, and known holes in what the hub is built from.
+# The versions of both tools are in package.json and scripts/audit-secrets.mjs; Go checks what it gets against its public
+# list of checksums. The actions are named by commit: a tag can be moved.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # New holes are found in code that did not change.
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          # The whole history: a key that was taken out again is still public.
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.27.x"
+          check-latest: true
+          cache: false
+      - run: npm run audit:secrets
+
+  hub:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          # The newest one, as hub/Dockerfile takes it.
+          go-version: "1.27.x"
+          check-latest: true
+          cache: false
+      - run: npm run audit:hub
