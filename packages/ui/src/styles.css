@@ -7033,6 +7033,10 @@ details.advanced[open] {
 .badge.computer-mark.off {
   border-style: dashed;
 }
+/* The name in it is the hub's word and may be long. */
+.lead-stranger {
+  max-width: 340px;
+}
 /* Changes to the shared plan that wait for the person: both versions beside each other. */
 .plan-note {
   cursor: pointer;
@@ -7254,9 +7258,18 @@ details.advanced[open] {
 }
 .cloud-sure {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 8px;
   flex: 1 0 100%;
+}
+/* With more to say than the question, the buttons go below it. */
+.cloud-devices .cloud-sure .grow:has(.block) {
+  flex-basis: 100%;
+}
+.cloud-sure .grow > .block {
+  margin-top: 4px;
 }
 .cloud-devices li:last-child {
   border-bottom: 0;

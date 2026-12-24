@@ -941,7 +941,9 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     manager.refuseElsewhere(key!, id);
     const node = options.away?.();
     if (!node) throw new HttpError(409, "This computer is not connected to your others.");
-    if (!runs().lead(key!).here) throw new HttpError(409, "Another computer manages this project now: send the task from there.");
+    const lead = runs().lead(key!);
+    if (lead.untrusted) throw new HttpError(409, "A computer that is not trusted here manages this project now: revoke it, or trust it again with its code if it is yours.");
+    if (!lead.here) throw new HttpError(409, "Another computer manages this project now: send the task from there.");
     send(ctx.res, 200, await node.sendAway(key!, id, typeof body.agent === "string" && body.agent ? body.agent : undefined));
   });
   // To a chat on another of the person's computers that asks something: an option by its place, or words.

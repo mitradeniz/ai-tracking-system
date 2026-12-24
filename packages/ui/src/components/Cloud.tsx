@@ -267,6 +267,7 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
           <span className="small">{t("cloud_trustBroken_how")}</span>
         </div>
       )}
+      <StrangerNote view={view} />
 
       {signs ? (
         <div className="cloud-code">
@@ -329,7 +330,7 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
       {others.length === 0 && (!view.error || view.listedAt) && <p className="small muted">{t("cloud_noDevices")}</p>}
       <ul className="cloud-devices">
         {others.map((d) => (
-          <DeviceRow key={d.kid} device={d} others={others} signs={signs} busy={busy} act={act} />
+          <DeviceRow key={d.kid} device={d} others={others} manages={strangersOf(view).find((s) => s.kid === d.kid)?.projects} listed={Boolean(view.listedAt)} signs={signs} busy={busy} act={act} />
         ))}
       </ul>
 
@@ -374,7 +375,31 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
   );
 }
 
+/** The devices to warn of. With a damaged list nobody is trusted: what to do then is said once, by that note. */
+const strangersOf = (view: CloudView) => (view.trustBroken ? [] : (view.strangers ?? []));
+
+/** A device that is not trusted here manages projects of this computer: what that means, and the two ways out of it. Once revoked it has them until its time runs out. */
+export function StrangerNote({ view }: { view: CloudView }) {
+  const { t } = useI18n();
+  return strangersOf(view).map((s) => (
+    <div key={s.kid} className="warn cloud-clock" role="alert">
+      <strong>{s.name ? t("cloud_stranger", { name: s.name, projects: s.projects.join(", ") }) : t("cloud_strangerUnknown", { projects: s.projects.join(", ") })}</strong>
+      <span className="small">{t(view.devices?.some((d) => d.kid === s.kid && d.state === "revoked") ? "cloud_stranger_out" : "cloud_stranger_how")}</span>
+    </div>
+  ));
+}
+
 const nameOf = (d: CloudDevice) => d.trusted?.name ?? d.name;
+
+/**
+ * The names of the computers that stay on the hub when the person only stops trusting a device: it, and those that go
+ * with it here. From there they can go on managing projects. "listed": the hub's list was read; without it any may be there.
+ */
+export function staysOnHub(d: CloudDevice, others: CloudDevice[], listed = true): string[] {
+  const goes = [d, ...others.filter((o) => o.kid !== d.kid && d.trusted?.with?.includes(o.kid))];
+  const computer = (o: CloudDevice) => o.kind === "node" || o.trusted?.computer || o.trusted?.unconfirmed;
+  return goes.filter((o) => computer(o) && (o.state === "active" || (!listed && o.state === "unlisted"))).map(nameOf);
+}
 
 /** The names of those that go with a device: by this computer's own list when it stops trusting it, by the hub's when it revokes it. */
 export function goAlong(what: "untrust" | "revoke", d: CloudDevice, others: CloudDevice[]): string[] {
@@ -391,17 +416,30 @@ export async function revokeDevice(calls: Pick<typeof api, "cloudRevoke">, d: Cl
   throw new Error(t("cloud_revokedRefused", { name, why: localError(r.error, t) }));
 }
 
-/** What is asked before a device goes, in place of its buttons. "along": the names of those that go with it. */
-export function SureOut({ what, along, busy, onYes, onNo }: { what: "untrust" | "revoke"; along: string[]; busy: boolean; onYes: () => void; onNo: () => void }) {
+/**
+ * What is asked before a device goes, in place of its buttons. "along": the names of those that go with it. "stays": the
+ * computers that would stay on the hub (staysOnHub); "onRevoke" goes on to revoking instead, which asks for itself.
+ */
+export function SureOut({ what, along, stays = [], busy, onYes, onNo, onRevoke }: { what: "untrust" | "revoke"; along: string[]; stays?: string[]; busy: boolean; onYes: () => void; onNo: () => void; onRevoke?: () => void }) {
   const { t } = useI18n();
   return (
     <span className="cloud-sure">
       <span className="small grow">
         {t(what === "revoke" ? "cloud_sureRevoke" : "cloud_sureUntrust")}
         {along.length > 0 && <strong className="block">{t(what === "revoke" ? "cloud_revokeWith" : "cloud_untrustWith", { names: along.join(", ") })}</strong>}
+        {stays.length > 0 && (
+          <span className="block">
+            {t("cloud_untrustStays", { names: stays.join(", ") })} {t(onRevoke ? "cloud_untrustStays_offer" : "cloud_untrustStays_where")}
+          </span>
+        )}
       </span>
+      {stays.length > 0 && onRevoke && (
+        <button className="btn tiny primary" disabled={busy} onClick={onRevoke}>
+          {t("cloud_untrustRevoke")}
+        </button>
+      )}
       <button className="btn tiny danger" disabled={busy} onClick={onYes}>
-        {t("cloud_yes")}
+        {t(stays.length > 0 ? "cloud_untrustOnly" : "cloud_yes")}
       </button>
       <button className="btn tiny" onClick={onNo}>
         {t("cancel")}
@@ -410,11 +448,13 @@ export function SureOut({ what, along, busy, onYes, onNo }: { what: "untrust" | 
   );
 }
 
-function DeviceRow({ device: d, others, signs, busy, act }: { device: CloudDevice; others: CloudDevice[]; signs: boolean; busy: boolean; act: Act }) {
+/** "manages": the projects that it manages now, although it is not trusted here. "listed": the hub's list was read. */
+function DeviceRow({ device: d, others, manages, listed, signs, busy, act }: { device: CloudDevice; others: CloudDevice[]; manages?: string[]; listed: boolean; signs: boolean; busy: boolean; act: Act }) {
   const { t } = useI18n();
   // Taking a device out asks once more, in place.
   const [sure, setSure] = useState<"untrust" | "revoke" | null>(null);
   const name = nameOf(d);
+  const stays = sure === "untrust" ? staysOnHub(d, others, listed) : [];
   const kind = t(d.kind === "node" ? "cloud_kind_node" : d.kind === "browser" ? "cloud_kind_browser" : "cloud_kind_app");
   const state = d.state === "revoked" ? t("cloud_state_revoked") : d.state === "pending" ? t("cloud_state_pending") : d.trusted ? t("cloud_state_trusted") : t("cloud_state_untrusted");
   return (
@@ -424,15 +464,18 @@ function DeviceRow({ device: d, others, signs, busy, act }: { device: CloudDevic
         {d.state === "active" && d.trusted && <span className="pill cloud-approved">✓ {t("cloud_state_approved")}</span>}
         <span className="small muted block">
           {state}
-          {d.trusted && d.trusted.by !== "you" ? ` · ${t("cloud_by", { name: d.trusted.by })}` : ""}
+          {d.trusted?.by && d.trusted.by !== "you" ? ` · ${t("cloud_by", { name: d.trusted.by })}` : ""}
           {d.trusted?.strong ? " · Face ID" : ""}
         </span>
         {d.trusted?.unconfirmed && d.state === "active" && <span className="small muted block">{t("cloud_unconfirmed")}</span>}
+        {manages && <span className="small warn-text block">⚠ {t("cloud_managesNow", { projects: manages.join(", ") })}</span>}
       </span>
       {sure ? (
         <SureOut
           what={sure}
           along={goAlong(sure, d, others)}
+          stays={stays}
+          onRevoke={signs && d.state !== "revoked" ? () => setSure("revoke") : undefined}
           busy={busy}
           onNo={() => setSure(null)}
           onYes={() =>
@@ -440,7 +483,7 @@ function DeviceRow({ device: d, others, signs, busy, act }: { device: CloudDevic
               setSure(null);
               if (sure === "revoke") return revokeDevice(api, d, t);
               await api.cloudUntrust(d.kid);
-              return t("cloud_untrusted", { name });
+              return t(stays.length > 0 ? "cloud_untrustedStays" : "cloud_untrusted", { name });
             })
           }
         />
@@ -463,16 +506,22 @@ function DeviceRow({ device: d, others, signs, busy, act }: { device: CloudDevic
 }
 
 /**
- * In the header: when another computer manages the project, why nothing starts here by itself; and when some of what
- * another one did is missing, that the board may be behind.
+ * In the header: when another computer manages the project, why nothing starts here by itself; when that one is not trusted
+ * here, a warning that opens the devices, where the person can end it; and when some of what another one did is missing,
+ * that the board may be behind.
  */
-export function LeadNote({ model }: { model: Model }) {
+export function LeadNote({ model, onOpen }: { model: Model; onOpen: () => void }) {
   const { t } = useI18n();
   const lead = model.runners?.lead;
   const missing = (model.runners?.computers ?? []).filter((c) => c.missing).map((c) => computerOf(model, c.id, t)!.name);
   return (
     <>
-      {lead && !lead.here && (
+      {lead?.untrusted && (
+        <button className="count needs-you lead-stranger" title={t("cloud_leadStrangerHint")} onClick={onOpen}>
+          ⚠ <span className="ellipsis">{lead.name ? t("cloud_leadStranger", { name: lead.name }) : t("cloud_leadStrangerUnknown")}</span>
+        </button>
+      )}
+      {lead && !lead.here && !lead.untrusted && (
         <span className="count lead-note" title={t("cloud_leadNoteHint")}>
           ☁ {lead.name ? t("cloud_leadNote", { name: lead.name }) : t("cloud_leadUnknown")}
         </span>

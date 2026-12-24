@@ -66,6 +66,9 @@ Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the wo
    the app gets onto the phone: [mobile/README.md](../../mobile/README.md#on-your-own-phone).
    If the hub says that too many devices wait for approval, strangers have taken the places: let the new device register
    from a network where one of yours is connected to the hub (at home, a phone on the Wi-Fi). There it always finds one.
+8. **A computer you no longer use**: take it out with *Revoke* (Settings → Cloud, or `aitrack cloud revoke <id>`). *Stop trusting* alone
+   leaves it on the hub, where it can go on managing your shared projects, and then nothing starts by itself on your other computers. The
+   app says so and offers to revoke it too.
 
 Steps 1, 5 and 6 were run on 23 December 2026 on a fresh Ubuntu 24.04 in a container, with a certificate of its own
 in place of a public one: under 4 minutes to a hub that answers, and the update (below) in half a minute.

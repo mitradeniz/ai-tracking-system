@@ -212,7 +212,7 @@ describe.skipIf(!go)("Settings → Cloud", () => {
 
   it("looks again as soon as the node has found the hub again, but not when the node was there all along", async () => {
     const node = { connected: false };
-    const admin = new CloudAdmin(path.join(dir, "mac"), { node: () => ({ status: () => node, session: app.cloud!.session }) as unknown as CloudNode, restart: async () => undefined });
+    const admin = new CloudAdmin(path.join(dir, "mac"), { node: () => ({ status: () => node, strangers: () => [], session: app.cloud!.session }) as unknown as CloudNode, restart: async () => undefined });
     admin.times.pause = 60_000;
     between.state.mode = "down";
     expect((await admin.view()).problem).toBe("unreachable");
