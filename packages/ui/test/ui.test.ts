@@ -749,6 +749,8 @@ describe("refused steps and decisions", () => {
     const left = { ...manager, left: [{ task: "T1", message: "Which red is yours to say." }] };
     expect(needsYou(model({ asks: plain }), tr).has("T1")).toBe(false);
     expect(managerAnswersThere(model({ asks: plain }), "T1")).toBe(true);
+    // Its card says what is asked all the same.
+    expect(cardNote(model({ asks: plain }), model({ asks: plain }).snap.get("T1")!, tr)).toBe("Soruyor: Red or orange?");
     expect(waitingForYou(model({ asks: plain }), [], manager.settings as never, tr).map((w) => w.task)).not.toContain("T1");
     expect(needsYou(model({ asks: plain, manager: left }), tr).get("T1")).toBe("Which red is yours to say.");
     expect(waitingForYou(model({ asks: plain }), [], manager.settings as never, tr, left.left).find((w) => w.task === "T1")).toMatchObject({ message: "Which red is yours to say.", what: "Red or orange?" });
