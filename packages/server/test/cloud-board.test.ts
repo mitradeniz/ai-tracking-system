@@ -31,12 +31,12 @@ const colour: TaskIssue = { title: "Red or orange?", detail: "Both are in the to
 const blocked = (issues: TaskIssue[], extra: Partial<TrackEvent> = {}): Ev => ({ type: "blocked", reason: "Red or orange?", message: "The form works.", source: "runner", issues, ...extra });
 
 /** The state after these events of T1 (a minute apart), with the app's own state as asked. */
-function state(events: Ev[], more: { chats?: Record<string, object>; manager?: object; log?: object[]; left?: object[]; runs?: object[]; windows?: object[]; settings?: object; asks?: WindowQuestion; allow?: BoardState["allow"] } = {}): BoardState {
+function state(events: Ev[], more: { chats?: Record<string, object>; manager?: object; log?: object[]; left?: object[]; runs?: object[]; windows?: object[]; settings?: object; away?: BoardState["runners"]["away"]; computers?: BoardState["runners"]["computers"]; asks?: WindowQuestion; allow?: BoardState["allow"] } = {}): BoardState {
   const all = events.map((e, i) => ({ id: `e${i}`, ts: at(i), task: "T1", agent: "a", source: "runner", ...e })) as TrackEvent[];
   return {
     project,
     board: computeBoard(project, all),
-    runners: { settings: { chats: more.chats ?? { a: { provider: "codex", sessionId: "s1" }, b: { provider: "claude" } }, ...more.settings }, runs: more.runs ?? [], windows: more.windows ?? [] } as unknown as BoardState["runners"],
+    runners: { settings: { chats: more.chats ?? { a: { provider: "codex", sessionId: "s1" }, b: { provider: "claude" } }, ...more.settings }, runs: more.runs ?? [], windows: more.windows ?? [], ...(more.away && { away: more.away }), ...(more.computers && { computers: more.computers }) } as unknown as BoardState["runners"],
     manager: { settings: { enabled: false, ...more.manager }, log: more.log ?? [], left: more.left ?? [] } as unknown as BoardState["manager"],
     ...(more.asks && { windowAsks: (agent: string) => (agent === "a" ? more.asks : undefined) }),
     ...(more.allow && { allow: more.allow }),
@@ -223,6 +223,30 @@ describe("the board for the phone", () => {
       const free = state([...events, { type: "reopened", source: "ui" }]);
       expect(task(free).computer).toBeUndefined();
       expect(task(free).can).toContain("task.run");
+    }
+  });
+
+  it("says why a ready task waits for other computers, by their names and not their ids", () => {
+    const computers = [{ id: "d_x", name: "Mac Studio" }, { id: "d_y", name: "Air of /Users/mitra/desk" }, { id: "d_z" }];
+    const away = { T1: [{ computer: "d_x", why: "limit" as const, until: "2026-01-15T14:00:00Z" }, { computer: "d_y", why: "off" as const }, { computer: "d_z", why: "main" as const }] };
+    const s = state([], { away, computers });
+    expect(task(s).away).toEqual([{ why: "limit", name: "Mac Studio", until: "2026-01-15T14:00:00.000Z" }, { why: "off", name: "Air of desk" }, { why: "main" }]);
+    // It can still be begun here, or held back.
+    expect(task(s).can).toEqual(["task.run", "task.later"]);
+    expect(JSON.stringify(doc(s))).not.toContain("d_x");
+    expect(readPhoneBoard(JSON.parse(JSON.stringify(doc(s))))).toEqual(doc(s));
+    // The others have no such field, nor has one that is not ready any more.
+    for (const id of ["T2", "T3"]) expect(task(s, id)).not.toHaveProperty("away");
+    expect(task(state([{ type: "started" }], { away, computers }))).not.toHaveProperty("away");
+    expect(task(state([], { away: { T1: [] } }))).not.toHaveProperty("away");
+    const many = Array.from({ length: 30 }, () => ({ computer: "d_x", why: "busy" as const }));
+    expect(task(state([], { away: { T1: many }, computers })).away).toHaveLength(PHONE_LIMITS.away);
+  });
+
+  it("offers nothing for a task that was sent to another computer, until it is known what became of it", () => {
+    for (const why of ["asked", "sent"] as const) {
+      const t = task(state([], { away: { T1: [{ computer: "d_x", why }] }, computers: [{ id: "d_x", name: "Mac Studio" }] }));
+      expect([t.away, t.can]).toEqual([[{ why, name: "Mac Studio" }], undefined]);
     }
   });
 

@@ -17,6 +17,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
+import com.aitrackingsystem.shared.AwayWait
+import com.aitrackingsystem.shared.AwayWhy
 import com.aitrackingsystem.shared.BoardTask
 import com.aitrackingsystem.shared.ProjectView
 import com.aitrackingsystem.shared.Reason
@@ -54,6 +56,7 @@ fun TaskScreen(view: ProjectView, task: BoardTask, state: UiState, desk: Desk) =
     task.later?.let { l -> epochMs(l.at)?.let { Fact(stringResource(Res.string.task_held), listOfNotNull(clockText(it), l.note).joinToString("\n")) } }
     // A question says it already.
     if (task.reason != null && asks.none { it.question == task.reason }) Fact(stringResource(Res.string.task_reason), reasonText(task.reason!!))
+    if (task.away.isNotEmpty()) Fact(stringResource(Res.string.task_elsewhere), *task.away.map { awayText(it) }.toTypedArray())
     if (task.waitsFor.isNotEmpty()) Fact(stringResource(Res.string.task_waits_for), task.waitsFor.joinToString("\n") { id -> listOfNotNull(id, board?.tasks?.find { it.id == id }?.title).joinToString(" · ") })
     task.last?.let { Fact(stringResource(Res.string.task_last), it) }
     task.at?.let { epochMs(it) }?.let { Small(stringResource(Res.string.task_changed, ago(it))) }
@@ -100,10 +103,39 @@ fun reasonWords(text: String): Pair<StringResource?, List<Any>> = when (val r = 
     is Reason.Own -> null to emptyList()
 }
 
+/** Why a ready task waits for another computer. "short": for the task's line in the list. */
 @Composable
-private fun Fact(name: String, text: String) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+fun awayText(a: AwayWait, short: Boolean = false): String {
+    val until = a.until?.takeIf { it > LocalNow.current }
+    val name = a.name ?: stringResource(Res.string.elsewhere_other)
+    return stringResource(awayWords(a.why, until != null, short), *listOfNotNull(name, until?.let(::clockText).takeIf { a.why == AwayWhy.Limit }).toTypedArray())
+}
+
+private fun awayWords(why: AwayWhy?, timed: Boolean, short: Boolean): StringResource = when (why) {
+    AwayWhy.Setup -> if (short) Res.string.elsewhere_setup_short else Res.string.elsewhere_setup
+    AwayWhy.Auto -> if (short) Res.string.elsewhere_auto_short else Res.string.elsewhere_auto
+    AwayWhy.Busy -> if (short) Res.string.elsewhere_busy_short else Res.string.elsewhere_busy
+    AwayWhy.Full -> if (short) Res.string.elsewhere_full_short else Res.string.elsewhere_full
+    // Without a time, or with one that is over: the limit alone.
+    AwayWhy.Limit -> if (timed) (if (short) Res.string.elsewhere_limit_short else Res.string.elsewhere_limit) else if (short) Res.string.elsewhere_limit_open_short else Res.string.elsewhere_limit_open
+    AwayWhy.Access -> if (short) Res.string.elsewhere_access_short else Res.string.elsewhere_access
+    AwayWhy.Main -> if (short) Res.string.elsewhere_main_short else Res.string.elsewhere_main
+    AwayWhy.Apart -> if (short) Res.string.elsewhere_apart_short else Res.string.elsewhere_apart
+    AwayWhy.Failed -> if (short) Res.string.elsewhere_failed_short else Res.string.elsewhere_failed
+    AwayWhy.Asked -> if (short) Res.string.elsewhere_asked_short else Res.string.elsewhere_asked
+    AwayWhy.Sent -> if (short) Res.string.elsewhere_sent_short else Res.string.elsewhere_sent
+    AwayWhy.Off -> if (short) Res.string.elsewhere_off_short else Res.string.elsewhere_off
+    AwayWhy.Refused -> if (short) Res.string.elsewhere_refused_short else Res.string.elsewhere_refused
+    AwayWhy.Old -> if (short) Res.string.elsewhere_old_short else Res.string.elsewhere_old
+    AwayWhy.Hub -> if (short) Res.string.elsewhere_hub_short else Res.string.elsewhere_hub
+    // From a later version of the computer's app.
+    null -> if (short) Res.string.elsewhere_unknown_short else Res.string.elsewhere_unknown
+}
+
+@Composable
+private fun Fact(name: String, vararg texts: String) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
     Small(name)
-    Text(text)
+    for (text in texts) Text(text)
 }
 
 /** A field with its button. What is written stays until the computer took it. */

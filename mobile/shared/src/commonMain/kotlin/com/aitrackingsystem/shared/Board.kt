@@ -1,6 +1,7 @@
 package com.aitrackingsystem.shared
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -72,11 +73,22 @@ data class BoardTask(
     val later: Later? = null,
     /** The computer its chat is on, when that is not the one that wrote the board. */
     val computer: String? = null,
+    /** Why it is ready and waits for another computer, one for each. Empty: it does not, or this computer cannot say so. */
+    @Transient val away: List<AwayWait> = emptyList(),
     /** The commands that do something for it now. Null: a computer from before they were told, which writes no "waiting" either. */
     val can: Set<String>? = null,
 ) {
     fun can(action: String): Boolean = can?.contains(action) ?: (action == "task.handBack" && (status == "blocked" || status == "review"))
 }
+
+/** Why a computer does not take a ready task (AWAY_WHY in packages/core/src/computers.ts). */
+enum class AwayWhy(val wire: String) {
+    Setup("setup"), Auto("auto"), Busy("busy"), Full("full"), Limit("limit"), Access("access"), Main("main"), Apart("apart"),
+    Failed("failed"), Asked("asked"), Sent("sent"), Off("off"), Refused("refused"), Old("old"), Hub("hub")
+}
+
+/** One computer that a ready task waits for. "why" null: a reason this version does not know. "until": epoch ms. */
+data class AwayWait(val why: AwayWhy?, val name: String? = null, val until: Long? = null)
 
 /** Held back until a time. */
 @Serializable
@@ -167,7 +179,13 @@ private fun readChat(e: JsonElement): BoardChat {
 private fun readTask(e: JsonElement): BoardTask? {
     val t = json.decodeFromJsonElement<BoardTask>(e)
     if (!taskId.matches(t.id) || (t.at != null && epochMs(t.at) == null) || (t.later != null && epochMs(t.later.at) == null)) return null
-    return t.copy(can = t.can?.intersect(TASK_ACTIONS), reason = seen(t.reason))
+    // Read on its own: one that cannot be read does not take the task with it.
+    return t.copy(can = t.can?.intersect(TASK_ACTIONS), reason = seen(t.reason), away = readable((e as JsonObject)["away"], ::readAway).orEmpty())
+}
+
+private fun readAway(e: JsonElement): AwayWait? {
+    val o = e as? JsonObject ?: return null
+    return AwayWait(word(o["why"])?.let { w -> AwayWhy.entries.find { it.wire == w } }, seen(word(o["name"])), word(o["until"])?.let(::epochMs))
 }
 
 @Serializable
