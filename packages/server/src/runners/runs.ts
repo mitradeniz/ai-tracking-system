@@ -276,6 +276,12 @@ const QUESTION_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
 
 /** What a task whose window is gone waits for. */
 const WINDOW_GONE = "Reply to go on (a new window continues the same conversation), send it again, or settle it if its work is done.";
+/** The note on a task whose window ended by itself and was opened again: the start of it tells one from another note. */
+export const OPENED_AGAIN = "Its session ended by itself while it was at work, and its window was still there: the tracker opened a new window on the same conversation";
+/** A chat's window is opened again by itself once in this time; the next time its task waits. */
+const OPEN_AGAIN_MS = 3600_000;
+const GO_ON_AGAIN =
+  "The session in your Terminal window ended by itself while you were at work on this task, and this is a new window on the same conversation. Go on where you stopped. What ran in that session, also in the background, has ended with it: look at what is done before you repeat a step. Report with the aitrack-report block when you are done or need something.";
 /** A window that ends sooner than this after it opened tells what it showed last. */
 const EARLY_END_MS = 120_000;
 /** How long after a window ended the next one opens, while Terminal closes the ended one. */
@@ -482,6 +488,7 @@ export function runnerPreamble(taskId: string, runner: ChatRunner, language = "E
     `- If your permissions or the sandbox refuse a step, do not stop for it: find another way or finish the rest without it, and list it under "issues" with "permission" (see PERMISSIONS below) so the person can allow it for you. Do not ask the person to run it for you.`,
     `- Report status "blocked" only for what you cannot decide or do yourself: a choice between real alternatives, or something only a person can do. Put one clear question in ${language} in "reason", and give each decision as one "needs-you" issue with "choices", your recommendation first.`,
     `- If you cannot go on until another task of the plan is done (its code merged, its contract written), do not ask the person to send this task again. Report status "blocked" with "waitingFor": ["<task id>"] and a one-line "reason"; do not add an issue for the wait. The tracker sends this task back to you, in this conversation, when those tasks are done; meanwhile it may give you other tasks here, so leave your work committed or written down before you report.`,
+    `- End only processes you started yourself, by their process id (kill <pid>). Never by a pattern or a name (pkill, pkill -f, killall): the other chats and this app run on this computer too, a chat's command line holds the text of its task, and a pattern ends them with yours.`,
     `- List anything that failed, was skipped or is missing under "issues" in the report, with a plain ${language} title, what is needed, and a prompt that would fix it.`,
   ];
   if (runner.unattended) {
@@ -1878,6 +1885,7 @@ export class RunManager extends EventEmitter {
       return;
     }
     w.refuseUntil = undefined;
+    w.endAsked = undefined;
     const before = this.runs.get(w.current);
     if (before && before.id !== run.id && (before.state === "terminal" || before.state === "waiting")) {
       before.state = "finished";
@@ -2019,7 +2027,10 @@ export class RunManager extends EventEmitter {
           await this.openTerminal(w.app ?? "Terminal", this.terminals.file(w.run, "command")).catch((e) => this.note(w, `⚠ Could not open it again: ${(e as Error).message}`));
           continue;
         }
-        const ended = w.closing ? null : { never: this.terminals.neverStarted(w), lived: Date.now() - Date.parse(w.openedAt), ...this.terminals.ending(w) };
+        // Whether its window still stands decides if it is opened again: its relay is asking Terminal.
+        const stands = w.closing ? undefined : this.terminals.stands(w);
+        if (stands === "waiting") continue;
+        const ended = w.closing ? null : { stands: stands === true, never: this.terminals.neverStarted(w), lived: Date.now() - Date.parse(w.openedAt), ...this.terminals.ending(w) };
         this.terminals.drop(w);
         const run = this.runs.get(w.current);
         if (run && (run.state === "terminal" || run.state === "waiting")) {
@@ -2151,29 +2162,69 @@ export class RunManager extends EventEmitter {
    * waits with why, so the person or the manager sends it on (a reply opens a new window on the same
    * conversation) instead of it staying "in progress" with nobody on it. A window that ended in its
    * first minutes also tells what it showed last.
+   *
+   * When the session ended by itself and its own window still stands, nobody closed it: it goes on in a new
+   * window at once, but once an hour at most. Not when the tracker was asked to end or stop it, and not when
+   * Claude Code ended in order (code 0: /exit).
    */
-  private async windowEnded(w: LiveWindow, ended: { never: boolean; lived: number; code?: number; last: string[] }): Promise<void> {
+  private async windowEnded(w: LiveWindow, ended: { stands: boolean; never: boolean; lived: number; code?: number; last: string[] }): Promise<void> {
     let status: string | undefined;
+    let again: "yes" | "no" | "twice" = "no";
     try {
-      status = this.manager.context(w.key).board.byId.get(w.task)?.status;
+      const { board } = this.manager.context(w.key);
+      const view = board.byId.get(w.task);
+      status = view?.status;
+      const onIt = view?.runtime.agent === w.agent && !heldElsewhere(view.runtime);
+      // Meanwhile a message opened its next window, or its task went to another chat.
+      if (w.endedAt !== undefined && (this.terminals.of(w.key, w.agent) || this.activeFor(w.key, w.agent) || !onIt)) return;
+      const byItself = ended.stands && ended.code !== undefined && ended.code !== 0 && !w.endAsked && !this.held.has(`${w.key}:${w.agent}`);
+      if (byItself && onIt && opensInTerminal(this.store.chat(w.key, w.agent))) {
+        const since = Date.now() - OPEN_AGAIN_MS;
+        const before = board.tasks.some((t) => t.runtime.history.some((e) => e.type === "note" && e.source === "runner" && e.agent === w.agent && e.message?.startsWith(OPENED_AGAIN) && Date.parse(e.ts) > since));
+        again = before ? "twice" : "yes";
+      }
     } catch {
       return;
     }
     const early = ended.lived < EARLY_END_MS;
     const shown = ended.last.length ? ` It showed last: ${clip(ended.last.join(" / "), 600)}` : "";
-    const how = ended.never
+    let how = ended.never
       ? `${w.app ?? "Terminal"} did not start its window, also when it was opened once more.`
       : early
         ? `Its Terminal window ended ${Math.round(ended.lived / 1000)} s after it opened${ended.code !== undefined ? ` (Claude Code ended with code ${ended.code})` : ""}, before it reported.${shown}`
-        : `Its Terminal window closed while it was at work on it, before it reported.`;
+        : ended.stands
+          ? `The session in its Terminal window ended while it was at work on it${ended.code !== undefined ? ` (Claude Code ended with code ${ended.code})` : ""}, before it reported.`
+          : `Its Terminal window closed while it was at work on it, before it reported.`;
     try {
       if (status === "dispatched" || status === "in_progress") {
+        if (again === "yes") {
+          await this.manager.addEvent(w.key, { type: "note", task: w.task, agent: w.agent, message: `${OPENED_AGAIN}. ${how}` }, "runner");
+          // Not waited for: it opens a few seconds later, and the other windows are looked at meanwhile.
+          void this.openAgain(w, how).catch((e) => this.emit("warning", e));
+          return;
+        }
+        if (again === "twice") how = `${how.replace(/([^.!?…])$/, "$1.")} It was opened again by itself less than an hour ago, so not once more.`;
         await this.manager.addEvent(w.key, { type: "blocked", task: w.task, agent: w.agent, reason: `${how} ${WINDOW_GONE}` }, "runner");
       } else if (early) {
         await this.manager.addEvent(w.key, { type: "note", task: w.task, agent: w.agent, message: how }, "runner");
       }
     } catch {
       // The project is no longer open.
+    }
+  }
+
+  /** Goes on with the task of a window that ended by itself, in a new one; its task waits when that does not work. */
+  private async openAgain(w: LiveWindow, how: string): Promise<void> {
+    // Stopped in this very moment: that has its say on the task.
+    if (w.endAsked || w.closing || this.held.has(`${w.key}:${w.agent}`)) return;
+    try {
+      await this.reply(w.key, w.agent, GO_ON_AGAIN, w.task, { auto: true });
+    } catch (e) {
+      // A message came first: it opened the window.
+      if (this.closed || this.terminals.of(w.key, w.agent) || this.activeFor(w.key, w.agent)) return;
+      const view = this.manager.context(w.key).board.byId.get(w.task);
+      if (view?.runtime.agent !== w.agent || (view.status !== "dispatched" && view.status !== "in_progress")) return;
+      await this.manager.addEvent(w.key, { type: "blocked", task: w.task, agent: w.agent, reason: `${how} It could not be opened again: ${clip((e as Error).message, 300)} ${WINDOW_GONE}` }, "runner");
     }
   }
 
@@ -2523,7 +2574,12 @@ export class RunManager extends EventEmitter {
 
   async closeWindow(key: string, agent: string, options: { byPerson?: boolean } = {}): Promise<boolean> {
     const w = this.terminals.of(key, agent);
-    if (!w) return false;
+    if (!w) {
+      // Its session has just ended by itself: it is not opened again.
+      const last = this.terminals.justEnded(key, agent);
+      if (last) last.endAsked = true;
+      return false;
+    }
     this.note(w, "■ The window's session was ended from the tracker.");
     const gone = await this.endWindow(w);
     if (gone && options.byPerson) {
@@ -2856,7 +2912,7 @@ export class RunManager extends EventEmitter {
     }
     // A run in a Terminal window: its window's session ends.
     if (run.inTerminal) {
-      const w = this.terminals.of(run.key, run.agent);
+      const w = this.terminals.of(run.key, run.agent) ?? this.terminals.justEnded(run.key, run.agent);
       if (w && w.current === run.id) this.stopWindow(w, note);
       return this.summary(run);
     }

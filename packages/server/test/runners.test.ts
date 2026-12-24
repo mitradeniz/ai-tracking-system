@@ -9,7 +9,7 @@ import { ProjectFileSchema, serializeProject } from "@aitrack/core";
 import { startServer, type RunningServer } from "../src/index.ts";
 import type { DetectedProvider } from "../src/runners/env.ts";
 import { clearAutoModeCache, helpHasAutoMode, parseAgyModels, parseCodexModels, parseCopilotModels, parseCursorModels } from "../src/runners/env.ts";
-import { claudeMemoryDir, conversationUsage, runUsage, watchesInBackground } from "../src/runners/runs.ts";
+import { claudeMemoryDir, conversationUsage, OPENED_AGAIN, runnerPreamble, runUsage, watchesInBackground } from "../src/runners/runs.ts";
 import { idleNotice, normalizeHook, watchOf } from "../src/runners/hooks.ts";
 import { normalizeRunner, RunnerStore } from "../src/runners/store.ts";
 import { sweepTempFiles, writeFileAtomic } from "../src/store.ts";
@@ -3696,6 +3696,137 @@ describe("Terminal runs (computer use)", () => {
     expect((await call("GET", `/api/projects/${key}/runners`)).json.windows).toEqual([]);
   });
 
+  /** A chat's window at work on T3 whose session ends as told: what its relay says of its window, and Claude Code's code. */
+  async function endsAtWork(opened: { file: string; script: string }[], says: { window?: string; code?: number }, act?: (ctl: string) => Promise<unknown>): Promise<string> {
+    const at = opened.length;
+    const { file, script } = opened[at - 1]!;
+    const session = /'--(?:session-id|resume)' '([^']+)'/.exec(script)![1]!;
+    const relay = await fakeRelay(file);
+    await writeFile(`${relay.ctl}.window`, "id 4711");
+    await until(() => running.runs.terminals.of(key, "b")?.relay === true);
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await waitFor("T3", "in_progress");
+    if (says.code !== undefined) await writeFile(`${relay.ctl}.exit`, String(says.code));
+    process.kill(relay.pid, "SIGKILL");
+    await act?.(relay.ctl);
+    // Its relay asks Terminal meanwhile: nothing is decided yet.
+    if (says.window) {
+      await until(() => running.runs.terminals.justEnded(key, "b") !== undefined || running.runs.terminals.of(key, "b") !== undefined);
+      expect(opened).toHaveLength(at);
+      await writeFile(`${relay.ctl}.window`, says.window);
+    }
+    return session;
+  }
+  const task3 = async () => (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+
+  it("opens a chat's window again by itself when its session ended and the window still stands, once an hour", { timeout: 30000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const session = await endsAtWork(opened, { window: "open", code: 129 });
+    // A new window on the same conversation, told what happened; nobody was asked.
+    await until(() => opened.length === 2, 8000);
+    expect(opened[1]!.script).toContain(`'--resume' '${session}'`);
+    expect(await readFile(opened[1]!.file.replace(/command$/, "prompt"), "utf8")).toMatch(/ended by itself while you were at work on this task[^]*Go on where you stopped/);
+    expect(["dispatched", "in_progress"]).toContain(await statusOf("T3"));
+    const events = (await call("GET", `/api/projects/${key}`)).json.events as { task: string; type: string; message?: string }[];
+    expect(events.filter((e) => e.task === "T3" && e.message?.startsWith(OPENED_AGAIN))).toHaveLength(1);
+    expect(events.some((e) => e.task === "T3" && e.type === "blocked")).toBe(false);
+    // The second time within an hour its task waits, with why.
+    await endsAtWork(opened, { window: "open", code: 143 });
+    await waitFor("T3", "blocked", 8000);
+    expect((await task3()).reason).toMatch(/ended with code 143[^]*opened again by itself less than an hour ago, so not once more\. Reply to go on/);
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(opened).toHaveLength(2);
+    // An hour later it would open again.
+    await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "go on", task: "T3" });
+    await until(() => opened.length === 3, 8000);
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => performance.timeOrigin + performance.now() + 3601_000);
+    try {
+      await endsAtWork(opened, { window: "open", code: 1 });
+      await until(() => opened.length === 4, 8000);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each([
+    ["the person closed the window", { window: "closed", code: 129 }],
+    ["Terminal did not say whether it stands", { window: "unknown", code: 129 }],
+    ["Claude Code was left in order (/exit)", { window: "open", code: 0 }],
+  ])("does not open a window again by itself when %s", { timeout: 20000 }, async (_why, says) => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    await endsAtWork(opened, says);
+    await waitFor("T3", "blocked", 8000);
+    expect((await task3()).reason).toContain("Reply to go on");
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(opened).toHaveLength(1);
+  });
+
+  it("does not open a window again that was stopped or closed from the app, also in the moment after its session ended", { timeout: 40000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    let res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const windows = running.runs.terminals;
+    const stays = async (count: number) => {
+      await waitFor("T3", "blocked", 8000);
+      await new Promise((r) => setTimeout(r, 1500));
+      expect(opened).toHaveLength(count);
+      expect(windows.list()).toEqual([]);
+    };
+    // Stopped while its relay still asks Terminal.
+    const run = res.json.id as string;
+    await endsAtWork(opened, { window: "open", code: 129 }, async () => {
+      await until(() => windows.justEnded(key, "b") !== undefined);
+      running.runs.stop(run);
+    });
+    await stays(1);
+    // Closed from the app in that moment.
+    await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "go on", task: "T3" });
+    await until(() => opened.length === 2, 8000);
+    await endsAtWork(opened, { window: "open", code: 129 }, async () => {
+      await until(() => windows.justEnded(key, "b") !== undefined);
+      await call("POST", `/api/projects/${key}/agents/b/window/close`, {});
+    });
+    await stays(2);
+    // Asked to end, which it did only after the tracker had given up waiting, and after the app started again.
+    await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "go on", task: "T3" });
+    await until(() => opened.length === 3, 8000);
+    const w = windows.of(key, "b")!;
+    await endsAtWork(opened, { window: "open", code: 129 }, async (ctl) => {
+      expect(w.endAsked).toBeUndefined();
+      // It does not end when it is told to.
+      const late = spawn("/bin/sh", ["-c", "trap '' TERM; echo on; exec sleep 60"], { stdio: ["ignore", "pipe", "ignore"] });
+      sleepers.push(late);
+      await new Promise((r) => late.stdout.once("data", r));
+      await writeFile(`${ctl}.pid`, String(late.pid));
+      expect(await windows.close(w, 300)).toBe(false);
+      expect(w.closing).toBeUndefined();
+      expect(JSON.parse(readFileSync(`${ctl}.json`, "utf8")).endAsked).toBe(true);
+      late.kill("SIGKILL");
+    });
+    await stays(3);
+  });
+
+  it("leaves a task alone that a message took on while its window's relay still asked Terminal", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    await endsAtWork(opened, { code: 129 });
+    await until(() => running.runs.terminals.justEnded(key, "b") !== undefined);
+    const first = running.runs.terminals.justEnded(key, "b")!;
+    await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "go on", task: "T3" });
+    await until(() => opened.length === 2, 8000);
+    await writeFile(running.runs.terminals.file(first.run, "window"), "open");
+    await until(() => !running.runs.terminals.list().includes(first));
+    await new Promise((r) => setTimeout(r, 1200));
+    // One window, and its task was not put back to waiting.
+    expect(opened).toHaveLength(2);
+    expect(["dispatched", "in_progress"]).toContain(await statusOf("T3"));
+  });
+
   it("opens a window once more when Terminal did not start it, and then puts its task back to waiting", { timeout: 20000 }, async () => {
     const opened = catchTerminal();
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
@@ -4762,6 +4893,154 @@ describe("Terminal runs (computer use)", () => {
       await rm(work, { recursive: true, force: true });
     },
   );
+
+  /**
+   * The relay in a terminal of its own, as Terminal runs it, with a stand-in for Terminal: `osascript` answers from
+   * the file "windows" and closes a window by taking its line out. "slow" holds its answers back.
+   */
+  const python = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"].find((p) => existsSync(p));
+  const DRIVER = String.raw`import os, pty, signal, sys
+# A terminal around the relay; its name goes to "tty", what it shows is thrown away.
+work, py, relay, ctl, cli = sys.argv[1:]
+pid, fd = pty.fork()
+if pid == 0:
+    with open(work + "/tty.new", "w") as f:
+        f.write(os.ttyname(0))
+    os.rename(work + "/tty.new", work + "/tty")
+    os.execv(py, [py, relay, ctl, "--", cli])
+with open(work + "/pid", "w") as f:
+    f.write(str(pid))
+try:
+    while os.read(fd, 65536):
+        pass
+except OSError:
+    pass
+os.waitpid(pid, 0)
+`;
+  const TERMINAL = String.raw`import os, sys, time
+work = os.path.dirname(os.path.abspath(__file__))
+script, args = sys.argv[2], sys.argv[3:]
+def lines():
+    return open(work + "/windows").read().splitlines()
+with open(work + "/asked", "a") as f:
+    f.write(("close " + " ".join(args) if args else "list") + "\n")
+slow = work + "/slow"
+if os.path.exists(slow):
+    left = int(open(slow).read())
+    if left > 0:
+        open(slow, "w").write(str(left - 1))
+        time.sleep(60)
+if not args:
+    print("windows\n" + "\n".join(lines()))
+else:
+    own = [l for l in lines() if l.split(" ")[0] == args[0]]
+    if own and own[0].split(" ")[1:] == [args[1] + "=false"]:
+        rest = [l for l in lines() if l not in own]
+        with open(work + "/windows", "w") as f:
+            f.write("\n".join(rest))
+        print("closed")
+    else:
+        print("busy" if own else "none")
+`;
+  async function inTerminal(cli: string, answerS = 10) {
+    const work = await mkdtemp(path.join(tmpdir(), "aitrack-own-"));
+    const at = (name: string) => path.join(work, name);
+    await writeFile(at("relay.py"), RELAY.replace("ANSWER_S = 10", `ANSWER_S = ${answerS}`));
+    await writeFile(at("driver.py"), DRIVER);
+    await writeFile(at("terminal.py"), TERMINAL);
+    await writeFile(at("osascript"), `#!/bin/sh\nexec ${shq(python!)} ${shq(at("terminal.py"))} "$@"\n`);
+    await writeFile(at("cli.sh"), `#!/bin/bash\n${cli}\n`);
+    await chmod(at("osascript"), 0o755);
+    await chmod(at("cli.sh"), 0o755);
+    await writeFile(at("windows"), "");
+    await writeFile(at("r-1.json"), "{}");
+    const child = spawn(python!, [at("driver.py"), work, python!, at("relay.py"), at("r-1"), at("cli.sh")], { stdio: "ignore", env: { ...process.env, PATH: `${work}:${process.env.PATH}`, TERM_PROGRAM: "Apple_Terminal" } });
+    sleepers.push(child);
+    const over = new Promise((r) => child.on("close", r));
+    await until(() => existsSync(at("tty")));
+    const read = (name: string) => (existsSync(at(name)) ? readFileSync(at(name), "utf8") : "");
+    return {
+      tty: read("tty"),
+      over,
+      ends: () => writeFile(at("go"), ""),
+      /** Terminal's windows, as "<id> <tty>=<busy> …". */
+      windows: (...list: string[]) => writeFile(at("windows"), list.join("\n")),
+      read,
+      write: (name: string, text: string) => writeFile(at(name), text),
+      clean: () => rm(work, { recursive: true, force: true }),
+    };
+  }
+  /** Stands in for Claude Code: runs until it is told to end. */
+  const RUNS = 'while [ ! -e "$(dirname "$0")/go" ]; do sleep 0.05; done; exit 3';
+
+  it.skipIf(!python)("closes its own window, not an ended one that carries the same terminal name", { timeout: 30000 }, async () => {
+    const t = await inTerminal(RUNS);
+    // Two ended windows with its name, one of them in front of it; a window of two tabs; another chat's.
+    const others = [`11 ${t.tty}=false`, `13 /dev/ttys901=true`, `14 ${t.tty}=false`, `15 /dev/ttys902=false /dev/ttys903=true`];
+    await t.windows(others[0]!, `12 ${t.tty}=true`, ...others.slice(1));
+    await until(() => t.read("r-1.window") === "id 12");
+    await t.ends();
+    await t.over;
+    expect(t.read("r-1.exit")).toBe("3");
+    await t.windows(others[0]!, `12 ${t.tty}=false`, ...others.slice(1));
+    await until(() => !t.read("windows").includes("12 "), 10_000);
+    expect(t.read("r-1.window")).toBe("open");
+    expect(t.read("windows").split("\n")).toEqual(others);
+    expect(t.read("asked").split("\n").filter((l) => l.startsWith("close"))).toEqual([`close 12 ${t.tty}`]);
+    await t.clean();
+  });
+
+  it.skipIf(!python)("closes no window when it is not sure which one is its own", { timeout: 30000 }, async () => {
+    // Two that run carry its name, or none does: not known.
+    for (const list of [(tty: string) => [`11 ${tty}=true`, `12 ${tty}=true`], (tty: string) => [`11 ${tty}=false`], (tty: string) => [`11 ${tty}0=true`]]) {
+      const t = await inTerminal(RUNS);
+      await t.windows(...list(t.tty));
+      await until(() => t.read("asked").split("\n").length > 2);
+      await t.ends();
+      await t.over;
+      await t.windows(...list(t.tty).map((l) => l.replace("true", "false")));
+      await new Promise((r) => setTimeout(r, 2500));
+      expect(t.read("r-1.window")).toBe("");
+      expect(t.read("asked")).not.toContain("close");
+      await t.clean();
+    }
+  });
+
+  it.skipIf(!python)("asks Terminal again when it answers late, so no ended window is left", { timeout: 40000 }, async () => {
+    const t = await inTerminal(RUNS, 1);
+    await t.write("slow", "2");
+    await t.windows(`12 ${t.tty}=true`);
+    await until(() => t.read("r-1.window") === "id 12", 15_000);
+    // Late again once the session has ended, and then still busy with the shell that ends.
+    await t.write("slow", "2");
+    await t.ends();
+    await t.over;
+    await until(() => t.read("r-1.window") === "open", 15_000);
+    await t.write("slow", "1");
+    await until(() => t.read("asked").split("\n").filter((l) => l.startsWith("close")).length > 1, 15_000);
+    expect(t.read("windows")).toContain("12 ");
+    await t.windows(`12 ${t.tty}=false`);
+    await until(() => t.read("windows") === "", 15_000);
+    await t.clean();
+  });
+
+  it.skipIf(!python)("tells that its window was closed, and ends with the signal's code", { timeout: 30000 }, async () => {
+    const t = await inTerminal("trap - HUP; exec sleep 60");
+    await t.windows(`12 ${t.tty}=true`);
+    await until(() => t.read("r-1.window") === "id 12");
+    // The person closes the window: it is gone, and its session is hung up.
+    await t.windows(`13 /dev/ttys901=true`);
+    process.kill(Number(t.read("pid")), "SIGHUP");
+    await t.over;
+    expect(t.read("r-1.exit")).toBe("129");
+    await until(() => t.read("r-1.window") === "closed", 10_000);
+    expect(t.read("asked")).not.toContain("close");
+    await t.clean();
+  });
+
+  it("tells every chat to end only its own processes, by their id", () => {
+    for (const terminal of [true, false]) expect(runnerPreamble("T1", { ...DEFAULT_RUNNER, provider: "claude", terminal })).toMatch(/End only processes you started yourself, by their process id \(kill <pid>\)\. Never by a pattern[^\n]*pkill -f/);
+  });
 
   it("refuses Terminal chats off macOS and reports a terminal that does not open", async () => {
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
