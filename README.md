@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/matrix.svg" width="100%" alt="AI TRACKING SYSTEM in green block letters over falling code rain, with a circle-A and a glider; a line types itself: the plan is the program, the agents are the processes, you are root.">
+<img src="docs/images/matrix.svg" width="100%" alt="AI TRACKING SYSTEM in white block letters over falling code rain, with the logo (the Eye of Ra and a sprayed .ai whose a is a circled A) and a glider; a line types itself: the plan is the program, the agents are the processes, you are root.">
 
 # AI Tracking System
 
@@ -12,7 +12,7 @@ Local. Masterless. Watched over by Ra.
 ![agents](https://img.shields.io/badge/runs-Codex%20%C2%B7%20Claude%20Code%20%C2%B7%20Copilot%20%C2%B7%20Antigravity-f5f4ef?style=flat-square&labelColor=111111)
 ![local first](https://img.shields.io/badge/runs%20on-127.0.0.1-8fcfa6?style=flat-square&labelColor=111111)
 ![no telemetry](https://img.shields.io/badge/telemetry-none-8fcfa6?style=flat-square&labelColor=111111)
-![ethos](https://img.shields.io/badge/%E2%92%B6-no%20masters%2C%20just%20agents-00ff41?style=flat-square&labelColor=000000)
+![ethos](https://img.shields.io/badge/%E2%92%B6-no%20masters%2C%20just%20agents-f5f4ef?style=flat-square&labelColor=000000)
 
 **English** · [Türkçe](README.tr.md)
 
@@ -57,7 +57,7 @@ $ cat /etc/manifesto
 
 `>_ sleep. ra keeps watch.`
 
-<img src="docs/images/ra.svg" width="100%" alt="THE EYE WATCH: the Eye of Ra in green neon on a black glass disk over falling code; a terminal lists what it watches: Codex building T-07, CI queued for T-12, Claude asking about T-09, T-04 approved and merged, T-11 with you while Ra stays quiet.">
+<img src="docs/images/ra.svg" width="100%" alt="THE EYE WATCH: the logo, the Eye of Ra over a sprayed .ai, in white on a black glass disk over falling code; a terminal lists what it watches: Codex building T-07, CI queued for T-12, Claude asking about T-09, T-04 approved and merged, T-11 with you while Ra stays quiet.">
 
 Flip the **Manager** switch and hand the project to an AI CLI you choose — for the night, for the weekend, for the boring part. It is the manager; its eye is Ra.
 
