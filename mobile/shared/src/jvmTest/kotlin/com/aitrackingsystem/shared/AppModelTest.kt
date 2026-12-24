@@ -163,6 +163,8 @@ class AppModelTest {
         @Volatile var state = "active"
         @Volatile var revocation: Envelope? = null
         @Volatile var board: JsonElement = v.getValue("doc")
+        /** What a hub that means harm says in place of an answer, by the request; null: the honest answer. */
+        @Volatile var harm: (String) -> String? = { null }
         /** The document "info"; null: nobody wrote one, which the hub says with an empty one (Store.Doc in hub/server/store.go). */
         @Volatile var info: JsonElement? = null
         /** What the computer says to a command; null: nothing. */
@@ -262,6 +264,7 @@ class AppModelTest {
                 val status = left.first() ?: throw IOException("connection reset")
                 return HttpAnswer(status, buildJsonObject { put("error", words) }.toString())
             }
+            harm(path)?.let { return HttpAnswer(200, it) }
             if (path == "POST devices/revoke") revocation = Json.decodeFromJsonElement(Envelope.serializer(), Json.parseToJsonElement(body!!).jsonObject.getValue("envelope"))
             return when {
                 state == "revoked" && path in setOf("POST devices", "POST auth/challenge", "POST devices/revoke") -> HttpAnswer(403, """{"error":"this key was revoked: make a new one"}""")
@@ -1578,5 +1581,60 @@ class AppModelTest {
         hub.publishInfo(made("2026-01-15T08:20:00Z"), book)
         val p = app.wait("the other one's") { it.projects.single().info?.info != null }.projects.single()
         assertEquals("the other" to "Mac mini", p.infoFrom to p.computerName, "by its signature, not by who has the project")
+    }
+
+    // A hub that means harm (docs/cloud/security.md, "The phone tried as an attacker").
+
+    @Test
+    fun anAnswerOfCountlessPartsIsNotTaken() {
+        val app = paired()
+        // As long as an answer may be. Each "{}" takes many times its room when it is read: that ended the app.
+        val countless = """{"devices":[${"{},".repeat(2_900_000)}{}]}"""
+        hub.harm = { if (it == "GET devices") countless else null }
+        hub.down()
+        hub.up = true
+        app.wait("asked for the devices") { hub.calls.takeLast(8).contains("GET devices") && it.link == Link.Lost }
+        assertNotNull(app.state.value.projects.single().board, "what was there stays")
+        hub.harm = { null }
+        app.wait("an honest answer") { it.link == Link.Live }
+        // The same of a document, and as an event.
+        val board = app.state.value.projects.single().board
+        hub.harm = { if (it == "GET projects/$BOARD") """{"rev":1,"body":$countless}""" else null }
+        hub.stream.trySend(HubEvent("doc", """{"project":"landing-page","name":"board"}"""))
+        hub.stream.trySend(HubEvent("lease", """{"project":"landing-page","name":"lead","holder":""}"""))
+        app.wait("the word after it") { it.projects.single().on == false }
+        assertEquals(board, app.state.value.projects.single().board)
+    }
+
+    @Test
+    fun anEventOfCountlessPartsEndsTheStream() {
+        val app = paired()
+        val before = hub.calls.count { it == "GET devices" }
+        hub.stream.trySend(HubEvent("doc", """{"a":[${"{},".repeat(600_000)}{}]}"""))
+        app.wait("connected anew") { hub.calls.count { it == "GET devices" } > before && it.link == Link.Live }
+    }
+
+    @Test
+    fun countsThePartsAsTheyStand() {
+        fun parts(text: String) = generateSequence(1) { it + 1 }.first { !hasMoreParts(text.padEnd(200), it) }
+        assertEquals(1, parts("7"))
+        assertEquals(3, parts("""["a,[{","b\",,,"]"""), "what stands in quotes is no part")
+        assertEquals(4, parts("""{"a":[1,2]}"""))
+        assertFalse(hasMoreParts("""{"c":"${"x,".repeat(MAX_PARTS)}"}""", MAX_PARTS), "a long text is one part")
+        assertTrue(hasMoreParts("[".repeat(MAX_PARTS + 1), MAX_PARTS))
+    }
+
+    @Test
+    fun keepsNoKeysThatOpenNothing() {
+        val rubbish = buildJsonObject { put("v", 1); put("alg", "ES256"); put("kid", "d_" + "x".repeat(22)); put("payload", "A".repeat(100_000)); put("sig", "A".repeat(86)) }
+        repeat(50) { hub.grants += rubbish }
+        // One that is good, over and over.
+        repeat(50) { hub.grants += v.getValue("grant") }
+        val app = paired()
+        val kept = cache.map.getValue("grants/landing-page")
+        assertEquals(listOf(v.getValue("grant")), Json.parseToJsonElement(kept).jsonArray.toList())
+        app.close()
+        hub.down()
+        assertEquals("T-01", first(app().wait("opened without the hub") { it.projects.singleOrNull()?.board != null }))
     }
 }

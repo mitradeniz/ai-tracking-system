@@ -663,6 +663,9 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         suspend fun doc(project: String, name: String): JsonElement?
         suspend fun grants(project: String): List<Envelope>
 
+        /** These gave a key: they may be kept. The others are only what the hub says, and would fill the phone. */
+        fun gave(project: String, grants: List<Envelope>) {}
+
         /** The document opened: it may be kept. */
         fun opened(project: String, name: String, body: JsonElement) {}
 
@@ -676,7 +679,10 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     private inner class Live(private val h: Hub) : Source {
         /** Of what nobody wrote yet the hub says so with an empty one. */
         override suspend fun doc(project: String, name: String) = h.doc(project, name).body.also { if (it == null) missing += "$project/$name" else missing -= "$project/$name" }
-        override suspend fun grants(project: String) = h.grants(project).also { cache?.set("grants/$project", json.encodeToString(it)) }
+        override suspend fun grants(project: String) = h.grants(project)
+        override fun gave(project: String, grants: List<Envelope>) {
+            cache?.set("grants/$project", json.encodeToString(grants))
+        }
         override fun opened(project: String, name: String, body: JsonElement) {
             cache?.set("doc/$project/$name", body.toString())
         }
@@ -696,10 +702,12 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     }
 
     private suspend fun takeKeys(from: Source, project: String) {
-        for (g in from.grants(project)) {
-            val k = sealer.openGrant(g, trust.jwkOf(g.kid), nowMillis()) ?: continue
-            if (k.project == project) keys["${k.project}/${k.from}/${k.id}"] = k
+        val good = from.grants(project).distinct().filter { g ->
+            val k = sealer.openGrant(g, trust.jwkOf(g.kid), nowMillis())?.takeIf { it.project == project } ?: return@filter false
+            keys["${k.project}/${k.from}/${k.id}"] = k
+            true
         }
+        if (good.isNotEmpty()) from.gave(project, good)
     }
 
     /** A document, opened: only what a computer this phone believes wrote for this place, and nothing older than seen before. */
