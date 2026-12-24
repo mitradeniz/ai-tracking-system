@@ -279,6 +279,13 @@ export function parseSealed(value: unknown): Sealed | null {
   return { v: 1, kid: s.kid, key: s.key, n: s.n, c: s.c, sig: s.sig };
 }
 
+/** Content that a device this one trusts wrote for exactly this place, by its signature; not opened. Null for anything else. */
+export async function trustedSeal(value: unknown, project: string, slot: string, jwkOf: (kid: string) => PublicJwk | undefined): Promise<Sealed | null> {
+  const s = parseSealed(value);
+  const jwk = s && jwkOf(s.kid);
+  return s && jwk && (await signedBy(jwk, s.kid, s.sig, `${header(project, slot, s.kid, s.key, s.n)}\n${s.c}`)) ? s : null;
+}
+
 /**
  * Opens content: only when a device this one trusts wrote it for exactly this place, and gave this
  * device its key. Anything else is null, never content with a warning.
@@ -290,15 +297,11 @@ export async function openContent<T = unknown>(
   jwkOf: (kid: string) => PublicJwk | undefined,
   keyOf: (kid: string, key: string) => ContentKey | undefined,
 ): Promise<(Content<T> & { by: string }) | null> {
-  const s = parseSealed(value);
-  const jwk = s && jwkOf(s.kid);
-  if (!s || !jwk) return null;
-  const h = header(project, slot, s.kid, s.key, s.n);
-  if (!(await signedBy(jwk, s.kid, s.sig, `${h}\n${s.c}`))) return null;
-  const key = keyOf(s.kid, s.key);
-  if (!key) return null;
+  const s = await trustedSeal(value, project, slot, jwkOf);
+  const key = s && keyOf(s.kid, s.key);
+  if (!s || !key) return null;
   try {
-    const o = JSON.parse(new TextDecoder().decode(await decrypt(await aesKey(fromBase64url(key.key)), s.n, h, s.c))) as Content<T>;
+    const o = JSON.parse(new TextDecoder().decode(await decrypt(await aesKey(fromBase64url(key.key)), s.n, header(project, slot, s.kid, s.key, s.n), s.c))) as Content<T>;
     return typeof o?.at === "number" && typeof o.seq === "number" ? { at: o.at, seq: o.seq, body: o.body, by: s.kid } : null;
   } catch {
     return null;

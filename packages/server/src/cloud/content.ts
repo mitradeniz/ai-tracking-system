@@ -6,7 +6,7 @@
  * which is closed too when this computer's own keys are in the Keychain.
  */
 
-import { newContentKey, openContent, openGrant, parseSealed, sealContent, type Content, type ContentKey, type CryptoKeyLike, type PublicJwk } from "@aitrack/core";
+import { newContentKey, openContent, openGrant, parseSealed, sealContent, trustedSeal, type Content, type ContentKey, type CryptoKeyLike, type PublicJwk } from "@aitrack/core";
 import type { DeviceKey } from "./device-key.ts";
 import { readJson, writeSecretJson, type TrustStore } from "./trust.ts";
 
@@ -143,6 +143,9 @@ interface Caller {
   call<T>(method: string, p: string, body?: unknown): Promise<T>;
 }
 
+/** An event as the hub gave it, opened. "seq" is its writer's own number, which the writer signed; "place" the hub's. */
+export type OpenedEvent<T> = Content<T> & { by: string; oid: string; place: number };
+
 /** Reads what the devices this one trusts published: opened, or not there at all. */
 export class HubReader {
   /** The newest seen of each document: an older one put back in its place is refused. */
@@ -186,18 +189,36 @@ export class HubReader {
     return got;
   }
 
-  /** Events after a number, opened; one that does not open is left out, and "last" goes past it. */
-  async events<T = unknown>(project: string, after = 0): Promise<{ events: Array<Content<T> & { by: string; oid: string }>; last: number }> {
+  /**
+   * The next events after a place, opened; "last" is the place this page ends at, "end" the newest one the hub has.
+   * One that does not open is left out, and "last" goes past it. "closed": those that a device trusted here signed, and
+   * closed with a key this one does not have (yet).
+   */
+  async events<T = unknown>(project: string, after = 0): Promise<{ events: OpenedEvent<T>[]; closed: Array<{ by: string; key: string; place: number }>; last: number; end: number }> {
     await this.trust.load();
     const r = await this.client.call<{ events: Array<{ seq: number; oid: string; event: unknown }>; last: number }>("GET", `v1/projects/${project}/events?after=${after}`);
-    if (r.events.length) await this.takeKeys(project);
-    const events: Array<Content<T> & { by: string; oid: string }> = [];
+    let asked = false;
+    const events: OpenedEvent<T>[] = [];
+    const closed: Array<{ by: string; key: string; place: number }> = [];
     let last = after;
     for (const e of r.events) {
-      const got = await this.open<T>(e.event, project, `event:${e.oid}`);
-      if (got) events.push({ ...got, oid: e.oid });
       last = Math.max(last, e.seq);
+      const slot = `event:${e.oid}`;
+      const s = await trustedSeal(e.event, project, slot, (k) => this.trust.get(k)?.jwk);
+      if (!s) continue;
+      if (!asked && !(await this.has(project, s.kid, s.key))) {
+        asked = true;
+        await this.takeKeys(project);
+      }
+      const got = await this.open<T>(e.event, project, slot);
+      if (got) events.push({ ...got, oid: e.oid, place: e.seq });
+      else if (!(await this.has(project, s.kid, s.key))) closed.push({ by: s.kid, key: s.key, place: e.seq });
     }
-    return { events, last };
+    return { events, closed, last, end: r.last };
+  }
+
+  /** Whether this device has a key another one closed something with. */
+  async has(project: string, from: string, key: string): Promise<boolean> {
+    return (await this.keys.theirs(project, from)).some((k) => k.id === key);
   }
 }

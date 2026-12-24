@@ -94,6 +94,13 @@ export function agentName(model: Model, id: string | null | undefined): string {
   return model.agent.get(id)?.name ?? id;
 }
 
+/** Another computer that has a task or a chat (its device id on the board), as it is shown; null for this one. "off": it is known not to be there. */
+export function computerOf(model: Model, id: string | undefined, t: T): { name: string; off: boolean } | null {
+  if (id === undefined) return null;
+  const c = model.runners?.computers?.find((x) => x.id === id);
+  return { name: c?.name ?? t("computer_other"), off: c?.on === false };
+}
+
 /** When a CLI's usage limit resets, as a short local time: "15:00", or "Mon 09:00" on another day. */
 export function untilText(until: number): string {
   const d = new Date(until);
@@ -144,6 +151,8 @@ export function localError(message: string, t: T): string {
   if (message === "The manager is off.") return t("err_managerOff");
   if (message === "The manager is not looking at this project now.") return t("err_notLooking");
   if (message === "The manager is carrying out what it decided; it ends in a moment.") return t("err_lookActing");
+  const elsewhere = /^(\S+) is with a chat on another computer\./.exec(message);
+  if (elsewhere) return t("err_elsewhere", { task: elsewhere[1]! });
   if (/ has a key with that code\./.test(message)) return t("err_cloudCode");
   if (message.startsWith("The hub cannot be reached")) return t("err_cloudUnreachable");
   if (message.startsWith("The hub must be https") || message.startsWith("Give the hub's address")) return t("err_cloudHttps");

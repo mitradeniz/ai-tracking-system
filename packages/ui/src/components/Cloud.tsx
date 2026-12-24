@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, type CloudDevice, type CloudView, type DeviceSays, type LeadRole } from "../api.ts";
 import { useI18n, type T } from "../i18n.ts";
-import { clockNote, cloudNotes, keyNote, localError, type Model } from "../model.ts";
+import { clockNote, cloudNotes, computerOf, keyNote, localError, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
 import { Segmented } from "./Settings.tsx";
@@ -430,14 +430,39 @@ function DeviceRow({ device: d, others, signs, busy, act }: { device: CloudDevic
   );
 }
 
-/** In the header, when another computer manages the project: why nothing starts here by itself. */
+/**
+ * In the header: when another computer manages the project, why nothing starts here by itself; and when some of what
+ * another one did is missing, that the board may be behind.
+ */
 export function LeadNote({ model }: { model: Model }) {
   const { t } = useI18n();
   const lead = model.runners?.lead;
-  if (!lead || lead.here) return null;
+  const missing = (model.runners?.computers ?? []).filter((c) => c.missing).map((c) => computerOf(model, c.id, t)!.name);
   return (
-    <span className="count lead-note" title={t("cloud_leadNoteHint")}>
-      ☁ {lead.name ? t("cloud_leadNote", { name: lead.name }) : t("cloud_leadUnknown")}
+    <>
+      {lead && !lead.here && (
+        <span className="count lead-note" title={t("cloud_leadNoteHint")}>
+          ☁ {lead.name ? t("cloud_leadNote", { name: lead.name }) : t("cloud_leadUnknown")}
+        </span>
+      )}
+      {missing.length > 0 && (
+        <span className="count lead-note" role="status" title={t("computer_missingHint", { name: missing.join(", ") })}>
+          ⚠ {t("computer_missing", { name: missing.join(", ") })}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** The other computer a chat or a task is on, and that it is off. Nothing for this one. */
+export function ComputerMark({ model, id, className = "badge" }: { model: Model; id: string | undefined; className?: string }) {
+  const { t } = useI18n();
+  const c = computerOf(model, id, t);
+  if (!c) return null;
+  return (
+    <span className={`${className} computer-mark ${c.off ? "off" : ""}`} title={t(c.off ? "computer_offHint" : "computer_hint", { name: c.name })}>
+      🖥 <span className="ellipsis">{c.name}</span>
+      {c.off && <> · {t("computer_off")}</>}
     </span>
   );
 }

@@ -13,6 +13,7 @@ import {
   askKey,
   givesRight,
   goesOnByItself,
+  heldElsewhere,
   hubProjectId,
   lastQuestion,
   needsPerson,
@@ -258,6 +259,8 @@ export const inWindow = (from: WaitingItem["from"]): boolean => from.from === "i
 
 /** The commands that do something for a task now. */
 function commandsFor(state: BoardState, view: TaskView, waiting: readonly WaitingItem[]): CommandAction[] {
+  // Its chat is on another computer: this one can do nothing for it.
+  if (heldElsewhere(view.runtime)) return [];
   const { settings, windows } = state.runners;
   const task = view.task.id;
   const agent = view.runtime.agent ?? view.task.agent;
@@ -349,6 +352,7 @@ export function boardDoc(state: BoardState, now = Date.now()): PhoneBoard {
         status: view.status,
         shown: shownAs(s, needs),
         ...(agent && { agent }),
+        ...(s.elsewhere && { computer: s.computer }),
         ...(waitsFor.length && { waitsFor: waitsFor.slice(0, PHONE_LIMITS.waitsFor) }),
         ...(reason && { reason }),
         ...(last && { last }),

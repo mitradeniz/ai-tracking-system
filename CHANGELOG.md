@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Cloud: **two computers with one project see what the other one does.** A task finished on one is finished on the other's board, also when it was off or without a connection meanwhile. Lanes, tasks and a chat's settings say on which computer it works, and when that one is off. A task belongs to the computer that began it: the others show it and leave it alone; to go on with it elsewhere, reopen it and send it there. Only computers you trust count, and when the hub leaves something out the app says so and asks again. What chats write stays on their computer, and each computer still has its own copy of the plan. `docs/cloud/protocol.md`
+
 ## [0.3.0] - 2026-12-24
 
 **The phone.** An Android app shows what waits for you, takes your answer and talks to the manager, over a hub: a small server of your own that passes on what it cannot read. It is optional; without a hub the app works as before. How to set it up, and what was tried and what was not: [README](README.md#-on-your-phone). The hub and the phone app are new in this version: the fixes that name them were made on the way to it.

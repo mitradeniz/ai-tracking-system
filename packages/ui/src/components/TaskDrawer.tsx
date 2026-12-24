@@ -4,6 +4,7 @@ import { useI18n, type Key } from "../i18n.ts";
 import {
   agentName,
   closedIssuesOf,
+  computerOf,
   contextPercent,
   formatDuration,
   formatTime,
@@ -29,6 +30,7 @@ import {
 } from "../model.ts";
 import { allowSteps, choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, setProblemState, settledBy, windowPick, type PermissionGrant } from "../problemActions.ts";
 import { usePlanEditing } from "../editing.ts";
+import { ComputerMark } from "./Cloud.tsx";
 import { InfoTip, PromptPicker, useNow } from "./Info.tsx";
 import { LaterControl } from "./LaterControl.tsx";
 import { PersonControl } from "./PersonControl.tsx";
@@ -191,18 +193,22 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
   const milestone = model.detail.project?.milestones.find((m) => m.id === task.milestone);
   const s = snap.status;
   const holding = s === "dispatched" || s === "in_progress" || s === "blocked";
-  const assigned = (holding || s === "done" || s === "review") && Boolean(snap.agent);
+  const assigned = (holding || s === "done" || s === "review" || Boolean(snap.elsewhere)) && Boolean(snap.agent);
+  // What the person sets by hand, for a task a chat here has.
+  const marks = holding && !snap.elsewhere;
   const chosenRunner = runnerOf(model, agent);
   const holderRunner = runnerOf(model, snap.agent);
   const run = lastRunOf(model, taskId);
   const running = run?.state === "running" ? run : undefined;
   const now = useNow(Boolean(running));
-  const sendable = s === "ready" || s === "failed" || s === "waiting";
+  const sendable = (s === "ready" || s === "failed" || s === "waiting") && !snap.elsewhere;
   const msgAgent = snap.agent ?? run?.agent ?? null;
   const msgRunner = runnerOf(model, msgAgent);
   const hasSession = Boolean(run?.sessionId || msgRunner?.sessionId);
-  const canMessage = Boolean(msgRunner) && hasSession && !running && !sendable;
-  const canRunFix = Boolean(chosenRunner) && (s === "ready" || s === "failed");
+  // Its chat is on another computer: from here it is only let go, approved or noted on.
+  const elsewhere = snap.elsewhere ? computerOf(model, snap.computer, t) : null;
+  const canMessage = Boolean(msgRunner) && hasSession && !running && !sendable && !elsewhere;
+  const canRunFix = Boolean(chosenRunner) && (s === "ready" || s === "failed") && !elsewhere;
   const problems = problemsOf(model, snap, t);
   const closed = closedIssuesOf(model, snap);
   const notes = notesOf(snap);
@@ -336,6 +342,7 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
               {(assigned ? holderRunner : chosenRunner) && (
                 <span className="badge">{PROVIDER_LABEL[(assigned ? holderRunner : chosenRunner)!.provider]}</span>
               )}
+              <ComputerMark model={model} id={assigned ? snap.computer : undefined} />
               {!assigned && eligible.length > 1 && (
                 <select className="input" value={agent} onChange={(e) => setAgent(e.target.value)} aria-label={t("chat")}>
                   {eligible.map((a) => (
@@ -357,6 +364,7 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
               </span>
             )}
             {snap.dispatchable && <span className="small">{t("canSendNow")}</span>}
+            {elsewhere && <span className="small muted">{t(elsewhere.off ? "computer_taskOff" : "computer_task", { name: elsewhere.name })}</span>}
 
             {sendable && (
               <div className="actions">
@@ -403,11 +411,11 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
               </div>
             )}
 
-            {(s === "waiting" || s === "ready" || s === "blocked" || s === "failed" || heldUntil(model, task.id)) && (
+            {!elsewhere && (s === "waiting" || s === "ready" || s === "blocked" || s === "failed" || heldUntil(model, task.id)) && (
               <LaterControl model={model} taskId={task.id} started={s === "blocked"} onInfo={(m) => onInfo?.(m)} onError={onError} />
             )}
 
-            {(s === "dispatched" || s === "in_progress" || s === "blocked" || s === "failed" || s === "review") && (
+            {!elsewhere && (s === "dispatched" || s === "in_progress" || s === "blocked" || s === "failed" || s === "review") && (
               <PersonControl model={model} taskId={task.id} onInfo={(m) => onInfo?.(m)} onError={onError} />
             )}
 
@@ -480,34 +488,34 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
               </div>
             )}
 
-            {(holding || s === "review" || s === "failed" || s === "done") && (
+            {(holding || s === "review" || s === "failed" || s === "done" || elsewhere) && (
               <div className="actions secondary">
                 {s === "review" && (
                   <button className="btn go" disabled={busy} onClick={() => act("approved")}>
                     {t("approve")}
                   </button>
                 )}
-                {holding && !running && (
+                {marks && !running && (
                   <button className="btn" disabled={busy} onClick={() => setPending({ type: "done", text: "" })}>
                     {t("markDone")}
                   </button>
                 )}
-                {s === "dispatched" && !running && (
+                {marks && s === "dispatched" && !running && (
                   <button className="btn ghost" disabled={busy} onClick={() => act("started")}>
                     {t("markStarted")}
                   </button>
                 )}
-                {s === "blocked" && !holderRunner && (
+                {marks && s === "blocked" && !holderRunner && (
                   <button className="btn ghost" disabled={busy} onClick={() => act("started")}>
                     {t("resume")}
                   </button>
                 )}
-                {holding && s !== "blocked" && !running && (
+                {marks && s !== "blocked" && !running && (
                   <button className="btn ghost" disabled={busy} onClick={() => setPending({ type: "blocked", text: "" })}>
                     {t("markBlocked")}
                   </button>
                 )}
-                {holding && !running && (
+                {marks && !running && (
                   <button className="btn ghost danger" disabled={busy} onClick={() => setPending({ type: "failed", text: "" })}>
                     {t("markFailed")}
                   </button>

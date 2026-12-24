@@ -91,7 +91,7 @@ describe.skipIf(!go)("cloud node and the Go hub", () => {
       const read = await phone.reader.events<{ id: string }>(PROJECT);
       expect(read.events.map((e) => [e.seq, e.body.id, e.by])).toEqual([[1, "ev-1", mac.kid], [2, "ev-2", mac.kid]]);
       // What happened to which task, and none of the words (cloud-out.test.ts).
-      expect(read.events[1]!.body).toEqual({ id: "ev-2", type: "done", task: "T-01" });
+      expect(read.events[1]!.body).toEqual({ id: "ev-2", type: "done", task: "T-01", prev: 1 });
       // Sent again (a restart that forgot how far it got): nothing twice. New lines go up when they come.
       await writeFile(nodeFiles.state, "{}");
       await writeFile(eventsFile, JSON.stringify({ id: "ev-3", type: "note", task: "T-02" }) + "\n", { flag: "a" });

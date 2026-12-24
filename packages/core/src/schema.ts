@@ -368,7 +368,11 @@ export type Task = z.infer<typeof TaskSchema>;
 export type Milestone = z.infer<typeof MilestoneSchema>;
 export type Settings = z.infer<typeof SettingsSchema>;
 export type Templates = z.infer<typeof TemplatesSchema>;
-export type TrackEvent = z.infer<typeof EventSchema>;
+/**
+ * "origin": the device id of the computer it came from, when that is another one (cloud version). Left out: this
+ * computer. Only the app sets it, from who signed the event; it is not in the schema, so no file and no report can.
+ */
+export type TrackEvent = z.infer<typeof EventSchema> & { origin?: string };
 export type TaskIssue = z.infer<typeof TaskIssueSchema>;
 export type IssueKind = (typeof ISSUE_KINDS)[number];
 export type EventType = (typeof EVENT_TYPES)[number];

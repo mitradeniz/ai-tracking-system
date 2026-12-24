@@ -13,7 +13,8 @@ hub works as before. How to set it up: [the README](../../README.md#-on-your-pho
 | What the phone shows and may ask for | `packages/core/src/phone.ts`, `protocol/vectors/phone.json` | done; `access.set` is described, and a computer refuses it for now |
 | Phone app, Android | `mobile/` | done: pairing, the eye, projects, tasks, the manager with images, notifications, a second key that asks for a fingerprint. Tried on an emulator (Android 15) and on a phone (Android 12); [what exactly](../../mobile/README.md) |
 | Phone app, iPhone | `mobile/iosApp`, `iosMain` | the code is there and has never been compiled |
-| One computer manages a project (lease) | `packages/server/src/cloud/lead.ts` | done; the computers do not share one board yet (0.4.0) |
+| One computer manages a project (lease) | `packages/server/src/cloud/lead.ts` | done |
+| The computers of a project share its board | `packages/server/src/cloud/others.ts` | done for what happens to tasks: a task finished on one is finished on all, and each shows where a chat is. The plan is not shared yet, nor what chats write; the lead sends no task to a chat on another computer (0.4.0) |
 | The server | `hub/Dockerfile`, `deploy/` | one script for Ubuntu 24.04 behind Caddy; it runs on a server at AWS Lightsail. The way over Tailscale is written and was not tried |
 | Passkeys, a separate macOS user for chats | — | planned |
 

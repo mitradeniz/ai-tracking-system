@@ -90,6 +90,8 @@ export interface TaskRuntime {
   status: RuntimeStatus;
   /** Chat currently holding the task (from the last dispatch or report). */
   agent?: string;
+  /** The other computer whose chat has the task, or had it last (its device id). Left out: this one, or none yet. */
+  computer?: string;
   summary?: string;
   reason?: string;
   pr?: string;
@@ -136,6 +138,8 @@ export interface AgentView {
   hasRoom: boolean;
   /** Tasks this chat can take right now, most urgent first. */
   dispatchable: string[];
+  /** The other computer this chat works on, or worked on last. Left out: this one, or none yet. */
+  computer?: string;
 }
 
 export interface Board {
@@ -150,13 +154,33 @@ export interface Board {
 
 const HOLDING: RuntimeStatus[] = ["dispatched", "in_progress", "blocked"];
 
+/** Whether a chat on another computer has the task now: nothing here moves it on, until it is reopened. */
+export const heldElsewhere = (r: Pick<TaskRuntime, "status" | "computer">): boolean => r.computer !== undefined && (HOLDING.includes(r.status) || r.status === "review");
+
+/**
+ * Whether an event says something of the task's status. A task is with the computer that began it, until it is
+ * finished, given up or let go, and only what comes from there counts meanwhile. After that any may begin it, or let
+ * it go. What the person decides in the app about a task that is elsewhere (reopen, approve) counts from every
+ * computer. It is the same rule on each of them, so all come to the same board.
+ */
+function counts(r: TaskRuntime, e: TrackEvent): boolean {
+  if (r.status === "idle" || e.origin === r.computer) return true;
+  const free = r.status === "done" || r.status === "failed";
+  if (e.type === "dispatched" || e.type === "started") return free;
+  if (e.type === "reopened") return free || e.source === "ui";
+  return e.type === "approved" && e.source === "ui";
+}
+
 export function reduceEvents(tasks: Task[], events: TrackEvent[], requireApproval: boolean): Map<string, TaskRuntime> {
   const runtime = new Map<string, TaskRuntime>(tasks.map((t) => [t.id, { status: "idle", history: [], issues: [] }]));
   const sorted = [...events].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
 
   for (const e of sorted) {
     const r = runtime.get(e.task);
-    if (!r) continue;
+    if (!r || !counts(r, e)) continue;
+    // Whose it is from now on. A note begins nothing, and who approves finished work did not do it.
+    if (e.type === "reopened") r.computer = undefined;
+    else if (e.type !== "note" && (e.type !== "approved" || r.status === "idle")) r.computer = e.origin;
     r.history.push(e);
     r.updatedAt = e.ts;
     if (e.agent) r.agent = e.agent;
@@ -309,8 +333,13 @@ export function computeBoard(project: ProjectFile, events: TrackEvent[]): Board 
     }
     const wait = parked(r);
     let resumes: string[] | undefined;
+    const elsewhere = heldElsewhere(r);
 
-    if (wait?.state === "resume") {
+    if (wait?.state === "resume" && elsewhere) {
+      // It goes on where its chat is: nobody here can take it.
+      status = "ready";
+      resumes = wait.tasks;
+    } else if (wait?.state === "resume") {
       // Back to the chat that stopped it, which has its context.
       const holder = r.agent && agentsById.has(r.agent) ? r.agent : task.agent;
       status = "ready";
@@ -371,15 +400,30 @@ export function computeBoard(project: ProjectFile, events: TrackEvent[]): Board 
     b.chain - a.chain ||
     graph.order.indexOf(a.task.id) - graph.order.indexOf(b.task.id);
 
-  const agents: AgentView[] = project.agents.map((agent) => ({
-    agent,
-    holding: holding.get(agent.id) ?? [],
-    hasRoom: hasRoom(agent.id),
-    dispatchable: views
-      .filter((v) => v.dispatchable && v.candidates.includes(agent.id))
-      .sort(urgency)
-      .map((v) => v.task.id),
-  }));
+  // Where a chat is: with a task it has now, else with the one it had last.
+  const placeOf = (agentId: string): string | undefined => {
+    let last: TaskRuntime | undefined;
+    const has = (r: TaskRuntime) => HOLDING.includes(r.status);
+    for (const r of runtime.values()) {
+      if (r.agent !== agentId || !r.updatedAt) continue;
+      if (!last || Number(has(r)) > Number(has(last)) || (has(r) === has(last) && r.updatedAt > last.updatedAt!)) last = r;
+    }
+    return last?.computer;
+  };
+
+  const agents: AgentView[] = project.agents.map((agent) => {
+    const computer = placeOf(agent.id);
+    return {
+      agent,
+      holding: holding.get(agent.id) ?? [],
+      hasRoom: hasRoom(agent.id),
+      dispatchable: views
+        .filter((v) => v.dispatchable && v.candidates.includes(agent.id))
+        .sort(urgency)
+        .map((v) => v.task.id),
+      ...(computer !== undefined && { computer }),
+    };
+  });
 
   const counts = {
     waiting: 0,

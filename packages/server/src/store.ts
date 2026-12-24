@@ -117,6 +117,25 @@ function write(target: string, content: string, mode?: number): Promise<void> {
   return next;
 }
 
+/** The JSON lines of a file. A torn or corrupted one is skipped; the rest of the log stays usable. */
+async function readLines(file: string): Promise<unknown[]> {
+  const text = await readFile(file, "utf8").catch(() => "");
+  return text.split("\n").flatMap((line) => {
+    if (!line.trim()) return [];
+    try {
+      return [JSON.parse(line) as unknown];
+    } catch {
+      return [];
+    }
+  });
+}
+
+async function appendLines(file: string, values: unknown[]): Promise<void> {
+  if (values.length === 0) return;
+  await mkdir(path.dirname(file), { recursive: true, mode: PRIVATE_DIR });
+  await appendFile(file, values.map((v) => JSON.stringify(v)).join("\n") + "\n", { encoding: "utf8", mode: PRIVATE_FILE });
+}
+
 export class Store {
   constructor(readonly dataDir: string) {}
 
@@ -126,6 +145,11 @@ export class Store {
 
   private eventsPath(key: string): string {
     return path.join(this.dataDir, "events", `${key}.jsonl`);
+  }
+
+  /** What other computers did (cloud version). A file of its own: what stands in the one above goes to the hub as this computer's. */
+  private othersPath(key: string): string {
+    return path.join(this.dataDir, "events", `${key}.others.jsonl`);
   }
 
   async readRegistry(): Promise<RegistryEntry[]> {
@@ -142,28 +166,26 @@ export class Store {
   }
 
   async readEvents(key: string): Promise<TrackEvent[]> {
-    let text: string;
-    try {
-      text = await readFile(this.eventsPath(key), "utf8");
-    } catch {
-      return [];
-    }
-    const events: TrackEvent[] = [];
-    for (const line of text.split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const parsed = EventSchema.safeParse(JSON.parse(line));
-        if (parsed.success) events.push(parsed.data);
-      } catch {
-        // A torn or corrupted line is skipped; the rest of the log stays usable.
-      }
-    }
-    return events;
+    return (await readLines(this.eventsPath(key))).flatMap((value) => {
+      const parsed = EventSchema.safeParse(value);
+      return parsed.success ? [parsed.data] : [];
+    });
   }
 
   async appendEvents(key: string, events: TrackEvent[]): Promise<void> {
-    if (events.length === 0) return;
-    await mkdir(path.dirname(this.eventsPath(key)), { recursive: true, mode: PRIVATE_DIR });
-    await appendFile(this.eventsPath(key), events.map((e) => JSON.stringify(e)).join("\n") + "\n", { encoding: "utf8", mode: PRIVATE_FILE });
+    await appendLines(this.eventsPath(key), events);
+  }
+
+  /** The events of other computers, each with the one it came from. */
+  async readOthers(key: string): Promise<TrackEvent[]> {
+    return (await readLines(this.othersPath(key))).flatMap((value) => {
+      const parsed = EventSchema.safeParse(value);
+      const origin = (value as { origin?: unknown } | null)?.origin;
+      return parsed.success && typeof origin === "string" && origin ? [{ ...parsed.data, origin }] : [];
+    });
+  }
+
+  async appendOthers(key: string, events: TrackEvent[]): Promise<void> {
+    await appendLines(this.othersPath(key), events);
   }
 }

@@ -3,7 +3,7 @@ import { api, copyText, desktop, LOCK_FIELDS, type ChatRunner, type DetectedProv
 import { RUNLOG_EVENT } from "../hooks.ts";
 import { useI18n, type Key, type T } from "../i18n.ts";
 import { modelLabel } from "@aitrack/core";
-import { activeRun, agentName, foreignSession, INSTALL, modelName, modelOption, PROVIDER_LABEL, runnerOf, untilText, type Model } from "../model.ts";
+import { activeRun, agentName, computerOf, foreignSession, INSTALL, modelName, modelOption, PROVIDER_LABEL, runnerOf, untilText, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
 import { ShowWindow } from "./ShowWindow.tsx";
@@ -164,6 +164,7 @@ export function RunnerDialog({
   const lock = (field: LockField) => <LockToggle field={field} on={locks.includes(field)} disabled={busy} onClick={() => lockOne(field)} />;
 
 
+  const elsewhere = computerOf(model, model.detail.board?.agents.find((a) => a.id === agentId)?.computer, t);
   const providerName = (id: RunnerProvider) =>
     id === "manual" ? t("run_manual") : id === "custom" ? t("run_custom") : (providers?.find((x) => x.id === id)?.name ?? PROVIDER_LABEL[id]);
 
@@ -196,6 +197,7 @@ export function RunnerDialog({
           ))}
         </div>
       )}
+      {elsewhere && <div className="small lock-note">{t(elsewhere.off ? "computer_chatOff" : "computer_chat", { name: elsewhere.name })}</div>}
       <div className="field">
         <label>
           {t("run_provider")} <InfoTip text={t("info_provider")} />

@@ -16,6 +16,7 @@ import { writeTell } from "./tell.ts";
 import { CloudAdmin } from "./cloud/admin.ts";
 import { boardDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type BoardState, type NodeActions } from "./cloud/node.ts";
 import { taskActions } from "./cloud/tasks.ts";
+import type { TrustStore } from "./cloud/trust.ts";
 
 export { createHttpServer, VERSION } from "./http.ts";
 export { HttpError, ProjectManager } from "./manager.ts";
@@ -185,11 +186,14 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         return null;
       }
     },
+    others: (key, events) => manager.addOthers(key, events),
   };
   // The cloud hub: only on a computer set up for it. Its events go up as they are written.
   let cloud: CloudNode | null = null;
   /** Set up, but it could not start (its key cannot be read): it still knows whether another computer wants a project. */
   let failed: CloudNode | null = null;
+  /** The devices trusted here, by name: what other computers did stays on the board when the cloud is off. */
+  let trusted: TrustStore | undefined;
   let closing = false;
   const restartCloud = async (): Promise<void> => {
     cloud?.stop();
@@ -201,6 +205,10 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       runs.leadChanged(key);
       if (runs.lead(key).here) supervisor.schedule(key);
     };
+    node.onComputers = () => {
+      for (const p of manager.list()) runs.emit("runners", { key: p.key });
+    };
+    trusted = await node.trust.load().catch(() => node.trust);
     const started = await node.start().catch((e: Error) => {
       manager.emit("warning", new Error(`cloud: ${e.message}`));
       failed = node;
@@ -210,6 +218,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     for (const p of manager.list()) runs.leadChanged(p.key);
   };
   runs.lead = (key) => (cloud ?? failed)?.leadOf(key) ?? { here: true };
+  runs.computer = (key, id) => cloud?.computer(key, id) ?? { name: trusted?.get(id)?.name };
+  runs.missing = (key) => cloud?.missing(key) ?? [];
   admin.node = () => cloud;
   admin.restart = restartCloud;
   let timer: NodeJS.Timeout | null = null;
