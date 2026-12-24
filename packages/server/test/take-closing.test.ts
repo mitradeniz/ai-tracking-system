@@ -20,11 +20,16 @@ describe("a task that another computer sent, when the app closes while it begins
     app = await startServer({ port: 0, dataDir: data, projects: [path.join(dir, "plan", "demo.aitrack")], watch: false, cloud: false });
     open.push(app);
     key = app.manager.list()[0]!.key;
+    // The other computer manages the project: nothing begins by itself here.
+    app.runs.lead = () => ({ here: false });
   };
   /** The app starts again with what is on the disk now: its process ended here, whatever it would still have written. */
   const endsHere = async () => {
     const left = path.join(dir, `data-${(starts += 1)}`);
-    await cp(data, left, { recursive: true });
+    // The app may still write: the list of runs first, as it says that one is over only after the events do.
+    const runs = path.join(data, "runs");
+    await cp(runs, path.join(left, "runs"), { recursive: true, filter: (from) => !from.endsWith(".tmp") });
+    await cp(data, left, { recursive: true, filter: (from) => !from.endsWith(".tmp") && from !== runs });
     data = left;
   };
   const task = () => app.manager.context(key).board.byId.get("T1")!;
@@ -167,6 +172,15 @@ describe("a task that another computer sent, when the app closes while it begins
     expect(task().status).toBe("ready");
     expect(types()).toEqual(["dispatched", "reopened"]);
     expect(opened).toEqual([]);
+  });
+
+  it("the person sends it here in the same moment: it begins once", async () => {
+    const mine = () => app.runs.start(key, "T1", "a").then(() => "yes", (e: Error) => e.message);
+    const got = await Promise.all([take(() => Promise.resolve()), mine(), mine()]);
+    expect(got.filter((x) => x === "yes")).toHaveLength(1);
+    await until(() => task().status === "done");
+    expect(await ran()).toBe(1);
+    expect(types().filter((t) => t === "dispatched")).toHaveLength(1);
   });
 
   it("one that was sent here, on this computer, waits as before", async () => {

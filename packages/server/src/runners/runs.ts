@@ -1259,9 +1259,7 @@ export class RunManager extends EventEmitter {
     }
     const runner = this.store.chat(key, agent);
     if (runner.provider === "manual") throw new HttpError(409, "This chat is run by hand. Set up how it runs first, or copy the prompt.");
-    if ([...this.runs.values()].some((r) => r.key === key && r.task === taskId && r.state === "running")) {
-      throw new HttpError(409, `Task ${taskId} is already running.`);
-    }
+    this.refuseRunning(key, taskId);
     if (this.activeFor(key, agent)) throw new HttpError(409, "This chat is busy with another run.");
     const heldByOther = HOLDING.has(view.status) && view.runtime.agent && view.runtime.agent !== agent;
     if (view.status === "done" || view.status === "review" || heldByOther) {
@@ -1330,6 +1328,10 @@ export class RunManager extends EventEmitter {
     );
     await this.began(key, taskId);
     return started;
+  }
+
+  private refuseRunning(key: string, task: string): void {
+    if ([...this.runs.values()].some((r) => r.key === key && r.task === task && r.state === "running")) throw new HttpError(409, `Task ${task} is already running.`);
   }
 
   /** A task put first leaves that list once it starts; so does one held back until a time. */
@@ -1539,6 +1541,10 @@ export class RunManager extends EventEmitter {
     if (this.closed) throw new HttpError(409, "The app is closing.");
     // Everything was stopped meanwhile: it has no run yet that could be stopped, so it does not start.
     if (this.stops.get(key) !== input.stops) throw new HttpError(409, "Everything was stopped before it started.");
+    // Asked for twice in the same moment (the person, another computer, by itself): the first one has it. Nothing is
+    // waited for from here until it is in the list.
+    this.refuseRunning(key, task);
+    if (this.activeFor(key, agent)) throw new HttpError(409, "This chat is busy with another run.");
 
     const id = `r-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`;
     const run: Run = {
