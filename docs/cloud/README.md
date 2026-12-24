@@ -10,7 +10,7 @@ hub works as before. How to set it up: [the README](../../README.md#-on-your-pho
 | End-to-end encryption | `packages/core/src/seal.ts`, `mobile/shared` | done: events, documents, commands and results; tested in TypeScript and Kotlin |
 | Hub (Go, standard library only) | `hub/` | done: devices and pairing, sign-in, events, documents with revisions, signed commands and results, leases, stream |
 | A computer on the hub | `packages/server/src/cloud/` | done: key (on a Mac in the Keychain), trust list, policy, events, commands, what the phone shows; Settings → Cloud in the app and `aitrack cloud …`; tested against the real hub |
-| What the phone shows and may ask for | `packages/core/src/phone.ts`, `protocol/vectors/phone.json` | done; `access.set` is described, and a computer refuses it for now |
+| What the phone shows and may ask for | `packages/core/src/phone.ts`, `protocol/vectors/phone.json` | done; a computer does `access.set` only when its `policy.json` names it, and the phone does not offer it yet |
 | Phone app, Android | `mobile/` | done: pairing, the eye, projects, tasks, the manager with images, notifications, a second key that asks for a fingerprint. Tried on an emulator (Android 15) and on a phone (Android 12); [what exactly](../../mobile/README.md) |
 | Phone app, iPhone | `mobile/iosApp`, `iosMain` | the code is there and has never been compiled |
 | One computer manages a project (lease) | `packages/server/src/cloud/lead.ts` | done; the computers do not share one board yet (0.4.0) |

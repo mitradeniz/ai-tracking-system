@@ -150,7 +150,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       const r = await runs.start(key, task);
       return `started ${task} (${r.id})`;
     },
-    tasks: taskActions({ manager, runs, state: boardState }),
+    tasks: taskActions({ manager, runs, state: boardState, changed: (key, lines) => supervisor.personChanged(key, lines) }),
     handBack: async (key, task) => ((await runs.handBack(key, task, "app")) ? `${task} is the manager's again` : `${task} was not with you`),
     stopRuns: async (key) => `stopped ${(await runs.stopAll(key)).stopped}`,
     stopLook: async (key, then) => {

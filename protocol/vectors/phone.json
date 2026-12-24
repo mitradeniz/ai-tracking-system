@@ -350,6 +350,21 @@
     {"name": "no task to stop", "body": {"project": "landing-page", "action": "task.stop", "args": {}}},
     {"name": "a path for a task", "body": {"project": "landing-page", "action": "task.show", "args": {"task": "../../etc"}}}
   ],
+  "access": {
+    "commands": [
+      {"name": "a chat only looks", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "claude-a", "access": "readonly"}}},
+      {"name": "a chat changes files", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "claude-a", "access": "edit"}}},
+      {"name": "a chat may do everything", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "claude-a", "access": "full"}}}
+    ],
+    "invalid": [
+      {"name": "no chat", "body": {"project": "landing-page", "action": "access.set", "args": {"access": "readonly"}}},
+      {"name": "no access", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "claude-a"}}},
+      {"name": "a level nobody knows", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "claude-a", "access": "admin"}}},
+      {"name": "a level in other letters", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "claude-a", "access": "Full"}}},
+      {"name": "a list of levels", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "claude-a", "access": ["full"]}}},
+      {"name": "a path for a chat", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "../../etc", "access": "full"}}}
+    ]
+  },
   "results": [
     {"name": "done", "body": {"ok": true, "detail": "sent to codex-a"}, "read": {"ok": true, "detail": "sent to codex-a"}},
     {
