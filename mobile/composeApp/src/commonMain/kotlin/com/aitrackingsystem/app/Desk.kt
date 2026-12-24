@@ -40,6 +40,10 @@ class Desk(
         scope.launch { phone.setAccess(project, chat, access) }
     }
 
+    fun refresh(project: String) {
+        scope.launch { phone.refreshInfo(project) }
+    }
+
     fun later(project: String, task: String, at: Long?) {
         scope.launch { phone.later(project, task, at) }
     }

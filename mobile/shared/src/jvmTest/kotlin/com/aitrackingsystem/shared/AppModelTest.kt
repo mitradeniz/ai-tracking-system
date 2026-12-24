@@ -137,10 +137,13 @@ class AppModelTest {
 
         fun revokes(d: JsonObject) = signer.sign("device.revoke", "*", buildJsonObject { put("kid", d.getValue("kid")) }, nowMillis())
 
-        fun board(body: JsonElement): JsonObject {
+        fun board(body: JsonElement) = doc("board", body)
+
+        /** A document of the project, closed and signed by it. */
+        fun doc(name: String, body: JsonElement): JsonObject {
             val key = contentKey
             val n = Base64Url.encode(crypto.random(12))
-            val header = listOf("aitrack-seal-v1", "landing-page", "doc:board", signer.kid, text(key, "id"), n).joinToString("\n")
+            val header = listOf("aitrack-seal-v1", "landing-page", "doc:$name", signer.kid, text(key, "id"), n).joinToString("\n")
             val plain = buildJsonObject { put("at", nowMillis()); put("seq", seq++); put("body", body) }.toString().encodeToByteArray()
             val c = Base64Url.encode(crypto.aesGcmSeal(Base64Url.decode(text(key, "key")), Base64Url.decode(n), header.encodeToByteArray(), plain))
             val sig = EcdsaSignature.derToRaw(Signer(of).sign("$header\n$c".encodeToByteArray()))
@@ -160,6 +163,8 @@ class AppModelTest {
         @Volatile var state = "active"
         @Volatile var revocation: Envelope? = null
         @Volatile var board: JsonElement = v.getValue("doc")
+        /** The document "info"; null: nobody wrote one, which the hub says with an empty one (Store.Doc in hub/server/store.go). */
+        @Volatile var info: JsonElement? = null
         /** What the computer says to a command; null: nothing. */
         @Volatile var answers: (JsonObject) -> JsonObject? = { null }
         /** The devices next to the Mac, as this hub lists them: each one as a computer, whatever it is. */
@@ -218,6 +223,10 @@ class AppModelTest {
             board = computer.board(body)
             stream.trySend(HubEvent("doc", """{"project":"landing-page","name":"board"}"""))
         }
+        fun publishInfo(body: JsonElement, by: Computer = computer) {
+            info = by.doc("info", body)
+            stream.trySend(HubEvent("doc", """{"project":"landing-page","name":"info"}"""))
+        }
         val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
         /** The last answer: as the real hub it still has it for a phone whose stream ended just as the answer came. */
         @Volatile private var kept: HubEvent? = null
@@ -273,6 +282,7 @@ class AppModelTest {
                 })
                 path == "GET projects" -> ok(buildJsonObject { putJsonArray("projects") { projects.forEach { add(buildJsonObject { put("id", it); put("name", "x") }) } } })
                 path == "GET projects/landing-page/docs/board" -> ok(buildJsonObject { put("rev", 1); put("body", board) })
+                path == "GET projects/landing-page/docs/info" -> ok(info?.let { buildJsonObject { put("rev", 1); put("body", it) } } ?: buildJsonObject { put("rev", 0); put("at", 0); put("by", ""); put("body", JsonNull) })
                 path == "GET projects/landing-page/keys" -> ok(buildJsonObject { putJsonArray("grants") { add(v.getValue("grant")); grants.forEach { add(it) } } })
                 path == "GET projects/landing-page/leases/lead" -> ok(buildJsonObject { if (holder.isNotEmpty()) put("holder", holder) })
                 path.startsWith("PUT projects/landing-page/files/") -> ok(buildJsonObject { put("ok", true) }).also { files[path.substringAfterLast('/')] = Json.parseToJsonElement(body!!) }
@@ -508,6 +518,8 @@ class AppModelTest {
     fun readsABoardAgainThatCouldNotBeRead() {
         // The hub is busy, the connection breaks, the hub has a problem of its own: and nothing else happens on the board.
         for ((task, how) in mapOf("T-91" to arrayOf<Int?>(429, 429), "T-92" to arrayOf<Int?>(null), "T-93" to arrayOf<Int?>(502))) {
+            // A first start each time: with what the last one kept, the app connects by itself and then again as it pairs, and reads the board twice.
+            prefs.map.clear(); cache.map.clear()
             val app = paired()
             val (before, manager) = hub.times(BOARD).size to hub.times("landing-page/docs/manager").size
             hub.failing(BOARD, *how)
@@ -1408,5 +1420,163 @@ class AppModelTest {
         go.countDown()
         assertEquals(1, app.wait("paired") { it.stage == UiState.Stage.Ready && it.link == Link.Live }.computers.size)
         assertEquals(2, hub.calls.count { it == "POST devices" })
+    }
+
+    // What the project is made of (docs/cloud/protocol.md, "info"), and collecting it again.
+
+    private val INFO = "landing-page/docs/info"
+    private val examples = File(generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "protocol/vectors/phone.json").exists() }, "protocol/vectors/phone.json")
+        .let { Json.parseToJsonElement(it.readText()).jsonObject.getValue("info").jsonObject }
+    private fun made(at: String) = JsonObject(examples.getValue("doc").jsonObject + ("at" to JsonPrimitive(at)))
+    private fun AppModel.info() = state.value.projects.single().info
+    private fun AppModel.update() = state.value.let { it.infoUpdate(it.projects.single()) }
+    private fun result(ok: Boolean, code: String? = null, detail: String = "x") = buildJsonObject { put("ok", ok); put("detail", detail); if (code != null) put("code", code) }
+
+    /** Live, with a board that takes the command ("can") or does not. */
+    private fun withInfo(can: Boolean = true) = paired().also { app ->
+        val takes = if (can) ""","can":["project.refresh","project.fly"]""" else ""
+        hub.publish(said("""{"v":1,"project":{"id":"landing-page","name":"Landing"$takes},"tasks":[{"id":"T-9","title":"x","status":"ready"}],"waiting":[]}"""))
+        app.wait("the board") { first(it) == "T-9" }
+    }
+
+    @Test
+    fun collectsTheInformationAgain() = runBlocking<Unit> {
+        hub.info = computer.doc("info", made("2026-01-15T08:20:00Z"))
+        val app = withInfo()
+        app.wait("it came with the board") { it.projects.single().info?.info != null }
+        assertEquals("Mac mini", app.state.value.projects.single().infoFrom)
+        assertEquals(epochMs("2026-01-15T08:20:00Z"), app.info()!!.info!!.at)
+        assertEquals(InfoUpdate.Ready, app.update())
+        val during = java.util.concurrent.CopyOnWriteArrayList<InfoUpdate>()
+        hub.answers = {
+            during += app.update()
+            hub.publishInfo(made("2026-01-16T10:00:00Z"))
+            result(true)
+        }
+        assertTrue(app.refreshInfo("landing-page"))
+        assertEquals("""{"project":"landing-page","action":"project.refresh"}""", hub.commands.single().toString(), "the project and nothing else")
+        assertEquals(listOf(InfoUpdate.Working), during)
+        assertEquals(Say.InfoDone to REFRESH, app.state.value.notice.let { it?.say to it?.of?.action })
+        assertTrue(app.state.value.notice!!.good)
+        app.wait("the new date") { it.projects.single().info?.info?.at == epochMs("2026-01-16T10:00:00Z") }
+        assertEquals(InfoUpdate.Ready, app.update())
+    }
+
+    @Test
+    fun saysWhyItWasNotCollectedAndKeepsWhatWasThere() = runBlocking<Unit> {
+        hub.info = computer.doc("info", made("2026-01-15T08:20:00Z"))
+        val app = withInfo()
+        val before = app.wait("it came") { it.projects.single().info?.info != null }.projects.single().info
+        for ((code, say) in listOf("noFolder" to Say.InfoNoFolder, "tooWide" to Say.InfoTooWide, "slow" to Say.InfoSlow, "failed" to Say.InfoFailed, "busy" to Say.InfoBusy, "elsewhere" to Say.InfoElsewhere, "refused" to Say.Refused, "invalid" to Say.Invalid)) {
+            hub.answers = { result(false, code) }
+            assertFalse(app.refreshInfo("landing-page"))
+            assertEquals(Notice(say), app.state.value.notice.words(), code)
+            assertFalse(app.state.value.notice!!.good)
+            assertEquals(before, app.info(), code)
+            assertEquals(InfoUpdate.Ready, app.update(), "it can be tried again")
+        }
+        // One this version does not know: in the computer's words.
+        hub.answers = { result(false, "eclipse", "the sun is gone") }
+        assertFalse(app.refreshInfo("landing-page"))
+        assertEquals(Notice(Say.Failed, "the sun is gone"), app.state.value.notice.words())
+        // The word "busy" of the other commands still speaks of a chat.
+        hub.answers = { result(false, "busy") }
+        app.act("landing-page", "T-9", "task.run")
+        assertEquals(Say.Busy, app.state.value.notice!!.say)
+        assertEquals(before, app.info())
+    }
+
+    @Test
+    fun aSilentComputerLeavesTheInformationAsItWas() = runBlocking<Unit> {
+        patience = 400
+        hub.info = computer.doc("info", made("2026-01-15T08:20:00Z"))
+        val app = withInfo()
+        val before = app.wait("it came") { it.projects.single().info?.info != null }.projects.single().info
+        assertFalse(app.refreshInfo("landing-page"))
+        assertEquals(Notice(Say.InfoNoAnswer), app.state.value.notice.words())
+        assertEquals(before, app.info())
+        hub.answerLate(result(false, "slow"))
+        app.wait("the late answer in its place") { s -> s.notices.singleOrNull()?.let { it.say == Say.InfoSlow && it.late } == true }
+    }
+
+    @Test
+    fun offersNoUpdateWhereNoneCanBeHad() = runBlocking<Unit> {
+        // From a computer before the command, or one whose settings do not let it through: nothing is sent.
+        val app = withInfo(can = false)
+        assertEquals(InfoUpdate.NotTaken, app.update())
+        assertFalse(app.refreshInfo("landing-page"))
+        assertEquals(Say.Refused, app.state.value.notice!!.say)
+        hub.publish(said("""{"v":1,"project":{"id":"landing-page","name":"Landing","can":["project.refresh"]},"tasks":[],"waiting":[]}"""))
+        app.wait("it takes it now") { it.infoUpdate(it.projects.single()) == InfoUpdate.Ready }
+        // The computer is off.
+        hub.holder = ""
+        hub.stream.trySend(HubEvent("lease", """{"project":"landing-page","name":"lead","holder":""}"""))
+        app.wait("it is off") { it.infoUpdate(it.projects.single()) == InfoUpdate.ComputerOff }
+        assertFalse(app.refreshInfo("landing-page"))
+        assertEquals(Say.NotSent, app.state.value.notice!!.say)
+        // No hub.
+        hub.down()
+        app.wait("no hub") { it.infoUpdate(it.projects.single()) == InfoUpdate.NoHub }
+        assertFalse(app.refreshInfo("landing-page"))
+        assertEquals(Say.NotSent, app.state.value.notice!!.say)
+        assertTrue(hub.commands.isEmpty(), "nothing was sent")
+    }
+
+    @Test
+    fun tellsNeverCollectedFromNotHereAndFromBroken() {
+        // The hub was busy: whether there is something is not known.
+        hub.failing(INFO, 503)
+        val app = paired()
+        val at = app.wait("asked for") { hub.times(INFO).isNotEmpty() }
+        assertNull(at.projects.single().info)
+        app.wait("the hub has none") { it.projects.single().info == InfoDoc() }
+        hub.publishInfo(Json.parseToJsonElement("""{"v":1,"at":"soon","tech":7}"""))
+        app.wait("one that cannot be read") { it.projects.single().info == InfoDoc(broken = true) }
+        assertNotNull(app.state.value.projects.single().board, "the rest is there")
+        hub.publishInfo(made("2026-01-16T10:00:00Z"))
+        app.wait("a good one") { it.projects.single().info?.info != null }
+        // It is not told about any more.
+        hub.publishInfo(examples.getValue("empty"))
+        app.wait("nothing in it") { it.projects.single().info == InfoDoc() }
+    }
+
+    @Test
+    fun keepsTheInformationWithoutTheHub() {
+        hub.info = computer.doc("info", made("2026-01-15T08:20:00Z"))
+        val app = paired()
+        app.wait("it came") { it.projects.single().info?.info != null }
+        app.close()
+        hub.down()
+        val again = app()
+        val s = again.wait("from the last time") { it.projects.singleOrNull()?.info?.info != null }
+        assertEquals("Mac mini", s.projects.single().infoFrom)
+        assertEquals(InfoUpdate.NoHub, s.infoUpdate(s.projects.single()))
+        assertTrue(cache.map.keys.any { it == "doc/landing-page/info" })
+        hub.up = true
+        assertTrue(runBlocking { again.leave() })
+        assertTrue(cache.map.keys.none { "landing-page" in it }, "nothing of it stays when the phone is taken out: ${cache.map.keys}")
+    }
+
+    @Test
+    fun aNewBoardDoesNotReadTheInformationAgain() {
+        hub.info = computer.doc("info", made("2026-01-15T08:20:00Z"))
+        val app = withInfo()
+        app.wait("it came") { it.projects.single().info?.info != null }
+        val asked = hub.times(INFO).size
+        hub.publish(boardOf("T-77"))
+        app.wait("the next board") { first(it) == "T-77" }
+        assertEquals(asked, hub.times(INFO).size)
+        assertNotNull(app.info()?.info)
+    }
+
+    @Test
+    fun saysWhichComputerCollectedIt() {
+        val (_, book) = another("node")
+        val app = withInfo()
+        hub.stream.trySend(HubEvent("device", "{}"))
+        app.wait("both computers") { it.computers.size == 2 }
+        hub.publishInfo(made("2026-01-15T08:20:00Z"), book)
+        val p = app.wait("the other one's") { it.projects.single().info?.info != null }.projects.single()
+        assertEquals("the other" to "Mac mini", p.infoFrom to p.computerName, "by its signature, not by who has the project")
     }
 }

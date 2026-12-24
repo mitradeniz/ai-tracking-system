@@ -7,7 +7,7 @@ package com.aitrackingsystem.shared
  */
 data class Notice(val say: Say, val detail: String? = null, val of: Earlier? = null, val late: Boolean = false) {
     /** It went as the person wanted. */
-    val good: Boolean get() = say == Say.Done || say == Say.AccessSet || say == Say.Sent || say == Say.Shown || say == Say.DeviceIn || say == Say.DeviceOut
+    val good: Boolean get() = say == Say.Done || say == Say.InfoDone || say == Say.AccessSet || say == Say.Sent || say == Say.Shown || say == Say.DeviceIn || say == Say.DeviceOut
 }
 
 /** What the person asked for, where ("project" as it is shown; empty: it has no name yet; for a device its name), and when. */
@@ -138,6 +138,21 @@ enum class Say {
     /** There is no such chat any more, so its access was not changed. */
     ChatGone,
 
+    /** What the project is made of was collected again. */
+    InfoDone,
+
+    /** It was collected a moment ago, or another project's is being collected. */
+    InfoBusy,
+
+    /** Another computer manages the project now. */
+    InfoElsewhere,
+
+    /** Why it was not collected: there is no code folder, that one holds far more than a project, it took too long, or something else. */
+    InfoNoFolder, InfoTooWide, InfoSlow, InfoFailed,
+
+    /** The computer has not answered: a new date says that it was collected all the same. */
+    InfoNoAnswer,
+
     /** The computer did it. */
     Done,
 
@@ -145,8 +160,11 @@ enum class Say {
     Failed,
 }
 
+/** What to say when the computer did it. */
+internal fun doneSay(action: String): Say = if (action == REFRESH) Say.InfoDone else Say.Done
+
 /** Why a command was not done: in the phone's language when the computer named a reason this version knows, else in its words. */
-fun refusal(r: CommandResult): Notice = when (codeOf(r)) {
+fun refusal(r: CommandResult, action: String? = null): Notice = (if (action == REFRESH) infoRefusal(codeOf(r)) else null)?.let { Notice(it) } ?: when (codeOf(r)) {
     "gone" -> Notice(Say.Gone)
     "busy" -> Notice(Say.Busy)
     "elsewhere" -> Notice(Say.Elsewhere)
