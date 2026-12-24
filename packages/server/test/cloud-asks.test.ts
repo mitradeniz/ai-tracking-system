@@ -349,12 +349,12 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
 
   it("the hub, a phone and a computer that was taken out cannot read it", { timeout: 90_000 }, async () => {
     await both("Closed");
-    const third = await computer("Third", hub.url, "backup");
+    const third = await computer("third", hub.url, "backup");
     await third.client.register(undefined, "node");
     await aitrack(one, "approve", third.code, "--computer");
     // It reads as a computer of the person does, with its own keys.
     const reads = async () => {
-      const eyes = await hub.phone("Third/cloud");
+      const eyes = await hub.phone("third/cloud");
       await eyes.trust.addLocal(one.client.key.jwk, "Studio", { enc: one.client.key.enc, kind: "node" });
       await eyes.trust.addLocal(two.client.key.jwk, "Mini", { enc: two.client.key.enc, kind: "node" });
       return eyes;
