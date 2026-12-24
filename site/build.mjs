@@ -14,7 +14,15 @@ const at = process.argv.indexOf("--out");
 const out = at > 0 ? path.resolve(process.argv[at + 1]) : path.join(here, "dist");
 
 const SITE = "https://aitrackingsystem.com";
-const GITHUB = "https://github.com/mitradeniz/ai-tracking-system";
+/**
+ * The branch whose README and guides the page sends to. The cloud version is described on "cloud" until that branch is
+ * in "main": then write "main" here, and nowhere else.
+ */
+const BRANCH = "cloud";
+const REPOSITORY = "https://github.com/mitradeniz/ai-tracking-system";
+/** The repository's page, with that branch's README; and one of its files. */
+const GITHUB = BRANCH === "main" ? REPOSITORY : `${REPOSITORY}/tree/${BRANCH}`;
+const FILES = `${REPOSITORY}/blob/${BRANCH}`;
 const NOT_SET = "CONTACT-NOT-SET";
 const publish = process.argv.includes("--publish");
 /** A server gives a folder's page by itself; a page opened from the disk has to name the file. */
@@ -36,7 +44,8 @@ function stop(why) {
 const contactBox = (t) =>
   contact === NOT_SET
     ? `<p class="address unset">${esc(t.contact.placeholder)}</p>`
-    : `<p class="address"><a href="${esc(isMail ? `mailto:${contact}` : contact)}">${esc(contact.replace(/^https:\/\//, ""))}</a></p>`;
+    : // Cloudflare would put a script in place of an e-mail address, and this page runs none: these marks keep it as it is.
+      `<!--email_off--><p class="address"><a href="${esc(isMail ? `mailto:${contact}` : contact)}">${esc(contact.replace(/^https:\/\//, ""))}</a></p><!--/email_off-->`;
 
 /** What the hub has in hand, as a picture: letters without a meaning, the same at each build. */
 const noise = createHash("sha512").update("what the hub sees").digest("base64url").slice(0, 84);
@@ -49,7 +58,7 @@ function page(t) {
   const other = `${t.lang === "en" ? "tr/" : "../"}${index}`;
   const pairs = (list, tag) => list.map(([head, text]) => `<li><${tag}>${esc(head)}</${tag}> ${tag === "h3" ? `<p>${esc(text)}</p>` : esc(text)}</li>`).join("\n");
   const screen = (n, alt, lazy = true) => `<img class="screen s${n}" src="${up}phone.png" width="1724" height="905" alt="${esc(alt)}"${lazy ? ' loading="lazy"' : ""}>`;
-  const readme = `${GITHUB}/blob/main/${t.lang === "en" ? "README.md" : "README.tr.md"}`;
+  const readme = `${FILES}/${t.lang === "en" ? "README.md" : "README.tr.md"}`;
   return `<!DOCTYPE html>
 <html lang="${t.lang}">
 <head>
@@ -158,7 +167,7 @@ ${pairs(t.computers.items, "strong")}
     <ul class="facts">
 ${pairs(t.security.items, "strong")}
     </ul>
-    <p><a href="${GITHUB}/blob/main/docs/cloud/security.md">${esc(t.security.link)}</a></p>
+    <p><a href="${FILES}/docs/cloud/security.md">${esc(t.security.link)}</a></p>
   </div>
   <figure>
     <img class="top" src="${up}cloud.png" width="1160" height="2007" alt="${esc(t.security.imageAlt)}" loading="lazy">
@@ -196,7 +205,7 @@ ${t.contact.steps.map((n) => `<li>${esc(n)}</li>`).join("\n")}
     <ul class="need">
 ${t.contact.need.map((n) => `<li>${esc(n)}</li>`).join("\n")}
     </ul>
-    <p>${esc(t.contact.guide)} <a href="${GITHUB}/blob/main/docs/cloud/deploy.md">${esc(t.contact.guideLink)}</a>. ${esc(t.contact.source)} <a href="${GITHUB}">${esc(t.contact.sourceLink)}</a></p>
+    <p>${esc(t.contact.guide)} <a href="${FILES}/docs/cloud/deploy.md">${esc(t.contact.guideLink)}</a>. ${esc(t.contact.source)} <a href="${GITHUB}">${esc(t.contact.sourceLink)}</a></p>
   </div>
 </section>
 
@@ -204,9 +213,9 @@ ${t.contact.need.map((n) => `<li>${esc(n)}</li>`).join("\n")}
 <footer class="bar">
   <span>${esc(t.foot.line)}</span>
   <nav>
-    <a href="${GITHUB}/blob/main/LICENSE.md">${esc(t.foot.license)}</a>
-    <a href="${GITHUB}/blob/main/CHANGELOG.md">${esc(t.foot.changes)}</a>
-    <a href="${GITHUB}/blob/main/SECURITY.md">${esc(t.foot.security)}</a>
+    <a href="${FILES}/LICENSE.md">${esc(t.foot.license)}</a>
+    <a href="${FILES}/CHANGELOG.md">${esc(t.foot.changes)}</a>
+    <a href="${FILES}/SECURITY.md">${esc(t.foot.security)}</a>
   </nav>
 </footer>
 </body>
