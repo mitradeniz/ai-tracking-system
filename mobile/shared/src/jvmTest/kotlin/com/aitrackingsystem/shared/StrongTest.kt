@@ -339,6 +339,39 @@ class StrongTest {
     private suspend fun AppModel.answers(w: Waiting, choice: Int? = null, text: String? = null) = answer("landing-page", w, choice, text)
 
     @Test
+    fun whatWasDoneWithTheKeyIsInTheStateAtOnce() = runBlocking<Unit> {
+        assertEquals(StrongView.Stage.Off, app().state.value.strong?.stage, "from the start")
+        val app = paired()
+        // Over and over: when the state only followed a little later, it was too late now and then.
+        for (i in 1..150) {
+            assertTrue(app.setUpStrong("Phone (fingerprint)"))
+            val made = app.state.value.strong!!
+            assertEquals(StrongView.Stage.Waiting, made.stage, "made, time $i")
+            assertEquals(deviceCode(jwkOf(finger.publicKeyX963()!!)), made.code)
+            assertTrue(app.turnOffStrong(hereOnly = true))
+            assertEquals(StrongView.Stage.Off, app.state.value.strong!!.stage, "deleted, time $i")
+        }
+    }
+
+    @Test
+    fun aKeyThatWasDeletedMeanwhileDoesNotComeBack() = runBlocking<Unit> {
+        var meanwhile = {}
+        fun strong() = Strong(finger, phone, prefs, 1) { signer, sealer ->
+            meanwhile.also { meanwhile = {} }()
+            Hub("https://hub.test", "hub.test", signer, sealer, hub)
+        }
+        strong().setUp("Phone (fingerprint)")
+        // The app starts again and registers the key. Right then the person cancels and makes another one.
+        val s = strong()
+        meanwhile = { s.forget(); finger.make() }
+        runCatching { s.register() }
+        val now = jwkOf(finger.publicKeyX963()!!)
+        assertEquals(deviceId(now), s.kid)
+        s.look()
+        assertEquals(deviceCode(now), s.view.value.code)
+    }
+
+    @Test
     fun aSecondKeyIsLetInWithItsOwnCode() {
         val app = paired()
         assertEquals(StrongView(StrongView.Stage.Off, Biometry.Ready), app.state.value.strong)
