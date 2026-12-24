@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Cloud: **a computer can change a chat's access when your phone's fingerprint key says so** (`access.set`): only look, change files, or full access. It is off until you name it in `~/.aitrack/cloud/policy.json`, and the phone app has no button for it yet. The change stands among the settings you changed. A chat at work, or in an open Terminal window, goes on with the access it had. `docs/cloud/protocol.md`
 
+### Changed
+
+- The READMEs show what the cloud version and the phone app do, and send you to [the website](https://aitrackingsystem.com) for download and setup. The steps are now all in [docs/cloud/deploy.md](docs/cloud/deploy.md#the-whole-way-from-the-start) and [mobile/README.md](mobile/README.md#on-your-own-phone).
+
 ## [0.3.0] - 2026-12-24
 
 **The phone.** An Android app shows what waits for you, takes your answer and talks to the manager, over a hub: a small server of your own that passes on what it cannot read. It is optional; without a hub the app works as before. How to set it up, and what was tried and what was not: [README](README.md#-on-your-phone). The hub and the phone app are new in this version: the fixes that name them were made on the way to it.

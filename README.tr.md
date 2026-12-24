@@ -26,7 +26,7 @@ $ cat /etc/manifesto
   sen uyu. ra nöbette.           bir yapay zekâ CLI'ı sen yokken yanıtlar, onaylar, yeniden planlar.
   sen konuşunca ra susar.        bir sohbete kendin yazınca görevi sende, sen geri bırakana kadar.
   varsayılan 127.0.0.1.          hesap yok. telemetri yok. plan commit'lediğin bir dosya.
-  telefon mu? kendi hub'ın.      kendi küçük sunucun kapalı taşır. tek kelimesini okuyamaz.
+  masadan kalk.                  seni bekleyen telefonunda. aradaki hub tek kelimesini okuyamaz.
 ```
 
 <details>
@@ -160,7 +160,7 @@ Ayrıntı: [docs/agent-runners.md → The manager](docs/agent-runners.md#the-man
 | 🪟 **Kayan pencere** | Sürü her uygulamanın üstünde, harekete geçmek tek tık. |
 | 🧩 **Paneller ve düzenler** | Kendi ekranlarını kur; siyah beyaz, renk yalnızca durumu anlatırken. |
 | 🔄 **Tek tıkla güncelleme** | macOS'te uygulama kendini klonundan günceller. |
-| 📱 **Telefonun** | Bir Android uygulaması seni neyin beklediğini gösterir ve yanıtını alır; kendi küçük sunucun üzerinden, sunucu okuyamadan — [aşağıda](#-telefonunda). İsteğe bağlı. |
+| 📱 **Telefonun** | Bir Android uygulaması seni neyin beklediğini gösterir ve yanıtını alır; kendi küçük sunucun üzerinden, sunucu okuyamadan — [aşağıda](#-telefonunda). İsteğe bağlı; kurulum: [web sitesi](https://aitrackingsystem.com). |
 | 🔌 **Her sohbetle çalışır** | Elle yürüttüğün sohbetler HTTP, CLI, gelen kutusu dosyası, yapıştırılan blok ya da hook ile bildirir. |
 
 ## 📦 Sisteme gir
@@ -338,7 +338,7 @@ Geri kalan her şey: **[docs/agent-runners.md](docs/agent-runners.md)**.
 
 `>_ masadan kalk. sürü sende kalsın.`
 
-Bir **Android uygulaması** seni neyin beklediğini gösterir ve yanıtını alır. Bilgisayarınla arasında **hub** durur: kendi çalıştırdığın küçük bir sunucu. Google bildirimi yok, başka bir servis yok. Hepsi isteğe bağlı: hub olmadan uygulama her zamanki gibi çalışır.
+**Bulut sürümü** sürüyü yanına alır. Bir **Android uygulaması** seni neyin beklediğini gösterir ve yanıtını alır; bilgisayarınla arasında **hub** durur: okuyamadığını ileten, sana ait küçük bir sunucu. Google bildirimi yok, başka bir servis yok. Hepsi isteğe bağlı: onsuz da masaüstü uygulaması her zamanki gibi çalışır. [Edinmek için](#edinmek-için).
 
 <img src="docs/images/phone.png" alt="Telefon uygulamasının örnek projeyle dört ekranı: bir soru ve düğme olarak seçenekleriyle göz; o sorunun görevi, neden beklediği ve sohbetinin yazdıkları; projenin panosu; yöneticiyle konuşma" width="100%">
 
@@ -367,92 +367,17 @@ flowchart LR
 
 Yapay zekâ sohbetleri ve yönetici senin bilgisayarlarında çalışır, asla sunucuda değil. Oklardan geçen her şeyi gönderen cihaz imzalar ve onayladığın cihazlar için kapatır.
 
-### Kurulum
+### Bilgisayarında
 
-| Gereken | |
-| --- | --- |
-| **Bir sunucu ve bir alan adı** | 1 GB bellekli herhangi bir Ubuntu 24.04 sunucusu: AWS Lightsail'de ayda yaklaşık 7 dolar. |
-| **Masaüstü uygulaması** | Bilgisayarında [kurulu](#-sisteme-gir). |
-| **Bir Android telefon** | Android 12 ya da yenisi ve veri taşıyan bir USB kablosu. Uygulama hiçbir mağazada yok: kendin derleyip telefona koyarsın. |
-| **Derlemek için** | Mac ya da Linux terminali, JDK 17 ya da yenisi ve platform 37.1 ile Android SDK. İkisini de [Android Studio](https://developer.android.com/studio) kurar. |
-
-**1 · Hub.** Sunucuyu, açılış betiği (launch script) olarak şu satırlarla oluştur; `hub.example.com` yerine kendi adını yaz. Ya da satırları sunucuda root olarak çalıştır. Ad verilmezse betik hiçbir şeyi değiştirmeden durur:
-
-```sh
-#!/bin/sh
-export HUB_HOST=hub.example.com
-curl -fsSL --retry 10 --retry-all-errors -o /root/aitrack-setup.sh \
-  https://raw.githubusercontent.com/mitradeniz/ai-tracking-system/main/deploy/server-setup.sh &&
-  bash /root/aitrack-setup.sh
-```
-
-Bu adla bir DNS `A` kaydını sunucunun adresine yönelt; 80 ve 443 portlarını herkese, SSH'yi yalnız kendine aç. 5-10 dakika sonra `https://hub.example.com/v1/health` adresi `{"ok":true,…}` yanıtını verir; DNS kaydı hub'dan sonra geldiyse bir kez `sudo docker restart aitrack-caddy-1` çalıştır. Sunucuda `sudo aitrack-hub-code` ilk cihazının kodunu yazar; kod bir kez geçerlidir. Lightsail'deki her tıklama, güncelleme ve yedekler: [docs/cloud/deploy.md](docs/cloud/deploy.md) (İngilizce).
-
-**2 · Bilgisayarın.** Masaüstü uygulamasında **Ayarlar → Bulut → Aç**. Hub'ın adresini (`https://hub.example.com`), bu bilgisayar için bir ad ve kurulum kodunu yaz, sonra **Bağlan**. Ekran artık bu bilgisayarın kendi kodunu gösterir.
+Masaüstü uygulamasındaki tek bir ekran, **Ayarlar → Bulut**, içeri aldığın cihazları gösterir. Her cihazın kendi kodu vardır; kodu bir kez yazarsın, cihazı yine oradan çıkarırsın.
 
 <img src="docs/images/cloud.png" alt="Ayarlar → Bulut: hub'a bağlı, bu bilgisayarın kodu, cihaz onaylama alanı ve cihazlar listesinde onaylanmış telefon" width="560">
 
-**3 · Telefonun.** Uygulamayı kendi anahtarınla imzalarsın. Anahtarı bir kez oluştur; senden yeni bir parola ister. Dosyayı ve parolayı güvenli bir yerde, deponun dışında sakla ([nasıl](mobile/README.md#on-your-own-phone), İngilizce):
+### Edinmek için
 
-```bash
-umask 077
-mkdir -p "$HOME/aitrack-phone-key"
-"$JAVA_HOME/bin/keytool" -genkeypair -storetype PKCS12 -keystore "$HOME/aitrack-phone-key/phone.p12" \
-  -alias phone -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=AI Tracking System"
-```
+**İndirme ve kurulum için web sitesine bak ve iletişime geç: [aitrackingsystem.com](https://aitrackingsystem.com).** Masaüstü uygulaması ve Android 12 ya da yenisi yüklü bir telefon gerekir.
 
-Uygulamayı derle ve imzala; imza aracı o parolayı sorar:
-
-```bash
-git clone https://github.com/mitradeniz/ai-tracking-system.git
-cd ai-tracking-system/mobile
-./release.sh "$HOME/aitrack-phone-key/phone.p12"
-```
-
-Telefonda USB hata ayıklamayı aç, telefonu tak ([nasıl](mobile/README.md#on-your-own-phone), İngilizce) ve kur:
-
-```bash
-adb install -r androidApp/build/outputs/apk/release/androidApp-release.apk
-```
-
-> [!IMPORTANT]
-> **Şimdi, eşleştirmeden önce, USB hata ayıklamayı yeniden kapat.** Açık kaldıkça telefonun izin verdiği bilgisayardaki bir program ekranı okuyabilir ve düğmelere basabilir. `adb devices` artık telefonu göstermemeli.
-
-Başka bir anahtarla imzalanmış uygulama, örneğin önceden kurduğun hata ayıklama sürümü, önce kaldırılmalıdır; telefon sonra [yeniden eşleştirilir](mobile/README.md#changing-the-key) (İngilizce).
-
-Gradle Java'yı ya da SDK'yı bulamazsa: `JAVA_HOME` Android Studio'nun kendi Java'sıdır (Mac'te `/Applications/Android Studio.app/Contents/jbr/Contents/Home`), `ANDROID_HOME` SDK'dır (Mac'te `~/Library/Android/sdk`), `adb` de onun `platform-tools` klasöründedir.
-
-Telefonda **AI Tracking System**'i aç. *Hub adresi* altına **kendi** hub'ının adresini yaz. Bilgisayarın kodunu yaz ve **Bağlan**'a bas. Şimdi telefonun kodunu bilgisayarda **Cihaz onayla** altına yaz, *O cihaz bir bilgisayar* kutusunu boş bırak ve **Onayla**'ya bas. Göz açılır. Her kodu yalnız ait olduğu cihazın ekranından al.
-
-<details>
-<summary><b>Önce sunucusuz bir bak</b></summary>
-
-Bilgisayarında [Go](https://go.dev/dl/) varsa hub orada çalışır, aynı bilgisayardaki bir Android emülatörü de (Android Studio'da var) ona ulaşır:
-
-```bash
-git clone https://github.com/mitradeniz/ai-tracking-system.git
-cd ai-tracking-system
-(cd hub && go run . -data /tmp/aitrack-hub)       # açık kalsın; kurulum kodu /tmp/aitrack-hub/setup-code dosyasında
-```
-
-İkinci bir terminalde, aynı klasörde:
-
-```bash
-npm install && npm run desktop:test               # test sürümü: verisi ayrı, içinde yalnız örnek proje
-```
-
-Üçüncüsünde, bir emülatör açıkken. Hata ayıklama sürümü yalnız denemek içindir: 3. adımdaki uygulama yalnız https kabul eder, bu sürüm de kullandığın telefona kurulmaz:
-
-```bash
-cd ai-tracking-system/mobile
-./gradlew :androidApp:assembleDebug
-adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
-adb reverse tcp:8080 tcp:8080
-```
-
-Sonra bilgisayarı bağla (2. adım) ve uygulamayı 3. adımın sonundaki gibi eşleştir; ikisinde de hub adresi `http://localhost:8080`. Hub açık kaldıkça çalışır.
-
-</details>
+Hub'ın ve telefon uygulamasının kaynak kodu bu depoda, [`hub/`](hub) ve [`mobile/`](mobile) klasörlerinde, geri kalanıyla aynı [lisansla](#-lisans) duruyor.
 
 ### Kısaca güvenlik
 
@@ -470,7 +395,7 @@ Daha fazlası (İngilizce): [docs/cloud/security.md](docs/cloud/security.md) · 
 
 | | |
 | --- | --- |
-| **Bu adımlar** | 23 Aralık 2026'da boş bir klasörden başlayarak izlendi: sunucu betiği, bir kapsayıcıdaki yeni bir Ubuntu 24.04'te, herkese açık sertifika yerine kendi sertifikasıyla; sunucusuz yol, bir Mac'te masaüstü uygulamasının test sürümü ve bir Android 15 emülatörüyle. Anahtar oluşturma, `release.sh`, başka anahtarın üstüne kurma ve uygulamayı açma aynı gün sonradan denendi: bir Mac'te ve o emülatörde, geçici anahtarlarla. |
+| **Kurulumu** | 23 Aralık 2026'da boş bir klasörden başlayarak: sunucu betiği, bir kapsayıcıdaki yeni bir Ubuntu 24.04'te, herkese açık sertifika yerine kendi sertifikasıyla; sunucusuz yol, bir Mac'te masaüstü uygulamasının test sürümü ve bir Android 15 emülatörüyle. Anahtar oluşturma, `release.sh`, başka anahtarın üstüne kurma ve uygulamayı açma aynı gün sonradan denendi: bir Mac'te ve o emülatörde, geçici anahtarlarla. |
 | **Gerçek bir telefon** | Android 12'li bir Xiaomi ve gerçek bir sunucu: eşleştirme, yanıtlama, yöneticiye görselle yazma, durdurma, ağ değiştirme, telefon kilitliyken bildirim. [Listenin tamamı](mobile/README.md) (İngilizce). |
 | **İşler ters gidince** | Gerçek bir hub ile [on bir senaryo](docs/cloud/trial.md) (İngilizce): hub kapanır, bilgisayar uyur, saatler yanlıştır, ağ yavaştır, disk doludur, bir komut iki kez gelir. |
 | **Denenmedi** | Hub'a bağlı Windows ya da Linux bilgisayar (otomatik testler dışında). Gerçekten uyuyan bir Mac (denemede taklit edildi). Tailscale ile kurulan yol. Telefon uygulamasının ekran okuyucuyla kullanımı ve bir gecelik pil tüketimi. İmzalı yayın sürümünün gerçek bir hub ile ve gerçek bir telefonda kullanımı (yukarıdaki telefonda hata ayıklama sürümü vardı) ve `release.sh`'ın Linux'ta çalışması. |
@@ -680,7 +605,7 @@ Hayır. **Gönder**, `claude` CLI'ını (Claude Code) aynı hesapla projenin kla
 <details>
 <summary><b>Hub'a ihtiyacım var mı? Projelerimi görebilir misiniz?</b></summary>
 
-Hayır ve hayır. Hub olmadan uygulama her zamanki gibi bu bilgisayarda çalışır. Hub yalnız telefon ve başka bilgisayarlar içindir, senin sunucunda çalışır; senin için bir hub işletmiyoruz. Oradan geçenler onayladığın cihazlar için kapalıdır.
+Bu bilgisayarda çalışmak için hub gerekmez: onsuz da uygulama her zamanki gibi çalışır. Hub, telefon ve başka bilgisayarlar içindir ve sana ait bir sunucuda çalışır. Görevlerin ve konuşmaların oradan onayladığın cihazlar için kapalı geçer; hub'ı kim çalıştırırsa çalıştırsın okuyamaz; [yine de gördükleri](#kısaca-güvenlik). Nasıl edinilir: [web sitesi](https://aitrackingsystem.com).
 
 </details>
 
@@ -758,7 +683,7 @@ Gerçek, durum değil; oraya nasıl gelindiğinin hikâyesidir. Pano yalnızca g
 - [x] Terminal pencerelerinde bilgisayar kullanımı, kullanım sınırları, sonra bakarız
 - [x] macOS'te tek tıkla güncelleme, yeni proje sihirbazı, plan düzenleyici, disk görüntüsü
 - [x] Pencereyi göster, yöneticiye kontrol ettir, izlerken sor
-- [x] Telefon: kendi hub'ın üzerinden, uçtan uca şifreli bir Android uygulaması
+- [x] Bulut sürümü: kendi hub'ın üzerinden, uçtan uca şifreli bir Android uygulaması
 - [ ] Tek panoda birden çok bilgisayar (0.4.0)
 - [ ] iPhone'da telefon uygulaması
 - [ ] GitHub Releases'ta imzalı ve onaylı sürümler (klon yok, Node.js yok)
