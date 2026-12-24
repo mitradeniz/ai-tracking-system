@@ -80,6 +80,11 @@ interface Run extends RunSummary {
   file: WriteStream | null;
   stopRequested: boolean;
   stopNote?: string;
+  /**
+   * Of a task that another computer sent here, and on the disk with the list of runs: its program did not start yet,
+   * or it may have. Left out for every other run, and for one that was stopped.
+   */
+  begun?: "no" | "maybe";
   /** The session this run started (not resumed), and the chat's session before it. */
   freshSession?: string;
   priorSession?: string;
@@ -622,10 +627,16 @@ export class RunManager extends EventEmitter {
     if (this.terminals.restore().length) this.watchWindows();
     // Runs that were going when the app last quit: tell the board they stopped.
     try {
-      const stale = JSON.parse(await readFile(this.activeFile, "utf8")) as RunSummary[];
+      const stale = JSON.parse(await readFile(this.activeFile, "utf8")) as Array<RunSummary & Pick<Run, "begun">>;
       for (const r of Array.isArray(stale) ? stale : []) {
         try {
           const view = this.manager.context(r.key).board.byId.get(r.task);
+          // Another computer sent it and its program did not start: it can go to a chat again. Only when nothing came after that.
+          const sent = view?.runtime.history.findLast((e) => e.type === "dispatched");
+          if (r.begun === "no" && view?.status === "dispatched" && !heldElsewhere(view.runtime) && sent?.message?.includes(`(${r.id})`)) {
+            await this.letGo(r, "It did not begin here after all: the app closed first.");
+            continue;
+          }
           if (view && HOLDING.has(view.status) && view.status !== "blocked" && !heldElsewhere(view.runtime)) {
             await this.manager.addEvent(
               r.key,
@@ -745,7 +756,7 @@ export class RunManager extends EventEmitter {
   }
 
   private summary(r: Run): RunSummary {
-    const { child: _c, log: _l, logBase: _b, file: _f, stopRequested: _s, stopNote: _n, lastProgressAt: _p, lastUsageEmit: _u, usageBase: _ub, fresh: _fr, retried: _rt, extra: _ex, pidFile: _pf, lastOutputAt: _lo, ...rest } = r;
+    const { child: _c, log: _l, logBase: _b, file: _f, stopRequested: _s, stopNote: _n, lastProgressAt: _p, lastUsageEmit: _u, usageBase: _ub, fresh: _fr, retried: _rt, extra: _ex, pidFile: _pf, lastOutputAt: _lo, begun: _be, ...rest } = r;
     return { ...rest, lines: r.logBase + r.log.length };
   }
 
@@ -1248,9 +1259,7 @@ export class RunManager extends EventEmitter {
     }
     const runner = this.store.chat(key, agent);
     if (runner.provider === "manual") throw new HttpError(409, "This chat is run by hand. Set up how it runs first, or copy the prompt.");
-    if ([...this.runs.values()].some((r) => r.key === key && r.task === taskId && r.state === "running")) {
-      throw new HttpError(409, `Task ${taskId} is already running.`);
-    }
+    this.refuseRunning(key, taskId);
     if (this.activeFor(key, agent)) throw new HttpError(409, "This chat is busy with another run.");
     const heldByOther = HOLDING.has(view.status) && view.runtime.agent && view.runtime.agent !== agent;
     if (view.status === "done" || view.status === "review" || heldByOther) {
@@ -1321,6 +1330,10 @@ export class RunManager extends EventEmitter {
     return started;
   }
 
+  private refuseRunning(key: string, task: string): void {
+    if ([...this.runs.values()].some((r) => r.key === key && r.task === task && r.state === "running")) throw new HttpError(409, `Task ${task} is already running.`);
+  }
+
   /** A task put first leaves that list once it starts; so does one held back until a time. */
   async began(key: string, task: string): Promise<void> {
     const first = this.store.firstUp(key);
@@ -1342,12 +1355,50 @@ export class RunManager extends EventEmitter {
       await told();
       if (!ours()) throw new Error(`${run.task} is not with this computer any more`);
     } catch (e) {
+      // The app closes: it is let go when it starts again (see init), as its process may end before that is written.
+      if (this.closed && run.begun === "no") throw e;
       this.runs.delete(run.id);
       run.file?.end();
-      if (ours()) await this.manager.addEvent(run.key, { type: "reopened", task: run.task, message: "It did not begin here after all: the other computers could not be told." }, "runner");
+      if (ours()) await this.letGo(run, "It did not begin here after all: the other computers could not be told.");
       this.emit("runners", { key: run.key });
       throw e;
     }
+  }
+
+  /**
+   * A task that another computer sent here, and that did not begin, is free again: from right after it was sent. By
+   * the time this is known, the person may have begun it on another computer, and that comes after it.
+   */
+  private async letGo({ key, task }: Pick<Run, "key" | "task">, message: string): Promise<void> {
+    const sent = this.manager.context(key).board.byId.get(task)?.runtime.history.findLast((e) => e.type === "dispatched");
+    await this.manager.addEvent(key, { type: "reopened", task, message }, "runner", sent && new Date(Date.parse(sent.ts) + 1));
+  }
+
+  /**
+   * The last look before a run's program starts: false when it was stopped since the task was marked as sent (by the
+   * person, the manager, or the app that closed). Its program does not start then, and the task waits, as with a run
+   * that is stopped later. One that another computer sent is let go when the app starts again.
+   */
+  private async mayStart(run: Run): Promise<boolean> {
+    if (run.begun && !run.stopRequested) {
+      // On the disk before it starts: from here on nobody can say that it did not, and it is never let go by itself.
+      run.begun = "maybe";
+      try {
+        await this.writeActive();
+      } catch (e) {
+        await this.finish(run, { ok: false, error: `It did not start, as that could not be written down: ${(e as Error).message}`, final: "" });
+        return false;
+      }
+      // The app closed meanwhile. Not when the person stopped it: that took the mark away.
+      if (this.closed && run.begun) {
+        run.begun = "no";
+        await this.persistActive();
+      }
+    }
+    if (!run.stopRequested) return true;
+    if (run.begun) await this.forgetDeadSession(run, "").catch((e) => this.emit("warning", e));
+    else await this.finishUnstarted(run);
+    return false;
   }
 
   /**
@@ -1490,6 +1541,10 @@ export class RunManager extends EventEmitter {
     if (this.closed) throw new HttpError(409, "The app is closing.");
     // Everything was stopped meanwhile: it has no run yet that could be stopped, so it does not start.
     if (this.stops.get(key) !== input.stops) throw new HttpError(409, "Everything was stopped before it started.");
+    // Asked for twice in the same moment (the person, another computer, by itself): the first one has it. Nothing is
+    // waited for from here until it is in the list.
+    this.refuseRunning(key, task);
+    if (this.activeFor(key, agent)) throw new HttpError(409, "This chat is busy with another run.");
 
     const id = `r-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`;
     const run: Run = {
@@ -1520,6 +1575,7 @@ export class RunManager extends EventEmitter {
       retried: input.retried === true,
       ...(input.extra && { extra: input.extra }),
       limitKey: limitKeyOf(runner),
+      ...(input.told && { begun: "no" as const }),
     };
     // The first run on a CLI after its window reset starts a new 5-hour window.
     const windowStart = this.windows.get(run.limitKey);
@@ -1541,6 +1597,7 @@ export class RunManager extends EventEmitter {
     this.append(run, `  ${path.basename(binary)} ${invocation.args.map((a) => (a.trimStart() === prompt ? "<prompt>" : a.length > 80 ? `${a.slice(0, 77)}…` : a)).join(" ")}`);
     if (invocation.permissionMode === "auto") this.append(run, "  permissions: auto mode (Claude Code approves routine steps itself and blocks risky ones)");
 
+    if (run.begun) await this.persistActive();
     try {
       if (kind === "task") {
         await this.manager.addEvent(key, { type: "dispatched", task, agent, message: `${auto ? "Auto-sent" : "Sent"} to ${name} (${id}).` }, "runner");
@@ -1574,12 +1631,9 @@ export class RunManager extends EventEmitter {
     };
     delete env.ELECTRON_RUN_AS_NODE;
 
-    // Stopped since the task was marked as sent (by the person, the manager, or the app that closed): it
-    // waits, as a run stopped later does, and its program does not start.
-    if (run.stopRequested) {
-      await this.finishUnstarted(run);
-      return this.summary(run);
-    }
+    // One that opens a window looks once more right before that.
+    const opens = invocation.interactive && !liveWindow;
+    if ((run.stopRequested || !opens) && !(await this.mayStart(run))) return this.summary(run);
 
     if (invocation.interactive) {
       if (liveWindow) await this.writeToWindow(run, liveWindow, prompt);
@@ -1756,9 +1810,8 @@ export class RunManager extends EventEmitter {
         opened.openedAt = now();
         this.terminals.save(opened);
       }
-      if (run.stopRequested) {
+      if (!(await this.mayStart(run))) {
         this.terminals.drop(opened);
-        await this.finishUnstarted(run);
         return;
       }
       await this.openTerminal(input.app, script);
@@ -2837,6 +2890,11 @@ export class RunManager extends EventEmitter {
     if (note) run.stopNote = clip(note, 1000);
     else this.held.add(`${run.key}:${run.agent}`);
     run.stopRequested = true;
+    // It waits for the person from now on, also when the app closes before that is written.
+    if (run.begun) {
+      run.begun = undefined;
+      void this.persistActive();
+    }
     const child = run.child;
     if (!child) return this.summary(run);
     this.kill(run, "SIGTERM");
@@ -3553,14 +3611,15 @@ export class RunManager extends EventEmitter {
     }
   }
 
-  private async persistActive(): Promise<void> {
-    const active = [...this.runs.values()].filter((r) => r.state === "running").map((r) => this.summary(r));
-    try {
-      // One after another: a run that ends at once does not leave the list from its start behind.
-      await writePrivateAtomic(this.activeFile, JSON.stringify(active, null, 2) + "\n");
-    } catch {
-      // Best effort.
-    }
+  private async writeActive(): Promise<void> {
+    const active = [...this.runs.values()].filter((r) => r.state === "running").map((r) => ({ ...this.summary(r), ...(r.begun && { begun: r.begun }) }));
+    // One after another: a run that ends at once does not leave the list from its start behind.
+    await writePrivateAtomic(this.activeFile, JSON.stringify(active, null, 2) + "\n");
+  }
+
+  /** The same, as well as it can be done. */
+  private persistActive(): Promise<void> {
+    return this.writeActive().catch(() => undefined);
   }
 
   /** Stops every run; used when the app quits. */
