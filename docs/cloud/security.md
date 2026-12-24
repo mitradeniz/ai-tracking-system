@@ -185,6 +185,8 @@ An Android phone has one key for every day and, when the person sets it up, a se
 - **The computer enforces it, not the phone.** For the hub and the computers the second key is a device of its own, with
   its own code, that the person approves with the box "asks for Face ID or a fingerprint each time". Something
   risky signed by the everyday key is refused by the computer (`strong`), whatever the app on the phone shows or does.
+- **A right is given only on the computer that manages the project**, which wrote the board the phone shows. What a chat on another
+  computer asks for is answered at that computer, not with the fingerprint key either.
 - **It holds for what is asked of the manager too.** The computer notes with each message whether the key that signed it is *strong*,
   and the app decides by that what it carries out of the manager's answer, action by action (`ACTION_KEYS` in
   `packages/server/src/runners/supervisor.ts`; an action that is not in that list is not done). It does not depend on what

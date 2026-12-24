@@ -384,7 +384,8 @@ the person wrote, and shows the next board. Sending `task.answer` again is safe.
   says which ones).
 - An approval from a computer passes on that the new device may change devices, but not `strong` itself: a
   key that is not strong cannot bring in a strong one. For `access.set` and strong answers on another
-  computer the person confirms the phone's key there (`aitrack cloud trust <code> --strong`).
+  computer the person confirms the phone's key there (`aitrack cloud trust <code> --strong`). Strong answers count there while it
+  manages the project ([why](#what-the-chats-on-a-computer-ask)).
 - The hub applies the same rule to its registry (by the `kind` and `strong` of the signed approval), so it
   does not carry out what the computers would refuse. The computers do not rely on that. A refused envelope
   is not kept and not passed on.
