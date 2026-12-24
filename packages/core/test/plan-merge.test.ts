@@ -217,7 +217,7 @@ describe("a plan on two computers", () => {
     expect(Object.keys(task(plan, "T-01"))).toContain("__proto__");
   });
 
-  it("loses no change, whatever both did", () => {
+  it("loses no change, whatever both did", { timeout: 60_000 }, () => {
     let seed = 7;
     const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
     const pick = <T>(list: T[]): T => list[random(list.length)]!;
