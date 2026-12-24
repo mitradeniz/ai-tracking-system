@@ -146,7 +146,15 @@ private fun Group(part: RingPart, view: ProjectView, tasks: List<BoardTask>, ope
 /** One line; in large type the number and the chat stand above the title. */
 @Composable
 private fun TaskRow(t: BoardTask, who: String?, open: () -> Unit) {
-    val title = @Composable { m: Modifier -> Text(t.title, m, color = Look.current.colors.strong) }
+    val title = @Composable { m: Modifier ->
+        Column(m, Arrangement.spacedBy(2.dp)) {
+            Text(t.title, color = Look.current.colors.strong)
+            t.away.firstOrNull()?.let { a ->
+                val why = awayText(a, short = true)
+                Small(if (t.away.size == 1) why else pluralStringResource(Res.plurals.elsewhere_more, t.away.size - 1, why, t.away.size - 1))
+            }
+        }
+    }
     val row = Modifier.fillMaxWidth().clickable(onClick = open).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp)
     if (wide) Row(row, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Small(t.id, Modifier.widthIn(min = 40.dp, max = 96.dp))

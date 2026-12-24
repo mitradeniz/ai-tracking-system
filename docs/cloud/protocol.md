@@ -255,7 +255,7 @@ computer: when what it waited for is done, only that computer is asked to go on 
 When another computer begins to manage the project meanwhile, there is no gap either: the one that begins a task asks the hub once more, after its event is there, whether
 the sender still manages the project, and does not begin when it does not. And whoever takes over reads what the others did up to that moment before it gives anything out.
 
-**When no computer takes it**, it waits in the plan as before, and the card and the task say why, for each computer. One that is off, or does not answer a signed `ping` within 8 seconds, is
+**When no computer takes it**, it waits in the plan as before, and the card and the task say why, for each computer; the phone too, from [`away`](#board) in the board. One that is off, or does not answer a signed `ping` within 8 seconds, is
 sent nothing. It is asked again when it is on; one that said no after a minute, then less and less often, up to every five minutes, and at once when something happens there.
 
 **Tasks that need the person's sign-ins** (a store, a console in the browser) have the tag `needs-sign-in`. Only the *main* computer takes them: the person chooses it in Settings → Cloud, or with
@@ -586,7 +586,24 @@ A task:
 | `at?` | when something last happened to it |
 | `later?` | `{at, by: person\|manager, note?}`: held back until then |
 | `computer?` | the device id of the computer its chat is on, when it is not the writer |
+| `away?` | why it is `ready` and waits for a chat on another computer: `[{why?, name?, until?}]`, one for each computer (at most 10), the one its chat worked on last first. More below |
 | `can?` | the commands that do something for this task now, of the ones this computer's policy lets through. The phone shows buttons for these and no others; the computer checks again when one comes |
+
+In `away`, `why` is one of `AWAY_WHY` (`packages/core/src/computers.ts`): what the other computer [answered](#a-task-for-another-computer) (`setup`, `auto`,
+`busy`, `full`, `limit`, `access`, `main`, `apart`, `failed`), or what the one that manages the project knows itself:
+
+| why | |
+|-----|---|
+| `asked` | it was sent there, and no answer has come yet |
+| `sent` | it began there, and the news of it are on their way |
+| `off` | that computer is off, or does not answer |
+| `refused`, `old` | it takes no tasks from this one; its app does not know the command |
+| `hub` | the computer that manages the project had no connection. It has no `name` |
+
+`name` is what the person calls that computer on the one that wrote the board (no device id goes in), `until` the time of a `limit` when it is known. With `asked` or
+`sent` the task has no `can`: the computer would refuse to begin it here or to hold it back until it is known what became of it. The field is only shown; no command goes
+with it. A `why` that the reader does not know is left out and the entry stays: the phone says then that this computer cannot take the task now. An entry or a field that
+cannot be read does not take the task with it. Without `away` nothing is said: the task waits for no other computer, or the computer's app is older. A phone from before it leaves it out.
 
 `waiting` is what only the person can move on, oldest first, at most 50. It is the desktop app's *Needs you*:
 one rule, worked out by the computer and never by the phone. A task may be in it more than once (a question
