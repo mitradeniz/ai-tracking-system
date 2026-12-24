@@ -82,7 +82,8 @@ interface Run extends RunSummary {
   stopNote?: string;
   /**
    * Of a task that another computer sent here, and on the disk with the list of runs: its program did not start yet,
-   * or it may have. Left out for every other run, and for one that was stopped.
+   * or it may have. Left out for one that was stopped, and for every run of this computer's own: that waits for the
+   * person either way when the app closes.
    */
   begun?: "no" | "maybe";
   /** The session this run started (not resumed), and the chat's session before it. */
@@ -631,6 +632,11 @@ export class RunManager extends EventEmitter {
       for (const r of Array.isArray(stale) ? stale : []) {
         try {
           const view = this.manager.context(r.key).board.byId.get(r.task);
+          const window = this.terminals.list().find((w) => w.current === r.id);
+          // Terminal did not start its window yet: it does not open by itself later (see tickWindows).
+          if (window && this.terminals.neverStarted(window)) this.terminals.drop(window);
+          // It opened, and the app ended before that was written: its chat is at work there.
+          else if (window && !r.begun) continue;
           // Another computer sent it and its program did not start: it can go to a chat again. Only when nothing came after that.
           const sent = view?.runtime.history.findLast((e) => e.type === "dispatched");
           if (r.begun === "no" && view?.status === "dispatched" && !heldElsewhere(view.runtime) && sent?.message?.includes(`(${r.id})`)) {
@@ -1597,7 +1603,9 @@ export class RunManager extends EventEmitter {
     this.append(run, `  ${path.basename(binary)} ${invocation.args.map((a) => (a.trimStart() === prompt ? "<prompt>" : a.length > 80 ? `${a.slice(0, 77)}…` : a)).join(" ")}`);
     if (invocation.permissionMode === "auto") this.append(run, "  permissions: auto mode (Claude Code approves routine steps itself and blocks risky ones)");
 
-    if (run.begun) await this.persistActive();
+    // On the disk before the task is marked: when the app's process ends from here on, also before the program starts,
+    // the next start finds the run and the task waits for the person (see init).
+    await this.persistActive();
     try {
       if (kind === "task") {
         await this.manager.addEvent(key, { type: "dispatched", task, agent, message: `${auto ? "Auto-sent" : "Sent"} to ${name} (${id}).` }, "runner");
@@ -1607,6 +1615,7 @@ export class RunManager extends EventEmitter {
     } catch (e) {
       this.runs.delete(id);
       run.file?.end();
+      await this.persistActive();
       throw e;
     }
     if (input.told) await this.tellOthers(run, input.told);
