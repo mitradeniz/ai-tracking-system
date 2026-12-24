@@ -82,6 +82,7 @@
       const wide = width > 1100;
       // The eye has the room the words leave: beside them on a wide page, above them on a narrow one.
       const box = wide ? { x: width * 0.45, y: height * 0.05, w: width * 0.53, h: height * 0.88 } : { x: width * 0.03, y: 8, w: width * 0.94, h: Math.max(170, height - text - 56) };
+      if (document.dir === "rtl") box.x = width - box.x - box.w;
       const s = Math.min(box.w / 790, box.h / 720);
       cell = Math.max(6, Math.min(13, (790 * s) / (wide ? 74 : 56)));
       const ratio = Math.min(2, devicePixelRatio || 1);
@@ -216,6 +217,15 @@
   })();
   if (stopped) setStopped(true);
 
+  // --- the menu of languages: it closes as menus do ------------------------------------------------
+  const langs = $(".langs");
+  document.addEventListener("click", (e) => langs.contains(e.target) || (langs.open = false));
+  langs.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !langs.open) return;
+    langs.open = false;
+    $("summary", langs).focus();
+  });
+
   // --- the board ---------------------------------------------------------------------------------
   {
     const box = $("#play");
@@ -347,7 +357,7 @@
     const box = $("#terminal");
     const w = JSON.parse(box.dataset.words);
     const [out, input] = [$(".out", box), $("input", box)];
-    const print = (text, cls) => out.append(make("p", text, cls));
+    const print = (text, cls) => out.append(Object.assign(make("p", text, cls), { dir: "auto" }));
     const go = (id) => $(id).scrollIntoView({ behavior: stopped ? "auto" : "smooth" });
     const does = {
       manifesto: () => w.creed.forEach(([a, b]) => print(`${a} ${b}`)),
@@ -357,18 +367,19 @@
       play: () => go("#play"),
       hub: () => go("#hub"),
       guide: () => go("#setup"),
-      lang: () => $("nav a[hreflang]").click(),
       clear: () => out.replaceChildren(),
     };
     const run = (line) => {
       const said = line.trim().toLocaleLowerCase("en");
       if (!said) return;
       print(`$ ${line.trim()}`, "typed");
-      const name = said.split(/\s+/)[0];
+      const [name, more] = said.split(/\s+/);
+      const page = name === "lang" && $$("a", langs).find((a) => a.dataset.key === more);
+      if (page) return page.click();
       const known = Object.hasOwn(does, name);
       if (known) does[name]();
       const reply = name === "stop" && !stopped ? w.replies.go : Object.hasOwn(w.replies, name) ? w.replies[name] : known ? "" : w.unknown;
-      if (reply) print(reply);
+      if (reply) print(name === "lang" ? `${reply} ${$$("a", langs).map((a) => a.dataset.key).join(" ")}` : reply);
       out.scrollTop = out.scrollHeight;
     };
     input.addEventListener("keydown", (e) => {
