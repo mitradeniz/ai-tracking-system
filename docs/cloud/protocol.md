@@ -445,6 +445,14 @@ new events is not back yet: it connects at once, reads, and then goes on. A leas
 the same is read again. Only the lead publishes `board`, `manager` and `info`; each computer writes the plan, and events come from the computer they happened on. The hub writes down who holds a lease: after a restart
 the holder has it for its 30 seconds once more, so that no other computer gets it while the first still counts on it.
 
+**The lease is not a matter of trust.** The hub gives it to any active device, as it does not know whom a computer trusts. So a
+computer that the person only *stopped trusting* on another one stays on the hub and goes on renewing the lease: the others take
+nothing from it, and nothing starts on them by itself. Only a revocation ends that: the lease is not renewed any more, and
+another computer has it within about half a minute. The app offers that when the person stops trusting a computer
+(also one that goes along with a phone), and warns in the project's header and in Settings → Cloud while such a device manages a project, with the two ways out: revoke it,
+or trust it again with its code. It shows the name of a trusted computer as the person approved it; of another one the name in the
+hub's list, always marked as not trusted; and without a name "an untrusted computer", never the device's id.
+
 ## Documents a computer publishes
 
 Closed as above. A computer publishes, when they change:

@@ -429,7 +429,7 @@ export function App() {
                           {counts.done}/{counts.total}
                         </b>
                       </span>
-                      {model && <LeadNote model={model} />}
+                      {model && <LeadNote model={model} onOpen={() => setDialog("cloud")} />}
                       {model && <PlanNote model={model} onOpen={() => setDialog("planChanges")} />}
                     </div>
                   )}

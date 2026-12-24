@@ -379,10 +379,11 @@ export interface ComputerInfo {
   missing?: true;
 }
 
-/** Who manages a project: this computer, or another one (its name). */
+/** Who manages a project: this computer, or another one (its name). "untrusted": it is not trusted here, so nothing of what it does comes here. */
 export interface LeadInfo {
   here: boolean;
   name?: string;
+  untrusted?: true;
   waiting?: boolean;
 }
 

@@ -232,7 +232,7 @@ export class Others {
   }
 
   private tell(project: string): void {
-    const now = this.missing(project).map((kid) => this.trust.get(kid)?.name ?? kid).join(", ");
+    const now = this.missing(project).map((kid) => this.trust.get(kid)?.name ?? "another computer").join(", ");
     if (now && now !== this.said.get(project)) this.log(`cloud: some of what ${now} did in ${project} is missing here: the hub does not have it, or it is closed for this computer. The board may be behind; it is asked for again by itself`);
     this.said.set(project, now);
   }
