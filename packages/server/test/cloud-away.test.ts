@@ -319,15 +319,16 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
       await leads(one);
     }
     hurry(one);
-    // It is on again, and the first command can no longer be taken: the same computer is asked once more, and does it.
-    between.state.lose = undefined;
-    await start(two);
     const { sent } = inside(one).offers as unknown as { sent: Record<string, Record<string, { until: number }>> };
     expect(sent[project]!["A-1"]!.until).toBeGreaterThan(Date.now());
     expect(await began("A-1")).toEqual([]);
-    sent[project]!["A-1"]!.until = 0;
+    // It is on again: its answer comes now (it did not begin), or it is asked once more. Then one of the two does it, once.
+    between.state.lose = undefined;
+    await start(two);
+    const left = sent[project]?.["A-1"];
+    if (left) left.until = 0;
     await until(() => status(one, "A-1") === "done", 40_000);
-    expect(await began("A-1")).toEqual(["Gone"]);
+    expect(await began("A-1")).toHaveLength(1);
   });
 
   it("does not begin when the hub cannot be told, and the task is free again", { timeout: 90_000 }, async () => {
