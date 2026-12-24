@@ -388,7 +388,7 @@ This comes with the version after 0.3.0. It was tried with two copies of the app
 
 ### Get it
 
-**For download and setup, see the website and get in touch: [aitrackingsystem.com](https://aitrackingsystem.com).** You need the desktop app and a phone with Android 12 or newer.
+**For download and setup, see the website: [aitrackingsystem.com](https://aitrackingsystem.com).** You need the desktop app and a phone with Android 12 or newer.
 
 The source of the hub and of the phone app is in this repository, in [`hub/`](hub) and [`mobile/`](mobile), under the same [license](#-license) as the rest.
 
