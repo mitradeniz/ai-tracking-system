@@ -1,4 +1,4 @@
-import type { AccessLevel, Answered, Architecture, AskedThere, AwayWait, BoardSnapshot, HeldChange, IntegrationPlan, Issue, ProjectFile, Suggestion, TrackEvent } from "@aitrack/core";
+import type { AccessLevel, Answered, Architecture, AskedThere, AwayWait, BoardSnapshot, HeldChange, IntegrationPlan, Issue, ProjectFile, ProjectInfoState, Suggestion, TrackEvent } from "@aitrack/core";
 
 export type PlanChoice = "mine" | "theirs" | "both";
 /** A change to the shared plan made here that did not go together with another computer's: "now" is this one's, "there" what is in the plan. */
@@ -806,6 +806,9 @@ export const api = {
   planChanges: (key: string) => request<{ changes: PlanQuestion[] }>("GET", `/api/projects/${enc(key)}/plan-changes`).then((r) => r.changes),
   decidePlanChange: (key: string, id: string, take: PlanChoice) => request<{ changes: PlanQuestion[] }>("POST", `/api/projects/${enc(key)}/plan-changes/${enc(id)}`, { take }).then((r) => r.changes),
   joinPlans: (key: string) => request<{ ok: true }>("POST", `/api/projects/${enc(key)}/plan-changes/join`, {}),
+  /** What the project is made of, as it was collected last. The second begins to collect it and does not wait for the end. */
+  projectInfo: (key: string) => request<ProjectInfoState>("GET", `/api/projects/${enc(key)}/project-info`),
+  updateProjectInfo: (key: string) => request<ProjectInfoState>("POST", `/api/projects/${enc(key)}/project-info/update`, {}),
   /** The projects on the hub that are not on this computer. */
   hubProjects: () => request<{ projects: HubProject[] }>("GET", "/api/cloud/projects").then((r) => r.projects),
   openHubProject: (id: string, folder: string) => request<ProjectSummary>("POST", "/api/cloud/projects/open", { id, folder }),

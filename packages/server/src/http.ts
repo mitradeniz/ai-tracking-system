@@ -15,6 +15,7 @@ import { GENERATOR_PROVIDERS, type GeneratorProvider, type ProjectGenerator } fr
 import { applyPlan, checkPlan, integrationPrompt, openNotes, taskFromProposal } from "./proposals.ts";
 import { planFolder, type RunManager } from "./runners/runs.ts";
 import type { Supervisor } from "./runners/supervisor.ts";
+import type { ProjectInfos } from "./project-info/index.ts";
 import type { CloudAdmin } from "./cloud/admin.ts";
 import type { CloudNode } from "./cloud/node.ts";
 import { MAX_IMAGE_BYTES } from "./runners/images.ts";
@@ -58,6 +59,8 @@ export interface HttpOptions {
   uiDir?: string;
   /** Agent runners; without them the run endpoints answer 404. */
   runs?: RunManager;
+  /** What each project is made of, by its files. */
+  infos?: ProjectInfos;
   /** Writes project plans with an installed AI CLI. */
   generator?: ProjectGenerator;
   /** Required in the X-Aitrack-Token header by every endpoint that does not say otherwise. */
@@ -365,6 +368,16 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
         repoPath: typeof body.repoPath === "string" ? body.repoPath : body.repoPath === null ? null : undefined,
       }),
     );
+  });
+  // What the project is made of, by its files. It is collected at the second one only, which answers before that is over.
+  const infos = (): ProjectInfos => {
+    if (!options.infos) throw new HttpError(404, "Not found");
+    return options.infos;
+  };
+  route("GET", "/api/projects/:key/project-info", async (ctx, [key]) => send(ctx.res, 200, await infos().state(key!)));
+  route("POST", "/api/projects/:key/project-info/update", async (ctx, [key]) => {
+    await readJson(ctx.req);
+    send(ctx.res, 202, await infos().update(key!));
   });
   route("POST", "/api/projects/:key/tasks/:task/issues", async (ctx, [key, task]) => {
     const body = await readJson(ctx.req);
