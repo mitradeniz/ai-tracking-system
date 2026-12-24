@@ -516,6 +516,11 @@ export class ProjectManager extends EventEmitter {
     });
   }
 
+  /** Whether an event is here, of this computer or another. */
+  hasEvent(key: string, id: string): boolean {
+    return allEvents(this.get(key)).some((e) => e.id === id);
+  }
+
   /** The tasks that are with a chat: they are not taken out of the plan. */
   busyTasks(key: string): Set<string> {
     const h = this.get(key);
@@ -614,9 +619,16 @@ export class ProjectManager extends EventEmitter {
     return this.addEvent(key, { type: "note", task: taskId, message: message.slice(0, 2000), issues }, "ui");
   }
 
-  /** Refused while a chat on another computer has the task: only that computer moves it on. Reopening it lets it go. */
+  /** The name of the computer a task was sent to that has not said yet whether its chat began it (cloud version). */
+  sentTo: (key: string, task: string) => string | undefined = () => undefined;
+  /** The person lets such a task go: they reopened it here. */
+  takenBack: (key: string, task: string) => Promise<void> = async () => undefined;
+
+  /** Refused while a chat on another computer has the task, or may have it: only that computer moves it on. Reopening it lets it go. */
   refuseElsewhere(key: string, task: string): void {
     const view = this.context(key).board.byId.get(task);
+    const asked = this.sentTo(key, task);
+    if (asked !== undefined) throw new HttpError(409, `${task} was sent to another computer (${asked}), and it is not known yet whether it began there. Wait for its answer, or take the task back first.`);
     if (view && heldElsewhere(view.runtime)) throw new HttpError(409, `${task} is with a chat on another computer. Go on with it there, or reopen it here first: then this computer can take it.`);
   }
 
@@ -651,6 +663,7 @@ export class ProjectManager extends EventEmitter {
       source,
     });
     if (!parsed.success) throw new HttpError(400, parsed.error.issues.map((i) => i.message).join("; "));
+    if (source === "ui" && type === "reopened") await this.takenBack(key, task);
     await this.store.appendEvents(key, [parsed.data]);
     h.events.push(parsed.data);
     this.changed(key);

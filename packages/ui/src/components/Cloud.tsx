@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ACCESS_LEVELS, type AccessLevel } from "@aitrack/core";
 import { api, ApiError, type CloudDevice, type CloudView, type DeviceSays, type LeadRole } from "../api.ts";
 import { useI18n, type T } from "../i18n.ts";
 import { clockNote, cloudNotes, computerOf, keyNote, localError, type Model } from "../model.ts";
@@ -337,6 +338,23 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
           { value: "never", label: t("cloud_lead_never") },
         ]}
       />
+
+      <h3 className="settings-h">
+        {t("cloud_access")} <InfoTip text={t("cloud_accessHint")} />
+      </h3>
+      <Segmented<AccessLevel>
+        label={t("cloud_access")}
+        value={view.access ?? "full"}
+        onChange={(access) => void act(async () => void (await api.cloudSettings({ access })))}
+        options={ACCESS_LEVELS.map((value) => ({ value, label: t(`cloud_access_${value}`) }))}
+      />
+      <label className="check plain">
+        <input type="checkbox" checked={view.main === true} disabled={busy} onChange={(e) => void act(async () => void (await api.cloudSettings({ main: e.target.checked })))} />
+        <span>
+          {t("cloud_main")}
+          <span className="small muted">{t("cloud_mainHint")}</span>
+        </span>
+      </label>
       <p className="small muted">{t("cloud_private")}</p>
     </>
   );

@@ -40,6 +40,7 @@ import {
   parseCommand,
   parseEnvelope,
   parseFileRef,
+  parseTakeCommand,
   parseTaskCommand,
   peekPayload,
   PHONE_LIMITS,
@@ -61,18 +62,23 @@ import {
   type PublicJwk,
   type ResultCode,
   type Sealed,
+  type AwayWait,
+  type TakeArgs,
   type TaskCommand,
   type TaskCommandArgs,
   type TrackEvent,
 } from "@aitrack/core";
 import { createHash } from "node:crypto";
 import { ContentKeys, HubReader, planKey } from "./content.ts";
+import { HttpError } from "../manager.ts";
+import { DEFAULT_HERE, readHere, type Here } from "./here.ts";
+import { Offers, takenUntil, type Shop } from "./offers.ts";
 import { Others } from "./others.ts";
 import { Plans, type PlanChoice, type PlanFiles, type PlanQuestion, type PlanTrouble } from "./plans.ts";
 import { deviceKey, moveKeys, type DeviceKey } from "./device-key.ts";
 import { openKeychain, type SecretStore } from "./keychain.ts";
 import { lastRole, Lead, LEAD_ROLES, RENEW_MS, type LeadRole, type LeadState } from "./lead.ts";
-import { Refusal, type TaskActions } from "./tasks.ts";
+import { NotTakenError, Refusal, type TaskActions } from "./tasks.ts";
 import { isComputer, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 import { words } from "./words.ts";
 
@@ -130,7 +136,7 @@ const FIRST_ACTIONS: CommandAction[] = ["ping", "task.run", "task.reply", "task.
 
 /** Without a policy file: every low action. "access.set" only for who names it in the file. */
 export const DEFAULT_POLICY: Policy = {
-  allow: [...FIRST_ACTIONS, "task.answer", "task.show", "task.later", "task.stop"],
+  allow: [...FIRST_ACTIONS, "task.answer", "task.show", "task.later", "task.stop", "task.take"],
 };
 
 /**
@@ -194,6 +200,14 @@ export interface NodeActions {
   others?(key: string, events: TrackEvent[]): Promise<unknown>;
   /** The projects' plan files, which the computers share. Left out: they are not shared. */
   plans?: PlanFiles;
+  /**
+   * A chat here begins a task because another computer asked (its answer: computers.ts). "here": what the person lets
+   * others do on this computer; "told" is called once the task is written down as begun and before the chat begins, and
+   * fails when it must not. Left out: this computer takes none.
+   */
+  take?(key: string, args: TakeArgs, here: Here, told: () => Promise<void>): Promise<string>;
+  /** The tasks for chats on other computers. Left out: none are sent. */
+  shop?: Shop;
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -298,6 +312,14 @@ export class NodeFiles {
   }
   get lead() {
     return path.join(this.dir, "lead.json");
+  }
+  /** What the person set for this computer among the others (here.ts). */
+  get here() {
+    return path.join(this.dir, "computer.json");
+  }
+  /** Tasks sent to other computers of which it is not known yet what became of them (offers.ts). */
+  get sent() {
+    return path.join(this.dir, "sent.json");
   }
   /** How far this computer is with the events of the others (others.ts). */
   get others() {
@@ -521,11 +543,16 @@ export class HubClient {
     return out;
   }
 
-  /** Sends a command signed by this device and closed for the computer it is for. */
-  async command(to: { kid: string; enc: PublicJwk }, project: string, action: CommandAction, args?: Record<string, unknown>) {
+  /**
+   * Sends a command signed by this device and closed for the computer it is for, valid for so many milliseconds.
+   * "signed" is called before it goes out, with its id and until when it is valid; when that fails, nothing goes out.
+   */
+  async command(to: { kid: string; enc: PublicJwk }, project: string, action: CommandAction, args?: Record<string, unknown>, life = 60_000, signed?: (jti: string, exp: number) => Promise<void> | void) {
     const box = await boxJson("command", this.key.kid, to.kid, to.enc, { project, action, ...(args && { args }) });
-    const envelope = await signEnvelope(this.key.sign, this.key.kid, newPayload("command", to.kid, { box }, 60_000));
+    const payload = newPayload("command", to.kid, { box }, life);
+    const envelope = await signEnvelope(this.key.sign, this.key.kid, payload);
     if (envelope.payload.length > MAX_PAYLOAD_CHARS) throw new Error("The message is too long to send.");
+    await signed?.(payload.jti, payload.exp);
     return this.call<{ jti: string; delivered: boolean }>("POST", "v1/commands", { envelope });
   }
 
@@ -625,6 +652,8 @@ export class CommandRunner {
     private readonly files?: Pick<HubClient, "putFile" | "takeFile">,
     /** The key of a device that is not trusted here, from the hub's list: to tell whether it signed what is refused. */
     private readonly registered: (kid: string) => Promise<PublicJwk | undefined> = async () => undefined,
+    /** Another computer gives a chat here a task. Left out: this one takes none. */
+    private readonly take?: (project: { key: string; hubId: string }, args: TakeArgs, from: string) => Promise<string>,
   ) {}
 
   /** The images of a message: the ones it already had, by their id, and new ones, taken from the hub. */
@@ -756,6 +785,14 @@ export class CommandRunner {
           const args = parseAccessCommand(cmd.args);
           if (!args) throw new Refusal("invalid", "access.set takes a chat and its access: readonly, edit or full");
           return { ...base, ok: true, detail: await this.actions.tasks.access(local.key, args) };
+        }
+        case "task.take": {
+          // Only from one of the person's computers: a phone gives a task to a chat with task.run, which the lead decides about.
+          if (!isComputer(this.trust.get(v.kid))) throw new Refusal("refused", "only another computer of the person sends a task here");
+          const args = parseTakeCommand(cmd.args);
+          if (!args) throw new Refusal("invalid", "task.take takes a task and a chat, and nothing else");
+          if (!this.take) throw new Refusal("refused", "this computer takes no tasks from others");
+          return { ...base, ok: true, detail: await this.take(local, args, v.kid) };
         }
         default:
           return { ...base, ok: false, code: "invalid", detail: `${cmd.action} is not done by this version yet` };
@@ -931,6 +968,8 @@ const OPEN_MS = 20_000;
 /** What did not reach the hub goes again after this long, and twice as long each time it fails again. */
 const RETRY_MS = 1_000;
 const RETRY_MOST_MS = 30_000;
+/** How long the hub may take to hear that a task begins here before the chat begins; then it does not begin. */
+const TOLD_MS = 15_000;
 /** How often it is looked whether the other computers of the projects are on. */
 const LOOK_ON_MS = 60_000;
 /** The device list and the answers, among the things that go again; the others are named by their project. */
@@ -985,7 +1024,7 @@ export class CloudNode {
   /** The computer woke up, and it was not tried again since. */
   private woke = false;
   private readonly pace: Pace;
-  private pushing = false;
+  private pushing: Promise<void> | null = null;
   private pushAgain = false;
   readonly trust: TrustStore;
   private runner!: CommandRunner;
@@ -997,6 +1036,10 @@ export class CloudNode {
   private leading = false;
   private others?: Others;
   private readonly plans?: Plans;
+  private readonly offers?: Offers;
+  private here: Here = DEFAULT_HERE;
+  /** Commands of this computer that another one has not answered yet, by their id. */
+  private readonly asking = new Map<string, { to: string; answer: (outcome: CommandOutcome | null) => void }>();
   /** Projects whose other computers' events were read since this one is connected; and those with something new since. */
   private readonly caught = new Set<string>();
   private readonly stale = new Set<string>();
@@ -1061,12 +1104,40 @@ export class CloudNode {
       this.plans = new Plans(files.plans, actions.plans, log);
       this.plans.onChange = () => this.onComputers();
     }
+    if (actions.shop) {
+      this.offers = new Offers(
+        files.sent,
+        actions.shop,
+        {
+          ready: (p) => this.connected && !this.stopped && this.caught.has(p) && !this.stale.has(p) && this.leadState(p).here,
+          connected: () => this.connected,
+          // None while the cloud is off: then a task waits for nobody.
+          computers: () => this.others?.computers() ?? [],
+          gone: (kid) => this.others !== undefined && this.trust.broken === undefined && !isComputer(this.trust.get(kid)),
+          off: (kid) => this.on.get(kid) === false,
+          ask: (...a) => this.ask(...a),
+          answer: async (to, jti) => {
+            const from = this.trust.get(to);
+            return from ? this.client.result(jti, from) : null;
+          },
+        },
+        log,
+        () => this.onComputers(),
+      );
+    }
+  }
+
+  /** Before it takes the place of an earlier one: the tasks that were sent to other computers are not forgotten in between. */
+  async prepare(): Promise<this> {
+    await this.offers?.load();
+    return this;
   }
 
   /** Starts when this computer was set up for the hub; false when it was not (nothing runs). */
   async start(): Promise<boolean> {
     // What waits for the person about a plan is there without a hub too.
     await this.plans?.load();
+    this.here = await readHere(this.files.here);
     const config = await readConfig(this.files.config);
     if (await moveKeys(this.files, this.log)) await new ContentKeys(this.files.keys, await deviceKey(this.files)).load();
     if (config instanceof Error) {
@@ -1104,7 +1175,7 @@ export class CloudNode {
       computers: () => this.trust.list().filter(isComputer).map((k) => k.kid),
       takenOut: (kid) => this.trust.takenOut(kid),
     });
-    this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.leadState(p).here, this.client, async (kid) => (await this.registered(kid))?.jwk).remember(this.files.seen);
+    this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.leadState(p).here, this.client, async (kid) => (await this.registered(kid))?.jwk, this.actions.take && ((p, args, from) => this.takeTask(p, args, from))).remember(this.files.seen);
     this.pusher = new EventPusher(this.client, this.files, this.eventsDir, (p, slot, seq, body) => this.seal(p, slot, seq, body));
     void this.loop();
     return true;
@@ -1129,6 +1200,8 @@ export class CloudNode {
     if (this.connected) void this.lead?.leave();
     this.others?.stop();
     this.plans?.stop();
+    this.offers?.stop();
+    for (const a of [...this.asking.values()]) a.answer(null);
     this.abort?.abort();
     this.goOn();
   }
@@ -1215,7 +1288,10 @@ export class CloudNode {
         void this.trustChanged();
       }
       for (const p of projects) if (this.others?.due(p)) this.stale.add(p);
-      void this.takeAll().then(() => this.lookWhoIsOn());
+      this.here = await readHere(this.files.here);
+      void this.takeAll()
+        .then(() => this.lookWhoIsOn())
+        .then(() => this.offerAll());
       // Changed by hand, in its file: what goes out follows it.
       const policy = JSON.stringify(await policyIn(this.files.policy));
       if (this.connected && this.policy !== undefined && policy !== this.policy) void this.pushAll().then(() => this.publishAll());
@@ -1437,12 +1513,13 @@ export class CloudNode {
 
   /**
    * Whether the other computers that did something in a project here are on: whether the hub has them connected now. It
-   * has no list of that, but says it of each command. By the hub's word, and only for the screen.
+   * has no list of that, but says it of each command. By the hub's word: for the screen, and for when it is worth asking.
    */
   private async lookWhoIsOn(): Promise<void> {
     if (!this.connected || !this.others) return;
     const before = JSON.stringify([...this.on]);
-    const at = new Map(this.projects().own.flatMap((p) => this.others!.seen(p.hubId).map((kid) => [kid, p.hubId] as const)));
+    // Whoever manages a project looks for all of them: they may take its tasks.
+    const at = new Map(this.projects().own.flatMap((p) => (this.leadState(p.hubId).here ? this.others!.computers() : this.others!.seen(p.hubId)).map((kid) => [kid, p.hubId] as const)));
     for (const kid of this.on.keys()) if (!at.has(kid)) this.on.delete(kid);
     for (const [kid, project] of at) {
       const enc = this.trust.get(kid)?.enc;
@@ -1453,6 +1530,128 @@ export class CloudNode {
       if (on !== undefined) this.on.set(kid, on);
     }
     if (JSON.stringify([...this.on]) !== before) this.onComputers();
+  }
+
+  // --- tasks for another computer (offers.ts) ----------------------------------------------------
+
+  /** Sends a command to another computer; done when that one has answered (its signature is checked), or no longer can. */
+  private async ask(to: string, project: string, action: CommandAction, args: Record<string, unknown> | undefined, life: number, before?: (jti: string, until: number) => Promise<void>): Promise<CommandOutcome | null> {
+    const enc = this.trust.get(to)?.enc;
+    if (!enc) return null;
+    let out = false;
+    let id = "";
+    const answer = new Promise<CommandOutcome | null>((done) => {
+      this.client
+        .command({ kid: to, enc }, project, action, args, life, async (jti, exp) => {
+          await before?.(jti, takenUntil(exp));
+          if (this.stopped) throw new Error("the app is closing");
+          id = jti;
+          // Before it goes: the answer may be here sooner than the hub's word that it took the command.
+          const late = setTimeout(() => done(null), takenUntil(exp) - Date.now());
+          late.unref?.();
+          this.asking.set(jti, { to, answer: (o) => (clearTimeout(late), done(o)) });
+          out = true;
+        })
+        // Whatever the hub says once it was sent: only the other computer knows whether it got it.
+        .catch((e: Error) => (out ? undefined : done(Promise.reject(e))));
+    });
+    return answer.finally(() => this.asking.delete(id));
+  }
+
+  /** An answer to one of this computer's commands: from the hub's stream, or asked for after a new connection. */
+  private async answered(jti: string, record?: unknown): Promise<void> {
+    const a = this.asking.get(jti);
+    const from = a && this.trust.get(a.to);
+    if (!from) return;
+    const outcome = await (record === undefined ? this.client.result(jti, from) : this.client.openResult(jti, from, record)).catch(() => null);
+    if (outcome) a.answer(outcome);
+  }
+
+  /** Looks what of the projects managed here another computer can begin. */
+  private async offerAll(): Promise<void> {
+    if (this.offers && !this.stopped) await Promise.all(this.projects().own.map((p) => this.offers!.look(p.key, p.hubId)));
+  }
+
+  /** Tasks may have become ready, or chats free, in a project. */
+  offer(key: string): void {
+    const p = this.projects().own.find((x) => x.key === key);
+    if (p && this.offers && this.connected && this.others?.computers().length) void this.offers.look(key, p.hubId);
+  }
+
+  /** The person sends a task to a chat on another computer. Who took it, and why the others did not. */
+  async sendAway(key: string, task: string, chat?: string): Promise<{ to?: string; waits: AwayWait[] }> {
+    const p = this.projects().own.find((x) => x.key === key);
+    if (!p || !this.offers || !this.others?.computers().length) throw new HttpError(409, "This project is not shared with another computer.");
+    if (!this.connected || !this.caught.has(p.hubId)) throw new HttpError(409, "This computer is not connected to your others.");
+    return this.offers.send(key, p.hubId, task, chat);
+  }
+
+  /** The computer a task was sent to that has not answered yet. */
+  sentTo(key: string, task: string): string | undefined {
+    if (!this.offers?.any) return undefined;
+    const p = this.actions.projects().find((x) => x.key === key);
+    const kid = p && this.offers?.to(p.hubId, task);
+    return kid && (this.trust.get(kid)?.name ?? kid);
+  }
+
+  /** Why ready tasks of a project wait for another computer. */
+  away(key: string): Record<string, AwayWait[]> {
+    const p = this.actions.projects().find((x) => x.key === key);
+    return (p && this.offers?.waits(key, p.hubId)) ?? {};
+  }
+
+  /** The person lets a task go that was sent to another computer. */
+  async takeBack(key: string, task: string): Promise<void> {
+    const p = this.actions.projects().find((x) => x.key === key);
+    if (p) await this.offers?.takeBack(key, p.hubId, task);
+  }
+
+  /** Whether the person can send a task of this project to another computer from here. */
+  canSend(key: string): boolean {
+    const p = this.projects().own.find((x) => x.key === key);
+    return Boolean(p && this.connected && this.others?.computers().length && this.leadState(p.hubId).here);
+  }
+
+  /** Whether tasks that need the person's sign-ins are for the chats here: it is the main computer, or the only one. */
+  mainHere(): boolean {
+    return this.here.main || !this.trust.list().some(isComputer);
+  }
+
+  /** The most a chat here may be allowed at another device's word. */
+  get accessLimit(): Here["access"] {
+    return this.here.access;
+  }
+
+  /**
+   * Another computer gives a chat here a task. Only the one that manages the project may, and only when this computer
+   * has the newest events and the newest plan: by those it decides.
+   */
+  private async takeTask({ key, hubId }: { key: string; hubId: string }, args: TakeArgs, from: string): Promise<string> {
+    const lead = this.leadState(hubId);
+    if (lead.here || lead.holder !== from) throw new Refusal("elsewhere", "you do not manage this project now");
+    this.plans?.stale(hubId);
+    if (!(await this.upToDate(hubId)) || this.plan(key)?.trouble) throw new NotTakenError("apart");
+    this.here = await readHere(this.files.here);
+    return this.actions.take!(key, args, this.here, async () => {
+      if (!(await this.hubHas(hubId))) throw new Error("the hub could not be told that the task began here");
+      // It has a place among all events now. If another computer began it first, that is known too.
+      if (!(await this.upToDate(hubId))) throw new Error("the hub did not say what the other computers did");
+    });
+  }
+
+  /** Takes what is new of the other computers now. Whether all of it is here. */
+  private async upToDate(hubId: string): Promise<boolean> {
+    this.stale.add(hubId);
+    await this.takeAll();
+    return this.connected && this.caught.has(hubId) && ![OTHERS, NEW_PLAN].some((what) => this.held.has(`${hubId}/${what}`));
+  }
+
+  /** Whether the hub has everything that is written down of a project now, after sending what it lacks. */
+  private async hubHas(hubId: string): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<false>((done) => (timer = setTimeout(() => done(false), TOLD_MS)));
+    const sent = this.pushAll().then(() => this.connected && !this.held.has(`${hubId}/events`));
+    return Promise.race([sent, late]).finally(() => clearTimeout(timer));
   }
 
   /** What is known of another computer: its name when it is trusted here, whether it is on, whether events of it are missing in a project. */
@@ -1505,16 +1704,17 @@ export class CloudNode {
 
   // --- sending -----------------------------------------------------------------------------------
 
-  /** A project's events changed: send what is new (one push at a time; a change meanwhile pushes again). */
-  async pushAll(): Promise<void> {
-    if (!this.client) return;
-    if (this.pushing) {
-      this.pushAgain = true;
-      return;
-    }
-    this.pushing = true;
+  /** A project's events changed: send what is new (one push at a time; a change meanwhile pushes again). Done when all of it was tried. */
+  pushAll(): Promise<void> {
+    if (!this.client) return Promise.resolve();
+    this.pushAgain = true;
+    return (this.pushing ??= this.pushEach());
+  }
+
+  private async pushEach(): Promise<void> {
+    await undefined; // Noted as going on first.
     try {
-      do {
+      while (this.pushAgain && !this.stopped) {
         this.pushAgain = false;
         for (const p of this.projects().own) {
           if ((await this.goesOut(p.hubId)) !== true) continue;
@@ -1532,9 +1732,10 @@ export class CloudNode {
             await this.plans!.sync(p.key, p.hubId);
           });
         }
-      } while (this.pushAgain && !this.stopped);
+      }
     } finally {
-      this.pushing = false;
+      // In the same moment as the last look at "pushAgain".
+      this.pushing = null;
     }
   }
 
@@ -1644,6 +1845,7 @@ export class CloudNode {
         this.held.clear();
         this.retryIn = RETRY_MS;
         await this.answersAgain();
+        for (const jti of this.asking.keys()) void this.answered(jti);
         await this.takeAll();
         await this.leadTick();
         await this.pushAll();
@@ -1702,8 +1904,12 @@ export class CloudNode {
         this.onComputers();
       }
       this.stale.add(String(value.project));
+      this.offers?.news(from);
       if (name === "key") this.plans?.stale(String(value.project));
-      void this.takeAll().then(() => (name === "key" ? this.pushAll() : undefined)).then(() => this.lookWhoIsOn());
+      void this.takeAll()
+        .then(() => (name === "key" ? this.pushAll() : undefined))
+        .then(() => this.lookWhoIsOn())
+        .then(() => this.offerAll());
       return;
     }
     if (name === "doc") {
@@ -1720,13 +1926,15 @@ export class CloudNode {
       if (!holder) void this.leadTick();
       return;
     }
+    if (name === "result") return this.answered(String(value.jti), value.record);
     if (name !== "command") return;
     const outcome = await this.runner.run(value.envelope);
     const { secret, exp, final, ...said } = outcome;
     // A key does not belong in a log.
     if (secret) said.detail = "sent";
-    // Another computer asks every minute whether this one is on: nobody needs to read that.
-    if (outcome.action !== "ping" || !this.others?.computers().includes(outcome.from ?? "")) await appendFile(this.files.log, JSON.stringify({ at: new Date().toISOString(), ...said }) + "\n", { mode: 0o600 }).catch(() => undefined);
+    // Another computer asks every minute whether this one is on, or for a free chat: nobody needs to read that.
+    const asks = outcome.action === "ping" || (outcome.action === "task.take" && outcome.code === "busy");
+    if (!asks || !this.others?.computers().includes(outcome.from ?? "")) await appendFile(this.files.log, JSON.stringify({ at: new Date().toISOString(), ...said }) + "\n", { mode: 0o600 }).catch(() => undefined);
     // The one who asked sees what became of it at once, not with the next change.
     if (outcome.ok && /^(?:manager|task|access)\./.test(outcome.action ?? "") && !secret) void this.publishAll();
     // The hub sends commands again that it has no answer to, after each new connection. What such a one did is on
@@ -1734,7 +1942,8 @@ export class CloudNode {
     if (!final || !outcome.jti || !outcome.from || this.answers.has(outcome.jti)) return;
     const { ok, code } = outcome;
     // "Folder not found: …" is about a folder of this computer. A key for an image is not a text.
-    const detail = secret ? outcome.detail : words(outcome.detail, 4000).text;
+    // What another computer reads of a task it sent is no text either.
+    const detail = secret || outcome.action === "task.take" ? outcome.detail : words(outcome.detail, 4000).text;
     const answer: Answer = { to: outcome.from, outcome: { ok, detail, ...(code && { code }) }, ...(exp !== undefined && { until: exp + CLOCK_SKEW_MS }) };
     this.answers.set(outcome.jti, answer);
     await this.answer(outcome.jti, answer);

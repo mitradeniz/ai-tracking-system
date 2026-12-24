@@ -422,6 +422,12 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     expect(app.runs.store.chat(key, "codex-a")).toEqual(settings);
     expect(changes()).toEqual(known);
 
+    // Not above the limit of this computer, whatever the key is; and the limit is set at this computer only.
+    await cloudCommand(["access", "edit", "--data-dir", path.join(dir, "studio")]);
+    expect(await send("access.set", full, strong)).toMatchObject({ ok: false, code: "refused", detail: expect.stringContaining("no other device allow a chat more than edit") });
+    expect(app.runs.store.chat(key, "codex-a")).toEqual(settings);
+    await cloudCommand(["access", "full", "--data-dir", path.join(dir, "studio")]);
+
     // The lock is against the manager; this is the person. Nothing but the access changes, once.
     expect(await sendTwice("access.set", full, strong)).toEqual({ ok: true, detail: "codex-a: access edit → full" });
     expect(await told("codex-a", (c) => c.access !== "edit")).toMatchObject({ access: "full", can: ["access.set"] });

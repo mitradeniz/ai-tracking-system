@@ -78,12 +78,12 @@ export const noTasks: TaskActions = { reply: async () => "ok", answer: async () 
  */
 export async function startCounter(hub: string) {
   const asked: string[] = [];
-  const state = { mode: "pass" as "pass" | "busy" | "down" | "silent", change: undefined as ((at: string, json: Record<string, unknown>) => Record<string, unknown> | undefined) | undefined };
+  const state = { mode: "pass" as "pass" | "busy" | "down" | "silent", change: undefined as ((at: string, json: Record<string, unknown>) => Record<string, unknown> | undefined) | undefined, /** What does not reach the hub at all ("change" only spoils its answer). */ lose: undefined as ((at: string) => boolean) | undefined };
   const server = createHttpServer((req, res) => {
     const at = `${req.method} ${new URL(req.url ?? "/", hub).pathname}`;
     asked.push(at);
     if (state.mode === "silent") return;
-    if (state.mode === "down") return void req.socket.destroy();
+    if (state.mode === "down" || state.lose?.(at)) return void req.socket.destroy();
     if (state.mode === "busy") return void res.writeHead(429, { "content-type": "application/json" }).end('{"error":"too many requests"}');
     const on = request(new URL(req.url ?? "/", hub), { method: req.method, headers: req.headers }, (r) => {
       const { change } = state;

@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Socket } from "node:net";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { authoringPrompt, EditError, parsePlan, readGeneratedProject, ReportSchema, type AuthoringInput, type IntegrationPlan } from "@aitrack/core";
+import { authoringPrompt, EditError, parsePlan, readGeneratedProject, ReportSchema, type AccessLevel, type AuthoringInput, type IntegrationPlan } from "@aitrack/core";
 import type { CallerCheck } from "./callers.ts";
 import { chatTalk, NONCE, tokenMatches, type TrackerRun } from "./control.ts";
 import { HttpError, type ProjectManager } from "./manager.ts";
@@ -74,6 +74,8 @@ export interface HttpOptions {
   cloud?: CloudAdmin;
   /** The plan that several computers share: what waits for the person. Null when there is no cloud version here. */
   plans?: () => Pick<CloudNode, "planQuestions" | "planDecide" | "planJoin"> | null;
+  /** Sends a task to a chat on another computer. Null while the cloud is off. */
+  away?: () => Pick<CloudNode, "sendAway"> | null;
 }
 
 interface Ctx {
@@ -918,6 +920,17 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     const extra = typeof body.extra === "string" ? body.extra.slice(0, 20000) : undefined;
     send(ctx.res, 201, await runs().start(key!, decodeURIComponent(task!), agent, { extra, person: "strong" }));
   });
+  // To a chat on another of the person's computers: which one took it, and why the others did not.
+  route("POST", "/api/projects/:key/tasks/:task/away", async (ctx, [key, task]) => {
+    const body = await readJson(ctx.req);
+    const id = decodeURIComponent(task!);
+    if (!manager.context(key!).board.byId.has(id)) throw new HttpError(404, `Unknown task "${id}"`);
+    manager.refuseElsewhere(key!, id);
+    const node = options.away?.();
+    if (!node) throw new HttpError(409, "This computer is not connected to your others.");
+    if (!runs().lead(key!).here) throw new HttpError(409, "Another computer manages this project now: send the task from there.");
+    send(ctx.res, 200, await node.sendAway(key!, id, typeof body.agent === "string" && body.agent ? body.agent : undefined));
+  });
   // The person works on a task with its chat themselves (yours: true), or hands it back to the manager.
   route("POST", "/api/projects/:key/tasks/:task/person", async (ctx, [key, task]) => {
     const body = await readJson(ctx.req);
@@ -998,7 +1011,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   route("POST", "/api/cloud/settings", async (ctx) => {
     const admin = cloud();
     const b = await readJson(ctx.req);
-    await admin.change({ ...(typeof b.enabled === "boolean" && { enabled: b.enabled }), ...(b.lead !== undefined && { lead: b.lead as "first" | "backup" | "never" }) });
+    await admin.change({ ...(typeof b.enabled === "boolean" && { enabled: b.enabled }), ...(b.lead !== undefined && { lead: b.lead as "first" | "backup" | "never" }), ...(typeof b.main === "boolean" && { main: b.main }), ...(b.access !== undefined && { access: b.access as AccessLevel }) });
     send(ctx.res, 200, await admin.view());
   });
 
