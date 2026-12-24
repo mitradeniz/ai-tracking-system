@@ -297,7 +297,7 @@ describe("the tracker", () => {
     // Refused: the chat hears why.
     expect(await sh(tells.report![0].replace('"task":"T1"', '"task":"T9"'))).toMatchObject({ code: 1, out: expect.stringContaining("T9") });
     // On standard input, where no other user sees it in the list of programs.
-    expect((await sh(`${/^'.*?' report --server \S+/.exec(tells.report![0].replace("'\\''", "'\\''"))?.[0] ?? tells.report![0].split(" '{")[0]} <<'END'\n{"project":"demo","task":"T1","agent":"a","status":"progress","summary":"it's going"}\nEND`)).out).toContain('"ok":true');
+    expect((await sh(`${/^'.*?' report --server \S+/.exec(tells.report![0])?.[0] ?? tells.report![0].split(" '{")[0]} <<'END'\n{"project":"demo","task":"T1","agent":"a","status":"progress","summary":"it's going"}\nEND`)).out).toContain('"ok":true');
   });
 
   it("takes a proof once, on its own connection, for its own text and address", async () => {

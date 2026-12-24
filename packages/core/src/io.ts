@@ -8,6 +8,7 @@ import {
   type Report,
   type TrackEvent,
 } from "./schema.ts";
+import { fencedBlocks } from "./text.ts";
 
 export const FILE_EXTENSION = ".aitrack";
 export const SCHEMA_URL =
@@ -133,13 +134,18 @@ export interface ParsedReports {
   errors: string[];
 }
 
+/** How deep a JSON object is looked for inside something that is none. */
+const MAX_DEPTH = 64;
+
 /**
  * The JSON objects written inline in a text, outermost only, in order. Strings are respected, so
  * braces inside them do not count.
  */
 export function jsonObjectsIn(text: string): Array<{ start: number; end: number; value: Record<string, unknown> }> {
   const out: Array<{ start: number; end: number; value: Record<string, unknown> }> = [];
-  for (let i = 0; i < text.length; i++) {
+  // Objects inside one that is no JSON are looked at again. That ends where no JSON would be so deep.
+  let left = text.length * MAX_DEPTH;
+  for (let i = 0; i < text.length && left > 0; i++) {
     if (text[i] !== "{") continue;
     let depth = 0;
     let inString = false;
@@ -157,6 +163,7 @@ export function jsonObjectsIn(text: string): Array<{ start: number; end: number;
       }
     }
     if (end < 0) break;
+    left -= end - i;
     try {
       const value = JSON.parse(text.slice(i, end)) as unknown;
       if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -197,17 +204,19 @@ export function looseReport(block: string): Record<string, unknown> | null {
   const fields: Record<string, string | string[]> = {};
   let key: string | null = null;
   for (const line of block.replace(/\r/g, "").split("\n")) {
-    const m = /^([A-Za-z][A-Za-z_]*)\s*:\s*(.*)$/.exec(line);
+    const m = /^([A-Za-z][A-Za-z_]*)\s*:\s*(.*)$/s.exec(line);
     if (m && LOOSE_FIELDS.has(m[1]!)) {
       key = m[1]!;
       fields[key] = m[2]!;
       continue;
     }
     if (!key || !line.trim()) continue;
-    const item = /^\s*-\s+(.*)$/.exec(line);
+    const item = /^\s*-\s+(.*)$/s.exec(line);
     const prev = fields[key]!;
-    if (item) fields[key] = [...(Array.isArray(prev) ? prev : prev.trim() ? [prev] : []), item[1]!];
-    else if (!Array.isArray(prev)) fields[key] = prev ? `${prev}\n${line.trim()}` : line.trim();
+    if (Array.isArray(prev)) {
+      if (item) prev.push(item[1]!);
+    } else if (item) fields[key] = [...(prev.trim() ? [prev] : []), item[1]!];
+    else fields[key] = prev ? `${prev}\n${line.trim()}` : line.trim();
   }
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(fields)) {
@@ -241,10 +250,7 @@ export function looseReport(block: string): Record<string, unknown> | null {
 export function parseReports(text: string, defaults: { task?: string } = {}): ParsedReports {
   const reports: Report[] = [];
   const errors: string[] = [];
-  const blocks: string[] = [];
-  const fence = /```aitrack-report\s*\n([\s\S]*?)```/g;
-  let m: RegExpExecArray | null;
-  while ((m = fence.exec(text)) !== null) blocks.push(m[1] ?? "");
+  const blocks = fencedBlocks(text, /```aitrack-report\s*\n/g, "```");
   if (blocks.length === 0 && text.trim().length > 0) {
     let whole = true;
     try {
