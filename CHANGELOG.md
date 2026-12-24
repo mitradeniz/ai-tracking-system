@@ -25,6 +25,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Cloud: when your other Mac closes just as it begins a task it was sent, the task is ready again once the app is open there, if the chat did not start. Until now it waited as blocked on both, or stayed "sent", until you sent it again. A chat that had started, or may have, waits for you as before.
+- A task that was sent twice in the same moment, by you and by automatic dispatch or another Mac, started twice in its chat. The second one is refused now.
 - Cloud: on a Mac that does not manage the project, a chat's question is marked *Needs you* also when the manager is switched on there. That manager does nothing while another Mac manages, so nobody was told.
 - When you close the app, the change you made last to the manager's settings or its log is on the disk first. Several in quick succession are written in their order.
 

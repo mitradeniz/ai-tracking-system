@@ -251,6 +251,8 @@ computer: when what it waited for is done, only that computer is asked to go on 
    not begin twice.
 3. The other computer writes down that the task begins, puts that event on the hub, and reads what is new of the others, all before its chat starts. When the hub does not
    take it within 15 seconds, or another computer had begun first, the chat does not start and the task is let go again.
+   When the app there closes before the chat starts, the task is let go at its next start; when the chat may have
+   started, it waits for the person.
 
 When another computer begins to manage the project meanwhile, there is no gap either: the one that begins a task asks the hub once more, after its event is there, whether
 the sender still manages the project, and does not begin when it does not. And whoever takes over reads what the others did up to that moment before it gives anything out.

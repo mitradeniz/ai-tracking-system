@@ -632,7 +632,8 @@ export class ProjectManager extends EventEmitter {
     if (view && heldElsewhere(view.runtime)) throw new HttpError(409, `${task} is with a chat on another computer. Go on with it there, or reopen it here first: then this computer can take it.`);
   }
 
-  async addEvent(key: string, input: Record<string, unknown>, source: EventSource): Promise<TrackEvent> {
+  /** "now": when it was, for one that is written down later than it happened. */
+  async addEvent(key: string, input: Record<string, unknown>, source: EventSource, now = new Date()): Promise<TrackEvent> {
     const h = this.get(key);
     const project = this.requireProject(h);
     const type = String(input.type ?? "");
@@ -646,7 +647,6 @@ export class ProjectManager extends EventEmitter {
       const round = this.waitCycle(key, task, input.waitingFor.map(String));
       if (round) throw new HttpError(409, `${task} would wait in a circle: ${round.join(" → ")}. None of these would go on by itself; let the task that comes first in the plan go on instead.`);
     }
-    const now = new Date();
     const parsed = EventSchema.safeParse({
       id: newEventId(now),
       ts: now.toISOString(),
