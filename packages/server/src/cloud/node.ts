@@ -996,7 +996,7 @@ export class CloudNode {
   /** The other computers trusted here, as of the last look; which of them were on, and when that was asked. */
   private computers = "";
   private readonly on = new Map<string, boolean>();
-  private askedOn = 0;
+  private readonly askedOn = new Map<string, number>();
   /** The content key used last per project, for a moment: many events are closed in a row. */
   private warm = new Map<string, { key: ContentKey; until: number }>();
   private leadTimer: NodeJS.Timeout | null = null;
@@ -1396,14 +1396,15 @@ export class CloudNode {
    * has no list of that, but says it of each command. By the hub's word, and only for the screen.
    */
   private async lookWhoIsOn(): Promise<void> {
-    if (!this.connected || !this.others || performance.now() - this.askedOn < LOOK_ON_MS) return;
-    this.askedOn = performance.now();
+    if (!this.connected || !this.others) return;
     const before = JSON.stringify([...this.on]);
     const at = new Map(this.projects().own.flatMap((p) => this.others!.seen(p.hubId).map((kid) => [kid, p.hubId] as const)));
     for (const kid of this.on.keys()) if (!at.has(kid)) this.on.delete(kid);
     for (const [kid, project] of at) {
       const enc = this.trust.get(kid)?.enc;
-      if (!enc) continue;
+      // Each at its own times: one that is heard of for the first time does not wait for the others' next look.
+      if (!enc || performance.now() - (this.askedOn.get(kid) ?? -Infinity) < LOOK_ON_MS) continue;
+      this.askedOn.set(kid, performance.now());
       const on = await this.client.command({ kid, enc }, project, "ping").then((r) => r.delivered === true, (e) => (e instanceof HubError && !mayPass(e) ? false : undefined));
       if (on !== undefined) this.on.set(kid, on);
     }
@@ -1551,7 +1552,7 @@ export class CloudNode {
         this.caught.clear();
         for (const p of this.projects().own) this.stale.add(p.hubId);
         this.others?.connected();
-        this.askedOn = -LOOK_ON_MS;
+        this.askedOn.clear();
         this.connected = true;
         this.lastError = this.lastProblem = undefined;
         this.held.clear();
@@ -1615,7 +1616,7 @@ export class CloudNode {
         this.onComputers();
       }
       this.stale.add(String(value.project));
-      void this.takeAll();
+      void this.takeAll().then(() => this.lookWhoIsOn());
       return;
     }
     if (name === "lease" && value.name === "lead") {

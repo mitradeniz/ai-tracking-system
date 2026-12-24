@@ -389,6 +389,8 @@ describe.skipIf(!go)("two computers with one project", () => {
     await start(two);
     await does(one, "started", "T-04", "runner", { agent: "codex-b" });
     await until(() => status(two, "T-04") === "in_progress", 15_000);
+    // The first it hears of that one, long after it looked who is on: it is asked at once, not with the next look.
+    await until(() => about(two, one)?.on === true, 5_000);
 
     between.state.mode = "down";
     between.cut();
