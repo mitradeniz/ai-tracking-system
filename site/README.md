@@ -11,6 +11,7 @@ node site/build.mjs        # writes site/dist (not committed); then open site/di
 | --- | --- |
 | **The contact address** | `contact.json`, and nothing else: an e-mail address or an `https://` link |
 | The words | `texts.mjs`, in both languages; they say what `README.md` and `README.tr.md` say |
+| The branch of the guides it links to | `BRANCH` in `build.mjs`: `cloud` until that branch is in `main`, then `main` |
 | The look | `style.css`; black and white, like [the logo](../docs/images/logo.svg) |
 | The pictures | `docs/images`, the README's own, taken with the example project; `build.mjs` names them |
 | The picture of a shared link | `share.html`, then take `share-en.png` and `share-tr.png` from it; its words are the page's heading |
