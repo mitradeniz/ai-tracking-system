@@ -12,6 +12,7 @@ import {
   handsToManager,
   windowAnswer,
   wordsMessage,
+  type AccessArgs,
   type ResultCode,
   type TaskCommandArgs,
   type TaskView,
@@ -45,13 +46,17 @@ export interface TaskActions {
   later(key: string, args: TaskCommandArgs<"task.later">, strong: boolean): Promise<string>;
   /** Stops the chat of this task, and no other. */
   stop(key: string, task: string): Promise<string>;
+  /** Sets how much a chat may do on this computer. The caller has checked that the key asked for the person. */
+  access(key: string, args: AccessArgs): Promise<string>;
 }
 
 interface App {
   manager: Pick<ProjectManager, "context" | "addEvent" | "setIssueStates">;
-  runs: Pick<RunManager, "reply" | "start" | "answerWindow" | "showWindow" | "holdUntil" | "stop" | "terminals">;
+  runs: Pick<RunManager, "reply" | "start" | "answerWindow" | "showWindow" | "holdUntil" | "stop" | "terminals" | "saveChat" | "store" | "isBusy">;
   /** What the board for the phone is made from. */
   state: (key: string) => BoardState;
+  /** Notes what the person changed in the settings, where the changes made in the app are. */
+  changed: (key: string, lines: string[]) => void;
 }
 
 /** An error of the app, with the code its status stands for here. */
@@ -60,7 +65,7 @@ const coded = (e: unknown, codes: Record<number, ResultCode>): unknown => {
   return code ? new Refusal(code, (e as Error).message) : e;
 };
 
-export function taskActions({ manager, runs, state }: App): TaskActions {
+export function taskActions({ manager, runs, state, changed }: App): TaskActions {
   const viewOf = (key: string, task: string): TaskView => {
     const view = manager.context(key).board.byId.get(task);
     if (!view) throw new Refusal("gone", `there is no task ${task} here`);
@@ -201,5 +206,20 @@ export function taskActions({ manager, runs, state }: App): TaskActions {
       runs.stop(id);
       return `${task} was stopped`;
     },
+    access: (key, { chat, access }) =>
+      inTurn(async () => {
+        if (!manager.context(key).project.agents.some((a) => a.id === chat)) throw new Refusal("gone", `there is no chat ${chat} here`);
+        const { store } = runs;
+        const { provider, access: before } = store.chat(key, chat);
+        // Said, not saved: the person would take a chat for held back that this setting does not reach.
+        if (provider === "manual") throw new Refusal("refused", `${chat} is not run by the app on this computer: its access is set where it runs`);
+        if (provider === "custom") throw new Refusal("refused", `${chat} runs with a command of its own, which has no access levels`);
+        if (before === access) return `${chat} has this access already: ${access}`;
+        // As the person: what they locked is locked against the manager, not against them.
+        await runs.saveChat(key, chat, { access });
+        changed(key, [`${chat}: access ${before} → ${access} (from the phone, confirmed there)`]);
+        const until = runs.terminals.of(key, chat) ? "; its open Terminal window keeps the one before until it closes" : runs.isBusy(key, chat) ? "; what it does now goes on with the one before" : "";
+        return `${chat}: access ${before} → ${access}${until}`;
+      }),
   };
 }

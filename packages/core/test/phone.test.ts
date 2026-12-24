@@ -3,9 +3,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  ACCESS_LEVELS,
   COMMAND_ACTIONS,
   CommandResultSchema,
   MAX_ANSWER_CHARS,
+  parseAccessCommand,
   parseCommand,
   parseTaskCommand,
   PHONE_LIMITS,
@@ -130,6 +132,18 @@ describe("the commands of the task screen", () => {
     expect(words("a".repeat(MAX_ANSWER_CHARS))).not.toBeNull();
     // Refused, not cut: "do it, but not …" must not become "do it".
     expect(words("a".repeat(MAX_ANSWER_CHARS + 1))).toBeNull();
+  });
+
+  it("takes a chat's access only as one of the three levels", () => {
+    for (const c of vectors.access.commands) {
+      const cmd = parseCommand(c.body)!;
+      expect(cmd, c.name).toEqual(c.body);
+      expect(COMMAND_ACTIONS[cmd.action]).toBe("high");
+      expect(parseAccessCommand(cmd.args), c.name).toEqual(c.body.args);
+    }
+    expect((vectors.access.commands as Array<{ body: { args: { access: string } } }>).map((c) => c.body.args.access)).toEqual([...ACCESS_LEVELS]);
+    for (const c of vectors.access.invalid) expect(parseAccessCommand(c.body.args), c.name).toBeNull();
+    for (const args of [undefined, null, [], "full"]) expect(parseAccessCommand(args)).toBeNull();
   });
 
   it("a name every object has is not a command", () => {

@@ -174,6 +174,20 @@ export function parseTaskCommand<A extends TaskCommand>(action: A, args: unknown
   return r.success ? (r.data as TaskCommandArgs<A>) : null;
 }
 
+/** How much a chat may do without asking: only look, change files, or everything this user can do. */
+export const ACCESS_LEVELS = ["readonly", "edit", "full"] as const;
+export type AccessLevel = (typeof ACCESS_LEVELS)[number];
+
+/** What "access.set" takes. A level this version does not know is refused, never read as another one. */
+const AccessArgsSchema = z.object({ chat: z.string().max(80).regex(ID_PATTERN), access: z.enum(ACCESS_LEVELS) });
+export type AccessArgs = z.infer<typeof AccessArgsSchema>;
+
+/** The arguments of "access.set", checked; null when they are not what it takes. */
+export function parseAccessCommand(args: unknown): AccessArgs | null {
+  const r = AccessArgsSchema.safeParse(args);
+  return r.success ? r.data : null;
+}
+
 /**
  * Why a command was not done, for the phone to say in its own language ("detail" is English):
  * - gone: what it was about is not there any more (the question was answered or changed, the window closed)

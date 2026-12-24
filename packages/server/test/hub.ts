@@ -69,7 +69,7 @@ export const wordsIn = (text: string, words: string[]) =>
   words.filter((w) => (w.length >= 8 ? text.includes(w) : new RegExp(`(?<![\\w-])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(text)));
 
 /** For a computer that is sent none of the task screen's commands. */
-export const noTasks: TaskActions = { reply: async () => "ok", answer: async () => "ok", show: async () => "ok", later: async () => "ok", stop: async () => "ok" };
+export const noTasks: TaskActions = { reply: async () => "ok", answer: async () => "ok", show: async () => "ok", later: async () => "ok", stop: async () => "ok", access: async () => "ok" };
 
 /**
  * Between the app and the hub: counts what is asked, and can stand in for a hub that is not itself

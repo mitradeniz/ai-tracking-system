@@ -156,6 +156,8 @@ describe("this computer's policy", () => {
     const file = path.join(dir, "policy.json");
     const newer = ["task.answer", "task.show", "task.later", "task.stop"] as const;
     expect((await readPolicy(file)).allow).toEqual(expect.arrayContaining([...newer]));
+    // How much a chat may do is changed from a phone only for who names that in the file.
+    expect((await readPolicy(file)).allow).not.toContain("access.set");
     // Narrowed: to some commands, to some projects, or not at all yet. What came later is not among them.
     for (const text of ['{"allow": ["ping", "task.reply"]}', '{"projects": ["landing-page"]}', "{}"]) {
       await writeFile(file, text);
@@ -974,25 +976,34 @@ describe("commands", () => {
     const trust = new TrustStore(path.join(dir, "t2", "trust.json"));
     const did: string[] = [];
     const say = (what: string) => async () => (did.push(what), what);
-    const tasks = { ...noTasks, answer: say("answer"), reply: say("reply"), stop: say("stop") };
+    const access = vi.fn(async () => "done");
+    const tasks = { ...noTasks, answer: say("answer"), reply: say("reply"), stop: say("stop"), access };
     const none = say("other");
     const actions: NodeActions = { projects: () => [{ key: "p", hubId: "demo", name: "Demo" }], run: none, tasks, handBack: none, stopRuns: say("stop all"), stopLook: none, message: say("message"), editMessage: none, unsend: none, addImage: none, readImage: async () => new Uint8Array(), board: () => null, manager: () => null };
     // The person allowed it in this computer's policy: what is left is the key.
-    const runner = new CommandRunner(mac, trust, () => ({ allow: [...DEFAULT_POLICY.allow, "access.set"] }), actions);
+    let policy = { allow: [...DEFAULT_POLICY.allow, "access.set" as const] };
+    const runner = new CommandRunner(mac, trust, () => policy, actions);
     const send = async (action: string, args: object = {}) =>
       runner.run(await signEnvelope(phone.sign, phone.kid, newPayload("command", mac.kid, { box: await boxJson("command", phone.kid, mac.kid, mac.enc, { project: "demo", action, args }) })));
     // Neither saying it in the command nor being let in as a computer makes the key a strong one.
     for (const kind of ["app", "node"] as const) {
       await trust.addLocal(phone.jwk, "Phone", { kind });
-      expect(await send("access.set", { access: "full", strong: true }), kind).toMatchObject({ ok: false, code: "strong" });
+      expect(await send("access.set", { chat: "a", access: "full", strong: true }), kind).toMatchObject({ ok: false, code: "strong" });
+      expect(await send("access.set", { chat: "a", access: "readonly" }), kind).toMatchObject({ ok: false, code: "strong" });
     }
     await trust.addLocal(phone.jwk, "Phone", { kind: "app" });
     const everyday = [["task.answer", { task: "T-01", id: "w_0123456789012345678901", choice: 0 }], ["task.reply", { task: "T-01", text: "go on" }], ["manager.message", { text: "hi" }], ["task.stop", { task: "T-01" }], ["stop.all", {}]] as const;
     for (const [action, args] of everyday) expect(await send(action, args), action).toMatchObject({ ok: true });
     expect(did).toEqual(["answer", "reply", "message", "stop", "stop all"]);
-    // A strong key gets past that check (this version does not raise the access yet, and says so).
     await trust.addLocal(phone.jwk, "Phone", { kind: "app", strong: true });
-    expect(await send("access.set", { access: "full" })).toMatchObject({ code: "invalid", detail: "access.set is not done by this version yet" });
+    for (const args of [{}, { access: "full" }, { chat: "a" }, { chat: "a", access: "admin" }, { chat: "a", access: "constructor" }]) expect(await send("access.set", args), JSON.stringify(args)).toMatchObject({ ok: false, code: "invalid" });
+    expect(access).not.toHaveBeenCalled();
+    expect(await send("access.set", { chat: "a", access: "full", more: 1 })).toMatchObject({ ok: true, detail: "done" });
+    expect(access.mock.calls).toEqual([["p", { chat: "a", access: "full" }]]);
+    // Who wrote no policy has not allowed it, whatever the key.
+    policy = DEFAULT_POLICY as typeof policy;
+    expect(await send("access.set", { chat: "a", access: "full" })).toMatchObject({ ok: false, code: "refused", detail: "refused: access.set is not allowed on this computer" });
+    expect(access).toHaveBeenCalledTimes(1);
   });
 });
 
