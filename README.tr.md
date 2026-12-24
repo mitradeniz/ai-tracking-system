@@ -371,7 +371,20 @@ Yapay zekâ sohbetleri ve yönetici senin bilgisayarlarında çalışır, asla s
 
 Masaüstü uygulamasındaki tek bir ekran, **Ayarlar → Bulut**, içeri aldığın cihazları gösterir. Her cihazın kendi kodu vardır; kodu bir kez yazarsın, cihazı yine oradan çıkarırsın.
 
-<img src="docs/images/cloud.png" alt="Ayarlar → Bulut: hub'a bağlı, bu bilgisayarın kodu, cihaz onaylama alanı ve cihazlar listesinde onaylanmış telefon" width="560">
+<img src="docs/images/cloud.png" alt="Ayarlar → Bulut: hub'a bağlı, bu bilgisayarın kodu, cihaz onaylama alanı, cihazlar listesinde onaylanmış bir bilgisayar ve telefon, birden çok bilgisayar için ayarlar" width="560">
+
+### Birden çok bilgisayar, tek proje
+
+Projeyi ikinci bir bilgisayarda da aç: ikisi, aynı hub üzerinden birlikte çalışır.
+
+<img src="docs/images/computers.png" alt="Panodan iki şerit: Claude A bir MacBook Air'de çalışıyor, görevi sorusuyla birlikte seni bekliyor; Codex A bu bilgisayarda çalışıyor" width="560">
+
+- **Tek plan.** Birinde eklediğin ya da değiştirdiğin görev ötekinde de değişir, o sırada kapalı olsa bile. İkisi aynı şeyi değiştirdiyse iki hâlini de görür, sen seçersin.
+- **Tek pano.** Her görev, sohbetinin hangi bilgisayarda çalıştığını söyler. Birinde biten görev hepsinde biter.
+- **İş, yer olan bilgisayara gider.** Otomatik dağıtımla, sohbeti burada kurulu değilse, kullanım sınırı dolduysa ya da yeterince sohbet çalışıyorsa hazır görev öteki bilgisayara gider. Orada neyin yapılacağına o bilgisayarın kendi ayarları karar verir.
+- **Hangisindeysen oradan yanıtla.** Bir sohbetin sorusu öteki bilgisayarlarında da görünür; düz soruları yönetici yanıtlar. İzin ise sohbetin çalıştığı bilgisayarda verilir.
+
+Bu, 0.3.0'dan sonraki sürümle geliyor. Tek bir Mac'te uygulamanın iki kopyası ve gerçek bir hub ile denendi; iki ayrı Mac'le henüz denenmedi. Nasıl çalıştığı: [docs/cloud/protocol.md](docs/cloud/protocol.md#the-plan) (İngilizce).
 
 ### Edinmek için
 
@@ -384,10 +397,10 @@ Hub'ın ve telefon uygulamasının kaynak kodu bu depoda, [`hub/`](hub) ve [`mob
 - **Hub okuyamaz.** Görevlerin, konuşmaların, görsellerin ve komutların onayladığın cihazlar için şifrelenir (P-256, AES-256-GCM).
 - **Hub emir veremez.** Bilgisayarın yalnız güvendiği bir cihazın imzaladığını yapar; bir kez yapar ve beş dakikadan eskisini yapmaz. Güven senin yazdığın koddan gelir, asla hub'dan değil.
 - **Kaybolan telefon** bilgisayardan çıkarılır (**İptal et**). İmza anahtarı telefondan kopyalanamaz ve sonradan yazılanlar ona kapalıdır.
-- **Riskli işler parmak ister.** Bir sohbete izin vermek ve bir cihazı almak ya da çıkarmak için bilgisayar gerekir ya da telefonda her seferinde parmak izini isteyen ikinci bir anahtar. Yöneticiye yazdığın mesajı da onunla gönderebilirsin; o zaman bilgisayarda yazılmış gibi sayılır.
+- **Riskli işler parmak ister.** Bir sohbete izin vermek ve bir cihazı almak ya da çıkarmak için bilgisayar gerekir ya da telefonda her seferinde parmak izini isteyen ikinci bir anahtar. Yöneticiye yazdığın mesajı da onunla gönderebilirsin; o zaman bilgisayarda yazılmış gibi sayılır. 0.3.0'dan sonra, [bilgisayarda izin verirsen](docs/cloud/protocol.md#a-chats-access) (İngilizce), aynı anahtar bir sohbetin neler yapabileceğini de değiştirir.
 - **Hub'ın gördükleri**: cihaz adları, proje kimlikleri, ne zaman, ne kadar ve hangi adresten gönderildiği.
 - **Bunun engellemediği**: tam erişimli bir sohbet senin adına çalışır ve bilgisayarının anahtarlarını alabilir.
-- **Ne kadar güvenmeli**: **kodu bir güvenlik uzmanı incelemedi.** Ayrı bir yapay zekâ sohbeti Aralık 2026'da dört turda inceledi. Kritik, yüksek ya da orta önemde bulduklarının hepsi kapatıldı; birkaç küçük nokta hâlâ açık, [burada yazılı](SECURITY.md#how-far-to-trust-it) (İngilizce).
+- **Ne kadar güvenmeli**: **kodu bir güvenlik uzmanı incelemedi.** Ayrı bir yapay zekâ sohbeti Aralık 2026'da dört turda inceledi. Kritik, yüksek ya da orta önemde bulduklarının hepsi kapatıldı; birkaç küçük nokta hâlâ açık, [burada yazılı](SECURITY.md#how-far-to-trust-it) (İngilizce). Daha yeni olanı, örneğin tek projede birden çok bilgisayarı, henüz görmedi.
 
 Daha fazlası (İngilizce): [docs/cloud/security.md](docs/cloud/security.md) · [protokol](docs/cloud/protocol.md).
 
@@ -396,10 +409,10 @@ Daha fazlası (İngilizce): [docs/cloud/security.md](docs/cloud/security.md) · 
 | | |
 | --- | --- |
 | **Kurulumu** | 23 Aralık 2026'da boş bir klasörden başlayarak: sunucu betiği, bir kapsayıcıdaki yeni bir Ubuntu 24.04'te, herkese açık sertifika yerine kendi sertifikasıyla; sunucusuz yol, bir Mac'te masaüstü uygulamasının test sürümü ve bir Android 15 emülatörüyle. Anahtar oluşturma, `release.sh`, başka anahtarın üstüne kurma ve uygulamayı açma aynı gün sonradan denendi: bir Mac'te ve o emülatörde, geçici anahtarlarla. |
-| **Gerçek bir telefon** | Android 12'li bir Xiaomi ve gerçek bir sunucu: eşleştirme, yanıtlama, yöneticiye görselle yazma, durdurma, ağ değiştirme, telefon kilitliyken bildirim. [Listenin tamamı](mobile/README.md) (İngilizce). |
+| **Gerçek bir telefon** | Android 12'li bir Xiaomi ve gerçek bir sunucu: eşleştirme, yanıtlama, yöneticiye görselle yazma, durdurma, ağ değiştirme, telefon kilitliyken bildirim, parmak iziyle izin verme. [Listenin tamamı](mobile/README.md) (İngilizce). |
 | **İşler ters gidince** | Gerçek bir hub ile [on bir senaryo](docs/cloud/trial.md) (İngilizce): hub kapanır, bilgisayar uyur, saatler yanlıştır, ağ yavaştır, disk doludur, bir komut iki kez gelir. |
-| **Denenmedi** | Hub'a bağlı Windows ya da Linux bilgisayar (otomatik testler dışında). Gerçekten uyuyan bir Mac (denemede taklit edildi). Tailscale ile kurulan yol. Telefon uygulamasının ekran okuyucuyla kullanımı ve bir gecelik pil tüketimi. İmzalı yayın sürümünün gerçek bir hub ile ve gerçek bir telefonda kullanımı (yukarıdaki telefonda hata ayıklama sürümü vardı) ve `release.sh`'ın Linux'ta çalışması. |
-| **Henüz yok** | iPhone uygulaması: kodu hiç derlenmedi. Birden çok bilgisayar için tek plan: birbirlerinin görevlerine ne olduğunu panolarında görürler, ama her birinin kendi plan kopyası var. Henüz iki gerçek Mac ile denenmedi. |
+| **Denenmedi** | Tek projede iki gerçek Mac. Hub'a bağlı Windows ya da Linux bilgisayar (otomatik testler dışında). Gerçekten uyuyan bir Mac (denemede taklit edildi). Tailscale ile kurulan yol. Telefon uygulamasının ekran okuyucuyla kullanımı ve bir gecelik pil tüketimi. İmzalı yayın sürümünün gerçek bir hub ile ve gerçek bir telefonda kullanımı (yukarıdaki telefonda hata ayıklama sürümü vardı) ve `release.sh`'ın Linux'ta çalışması. |
+| **Henüz yok** | iPhone uygulaması: kodu hiç derlenmedi. |
 
 ## 🧭 Nasıl çalışır
 
