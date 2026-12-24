@@ -4,6 +4,21 @@ The hub needs very little: one small Linux server (for example AWS Lightsail, 1 
 Two ways to reach it: on your own domain with HTTPS (Caddy), or only inside a private Tailscale
 network. Nothing runs AI on the server: chats and the manager run on your computers.
 
+## The whole way, from the start
+
+| You need | |
+| --- | --- |
+| **A server and a domain name** | Any Ubuntu 24.04 server with 1 GB of memory. |
+| **The desktop app** | [Installed](../../README.md#-jack-in) on your computer. |
+| **An Android phone** | Android 12 or newer, and a USB cable that carries data. The app is in no store: you build it and put it on the phone. |
+| **To build it** | A Mac or Linux terminal, JDK 17 or newer and the Android SDK with platform 37.1. [Android Studio](https://developer.android.com/studio) installs both ([where they are](../../mobile/README.md#building)). |
+
+1. **The hub**: steps 1 to 5 below.
+2. **Your computer**: step 6.
+3. **Your phone**: [make your key, build the app, install it, turn USB debugging off again and pair](../../mobile/README.md#on-your-own-phone).
+
+To see it first, without a server: [on one computer](#trying-it-on-one-computer).
+
 ## On your own domain: AWS Lightsail, step by step
 
 Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the work.
@@ -24,7 +39,8 @@ Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the wo
    They fetch [`deploy/server-setup.sh`](../../deploy/server-setup.sh) and run it with bash. Do not paste that
    file itself: Lightsail puts what you paste into a script of its own that runs with `sh`, and the file needs
    bash. Tick automatic snapshots. The script installs Docker from Ubuntu's packages, turns on daily security
-   updates, builds the hub from this repository and starts it behind Caddy: 5 to 10 minutes.
+   updates, builds the hub from this repository and starts it behind Caddy: 5 to 10 minutes. On a server that is
+   there already, run the same lines on it as root.
 2. **Address.** *Networking* → *Create static IP* and attach it to the instance (free while attached).
 3. **Firewall.** In the instance's *Networking* tab: keep HTTP 80, add **HTTPS 443**, and do not leave SSH 22
    open to everyone: restrict it to *Allow Lightsail browser SSH*, which is all these steps need, and add an
@@ -37,8 +53,9 @@ Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the wo
    `sudo docker restart aitrack-caddy-1`. What the script did is in `/var/log/aitrack-setup.log`;
    if that file is not there, the script was not fetched or had no host name: see `/var/log/cloud-init-output.log`.
 6. **First device.** In the browser SSH: `sudo aitrack-hub-code` prints a code that works once. On your main
-   computer: Settings → Cloud, with the hub's address and this code (or
-   `aitrack cloud init --hub https://<host> --name "Mac mini" --setup-code <code>`). Do this right after the
+   computer: **Settings → Cloud → Open**, type the hub's address (`https://<host>`), a name for this computer and this
+   code, then **Connect** (or `aitrack cloud init --hub https://<host> --name "Mac mini" --setup-code <code>`). The screen
+   then shows [this computer's own code](../images/cloud.png). Do this right after the
    server is up: until then, whoever has the code would be the first device.
 7. **Other devices** register without the code and wait. Each shows a code of its own (16 characters);
    type it on an active computer: Settings → Cloud → Approve a device (or `aitrack cloud approve
@@ -159,9 +176,11 @@ computers give theirs again when they connect.
 
 ## Trying it on one computer
 
-No server and no domain: the hub runs on your computer, and only that computer can reach it. In the repository's folder:
+No server and no domain: with [Go](https://go.dev/dl/) the hub runs on your computer, and only that computer can reach it:
 
 ```sh
+git clone https://github.com/mitradeniz/ai-tracking-system.git
+cd ai-tracking-system
 (cd hub && go run . -data /tmp/aitrack-hub)     # leave it running; the setup code is in /tmp/aitrack-hub/setup-code
 npm install && npm run desktop:test             # in a second terminal: the test version, with data of its own
 ```
@@ -173,5 +192,6 @@ emulator, reaches the same hub after
 adb reverse tcp:8080 tcp:8080
 ```
 
-with the same address, `http://localhost:8080`, in a debug build of the app (a release build takes only https). It
-works for as long as the cable is in. To start over, stop both and delete `/tmp/aitrack-hub` and `~/.aitrack-test`.
+with the same address, `http://localhost:8080`, in a debug build of the app ([building and installing it](../../mobile/README.md#building); Android
+Studio has an emulator). A release build takes only https, and a debug build does not belong on the phone you use. It
+works for as long as the hub runs and the cable is in. To start over, stop both and delete `/tmp/aitrack-hub` and `~/.aitrack-test`.

@@ -60,9 +60,11 @@ it("no file has the address of somebody's real hub", () => {
 it("a server is set up from the released branch, main", () => {
   expect(readFileSync(script, "utf8")).toContain('\nBRANCH="${BRANCH:-main}"\n');
   const address = /ai-tracking-system\/([\w.-]+)\/deploy\/server-setup\.sh/g;
-  for (const file of ["README.md", "README.tr.md", "docs/cloud/deploy.md"]) {
+  // The guide has the lines; the READMEs show the cloud version and send to the website for the setup.
+  for (const [file, branches] of [["docs/cloud/deploy.md", ["main"]], ["README.md", []], ["README.tr.md", []]] as const) {
     const text = readFileSync(path.join(repo, file), "utf8");
-    expect([...text.matchAll(address)].map((m) => m[1]), file).toEqual(["main"]);
+    expect([...text.matchAll(address)].map((m) => m[1]), file).toEqual(branches);
+    if (!branches.length) expect(text, file).toContain("https://aitrackingsystem.com");
   }
   // git grep ends with 1 when it finds nothing.
   const others = spawnSync("git", ["grep", "-nIE", "ai-tracking-system/((tree|blob|raw|refs/heads)/)?cloud/", "--", "*.md", "deploy", "hub"], { cwd: repo, encoding: "utf8" });

@@ -12,6 +12,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - Phone: **a chat that runs on another computer says so** in place of an access that is not its own, and nothing is offered to change there.
 - **You see which settings you changed, and when**: the manager's settings (⚙) list the last 20 changes of the project, the manager and the chats, newest first. One made on your phone says so. Until now only the manager was told of them.
 
+### Changed
+
+- The READMEs show what the cloud version and the phone app do, and send you to [the website](https://aitrackingsystem.com) for download and setup. The steps are now all in [docs/cloud/deploy.md](docs/cloud/deploy.md#the-whole-way-from-the-start) and [mobile/README.md](mobile/README.md#on-your-own-phone).
+
 ## [0.3.0] - 2026-12-24
 
 **The phone.** An Android app shows what waits for you, takes your answer and talks to the manager, over a hub: a small server of your own that passes on what it cannot read. It is optional; without a hub the app works as before. How to set it up, and what was tried and what was not: [README](README.md#-on-your-phone). The hub and the phone app are new in this version: the fixes that name them were made on the way to it.
