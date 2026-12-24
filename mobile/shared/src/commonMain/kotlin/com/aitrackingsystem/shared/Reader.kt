@@ -4,13 +4,19 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** How much stands under the two lines at the top of the system's dialog. */
-enum class Room(internal val lines: Int) {
+/**
+ * How much stands under the two lines at the top of the system's dialog, and how wide the subtitle and a line may be, in letters
+ * like "n".
+ */
+enum class Room(internal val lines: Int, internal val subtitle: Int, internal val line: Int) {
     /** Several lines (seen on Android 15). */
-    Lines(6),
+    Lines(6, 36, 40),
 
-    /** One line, and the rest is cut (seen on Android 12). */
-    Line(1),
+    /**
+     * One line, and the rest is cut without a sign (seen on Android 12). From the layout and the font of a phone with it: on a screen
+     * 360 dp wide 34.4 and 39.3 fit, less the 3 % by which some letters are wider than counted here.
+     */
+    Line(1, 33, 38),
 }
 
 /**
@@ -31,15 +37,15 @@ data class PersonWords(val title: String, val subtitle: String? = null, val lead
         if (own) return true
         val s = scale.coerceAtLeast(1f)
         if (!listOfNotNull(title, subtitle, body(room)).flatMap(::linesOf).all { it.all(::measured) }) return false
-        val lines = linesOf(body(room).orEmpty()).sumOf { rows(it, s) }
-        return width(title) * s <= TITLE && width(subtitle.orEmpty()) * s <= SUBTITLE && (if (room == Room.Line) lines == 1 else lines * s <= room.lines) &&
+        val lines = linesOf(body(room).orEmpty()).sumOf { rows(it, s, room.line) }
+        return width(title) * s <= TITLE && width(subtitle.orEmpty()) * s <= room.subtitle && (if (room == Room.Line) lines == 1 else lines * s <= room.lines) &&
             listOfNotNull(title, subtitle).all { linesOf(it).size == 1 }
     }
 
     /** For the dialog after all of it was read on a page. "read" says that, where there is room. What is cut is seen to be cut. */
     fun short(read: String, room: Room) = copy(
-        subtitle = subtitle?.let { cut(it, SUBTITLE) },
-        lead = (brief ?: lead)?.let { l -> if (room == Room.Line) cut(l.replace("\n", " · "), LINE) else l.lines().joinToString("\n") { cut(it, LINE) } },
+        subtitle = subtitle?.let { cut(it, room.subtitle) },
+        lead = (brief ?: lead)?.let { l -> if (room == Room.Line) cut(l.replace("\n", " · "), room.line) else l.lines().joinToString("\n") { cut(it, room.line) } },
         text = read.takeIf { room == Room.Lines || (brief ?: lead) == null },
     )
 
@@ -52,25 +58,23 @@ data class PersonWords(val title: String, val subtitle: String? = null, val lead
     }
 
     private companion object {
-        // On a screen 360 dp wide, by what Android 12 showed.
+        /** Only the app's own words stand there. */
         const val TITLE = 25
-        const val SUBTITLE = 36
-        const val LINE = 40
 
         /** How many rows one line takes: a word that has no room any more goes to the next row whole, and one longer than a row is broken. */
-        fun rows(line: String, scale: Float): Int {
+        fun rows(line: String, scale: Float, most: Int): Int {
             var rows = 1
             var at = 0f
             for ((n, word) in line.replace("\t", " ".repeat(8)).split(' ').withIndex()) {
                 val space = if (n == 0) 0f else width(" ") * scale
                 val w = width(word) * scale
-                if (at > 0 && at + space + w > LINE) {
+                if (at > 0 && at + space + w > most) {
                     rows++
                     at = w
                 } else at += space + w
-                while (at > LINE) {
+                while (at > most) {
                     rows++
-                    at -= LINE
+                    at -= most
                 }
             }
             return rows

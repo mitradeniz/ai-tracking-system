@@ -73,6 +73,17 @@ class ReaderTest {
         for (s in listOf("Şu komutu çalıştırayım mı?", "Можно?", "Ναι;", "よろしいですか", "Ça va, “Zoë” – 3 €… \uD83D\uDC4D\uD83C\uDFFD")) assertTrue(alone.copy(text = s).fits(1f, lines), s)
     }
 
+    /** It cuts without a sign, so a text at the edge is read on the page. "o" is among the letters that are wider than counted. */
+    @Test
+    fun android12sLinesAreNarrower() {
+        val o = PersonWords("Remove", cancel = "Cancel")
+        assertTrue(o.copy(subtitle = "o".repeat(33)).fits(1f, line) && o.copy(lead = "o".repeat(38)).fits(1f, line))
+        assertFalse(o.copy(subtitle = "o".repeat(34)).fits(1f, line) || o.copy(lead = "o".repeat(39)).fits(1f, line))
+        assertTrue(o.copy(subtitle = "o".repeat(36), lead = "o".repeat(40)).fits(1f, lines))
+        val short = o.copy(subtitle = "o".repeat(60), lead = "o".repeat(60)).short("Read.", line)
+        assertTrue(short.fits(1f, line) && short.subtitle!!.endsWith("…") && short.lead!!.endsWith("…"))
+    }
+
     @Test
     fun whereTheDialogHasOneLineACommandIsReadFirst() {
         assertFalse(words.fits(1f, line), "Android 12 would show the answer and not the command")

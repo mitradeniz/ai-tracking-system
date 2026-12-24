@@ -12,7 +12,7 @@
 > changed and taken back, the message being read changed (it looks again and answers the new one), holding a task back
 > for an hour, leaving a task to the manager, writing to a chat whose task is under way, stopping everything
 > (the manager and the chat were stand-ins, no AI). Not seen on the phone
-> itself: the new words of the message that was being read (the computer shows them). All of this was with the debug build; the signed release build was installed and opened on the emulator, and not tried yet with a hub or on a real phone. Not tried yet: TalkBack. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
+> itself: the new words of the message that was being read (the computer shows them). All of this was with the debug build; the signed release build was installed and opened on the emulator, and not tried yet with a hub or on a real phone. The fingerprint key too: a long permission given and cancelled, a computer approved and removed. Not tried yet: TalkBack. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
 > off by default (see *Building*).
 
 What it does now:
