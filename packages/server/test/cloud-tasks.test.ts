@@ -548,7 +548,8 @@ describe("an answer from the phone", () => {
     const actions = taskActions({ manager: { context: () => ({ project: p, board }), setIssueStates, addEvent }, runs, state: () => state } as unknown as Parameters<typeof taskActions>[0]);
     const ids = waitingNow(state).map((w) => w.entry.id);
     const answer = (args: { choice?: number; text?: string }, strong = false, n = 0) => actions.answer("p", { task: "T1", id: ids[n]!, ...args }, strong);
-    return { actions, board, answer, reply, start, setIssueStates, holdUntil, showWindow };
+    const decide = (args: { choice?: number; text?: string }, n = 0) => actions.decide("p", { task: "T1", id: ids[n]!, ...args });
+    return { actions, board, state, answer, decide, reply, start, setIssueStates, addEvent, holdUntil, showWindow };
   }
   const refused = async (work: Promise<unknown>) => {
     const e = await work.then(() => null, (x: unknown) => x);
@@ -592,6 +593,56 @@ describe("an answer from the phone", () => {
     expect(first).toMatchObject({ status: "fulfilled" });
     expect(second).toMatchObject({ status: "rejected", reason: { code: "gone" } });
     expect(s.reply).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the chat a manager's answer as the manager's, closes that question only, and says so in the history", async () => {
+    const s = setup({ issues: [colour, shape] });
+    await s.decide({ choice: 0 });
+    // Without a person in it: the task does not become theirs.
+    expect(s.reply.mock.calls).toEqual([["p", "a", 'About "Red or orange?", I choose: "Red".\nUse the dark one\nGo on with this and report again.', "T1"]]);
+    expect(s.setIssueStates.mock.calls).toEqual([["p", "T1", [{ index: 0, title: colour.title }], "resolved"]]);
+    expect(s.addEvent).toHaveBeenCalledWith("p", { type: "note", task: "T1", message: 'Manager: chose "Red" for "Red or orange?"' }, "manager");
+    const words = setup({ issues: [colour, shape] });
+    await words.decide({ text: "Round" }, 1);
+    expect(words.reply.mock.calls).toEqual([["p", "a", 'About "Round or square?", my answer: Round', "T1"]]);
+    expect(words.setIssueStates.mock.calls).toEqual([["p", "T1", [{ index: 1, title: shape.title }], "resolved"]]);
+  });
+
+  it("takes no manager's answer that is none, that did not get there, or to what is the person's", async () => {
+    const s = setup({ issues: [shape] });
+    expect(await refused(s.decide({ choice: 0 }))).toBe("invalid");
+    expect(await refused(s.decide({ text: "⧉ answer 0" }))).toBe("refused");
+    expect(await refused(s.actions.decide("p", { task: "T1", id: "w_other", text: "Round" }))).toBe("gone");
+    expect(await refused(setup({ issues: [colour] }).decide({ choice: 7 }))).toBe("invalid");
+    expect(await refused(setup({ issues: [colour] }, { runs: [{ agent: "a", task: "T1", state: "running" }] }).decide({ choice: 0 }))).toBe("busy");
+    const right: TaskIssue = { title: "May I run npm ci?", kind: "needs-you", permission: { kind: "command", value: "npm ci" }, choices: [{ label: "Yes" }, { label: "No" }] };
+    for (const [issues, n] of [[[right], 0], [[right, colour], 1], [[{ title: "Which account?", kind: "needs-you" }], 0]] as Array<[TaskIssue[], number]>) {
+      const own = setup({ issues });
+      expect(await refused(own.decide({ text: "Yes" }, n))).toBe("refused");
+      expect(own.reply).not.toHaveBeenCalled();
+    }
+    // Its chat asks for a right about another task: it would take the "yes" for that too.
+    const beside = setup({ issues: [colour] }, { others: [{ issues: [right] }] });
+    expect(beside.board.byId.get("O0")!.runtime.issues).toHaveLength(1);
+    const { id } = waitingNow(beside.state).find((w) => w.entry.task === "T1")!.entry;
+    expect(await refused(beside.actions.decide("p", { task: "T1", id, choice: 0 }))).toBe("refused");
+    expect(beside.reply).not.toHaveBeenCalled();
+    expect(s.reply).not.toHaveBeenCalled();
+    s.reply.mockResolvedValueOnce({ state: "failed", error: "Could not write into the Terminal window" });
+    await expect(s.decide({ text: "Round" })).rejects.toThrow("Could not write into the Terminal window");
+    expect([s.setIssueStates.mock.calls, s.addEvent.mock.calls]).toEqual([[], []]);
+  });
+
+  it("takes one answer of the person's and the manager's, whichever is first", async () => {
+    for (const order of [["answer", "decide"], ["decide", "answer"]] as const) {
+      const s = setup({ issues: [colour] });
+      s.reply.mockImplementation(async () => (await new Promise((r) => setTimeout(r, 20)), { state: "running" }));
+      s.setIssueStates.mockImplementation(async () => (s.board.byId.get("T1")!.runtime.issues[0]!.state = "resolved"));
+      const [first, second] = await Promise.allSettled(order.map((by, choice) => s[by]({ choice })));
+      expect(first).toMatchObject({ status: "fulfilled" });
+      expect(second).toMatchObject({ status: "rejected", reason: { code: "gone" } });
+      expect(s.reply).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("shows a window only while it is on that task", async () => {

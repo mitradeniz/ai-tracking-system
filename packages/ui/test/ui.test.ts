@@ -754,7 +754,7 @@ describe("refused steps and decisions", () => {
     expect(waitingForYou(model({ asks: plain }), [], manager.settings as never, tr, left.left).find((w) => w.task === "T1")).toMatchObject({ message: "Which red is yours to say.", what: "Red or orange?" });
     expect(managerAnswersThere(model({ asks: plain, manager: left }), "T1")).toBe(false);
     // Nor with the manager off, or while another computer manages the project.
-    for (const more of [{ manager: { ...manager, settings: { enabled: false } } }, away]) {
+    for (const more of [{ manager: { ...left, settings: { enabled: false } } }, away]) {
       expect(needsYou(model({ asks: plain, ...more }), tr).get("T1")).toBe("Red or orange?");
       expect(managerAnswersThere(model({ asks: plain, ...more }), "T1")).toBe(false);
     }

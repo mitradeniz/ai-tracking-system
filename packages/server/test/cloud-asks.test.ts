@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { computeBoard, deviceCode, openContent, PHONE_LIMITS, ProjectFileSchema, readChatsDoc, readPhoneBoard, REFUSED, WINDOW_ASKS, type AskedThere, type ChatsDoc, type CommandResult, type PhoneBoard, type TaskIssue, type TrackEvent, type Waiting } from "@aitrack/core";
+import { computeBoard, deviceCode, openContent, PHONE_LIMITS, plainQuestion, ProjectFileSchema, readChatsDoc, readPhoneBoard, REFUSED, WINDOW_ASKS, type AskedThere, type ChatsDoc, type CommandResult, type PhoneBoard, type TaskIssue, type TrackEvent, type Waiting } from "@aitrack/core";
 import { askedThere, Asks, chatsName, filled } from "../src/cloud/asks.ts";
 import { boardDoc, chatsDoc, notForManager, waitingNow, type BoardState } from "../src/cloud/board.ts";
 import { cloudCommand } from "../src/cloud/cli.ts";
@@ -169,6 +169,7 @@ describe("what the chats on the other computers ask", () => {
     expect(of({})).toBe(true);
     // Whatever that computer says.
     expect(of({ strong: true })).toBeUndefined();
+    expect([plainQuestion(w!), plainQuestion({ ...w!, strong: true })]).toEqual([true, false]);
     expect(of({ kind: "approval" })).toBeUndefined();
     expect(of({ kind: "signIn" })).toBeUndefined();
     expect(of({ need: "command" })).toBeUndefined();
@@ -660,7 +661,14 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     await managerOn(two, { fullAuthority: true });
     await two.app!.supervisor.message(two.key, "Answer H-1", { strong: true });
     expect((await looks(two, 1))[0]!.actions).toMatchObject([{ task: "H-1", ok: false }]);
+    // It was not even shown the question, and nothing is sent.
+    expect((await prompts())[0]).toMatch(/^H-1 \|.*ON ANOTHER COMPUTER \(Studio\).*do nothing on it/m);
+    const cloud = two.app!.cloud as unknown as { ask: (...a: unknown[]) => Promise<unknown> };
+    const [ask0, sent] = [cloud.ask, [] as unknown[]];
+    cloud.ask = (...a) => (sent.push(a[2]), ask0.apply(cloud, a));
     expect(await two.app!.cloud!.answerThere(two.key, one.kid, { task: "H-1", id, choice: 0 }, "manager")).toBe("refused");
+    expect(sent).toEqual([]);
+    cloud.ask = ask0;
     expect(await asManager(two, one, { task: "H-1", id, choice: 0 })).toMatchObject({ ok: false, code: "elsewhere" });
     // A third computer that both trust, to the one that does not manage it either; and the phones, which are no computer.
     const third = await computer("third", hub.url, "backup");
@@ -738,7 +746,7 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
   });
 
   it("an answer that does not get there is decided again a few times, and then it is the person's", { timeout: 90_000 }, async () => {
-    await both("ManagerUnheard", { managerDelayMs: 50, managerRetryMs: [300] });
+    await both("ManagerUnheard", { managerDelayMs: 50, managerRetryMs: [1200] });
     decides({ type: "reply", task: "A-1", text: "Red, please." });
     await ask(two, "A-1", "there", colour);
     await asked(one, "A-1", "Red or orange?");
@@ -754,6 +762,7 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     one.app!.cloud!.onComputers();
     const log = await looks(one, 3);
     expect(log.map((r) => r.forYou.length)).toEqual([1, 0, 0]);
+    for (const n of [0, 1]) expect(Date.parse(log[n]!.startedAt) - Date.parse(log[n + 1]!.endedAt!)).toBeGreaterThan(1000);
     expect(log[2]!.actions).toMatchObject([{ ok: false, detail: expect.stringContaining("Not now: Mini did not say") }]);
     // On the phone with why, and the manager does not look at it again by itself.
     await until(async () => (await board())?.waiting?.some((w) => w.task === "A-1" && /3 tries/.test(w.note ?? "")) === true, 15_000, 200);
