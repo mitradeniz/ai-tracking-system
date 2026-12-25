@@ -34,6 +34,17 @@ describe("the person's computers", () => {
     for (const s of ["This computer", "95% busy", "2.5 GB free of 16", "2 chats at work", "Claude Code waits for its usage limit until", "and 2 more"]) expect(en).toContain(s);
   });
 
+  it("have a number of chats at once, to be set on this one only", () => {
+    const own = (atOnce: number | null) => renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator("tr"), lang: "tr" } }, createElement(ComputerList, { view: { computers: [{ ...me, atOnce }, { ...mini, atOnce: 7 }], cloud: true, connected: true }, now })));
+    expect(own(null)).toContain('<option value="" selected="">sınır yok</option>');
+    expect(own(3)).toContain('<option value="3" selected="">3</option>');
+    // A number that is not in the list is shown all the same.
+    expect(own(7)).toContain('<option value="7" selected="">7</option>');
+    expect(own(3).match(/Bütün projelerde aynı anda en fazla/g)).toHaveLength(1);
+    // A server from before says nothing of it.
+    expect(show([mini], "tr")).not.toContain("Bütün projelerde");
+  });
+
   it("do not show what was as if it were now", () => {
     const off = second(show([{ ...mini, online: false, seenAt: now - 20 * 60_000, now: false, at: now - 23 * 60_000 }], "tr"));
     expect(off).toContain("Son görülme: 20 dakika önce");

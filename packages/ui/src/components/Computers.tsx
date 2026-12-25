@@ -16,6 +16,15 @@ export function ComputersDialog({ onClose, onCloud }: { onClose: () => void; onC
   const { t } = useI18n();
   const [view, setView] = useState<ComputersView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const setAtOnce = async (n: number | null) => {
+    try {
+      const { atOnce } = await api.setAtOnce(n);
+      setView((v) => v && { ...v, computers: v.computers.map((c) => (c.me ? { ...c, atOnce } : c)) });
+      setError(null);
+    } catch (e) {
+      setError(localError((e as Error).message, t));
+    }
+  };
   useEffect(() => {
     let timer = 0;
     let open = true;
@@ -45,7 +54,7 @@ export function ComputersDialog({ onClose, onCloud }: { onClose: () => void; onC
         </p>
       )}
       {!view && !error && <p className="muted">{t("loading")}</p>}
-      {view && <ComputerList view={view} />}
+      {view && <ComputerList view={view} onAtOnce={(n) => void setAtOnce(n)} />}
       <div className="row">
         <button className="btn ghost small" onClick={onCloud}>
           {t("hub_cloud")}
@@ -59,7 +68,7 @@ export function ComputersDialog({ onClose, onCloud }: { onClose: () => void; onC
   );
 }
 
-export function ComputerList({ view, now = Date.now() }: { view: ComputersView; now?: number }) {
+export function ComputerList({ view, now = Date.now(), onAtOnce }: { view: ComputersView; now?: number; onAtOnce?: (n: number | null) => void }) {
   const { t } = useI18n();
   return (
     <>
@@ -70,7 +79,7 @@ export function ComputerList({ view, now = Date.now() }: { view: ComputersView; 
       )}
       <ul className="computers">
         {view.computers.map((c) => (
-          <Computer key={c.kid ?? "me"} c={c} view={view} now={now} />
+          <Computer key={c.kid ?? "me"} c={c} view={view} now={now} onAtOnce={onAtOnce} />
         ))}
       </ul>
       {view.computers.length === 1 && <p className="small muted">{t(view.cloud ? "comp_alone" : "comp_noCloud")}</p>}
@@ -78,7 +87,7 @@ export function ComputerList({ view, now = Date.now() }: { view: ComputersView; 
   );
 }
 
-function Computer({ c, view, now }: { c: ComputerView; view: ComputersView; now: number }) {
+function Computer({ c, view, now, onAtOnce }: { c: ComputerView; view: ComputersView; now: number; onAtOnce?: (n: number | null) => void }) {
   const { t, lang } = useI18n();
   const { seen, unknown, old } = computerNote(c, view, t, lang, now);
   const v = c.vitals;
@@ -114,6 +123,19 @@ function Computer({ c, view, now }: { c: ComputerView; view: ComputersView; now:
               </p>
             ))}
           </>
+        )}
+        {c.me && c.atOnce !== undefined && (
+          <label className="small">
+            {t("comp_atOnce")} <InfoTip text={t("comp_atOnceHint")} />{" "}
+            <select className="input tiny" value={c.atOnce ?? ""} disabled={!onAtOnce} onChange={(e) => onAtOnce?.(e.target.value ? Number(e.target.value) : null)}>
+              <option value="">{t("comp_atOnceOff")}</option>
+              {[...new Set([1, 2, 3, 4, 5, 6, 8, 10, 15, 20, ...(c.atOnce ? [c.atOnce] : [])])].sort((a, b) => a - b).map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
         {c.tasks.length > 0 && (
           <ul className="computer-tasks small">

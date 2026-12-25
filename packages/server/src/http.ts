@@ -1011,7 +1011,14 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
       .flatMap((p) => manager.context(p.key).board.tasks.filter((v) => v.status === "dispatched" || v.status === "in_progress").map((v) => ({ computer: v.runtime.computer, project: p.name, task: v.task.id, title: v.task.title })));
     // By the boards here: the hub is told of no task for this, and one of a project that is not here is only counted.
     const of = (c: ComputerView) => tasks.filter((x) => (c.me ? x.computer === undefined : x.computer === c.kid)).map(({ computer: _c, ...x }) => x);
-    send(ctx.res, 200, { ...view, computers: view.computers.map((c) => ({ ...c, tasks: of(c) })) });
+    send(ctx.res, 200, { ...view, computers: view.computers.map((c) => ({ ...c, tasks: of(c), ...(c.me && options.runs && { atOnce: options.runs.store.atOnce ?? null }) })) });
+  });
+  // How many chats may work on this computer at once, over all projects (null: only each project's own number counts).
+  route("POST", "/api/computers/at-once", async (ctx) => {
+    const { atOnce } = await readJson(ctx.req);
+    if (atOnce !== null && typeof atOnce !== "number") throw new HttpError(400, '"atOnce" (a number, or null) is required.');
+    await runs().setAtOnce(atOnce);
+    send(ctx.res, 200, { atOnce: runs().store.atOnce ?? null });
   });
   // Changes to the shared plan that did not go together with another computer's.
   const shared = async <T>(work: (plans: Pick<CloudNode, "planQuestions" | "planDecide" | "planJoin">) => Promise<T>): Promise<T> => {
