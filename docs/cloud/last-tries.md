@@ -8,7 +8,7 @@ open in it, and its chat runs in a Terminal window.
 
 | | do | see |
 |---|----|-----|
-| 1 | **Clean install.** Put the release APK on a phone that never had the app, open it and pair it: the hub's address, the computer's code on the phone, the phone's code on the computer (Settings → Cloud). | The phone waits, and goes on by itself when the computer approves it. The eye opens and the projects are there. |
+| 1 | **Clean install.** Put the release APK on a phone without the app (one that had it: take it out on the computer and remove the app first), open it and pair it: the hub's address, the computer's code on the phone, the phone's code on the computer (Settings → Cloud). | The phone waits, and goes on by itself when the computer approves it. The eye opens and the projects are there. |
 | 2 | **Keys in hardware.** Settings → *This phone*. | *The key it signs with* and *The key it reads with* both say "In the phone's secure hardware". On Android 12 the second one says "In software": that is known. |
 | 3 | **Real fingerprint reader.** *Set up the fingerprint key*, approve it on the computer with the fingerprint box ticked, then let a chat ask for a permission and give it from the phone. Once more with a finger the phone does not know. | The phone asks for the finger and says what it is for. With yours the chat goes on; with the other one nothing is sent. |
 | 4 | **The real window.** Lay another window over Terminal and tap *Open its window* on the chat's task. | The chat's own Terminal window comes to the front, not another one. |
@@ -32,7 +32,7 @@ penceresinde çalışıyor olsun.
 
 | | yap | gör |
 |---|-----|-----|
-| 1 | **Temiz kurulum.** Uygulamanın hiç bulunmadığı bir telefona yayın APK'sını kur, aç ve eşleştir: hub'ın adresi, telefona bilgisayarın kodu, bilgisayara (Ayarlar → Bulut) telefonun kodu. | Telefon bekler; bilgisayar onaylayınca kendiliğinden devam eder. Göz açılır, projeler gelir. |
+| 1 | **Temiz kurulum.** Yayın APK'sını uygulamanın olmadığı bir telefona kur (varsa önce telefonu bilgisayarda kaldır, sonra uygulamayı sil), aç ve eşleştir: hub'ın adresi, telefona bilgisayarın kodu, bilgisayara (Ayarlar → Bulut) telefonun kodu. | Telefon bekler; bilgisayar onaylayınca kendiliğinden devam eder. Göz açılır, projeler gelir. |
 | 2 | **Donanımdaki anahtarlar.** Ayarlar → *Bu telefon*. | *İmza attığı anahtar* ve *Okuduğu anahtar* için "Telefonun güvenli donanımında" yazar. Android 12'de ikincisi "yazılımda" der: bu biliniyor. |
 | 3 | **Gerçek parmak izi okuyucu.** *Parmak izi anahtarını kur*, bilgisayarda parmak izi kutusunu işaretleyip onayla. Sonra bir sohbet izin istesin, izni telefondan ver. Bir de telefonun tanımadığı bir parmakla dene. | Telefon parmağını ister ve ne için olduğunu yazar. Seninkiyle sohbet devam eder; ötekiyle hiçbir şey gönderilmez. |
 | 4 | **Gerçek pencere.** Terminal'in üstüne başka bir pencere getir, telefonda sohbetin görevinde *Pencereyi aç*'a dokun. | O sohbetin kendi Terminal penceresi öne gelir, başka bir pencere değil. |
