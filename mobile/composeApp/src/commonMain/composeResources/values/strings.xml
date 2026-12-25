@@ -303,6 +303,10 @@
     <string name="elsewhere_apart_short">%1$s: not up to date yet</string>
     <string name="elsewhere_failed">%1$s: the chat could not be started. The app there says why.</string>
     <string name="elsewhere_failed_short">%1$s: the chat did not start</string>
+    <string name="elsewhere_load">%1$s: it is at its limit now, its processor or its memory.</string>
+    <string name="elsewhere_load_short">%1$s: processor or memory full</string>
+    <string name="elsewhere_paths">%1$s: a task there changes the same paths.</string>
+    <string name="elsewhere_paths_short">%1$s: a task there changes the same paths</string>
     <string name="elsewhere_asked">%1$s: the task was sent there, and no answer has come yet. Until then nobody else gets it.</string>
     <string name="elsewhere_asked_short">%1$s: no answer yet</string>
     <string name="elsewhere_sent">%1$s: it took the task. The board follows in a moment.</string>

@@ -128,6 +128,8 @@ private fun awayWords(why: AwayWhy?, timed: Boolean, short: Boolean): StringReso
     AwayWhy.Main -> if (short) Res.string.elsewhere_main_short else Res.string.elsewhere_main
     AwayWhy.Apart -> if (short) Res.string.elsewhere_apart_short else Res.string.elsewhere_apart
     AwayWhy.Failed -> if (short) Res.string.elsewhere_failed_short else Res.string.elsewhere_failed
+    AwayWhy.Load -> if (short) Res.string.elsewhere_load_short else Res.string.elsewhere_load
+    AwayWhy.Paths -> if (short) Res.string.elsewhere_paths_short else Res.string.elsewhere_paths
     AwayWhy.Asked -> if (short) Res.string.elsewhere_asked_short else Res.string.elsewhere_asked
     AwayWhy.Sent -> if (short) Res.string.elsewhere_sent_short else Res.string.elsewhere_sent
     AwayWhy.Off -> if (short) Res.string.elsewhere_off_short else Res.string.elsewhere_off

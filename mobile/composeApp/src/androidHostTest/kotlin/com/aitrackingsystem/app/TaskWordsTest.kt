@@ -1,9 +1,12 @@
 package com.aitrackingsystem.app
 
+import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.font.FontWeight
+import com.aitrackingsystem.shared.AwayWait
+import com.aitrackingsystem.shared.AwayWhy
 import com.aitrackingsystem.shared.BoardDoc
 import com.aitrackingsystem.shared.BoardTask
 import com.aitrackingsystem.shared.Later
@@ -56,6 +59,31 @@ class TaskWordsTest {
     fun aQuestionItsDetailAndTheManagersNoteToo() {
         val texts = screen(waiting = Waiting("w", "T-1", WaitingKind.Decision, "a", 0, "Red **or** blue?", "- `red.css`\n- blue", "I would take **red**")).texts()
         for (t in listOf("Red or blue?", "red.css", "blue", "I would take red")) assertTrue(t in texts, "$t: $texts")
+    }
+
+    /** Each reason to wait for another computer in its long and its short words; the last one is a reason of a later version. */
+    private fun reasons() = (AwayWhy.entries + null).map { why ->
+        why to drawnTexts(Look.Ra) { for (short in listOf(false, true)) Text(awayText(AwayWait(why, "Studio"), short)) }
+    }.also { all -> assertEquals(all.size * 2, all.flatMap { it.second.map { t -> t.trimEnd('.') + it.second.indexOf(t) } }.toSet().size, "each has words of its own: $all") }.toMap()
+
+    @Test
+    fun aComputerAtItsLimitAndATaskInTheWayAreNamed() {
+        val said = reasons()
+        assertEquals(listOf("Studio: it is at its limit now, its processor or its memory.", "Studio: processor or memory full"), said[AwayWhy.Load])
+        assertEquals(listOf("Studio: a task there changes the same paths.", "Studio: a task there changes the same paths"), said[AwayWhy.Paths])
+        assertEquals(listOf("Studio: it cannot take the task now. The app on your computer says why.", "Studio: cannot take it now"), said[null], "one that this version does not know")
+        // On the task's page, for each computer.
+        val texts = screen(t = task.copy(status = "ready", reason = null, away = listOf(AwayWait(AwayWhy.Load, "Studio"), AwayWait(AwayWhy.Paths, "Mini")))).texts()
+        assertTrue(listOf(said[AwayWhy.Load]!![0], "Mini: a task there changes the same paths.").all { t -> texts.any { t in it } }, "$texts")
+    }
+
+    @Test
+    @Config(qualifiers = "tr-w390dp-h2400dp-mdpi")
+    fun theSameInTurkish() {
+        val said = reasons()
+        assertEquals(listOf("Studio: şu an sınırında, işlemcisi ya da belleği dolu.", "Studio: işlemci ya da bellek dolu"), said[AwayWhy.Load])
+        assertEquals(listOf("Studio: orada aynı yolları değiştiren bir görev var.", "Studio: aynı yolları değiştiren görev var"), said[AwayWhy.Paths])
+        assertEquals("Studio: şu an alamıyor", said[null]!![1])
     }
 
     /** There the marks may be a part of what is allowed. */

@@ -12,6 +12,7 @@ export * from "./plan-merge.ts";
 export * from "./limit.ts";
 export * from "./permissions.ts";
 export * from "./person.ts";
+export { withoutTrailing } from "./text.ts";
 export * from "./watch.ts";
 export * from "./answers.ts";
 export * from "./asked.ts";
