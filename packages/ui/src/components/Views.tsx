@@ -19,6 +19,7 @@ import {
   statusClass,
   statusLabel,
   waitingFor,
+  windowNotes,
   type Model,
 } from "../model.ts";
 import { ComputerMark } from "./Cloud.tsx";
@@ -208,6 +209,11 @@ export function LanesView({
                 })()}
               </div>
               {agent.role && <div className="small muted clamp-2">{agent.role}</div>}
+              {windowNotes(model, agent.id, t).map((note) => (
+                <div key={note} className="small lock-note" role="status">
+                  ⧉ {note}
+                </div>
+              ))}
               {(() => {
                 const run = activeRun(model, agent.id);
                 if (!run) {

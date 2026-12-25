@@ -10,10 +10,27 @@ import { asksWhileWatching, computeBoard, lastQuestion, PHONE_REPLY, ProjectFile
 import { waitingNow, type BoardState } from "../../server/src/cloud/board.ts";
 import { ApiError, type CloudDevice, type CloudView, type RunSummary } from "../src/api.ts";
 import { I18nContext, translator, type Lang } from "../src/i18n.ts";
-import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model } from "../src/model.ts";
+import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model, windowNotes } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy, windowPick } from "../src/problemActions.ts";
 import { managerAnswersThere, needsYou, needsYouNote, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
+
+describe("a chat's Terminal window on the board", () => {
+  it("says that it looks frozen, or is over and still open, and nothing of one that is quiet or asks", () => {
+    const model = (runners: object) => ({ runners }) as unknown as Parameters<typeof windowNotes>[0];
+    const window = { agent: "b", task: "T3", busy: true };
+    for (const lang of ["en", "tr"] as Lang[]) {
+      const t = translator(lang);
+      const notes = (runners: object, agent = "b") => windowNotes(model(runners), agent, t);
+      expect(notes({ windows: [{ ...window, stuck: true }] })).toEqual([t("win_stuck")]);
+      expect(notes({ windows: [{ ...window, stuck: true }] }, "a")).toEqual([]);
+      for (const quiet of [window, { ...window, busy: false }, { ...window, question: "Which one?" }, { ...window, watching: "CI" }]) expect(notes({ windows: [quiet] })).toEqual([]);
+      expect(notes({ windows: [], left: [{ agent: "b", task: "T3" }, { agent: "b", task: "T4", used: true }, { agent: "a", task: "T1" }] })).toEqual([t("win_left", { task: "T3" }), t("win_leftUsed", { task: "T4" })]);
+      expect(windowNotes({} as Parameters<typeof windowNotes>[0], "b", t)).toEqual([]);
+    }
+    expect(translator("tr")("win_leftUsed", { task: "T4" })).toMatch(/^T4 görevinin Terminal penceresi bitti ama hâlâ açık\. Şimdi kapatma/);
+  });
+});
 
 describe("permission rules", () => {
   it("allows each command of a refused command line", () => {
