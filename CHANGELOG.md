@@ -46,6 +46,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - **A chat's report is read whole when its words have code marks in them.** Three backticks in a summary cut the report there: it could not be read, and the task waited for you without a reason. A report that is really cut or broken still says why.
+- Phone: **the end of a chat's report no longer stands under its message** when the report has code marks in its words.
 - **What the manager answers is shown as it is meant**, in the eye and on the manager's screen: bold words, lists, quotes, code and tables, in place of their marks. *Copy* still gives the text as it was written, and your own messages stay as you typed them.
 - **A message with a line like ` ```npm test``` passed ` no longer hangs the window.** Numbered lists with empty lines between their items keep their numbers.
 - **After an update the window shows the new logo.** It kept the old one, as the app told it to keep every file for a year, also those whose name does not change. Windows that already have an old copy get the new logo too.
