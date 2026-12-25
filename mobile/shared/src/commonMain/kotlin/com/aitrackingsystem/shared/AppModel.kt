@@ -212,6 +212,11 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     init {
         strong?.let { s -> scope.launch { s.view.collect { _state.update { it.withKey() } } } }
         if (prefs.get("active") == "1" && _state.value.hubUrl.isNotBlank() && trust.list().isNotEmpty()) connect()
+        // The app was closed while it waited for the approval: it waits on.
+        else if (_state.value.hubUrl.isNotBlank()) prefs.get(WAITS_FOR)?.let { code ->
+            _state.update { it.copy(stage = UiState.Stage.Waiting) }
+            pair(_state.value.name, code, resumed = true)
+        }
     }
 
     /**
@@ -313,7 +318,13 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         prefs.set("hub", url)
         prefs.set("hubId", hubId)
         prefs.set("name", name)
+        prefs.set(WAITS_FOR, code)
         _state.update { it.copy(hubUrl = url, name = name, notices = emptyList()) }
+        pair(name, code, resumed = false)
+    }
+
+    /** "code": the computer's. "resumed": registered before the app was closed; there may be no network yet. */
+    private fun pair(name: String, code: String, resumed: Boolean) {
         val before = work
         before?.cancel()
         work = scope.launch {
@@ -321,7 +332,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             before?.join()
             try {
                 val h = newHub()
-                if (inTurn { h.register(name) }.state != "active") {
+                if (resumed) approved(h, name, anew = true)
+                else if (inTurn { h.register(name) }.state != "active") {
                     pairing { it.copy(stage = UiState.Stage.Waiting, notices = emptyList()) }
                     approved(h, name)
                 }
@@ -330,6 +342,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 if (trust.addByCode(listed, code, nowMillis()) == null) throw NoticeException(Say.UnknownComputer)
                 pairing { it.copy(notices = emptyList(), computers = computers()) }
                 prefs.set("active", "1")
+                prefs.set(WAITS_FOR, null)
                 connect()
             } catch (e: CancellationException) {
                 throw e
@@ -339,6 +352,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 // No hub says 404 to these: something else is at that address.
                 else if (e is HubException && e.status == 404) Say.Unreachable else failed(e)
                 pairing { it.copy(stage = UiState.Stage.Setup, notices = it.notices.with(Notice(why))) }
+                prefs.set(WAITS_FOR, null)
             }
         }
     }
@@ -363,9 +377,9 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         }
     }
 
-    /** Waits until a computer approves the phone: then signing in works. A registration waits ten minutes: it is renewed each minute. */
-    private suspend fun approved(h: Hub, name: String) {
-        var round = 0
+    /** Waits until a computer approves the phone: then signing in works. A registration waits ten minutes: it is renewed each minute. "anew": it may be over already, so it is renewed first. */
+    private suspend fun approved(h: Hub, name: String, anew: Boolean = false) {
+        var round = if (anew) RENEWED - 1 else 0
         while (true) {
             try {
                 return h.signIn()
@@ -380,7 +394,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             }
             // Slower than the hub's limit for one address, which the computer at home shares.
             delay(POLL)
-            if (++round % 12 != 0) continue
+            if (++round % RENEWED != 0) continue
             try {
                 h.register(name)
                 pairing { it.copy(notices = emptyList()) }
@@ -398,6 +412,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     /** Back to typing the codes, instead of waiting for the approval. */
     override fun cancelPairing() {
         work?.cancel()
+        prefs.set(WAITS_FOR, null)
         _state.update { it.copy(stage = UiState.Stage.Setup, notices = emptyList()) }
     }
 
@@ -1185,7 +1200,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         strong?.forget()
         for (p in cachedProjects()) for (k in kept(p)) cache?.set(k, null)
         cache?.set("projects", null)
-        for (k in listOf("active", "trust", "newest", "seen", "hub", "hubId", "name", Told.TOLD)) prefs.set(k, null)
+        for (k in listOf("active", "trust", "newest", "seen", "hub", "hubId", "name", WAITS_FOR, Told.TOLD)) prefs.set(k, null)
         return true
     }
 
@@ -1193,6 +1208,10 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         val DOCS = listOf("board", "manager", "info")
         const val FIRST_WAIT = 1_000L
         const val POLL = 5_000L
+        /** A registration that waits is renewed after so many tries. */
+        const val RENEWED = 12
+        /** The code of the computer whose approval the phone waits for: it stands on that computer's screen, and is no secret. */
+        const val WAITS_FOR = "waitsFor"
         const val LONGEST_WAIT = 30_000L
         /** The same while nobody looks: the phone's battery counts more then. A new network ends the wait. */
         const val LONGEST_HIDDEN = 300_000L

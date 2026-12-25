@@ -2169,11 +2169,13 @@ export class RunManager extends EventEmitter {
    */
   private async windowEnded(w: LiveWindow, ended: { stands: boolean; never: boolean; lived: number; code?: number; last: string[] }): Promise<void> {
     let status: string | undefined;
+    let asked = false;
     let again: "yes" | "no" | "twice" = "no";
     try {
       const { board } = this.manager.context(w.key);
       const view = board.byId.get(w.task);
       status = view?.status;
+      asked = this.asksInWindow(view);
       const onIt = view?.runtime.agent === w.agent && !heldElsewhere(view.runtime);
       // Meanwhile a message opened its next window, or its task went to another chat.
       if (w.endedAt !== undefined && (this.terminals.of(w.key, w.agent) || this.activeFor(w.key, w.agent) || !onIt)) return;
@@ -2205,6 +2207,8 @@ export class RunManager extends EventEmitter {
         }
         if (again === "twice") how = `${how.replace(/([^.!?…])$/, "$1.")} It was opened again by itself less than an hour ago, so not once more.`;
         await this.manager.addEvent(w.key, { type: "blocked", task: w.task, agent: w.agent, reason: `${how} ${WINDOW_GONE}` }, "runner");
+      } else if (asked) {
+        await this.askedAndGone(w.key, w.task, w.agent, `Its Terminal window closed before its question was answered. ${WINDOW_GONE}`);
       } else if (early) {
         await this.manager.addEvent(w.key, { type: "note", task: w.task, agent: w.agent, message: how }, "runner");
       }
@@ -2242,11 +2246,16 @@ export class RunManager extends EventEmitter {
         continue;
       }
       for (const view of board.tasks) {
-        if (view.status !== "dispatched" && view.status !== "in_progress") continue;
+        const asked = this.asksInWindow(view);
+        if (!asked && view.status !== "dispatched" && view.status !== "in_progress") continue;
         // Its window is on the other computer.
         if (heldElsewhere(view.runtime)) continue;
         const agent = view.runtime.agent ?? view.task.agent;
         if (!opensInTerminal(this.store.chat(key, agent)) || this.activeFor(key, agent) || open.has(`${key}\u0000${agent}\u0000${view.task.id}`)) continue;
+        if (asked) {
+          await this.askedAndGone(key, view.task.id, agent, `The Terminal window that asked is not open any more. ${WINDOW_GONE}`).catch(() => undefined);
+          continue;
+        }
         await this.manager
           .addEvent(key, { type: "blocked", task: view.task.id, agent, reason: `No Terminal window works on it any more, and it did not report. ${WINDOW_GONE}` }, "runner")
           .catch(() => undefined);
@@ -2440,6 +2449,17 @@ export class RunManager extends EventEmitter {
     if (carded) await this.closeCards(w.key, w.task);
   }
 
+  /** Whether a task waits for the answer to a question of its chat's Terminal window. */
+  private asksInWindow(view: TaskView | undefined): boolean {
+    return view?.status === "blocked" && view.runtime.issues.some((i) => !i.state && i.title.startsWith(WINDOW_ASKS));
+  }
+
+  /** The window that asked is gone, so nobody can answer: its card is closed, and the task waits with why. */
+  private async askedAndGone(key: string, task: string, agent: string, reason: string): Promise<void> {
+    await this.closeCards(key, task);
+    await this.manager.addEvent(key, { type: "blocked", task, agent, reason }, "runner");
+  }
+
   /** Closes the cards of questions a task's Terminal window asked. */
   private async closeCards(key: string, task: string): Promise<void> {
     try {
@@ -2584,9 +2604,11 @@ export class RunManager extends EventEmitter {
     const gone = await this.endWindow(w);
     if (gone && options.byPerson) {
       try {
-        const status = this.manager.context(key).board.byId.get(w.task)?.status;
-        if (status === "dispatched" || status === "in_progress") {
+        const view = this.manager.context(key).board.byId.get(w.task);
+        if (view?.status === "dispatched" || view?.status === "in_progress") {
           await this.manager.addEvent(key, { type: "blocked", task: w.task, agent, reason: `Its window was closed from the tracker before it reported. ${WINDOW_GONE}` }, "runner");
+        } else if (this.asksInWindow(view)) {
+          await this.askedAndGone(key, w.task, agent, `Its window was closed from the tracker before its question was answered. ${WINDOW_GONE}`);
         }
       } catch {
         // The project is no longer open.
@@ -2946,11 +2968,12 @@ export class RunManager extends EventEmitter {
     w.closing = true;
     void this.closeWindow(key, agent)
       .then(() => {
-        // Only a task still at work waits (with the manager's note, or as stopped by the person); a
-        // finished, approved or parked task keeps its status.
-        const status = this.manager.context(key).board.byId.get(task)?.status;
-        if (status !== "dispatched" && status !== "in_progress") return undefined;
+        // Only a task still at work waits (with the manager's note, or as stopped by the person), and one whose
+        // window asked something: a finished, approved or parked task keeps its status.
+        const view = this.manager.context(key).board.byId.get(task);
         const reason = note ? clip(note, 1000) : STOPPED_BY_PERSON;
+        if (this.asksInWindow(view)) return this.askedAndGone(key, task, agent, reason);
+        if (view?.status !== "dispatched" && view?.status !== "in_progress") return undefined;
         return this.manager.addEvent(key, { type: "blocked", task, agent, reason }, "runner").then(() => undefined);
       })
       .catch(() => undefined);

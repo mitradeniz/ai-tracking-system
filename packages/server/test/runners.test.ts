@@ -3765,6 +3765,26 @@ describe("Terminal runs (computer use)", () => {
     expect(opened).toHaveLength(1);
   });
 
+  it.each([
+    ["is stopped", /^Stopped from the tracker\./, async (run: string) => void running.runs.stop(run)],
+    ["is closed from the app", /^Its window was closed from the tracker before its question was answered\./, async () => void (await call("POST", `/api/projects/${key}/agents/b/window/close`, {}))],
+    ["ends by itself", /^Its Terminal window closed before its question was answered\./, async (_run: string, ctl: string) => void process.kill(Number(await readFile(`${ctl}.pid`, "utf8")), "SIGKILL")],
+  ] as const)("a question of a window goes with the window, when it %s", { timeout: 20000 }, async (_how, why, ends) => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "edit", terminal: true });
+    const run = (await call("POST", `/api/projects/${key}/tasks/T3/run`, {})).json.id as string;
+    const relay = await fakeRelay(opened[0]!.file);
+    await relay.show(["Bash command", "", "╌".repeat(60), "│ rm -rf build", "╌".repeat(60), "", "Do you want to proceed?", "❯ 1. Yes", "2. No", "", "Esc to cancel", ""].join("\r\n"));
+    await waitFor("T3", "blocked", 8000);
+    const asked = async () => ((await call("GET", `/api/projects/${key}`)).json.board.tasks as { id: string; reason?: string; issues: TaskIssue[] }[]).find((t) => t.id === "T3")!;
+    expect((await asked()).issues.filter((i) => !i.state)).toHaveLength(1);
+    await ends(run, relay.ctl);
+    // Nobody can answer it any more: the task says what happened, and has no question that is open.
+    await until(async () => why.test((await asked()).reason ?? ""), 8000);
+    expect((await asked()).issues.filter((i) => !i.state)).toEqual([]);
+    expect(await statusOf("T3")).toBe("blocked");
+  });
+
   it("does not open a window again that was stopped or closed from the app, also in the moment after its session ended", { timeout: 40000 }, async () => {
     const opened = catchTerminal();
     await setRunner("b", { provider: "claude", access: "full", terminal: true });

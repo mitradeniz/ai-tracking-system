@@ -1406,6 +1406,35 @@ class AppModelTest {
         }
     }
 
+    /** The system may end the app while somebody goes to the computer: opened again it waits on, without the code being typed again. */
+    @Test
+    fun aPairingWaitsOnWhenTheAppWasClosed() {
+        hub.state = "pending"
+        paired0().also { it.wait("waits") { s -> s.stage == UiState.Stage.Waiting } }.close()
+        // Opened again without a network, then with one.
+        hub.up = false
+        val app = app()
+        assertEquals(UiState.Stage.Waiting, app.state.value.stage)
+        app.wait("says why it takes long") { it.notice?.say == Say.Unreachable }
+        assertEquals(UiState.Stage.Waiting, app.state.value.stage)
+        hub.up = true
+        hub.state = "active"
+        val ready = app.wait("paired") { it.stage == UiState.Stage.Ready && it.link == Link.Live }
+        assertEquals(listOf(ComputerView("Mac mini", macCode)), ready.computers)
+        assertNull(prefs.get("waitsFor"))
+    }
+
+    /** What was stopped, or did not work, is not taken up again. */
+    @Test
+    fun aPairingThatIsOverIsNotTakenUpAgain() {
+        hub.state = "pending"
+        paired0().also { it.wait("waits") { s -> s.stage == UiState.Stage.Waiting }; it.cancelPairing() }.close()
+        assertEquals(UiState.Stage.Setup, app().state.value.stage)
+        hub.state = "active"
+        app().also { it.register("https://hub.test", "Phone", "ZZZZ-ZZZZ-ZZZZ-ZZZZ"); it.wait("refused") { s -> s.notice?.say == Say.UnknownComputer } }.also { Thread.sleep(200) }.close()
+        assertEquals(UiState.Stage.Setup, app().state.value.stage)
+    }
+
     /** Asked again at once, the new pairing begins when the stopped one has ended: two together broke the list of trusted devices. */
     @Test
     fun aNewPairingWaitsForTheStoppedOne() {
