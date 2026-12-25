@@ -217,7 +217,7 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
             log = listOf(
                 run("r3", "running", 1, PersonMessage("m3", "Yeni kapak görseli bu. Yazı üstünde okunuyor mu?", at(1), listOf("img-cover.png"))),
                 run("r2", "stopped", 12, PersonMessage("m2", "Renkleri de gözden geçir.", at(12))),
-                run("r1", "done", 30, PersonMessage("m1", "Bugün ne bitti?", at(30)), "İki iş bitti: başlık bölümü ve iletişim formu. Fiyat tablosu gözden geçiriliyor."),
+                run("r1", "done", 30, PersonMessage("m1", "Bugün ne bitti?", at(30)), ANSWER),
             ),
         )
     }
@@ -294,3 +294,31 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
     override fun select(project: String?) = state.update { it.copy(selected = project) }
     override fun dismissNotice(notice: Notice?) = state.update { it.copy(notices = if (notice == null) emptyList() else it.notices - notice) }
 }
+
+/** An answer with all that the manager's answers may have in them. */
+private val ANSWER = """
+## Bugün bitenler
+**İki iş bitti**, fiyat tablosu *gözden geçiriliyor*:
+
+1. **T-04 Başlık bölümü**: `Hero.tsx` yenilendi
+   - telefonda iki satır
+   - kapak görseli ~~eski~~ yeni
+2. **T-06 İletişim formu**: denemek için
+
+   ```sh
+   npm ci
+   npm run test -- --project landing-page --reporter verbose
+   ```
+3. Ayrıntısı [PR 12](https://example.com/pr/12) içinde
+
+> Fiyatlar **aylık** mı görünsün, yıllık mı?
+> - Bence aylık
+
+| Görev | Durum | Kimde |
+|---|---|---|
+| T-07 Fiyat tablosu | gözden geçiriliyor, iki not yazıldı | Claude A |
+| T-08 Alt bölüm | hazır | Codex A |
+
+---
+Çok uzun bir yol: `apps/web/src/components/pricing/PricingTableWithMonthlyAndYearlySwitch.tsx`
+""".trim()

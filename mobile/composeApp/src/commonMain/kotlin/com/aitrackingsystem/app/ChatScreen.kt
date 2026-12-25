@@ -205,8 +205,8 @@ private fun Said(t: Talk, view: ProjectView, state: UiState, model: Phone, draft
     val answer = run.reply ?: run.summary
     if (run.state == "failed") run.error?.let { Small(it, Modifier.widthIn(max = 322.dp), color = c.bad) }
     if (answer != null && !t.queued) Column(Modifier.widthIn(max = 322.dp)) {
-        Text(answer)
-        // Its picture stands under the first letter, not its edge.
+        Marked(answer)
+        // What is copied is what was written, with its marks. Its picture stands under the first letter, not its edge.
         Copy(answer, Modifier.offset(x = (-14).dp))
     }
 }
