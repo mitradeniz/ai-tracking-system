@@ -237,6 +237,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       runs.leadChanged(key);
       if (runs.lead(key).here) supervisor.schedule(key);
     };
+    node.onMayBegin = (key) => runs.leadChanged(key);
     node.onComputers = () => {
       for (const p of manager.list()) {
         runs.emit("runners", { key: p.key });

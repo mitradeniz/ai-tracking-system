@@ -3065,7 +3065,7 @@ export class RunManager extends EventEmitter {
   /** What waits for the person about the plan that several computers share (cloud version). */
   plan: (key: string) => PlanInfo | undefined = () => undefined;
 
-  /** This computer started or stopped managing a project. */
+  /** This computer started or stopped managing a project, or its tasks need not wait for the hub any more. */
   leadChanged(key: string): void {
     this.emit("runners", { key });
     this.scheduleAuto(key);

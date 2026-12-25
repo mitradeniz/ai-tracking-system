@@ -1190,6 +1190,8 @@ export class CloudNode {
   private keyWork = new Map<string, Promise<unknown>>();
   /** Called with a local project's key when this computer starts or stops managing it. */
   onLead: (key: string) => void = () => undefined;
+  /** Called with a local project's key when its tasks waited for the hub and may begin now (tellsFirst). */
+  onMayBegin: (key: string) => void = () => undefined;
   /** Called when another computer was switched on or off, events of one are missing or came after all, or the plan has other questions. */
   onComputers: () => void = () => undefined;
 
@@ -1465,7 +1467,7 @@ export class CloudNode {
     if (now === this.waited) return;
     const before = this.waited ? (JSON.parse(this.waited) as string[][])[0]! : [];
     this.waited = now;
-    for (const p of own) if (before.includes(p.key) && !waiting.includes(p)) this.onLead(p.key);
+    for (const p of own) if (before.includes(p.key) && !waiting.includes(p)) this.onMayBegin(p.key);
     this.onComputers();
   }
 
