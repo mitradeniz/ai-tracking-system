@@ -170,8 +170,12 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     return { project, board, runners: runs.state(key), manager: supervisor.state(key), windowAsks: (agent) => runs.terminals.of(key, agent)?.question, glancing: (task) => runs.glancing(key).has(task) };
   };
   const meter = new Meter(dataDir);
+  const busy = new Meter(dataDir);
   const actions: NodeActions = {
     vitals: () => vitalsHere(meter),
+    load: () => vitalsHere(busy),
+    together: (key) => runs.together(key) !== undefined,
+    cowork: (key) => runs.cowork(key),
     projects: () => hubProjects(manager.list().map((p) => ({ key: p.key, id: p.id ?? undefined, name: p.name }))),
     run: async (key, task) => {
       const r = await runs.start(key, task);
@@ -226,12 +230,13 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     quiet: (key) => runs.quiet(key) && supervisor.quiet(key),
     shop: {
       wanted: (key, asked) => runs.wanted(key, asked),
-      free: (key, task) => runs.free(key, task),
+      waiting: (key) => runs.waiting(key),
+      free: (key, task, to) => runs.free(key, task, to),
       settled: (key, task, event) => {
         const status = manager.context(key).board.byId.get(task)?.status;
         return (event !== undefined && manager.hasEvent(key, event)) || (status !== "ready" && status !== "waiting");
       },
-      began: (key, task) => runs.began(key, task),
+      began: (key, task, to, why) => runs.beganThere(key, task, to, why),
       back: (key) => runs.back(key),
       lastAt: (key, chat) => manager.context(key).board.agents.find((a) => a.agent.id === chat)?.computer,
     },
@@ -285,6 +290,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   runs.answerThere = async (key, computer, args) => (cloud ? cloud.answerThere(key, computer, args, "manager") : "hub");
   runs.others = (key) => cloud?.canSend(key) === true;
   runs.onSpare = (key) => cloud?.offer(key);
+  runs.computersOf = (key) => cloud?.together(key);
   // Also when the cloud is off: it may have begun there.
   manager.sentTo = (key, task) => latest?.sentTo(key, task);
   manager.takenBack = async (key, task) => latest?.takeBack(key, task);

@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { createInterface } from "node:readline";
-import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, handsToManager, heldElsewhere, limitReason, limitsSaid, needsSignIn, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, STOPPED_BY_PERSON, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, withinAccess, withoutReports, type AgentView, type Answered, type AskedThere, type AwayWait, type Board, type Report, type TaskCommandArgs, type TaskIssue, type TaskView, type VitalLimit } from "@aitrack/core";
+import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, atItsLimit, handsToManager, heldElsewhere, inTheWay, limitReason, limitsSaid, needsSignIn, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, placedOn, readyInOrder, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, shareOut, STOPPED_BY_PERSON, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, withinAccess, withoutReports, worksTogether, type AgentView, type Answered, type AskedThere, type AwayWait, type Board, type Placed, type PlaceWhy, type Report, type Shared, type TaskCommandArgs, type TaskIssue, type TaskView, type VitalLimit } from "@aitrack/core";
 import type { Here } from "../cloud/here.ts";
 import type { Wish } from "../cloud/offers.ts";
 import { NotTakenError } from "../cloud/tasks.ts";
@@ -17,6 +17,7 @@ import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type Pe
 import { NotAllowed, type ControlNote, type TerminalControl } from "./control.ts";
 import { asMessage, asRemoteMessage, openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, terminalAppName, terminalScript, ttyOfProcess, type ShownWindow, type WindowQuestion } from "./terminal.ts";
 import { TerminalWindows, type LeftWindow, type LiveWindow } from "./windows.ts";
+import { NotNow, type ComputersOf, type TogetherState } from "./together.ts";
 import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
 import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ModelChoice, type ProviderId, type RunUsage } from "./providers.ts";
@@ -376,6 +377,8 @@ export interface RunnerState {
   hooks?: ReturnType<typeof hookSnippets>;
   /** Another computer manages the project now, or it is not known yet which one does (cloud version). */
   lead?: LeadInfo;
+  /** While the computers work together on the project (cloud version). */
+  together?: TogetherState;
   /** Other computers whose chats did something in the project (cloud version). */
   computers?: Array<{ id: string } & ComputerInfo>;
   /** Chats whose window cannot be brought to the front, as macOS still asks the person or they said no. */
@@ -397,6 +400,8 @@ interface StartOptions {
   retried?: boolean;
   /** Called when the board says that it began and before its chat does; the chat does not begin when this fails. */
   told?: () => Promise<void>;
+  /** Why it begins here, while the computers work together. Left out: the person started it, or the manager ("auto"). */
+  why?: PlaceWhy;
 }
 
 export interface PlanInfo {
@@ -425,6 +430,8 @@ const MODEL_FIRST_MS = 5_000;
 const MAX_LOG = 1500;
 const PROGRESS_EVERY_MS = 90_000;
 const HOLDING = new Set(["dispatched", "in_progress", "blocked"]);
+/** When tasks wait for a computer that is at its limit, it is looked at again after this long. */
+const LOAD_AGAIN_MS = 20_000;
 
 /** The tasks a chat has on this computer: a session here works on none that it has on another one. */
 const holdsHere = (board: Board, agent: string): string[] =>
@@ -730,6 +737,7 @@ export class RunManager extends EventEmitter {
       ...(this.left.some((l) => l.key === key) && { left: this.left.filter((l) => l.key === key).map((l) => ({ agent: l.agent, task: l.task, ...(l.used && { used: true as const }) })) }),
       hooks: this.manager.chats && hookSnippets(this.manager.serverUrl, this.manager.chats),
       ...(!this.lead(key).here && { lead: this.lead(key) }),
+      ...this.togetherState(key, ctx.board),
       ...this.elsewhere(key, ctx.board),
       ...(this.plan(key) && { plan: this.plan(key) }),
       ...this.controlNotes(key),
@@ -1298,11 +1306,15 @@ export class RunManager extends EventEmitter {
     const { board } = this.manager.context(key);
     if (!board.byId.has(taskId)) throw new HttpError(404, `Unknown task "${taskId}"`);
     this.manager.refuseElsewhere(key, taskId);
+    const ready = board.byId.get(taskId)!.status === "ready";
+    if (options.auto && !options.retried && ready) this.refuseNotNow(key, taskId);
     // From here on it is not sent to another computer: that is looked up in the same moment (see "free").
     const place = `${key}\u0000${taskId}`;
     this.starting.set(place, (this.starting.get(place) ?? 0) + 1);
     try {
-      return await this.begin(key, taskId, agentId, options);
+      const run = await this.begin(key, taskId, agentId, options);
+      if (ready && this.together(key)) await this.placed(key, taskId, options.why ?? (options.auto ? "manager" : "person"));
+      return run;
     } finally {
       const left = this.starting.get(place)! - 1;
       if (left) this.starting.set(place, left);
@@ -3206,6 +3218,12 @@ export class RunManager extends EventEmitter {
       } catch {
         return [];
       }
+      if (this.together(key)) {
+        await this.shareAuto(key, started);
+        this.autoBusy.delete(key);
+        this.onSpare(key);
+        return started;
+      }
       const taken = new Set<string>();
       const held = this.heldBack(key);
       const main = this.mainHere(key);
@@ -3255,6 +3273,153 @@ export class RunManager extends EventEmitter {
     return started;
   }
 
+  // ---- the computers work together on a project (cloud version, core/cowork.ts) -----------------------
+
+  /** The other computers that share a project's tasks (cloud version). */
+  computersOf: (key: string) => ComputersOf | undefined = () => undefined;
+  private readonly loadTimers = new Map<string, NodeJS.Timeout>();
+
+  /** The computers of a project while they work together: the person wants it, and there is another one. */
+  together(key: string): ComputersOf | undefined {
+    return this.cowork(key) ? this.computersOf(key) : undefined;
+  }
+
+  /** Whether the plan says that the computers of a project work together. */
+  cowork(key: string): boolean {
+    try {
+      return worksTogether(this.manager.context(key).project);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Given out a moment ago, here or to another computer, and not on the board yet. */
+  private under(key: string, with_: ComputersOf): Placed[] {
+    const here = [...this.starting.keys()].filter((place) => place.startsWith(`${key}\u0000`)).map((place) => ({ task: place.slice(key.length + 1), works: true }));
+    return [...here, ...with_.under.map((s) => ({ ...s, works: true }))];
+  }
+
+  /** The tasks that a ready one may not run beside on a computer (left out: this one). */
+  private ways(key: string, task: string, with_: ComputersOf, computer?: string) {
+    const { board } = this.manager.context(key);
+    const onBoard = placedOn(board, with_.off);
+    return inTheWay(board, task, computer, [...onBoard.filter((p) => p.works), ...this.under(key, with_), ...onBoard.filter((p) => !p.works)]);
+  }
+
+  /** A task that is to begin here by itself, not by the word of the person: not on a computer at its limit, nor beside one in its way. */
+  private refuseNotNow(key: string, task: string): void {
+    const with_ = this.together(key);
+    if (!with_) return;
+    const [way] = this.ways(key, task, with_);
+    if (way) throw new NotNow(task, way);
+    if (atItsLimit(with_.places[0]?.vitals)) throw new NotNow(task);
+  }
+
+  /** Whom each ready task is for now. "not": chats here that were tried in this round. */
+  private shared(key: string, with_: ComputersOf, not: ReadonlySet<string> = new Set()): Shared {
+    const settings = this.store.project(key);
+    if (this.closed || this.deciding.has(key) || !settings.autoDispatch || !this.lead(key).here) return { gives: [], waits: {} };
+    const { board, project } = this.manager.context(key);
+    const later = this.heldBack(key);
+    const main = this.mainHere(key);
+    const waits = this.tellsFirst(key) === "wait";
+    const full = this.activeCount(key) >= settings.maxConcurrent || this.computerFull;
+    const withPerson = new Set([...this.withPerson(key).values()].map((w) => w.agent));
+    const works = placedOn(board, with_.off).filter((p) => p.works);
+    const under = this.under(key, with_);
+    const isHere = new Map<string, boolean>();
+    const freeHere = (chat: string): boolean => {
+      const runner = settings.chats[chat];
+      return !full && !not.has(chat) && runner !== undefined && runner.provider !== "manual" && !withPerson.has(chat) && !this.activeFor(key, chat) && !this.terminalBlocker(key, chat) && !this.limits.has(limitKeyOf(runner));
+    };
+    const agents = new Map(board.agents.map((a) => [a.agent.id, a]));
+    const first = [...Object.entries(settings.later ?? {})]
+      .filter(([, l]) => Date.parse(l.at) <= Date.now())
+      .sort((a, b) => Date.parse(a[1].at) - Date.parse(b[1].at))
+      .map(([id]) => id);
+    return shareOut({
+      board,
+      tasks: readyInOrder(board, [...first, ...(settings.firstUp ?? [])])
+        .filter((v) => !later.has(v.task.id))
+        .map((v) => ({ task: v.task.id, chats: v.resumes ? [v.runtime.agent ?? v.task.agent] : [...new Set([v.task.agent, ...v.task.alsoAgents])].filter((c) => agents.has(c)) })),
+      places: with_.places.map((p) =>
+        p.computer === undefined ? { ...p, chats: this.activeTotal() } : { ...p, chats: [...works, ...under].filter((w) => w.computer === p.computer).length },
+      ),
+      can: (place, view, chat) => {
+        const agent = agents.get(chat);
+        // One that the person stopped here gets nothing anywhere, until they write to it.
+        if (!agent || this.held.has(`${key}:${chat}`)) return false;
+        const marked = needsSignIn(view.task) && !view.resumes;
+        const at = view.resumes && heldElsewhere(view.runtime) ? view.runtime.computer : undefined;
+        if (place.computer === undefined) {
+          if (at !== undefined || (marked && !main) || (waits && !view.resumes) || !view.candidates.includes(chat)) return false;
+          if (!isHere.has(chat)) isHere.set(chat, freeHere(chat));
+          return isHere.get(chat)!;
+        }
+        if (view.resumes ? at !== place.computer : marked && main) return false;
+        if ((agent.there?.[place.computer]?.length ?? 0) >= agent.agent.maxParallel) return false;
+        return with_.may({ task: view.task.id, chat, ...(marked && { main: true as const }) }, place.computer);
+      },
+      lastAt: (chat) => agents.get(chat)?.computer,
+      under,
+      off: with_.off,
+    });
+  }
+
+  /** Starts what is for the chats here now. What is for another computer goes there right after (see "wanted"). */
+  private async shareAuto(key: string, started: string[]): Promise<void> {
+    const stops = this.stops.get(key);
+    const tried = new Set<string>();
+    clearTimeout(this.loadTimers.get(key));
+    for (;;) {
+      await this.together(key)?.look();
+      const with_ = this.together(key);
+      // Asked anew for each: whatever is said of a computer or a task may have changed meanwhile.
+      if (!with_ || this.stops.get(key) !== stops) return;
+      const { gives, waits } = this.shared(key, with_, tried);
+      const next = gives.find((g) => g.computer === undefined);
+      if (!next) {
+        // Nothing says when a computer has less to do.
+        if (Object.values(waits).some((w) => w.why === "load")) this.loadTimers.set(key, setTimeout(() => this.scheduleAuto(key), LOAD_AGAIN_MS).unref());
+        return;
+      }
+      try {
+        await this.start(key, next.task, next.chat, { auto: true, why: next.why });
+        started.push(next.task);
+      } catch (e) {
+        if (this.stops.get(key) !== stops || e instanceof ComputerFull) return;
+        tried.add(next.chat);
+        if (!(e instanceof NotNow) && this.tellsFirst(key) !== "wait") this.errors.set(`${key}:${next.chat}`, (e as Error).message);
+        this.emit("runners", { key });
+      }
+    }
+  }
+
+  /** Why a task is where it is, for the person: known where it was given out. */
+  private async placed(key: string, task: string, why: PlaceWhy, computer?: string): Promise<void> {
+    const { board } = this.manager.context(key);
+    await this.store.setPlaced(key, task, { why, ...(computer !== undefined && { computer }) }, (id) => (board.byId.get(id)?.status ?? "done") !== "done").catch(() => undefined);
+  }
+
+  /** A task that this computer gave to another one began there. */
+  async beganThere(key: string, task: string, computer: string, why?: PlaceWhy): Promise<void> {
+    await this.began(key, task);
+    if (this.together(key)) await this.placed(key, task, why ?? "person", computer);
+  }
+
+  private togetherState(key: string, board: Board): { together?: TogetherState } {
+    const with_ = this.together(key);
+    if (!with_) return {};
+    // Of a task that went on elsewhere since, by another computer's word, the reason is not known here.
+    const places = Object.fromEntries(
+      Object.entries(this.store.project(key).placed ?? {}).filter(([task, p]) => {
+        const r = board.byId.get(task)?.runtime;
+        return r !== undefined && r.status !== "idle" && r.status !== "done" && r.computer === p.computer;
+      }),
+    );
+    return { together: { places, waits: this.shared(key, with_).waits } };
+  }
+
   /**
    * The tasks a chat can take now, as they are given out. Tasks put first come before the board's own order: those
    * whose "later" came first of all; tasks held back until a time that has not come stay where they are.
@@ -3288,6 +3453,14 @@ export class RunManager extends EventEmitter {
    * dispatch off, as the person asks for it.
    */
   wanted(key: string, asked = false): Wish[] {
+    const with_ = this.together(key);
+    if (with_ && !asked) {
+      return this.shared(key, with_).gives.flatMap((g): Wish[] => {
+        if (g.computer === undefined) return [];
+        const view = this.manager.context(key).board.byId.get(g.task)!;
+        return [{ task: g.task, chat: g.chat, why: g.why, to: g.computer, ...(view.resumes ? { at: g.computer } : needsSignIn(view.task) && { main: true as const }) }];
+      });
+    }
     const settings = this.store.project(key);
     if (this.closed || this.deciding.has(key) || !(settings.autoDispatch || asked)) return [];
     let board: Board;
@@ -3307,6 +3480,11 @@ export class RunManager extends EventEmitter {
     }
     for (const view of board.agents) {
       const chat = view.agent.id;
+      // The person sends it: while the computers work together, a chat that is at work here may be free there.
+      if (with_ && !this.held.has(`${key}:${chat}`)) {
+        for (const v of readyInOrder(board)) if (!v.resumes && !held.has(v.task.id) && [v.task.agent, ...v.task.alsoAgents].includes(chat) && !(main && needsSignIn(v.task))) out.push({ task: v.task.id, chat, ...(needsSignIn(v.task) && { main: true as const }) });
+        continue;
+      }
       if (!view.hasRoom || withPerson.has(chat) || this.held.has(`${key}:${chat}`) || this.activeFor(key, chat)) continue;
       const runner = settings.chats[chat];
       const here = Boolean(runner && runner.provider !== "manual");
@@ -3329,7 +3507,7 @@ export class RunManager extends EventEmitter {
    * meanwhile: when the other one did not take it, nothing else would make that chat look again.
    */
   back(key: string): void {
-    if (this.passedBy.delete(key)) this.scheduleAuto(key);
+    if (this.passedBy.delete(key) || this.together(key)) this.scheduleAuto(key);
   }
 
   /** Nothing is being given out in a project right now: no chat is about to begin, by itself or at the person's word. Those at work go on wherever it is managed. */
@@ -3338,8 +3516,18 @@ export class RunManager extends EventEmitter {
   }
 
   /** Whether a ready task is with nobody here, not even about to be. */
-  free(key: string, task: string): boolean {
-    return !this.starting.has(`${key}\u0000${task}`) && this.manager.context(key).board.byId.get(task)?.status === "ready";
+  free(key: string, task: string, to?: string): boolean {
+    if (this.starting.has(`${key}\u0000${task}`) || this.manager.context(key).board.byId.get(task)?.status !== "ready") return false;
+    const with_ = to === undefined ? undefined : this.together(key);
+    return !with_ || !this.ways(key, task, with_, to).length;
+  }
+
+  /** The ready tasks that nobody has, and of which it is said why no other computer takes them: not those that are given out now, nor those that wait for a task or a computer here. */
+  waiting(key: string): Wish[] {
+    const with_ = this.together(key);
+    if (!with_) return this.wanted(key);
+    const { gives, waits } = this.shared(key, with_);
+    return this.store.project(key).autoDispatch ? this.wanted(key, true).filter((w) => !gives.some((g) => g.task === w.task) && !waits[w.task]) : [];
   }
 
   /**
@@ -3369,9 +3557,12 @@ export class RunManager extends EventEmitter {
     const withPerson = [...this.withPerson(key).values()].some((w) => w.agent === chat);
     if (!agent.hasRoom || withPerson || this.heldBack(key).has(task) || this.held.has(`${key}:${chat}`) || this.activeFor(key, chat) || this.terminalBlocker(key, chat)) throw new NotTakenError("busy");
     if (!view.candidates.includes(chat)) throw new NotTakenError("apart");
+    const with_ = this.together(key);
+    if (with_ && this.ways(key, task, with_).length) throw new NotTakenError("paths");
+    if (with_ && atItsLimit(with_.places[0]?.vitals)) throw new NotTakenError("load");
     if (this.activeCount(key) >= settings.maxConcurrent || this.computerFull) throw new NotTakenError("full");
     try {
-      await this.start(key, task, chat, { auto: true, ...(!view.resumes && { told }) });
+      await this.start(key, task, chat, { auto: true, why: "given", ...(!view.resumes && { told }) });
     } catch (e) {
       if (e instanceof ComputerFull) throw new NotTakenError("full");
       // Why is for the person at this computer: it may name a folder.
