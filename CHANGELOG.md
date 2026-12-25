@@ -4,12 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-**Several computers and the phone, after the first days of use.** You see which computers and phones are connected and how busy each computer is, a task begins on one computer only, *Stop everything* from the phone waits for nothing, and the phone's screens are shorter and easier to read.
+**Several computers and the phone, after the first days of use.** You see which computers and phones are connected and how busy each computer is, a task begins on one computer only, *Stop everything* from the phone waits for nothing, and the phone's screens are shorter and easier to read. If you want, your computers now work on one project at the same time, and an update on a Mac no longer stops half way.
 
 **After the update:**
 
-- With a hub: update it first (`sudo aitrack-hub-update` on the server), then every computer, then the phone app. The new app works with a hub that is not updated yet, but the list of devices does not say who is connected, *Computers* says nothing of the others, and a project cannot be removed from the hub.
-- Update all your computers, not only one: how busy a computer is comes from that computer, and the fix for tasks that began twice is in the one that manages the project, which can be any of them.
+- With a hub: update it first (`sudo aitrack-hub-update` on the server), then every computer, then the phone app. The new app works with a hub that is not updated yet, but the list of devices does not say who is connected, *Computers* says nothing of the others, and a project cannot be removed from the hub. A hub whose last update fetched `a30cd27` or newer has all of this already: go on with the computers.
+- Update all your computers, not only one: how busy a computer is comes from that computer, and the fix for tasks that began twice is in the one that manages the project, which can be any of them. Turn on *Work together on my computers* only when all of them have the new version: an older one gives tasks out as before.
 - On the phone, put the new [signed app](mobile/README.md#on-your-own-phone) over the old one, signed with the same key.
 - On a Mac, this update is still made by the old updater, which stops without a word when more than 20 changes come at once. If the app has not restarted after a few minutes, double-click `update-macos.command` in your clone once: by then it is the new one, and it installs what was fetched.
 
