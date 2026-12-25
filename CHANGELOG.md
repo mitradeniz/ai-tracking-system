@@ -39,6 +39,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Phone: **when the connection breaks right after your computer's hub took what you sent, the app no longer says that it was refused.** It asks the hub, waits for your computer's answer and tells you that one. Until now you could be told to look and try again, though it was done.
+- Phone: **on a phone turned on its side you see what you write to the manager.** The keyboard covered the field and the send button.
+- Phone: the card of a chat that is signed out says that somebody has to sign in at the computer. It showed only the program's own line.
 - **Stopping a chat whose Terminal window asks something closes the question too.** So does closing the window, or its session ending. Until now the question stayed on the task and on the phone, though nobody could answer it any more; now the task says what happened and what you can do.
 - Phone: **an app that is closed while it waits for your computer's approval goes on waiting** when you open it again. Until now you had to type the computer's code once more.
 - Phone: when a chat is at work and has another question open, the card says that you can answer it here once the chat pauses. It said "Answer it on your computer".

@@ -135,6 +135,8 @@ class StrongTest {
         @Volatile var dropsAsLast = false
         /** What it says to a command after it has handed it on, or has not. */
         @Volatile var afterwards: (() -> HttpAnswer)? = null
+        /** It says that it does not know the commands it was given. */
+        @Volatile var denies = false
         /** What it says to a request after it has done it; null: the usual. */
         @Volatile var lies: (String) -> HttpAnswer? = { null }
         /** What the computer says to a change of an access instead of doing it. */
@@ -288,6 +290,7 @@ class StrongTest {
                 path == "GET projects/landing-page/keys" -> ok(buildJsonObject { put("grants", buildJsonArray { add(grant()) }) })
                 path == "GET projects/landing-page/docs/board" -> ok(buildJsonObject { put("rev", 1); put("body", board()) })
                 path == "GET projects/landing-page/leases/lead" -> ok(buildJsonObject { put("holder", macSigner.kid) })
+                path.startsWith("GET commands/") && denies -> no(404, "unknown command")
                 path.startsWith("GET commands/") -> ok(buildJsonObject { results[path.substringAfterLast('/')]?.let { put("result", it) } })
                 else -> no(404, path)
             }
@@ -726,7 +729,7 @@ class StrongTest {
     @Test
     fun whatWasConfirmedAndFailedOnItsWayIsNotKnown() = runBlocking<Unit> {
         val app = withKey()
-        for (status in listOf(503, null)) {
+        for (status in listOf(503, 400, null)) {
             hub.afterwards = { status?.let { HttpAnswer(it, "{}") } ?: throw java.io.IOException("connection reset") }
             val before = finger.asked.size
             assertTrue(app.answers(right, choice = 0), "$status: the computer did it, and its answer says so")
@@ -734,8 +737,10 @@ class StrongTest {
         }
         hub.dropsAsLast = true
         hub.afterwards = { HttpAnswer(400, "{}") }
+        hub.denies = true
         assertFalse(app.answers(right.copy(id = "w_1123456789012345678901"), choice = 0))
         assertEquals(Say.NotTaken, app.state.value.notice?.say)
+        hub.denies = false
         hub.afterwards = { HttpAnswer(503, "{}") }
         assertFalse(app.answers(right.copy(id = "w_2123456789012345678901"), choice = 0))
         assertEquals(Say.NoAnswer, app.state.value.notice?.say)

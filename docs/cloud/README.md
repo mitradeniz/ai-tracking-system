@@ -22,5 +22,6 @@ hub works as before. What it does, with pictures: [the README](../../README.md#-
 | Passkeys, a separate macOS user for chats | — | planned |
 
 - Trying it out without a server: [on one computer](deploy.md#trying-it-on-one-computer), with [the test version](../test-version.md)
+- What is left to try on a real phone and a real computer: [the last tries](last-tries.md)
 - What holds when things go wrong, and the packages we use: [the trial](trial.md) (`npx tsx scripts/trial/run.ts`)
 - [Protocol](protocol.md) · [Security](security.md) · [Running the hub](deploy.md) · [Progress](PROGRESS.md)

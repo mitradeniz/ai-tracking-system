@@ -208,6 +208,8 @@ class AppModelTest {
         @Volatile var drops = false
         /** What it says to a command after it has handed it on. */
         @Volatile var afterwards: (() -> HttpAnswer)? = null
+        /** It does not know the commands it was given: it says "unknown command", as the real one of what it did not take. */
+        @Volatile var denies = false
         /** What it says when it refuses: its own words. */
         @Volatile var words = "not now"
         @Volatile var called = "Mac mini"
@@ -298,7 +300,7 @@ class AppModelTest {
                     kept = answers(command)?.let { computer.result(jti, it) }?.also { stream.trySend(it) }
                     afterwards?.invoke() ?: ok(buildJsonObject { put("jti", saysJti ?: jti) })
                 }
-                path == "GET commands/$lastJti" -> ok(buildJsonObject { (missed ?: kept)?.let { put("result", Json.parseToJsonElement(it.data)) } })
+                path == "GET commands/$lastJti" && !denies -> ok(buildJsonObject { (missed ?: kept)?.let { put("result", Json.parseToJsonElement(it.data)) } })
                 else -> HttpAnswer(404, """{"error":"not found"}""")
             }
         }
@@ -1240,6 +1242,7 @@ class AppModelTest {
         hub.answers = { null }
         for ((status, say, message) in listOf(Triple(503, Say.NoAnswer, Say.MessageUnknown), Triple(null, Say.NoAnswer, Say.MessageUnknown), Triple(400, Say.NotTaken, Say.NotTaken), Triple(429, Say.NotTaken, Say.NotTaken))) {
             hub.afterwards = { status?.let { HttpAnswer(it, "{}") } ?: throw IOException("connection reset") }
+            hub.denies = true
             assertEquals(false, app.act("landing-page", "T-05", "task.stop"))
             assertEquals(say, app.state.value.notice?.say, "$status")
             assertEquals(false, app.stopAll(listOf("landing-page")))
@@ -1250,6 +1253,28 @@ class AppModelTest {
             hub.stream.trySend(hub.computer(hub.lastJti))
             assertEquals("manager.message", app.wait("the answer") { it.notice?.say == Say.Done }.notice?.of?.action)
         }
+    }
+
+    /**
+     * The hub took the command and its answer was lost: the network library sends it again by itself, and the hub refuses the
+     * second one as a repetition (400). The phone does not say that it was not taken, and tells what the computer says.
+     */
+    @Test
+    fun aRepeatedCommandIsNotCalledRefused() = runBlocking<Unit> {
+        patience = 500
+        val app = paired()
+        hub.answers = { said("""{"ok":true}""") }
+        hub.afterwards = { HttpAnswer(400, """{"error":"replayed"}""") }
+        assertTrue(app.act("landing-page", "T-05", "task.stop"))
+        assertEquals(Say.Done, app.state.value.notice?.say)
+        // The computer has not said anything yet: nobody knows, and nobody says it was refused.
+        hub.answers = { null }
+        assertEquals(false, app.act("landing-page", "T-05", "task.stop"))
+        assertEquals(Say.NoAnswer, app.state.value.notice?.say)
+        // A hub that does not know it did refuse it.
+        hub.denies = true
+        assertEquals(false, app.act("landing-page", "T-05", "task.stop"))
+        assertEquals(Say.NotTaken, app.state.value.notice?.say)
     }
 
     /** Signing in comes first: when that fails nothing was sent, and the app does not say that nobody knows. */

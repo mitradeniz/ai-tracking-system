@@ -860,7 +860,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 throw e
             } catch (e: Exception) {
                 if (jti == null) throw e
-                if (saysNotTaken(e)) throw NoticeException(Say.NotTaken)
+                if (saysNotTaken(e) && !h.tookIt(e, jti)) throw NoticeException(Say.NotTaken)
                 most = minOf(wait, UNSURE_MS)
             }
             return withTimeoutOrNull(most) { answer.await() }

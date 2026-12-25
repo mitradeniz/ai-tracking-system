@@ -205,7 +205,7 @@ class Strong(
             throw e
         } catch (e: Exception) {
             if (id == null) throw e
-            if (saysNotTaken(e)) throw NoticeException(Say.NotTaken)
+            if (saysNotTaken(e) && !h.tookIt(e, id!!)) throw NoticeException(Say.NotTaken)
             wait = minOf(wait, UNSURE_MS)
         }
         val jti = id!!
