@@ -42,10 +42,12 @@ import {
   parseCommand,
   parseEnvelope,
   parseFileRef,
+  parseReadyCommand,
   parseTakeCommand,
   parseTaskCommand,
   peekPayload,
   PHONE_LIMITS,
+  readReady,
   sealContent,
   signEnvelope,
   signRecord,
@@ -64,6 +66,8 @@ import {
   type PhoneBoard,
   type PhoneInfo,
   type PublicJwk,
+  type Ready,
+  type ReadyThere,
   type ResultCode,
   type Sealed,
   type Answered,
@@ -151,7 +155,7 @@ const FIRST_ACTIONS: CommandAction[] = ["ping", "task.run", "task.reply", "task.
 
 /** Without a policy file: every low action. "access.set" only for who names it in the file. */
 export const DEFAULT_POLICY: Policy = {
-  allow: [...FIRST_ACTIONS, "task.answer", "task.show", "task.later", "task.stop", "task.take", "task.decide", "project.refresh", "project.handover"],
+  allow: [...FIRST_ACTIONS, "task.answer", "task.show", "task.later", "task.stop", "task.take", "task.decide", "project.refresh", "project.handover", "cowork.check"],
 };
 
 /**
@@ -239,6 +243,8 @@ export interface NodeActions {
   quiet?(key: string): boolean;
   /** The tasks for chats on other computers. Left out: none are sent. */
   shop?: Shop;
+  /** Whether this computer is ready to work together with others on a project; "repos": marks of the repositories they work in (ready.ts). Left out: it does not say. */
+  ready?(key: string, repos: string[]): Promise<Ready>;
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -1004,6 +1010,18 @@ export class CommandRunner {
           // Not waited for here either: the hub is told what happened before that.
           return { ...base, ok: true, detail: "it is being given", later: this.handOver(cmd.project).then((detail) => ({ ...base, ok: true, detail }), failed) };
         }
+        case "cowork.check": {
+          if (!isComputer(this.trust.get(kid))) throw new Refusal("refused", "only another computer of the person works together with this one");
+          const args = parseReadyCommand(cmd.args);
+          if (!args) throw new Refusal("invalid", "cowork.check takes the marks of repositories, and nothing else");
+          if (!this.actions.ready) throw new Refusal("refused", "this computer does not say whether it is ready");
+          // Programs are asked, which takes a while. What one of them says when it fails stays here.
+          const look = this.actions.ready(local.key, args.repos).then(
+            (ready): CommandRun => ({ ...base, ok: true, detail: JSON.stringify(ready) }),
+            (): CommandRun => ({ ...base, ok: false, detail: "it could not look" }),
+          );
+          return { ...base, ok: true, detail: "it is being looked at", later: look };
+        }
         case "project.refresh": {
           if (!isRefreshCommand(cmd.args)) throw new Refusal("invalid", "project.refresh takes the project, and nothing else");
           if (!this.actions.refresh) throw new Refusal("refused", "this computer does not collect it");
@@ -1207,6 +1225,8 @@ const ASKS = "what the chats on other computers ask";
 /** An answer to a chat on another computer: how long that one has to say that it is there, how long it may take the answer, and how long the person waits. */
 const PONG_MS = 8_000;
 const ANSWER_MS = 60_000;
+/** For another computer to look whether it is ready: longer than it looks at the most (ready.ts). */
+const READY_MS = 45_000;
 const ANSWERED_MS = 45_000;
 /** How long another computer may take the wish to have a project from it. */
 const HANDOVER_MS = 20_000;
@@ -2166,6 +2186,30 @@ export class CloudNode {
     return this.offers.send(key, p.hubId, task, chat);
   }
 
+  /**
+   * Asks the person's other computers whether they are ready to work together on a project. Each answers for itself and
+   * signs it; what is not in the form it has to have counts as no answer that this computer understands.
+   */
+  async readyThere(key: string, repos: string[]): Promise<{ others: ReadyThere[]; offline?: true }> {
+    const p = this.projects().own.find((x) => x.key === key);
+    const kids = this.others?.computers() ?? [];
+    const offline = !p || !this.connected;
+    const others = await Promise.all(
+      kids.map(async (id): Promise<ReadyThere> => {
+        const there = { id, name: this.trust.get(id)?.name ?? "" };
+        if (offline || this.on.get(id) === false) return { ...there, state: "off" };
+        // One that has just gone off is not known to be: it does not hold up the others' answers for long.
+        if (!(await soon(this.ask(id, p.hubId, "ping", undefined, PONG_MS).catch(() => null), PONG_MS))) return { ...there, state: "off" };
+        const got = await soon(this.ask(id, p.hubId, "cowork.check", { ...(repos.length && { repos }) }, READY_MS).catch(() => null), READY_MS + 5_000);
+        if (!got) return { ...there, state: "silent" };
+        if (!got.ok) return { ...there, state: got.code === "invalid" ? "old" : got.code === "refused" ? "refused" : got.code === "elsewhere" ? "notOpen" : "failed" };
+        const ready = readReady(got.detail);
+        return ready ? { ...there, state: "ready", ready } : { ...there, state: "old" };
+      }),
+    );
+    return { others, ...(offline && { offline: true as const }) };
+  }
+
   /** The computer a task was sent to that has not answered yet, by its name; "" when it is not trusted here any more. */
   sentTo(key: string, task: string): string | undefined {
     if (!this.offers?.any) return undefined;
@@ -2617,7 +2661,7 @@ export class CloudNode {
     if (!outcome.later) return this.finished(outcome);
     void outcome.later.then(async (then) => {
       // Before the answer, so that whoever asked mostly finds it there.
-      if (then.ok) await this.publishAll();
+      if (then.ok && then.action !== "cowork.check") await this.publishAll();
       await this.finished(then);
     });
   }
@@ -2637,8 +2681,8 @@ export class CloudNode {
     if (!final || !outcome.jti || !outcome.from || this.answers.has(outcome.jti)) return;
     const { ok, code } = outcome;
     // "Folder not found: …" is about a folder of this computer. A key for an image is not a text.
-    // What another computer reads of a task it sent is no text either.
-    const detail = secret || outcome.action === "task.take" ? outcome.detail : words(outcome.detail, 4000).text;
+    // What another computer reads of a task it sent is no text either, nor whether this one is ready.
+    const detail = secret || outcome.action === "task.take" || (outcome.action === "cowork.check" && ok) ? outcome.detail : words(outcome.detail, 4000).text;
     const answer: Answer = { to: outcome.from, outcome: { ok, detail, ...(code && { code }) }, ...(exp !== undefined && { until: exp + CLOCK_SKEW_MS }) };
     this.answers.set(outcome.jti, answer);
     await this.answer(outcome.jti, answer);

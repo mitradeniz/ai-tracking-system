@@ -23,6 +23,8 @@ import { boardDoc, chatsDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type
 import { taskActions } from "./cloud/tasks.ts";
 import type { TrustStore } from "./cloud/trust.ts";
 import type { Vitals } from "@aitrack/core";
+import { CoworkSetup } from "./cowork.ts";
+import { Readiness, readyFor, type ReadinessOptions } from "./ready.ts";
 import { Meter } from "./vitals.ts";
 
 export { createHttpServer, VERSION } from "./http.ts";
@@ -72,6 +74,8 @@ export interface StartOptions {
   managerGraceMs?: number;
   /** Where the information about a project looks for git and gh, and how long it may take (tests). */
   projectInfo?: ProjectInfosOptions;
+  /** Where git and the chats' programs are looked for when a computer looks whether it is ready (tests). */
+  ready?: ReadinessOptions;
 }
 
 export interface RunningServer {
@@ -143,10 +147,11 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const cloudFiles = new NodeFiles(path.join(dataDir, "cloud"), options.keychain);
   const cloudAdmin = options.cloud === false ? undefined : new CloudAdmin(dataDir, { node: () => admin.node(), restart: () => admin.restart() }, cloudFiles);
   const infos = new ProjectInfos(manager, dataDir, options.projectInfo);
+  const readiness = new Readiness(manager, (key) => runs.store.project(key).chats, dataDir, options.ready);
   const vitalsHere = async (meter: Meter): Promise<Vitals> => ({ v: 1, app: VERSION, ...(await meter.look()), chats: runs.activeTotal(), limits: runs.waitingAccounts() });
   // The screen looks every few seconds, the other computers are told of a minute: each has a meter of its own.
   const shown = new Meter(dataDir);
-  const server = createHttpServer(manager, { vitals: () => vitalsHere(shown), uiDir: options.uiDir, runs, infos, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin, plans: () => admin.plans(), away: () => admin.node() });
+  const server = createHttpServer(manager, { vitals: () => vitalsHere(shown), uiDir: options.uiDir, runs, infos, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cowork: new CoworkSetup(readiness, () => admin.node()), cloud: cloudAdmin, plans: () => admin.plans(), away: () => admin.node() });
   const preferred = options.port ?? 4317;
   let port = -1;
   let lastError: unknown;
@@ -224,6 +229,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       }
     },
     ...infoActions(infos),
+    ready: async (key, repos) => readyFor(await readiness.look(key), repos),
     others: (key, events) => manager.addOthers(key, events),
     plans: { read: (key) => manager.planText(key), edit: (key, work) => manager.editPlan(key, work), busy: (key) => manager.busyTasks(key) },
     take: (key, args, here, told) => runs.take(key, args, here, told),
@@ -357,6 +363,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         void runs.close();
         generator.close();
         infos.close();
+        readiness.close();
         manager.stopWatching();
         server.closeAllConnections?.();
         server.close(() => void written.then(resolve));

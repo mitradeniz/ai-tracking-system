@@ -97,6 +97,8 @@ export const COMMAND_ACTIONS = {
   "task.decide": "low",
   // From a computer that manages projects first to a backup that has one: it lets the project go. Nothing but the project.
   "project.handover": "low",
+  // From one computer to another: whether that one is ready to work together on a project (ready.ts). It answers in fixed words.
+  "cowork.check": "low",
 } as const;
 export type CommandAction = keyof typeof COMMAND_ACTIONS;
 
