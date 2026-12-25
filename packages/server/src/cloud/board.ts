@@ -58,7 +58,7 @@ export interface BoardState {
   project: ProjectFile;
   board: Board;
   /** "lead": only when this computer does not manage the project. "asks": what the chats on the others ask (asks.ts). */
-  runners: Pick<RunnerState, "settings" | "runs" | "windows" | "lead" | "asks" | "away" | "computers">;
+  runners: Pick<RunnerState, "settings" | "runs" | "windows" | "lead" | "asks" | "away" | "computers" | "together">;
   manager: Pick<ManagerState, "settings" | "log" | "left">;
   /** The person just asked the task's chat how it goes: it is left alone while they read the answer. */
   glancing?: (task: string) => boolean;
@@ -466,7 +466,9 @@ export function boardDoc(state: BoardState, now = Date.now()): PhoneBoard {
       const s = snaps.get(view.task.id)!;
       const agent = view.runtime.agent ?? view.task.agent;
       const open = view.status !== "done" && view.status !== "waiting" && view.status !== "ready";
-      const waitsFor = waitsForTasks(s) ?? (view.status === "waiting" ? view.reasons.flatMap((r) => (r.kind === "dependency" ? [r.task] : [])) : []);
+      // While the computers work together a ready task may wait for the one that changes the same files.
+      const inWay = view.status === "ready" ? runners.together?.waits[view.task.id] : undefined;
+      const waitsFor = inWay?.why === "paths" ? [inWay.task] : waitsForTasks(s) ?? (view.status === "waiting" ? view.reasons.flatMap((r) => (r.kind === "dependency" ? [r.task] : [])) : []);
       const reason = view.status === "blocked" || view.status === "failed" ? one(view.runtime.reason, PHONE_LIMITS.reason) : "";
       const last = one(lastOfChat(view.runtime.history), open ? PHONE_LIMITS.last : PHONE_LIMITS.lastClosed);
       const at = iso(view.runtime.updatedAt);

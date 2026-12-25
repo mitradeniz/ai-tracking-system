@@ -247,6 +247,7 @@ computer: when what it waited for is done, only that computer is asked to go on 
   | `main` | the task needs the person's sign-ins, and that is not the main computer |
   | `apart` | it does not have the same plan or the same news, or the task is not ready there |
   | `failed` | the chat could not be started; why stands in the app there |
+  | `load`, `paths` | only while the computers [work together](#working-together): it is at its limit; a task at work is in the way |
 
 **One task, one computer.** Three things see to it:
 
@@ -301,7 +302,7 @@ Together: the phone can change a chat's access up to the limit, and from then on
 
 ### Working together
 
-> Designed; built so far are [how many at once on a computer](#how-many-at-once-on-a-computer) and the rules, which nothing uses yet. The rest comes in small steps ([below](#the-steps)).
+> Built but for the switch and what the cards say ([the steps](#the-steps)): until then only a plan changed by hand turns it on.
 
 Without this mode another computer gets a task only when no chat of the managing one can have it. With it, the ready tasks of a project are shared
 out over all its computers at the same time. The person turns it on for one project. **Off, everything is as described above**, to the letter.
@@ -371,7 +372,7 @@ Beside each project's own number there is one for the computer, over all its pro
 
 1. How many at once on a computer, over all its projects: done.
 2. The rules (`packages/core/src/cowork.ts`): whose way a task is in, which computer is freest, room for each computer: done.
-3. The managing computer shares out by them, and the one that is asked looks at them again.
+3. The managing computer shares out by them, and the one that is asked looks at them again (`runs.ts`, `cloud/offers.ts`, `cloud/node.ts`): done.
 4. The switch, and what the cards say. Only with this can the mode be turned on.
 
 ### A message to the manager

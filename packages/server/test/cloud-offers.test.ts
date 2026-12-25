@@ -274,6 +274,32 @@ describe("tasks for other computers", () => {
     expect(await saved()).toEqual({});
   });
 
+  it("while the computers work together, a task goes to the one it is for, and a chat gets one on each", async () => {
+    says = { studio: takes(yes()), mini: takes(yes("e-2")), other: takes(yes()) };
+    wishes = [{ task: "T-1", chat: "a", to: "studio", why: "freest" }, { task: "T-2", chat: "a", to: "mini", why: "only" }, { task: "T-3", chat: "a", to: "mini", why: "only" }];
+    const o = await make();
+    await o.look(K, P);
+    expect(tasks()).toEqual(["studio T-1", "mini T-2"]);
+    expect(o.under(P)).toEqual([{ task: "T-1", computer: "studio" }, { task: "T-2", computer: "mini" }]);
+    expect([o.may(P, { task: "T-9", chat: "a" }, "mini"), o.may(P, { task: "T-9", chat: "b" }, "mini"), o.may(P, { task: "T-9", chat: "a" }, "other")]).toEqual([false, true, true]);
+    // Why it is there is still known after a restart.
+    expect((await saved())[P]!["T-1"]).toMatchObject({ why: "freest" });
+  });
+
+  it("a computer at its limit is not asked for anything for a while; one task in the way says nothing of the chat's next", async () => {
+    says = { mini: (action, task) => (action === "ping" ? ok() : no(task === "T-1" ? "paths" : "load")) };
+    wishes = [{ task: "T-1", chat: "a", to: "mini" }];
+    const o = await make();
+    await o.look(K, P);
+    expect([o.may(P, { task: "T-1", chat: "a" }, "mini"), o.may(P, { task: "T-2", chat: "a" }, "mini")]).toEqual([false, true]);
+    wishes = [{ task: "T-2", chat: "a", to: "mini" }];
+    await o.look(K, P);
+    expect(o.waits(K, P)).toEqual({ "T-2": [{ computer: "mini", why: "load" }] });
+    expect(o.may(P, { task: "T-3", chat: "b" }, "mini")).toBe(false);
+    clock += 60_001;
+    expect(o.may(P, { task: "T-3", chat: "b" }, "mini")).toBe(true);
+  });
+
   it("answers it does not know, an older version, and a list that cannot be read", async () => {
     const cases: Array<[CommandOutcome, string]> = [
       [{ ok: false, code: "invalid", detail: "unknown action" }, "old"],

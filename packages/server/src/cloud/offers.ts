@@ -10,7 +10,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { CLOCK_SKEW_MS, readTakeAnswer, type AwayWait, type TakeArgs } from "@aitrack/core";
+import { CLOCK_SKEW_MS, readTakeAnswer, type AwayWait, type PlaceWhy, type TakeArgs } from "@aitrack/core";
 import type { CommandOutcome } from "./node.ts";
 import { readJson, writeSecretJson } from "./trust.ts";
 
@@ -19,6 +19,9 @@ export interface Wish extends TakeArgs {
   at?: string;
   /** It needs the person's sign-ins. */
   main?: true;
+  /** While the computers work together: the one it is for, and why that one. */
+  to?: string;
+  why?: PlaceWhy;
 }
 
 /** A task that was sent. */
@@ -29,18 +32,24 @@ interface Sent extends TakeArgs {
   until: number;
   /** It said yes: the event that says so is on its way. */
   event?: string;
+  why?: PlaceWhy;
 }
 
 /** What the project's own computer knows and does. */
 export interface Shop {
-  /** The ready tasks that no chat here can take now, in the order they are given out. "asked": the person asks, so also when nothing goes out by itself. */
+  /**
+   * The ready tasks that no chat here can take now, in the order they are given out; while the computers work together,
+   * those that are for another one now. "asked": the person asks, so also when nothing goes out by itself.
+   */
   wanted(key: string, asked?: boolean): Wish[];
-  /** Whether this one can still go: nobody here has begun it meanwhile. Asked in the same moment it is written down. */
-  free(key: string, task: string): boolean;
+  /** The ones of which it is said why no other computer has them. Left out: those that are wanted. */
+  waiting?(key: string): Wish[];
+  /** Whether this one can still go, to that computer when it is for it alone: nobody here has begun it meanwhile, nor one in its way. Asked in the same moment it is written down. */
+  free(key: string, task: string, to?: string): boolean;
   /** Whether there is news of a task that was sent: this event, or that it is not ready any more. */
   settled(key: string, task: string, event?: string): boolean;
-  /** It began on another computer. */
-  began(key: string, task: string): Promise<void>;
+  /** It began on another computer; "why": why there, when that is known. */
+  began(key: string, task: string, to: string, why?: PlaceWhy): Promise<void>;
   /** A task that was sent is not waited for any more. When no other computer took it, a chat here may have it. */
   back(key: string): void;
   /** Where a chat worked last. */
@@ -138,7 +147,7 @@ export class Offers {
     for (const s of Object.values(this.sent[project] ?? {})) out[s.task] = [{ computer: s.to, why: s.event ? "sent" : "asked" }];
     const others = this.line.computers();
     if (!others.length) return out;
-    for (const w of this.shop.wanted(key)) {
+    for (const w of this.shop.waiting?.(key) ?? this.shop.wanted(key)) {
       if (out[w.task]) continue;
       if (!this.line.connected()) out[w.task] = [{ why: "hub" }];
       else {
@@ -152,16 +161,27 @@ export class Offers {
   /** The computers a task may go to: first where its chat worked last. */
   private places(key: string, w: Wish): string[] {
     const all = this.line.computers();
-    if (w.at) return all.filter((kid) => kid === w.at);
+    if (w.at ?? w.to) return all.filter((kid) => kid === (w.at ?? w.to));
     const last = this.shop.lastAt(key, w.chat);
     return [...all.filter((kid) => kid === last), ...all.filter((kid) => kid !== last)];
   }
 
-  private placeOf = (project: string, w: Wish, kid: string, why?: AwayWait["why"]) => (why === "main" ? `${kid}\n${project}\nmain` : why === "off" ? kid : `${kid}\n${project}\n${w.chat}`);
+  private placeOf = (project: string, w: Wish, kid: string, why?: AwayWait["why"]) => (why === "main" ? `${kid}\n${project}\nmain` : why === "off" || why === "load" ? kid : why === "paths" ? `${kid}\n${project}\n${w.chat}\n${w.task}` : `${kid}\n${project}\n${w.chat}`);
 
   /** What a computer said last about such a task. */
   private word(project: string, w: Wish, kid: string) {
-    return this.said.get(kid) ?? (w.main ? this.said.get(this.placeOf(project, w, kid, "main")) : undefined) ?? this.said.get(this.placeOf(project, w, kid));
+    return this.said.get(kid) ?? (w.main ? this.said.get(this.placeOf(project, w, kid, "main")) : undefined) ?? this.said.get(this.placeOf(project, w, kid)) ?? this.said.get(this.placeOf(project, w, kid, "paths"));
+  }
+
+  /** Whether a computer may be asked for such a task now: it did not just say no, and its chat was not sent another one. */
+  may(project: string, w: Wish, kid: string): boolean {
+    const word = this.word(project, w, kid);
+    return (!word || performance.now() - word.at >= word.for) && !Object.values(this.sent[project] ?? {}).some((s) => s.chat === w.chat && s.to === kid);
+  }
+
+  /** The tasks that were sent and are not known to be anywhere yet, and to whom. */
+  under(project: string): Array<{ task: string; computer: string }> {
+    return Object.values(this.sent[project] ?? {}).map((s) => ({ task: s.task, computer: s.to }));
   }
 
   private note(project: string, w: Wish, kid: string, why: AwayWait["why"], until?: string): AwayWait {
@@ -219,7 +239,8 @@ export class Offers {
   private next(key: string, project: string, asked: ReadonlySet<string>): { w: Wish; kid: string } | undefined {
     const out = Object.values(this.sent[project] ?? {});
     for (const w of this.shop.wanted(key)) {
-      if (out.some((s) => s.task === w.task || s.chat === w.chat)) continue;
+      // While the computers work together, a chat may be asked for on each of them.
+      if (out.some((s) => s.task === w.task || (s.chat === w.chat && (!w.to || s.to === w.to)))) continue;
       for (const kid of this.places(key, w)) {
         const word = this.word(project, w, kid);
         if (asked.has(`${w.task}\n${kid}`) || (word && performance.now() - word.at < word.for)) continue;
@@ -263,9 +284,9 @@ export class Offers {
   private async offer(key: string, project: string, w: Wish, kid: string): Promise<"sent" | "gone" | AwayWait> {
     const there = await this.alive(project, kid);
     if (there !== "yes") return this.note(project, w, kid, there);
-    if (this.stopped || !this.line.ready(project) || this.to(project, w.task) || !this.shop.free(key, w.task)) return "gone";
+    if (this.stopped || !this.line.ready(project) || this.to(project, w.task) || !this.shop.free(key, w.task, w.to)) return "gone";
     // From here on nobody else gets it. Written down before it goes: a restart does not forget it.
-    const sent: Sent = { task: w.task, chat: w.chat, to: kid, until: Number.MAX_SAFE_INTEGER };
+    const sent: Sent = { task: w.task, chat: w.chat, to: kid, until: Number.MAX_SAFE_INTEGER, ...(w.why && { why: w.why }) };
     (this.sent[project] ??= {})[w.task] = sent;
     this.changed();
     return this.go(key, project, w, sent);
@@ -304,7 +325,7 @@ export class Offers {
       if (this.sent[project]?.[sent.task] === sent) {
         if (said && "event" in said) sent.event = said.event;
         await this.save();
-        await this.shop.began(key, sent.task);
+        await this.shop.began(key, sent.task, sent.to, sent.why);
         await this.settle(key, project);
       }
       return "sent";
