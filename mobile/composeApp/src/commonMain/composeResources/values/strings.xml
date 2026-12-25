@@ -531,6 +531,12 @@
     <string name="read_first">Read this before your fingerprint is asked for</string>
     <string name="read_go_on">I have read it, go on</string>
     <string name="devices_computer">Devices are approved and removed on your computer: Settings → Cloud. With a fingerprint key you can do it here too.</string>
+    <string name="devices_computers">Computers</string>
+    <string name="devices_phones">Phones</string>
+    <string name="devices_others">Others</string>
+    <string name="device_on">Connected</string>
+    <string name="device_seen">Last seen: %1$s</string>
+    <string name="device_seen_unknown">not known yet</string>
     <string name="device_computer">Computer</string>
     <string name="device_phone">Phone</string>
     <string name="device_strong">Phone, asks for a fingerprint</string>

@@ -71,6 +71,9 @@ interface Phone {
     suspend fun letIn(device: Newcomer): Boolean
     suspend fun takeOut(device: DeviceView): Boolean
 
+    /** Keeps UiState.present up to date for as long as this runs: while the person looks at the devices. */
+    suspend fun watchPresence()
+
     /** Deletes on the hub a project that no computer shares any more (UiState.left), for all devices: signed by the person. */
     suspend fun removeProject(project: String): Boolean
 
