@@ -7,6 +7,8 @@
  * and as they were written: only then may somebody say yes to them.
  */
 
+import { withoutReports } from "@aitrack/core";
+
 export interface Words {
   text: string;
   /** Nothing was cut, hidden or taken out. */
@@ -43,7 +45,8 @@ const VALUE = String.raw`("[^"\n]*"?|'[^'\n]*'?|[^\s"'\x60,;)&]+)`;
 const SECRET = String.raw`(?:[\w-]{0,40}(?:password|passwd|passphrase|secret|token|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|credential)|parola(?:sı|nız|n)?|şifre(?:si|niz|n)?)`;
 
 const RULES: Array<[RegExp, string | ((...m: string[]) => string)]> = [
-  // The chat's report: it has prompts in it (a problem's "fix", what an option tells the chat).
+  // The chat's report: it has prompts in it (a problem's "fix", what an option tells the chat). What is left of one that
+  // withoutReports() did not know as one.
   [/```aitrack-report[\s\S]*?(?:```|$)/g, ""],
   // Colors of a terminal, and characters that nobody sees or that turn a line around.
   [/\u001b\[[0-9;?]*[A-Za-z]/g, ""],
@@ -77,10 +80,11 @@ function clip(s: string, max: number): string {
 /** The words as they may go into a document, at most "max" characters of them. */
 export function words(value: string | null | undefined, max: number): Words {
   const raw = (value ?? "").replace(/\r\n?/g, "\n").trim();
-  let text = raw;
+  // Before anything is cut: where a report ends shows only in the whole of it.
+  let text = withoutReports(raw);
   // Only the beginning is looked at, and up to the end of a word: half a key would not be known as one.
-  if (raw.length > max * 4 + 400) {
-    const start = raw.slice(0, max * 4 + 400);
+  if (text.length > max * 4 + 400) {
+    const start = text.slice(0, max * 4 + 400);
     text = start.slice(0, Math.max(start.search(/\s\S*$/), 0)) || HIDDEN;
   }
   // First without what may not go in, then cut: the other way round a cut could leave a part of it.
