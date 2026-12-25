@@ -1,9 +1,9 @@
 // Builds the website into site/dist: plain HTML and CSS and one script, English at /, every other language in a folder of its own. No packages.
 //   node site/build.mjs                 to look at it: open site/dist/index.html
-//   node site/build.mjs --publish       for the server: links end in / there
+//   node site/build.mjs --publish       for the server: links end in / there, and files have their version in the address
 //   node site/build.mjs --out <folder>  somewhere else
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { pictures } from "./pictures.mjs";
@@ -431,4 +431,27 @@ for (const [from, to] of [
   ["mobile/composeApp/src/commonMain/composeResources/font/jetbrains_mono_bold.ttf", "mono-700.ttf"],
   ["mobile/composeApp/src/commonMain/composeResources/files/licenses/JetBrainsMono-OFL.txt", "font-license.txt"],
 ]) cpSync(path.join(repo, from), path.join(out, to));
+
+/**
+ * Browsers keep the style, the script, pictures and fonts for hours, and the pages not at all. So on the server each of
+ * those files is asked for with a mark of what is in it: another content is another address, and nobody gets a new page
+ * with an old style. The fonts come first, as their marks are part of the style's content.
+ */
+function mark(file, pattern, folder = "") {
+  const text = readFileSync(path.join(out, file), "utf8");
+  writeFileSync(path.join(out, file), text.replace(pattern, (whole, before, name, after) => {
+    const asked = path.join(out, folder, name);
+    if (!existsSync(asked)) stop(`${file} asks for ${name}, which is not there.`);
+    return `${before}${name}?v=${createHash("sha256").update(readFileSync(asked)).digest("hex").slice(0, 10)}${after}`;
+  }));
+}
+if (publish) {
+  mark("style.css", /(url\(")([^":]+)("\))/g);
+  const kept = "(?:css|js|svg|png)";
+  for (const [key] of all) {
+    mark(`${folder(key)}index.html`, new RegExp(`((?:src|href)=")([^":?]+\\.${kept})(")`, "g"), folder(key));
+    mark(`${folder(key)}index.html`, new RegExp(`(content="${SITE}/)([^":?]+\\.${kept})(")`, "g"));
+  }
+  mark("404.html", new RegExp(`((?:src|href)="/)([^":?]+\\.${kept})(")`, "g"));
+}
 console.log(path.join(out, "index.html"));
