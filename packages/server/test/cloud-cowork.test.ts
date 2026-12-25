@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { deviceCode, inTheWay, placedOn, type Vitals } from "@aitrack/core";
+import { deviceCode, inTheWay, type Vitals } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { deviceKey, HubClient, NodeFiles } from "../src/cloud/node.ts";
 import type { Offers } from "../src/cloud/offers.ts";
@@ -145,16 +145,26 @@ describe.skipIf(!go)("two computers work together on a project", () => {
     for (const c of [one, two]) for (const id of chats) await chat(c, id);
   };
 
-  /** Looked at on each board whenever something changed: whether two run beside each other that must not. */
+  /**
+   * Whether two run beside each other that must not: by the programs that run on both computers at that moment, not by a
+   * board, which still has a task at work on a computer that is off. Looked at whenever something changes, and all the time.
+   */
   const watched = (): string[] => {
     const wrong: string[] = [];
-    for (const c of [one, two])
-      c.app!.manager.on("changed", () => {
-        if (!c.app) return;
-        const { board } = c.app.manager.context(c.key);
-        const placed = placedOn(board).filter((p) => p.works);
-        for (const p of placed) for (const w of inTheWay(board, p.task, p.computer, placed)) wrong.push(`${c.name}: ${p.task} beside ${w.task}`);
-      });
+    const look = () => {
+      const on = [one, two].filter((c) => c.app);
+      if (!on.length) return;
+      const placed = on.flatMap((c) =>
+        [...(c.app!.runs as unknown as { runs: Map<string, { task: string; state: string; begun?: string }> }).runs.values()]
+          .filter((r) => r.state === "running" && r.begun !== "no")
+          .map((r) => ({ task: r.task, computer: c.kid, works: true })),
+      );
+      const { board } = on[0]!.app!.manager.context(on[0]!.key);
+      for (const p of placed) for (const w of inTheWay(board, p.task, p.computer, placed)) wrong.push(`${p.task} beside ${w.task}`);
+    };
+    for (const c of [one, two]) c.app!.manager.on("changed", look);
+    const timer = setInterval(look, 20);
+    open.push(() => clearInterval(timer));
     return wrong;
   };
 
@@ -268,6 +278,31 @@ describe.skipIf(!go)("two computers work together on a project", () => {
     expect((await began()).filter((x) => x.startsWith("Y"))).toHaveLength(1);
   });
 
+  it("a task that names no paths waits for work on another computer, and goes on when that one is off", { timeout: 120_000 }, async () => {
+    await both("Alone", [
+      { id: "N5", agent: "a", allowedPaths: ["f1/"] },
+      { id: "N7", agent: "b", allowedPaths: ["f3/"] },
+      { id: "N9", agent: "c" },
+    ]);
+    // The first two can run on the managing computer only, the third one on the other only.
+    await chat(one, "a");
+    await chat(one, "b");
+    await chat(two, "c");
+    const wrong = watched();
+    await auto(two);
+    await auto(one);
+    await until(async () => (await began()).length === 2, SOON);
+    await until(() => state(one).together!.waits.N9 !== undefined, SOON);
+    await new Promise((r) => setTimeout(r, 1500));
+    expect((await began()).sort()).toEqual(["N5 Studio", "N7 Studio"]);
+    await quit(one);
+    // Nobody works there any more, though the board still has both at work: it knows no better until that one is back.
+    await until(async () => (await began()).includes("N9 Mini"), 80_000);
+    expect(status(two, "N5")).toMatch(/dispatched|in_progress/);
+    expect(await began()).toHaveLength(3);
+    expect(wrong).toEqual([]);
+  });
+
   it("no task goes to a computer at its limit, not even to the managing one; it goes on when there is less to do", { timeout: 120_000 }, async () => {
     await both("Load", ["P", "Q"].map((id) => ({ id, agent: id === "P" ? "a" : "b", allowedPaths: [`${id}/`] })));
     await everywhere("a", "b");
@@ -369,7 +404,7 @@ describe.skipIf(!go)("two computers work together on a project", () => {
   });
 
   it("connections that break change nothing: each task runs once, and none beside one in its way", { timeout: 200_000 }, async () => {
-    const tasks: T[] = Array.from({ length: 12 }, (_, i) => ({ id: `B${i}`, agent: ["a", "b", "c"][i % 3]!, allowedPaths: [`f${i % 5}/`] }));
+    const tasks: T[] = Array.from({ length: 12 }, (_, i) => ({ id: `B${i}`, agent: ["a", "b", "c"][i % 3]!, allowedPaths: [`f${i % 2}/`] }));
     await both("Breaks", tasks);
     // One chat is set up there only, so that some go there however the connection is.
     await everywhere("a", "b");
