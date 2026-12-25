@@ -3417,7 +3417,8 @@ export class RunManager extends EventEmitter {
         return r !== undefined && r.status !== "idle" && r.status !== "done" && r.computer === p.computer;
       }),
     );
-    return { together: { places, waits: this.shared(key, with_).waits } };
+    // What ready tasks wait for is for the one that gives them out to say.
+    return { together: { places, waits: this.lead(key).here ? this.shared(key, with_).waits : {} } };
   }
 
   /**

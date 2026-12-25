@@ -14,6 +14,7 @@ import {
   statusLabel,
   viewOf,
   type Model,
+  placeLine,
 } from "../model.ts";
 import { asksWhileWatching, openAsks, withoutAnswered } from "@aitrack/core";
 import { needsYou, needsYouNote } from "../waiting.ts";
@@ -45,6 +46,7 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
   const askMine = Boolean(ask) && needsYou(model, t).has(snap.id);
   const note = (shown === "needs_you" && needsYouNote(model, snap.id, snap.status, t)) || cardNote(model, snap, t);
   const problems = problemsOf(model, snap, t);
+  const place = placeLine(model, snap, t);
   const run = model.runners?.runs.find((r) => r.task === snap.id && r.state === "running");
   const now = useNow(Boolean(run));
   const classes = [
@@ -85,7 +87,7 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
             👤 {t("withYou_mark")}
           </span>
         )}
-        {snap.elsewhere && <ComputerMark model={model} id={snap.computer} className="later-mark" />}
+        {snap.elsewhere && !place && <ComputerMark model={model} id={snap.computer} className="later-mark" />}
         <span className="spacer" />
         {run && (
           <span className="run-time mono" title={run.lastActivity}>
@@ -102,7 +104,16 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
           <span aria-hidden="true">{askMine ? "🟠" : "🔴"}</span> {t(askMine ? "ask_person" : "ask_manager")} · {ask.title}
         </div>
       )}
-      {note && <div className="note">{note}</div>}
+      {note && (
+        <div className="note" title={note}>
+          {note}
+        </div>
+      )}
+      {place && (
+        <div className={`note place ${place.off ? "off" : ""}`} title={place.text}>
+          🖥 {place.text}
+        </div>
+      )}
     </button>
   );
   // It runs in a Terminal window: one click brings that window to the front. It may be finished but

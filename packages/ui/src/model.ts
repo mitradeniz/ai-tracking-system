@@ -111,6 +111,33 @@ export function awayLines(model: Model, waits: AwayWait[] | undefined, t: T): Ar
     return { why: w.why, name, text: w.why === "limit" ? t(w.until ? "away_limit" : "away_limitOpen", { name, time: w.until ? untilText(Date.parse(w.until)) : "" }) : t(`away_${w.why}`, { name }) };
   });
 }
+
+/** On which computer a task is and why, while the computers work together; null otherwise, and for one that is nowhere. "off": that one is not there. */
+export function placeLine(model: Model, s: TaskSnapshot, t: T): { name: string; why?: string; off: boolean; text: string } | null {
+  const together = model.runners?.together;
+  if (!together || s.status === "ready" || s.status === "waiting" || s.status === "done") return null;
+  const there = s.elsewhere ? computerOf(model, s.computer, t) : null;
+  const name = there?.name ?? t("place_here");
+  const at = together.places[s.id];
+  const why = at && at.computer === (s.elsewhere ? s.computer : undefined) ? t(`place_${at.why}`) : undefined;
+  const off = there?.off === true;
+  return { name, off, ...(why && { why }), text: `${name}${off ? ` · ${t("computer_off")}` : ""}${why ? ` · ${why}` : ""}` };
+}
+
+/** What a ready task waits for although a chat is free, while the computers work together. */
+export function togetherLine(model: Model, s: TaskSnapshot, t: T): string | null {
+  const wait = s.status === "ready" ? model.runners?.together?.waits[s.id] : undefined;
+  if (!wait) return null;
+  if (wait.why === "load") return t("together_load");
+  if (wait.next) return t("together_next", { task: wait.task });
+  return wait.path === undefined ? t("together_noPaths", { task: wait.task }) : t("together_paths", { task: wait.task, path: wait.path });
+}
+
+/** The open tasks, and how many of them do not say which paths they change: those stay on one computer at a time. */
+export function withoutPaths(model: Model): { open: number; none: number } {
+  const open = (model.detail.project?.tasks ?? []).filter((x) => model.snap.get(x.id)?.status !== "done");
+  return { open: open.length, none: open.filter((x) => !x.allowedPaths.length).length };
+}
 export const isAsked = (waits: AwayWait[] | undefined): boolean => waits?.some((w) => w.why === "asked" || w.why === "sent") === true;
 
 /** One field of what a side of a plan change has. Without a label: it is the only one. */
@@ -250,6 +277,9 @@ export function localError(message: string, t: T): string {
   if (message === "This project is not shared with another computer.") return t("err_awayAlone");
   const full = /^As many chats work on this computer as may at once \((\d+),/.exec(message);
   if (full) return t("err_computerFull", { n: Number(full[1]) });
+  const way = /^(\S+) waits for (\S+): (?:both change (.+)|one of them names no paths, .*)\.$/.exec(message);
+  if (way) return way[3] ? t("together_paths", { task: way[2]!, path: way[3] }) : t("together_noPaths", { task: way[2]! });
+  if (/^\S+ waits: this computer is at its limit now/.test(message)) return t("err_computerBusy");
   if (message === "This was decided already.") return t("err_planDecided");
   const breaks = /^The plan does not allow it now: ([\s\S]+)$/.exec(message);
   if (breaks) return t("err_planRules", { why: breaks[1]! });
@@ -583,6 +613,8 @@ export function blockedNote(s: TaskSnapshot, t: T): string {
 export function cardNote(model: Model, s: TaskSnapshot, t: T): string {
   const wait = waitsForTasks(s);
   if (wait) return t("card_waitingFor", { tasks: wait.join(", ") });
+  const together = togetherLine(model, s, t);
+  if (together) return `⏳ ${together}`;
   const away = s.status === "ready" ? awayLines(model, model.runners?.away?.[s.id], t)[0] : undefined;
   if (away) return `🖥 ${away.text}`;
   if (s.resumes?.length) return t("card_resumes", { tasks: s.resumes.join(", ") });

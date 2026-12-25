@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, desktop, type ProjectSummary } from "../api.ts";
 import { useI18n } from "../i18n.ts";
-import type { Model } from "../model.ts";
+import { withoutPaths, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
 import { Menu, type MenuItem } from "./Menu.tsx";
@@ -330,6 +330,8 @@ export function ProjectSettingsDialog({ model, onClose, onDone }: { model: Model
   const [description, setDescription] = useState(project.project.description ?? "");
   const [language, setLanguage] = useState<"en" | "tr" | "none">(project.settings.language ?? "none");
   const [approval, setApproval] = useState(project.settings.requireApproval);
+  const [cowork, setCowork] = useState(project.settings.cowork === true);
+  const paths = withoutPaths(model);
   const savedRepoPath = project.settings.repoPath ?? "";
   const [repoPath, setRepoPath] = useState(savedRepoPath);
   const [busy, setBusy] = useState(false);
@@ -343,6 +345,7 @@ export function ProjectSettingsDialog({ model, onClose, onDone }: { model: Model
         description,
         language: language === "none" ? null : language,
         requireApproval: approval,
+        ...(cowork !== (project.settings.cowork === true) && { cowork }),
         ...(repoPath.trim() !== savedRepoPath ? { repoPath: repoPath.trim() || null } : {}),
       });
       onDone(t("ps_saved"));
@@ -414,6 +417,20 @@ export function ProjectSettingsDialog({ model, onClose, onDone }: { model: Model
         {t("ps_approval")}
         <InfoTip text={t("ps_approvalHint")} />
       </label>
+      {(model.runners?.others || model.runners?.computers?.length || project.settings.cowork) && (
+        <>
+          <label className="check wide-check">
+            <input type="checkbox" checked={cowork} onChange={(e) => setCowork(e.target.checked)} />
+            {t("ps_cowork")}
+            <InfoTip text={t("ps_coworkHint")} />
+          </label>
+          {cowork && (
+            <span className="small muted">
+              {t("ps_coworkRule")} {paths.none > 0 && <b>{t(paths.none === paths.open ? "ps_coworkNoneAll" : "ps_coworkNone", { n: paths.none, all: paths.open })}</b>}
+            </span>
+          )}
+        </>
+      )}
       <div className="small muted">
         {t("ps_file")} <span className="mono">{model.detail.filePath}</span>
       </div>

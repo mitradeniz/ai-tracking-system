@@ -303,8 +303,6 @@ Together: the phone can change a chat's access up to the limit, and from then on
 
 ### Working together
 
-> Built but for the switch and what the cards say ([the steps](#the-steps)): until then only a plan changed by hand turns it on.
-
 Without this mode another computer gets a task only when no chat of the managing one can have it. With it, the ready tasks of a project are shared
 out over all its computers at the same time. The person turns it on for one project. **Off, everything is as described above**, to the letter.
 
@@ -374,7 +372,7 @@ Beside each project's own number there is one for the computer, over all its pro
 1. How many at once on a computer, over all its projects: done.
 2. The rules (`packages/core/src/cowork.ts`): whose way a task is in, which computer is freest, room for each computer: done.
 3. The managing computer shares out by them, and the one that is asked looks at them again (`runs.ts`, `cloud/offers.ts`, `cloud/node.ts`): done.
-4. The switch, and what the cards say. Only with this can the mode be turned on.
+4. The switch (the project's settings), and what the cards say: done.
 
 ### A message to the manager
 

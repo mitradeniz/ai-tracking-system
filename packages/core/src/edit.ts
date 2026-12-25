@@ -416,9 +416,11 @@ export interface ProjectInfoInput {
   requireApproval?: boolean;
   /** The code folder, relative to the project file's folder; null or "" removes it. */
   repoPath?: string | null;
+  /** The computers of the project work together (cowork.ts); left out of the file when they do not. */
+  cowork?: boolean;
 }
 
-/** Changes the project's name, description, prompt language, approval setting or code folder. */
+/** Changes the project's name, description, prompt language, approval setting, code folder, or whether its computers work together. */
 export function updateProjectInfoInFile(text: string, input: ProjectInfoInput): string {
   const raw = parseRaw(text);
   const project = raw.project as Json;
@@ -432,11 +434,12 @@ export function updateProjectInfoInFile(text: string, input: ProjectInfoInput): 
     const repoPath = input.repoPath.trim();
     if (repoPath.length > 1000 || /[\u0000-\u001f]/.test(repoPath)) throw new EditError("That is not a folder path.", "invalid_file");
   }
-  if (input.language !== undefined || input.requireApproval !== undefined || input.repoPath !== undefined) {
+  if (input.language !== undefined || input.requireApproval !== undefined || input.repoPath !== undefined || input.cowork !== undefined) {
     if (!raw.settings || typeof raw.settings !== "object") raw.settings = {};
     const settings = raw.settings as Json;
     if (input.language !== undefined) setOrDelete(settings, "language", input.language ?? undefined, (v) => v === "en" || v === "tr");
     if (input.requireApproval !== undefined) settings.requireApproval = input.requireApproval;
+    if (input.cowork !== undefined) setOrDelete(settings, "cowork", input.cowork || undefined, (v) => v === true);
     if (input.repoPath !== undefined) setOrDelete(settings, "repoPath", input.repoPath?.trim() || undefined, (v) => typeof v === "string" && v !== "");
   }
   return finish(raw);
