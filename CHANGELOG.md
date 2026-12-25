@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+**Several computers and the phone, after the first days of use.** You see which computers and phones are connected and how busy each computer is, a task begins on one computer only, *Stop everything* from the phone waits for nothing, and the phone's screens are shorter and easier to read.
+
+**After the update:**
+
+- With a hub: update it first (`sudo aitrack-hub-update` on the server), then every computer, then the phone app. The new app works with a hub that is not updated yet, but the list of devices does not say who is connected, *Computers* says nothing of the others, and a project cannot be removed from the hub.
+- Update all your computers, not only one: how busy a computer is comes from that computer, and the fix for tasks that began twice is in the one that manages the project, which can be any of them.
+- On the phone, put the new [signed app](mobile/README.md#on-your-own-phone) over the old one, signed with the same key.
+
 ### Added
 
 - **You can say how many chats work on this computer at once, over all your projects.** *Computers* → this computer → *At most at once, in all projects*. Until now each project had only its own number, so three projects with two each made six. More tasks wait until one is done; what you start yourself begins at once. It is off until you set it, the manager cannot change it, and tasks from your other computers keep to it too.
