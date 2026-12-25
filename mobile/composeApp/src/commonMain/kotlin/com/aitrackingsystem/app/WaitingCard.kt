@@ -99,17 +99,23 @@ private fun asker(view: ProjectView, w: Waiting): String {
     return stringResource(askWords(w.kind), who)
 }
 
+/**
+ * Shown letter for letter. What asks for a right may have the command itself in it, where such marks are a part of what
+ * is allowed; and a sign-in is the program's own line.
+ */
+private val Waiting.exact get() = strong || need != null || kind == WaitingKind.Approval || kind == WaitingKind.SignIn
+
 /** Everything to read before it is answered. */
 @Composable
 private fun Said(w: Waiting) {
     for (part in w.parts()) when (part) {
         Part.Need -> w.need?.let { Small(stringResource(needWords(it))) }
         Part.Question -> Question(w)
-        Part.Detail -> w.detail?.let { Text(it, fontSize = 14.sp) }
+        Part.Detail -> w.detail?.let { if (w.exact) Text(it, fontSize = 14.sp) else Marked(it, fontSize = 14.sp) }
         Part.Note -> w.note?.let {
             Column {
                 Small(stringResource(Res.string.manager_note))
-                Text(it, fontSize = 14.sp)
+                Marked(it, fontSize = 14.sp)
             }
         }
     }
@@ -142,7 +148,10 @@ fun whatWords(kind: WaitingKind) = when (kind) {
 @Composable
 private fun Question(w: Waiting) {
     val c = Look.current.colors
-    if (w.question != null) Text(reasonText(w.question!!), color = c.strong, fontSize = if (w.kind == WaitingKind.SignIn) 15.sp else 16.sp) else Text(stringResource(whatWords(w.kind)))
+    val question = w.question
+    if (question == null) Text(stringResource(whatWords(w.kind)))
+    else if (w.exact) Text(reasonText(question), color = c.strong, fontSize = if (w.kind == WaitingKind.SignIn) 15.sp else 16.sp)
+    else Reasoned(question, c.strong)
     // There it is the program's own line, which does not say where: nobody signs in on the phone.
     if (w.question != null && w.kind == WaitingKind.SignIn) Small(stringResource(whatWords(w.kind)))
 }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -35,6 +36,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -54,9 +56,10 @@ import com.aitrackingsystem.shared.marksOf
 /** Each letter of code by itself: this font draws "--" as one line. */
 private const val PLAIN = "\"liga\" 0, \"calt\" 0"
 
-/** What the manager wrote, with its headings, bold words, lists, quotes, code, tables and links (marksOf). */
+/** What the manager or a chat wrote, with its headings, bold words, lists, quotes, code, tables and links (marksOf). */
 @Composable
-fun Marked(text: String, modifier: Modifier = Modifier) = Blocks(remember(text) { marksOf(text) }, Look.current.colors.text, modifier)
+fun Marked(text: String, modifier: Modifier = Modifier, color: Color = Look.current.colors.text, fontSize: TextUnit = TextUnit.Unspecified) =
+    ProvideTextStyle(TextStyle(fontSize = fontSize)) { Blocks(remember(text) { marksOf(text) }, color, modifier) }
 
 @Composable
 private fun Blocks(blocks: List<Block>, color: Color, modifier: Modifier = Modifier): Unit = Column(modifier, Arrangement.spacedBy(10.dp)) {

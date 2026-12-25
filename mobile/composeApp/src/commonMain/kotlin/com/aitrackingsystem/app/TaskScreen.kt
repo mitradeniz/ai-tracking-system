@@ -12,6 +12,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -55,10 +56,10 @@ fun TaskScreen(view: ProjectView, task: BoardTask, state: UiState, desk: Desk) =
     for (w in asks) WaitingPanel(view, w, task, state, desk)
     task.later?.let { l -> epochMs(l.at)?.let { Fact(stringResource(Res.string.task_held), listOfNotNull(clockText(it), l.note).joinToString("\n")) } }
     // A question says it already.
-    if (task.reason != null && asks.none { it.question == task.reason }) Fact(stringResource(Res.string.task_reason), reasonText(task.reason!!))
+    if (task.reason != null && asks.none { it.question == task.reason }) Heard(stringResource(Res.string.task_reason)) { Reasoned(task.reason!!) }
     if (task.away.isNotEmpty()) Fact(stringResource(Res.string.task_elsewhere), *task.away.map { awayText(it) }.toTypedArray())
     if (task.waitsFor.isNotEmpty()) Fact(stringResource(Res.string.task_waits_for), task.waitsFor.joinToString("\n") { id -> listOfNotNull(id, board?.tasks?.find { it.id == id }?.title).joinToString(" · ") })
-    task.last?.let { Fact(stringResource(Res.string.task_last), it) }
+    task.last?.let { Heard(stringResource(Res.string.task_last)) { Marked(it) } }
     task.at?.let { epochMs(it) }?.let { Small(stringResource(Res.string.task_changed, ago(it))) }
     val reaches = state.reaches(view.id)
     if (task.can("task.reply")) {
@@ -93,6 +94,11 @@ fun partName(part: RingPart) = when (part) {
 /** Why a task stands still: the computer's own reasons in the phone's language, a chat's as it wrote them. */
 @Composable
 fun reasonText(text: String): String = reasonWords(text).let { (r, args) -> if (r == null) text else stringResource(r, *args.toTypedArray()) }
+
+/** The same on a screen: a chat's own words with their marks, the computer's as they are. */
+@Composable
+fun Reasoned(text: String, color: Color = Look.current.colors.text) =
+    if (reasonWords(text).first == null) Marked(text, color = color) else Text(reasonText(text), color = color)
 
 /** The text of a reason and what goes into it; null: it is a chat's own words. */
 fun reasonWords(text: String): Pair<StringResource?, List<Any>> = when (val r = Reason.of(text)) {
@@ -133,9 +139,12 @@ private fun awayWords(why: AwayWhy?, timed: Boolean, short: Boolean): StringReso
 }
 
 @Composable
-private fun Fact(name: String, vararg texts: String) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+private fun Fact(name: String, vararg texts: String) = Heard(name) { for (text in texts) Text(text) }
+
+@Composable
+private fun Heard(name: String, words: @Composable () -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
     Small(name)
-    for (text in texts) Text(text)
+    words()
 }
 
 /** A field with its button. What is written stays until the computer took it. */

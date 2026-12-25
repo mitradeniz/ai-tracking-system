@@ -126,6 +126,8 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
         val last = (written.tasks.mapNotNull { t -> t.at?.let(::epochMs) } + written.waiting.orEmpty().map { it.since }).maxOrNull() ?: now
         val moved = iso.replace(example.toString()) { Instant.fromEpochMilliseconds(epochMs(it.value)!! - last + now - 4 * 60_000).toString() }
         val board = readBoard(Json.parseToJsonElement(moved))!!.let { b -> if (access) b else b.copy(chats = b.chats.map { it.copy(changes = false) }) }
+            // One chat writes with all that a chat's words may have in them.
+            .let { b -> b.copy(tasks = b.tasks.map { if (it.id == "T-06") it.copy(last = LAST) else it }, waiting = b.waiting?.map { if (it.task == "T-06") it.copy(detail = DETAIL) else it }) }
         val made = when (info) {
             "none" -> null
             "broken" -> InfoDoc(broken = true)
@@ -322,3 +324,19 @@ private val ANSWER = """
 ---
 Çok uzun bir yol: `apps/web/src/components/pricing/PricingTableWithMonthlyAndYearlySwitch.tsx`
 """.trim()
+
+/** What a chat wrote last, cut as the computer cuts it. */
+private val LAST = """
+**Form sahte API ile çalışıyor.** Bu turda:
+
+- `SignupForm.tsx` hata yazısını gösteriyor
+- *Boş e-posta* uyarısı eklendi
+  - iki dilde
+
+```sh
+npm run test -- --project landing-page --reporter verbose
+```
+Sırada: **mobil düzen ve gönder düğmesinin bekleme hâ…
+""".trim()
+
+private val DETAIL = "Tasarım değişkenlerinde **ikisi de** var:\n\n- `--color-warning` turuncu\n- `--color-danger` kırmızı\n\nDüğme turuncu olduğu için ben **kırmızıyı** öneriyorum."

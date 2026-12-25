@@ -31,6 +31,16 @@ class MarksTest {
             assertEquals(listOf(p(Span(t))), marksOf(t), t)
     }
 
+    /** Long texts come shortened, and the cut takes the closing marks with it. */
+    @Test
+    fun whatWasCutGoesOnToItsEnd() {
+        assertEquals(listOf(Span("Next: "), Span("the price ta…", bold = true)), words("Next: **the price ta…"))
+        assertEquals(listOf(Span("Run "), Span("npm run te…", code = true)), words("Run `npm run te…"))
+        assertEquals(listOf(Block.Code("npm ci\nnpm run te…")), marksOf("```sh\nnpm ci\nnpm run te…"))
+        assertEquals(listOf(Triple(0, null, "one"), Triple(0, null, "tw…")), list("- one\n- tw…"))
+        for (t in listOf("2 ** 3 …", "Nothing open here…", "**not cut")) assertEquals(listOf(p(Span(t))), marksOf(t), t)
+    }
+
     @Test
     fun linksLeadToTheWebOnly() {
         assertEquals(listOf(Span("See "), Span("the PR", link = "https://example.com/1"), Span(" and "), Span("https://example.com/a", link = "https://example.com/a"), Span(".")), words("See [the PR](https://example.com/1) and https://example.com/a."))

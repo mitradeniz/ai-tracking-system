@@ -189,6 +189,9 @@ private fun markAt(text: String, i: Int, now: Span): Found? = when (text[i]) {
     else -> null
 }
 
+/** The computer shortens long texts and ends them so. A mark that was open there goes on to the end: what would close it is gone. */
+private fun cut(text: String) = text.endsWith('…')
+
 /** Closed by as many marks as opened it. */
 private fun code(text: String, i: Int, now: Span): Found? {
     val run = runAt(text, i)
@@ -203,7 +206,7 @@ private fun code(text: String, i: Int, now: Span): Found? {
         }
         at = text.indexOf('`', at + other)
     }
-    return null
+    return if (run < 3 && cut(text)) text.substring(i + run).let { Found(text.length, listOf(now.copy(text = it, code = true))) } else null
 }
 
 private fun ofWord(c: Char?) = c != null && (c.isLetterOrDigit() || c == '_')
@@ -213,6 +216,7 @@ private fun pair(text: String, i: Int, words: Boolean, now: Span): Found? {
     val mark = text[i]
     if (text.getOrNull(i + 1) != mark) return null
     val end = text.indexOf(mark, i + 2)
+    if (end < 0 && cut(text) && !text[i + 2].isWhitespace() && !(words && ofWord(text.getOrNull(i - 1)))) return Found(text.length, spans(text.substring(i + 2), now))
     if (end <= i + 2 || text.getOrNull(end + 1) != mark) return null
     if (text[i + 2].isWhitespace() || text[end - 1].isWhitespace()) return null
     if (words && (ofWord(text.getOrNull(i - 1)) || ofWord(text.getOrNull(end + 2)))) return null
