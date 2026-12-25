@@ -52,6 +52,7 @@ import com.aitrackingsystem.shared.accessKey
 import com.aitrackingsystem.shared.busyKey
 import com.aitrackingsystem.shared.called
 import com.aitrackingsystem.shared.confirm
+import com.aitrackingsystem.shared.confirmRemoval
 import com.aitrackingsystem.shared.epochMs
 import com.aitrackingsystem.shared.nowMillis
 import com.aitrackingsystem.shared.readBoard
