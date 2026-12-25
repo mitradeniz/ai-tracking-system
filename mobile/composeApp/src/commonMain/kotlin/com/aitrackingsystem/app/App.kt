@@ -71,7 +71,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
-enum class Place { Home, Projects, Project, Task, Info, Access, Chat, Settings }
+enum class Place { Home, Projects, Project, Task, Info, Access, Chat, Settings, Computers }
 
 /**
  * The app: pairing with a computer, then the eye with the projects on one side and the manager on the other.
@@ -192,7 +192,8 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
                 Place.Info -> if (project != null) InfoScreen(project, state, desk) else ProjectsScreen(state, desk)
                 Place.Access -> if (project != null) AccessScreen(project, state, desk) else ProjectsScreen(state, desk)
                 Place.Chat -> ChatScreen(project, state, model, talk)
-                Place.Settings -> SettingsScreen(state, model, settings, given.onLeft, given.alerts, given.keys) { back() }
+                Place.Settings -> SettingsScreen(state, model, settings, given.onLeft, given.alerts, given.keys, { go(Place.Computers) }) { back() }
+                Place.Computers -> ComputersScreen(state, model) { back() }
             }
         }
         // The keyboard takes the bar's place.

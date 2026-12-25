@@ -143,7 +143,7 @@ private fun Device(d: DeviceView, present: Presence?, free: Boolean, model: Phon
 
 /** Not by the dot's colour alone: the words say it too. */
 @Composable
-private fun PresenceLine(p: Presence) = Row(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+internal fun PresenceLine(p: Presence) = Row(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
     if (p.on) Dot(Look.current.colors.ringDone)
     val at = p.at
     if (p.on) Small(stringResource(Res.string.device_on), color = Look.current.colors.strong)

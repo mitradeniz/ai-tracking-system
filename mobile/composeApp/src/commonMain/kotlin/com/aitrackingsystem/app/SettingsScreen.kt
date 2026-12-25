@@ -48,7 +48,7 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (() -> Unit)?, alerts: Alerts?, keys: (() -> KeyPlaces)?, back: () -> Unit) = Scrolling(gap = 20) {
+fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (() -> Unit)?, alerts: Alerts?, keys: (() -> KeyPlaces)?, computers: () -> Unit = {}, back: () -> Unit) = Scrolling(gap = 20) {
     BackTo(stringResource(Res.string.back), back)
     Title(stringResource(Res.string.settings), 28.sp)
     val remove = @Composable { if (onLeft != null) Remove(model, state.strong?.stage == StrongView.Stage.On, goWithStrong(state), onLeft) }
@@ -84,6 +84,7 @@ fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (()
                 ),
             )
         }
+        LineButton(stringResource(Res.string.comp_open), Modifier.fillMaxWidth(), onClick = computers)
     }
     Section(stringResource(Res.string.set_computers)) {
         Panel {
