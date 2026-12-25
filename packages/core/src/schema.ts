@@ -84,6 +84,10 @@ export const SettingsSchema = z.object({
     .optional()
     .describe("Path of the main git repository, relative to this file. Its worktrees are scanned for report files."),
   language: z.enum(["en", "tr"]).optional(),
+  cowork: z
+    .boolean()
+    .optional()
+    .describe("When true, the ready tasks are shared out over all computers that have the project (cloud version)."),
 });
 
 export const TemplatesSchema = z.object({

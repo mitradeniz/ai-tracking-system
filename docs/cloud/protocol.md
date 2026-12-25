@@ -301,14 +301,14 @@ Together: the phone can change a chat's access up to the limit, and from then on
 
 ### Working together
 
-> Designed; built so far is only [how many at once on a computer](#how-many-at-once-on-a-computer). The rest comes in small steps ([below](#the-steps)).
+> Designed; built so far are [how many at once on a computer](#how-many-at-once-on-a-computer) and the rules, which nothing uses yet. The rest comes in small steps ([below](#the-steps)).
 
 Without this mode another computer gets a task only when no chat of the managing one can have it. With it, the ready tasks of a project are shared
 out over all its computers at the same time. The person turns it on for one project. **Off, everything is as described above**, to the letter.
 
 **The switch** is `settings.cowork: true` in the [plan](#the-plan), and is left out when it is off. So all computers of the project have the same, it is changed like any other field of the plan, and an
 older app keeps it without knowing it. It gives no computer and no chat a right: which chats run on a computer, with which access, whether they get tasks by themselves and how many at once is set
-there, as before. No command changes it, so a phone cannot.
+there, as before. No command changes it, so a phone cannot. While no other computer is trusted here, or the cloud is off, it changes nothing.
 
 **Who gives out.** Only the computer that manages the project, as ever, for its own chats and for the others. *One task, one computer* holds as it stands: what is sent is
 written down first (`sent.json`), what begins is on the hub before its chat starts, and nothing is sent twice. The mode only changes **which** task goes **where**. *Stop everything* does what it did: on the managing computer nothing is
@@ -335,7 +335,7 @@ holds back or brings late can make a task wait or go to the less free computer. 
 - **One of them names none**: it may touch anything. It does not run while a task of the project is at work on **another** computer. On the same computer it runs beside others, as without the mode. So the mode never puts such
   a task beside work that it would not have been beside before, and a plan without any paths is worked on by one computer at a time. The switch says how many tasks that is.
 
-A task is in the way from when it is given out until it is done: also while it waits for the person or for their approval, as its change is not in yet. One that names no paths only while its chat is at work on it: else one open question would stop every other computer. Two exceptions, so that nothing waits in a circle:
+A task is in the way from when it is given out until it is done: also while it waits for the person or for their approval, as its change is not in yet. One that names no paths only while its chat is at work on it, and not on a computer that is off: else one open question would stop every other computer. Two exceptions, so that nothing waits in a circle:
 
 - A task that its chat stopped until others are done is not in the way of those, nor of what they wait for.
 - When it goes on, it waits only for tasks at work, not for others that wait too.
@@ -370,7 +370,7 @@ Beside each project's own number there is one for the computer, over all its pro
 #### The steps
 
 1. How many at once on a computer, over all its projects: done.
-2. The rules in `packages/core`: whose way a task is in, which computer is freest, room for each computer.
+2. The rules (`packages/core/src/cowork.ts`): whose way a task is in, which computer is freest, room for each computer: done.
 3. The managing computer shares out by them, and the one that is asked looks at them again.
 4. The switch, and what the cards say. Only with this can the mode be turned on.
 

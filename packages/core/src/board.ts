@@ -1,3 +1,4 @@
+import { worksTogether } from "./cowork.ts";
 import { buildGraph, type TaskGraph } from "./graph.ts";
 import type { Agent, ProjectFile, Task, TaskIssue, TrackEvent } from "./schema.ts";
 
@@ -140,6 +141,8 @@ export interface AgentView {
   dispatchable: string[];
   /** The other computer this chat works on, or worked on last. Left out: this one, or none yet. */
   computer?: string;
+  /** The tasks it holds on other computers, by computer. Only while the computers work together (settings.cowork). */
+  there?: Record<string, string[]>;
 }
 
 export interface Board {
@@ -250,6 +253,10 @@ export function reduceEvents(tasks: Task[], events: TrackEvent[], requireApprova
   return runtime;
 }
 
+/** The more urgent task first. One going back to its chat comes before new work, so the chat finishes what it started. */
+export const byUrgency = (graph: TaskGraph) => (a: TaskView, b: TaskView): number =>
+  Number(Boolean(b.resumes)) - Number(Boolean(a.resumes)) || b.chain - a.chain || graph.order.indexOf(a.task.id) - graph.order.indexOf(b.task.id);
+
 export function computeBoard(project: ProjectFile, events: TrackEvent[]): Board {
   const graph = buildGraph(project.tasks);
   const runtime = reduceEvents(project.tasks, events, project.settings.requireApproval);
@@ -273,15 +280,27 @@ export function computeBoard(project: ProjectFile, events: TrackEvent[]): Board 
   // How many tasks each chat holds. A task parked until other tasks are done lets its chat take other
   // work meanwhile (the task it waits for may even be the same chat's); it comes back to that chat first.
   const holding = new Map<string, string[]>(project.agents.map((a) => [a.id, []]));
+  // While the computers work together, a chat has room on each for itself: here only what it holds here counts.
+  const together = worksTogether(project);
+  const there = new Map<string, Record<string, string[]>>();
   for (const t of project.tasks) {
     const r = runtime.get(t.id);
     if (r && HOLDING.includes(r.status) && !parked(r)) {
       const who = r.agent && holding.has(r.agent) ? r.agent : t.agent;
       holding.get(who)?.push(t.id);
+      if (together && r.computer !== undefined) {
+        const by = there.get(who) ?? {};
+        (by[r.computer] ??= []).push(t.id);
+        there.set(who, by);
+      }
     }
   }
+  const holdsHere = (agentId: string): string[] => {
+    const away = new Set(Object.values(there.get(agentId) ?? {}).flat());
+    return (holding.get(agentId) ?? []).filter((id) => !away.has(id));
+  };
   const hasRoom = (agentId: string) =>
-    (holding.get(agentId)?.length ?? 0) < (agentsById.get(agentId)?.maxParallel ?? 1);
+    holdsHere(agentId).length < (agentsById.get(agentId)?.maxParallel ?? 1);
 
   const statusOf = (id: string): BoardStatus => {
     const r = runtime.get(id);
@@ -344,7 +363,7 @@ export function computeBoard(project: ProjectFile, events: TrackEvent[]): Board 
       const holder = r.agent && agentsById.has(r.agent) ? r.agent : task.agent;
       status = "ready";
       candidates = hasRoom(holder) && !graph.cycle ? [holder] : [];
-      if (!candidates.length) reasons.push({ kind: "agent_busy", agent: holder, tasks: holding.get(holder) ?? [] });
+      if (!candidates.length) reasons.push({ kind: "agent_busy", agent: holder, tasks: holdsHere(holder) });
       dispatchable = candidates.length > 0;
       resumes = wait.tasks;
     } else if (wait?.state === "waiting") {
@@ -363,7 +382,7 @@ export function computeBoard(project: ProjectFile, events: TrackEvent[]): Board 
       );
       candidates = depsDone && !graph.cycle ? eligible.filter(hasRoom) : [];
       if (depsDone && candidates.length === 0) {
-        for (const a of eligible) reasons.push({ kind: "agent_busy", agent: a, tasks: holding.get(a) ?? [] });
+        for (const a of eligible) reasons.push({ kind: "agent_busy", agent: a, tasks: holdsHere(a) });
       }
       if (r.status === "failed") {
         status = "failed";
@@ -394,11 +413,7 @@ export function computeBoard(project: ProjectFile, events: TrackEvent[]): Board 
   });
 
   const byId = new Map(views.map((v) => [v.task.id, v]));
-  // A task going back to its chat comes before new work, so the chat finishes what it started.
-  const urgency = (a: TaskView, b: TaskView) =>
-    Number(Boolean(b.resumes)) - Number(Boolean(a.resumes)) ||
-    b.chain - a.chain ||
-    graph.order.indexOf(a.task.id) - graph.order.indexOf(b.task.id);
+  const urgency = byUrgency(graph);
 
   // Where a chat is: with a task it has now, else with the one it had last.
   const placeOf = (agentId: string): string | undefined => {
@@ -422,6 +437,7 @@ export function computeBoard(project: ProjectFile, events: TrackEvent[]): Board 
         .sort(urgency)
         .map((v) => v.task.id),
       ...(computer !== undefined && { computer }),
+      ...(there.has(agent.id) && { there: there.get(agent.id)! }),
     };
   });
 
