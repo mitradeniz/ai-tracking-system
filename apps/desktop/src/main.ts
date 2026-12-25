@@ -18,7 +18,7 @@ import {
 } from "electron";
 import { ensureAppKey, provenToken, startServer, type RunningServer } from "@aitrack/server";
 import { type Edition, EditionError, editionOf, firstProject, isAt, separateEnv, TEST_FLAG } from "./edition.ts";
-import { checkForUpdates, findRepo, readProgress, startUpdate } from "./updater.ts";
+import { checkForUpdates, findRepo, installedCommit, readProgress, startUpdate } from "./updater.ts";
 
 const edition = chooseEdition();
 const REPO_URL = "https://github.com/mitradeniz/ai-tracking-system";
@@ -349,14 +349,21 @@ function showMain(): BrowserWindow {
 /** Updates: check the clone the app was built from, and run the updater in the background. */
 function registerUpdates(): void {
   const repo = () => findRepo(edition.dataDir, app.isPackaged ? undefined : sourceDir);
+  const check = () =>
+    checkForUpdates({
+      repo: repo(),
+      platform: process.platform,
+      packaged: app.isPackaged,
+      installed: app.isPackaged ? installedCommit(edition.dataDir) : undefined,
+    });
   ipcMain.handle("aitrack:update-check", (event) => {
     if (!isOwnFrame(event)) return null;
-    return checkForUpdates({ repo: repo(), platform: process.platform, packaged: app.isPackaged });
+    return check();
   });
   ipcMain.handle("aitrack:update-progress", (event) => (isOwnFrame(event) ? readProgress(edition.dataDir) : null));
   ipcMain.handle("aitrack:update-run", async (event) => {
     if (!isOwnFrame(event)) return { ok: false, error: "forbidden" };
-    const info = await checkForUpdates({ repo: repo(), platform: process.platform, packaged: app.isPackaged });
+    const info = await check();
     if (info.state !== "available" || !info.repo) return { ok: false, error: info.reason ?? info.state };
     startUpdate(info.repo, edition.dataDir);
     return { ok: true };
