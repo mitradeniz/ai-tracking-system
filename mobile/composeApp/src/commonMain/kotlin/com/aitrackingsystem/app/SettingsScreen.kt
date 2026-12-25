@@ -51,6 +51,10 @@ import org.jetbrains.compose.resources.stringResource
 fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (() -> Unit)?, alerts: Alerts?, keys: (() -> KeyPlaces)?, back: () -> Unit) = Scrolling(gap = 20) {
     BackTo(stringResource(Res.string.back), back)
     Title(stringResource(Res.string.settings), 28.sp)
+    val remove = @Composable { if (onLeft != null) Remove(model, state.strong?.stage == StrongView.Stage.On, goWithStrong(state), onLeft) }
+    // The hub does not take this phone any more: nothing else here helps, and the eye's button for it leads here.
+    val out = state.away == Away.Refused
+    if (out) remove()
     if (alerts != null) Section(stringResource(Res.string.set_alerts)) { AlertsPanel(alerts, settings) }
     Section(stringResource(Res.string.set_look)) {
         OneOf(Look.entries, settings.look, { settings.choose(it) }) { look ->
@@ -100,7 +104,7 @@ fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (()
             Code(state.code, 15.sp)
         }
         KeysPanel(keys, state.strong?.stage)
-        if (onLeft != null) Remove(model, state.strong?.stage == StrongView.Stage.On, goWithStrong(state), onLeft)
+        if (!out) remove()
     }
 }
 

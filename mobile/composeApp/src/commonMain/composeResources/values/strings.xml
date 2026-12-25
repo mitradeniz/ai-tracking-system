@@ -98,6 +98,7 @@
     <string name="choice_strong">This gives the chat a right. It is answered on your computer only.</string>
     <string name="choice_write">These cannot be picked from the phone yet. Open the task and write your answer to the chat.</string>
     <string name="choice_computer">Answer it on your computer.</string>
+    <string name="choice_working">The chat is at work now. You can answer here when it pauses, or on your computer.</string>
     <string name="answer_taken">Your answer was taken</string>
     <string name="answer_write">Write your answer</string>
     <string name="manager_note">The manager's note</string>
