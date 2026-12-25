@@ -86,7 +86,7 @@ data class BoardTask(
 /** Why a computer does not take a ready task (AWAY_WHY in packages/core/src/computers.ts). */
 enum class AwayWhy(val wire: String) {
     Setup("setup"), Auto("auto"), Busy("busy"), Full("full"), Limit("limit"), Access("access"), Main("main"), Apart("apart"),
-    Failed("failed"), Asked("asked"), Sent("sent"), Off("off"), Refused("refused"), Old("old"), Hub("hub")
+    Failed("failed"), Load("load"), Paths("paths"), Asked("asked"), Sent("sent"), Off("off"), Refused("refused"), Old("old"), Hub("hub")
 }
 
 /** One computer that a ready task waits for. "why" null: a reason this version does not know. "until": epoch ms. */

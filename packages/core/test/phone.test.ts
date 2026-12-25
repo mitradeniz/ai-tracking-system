@@ -113,8 +113,7 @@ describe("what the phone reads (protocol/vectors/phone.json, Kotlin reads the sa
 
   it("says why a ready task waits for another computer, and names every reason for the phone", () => {
     // Kotlin reads the same list: a new reason fails there until the phone has words for it.
-    // The phone has no words of its own yet for the two of computers that work together: it says that the computer cannot take the task now.
-    expect(vectors.awayWhy).toEqual(AWAY_WHY.filter((w) => w !== "load" && w !== "paths"));
+    expect(vectors.awayWhy).toEqual(AWAY_WHY);
     expect(board.tasks.filter((t) => t.away).map((t) => [t.status, t.away!.length <= PHONE_LIMITS.away])).toEqual([["ready", true]]);
     for (const why of AWAY_WHY) expect(readPhoneBoard({ ...vectors.older, tasks: [{ id: "T-1", title: "x", status: "ready", away: [{ why }] }] })!.tasks[0]!.away).toEqual([{ why }]);
   });
