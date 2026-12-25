@@ -4377,6 +4377,50 @@ details.advanced[open] {
   font-size: 13px;
 }
 
+/* What the manager says: its label, and the first words beside it. */
+.manager-says .md {
+  display: contents;
+}
+
+.manager-says .md > p:first-child {
+  display: inline;
+}
+
+.manager-says .md > p:first-child + * {
+  margin-top: 6px;
+}
+
+.manager-says .md p,
+.manager-says .md ul,
+.manager-says .md ol,
+.manager-says .md blockquote {
+  white-space: normal;
+  margin-bottom: 6px;
+}
+
+.manager-says .md > :last-child {
+  margin-bottom: 0;
+}
+
+.manager-says .md li > ul,
+.manager-says .md li > ol {
+  margin-bottom: 0;
+}
+
+/* A wide table scrolls: its words are not cut to fit. */
+.manager-says .md-table {
+  overflow-wrap: break-word;
+}
+
+/* The eye has colors of its own, whatever the app's are: code, lines and quotes go by its text. */
+.eye-holo .manager-says {
+  --glass-2: color-mix(in srgb, currentColor 9%, transparent);
+  --glass-3: color-mix(in srgb, currentColor 14%, transparent);
+  --edge: color-mix(in srgb, currentColor 25%, transparent);
+  --edge-strong: color-mix(in srgb, currentColor 45%, transparent);
+  --muted: color-mix(in srgb, currentColor 80%, transparent);
+}
+
 .report-note {
   display: flex;
   flex-wrap: wrap;

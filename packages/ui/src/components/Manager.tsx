@@ -12,6 +12,7 @@ import { waitingForYou } from "../waiting.ts";
 import { SettingsChanges } from "./SettingsChanges.tsx";
 import { ACTIONS, NotDone, Skipped } from "./ManagerNotDone.tsx";
 import { MessageImage } from "./ManagerChat.tsx";
+import { ManagerSays } from "./Markdown.tsx";
 import { ManagerLook, RunTrail, runErrorText } from "./ManagerLook.tsx";
 
 
@@ -243,7 +244,7 @@ function ApprovalEntry({
   );
 }
 
-function RunEntry({ run, projectKey, lang, onOpenTask }: { run: ManagerRun; projectKey: string; lang: string; onOpenTask?: (id: string) => void }) {
+export function RunEntry({ run, projectKey, lang, onOpenTask }: { run: ManagerRun; projectKey: string; lang: string; onOpenTask?: (id: string) => void }) {
   const { t } = useI18n();
   return (
     <div className={`mgr-run mgr-${run.state}`}>
@@ -272,13 +273,9 @@ function RunEntry({ run, projectKey, lang, onOpenTask }: { run: ManagerRun; proj
           )}
         </div>
       )}
-      {run.reply && (
-        <div className="small mgr-said">
-          <strong>{t("mgr_reply")}:</strong> {run.reply}
-        </div>
-      )}
+      {run.reply && <ManagerSays label={t("mgr_reply")} text={run.reply} className="small" />}
       {run.reply && <NotDone run={run} />}
-      {run.summary && <div className="small">{run.summary}</div>}
+      {run.summary && <ManagerSays text={run.summary} className="small" />}
       {!run.reply && <Skipped n={run.actions.filter((a) => a.skipped === "person").length} />}
       {run.error && <div className={run.state === "stopped" ? "small muted" : "error small"}>{runErrorText(run, t)}</div>}
       <RunTrail run={run} />

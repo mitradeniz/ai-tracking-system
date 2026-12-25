@@ -5,6 +5,7 @@ import { MAX_IMAGES, prepareImage, readImage } from "../images.ts";
 import { useI18n } from "../i18n.ts";
 import { askedOfManager, localError, managerTalks, type Talk } from "../model.ts";
 import { NotDone } from "./ManagerNotDone.tsx";
+import { ManagerSays } from "./Markdown.tsx";
 import { LONG_LOOK_MS, lookMinutes, runErrorText, sendAndAnswer } from "./ManagerLook.tsx";
 
 interface Attached {
@@ -373,25 +374,29 @@ export function ManagerChat({ projectKey, state, now, line }: { projectKey: stri
   );
 }
 
-function Answer({ talk }: { talk: Talk }) {
+export function Answer({ talk }: { talk: Talk }) {
   const { t } = useI18n();
   const run = (talk.run ?? talk.last)!;
   const said = run.reply ?? run.summary;
   return (
     <>
       <div className="holo-answer">
-        <p>
-          <b>{t("eye_managerSays")}:</b>{" "}
-          {run.state === "running" ? (
-            <span className="holo-thinking">{t("eye_thinking")}</span>
-          ) : run.state === "failed" ? (
-            <span className="holo-err">{runErrorText(run, t)}</span>
-          ) : run.state === "stopped" ? (
-            <span className="holo-stopped">{runErrorText(run, t)}</span>
-          ) : (
-            (said ?? "—")
-          )}
-        </p>
+        {run.state === "done" && said ? (
+          <ManagerSays label={t("eye_managerSays")} text={said} />
+        ) : (
+          <p>
+            <b>{t("eye_managerSays")}:</b>{" "}
+            {run.state === "running" ? (
+              <span className="holo-thinking">{t("eye_thinking")}</span>
+            ) : run.state === "failed" ? (
+              <span className="holo-err">{runErrorText(run, t)}</span>
+            ) : run.state === "stopped" ? (
+              <span className="holo-stopped">{runErrorText(run, t)}</span>
+            ) : (
+              "—"
+            )}
+          </p>
+        )}
         {run.state === "done" && said && (
           <div className="chat-tools">
             <CopyButton text={said} />

@@ -9,6 +9,23 @@ export function Markdown({ text, className = "" }: { text: string; className?: s
   return <div className={`md ${className}`}>{blocks(text.replace(/\r\n?/g, "\n"))}</div>;
 }
 
+/** The words of a message without the marks for bold, code, headings, lists and quotes: for the one line that stands for it. */
+export function plainLine(text: string): string {
+  return text
+    .replace(/^\s*(#{1,6}|>|[-*+])\s+/gm, "")
+    .replace(/\*\*([^*]+?)\*\*/g, "$1")
+    .replace(/`+([^`]+)`+/g, "$1");
+}
+
+/** What the manager says, after its label when there is one: on the same line when it begins with plain words. */
+export function ManagerSays({ label, text, className = "" }: { label?: string; text: string; className?: string }) {
+  return (
+    <div className={`manager-says ${className}`}>
+      {label && <b>{label}:</b>} <Markdown text={text} />
+    </div>
+  );
+}
+
 /** A chat's message without the aitrack-report it ends with, and that report's text when there is one. */
 export function splitReport(text: string): { text: string; report: string | null } {
   const fence = /```aitrack-report\s*\n([\s\S]*?)```/g;
@@ -69,6 +86,8 @@ function jsonObjects(text: string): Array<{ start: number; end: number; value: R
   return out;
 }
 
+/** Opens a block of code: what stands after the marks says the language and more, but closes nothing in the same line. */
+const FENCE = /^\s*(`{3,}(?!.*`)|~{3,})/;
 const LIST = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
 const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
@@ -95,7 +114,7 @@ function blocks(text: string): ReactNode[] {
       continue;
     }
     // Fenced code.
-    const fence = /^\s*(```+|~~~+)\s*([\w-]*)\s*$/.exec(line);
+    const fence = FENCE.exec(line);
     if (fence) {
       const body: string[] = [];
       i++;
@@ -158,11 +177,11 @@ function blocks(text: string): ReactNode[] {
       continue;
     }
     if (LIST.test(line)) {
-      const items: Array<{ indent: number; ordered: boolean; text: string }> = [];
+      const items: Item[] = [];
       while (i < lines.length) {
         const m = LIST.exec(lines[i]!);
         if (m) {
-          items.push({ indent: m[1]!.replace(/\t/g, "  ").length, ordered: /\d/.test(m[2]!), text: m[3]! });
+          items.push({ indent: m[1]!.replace(/\t/g, "  ").length, ...(/\d/.test(m[2]!) && { number: parseInt(m[2]!, 10) }), text: m[3]! });
           i++;
         } else if (lines[i]!.trim() && /^\s{2,}/.test(lines[i]!) && items.length > 0) {
           // A wrapped line of the item above.
@@ -174,13 +193,15 @@ function blocks(text: string): ReactNode[] {
       continue;
     }
     // A paragraph: lines until a blank line or another block. Line breaks are kept, as in a chat.
-    const para: string[] = [];
+    // Its first line is always taken: whatever it looks like, no other block has taken it.
+    const para: string[] = [lines[i++]!];
     while (
       i < lines.length &&
       lines[i]!.trim() &&
       !LIST.test(lines[i]!) &&
       !HEADING.test(lines[i]!) &&
-      !/^\s*(```|~~~|>)/.test(lines[i]!) &&
+      !FENCE.test(lines[i]!) &&
+      !/^\s*>/.test(lines[i]!) &&
       !(lines[i]!.includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1]!))
     ) {
       para.push(lines[i++]!);
@@ -199,10 +220,17 @@ function withBreaks(lines: string[]): ReactNode[] {
   ));
 }
 
+interface Item {
+  indent: number;
+  /** As it was written, in a numbered list. */
+  number?: number;
+  text: string;
+}
+
 /** Nested lists by indentation. */
-function list(items: Array<{ indent: number; ordered: boolean; text: string }>): ReactNode {
+function list(items: Item[]): ReactNode {
   const base = items[0]?.indent ?? 0;
-  const ordered = items[0]?.ordered ?? false;
+  const first = items[0]?.number;
   const nodes: ReactNode[] = [];
   let n = 0;
   while (n < items.length) {
@@ -217,7 +245,8 @@ function list(items: Array<{ indent: number; ordered: boolean; text: string }>):
       </li>,
     );
   }
-  return ordered ? <ol>{nodes}</ol> : <ul>{nodes}</ul>;
+  // With an empty line between its items each is a list of its own, and goes on with its number.
+  return first !== undefined ? <ol start={first}>{nodes}</ol> : <ul>{nodes}</ul>;
 }
 
 const INLINE =

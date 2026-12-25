@@ -8,6 +8,7 @@ import { readJson, usePref, usePrefsTick } from "../prefs.ts";
 import { waitingForYou } from "../waiting.ts";
 import { useNow } from "./Info.tsx";
 import { Skipped } from "./ManagerNotDone.tsx";
+import { ManagerSays, plainLine } from "./Markdown.tsx";
 import { ManagerChat } from "./ManagerChat.tsx";
 import { ManagerLook } from "./ManagerLook.tsx";
 import { HandBack, HandBackAll, tasksWithPerson } from "./PersonControl.tsx";
@@ -551,16 +552,14 @@ export function ManagerEye({
                       <>
                         <span className="holo-ask">?</span>
                         <span className="holo-what">
-                          {w.task && <b>{w.task}</b>} {clip(w.message ?? w.problems[0]?.title ?? w.what ?? "", 90)}
+                          {w.task && <b>{w.task}</b>} {clip((w.message && plainLine(w.message)) ?? w.problems[0]?.title ?? w.what ?? "", 90)}
                         </span>
                       </>
                     }
                     more={
                       <>
                         {w.message && (
-                          <p className="holo-quote">
-                            <strong>{t("eye_managerSays")}:</strong> {w.message}
-                          </p>
+                          <ManagerSays label={t("eye_managerSays")} text={w.message} className="holo-quote" />
                         )}
                         {w.task && (
                           <div className="holo-answer-box">
@@ -839,14 +838,14 @@ export function ManagerEye({
                   <>
                     <span className="holo-what">
                       {t("eye_lastRun", { ago: ago(lastRun.startedAt, now, lang) })}
-                      {lastRun.summary ? ` — ${clip(lastRun.summary, 60)}` : ""}
+                      {lastRun.summary ? ` — ${clip(plainLine(lastRun.summary), 60)}` : ""}
                     </span>
                     {forYou > 0 && <span className="holo-foryou">{t("eye_forYou", { n: forYou })}</span>}
                   </>
                 }
                 more={
                   <>
-                    {lastRun.summary && <p className="holo-quote">{lastRun.summary}</p>}
+                    {lastRun.summary && <ManagerSays text={lastRun.summary} className="holo-quote" />}
                     {!lastRun.message && <Skipped n={lastRun.actions.filter((a) => a.skipped === "person").length} className="holo-quote" />}
                     {lastRun.forYou.length > 0 && (
                       <>
