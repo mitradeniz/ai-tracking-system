@@ -2,6 +2,7 @@ package com.aitrackingsystem.app
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +29,7 @@ import com.aitrackingsystem.shared.Waiting
 import com.aitrackingsystem.shared.WaitingKind
 import com.aitrackingsystem.shared.busyKey
 import com.aitrackingsystem.shared.parts
+import com.aitrackingsystem.shared.plainLine
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -51,7 +53,8 @@ fun WaitingCard(view: ProjectView, waiting: Waiting, state: UiState, desk: Desk)
         if (waiting.question == null) task?.let { Text(it.title, color = c.strong, fontSize = 16.sp) }
         Said(waiting)
         Choices(view, waiting, task, state, desk)
-        Row(Modifier.fillMaxWidth(), if (task?.can("task.handBack") == true) Arrangement.SpaceBetween else Arrangement.End) {
+        // One below the other when both do not fit, as in large type.
+        FlowRow(Modifier.fillMaxWidth(), if (task?.can("task.handBack") == true) Arrangement.SpaceBetween else Arrangement.End) {
             if (task?.can("task.handBack") == true) PlainButton(stringResource(Res.string.task_hand_back), enabled = free(view, waiting, "task.handBack", state)) { desk.act(view.id, waiting.task, "task.handBack") }
             if (task != null) PlainButton(stringResource(Res.string.task_open)) { desk.open(view.id, waiting.task) }
         }
@@ -99,17 +102,26 @@ private fun asker(view: ProjectView, w: Waiting): String {
     return stringResource(askWords(w.kind), who)
 }
 
+/**
+ * Shown letter for letter. What asks for a right may have the command itself in it, where such marks are a part of what
+ * is allowed; and a sign-in is the program's own line.
+ */
+private val Waiting.exact get() = strong || need != null || kind == WaitingKind.Approval || kind == WaitingKind.SignIn
+
+/** Its words where there is room for a line only: a notification, a row of the project's page. */
+internal fun Waiting?.line(text: String): String = if (this?.exact == true) text else plainLine(text)
+
 /** Everything to read before it is answered. */
 @Composable
 private fun Said(w: Waiting) {
     for (part in w.parts()) when (part) {
         Part.Need -> w.need?.let { Small(stringResource(needWords(it))) }
         Part.Question -> Question(w)
-        Part.Detail -> w.detail?.let { Text(it, fontSize = 14.sp) }
+        Part.Detail -> w.detail?.let { if (w.exact) Text(it, fontSize = 14.sp) else Marked(it, fontSize = 14.sp) }
         Part.Note -> w.note?.let {
             Column {
                 Small(stringResource(Res.string.manager_note))
-                Text(it, fontSize = 14.sp)
+                Marked(it, fontSize = 14.sp)
             }
         }
     }
@@ -142,7 +154,10 @@ fun whatWords(kind: WaitingKind) = when (kind) {
 @Composable
 private fun Question(w: Waiting) {
     val c = Look.current.colors
-    if (w.question != null) Text(reasonText(w.question!!), color = c.strong, fontSize = if (w.kind == WaitingKind.SignIn) 15.sp else 16.sp) else Text(stringResource(whatWords(w.kind)))
+    val question = w.question
+    if (question == null) Text(stringResource(whatWords(w.kind)))
+    else if (w.exact) Text(reasonText(question), color = c.strong, fontSize = if (w.kind == WaitingKind.SignIn) 15.sp else 16.sp)
+    else Reasoned(question, c.strong)
     // There it is the program's own line, which does not say where: nobody signs in on the phone.
     if (w.question != null && w.kind == WaitingKind.SignIn) Small(stringResource(whatWords(w.kind)))
 }

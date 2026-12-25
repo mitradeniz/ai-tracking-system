@@ -12,7 +12,10 @@ import androidx.compose.runtime.setValue
 import com.aitrackingsystem.shared.Access
 import com.aitrackingsystem.shared.Attached
 import com.aitrackingsystem.shared.Biometry
+import com.aitrackingsystem.shared.BoardChat
 import com.aitrackingsystem.shared.BoardDoc
+import com.aitrackingsystem.shared.BoardTask
+import com.aitrackingsystem.shared.Choice
 import com.aitrackingsystem.shared.Clock
 import com.aitrackingsystem.shared.Confirm
 import com.aitrackingsystem.shared.DeviceView
@@ -43,11 +46,13 @@ import com.aitrackingsystem.shared.Say
 import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.Waiting
+import com.aitrackingsystem.shared.WaitingKind
 import com.aitrackingsystem.shared.Writing
 import com.aitrackingsystem.shared.accessKey
 import com.aitrackingsystem.shared.busyKey
 import com.aitrackingsystem.shared.called
 import com.aitrackingsystem.shared.confirm
+import com.aitrackingsystem.shared.confirmRemoval
 import com.aitrackingsystem.shared.epochMs
 import com.aitrackingsystem.shared.nowMillis
 import com.aitrackingsystem.shared.readBoard
@@ -80,7 +85,7 @@ class ExampleActivity : ComponentActivity() {
         val reader = Reader()
         // The system's real dialog, with a key of the example's own that nobody trusts.
         val finger = KeystorePersonKey(this, reader, { wasRead(settings) }, "aitrack-example-person") { personWords(it, settings) }
-        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"), asked("long") != null, asked("access") != "off", finger, asked("info") ?: "doc", asked("refresh"))
+        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"), asked("long") != null, asked("access") != "off", finger, asked("info") ?: "doc", asked("refresh"), asked("projects") != null)
         val drafts = Drafts()
         // --es alerts all|missing: with the notifications' part, everything in place or not.
         val alerts = asked("alerts")?.let { ExampleAlerts(settings, it == "all") }
@@ -106,9 +111,10 @@ private class ExampleAlerts(private val settings: Settings, all: Boolean) : Aler
 /**
  * "strong": none|notsetup|off|waiting|on|doubt|gone, the key that asks for a fingerprint. "clock": ahead|behind, the phone's is wrong.
  * "info": doc|empty|newer|broken|none, what came about what the project is made of. "refresh": why collecting it again fails (a name of Say).
+ * "many": projects of every sort beside it: a large one, one without a task, one where all is done, one whose board has not come.
  * "access" false: the computer takes no change of a chat's access. "long": the permission is for a command, and the devices have names, that the system's dialog has no room for.
  */
-private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?, private val long: Boolean, access: Boolean, private val finger: PersonKey, info: String, private val refresh: String?) : Phone {
+private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?, private val long: Boolean, access: Boolean, private val finger: PersonKey, info: String, private val refresh: String?, many: Boolean) : Phone {
     override val state: MutableStateFlow<UiState>
 
     init {
@@ -120,6 +126,8 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
         val last = (written.tasks.mapNotNull { t -> t.at?.let(::epochMs) } + written.waiting.orEmpty().map { it.since }).maxOrNull() ?: now
         val moved = iso.replace(example.toString()) { Instant.fromEpochMilliseconds(epochMs(it.value)!! - last + now - 4 * 60_000).toString() }
         val board = readBoard(Json.parseToJsonElement(moved))!!.let { b -> if (access) b else b.copy(chats = b.chats.map { it.copy(changes = false) }) }
+            // One chat writes with all that a chat's words may have in them.
+            .let { b -> b.copy(tasks = b.tasks.map { if (it.id == "T-06") it.copy(last = LAST) else it }, waiting = b.waiting?.map { if (it.task == "T-06") it.copy(detail = DETAIL) else it }) }
         val made = when (info) {
             "none" -> null
             "broken" -> InfoDoc(broken = true)
@@ -130,7 +138,24 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
         val calm = readBoard(Json.parseToJsonElement("""{"v":1,"waiting":[],"tasks":[{"id":"N-01","title":"Taslak","status":"done"},{"id":"N-02","title":"Kapak","status":"in_progress","agent":"claude-a","can":[]},{"id":"N-03","title":"Baskı","status":"waiting","can":[]}]}"""))!!
         val projects = listOf(view("landing-page", board.project?.name ?: "Landing page", board, false, "Mac mini"), view("notes", "Notlar", calm, true, "MacBook"))
         state = MutableStateFlow(
-            UiState(UiState.Stage.Ready, "https://hub.example", "Pixel", "", if (which == "board") projects else projects.take(1), link = if (away == "hub") Link.Lost else Link.Live, clock = Clock.entries.find { it.name.equals(clock, ignoreCase = true) } ?: Clock.Right, seen = now - if (away == null) 0 else 7_200_000, strong = strong?.let(::strongOf), devices = others),
+            UiState(UiState.Stage.Ready, "https://hub.example", "Pixel", "", if (which != "board") projects.take(1) else if (many) projects + sorts(now) else projects, link = if (away == "hub") Link.Lost else Link.Live, clock = Clock.entries.find { it.name.equals(clock, ignoreCase = true) } ?: Clock.Right, seen = now - if (away == null) 0 else 7_200_000, strong = strong?.let(::strongOf), devices = others),
+        )
+    }
+
+    private fun sorts(now: Long): List<ProjectView> {
+        fun at(minutes: Int) = Instant.fromEpochMilliseconds(now - minutes * 60_000L).toString()
+        fun task(n: Int, status: String, title: String = "Örnek iş $n") = BoardTask("T-$n", title, status, agent = "claude-a", at = at((151 - n) * 47), can = emptySet())
+        fun of(id: String, name: String, tasks: List<BoardTask>, waiting: List<Waiting> = emptyList()) =
+            ProjectView(id, name, BoardDoc(chats = listOf(BoardChat("claude-a", "Arayüz")), tasks = tasks, waiting = waiting), ManagerDoc(enabled = true), id, "Mac mini", now - 120_000, on = true)
+        val large = List(128) { task(it + 1, "done") } + listOf(
+            task(129, "in_progress", "Fiyat kartlarını hizala"), task(130, "in_progress", "Kayıt formunu bağla"), task(133, "review", "Yazıları düzelt"),
+            task(131, "blocked", "Fiyat sayfası").copy(can = setOf("task.answer", "task.reply", "task.handBack")), task(132, "blocked", "Alan adı kaydı").copy(reason = "Alan adı kaydı bekleniyor"),
+        ) + List(17) { task(134 + it, if (it == 3) "ready" else "waiting") }
+        return listOf(
+            of("shop", "Örnek: mağaza", large, listOf(Waiting("aaaaaaaaaaaaaaaaaaaaaaaa", "T-131", WaitingKind.Decision, "claude-a", now - 600_000, "Fiyat sayfasında yıllık plan da görünsün mü?", choices = listOf(Choice("Evet", recommended = true), Choice("Hayır")), text = true))),
+            of("empty", "Örnek: yeni proje", emptyList()),
+            of("papers", "Örnek: belgeler", List(20) { task(it + 1, "done") }),
+            ProjectView("later", "Örnek: henüz gelmedi", on = true),
         )
     }
 
@@ -194,7 +219,7 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
             log = listOf(
                 run("r3", "running", 1, PersonMessage("m3", "Yeni kapak görseli bu. Yazı üstünde okunuyor mu?", at(1), listOf("img-cover.png"))),
                 run("r2", "stopped", 12, PersonMessage("m2", "Renkleri de gözden geçir.", at(12))),
-                run("r1", "done", 30, PersonMessage("m1", "Bugün ne bitti?", at(30)), "İki iş bitti: başlık bölümü ve iletişim formu. Fiyat tablosu gözden geçiriliyor."),
+                run("r1", "done", 30, PersonMessage("m1", "Bugün ne bitti?", at(30)), ANSWER),
             ),
         )
     }
@@ -262,6 +287,8 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
     override suspend fun letIn(device: Newcomer) = confirmed(device.confirm()) && play(STRONG_KEY, Say.DeviceIn, Earlier("device.in", device.name, null, nowMillis())) { it.copy(devices = it.devices + DeviceView(device.kid, device.name, device.code, device.computer, device.strong)) }
     override suspend fun takeOut(device: DeviceView) = confirmed(device.confirm()) && play(STRONG_KEY, Say.DeviceOut, Earlier("device.out", device.name, null, nowMillis())) { it.copy(devices = it.devices - device - device.along.toSet()) }
 
+    override suspend fun removeProject(project: String) = confirmed(state.value.projects.first { it.id == project }.confirmRemoval()) && play(STRONG_KEY, Say.ProjectOut, of("project.out", project)) { s -> s.copy(projects = s.projects.filter { it.id != project }) }
+
     override suspend fun leave(hereOnly: Boolean) = false
     override fun register(url: String, name: String, computerCode: String) = Unit
     override fun cancelPairing() = Unit
@@ -269,3 +296,47 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
     override fun select(project: String?) = state.update { it.copy(selected = project) }
     override fun dismissNotice(notice: Notice?) = state.update { it.copy(notices = if (notice == null) emptyList() else it.notices - notice) }
 }
+
+/** An answer with all that the manager's answers may have in them. */
+private val ANSWER = """
+## Bugün bitenler
+**İki iş bitti**, fiyat tablosu *gözden geçiriliyor*:
+
+1. **T-04 Başlık bölümü**: `Hero.tsx` yenilendi
+   - telefonda iki satır
+   - kapak görseli ~~eski~~ yeni
+2. **T-06 İletişim formu**: denemek için
+
+   ```sh
+   npm ci
+   npm run test -- --project landing-page --reporter verbose
+   ```
+3. Ayrıntısı [PR 12](https://example.com/pr/12) içinde
+
+> Fiyatlar **aylık** mı görünsün, yıllık mı?
+> - Bence aylık
+
+| Görev | Durum | Kimde |
+|---|---|---|
+| T-07 Fiyat tablosu | gözden geçiriliyor, iki not yazıldı | Claude A |
+| T-08 Alt bölüm | hazır | Codex A |
+
+---
+Çok uzun bir yol: `apps/web/src/components/pricing/PricingTableWithMonthlyAndYearlySwitch.tsx`
+""".trim()
+
+/** What a chat wrote last, cut as the computer cuts it. */
+private val LAST = """
+**Form sahte API ile çalışıyor.** Bu turda:
+
+- `SignupForm.tsx` hata yazısını gösteriyor
+- *Boş e-posta* uyarısı eklendi
+  - iki dilde
+
+```sh
+npm run test -- --project landing-page --reporter verbose
+```
+Sırada: **mobil düzen ve gönder düğmesinin bekleme hâ…
+""".trim()
+
+private val DETAIL = "Tasarım değişkenlerinde **ikisi de** var:\n\n- `--color-warning` turuncu\n- `--color-danger` kırmızı\n\nDüğme turuncu olduğu için ben **kırmızıyı** öneriyorum."

@@ -80,6 +80,10 @@ export async function cloudCommand(args: string[]): Promise<void> {
       out(`Hub: ${v.hub}${v.enabled ? "" : " — off"}${v.error ? ` — ${v.error}` : ""}`);
       if (v.clockOff !== undefined) out(`This computer's clock is ${Math.round(Math.abs(v.clockOff) / 60_000)} min ${v.clockOff > 0 ? "ahead of" : "behind"} the hub's: commands are refused until it is right. Let the system set the date and time automatically.`);
       if (v.kid) out(`This computer: ${v.kid} (${v.name}), code ${v.code}`);
+      if (v.waitsUntil !== undefined) {
+        const left = Math.ceil((v.waitsUntil - Date.now()) / 60_000);
+        out(left > 0 ? `It waits for approval, for ${left} more min.` : "Nobody approved it in time, so its registration ran out. Register it again: aitrack cloud init with the same --hub and --name");
+      }
       out(`Other devices reach at most this access here: ${v.access}${v.main ? "; your main computer" : ""}`);
       out(`Its keys: ${v.keys === "keychain" ? "in this Mac's Keychain" : "in a file only this user can read"}`);
       if (v.trustBroken) out("The list of trusted devices is damaged and cannot be read: nobody is trusted now. For each device you still use: aitrack cloud trust <the code on its screen>. The damaged file is kept.");
@@ -93,8 +97,9 @@ export async function cloudCommand(args: string[]): Promise<void> {
       if (v.error) throw new Error(v.error);
       for (const d of v.devices ?? []) {
         // Its code is not printed: it has to come from the device's own screen.
-        const note = d.me ? "  this computer" : d.trusted ? `  trusted here as ${d.trusted.name}` : d.state === "pending" ? "  waits: approve it with the code on its screen" : d.state === "active" ? "  not trusted here" : "";
-        out(`${d.kid}  ${d.state.padEnd(8)} ${d.kind.padEnd(8)} ${d.name}${note}`);
+        const note = d.me ? "  this computer" : d.trusted ? `  trusted here as ${d.trusted.name}` : d.state === "pending" ? (d.pairUntil !== undefined && d.pairUntil <= Date.now() ? "  its registration ran out: connect again on that device, then approve it" : "  waits: approve it with the code on its screen") : d.state === "active" ? "  not trusted here" : "";
+        const seen = d.online === undefined ? "" : d.online ? "  connected" : `  last seen: ${d.seenAt === undefined ? "not known yet" : new Date(d.seenAt).toLocaleString()}`;
+        out(`${d.kid}  ${d.state.padEnd(8)} ${d.kind.padEnd(8)} ${d.name}${note}${seen}`);
       }
       return;
     }

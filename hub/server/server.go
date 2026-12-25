@@ -239,6 +239,7 @@ type Server struct {
 	now   func() time.Time
 
 	savingLeases sync.Mutex
+	savingSeen   sync.Mutex
 	later        sync.WaitGroup // what goes on after its request is answered
 	// registering: one device after another, so that the setup code makes one owner, and the counts are right.
 	registering sync.Mutex
@@ -254,8 +255,11 @@ type Server struct {
 	commands   map[string]*command
 	leases     map[string]*Lease
 	streams    map[string]map[*subscriber]struct{}
-	opened     int64 // streams so far
-	posted     int64 // commands so far
+	opened     int64            // streams so far
+	seen       map[string]int64 // when each device was there last, in milliseconds (seen.go)
+	seenSaved  time.Time
+	statuses   map[string]map[string]envelope.Envelope // how each computer is doing, by it and by whom it is for (status.go)
+	posted     int64                                   // commands so far
 	stall      time.Duration
 	limits     *limiter
 	unsaid     map[string]int // entries left out of the log, by device and action
@@ -282,10 +286,12 @@ func New(cfg Config) (*Server, error) {
 		sessions:    map[string]session{}, requests: map[*request]struct{}{}, challenges: map[string]challenge{},
 		authSeen: envelope.NewNonceCache(100_000), cmdSeen: envelope.NewNonceCache(100_000),
 		commands: map[string]*command{}, leases: map[string]*Lease{}, streams: map[string]map[*subscriber]struct{}{},
+		seen: map[string]int64{}, statuses: map[string]map[string]envelope.Envelope{},
 		limits: newLimiter(), unsaid: map[string]int{}, stall: streamStall,
 	}
 	store.SweepFiles(s.now())
 	s.loadLeases()
+	s.loadSeen()
 	if store.CountActive() == 0 {
 		s.setupCode = cfg.SetupCode
 		if s.setupCode == "" {
@@ -302,6 +308,7 @@ func New(cfg Config) (*Server, error) {
 // Close waits for what still goes on and closes the store.
 func (s *Server) Close() {
 	s.later.Wait()
+	s.SaveSeen()
 	s.store.Close()
 }
 
@@ -321,6 +328,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/devices/revoke", s.authed(s.revoke))
 	mux.HandleFunc("GET /v1/projects", s.authed(s.listProjects))
 	mux.HandleFunc("PUT /v1/projects/{project}", s.authed(s.putProject))
+	mux.HandleFunc("POST /v1/projects/remove", s.authed(s.removeProject))
 	mux.HandleFunc("POST /v1/projects/{project}/events", s.authed(s.postEvents))
 	mux.HandleFunc("GET /v1/projects/{project}/events", s.authed(s.getEvents))
 	mux.HandleFunc("GET /v1/projects/{project}/docs/{name}", s.authed(s.getDoc))
@@ -337,6 +345,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/commands", s.authed(s.postCommand))
 	mux.HandleFunc("GET /v1/commands/{jti}", s.authed(s.getCommand))
 	mux.HandleFunc("POST /v1/commands/{jti}/result", s.authed(s.postResult))
+	mux.HandleFunc("PUT /v1/status", s.authed(s.putStatus))
+	mux.HandleFunc("GET /v1/status", s.authed(s.getStatus))
 	mux.HandleFunc("GET /v1/stream", s.authed(s.stream))
 	return s.headers(mux)
 }
@@ -461,6 +471,7 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, string)) http
 			fail(w, http.StatusTooManyRequests, "too many requests")
 			return
 		}
+		s.saw(sess.kid)
 		h(w, r, sess.kid)
 	}
 }
@@ -879,7 +890,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ string) {
 }
 
 func (s *Server) listDevices(w http.ResponseWriter, r *http.Request, _ string) {
-	s.sendList(w, r, "devices", s.store.Devices())
+	s.sendList(w, r, "devices", s.listedDevices())
 }
 
 type trustBody struct {
@@ -899,7 +910,7 @@ func (s *Server) mayChange(w http.ResponseWriter, r *http.Request, kid, what str
 		return true
 	}
 	s.auditOften(r, kid, what+" refused: not a computer, and its key does not ask for the person", nil)
-	fail(w, http.StatusForbidden, "only a computer, or a key that asks for the person (Face ID, fingerprint), can approve or revoke other devices")
+	fail(w, http.StatusForbidden, "only a computer, or a key that asks for the person (Face ID, fingerprint), can approve or revoke other devices, or remove a project")
 	return false
 }
 
@@ -1042,6 +1053,7 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 	}
 	s.endRequests(requestOf(r), func(q *request) bool { return gone[q.kid] })
 	s.dropCommandsOf(gone)
+	s.dropStatusesOf(gone)
 	s.mu.Unlock()
 	// The others hear of it before anything else is written.
 	for k := range gone {
@@ -1118,6 +1130,80 @@ func (s *Server) putProject(w http.ResponseWriter, r *http.Request, kid string) 
 		s.audit(r, kid, "created a project", map[string]any{"project": id})
 	}
 	send(w, status, map[string]any{"project": p})
+}
+
+// removeProject deletes a project that no computer shares any more. As with taking a device out, a session is not
+// enough: it is signed for this alone, by a computer or a key that asks for the person, and for this hub.
+func (s *Server) removeProject(w http.ResponseWriter, r *http.Request, kid string) {
+	var req struct {
+		Envelope envelope.Envelope `json:"envelope"`
+	}
+	if !s.readBody(w, r, maxBody, &req) {
+		return
+	}
+	if req.Envelope.Kid != kid {
+		fail(w, http.StatusForbidden, "sign with this device's own key")
+		return
+	}
+	if !s.mayChange(w, r, kid, "removal of a project") {
+		return
+	}
+	p, err := envelope.Verify(req.Envelope, s.store.ActiveKey, envelope.Options{Aud: s.cfg.HubID, Types: []string{envelope.TypeRemove}, Now: s.now(), Seen: s.cmdSeen})
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var body struct {
+		Project string `json:"project"`
+	}
+	if err := json.Unmarshal(p.Body, &body); err != nil {
+		fail(w, http.StatusBadRequest, "malformed removal")
+		return
+	}
+	id := body.Project
+	shared := func(by []string) {
+		s.auditOften(r, kid, "removal of a project refused: it is still shared", map[string]any{"project": id})
+		send(w, http.StatusConflict, map[string]any{"error": "a computer still shares this project", "computers": by})
+	}
+	if by := s.managerOf(id); by != "" && by != kid {
+		shared([]string{by})
+		return
+	}
+	by, left, err := s.store.RemoveProject(id, kid)
+	switch {
+	case errors.Is(err, errShared):
+		shared(by)
+		return
+	case errors.Is(err, errNotFound):
+		fail(w, http.StatusNotFound, "unknown project")
+		return
+	case errors.Is(err, errInactive):
+		fail(w, http.StatusUnauthorized, err.Error())
+		return
+	case err != nil:
+		fail(w, http.StatusInternalServerError, "could not save")
+		return
+	}
+	if left != nil {
+		s.log.Printf("project %s is removed, but not all of its files could be deleted: %v", id, left)
+	}
+	s.audit(r, kid, "removed a project", map[string]any{"project": id})
+	s.broadcast("", event{name: "project", data: map[string]any{"project": id, "state": "removed"}})
+	send(w, http.StatusOK, map[string]any{"project": id, "state": "removed"})
+}
+
+// managerOf: the device that is in and holds a project's lead lease now; "" when nobody does.
+func (s *Server) managerOf(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.leases[id+"/lead"]
+	if l == nil || l.Holder == "" || l.Until < s.now().UnixMilli() {
+		return ""
+	}
+	if _, in := s.store.ActiveKey(l.Holder); !in {
+		return ""
+	}
+	return l.Holder
 }
 
 func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) {

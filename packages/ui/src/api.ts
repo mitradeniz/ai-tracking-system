@@ -1,4 +1,4 @@
-import type { AccessLevel, Answered, Architecture, AskedThere, AwayWait, BoardSnapshot, HeldChange, IntegrationPlan, Issue, ProjectFile, ProjectInfoState, Suggestion, TrackEvent } from "@aitrack/core";
+import type { AccessLevel, Answered, Architecture, AskedThere, AwayWait, BoardSnapshot, HeldChange, IntegrationPlan, Issue, ProjectFile, ProjectInfoState, Suggestion, TrackEvent, Vitals } from "@aitrack/core";
 
 export type PlanChoice = "mine" | "theirs" | "both";
 /** A change to the shared plan made here that did not go together with another computer's: "now" is this one's, "there" what is in the plan. */
@@ -327,6 +327,8 @@ export interface RunnerState {
   }>;
   /** Windows whose session has ended and that are still on the screen. "used": closing one now could end a chat at work. */
   left?: Array<{ agent: string; task: string; used?: true }>;
+  /** Chats whose window cannot be brought to the front: macOS still asks the person at this Mac, or they said no. */
+  control?: Record<string, "asking" | "refused">;
 }
 
 export type LeadRole = "first" | "backup" | "never";
@@ -347,6 +349,39 @@ export interface CloudDevice {
   strong?: boolean;
   /** The ids of the devices that go with it when it is revoked here, by the hub's list. */
   with?: string[];
+  /** Connected to the hub when the list was read, or else when it was seen last (milliseconds). Missing with a hub that does not say it yet. */
+  online?: boolean;
+  seenAt?: number;
+  /** While it waits for approval: until when that is possible (milliseconds). Missing when the hub does not say it. */
+  pairUntil?: number;
+}
+
+/** A computer of the person and how it is doing. */
+export interface ComputerView {
+  kid?: string;
+  name: string;
+  me?: true;
+  /** As in CloudDevice. */
+  online?: boolean;
+  seenAt?: number;
+  /** What it said of itself last, and when (milliseconds). Missing: it says nothing, or not yet. */
+  vitals?: Vitals;
+  at?: number;
+  /** "vitals" are how it is now; else how it was then. */
+  now: boolean;
+  /** The tasks its chats have by the boards here. */
+  tasks: Array<{ project: string; task: string; title: string }>;
+}
+
+export interface ComputersView {
+  /** This one first. */
+  computers: ComputerView[];
+  cloud: boolean;
+  /** Connected to the hub, and its list is from now. */
+  connected: boolean;
+  listedAt?: string;
+  /** The hub is too old to pass it on. */
+  hubOld?: true;
 }
 
 /** What the person says about a device they let in; the device's own word does not count. */
@@ -387,6 +422,8 @@ export interface CloudView {
   error?: string;
   problem?: HubProblem | KeyProblem;
   listedAt?: string;
+  /** Not approved yet: until when the hub keeps this computer's registration (milliseconds, by this computer's clock). Past: it has run out. */
+  waitsUntil?: number;
   /** This computer's clock is wrong by the hub's: by so many milliseconds (more than 0: ahead). */
   clockOff?: number;
   /** The list of trusted devices cannot be read: nobody is trusted until a device's code is typed again. */
@@ -691,7 +728,9 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 const enc = encodeURIComponent;
 
 export const api = {
-  projects: () => request<{ projects: ProjectSummary[] }>("GET", "/api/projects").then((r) => r.projects),
+  /** "cloud": this computer is on a hub, so there may be others. */
+  projects: () => request<{ projects: ProjectSummary[]; cloud?: boolean }>("GET", "/api/projects"),
+  computers: () => request<ComputersView>("GET", "/api/computers"),
   project: (key: string) => request<ProjectDetail>("GET", `/api/projects/${enc(key)}`),
   addProject: (filePath: string) => request<ProjectSummary>("POST", "/api/projects", { filePath }),
   createProject: (input: {
@@ -819,6 +858,8 @@ export const api = {
   /** The projects on the hub that are not on this computer. */
   hubProjects: () => request<{ projects: HubProject[] }>("GET", "/api/cloud/projects").then((r) => r.projects),
   openHubProject: (id: string, folder: string) => request<ProjectSummary>("POST", "/api/cloud/projects/open", { id, folder }),
+  /** Deletes one of them on the hub, for all devices. */
+  removeHubProject: (id: string) => request<{ ok: true }>("POST", "/api/cloud/projects/remove", { id }),
   cloudSettings: (patch: { enabled?: boolean; lead?: LeadRole; access?: AccessLevel; main?: boolean }) => request<CloudView>("POST", "/api/cloud/settings", patch),
   // The manager: a CLI that answers waiting chats and keeps the plan up to date while the person is away.
   saveManager: (key: string, patch: Partial<ManagerSettings>) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager`, patch),

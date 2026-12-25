@@ -4,8 +4,10 @@
  */
 
 import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { hostname } from "node:os";
 import path from "node:path";
-import { ACCESS_LEVELS, deviceCode, encKeyOf, parseDeviceCode, type AccessLevel, type DeviceKind } from "@aitrack/core";
+import { ACCESS_LEVELS, deviceCode, encKeyOf, parseDeviceCode, PROJECT_ID, VITALS_OLD_MS, type AccessLevel, type DeviceKind, type Vitals } from "@aitrack/core";
 import { HttpError } from "../manager.ts";
 import { readHere } from "./here.ts";
 import { lastRole, LEAD_ROLES, type LeadRole } from "./lead.ts";
@@ -13,7 +15,7 @@ import { giveUpKey, keyProblem, keysIn } from "./device-key.ts";
 import type { KeyProblem } from "./keychain.ts";
 import { deviceKey, HubClient, HubError, hubProblem, NodeFiles, readConfig, readPolicy, type CloudConfig, type CloudNode, type CloudStatus, type DeviceKey, type HubProblem, type Policy, type Stranger } from "./node.ts";
 import { openElsewhere, projectsElsewhere, type Elsewhere, type HubProject } from "./open-project.ts";
-import { goesWith, plainName, putAside, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
+import { goesWith, plainName, putAside, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 
 const BROKEN = "This computer's settings for the hub are damaged and cannot be read";
 /** After a device was taken out here, the list is read once more this many ms later. */
@@ -38,6 +40,18 @@ export interface DeviceView {
   strong?: boolean;
   /** The ids of the devices that go with it when this computer revokes it on the hub: they were let in through it. */
   with?: string[];
+  /**
+   * Whether another device that is in was connected to the hub when the list was read ("listedAt"), and when it was seen
+   * last, in milliseconds, if it was not. By the hub's word, for showing only. Both are missing with a hub that does not
+   * say it yet; "seenAt" alone when the hub has not seen it since it notes that.
+   */
+  online?: boolean;
+  seenAt?: number;
+  /**
+   * For one that waits for approval: until when that is possible, in milliseconds by this computer's clock. Past: its
+   * registration has run out, and it has to register again. Missing when the hub does not say it.
+   */
+  pairUntil?: number;
 }
 
 export interface CloudView {
@@ -68,12 +82,52 @@ export interface CloudView {
   error?: string;
   problem?: HubProblem | KeyProblem;
   listedAt?: string;
+  /**
+   * Not approved yet: until when the hub keeps this computer's registration, in milliseconds by this computer's
+   * clock. Past: it has run out, and has to be made again. Missing when it is not known. For telling the person only.
+   */
+  waitsUntil?: number;
   /** This computer's clock is wrong by the hub's: by so many milliseconds (more than 0: ahead). Commands are refused then. */
   clockOff?: number;
   /** The list of trusted devices cannot be read: nobody is trusted until the person types a device's code again. */
   trustBroken?: true;
   /** It was set up, but its settings cannot be read ("configured" is false): it has to be set up again. */
   configBroken?: true;
+}
+
+/** A computer of the person, as the screen of all of them shows it. */
+export interface ComputerView {
+  kid?: string;
+  name: string;
+  /** This computer itself: "vitals" are of this moment. */
+  me?: true;
+  /** As in DeviceView: by the hub's word, when its list was read. */
+  online?: boolean;
+  seenAt?: number;
+  /** What it said of itself last, and when, in milliseconds. Missing: it said nothing (an older version does not). */
+  vitals?: Vitals;
+  at?: number;
+  /** "vitals" are how it is now: it is connected, and said so not long ago. Else they are how it was then. */
+  now: boolean;
+}
+
+export interface ComputersView {
+  /** This computer first. */
+  computers: ComputerView[];
+  /** Set up for the hub, and turned on. Without it there is only this computer. */
+  cloud: boolean;
+  /** Connected to the hub now, and its list was read: else what is said of the others is from before. */
+  connected: boolean;
+  listedAt?: string;
+  /** The hub is older than this: it passes on nothing of how computers are doing. */
+  hubOld?: true;
+}
+
+/** What is kept of a registration that waits for approval: whose, where, and until when (by this computer's clock). */
+interface Wait {
+  kid: string;
+  hub: string;
+  until: number;
 }
 
 /** The hub's devices as this process saw them last, and why there is no newer list. */
@@ -124,6 +178,37 @@ export class CloudAdmin {
   /** Opens one of them in a code folder ("add": puts its file in the list). */
   async openHere<T>(id: string, folder: string, add: (file: string) => Promise<T>): Promise<T> {
     return openElsewhere(this.running(), id, folder, add);
+  }
+
+  /**
+   * Deletes a project on the hub that no computer shares any more, for all devices. Not one that is open here; whether
+   * another computer still has it is the hub's to say, and it is named by its name in the list here.
+   */
+  async removeElsewhere(id: string): Promise<void> {
+    if (!PROJECT_ID.test(id)) throw new HttpError(400, "That is not a project's id.");
+    const node = this.running();
+    const notHere = async () => {
+      if ((await node.here()).includes(id)) throw new HttpError(409, "This project is on this computer already.");
+    };
+    await notHere();
+    // It may just have been closed: what comes to the hub after the removal would make it there anew.
+    await node.over(id);
+    await notHere();
+    const c = await this.client();
+    await this.hub(async () => {
+      try {
+        await c.removeProject(id);
+      } catch (e) {
+        if (!(e instanceof HubError)) throw e;
+        // Another device was first: it is gone, as the person wants it.
+        if (e.status === 404 && e.message === "unknown project") return;
+        if (e.status === 404 || e.status === 405) throw new HttpError(409, "The hub cannot remove projects yet: it has to be updated.");
+        if (e.status !== 409) throw e;
+        const trust = await this.trust();
+        const names = e.computers.flatMap((kid) => trust.get(String(kid))?.name ?? []);
+        throw new HttpError(409, `A computer still shares this project: ${names.join(", ") || "one that is not trusted here"}`);
+      }
+    });
   }
 
   private running(): Elsewhere {
@@ -210,6 +295,8 @@ export class CloudAdmin {
     }
     if (broken) await putAside(this.files.config);
     await writeSecretJson(this.files.config, config, true);
+    if (r.state === "pending" && Number.isSafeInteger(r.pairUntil)) await writeSecretJson(this.files.wait, { kid: c.key.kid, hub, until: c.hereAt(r.pairUntil!) } satisfies Wait);
+    else await rm(this.files.wait, { force: true });
     await this.app?.restart();
     this.changed();
     return { kid: c.key.kid, state: plainName(r.state), code: await deviceCode(c.key.jwk) };
@@ -279,7 +366,12 @@ export class CloudAdmin {
       const { devices, at, failed } = await this.look(config, key);
       listed = devices;
       if (at) view.listedAt = at;
-      if (failed) Object.assign(view, { error: failed.error, ...(failed.problem && { problem: failed.problem }) });
+      if (failed) {
+        Object.assign(view, { error: failed.error, ...(failed.problem && { problem: failed.problem }) });
+        // Of this key at this hub; another one was not registered then.
+        const wait = await readJson<Partial<Wait> | null>(this.files.wait, null);
+        if (wait?.kid === key.kid && wait.hub === config.hub && Number.isFinite(wait.until)) view.waitsUntil = wait.until;
+      } else if (devices.some((d) => d.kid === key.kid && d.state === "active")) await rm(this.files.wait, { force: true });
       // Not from a hub that is out of reach: the clock may have been set since it answered.
       const off = view.problem === "unreachable" ? undefined : this.session(config, key).wrongClock;
       if (off !== undefined) view.clockOff = off;
@@ -290,7 +382,7 @@ export class CloudAdmin {
       const strangers = node.strangers();
       if (strangers.length) view.strangers = strangers;
     }
-    view.devices = listed.map((d) => ({ kid: d.kid, name: plainName(d.name), kind: plainName(d.kind) as DeviceKind, state: plainName(d.state), ...(d.strong && { strong: true }), ...(d.kid === view.kid && { me: true }), ...trustedAs(d.kid) }));
+    view.devices = listed.map((d) => ({ kid: d.kid, name: plainName(d.name), kind: plainName(d.kind) as DeviceKind, state: plainName(d.state), ...(d.strong && { strong: true }), ...(d.kid === view.kid ? { me: true } : d.state === "active" && d.online !== undefined && { online: d.online, ...(d.seenAt !== undefined && { seenAt: d.seenAt }) }), ...(d.state === "pending" && d.pairUntil !== undefined && { pairUntil: d.pairUntil }), ...trustedAs(d.kid) }));
     // Trusted here, and the hub does not list it: shown, so the person can take it out.
     for (const t of trust.list()) if (!listed.some((d) => d.kid === t.kid)) view.devices.push({ kid: t.kid, name: t.name, kind: t.kind ?? "app", state: "unlisted", ...trustedAs(t.kid) });
     // Without the hub's list, by who let them in here.
@@ -300,6 +392,36 @@ export class CloudAdmin {
       if (goes.length) d.with = goes;
     }
     return view;
+  }
+
+  /** The person's computers and how they are doing; "mine": how this one is. */
+  async computers(mine: Vitals): Promise<ComputersView> {
+    const view = await this.view();
+    const node = this.app?.node();
+    const connected = view.status?.connected === true && !view.error;
+    const now = Date.now();
+    const others = (view.devices ?? []).flatMap((d): ComputerView[] => {
+      // Of those that are out nothing is shown, nor of one the person did not say is a computer.
+      if (d.me || !d.trusted?.computer || d.state !== "active") return [];
+      const told = node?.vitalsOf(d.kid);
+      return [
+        {
+          kid: d.kid,
+          name: d.trusted.name,
+          ...(d.online !== undefined && { online: d.online }),
+          ...(d.seenAt !== undefined && { seenAt: d.seenAt }),
+          ...(told && { vitals: told.vitals, at: told.at }),
+          now: connected && d.online === true && told !== undefined && now - told.at < VITALS_OLD_MS,
+        },
+      ];
+    });
+    return {
+      computers: [{ ...(view.kid && { kid: view.kid }), name: view.name ?? plainName(hostname().replace(/\.local$/, "")), me: true, vitals: mine, at: now, now: true }, ...others.sort((a, b) => a.name.localeCompare(b.name))],
+      cloud: view.configured && view.enabled === true,
+      connected,
+      ...(view.listedAt && { listedAt: view.listedAt }),
+      ...(node?.hubWithoutVitals && { hubOld: true as const }),
+    };
   }
 
   /** The device whose own key gives the code the person typed from its screen. */
@@ -327,7 +449,9 @@ export class CloudAdmin {
     }
     throw new HttpError(
       404,
-      `No ${state === "pending" ? "device that waits for approval" : "active device"} has a key with that code. Check the code on the device's own screen; if it is the same there, do not approve anything: the hub lists another key for it.`,
+      state === "pending"
+        ? "No device that waits for approval has a key with that code. Its registration may have run out: the hub keeps one for 10 minutes. Register it again on that device, then compare the code anew. If it was registered again and the code is the same there, do not approve anything: the hub lists another key for it."
+        : "No active device has a key with that code. Check the code on the device's own screen; if it is the same there, do not approve anything: the hub lists another key for it.",
     );
   }
 

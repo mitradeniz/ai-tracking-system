@@ -31,6 +31,8 @@ import { deviceKey, HubClient, NodeFiles } from "../src/cloud/node.ts";
 import { Refusal, taskActions } from "../src/cloud/tasks.ts";
 import { startServer, type GenerateJob, type RunningServer } from "../src/index.ts";
 import { HttpError } from "../src/manager.ts";
+import { TerminalControl, type Allowed } from "../src/runners/control.ts";
+import { AUTOMATION_ASKS, AUTOMATION_REFUSED } from "../src/runners/runs.ts";
 import { go, repo, startHub, STUCK, until, type TestHub } from "./hub.ts";
 
 const FAKE = path.join(repo, "packages/server/test/fixtures/fake-agent.mjs");
@@ -318,6 +320,22 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     const [other] = about(await seen((b) => about(b, "T-05")[0]?.detail === "rm -rf build"), "T-05");
     expect(await send("task.answer", { task: "T-05", id: q!.id, choice: 0 }, strong)).toMatchObject({ ok: false, code: "gone" });
     expect(await w.typed()).toBe("");
+    const show = app.runs.showWindowIn;
+    // With the permission looked up, the phone is told why nothing came to the front, long before it gives up.
+    let says: Allowed = "asks";
+    app.runs.control = new TerminalControl(() => undefined, { look: async () => says, ask: async () => undefined, open: async () => undefined }, { answer: 100, opens: 5, look: 60_000, lookMost: 60_000 });
+    app.runs.showWindowIn = () => new Promise(() => undefined);
+    expect(await send("task.show", { task: "T-05" })).toEqual({ ok: false, code: "macAsks", detail: AUTOMATION_ASKS });
+    says = "refused";
+    expect(await send("task.show", { task: "T-05" })).toEqual({ ok: false, code: "macRefused", detail: AUTOMATION_REFUSED });
+    app.runs.control.close();
+    app.runs.control = null;
+    app.runs.showWindowIn = show;
+    // macOS asks whether the app may control Terminal, and nobody is there to say: the window hangs, and nothing else does.
+    let allowed: (() => void) | undefined;
+    app.runs.showWindowIn = () => new Promise((r) => (allowed = () => r("shown")));
+    const hangs = await phone.client.command(mac, PROJECT, "task.show", { task: "T-05" });
+    await until(() => allowed !== undefined);
     expect(await sendTwice("task.answer", { task: "T-05", id: other!.id, choice: 0 }, strong)).toEqual({ ok: true, detail: "picked in the window of claude-a" });
     expect(await w.typed()).toBe("\r");
     expect(await send("task.answer", { task: "T-05", id: other!.id, choice: 0 }, strong)).toMatchObject({ ok: false, code: "gone" });
@@ -327,6 +345,11 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     await seen((b) => can(b, "T-05").includes("task.stop"));
     expect(await sendTwice("task.stop", { task: "T-05" })).toMatchObject({ ok: true });
     await until(() => w.gone());
+    expect(await send("stop.all", {})).toMatchObject({ ok: true });
+    expect(await phone.client.result(hangs.jti, mac)).toBeNull();
+    allowed!();
+    app.runs.showWindowIn = show;
+    expect(await outcome(phone, hangs.jti)).toMatchObject({ ok: true });
     expect(await send("task.show", { task: "T-05" })).toMatchObject({ ok: false, code: "gone" });
     expect(shown).toHaveLength(1);
   });
@@ -596,6 +619,18 @@ describe("an answer from the phone", () => {
     expect(first).toMatchObject({ status: "fulfilled" });
     expect(second).toMatchObject({ status: "rejected", reason: { code: "gone" } });
     expect(s.reply).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not hold up an answer to one chat while another chat takes its own", async () => {
+    const s = setup({ issues: [colour] }, { others: [{ issues: [shape] }] });
+    s.board.byId.get("O0")!.runtime.agent = "b";
+    let took = () => undefined as void;
+    s.reply.mockImplementation(async (_key, agent) => (agent === "a" ? await new Promise<void>((r) => (took = r)) : undefined, { state: "running" }));
+    const slow = s.answer({ choice: 0 }, false, waitingNow(s.state).findIndex((w) => w.entry.task === "T1"));
+    const id = waitingNow(s.state).find((w) => w.entry.task === "O0")!.entry.id;
+    expect(await s.actions.answer("p", { task: "O0", id, text: "Round" }, false)).toBe("sent to b");
+    took();
+    expect(await slow).toBe("sent to a");
   });
 
   it("gives the chat a manager's answer as the manager's, closes that question only, and says so in the history", async () => {

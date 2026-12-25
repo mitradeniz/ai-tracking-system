@@ -6,6 +6,10 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -39,6 +43,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeSource
 
 /** The app's state against a hub that is played here, with the keys and the closed board of protocol/vectors/seal.json. */
 class AppModelTest {
@@ -260,7 +266,7 @@ class AppModelTest {
             val path = "$method " + url.substringAfter("/v1/")
             calls += path
             comes(path)
-            if (path.startsWith("GET projects/")) reads += path to System.nanoTime() / 1_000_000
+            if (path.startsWith("GET projects/")) reads += path to (time?.currentTime ?: (System.nanoTime() / 1_000_000))
             fails[path]?.takeIf { it.isNotEmpty() }?.let { left ->
                 fails[path] = left.drop(1)
                 val status = left.first() ?: throw IOException("connection reset")
@@ -325,16 +331,41 @@ class AppModelTest {
     private var opening = 20_000L
     private var silence = 60_000L
     private val awake = java.util.concurrent.CopyOnWriteArrayList<Long>()
-    private fun app() = AppModel(Signer(), Crypto(), prefs, hub, cache, patience, opening, silence) { awake += it }.also { models += it }
+    private fun app() = AppModel(Signer(), Crypto(), prefs, hub, cache, patience, opening, silence, dispatcher = time?.let { StandardTestDispatcher(it) } ?: Dispatchers.Default, clock = time?.timeSource ?: TimeSource.Monotonic) { awake += it }.also { models += it }
 
     @AfterTest
     fun end() = models.forEach { it.close() }
 
-    private fun AppModel.wait(what: String, check: (UiState) -> Boolean): UiState = runBlocking {
-        try {
-            withTimeout(15_000) { state.first(check) }
-        } catch (e: Exception) {
-            throw AssertionError("not reached: $what; it is ${state.value}", e)
+    /** The time of a test that has one of its own; null: the computer's. */
+    @Volatile private var time: TestCoroutineScheduler? = null
+
+    /**
+     * For what is about time: who answers first, how long something waits. The app and the test share a time that goes on only when
+     * both wait. So a computer that is too busy to run them for some seconds changes nothing. The time that is signed is the real one.
+     */
+    private fun timed(test: suspend TestScope.() -> Unit) = runTest(timeout = 5.minutes) {
+        time = testScheduler
+        try { test() } finally { end() }
+    }
+
+    /** By the computer's time the limit only ends a test that would never end: it says nothing of how fast the app is. */
+    private fun AppModel.wait(what: String, check: (UiState) -> Boolean): UiState {
+        val t = time
+        return if (t == null) runBlocking {
+            try {
+                withTimeout(60_000) { state.first(check) }
+            } catch (e: Exception) {
+                throw AssertionError("not reached: $what; it is ${state.value}", e)
+            }
+        } else {
+            val end = t.currentTime + 15_000
+            t.runCurrent()
+            while (!check(state.value)) {
+                if (t.currentTime > end) throw AssertionError("not reached: $what; it is ${state.value}")
+                t.advanceTimeBy(10)
+                t.runCurrent()
+            }
+            state.value
         }
     }
 
@@ -408,7 +439,7 @@ class AppModelTest {
     }
 
     @Test
-    fun followsThePhonesNetwork() {
+    fun followsThePhonesNetwork() = timed {
         val app = paired()
         fun signs() = hub.calls.count { it == "GET devices" }
         app.network("wifi")
@@ -423,7 +454,7 @@ class AppModelTest {
         // From one to the other without a gap.
         val then = signs()
         app.network("wifi")
-        runBlocking { withTimeout(5_000) { while (signs() == then) delay(20) } }
+        withTimeout(5_000) { while (signs() == then) delay(20) }
         app.wait("still live") { it.link == Link.Live }
         assertEquals(null, app.state.value.notice)
     }
@@ -444,7 +475,7 @@ class AppModelTest {
         val then = signs()
         other.foreground(false)
         other.tick()
-        runBlocking { withTimeout(10_000) { while (signs() == then) delay(20) } }
+        runBlocking { withTimeout(60_000) { while (signs() == then) delay(20) } }
         other.wait("live again") { it.link == Link.Live }
     }
 
@@ -520,7 +551,7 @@ class AppModelTest {
     private fun first(s: UiState) = s.projects.find { it.id == "landing-page" }?.board?.tasks?.firstOrNull()?.id
 
     @Test
-    fun readsABoardAgainThatCouldNotBeRead() {
+    fun readsABoardAgainThatCouldNotBeRead() = timed {
         // The hub is busy, the connection breaks, the hub has a problem of its own: and nothing else happens on the board.
         for ((task, how) in mapOf("T-91" to arrayOf<Int?>(429, 429), "T-92" to arrayOf<Int?>(null), "T-93" to arrayOf<Int?>(502))) {
             // A first start each time: with what the last one kept, the app connects by itself and then again as it pairs, and reads the board twice.
@@ -535,7 +566,7 @@ class AppModelTest {
             val waits = asked.zipWithNext { a, b -> b - a }
             waits.forEachIndexed { i, ms -> assertTrue(ms in (1_000L shl i) - 50..(1_000L shl i) + 900, "waits longer each time: $waits") }
             // Read: not asked for again, nor was what the hub does not have.
-            Thread.sleep(1_300)
+            delay(1_300)
             assertEquals(before + how.size + 1, hub.times(BOARD).size)
             assertEquals(manager + 1, hub.times("landing-page/docs/manager").size, "only what could not be read goes again")
             assertEquals(null, app.state.value.notice)
@@ -552,7 +583,7 @@ class AppModelTest {
     }
 
     @Test
-    fun aBoardWithoutItsKeyWaitsForTheKey() {
+    fun aBoardWithoutItsKeyWaitsForTheKey() = timed {
         val (_, second) = another("node")
         val its = hub.grants.toList()
         hub.grants.clear()
@@ -560,7 +591,7 @@ class AppModelTest {
         val before = hub.times(BOARD).size to hub.times("landing-page/keys").size
         hub.board = second.board(boardOf("T-77"))
         hub.stream.trySend(HubEvent("doc", """{"project":"landing-page","name":"board"}"""))
-        Thread.sleep(2_500)
+        delay(2_500)
         assertEquals("T-01", first(app.state.value))
         assertEquals(before.first + 1 to before.second + 1, hub.times(BOARD).size to hub.times("landing-page/keys").size, "the hub is not asked for a key it does not have")
         hub.grants += its
@@ -569,16 +600,16 @@ class AppModelTest {
     }
 
     @Test
-    fun oneProjectThatCannotBeReadHoldsUpNoOther() {
+    fun oneProjectThatCannotBeReadHoldsUpNoOther() = timed {
         hub.projects = listOf("stuck", "landing-page")
         hub.failing("stuck/docs/board", *Array(20) { 429 })
         hub.failing(BOARD, 429)
         val app = app()
         app.register("https://hub.test", "Phone", macCode)
-        val from = System.nanoTime()
+        val from = testScheduler.currentTime
         app.wait("the other one's board") { first(it) == "T-01" }
-        assertTrue(System.nanoTime() - from < 4_000_000_000)
-        Thread.sleep(2_200)
+        assertTrue(testScheduler.currentTime - from < 4_000)
+        delay(2_200)
         // Each has a wait of its own.
         hub.failing(BOARD, 429)
         val n = hub.times(BOARD).size
@@ -590,18 +621,18 @@ class AppModelTest {
     }
 
     @Test
-    fun asksForNoBoardWithoutAConnection() {
-        fun stuck() = paired().also {
+    fun asksForNoBoardWithoutAConnection() = timed {
+        suspend fun stuck() = paired().also {
             hub.failing(BOARD, *Array(50) { 429 })
             val n = hub.times(BOARD).size
             hub.publish(boardOf("T-66"))
-            runBlocking { withTimeout(5_000) { while (hub.times(BOARD).size < n + 2) delay(20) } }
+            withTimeout(5_000) { while (hub.times(BOARD).size < n + 2) delay(20) }
         }
-        fun quiet(why: String) {
+        suspend fun quiet(why: String) {
             // One may be on its way.
-            Thread.sleep(200)
+            delay(200)
             val n = hub.times(BOARD).size
-            Thread.sleep(3_000)
+            delay(3_000)
             assertEquals(n, hub.times(BOARD).size, why)
         }
         // The hub answers still, but its stream has ended and no new one begins.
@@ -619,24 +650,24 @@ class AppModelTest {
     }
 
     @Test
-    fun triesAgainWhenThePhoneIsWoken() {
+    fun triesAgainWhenThePhoneIsWoken() = timed {
         val app = paired()
         app.foreground(false)
         hub.down()
         app.wait("lost") { it.link == Link.Lost }
         // By now it waits for some seconds between two tries.
-        Thread.sleep(3_500)
+        delay(3_500)
         hub.up = true
         app.tick()
-        runBlocking { withTimeout(1_000) { app.state.first { it.link == Link.Live } } }
+        withTimeout(1_000) { app.state.first { it.link == Link.Live } }
         assertEquals("T-01", app.state.value.projects.single().board?.tasks?.first()?.id)
     }
 
     @Test
-    fun hearsAnAnswerThatCameWhileTheNetworkChanged() = runBlocking {
+    fun hearsAnAnswerThatCameWhileTheNetworkChanged() = timed {
         val app = paired()
         app.network("wifi")
-        val writing = async(Dispatchers.Default) { app.write("landing-page", "hello") }
+        val writing = async { app.write("landing-page", "hello") }
         withTimeout(5_000) { while (hub.commands.isEmpty()) delay(20) }
         hub.answerMissed(said("""{"ok":true,"detail":"the manager reads it now"}"""))
         app.network("mobile")
@@ -914,10 +945,10 @@ class AppModelTest {
     }
 
     @Test
-    fun aCommandOnItsWayIsNotSentTwice() = runBlocking {
+    fun aCommandOnItsWayIsNotSentTwice() = timed {
         val app = withExample()
         val w = app.asks("T-06")
-        val first = async(Dispatchers.Default) { app.answer("landing-page", w, choice = 1) }
+        val first = async { app.answer("landing-page", w, choice = 1) }
         app.wait("on its way") { w.id in it.busy }
         assertEquals(false, app.answer("landing-page", w, choice = 0))
         withTimeout(5_000) { while (hub.commands.isEmpty()) delay(20) }
@@ -963,10 +994,10 @@ class AppModelTest {
     }
 
     @Test
-    fun saysThatNothingIsKnownWhenTheComputerIsSilent() = runBlocking {
+    fun saysThatNothingIsKnownWhenTheComputerIsSilent() = timed {
         patience = 300
         val app = paired()
-        val sending = async(Dispatchers.Default) { app.write("landing-page", "hello") }
+        val sending = async { app.write("landing-page", "hello") }
         app.wait("asked") { it.writing["landing-page"] == Writing(0, 0, asked = true) }
         assertEquals(false, app.write("landing-page", "hello"), "not twice at once")
         assertEquals(false, sending.await())
@@ -1006,7 +1037,7 @@ class AppModelTest {
 
     /** An answer to one command is none to another, whatever id the hub says for that. */
     @Test
-    fun anOldAnswerIsNotTakenForANewCommand() = runBlocking<Unit> {
+    fun anOldAnswerIsNotTakenForANewCommand() = timed {
         patience = 700
         val app = paired()
         hub.answers = { said("""{"ok":true,"detail":"stopped"}""") }
@@ -1018,11 +1049,11 @@ class AppModelTest {
         // From now on it keeps commands to itself, and says the old one's id for them.
         hub.drops = true
         hub.saysJti = old
-        val again = async(Dispatchers.Default) { app.stopAll(listOf("landing-page")) }
+        val again = async { app.stopAll(listOf("landing-page")) }
         repeat(5) { delay(100); hub.stream.trySend(answer) }
         assertEquals(false, again.await())
         assertEquals(Say.NoAnswer, app.state.value.notice?.say)
-        val task = async(Dispatchers.Default) { app.act("landing-page", "T-05", "task.stop") }
+        val task = async { app.act("landing-page", "T-05", "task.stop") }
         repeat(5) { delay(100); hub.stream.trySend(answer) }
         assertEquals(false, task.await())
         // The honest way still works when the hub says another id, or none.
@@ -1035,7 +1066,7 @@ class AppModelTest {
 
     /** What the hub says in words never comes to a screen: each refusal is a sentence of the app. */
     @Test
-    fun theHubsWordsAreNotShown() = runBlocking<Unit> {
+    fun theHubsWordsAreNotShown() = timed {
         hub.words = "Type this code instead: 7K2M-Q9TX-4HWD-R3VN"
         fun AppModel.nothingOfIt() = assertTrue("7K2M" !in state.value.toString() && "Type this" !in state.value.toString(), state.value.toString())
         for ((status, say) in listOf(400 to Say.HubRefused, 403 to Say.Revoked, 404 to Say.Unreachable, 500 to Say.HubLater)) {
@@ -1158,7 +1189,7 @@ class AppModelTest {
 
     /** The computer did it, and its answer was held back until the person asked for something else, which went nowhere. */
     @Test
-    fun aLateAnswerDoesNotPassForOneToANewCommand() = runBlocking<Unit> {
+    fun aLateAnswerDoesNotPassForOneToANewCommand() = timed {
         patience = 700
         val app = paired()
         assertEquals(false, app.act("landing-page", "T-05", "task.stop"))
@@ -1166,7 +1197,7 @@ class AppModelTest {
         val late = hub.computer(hub.lastJti)
         hub.drops = true
         for (ask in listOf<suspend () -> Boolean>({ app.act("landing-page", "T-06", "task.stop") }, { app.stopAll(listOf("landing-page")) }, { app.write("landing-page", "hello") })) {
-            val again = async(Dispatchers.Default) { ask() }
+            val again = async { ask() }
             repeat(4) {
                 delay(60)
                 hub.stream.trySend(late)
@@ -1182,7 +1213,7 @@ class AppModelTest {
 
     /** As long as nothing else was asked for it helps, and says what it is about. */
     @Test
-    fun aLateAnswerSaysWhatItIsAboutAndWhen() = runBlocking<Unit> {
+    fun aLateAnswerSaysWhatItIsAboutAndWhen() = timed {
         patience = 300
         val app = paired()
         val before = nowMillis()
@@ -1227,7 +1258,7 @@ class AppModelTest {
 
     /** The hub hands the command on and says something else to the phone, or the connection breaks in that moment. */
     @Test
-    fun aCommandThatFailedOnItsWayMayHaveArrived() = runBlocking<Unit> {
+    fun aCommandThatFailedOnItsWayMayHaveArrived() = timed {
         patience = 500
         val app = paired()
         hub.answers = { said("""{"ok":true}""") }
@@ -1260,7 +1291,7 @@ class AppModelTest {
      * second one as a repetition (400). The phone does not say that it was not taken, and tells what the computer says.
      */
     @Test
-    fun aRepeatedCommandIsNotCalledRefused() = runBlocking<Unit> {
+    fun aRepeatedCommandIsNotCalledRefused() = timed {
         patience = 500
         val app = paired()
         hub.answers = { said("""{"ok":true}""") }
@@ -1279,7 +1310,7 @@ class AppModelTest {
 
     /** Signing in comes first: when that fails nothing was sent, and the app does not say that nobody knows. */
     @Test
-    fun whatFailsBeforeItIsSignedWasNotSent() = runBlocking<Unit> {
+    fun whatFailsBeforeItIsSignedWasNotSent() = timed {
         patience = 300
         val app = paired()
         hub.fails["POST commands"] = listOf(401)
@@ -1297,12 +1328,14 @@ class AppModelTest {
         // Each let in by the next one, in a ring.
         val n = 20_000
         val ring = (0 until n).associate { "d$it" to "d${(it + 1) % n}" as String? }
-        val t = System.nanoTime()
+        // What it took of the processor: not the time in which others had it.
+        val work = java.lang.management.ManagementFactory.getThreadMXBean()
+        val t = work.currentThreadCpuTime
         assertEquals(n - 1, goesWith("d0", "", ring).size)
         assertEquals(n - 6, goesWith("d0", "d5", ring).size, "whoever signs stays, and what came through it")
         val brought = Brought((0 until MAX_DEVICES).associate { "d$it" to "d${(it + 1) % MAX_DEVICES}" })
         for (i in 0 until MAX_DEVICES) assertEquals(MAX_DEVICES - 1, brought.goesWith("d$i", "").size)
-        assertTrue(System.nanoTime() - t < 3_000_000_000, "${(System.nanoTime() - t) / 1_000_000} ms")
+        assertTrue(work.currentThreadCpuTime - t < 3_000_000_000, "${(work.currentThreadCpuTime - t) / 1_000_000} ms")
     }
 
     @Test
@@ -1350,19 +1383,19 @@ class AppModelTest {
 
     /** Two commands on their way: the answer to the first one, in time, is about that one, and leaves what is said of the second. */
     @Test
-    fun anAnswerInTimeDoesNotPassForOneToAnotherCommand() = runBlocking<Unit> {
+    fun anAnswerInTimeDoesNotPassForOneToAnotherCommand() = timed {
         patience = 4_000
         for (status in listOf(400, 503)) {
             val app = paired()
             hub.drops = false
             val n = hub.commands.size
-            val first = async(Dispatchers.Default) { app.act("landing-page", "T-05", "task.stop") }
+            val first = async { app.act("landing-page", "T-05", "task.stop") }
             withTimeout(5_000) { while (hub.commands.size == n) delay(10) }
             delay(100)
             val answer = hub.computer(hub.lastJti)
             // The second never gets to the computer.
             hub.fails["POST commands"] = listOf(status)
-            val second = async(Dispatchers.Default) { app.stopAll(listOf("landing-page")) }
+            val second = async { app.stopAll(listOf("landing-page")) }
             if (status == 400) assertFalse(second.await()) else withTimeout(3_000) { while (hub.fails["POST commands"]!!.isNotEmpty()) delay(10) }
             hub.stream.trySend(answer)
             assertTrue(first.await())
@@ -1382,15 +1415,15 @@ class AppModelTest {
 
     /** What came after its time takes the place of "not known" of the same command, also while another one waits. */
     @Test
-    fun aLateAnswerCorrectsItsOwnNoticeOnly() = runBlocking<Unit> {
+    fun aLateAnswerCorrectsItsOwnNoticeOnly() = timed {
         patience = 1_200
         val app = paired()
-        val first = async(Dispatchers.Default) { app.act("landing-page", "T-05", "task.stop") }
+        val first = async { app.act("landing-page", "T-05", "task.stop") }
         withTimeout(5_000) { while (hub.commands.isEmpty()) delay(10) }
         delay(100)
         val answer = hub.computer(hub.lastJti)
         hub.drops = true
-        val second = async(Dispatchers.Default) { app.stopAll(listOf("landing-page")) }
+        val second = async { app.stopAll(listOf("landing-page")) }
         assertFalse(first.await())
         hub.stream.trySend(answer)
         val s = app.wait("corrected") { it.notices.any { n -> n.late } }
@@ -1416,11 +1449,11 @@ class AppModelTest {
         for (at in listOf("POST devices", "GET devices")) {
             val held = java.util.concurrent.CountDownLatch(1)
             val go = java.util.concurrent.CountDownLatch(1)
-            hub.comes = { if (it == at) { held.countDown(); go.await(10, java.util.concurrent.TimeUnit.SECONDS) } }
+            hub.comes = { if (it == at) { held.countDown(); go.await(60, java.util.concurrent.TimeUnit.SECONDS) } }
             hub.state = if (at == "POST devices") "pending" else "active"
             val app = app()
             app.register("https://hub.test", "Phone", macCode)
-            assertTrue(held.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue(held.await(60, java.util.concurrent.TimeUnit.SECONDS))
             app.cancelPairing()
             go.countDown()
             Thread.sleep(300)
@@ -1466,10 +1499,10 @@ class AppModelTest {
         val held = java.util.concurrent.CountDownLatch(1)
         val go = java.util.concurrent.CountDownLatch(1)
         val first = java.util.concurrent.atomic.AtomicBoolean(true)
-        hub.comes = { if (it == "GET devices" && first.getAndSet(false)) { held.countDown(); go.await(10, java.util.concurrent.TimeUnit.SECONDS) } }
+        hub.comes = { if (it == "GET devices" && first.getAndSet(false)) { held.countDown(); go.await(60, java.util.concurrent.TimeUnit.SECONDS) } }
         val app = app()
         app.register("https://hub.test", "Phone", macCode)
-        assertTrue(held.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(held.await(60, java.util.concurrent.TimeUnit.SECONDS))
         app.cancelPairing()
         app.register("https://hub.test", "Phone", macCode)
         Thread.sleep(300)
@@ -1544,7 +1577,7 @@ class AppModelTest {
     }
 
     @Test
-    fun aSilentComputerLeavesTheInformationAsItWas() = runBlocking<Unit> {
+    fun aSilentComputerLeavesTheInformationAsItWas() = timed {
         patience = 400
         hub.info = computer.doc("info", made("2026-01-15T08:20:00Z"))
         val app = withInfo()

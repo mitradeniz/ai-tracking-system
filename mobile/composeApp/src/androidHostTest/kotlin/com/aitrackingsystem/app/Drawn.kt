@@ -6,19 +6,27 @@ import android.os.Looper
 import android.provider.Settings.Global
 import android.view.View
 import android.view.ViewGroup
+import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import com.aitrackingsystem.shared.Phone
 import java.lang.reflect.Proxy
 import java.time.Duration
 import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import kotlin.test.assertTrue
 
 /** A phone that is only looked at: whatever is asked of it is an error. */
 internal fun noPhone(): Phone = Proxy.newProxyInstance(Phone::class.java.classLoader, arrayOf(Phone::class.java)) { self, m, args ->
@@ -26,17 +34,73 @@ internal fun noPhone(): Phone = Proxy.newProxyInstance(Phone::class.java.classLo
 } as Phone
 
 /** Draws it and returns what is on it, from the top. For tests that run with Robolectric. */
-internal fun drawn(look: Look, content: @Composable () -> Unit): List<SemanticsNode> {
-    val context: Application = RuntimeEnvironment.getApplication()
-    // The eyes never stop moving, and the test would wait for that.
-    Global.putFloat(context.contentResolver, Global.ANIMATOR_DURATION_SCALE, 0f)
-    shadowOf(context.packageManager).addActivityIfNotPresent(ComponentName(context, ComponentActivity::class.java))
-    val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-    activity.setContent { LookTheme(look) { content() } }
-    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
-    fun views(v: View): List<View> = listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { views(v.getChildAt(it)) } else emptyList()
-    fun all(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::all)
-    return views(activity.window.decorView).filterIsInstance<ViewRootForTest>().flatMap { all(it.semanticsOwner.unmergedRootSemanticsNode) }
+internal fun drawn(look: Look, content: @Composable () -> Unit): List<SemanticsNode> = Screen(look, content).nodes()
+
+internal fun drawnTexts(look: Look, content: @Composable () -> Unit): List<String> = Screen(look, content).texts()
+
+/** What is drawn, for tests that also touch it. */
+internal class Screen(look: Look, content: @Composable () -> Unit) {
+    /** Windows of screens that the same test drew before. */
+    private val before = WindowInspector.getGlobalWindowViews().toSet()
+
+    init {
+        val context: Application = RuntimeEnvironment.getApplication()
+        // The eyes never stop moving, and the test would wait for that.
+        Global.putFloat(context.contentResolver, Global.ANIMATOR_DURATION_SCALE, 0f)
+        shadowOf(context.packageManager).addActivityIfNotPresent(ComponentName(context, ComponentActivity::class.java))
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        activity.setContent { LookTheme(look) { content() } }
+        settle()
+    }
+
+    private fun settle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+
+    /** The sheets too: each is a window of its own. */
+    fun nodes(): List<SemanticsNode> {
+        fun views(v: View): List<View> = listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { views(v.getChildAt(it)) } else emptyList()
+        fun all(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::all)
+        return (WindowInspector.getGlobalWindowViews() - before).flatMap(::views).filterIsInstance<ViewRootForTest>().flatMap { all(it.semanticsOwner.unmergedRootSemanticsNode) }
+    }
+
+    fun texts(): List<String> = nodes().flatMap { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
+
+    fun says(): List<String> = nodes().flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+
+    /** What can be touched and has this text, or is called so. */
+    fun button(name: String): SemanticsNode = nodes().last { n ->
+        SemanticsActions.OnClick in n.config && listOf(n).plus(under(n)).any { name in it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } || name in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+    }
+
+    private fun under(n: SemanticsNode): List<SemanticsNode> = n.children.flatMap { listOf(it) + under(it) }
+
+    fun touch(name: String) {
+        button(name).config[SemanticsActions.OnClick].action!!()
+        settle()
+    }
+
+    fun field(): SemanticsNode = nodes().single { SemanticsActions.SetText in it.config }
+
+    fun write(text: String) {
+        field().config[SemanticsActions.SetText].action!!(AnnotatedString(text))
+        settle()
+    }
+
+    /** In how many lines each text with these words stands. Only with GraphicsMode.NATIVE as on a phone. */
+    fun lines(text: String): List<Int> = nodes().filter { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text } }
+        .map { n -> mutableListOf<TextLayoutResult>().also { n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(it) }.single().lineCount }
+
+    /** No text goes over the edge, or is wider than its place. Only with GraphicsMode.NATIVE are the letters as wide as they are. */
+    fun fits(width: Int) {
+        for (n in nodes()) {
+            val text = n.config.getOrNull(SemanticsProperties.Text) ?: continue
+            assertTrue(n.boundsInRoot.left >= 0 && n.boundsInRoot.right <= width, "$text ${n.boundsInRoot}")
+            val laid = mutableListOf<TextLayoutResult>()
+            n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(laid)
+            for (l in laid) for (i in 0 until l.lineCount) (l.getLineRight(i) - l.getLineLeft(i)).let { assertTrue(it <= l.size.width + 1, "$text line $i: $it of ${l.size.width}") }
+        }
+    }
 }
 
-internal fun drawnTexts(look: Look, content: @Composable () -> Unit): List<String> = drawn(look, content).flatMap { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
+/** With letters twice as large. */
+@Composable
+internal fun Large(content: @Composable () -> Unit) = CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f), content = content)

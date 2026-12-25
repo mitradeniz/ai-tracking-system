@@ -13,7 +13,7 @@ import { CloudAdmin } from "../src/cloud/admin.ts";
 import { moveKeys } from "../src/cloud/device-key.ts";
 import { KeychainError, openKeychain, SERVICE, type SecretStore } from "../src/cloud/keychain.ts";
 import { CloudNode, ContentKeys, deviceKey, NodeFiles, type NodeActions } from "../src/cloud/node.ts";
-import { go, noTasks, repo, startHub, until, type TestHub } from "./hub.ts";
+import { allText, go, noTasks, repo, startHub, until, type TestHub } from "./hub.ts";
 
 /** Every program the code starts, with its arguments: any program of this computer can read those. */
 const started = vi.hoisted(() => [] as string[][]);
@@ -61,7 +61,8 @@ async function oldInstallation(at: string) {
   const device = JSON.parse(await readFile(files.key, "utf8")) as Old;
   return { kid, mine: key, secrets: [device.d, device.enc.d, key.key, "K".repeat(43)] };
 }
-const everything = async (at: string) => (await Promise.all((await readdir(at)).map((f) => readFile(path.join(at, f), "utf8")))).join("\n");
+/** The app may be writing there. */
+const everything = (at: string) => allText(at);
 const found = async (at: string, secrets: string[]) => {
   const text = await everything(at);
   return secrets.filter((s) => text.includes(s)).length;

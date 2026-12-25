@@ -1,6 +1,6 @@
 import type { Agent, AwayWait, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
 import { modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
-import type { ChatRunner, CloudView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, PlanQuestion, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
+import type { ChatRunner, CloudDevice, CloudView, ComputersView, ComputerView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, PlanQuestion, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
 export interface Model {
@@ -229,6 +229,7 @@ export function localError(message: string, t: T): string {
   if (message.startsWith("The tracker answers only to the app's control token")) return t("err_noToken");
   if (DEEPSEEK_NO_KEY.test(message)) return t("err_deepseekKey");
   if (message.startsWith("macOS does not let the app control the terminal app.")) return t("err_automation");
+  if (message.startsWith("macOS asks on this computer's screen whether the app may control")) return t("err_automationAsks");
   if (message.startsWith("Its window was not found in the terminal app")) return t("err_windowGone");
   if (message === "This chat has no open Terminal window.") return t("err_noWindow");
   if (message.startsWith("This is not the question the chat's Terminal window asks now")) return t("err_notWindowCard");
@@ -242,7 +243,8 @@ export function localError(message: string, t: T): string {
   if (sentAway) return sentAway[2] ? t("err_sentAway", { task: sentAway[1]!, name: sentAway[2] }) : t("err_sentAwayOther", { task: sentAway[1]! });
   const signIn = /^(\S+) needs your own sign-ins/.exec(message);
   if (signIn) return t("err_signIn", { task: signIn[1]! });
-  if (message.startsWith("This computer is not connected to your others")) return t("away_hub");
+  if (message.startsWith("This computer is not connected to your others")) return t("away_hubSend");
+  if (/^The hub cannot be reached, so \S+ waits/.test(message)) return t("away_hub");
   if (message.startsWith("Another computer manages this project now")) return t("err_awayLead");
   if (message.startsWith("A computer that is not trusted here manages this project now")) return t("err_awayStranger");
   if (message === "This project is not shared with another computer.") return t("err_awayAlone");
@@ -250,10 +252,15 @@ export function localError(message: string, t: T): string {
   const breaks = /^The plan does not allow it now: ([\s\S]+)$/.exec(message);
   if (breaks) return t("err_planRules", { why: breaks[1]! });
   if (/ has a key with that code\./.test(message)) return t("err_cloudCode");
+  // The hub still lists it, and lets nobody approve it any more.
+  if (/^(The hub: )?its pairing expired/.test(message)) return t("err_cloudExpired");
   if (message.startsWith("The hub cannot be reached")) return t("err_cloudUnreachable");
   if (message.startsWith("This computer is not connected to the hub now")) return t("hub_offline");
   if (message.startsWith("This computer's policy.json cannot be read")) return t("hub_noPolicy");
   if (message.startsWith("This project cannot be opened here now") || message === "This project is on this computer already.") return t("hub_changed");
+  if (message.startsWith("The hub cannot remove projects yet")) return t("hub_tooOld");
+  const sharer = /^A computer still shares this project: ([\s\S]+)$/.exec(message);
+  if (sharer) return sharer[1] === "one that is not trusted here" ? t("hub_sharedUnknown") : t("hub_shared", { names: sharer[1]! });
   if (message.startsWith("Choose the project's code folder")) return t("hub_noFolder");
   const taken = /^(The project's file is in this folder already|Another file has this name already): ([\s\S]+)$/.exec(message);
   if (taken) return t(taken[1]!.startsWith("Another") ? "hub_nameTaken" : "hub_fileThere", { path: taken[2]! });
@@ -298,8 +305,8 @@ export function cloudNotes(view: CloudView, t: T, lang: string): { state?: strin
   // Said where the code would be (keyNote).
   if (isKeyProblem(view.problem)) return { list: t("cloud_listNone") };
   const say = (problem: CloudView["problem"], error: string | undefined) =>
-    // Said above it, with how much and what to do (clockNote).
-    problem === "clock" && view.clockOff !== undefined ? undefined : problem ? t(`cloud_problem_${problem}` as Key) : error && localError(error, t);
+    // Said in a note of its own, with how much and what to do (clockNote, waitNote).
+    (problem === "clock" && view.clockOff !== undefined) || (problem === "waiting" && waitNote(view, t, 0)) ? undefined : problem ? t(`cloud_problem_${problem}` as Key) : error && localError(error, t);
   const online = view.status?.connected === true;
   const same = view.status?.sameId;
   const state = online ? same && t("cloud_sameId", { names: same.join(", ") }) : view.status?.error ? say(view.status.problem, view.status.error) : say(view.problem, view.error);
@@ -307,6 +314,49 @@ export function cloudNotes(view: CloudView, t: T, lang: string): { state?: strin
   const why = say(view.problem, view.error);
   const old = view.listedAt ? t("cloud_listOld", { time: formatTime(view.listedAt, lang) }) : t("cloud_listNone");
   return { ...(state && { state }), list: why && why !== state ? `${why} ${old}` : old };
+}
+
+/** Whether a device that was not approved in time has to register again: the hub keeps it in its list for a while. */
+export const ranOut = (d: CloudDevice, now: number): boolean => d.state === "pending" && d.pairUntil !== undefined && d.pairUntil <= now;
+
+/**
+ * Whether a device is connected, or when it was seen last. "old": the time of the list when the hub did not give a newer
+ * one: who was connected then was seen then. Null when the hub does not say it (an older one), or for a device that is not in.
+ */
+export function seenNote(d: Pick<CloudDevice, "state" | "online" | "seenAt">, t: T, lang: string, now: number, old?: string): { on: boolean; text: string } | null {
+  if (d.state !== "active" || d.online === undefined) return null;
+  if (d.online && !old) return { on: true, text: t("cloud_seen_on") };
+  const at = d.online ? Date.parse(old!) : d.seenAt;
+  return { on: false, text: t("cloud_seen_at", { time: at === undefined ? t("cloud_seen_unknown") : agoText(at, t, lang, now) }) };
+}
+
+/** "just now", "12 minutes ago", and from an hour on the day and the time. */
+export function agoText(at: number, t: T, lang: string, now: number): string {
+  const minutes = Math.floor((now - at) / 60_000);
+  if (minutes < 1) return t("cloud_seen_now");
+  return minutes < 60 ? new Intl.RelativeTimeFormat(lang === "tr" ? "tr-TR" : "en-US").format(-minutes, "minute") : formatTime(new Date(at).toISOString(), lang);
+}
+
+/** Whether a computer is connected, why nothing is known of how it is doing, or from when that is. */
+export function computerNote(c: ComputerView, view: Pick<ComputersView, "connected" | "listedAt" | "hubOld">, t: T, lang: string, now: number): { seen: ReturnType<typeof seenNote>; unknown?: string; old?: string } {
+  if (c.me) return { seen: null };
+  const seen = seenNote({ state: "active", ...c }, t, lang, now, view.connected ? undefined : view.listedAt);
+  if (c.vitals) return { seen, ...(!c.now && { old: t("comp_old", { time: agoText(c.at ?? 0, t, lang, now) }) }) };
+  return { seen, unknown: t(view.hubOld ? "comp_unknown_hub" : !view.connected ? "comp_unknown_here" : c.online === false ? "comp_unknown_off" : "comp_unknown_old") };
+}
+
+/** Bytes in GB. Memory is counted as its makers do (16 GB are 16 × 1024³), a disk as the Mac shows it. */
+export function formatGB(bytes: number, lang: string, kind: "memory" | "disk"): string {
+  const gb = bytes / (kind === "memory" ? 1024 ** 3 : 1e9);
+  return gb.toLocaleString(lang === "tr" ? "tr-TR" : "en-US", { maximumFractionDigits: gb < 10 ? 1 : 0 });
+}
+
+/** What the cloud screen says while this computer waits for approval: how long the hub still keeps its registration, or that it has run out and what to do. */
+export function waitNote(view: CloudView, t: T, now: number): { over: boolean; why: string; how: string } | null {
+  if (!view.enabled || view.status?.connected || view.waitsUntil === undefined) return null;
+  const left = view.waitsUntil - now;
+  if (left <= 0) return { over: true, why: t("cloud_wait_over"), how: t("cloud_wait_over_how") };
+  return { over: false, why: t("cloud_wait_left", { time: formatDuration(left) }), how: t("cloud_wait_how") };
 }
 
 /**
@@ -847,11 +897,12 @@ export function managerTalks(state: Pick<ManagerState, "log" | "queued">): Talk[
   return talks;
 }
 
-/** What to know of a chat's Terminal windows before closing one: it looks frozen, or its session has ended and it still stands. */
+/** What to know of a chat's Terminal windows before closing one: it looks frozen, or its session has ended and it still stands. And why it cannot be brought to the front. */
 export function windowNotes(model: Model, agentId: string, t: T): string[] {
   const stuck = model.runners?.windows?.some((w) => w.agent === agentId && w.stuck);
   const left = (model.runners?.left ?? []).filter((l) => l.agent === agentId);
-  return [...(stuck ? [t("win_stuck")] : []), ...left.map((l) => t(l.used ? "win_leftUsed" : "win_left", { task: l.task }))];
+  const control = model.runners?.control?.[agentId];
+  return [...(control ? [t(control === "asking" ? "err_automationAsks" : "err_automation")] : []), ...(stuck ? [t("win_stuck")] : []), ...left.map((l) => t(l.used ? "win_leftUsed" : "win_left", { task: l.task }))];
 }
 
 /** The open Terminal window a task runs in, if any. */

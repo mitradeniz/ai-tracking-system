@@ -2,12 +2,13 @@ import { readFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import { ownCallers, type CallerCheck } from "./callers.ts";
 import { chatKeyFile, ensureAppKey, ensureChatKey, newRun } from "./control.ts";
-import { createHttpServer } from "./http.ts";
+import { createHttpServer, VERSION } from "./http.ts";
 import { ProjectManager } from "./manager.ts";
 import { closeDataFolder } from "./private.ts";
 import type { DetectedProvider } from "./runners/env.ts";
 import { ProjectGenerator } from "./runners/generate.ts";
 import { INFO_DIR, ProjectInfos, type ProjectInfosOptions } from "./project-info/index.ts";
+import { TerminalControl } from "./runners/control.ts";
 import { RunManager } from "./runners/runs.ts";
 import { RunnerStore } from "./runners/store.ts";
 import { Supervisor } from "./runners/supervisor.ts";
@@ -21,6 +22,8 @@ import { askedThere } from "./cloud/asks.ts";
 import { boardDoc, chatsDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type BoardState, type NodeActions } from "./cloud/node.ts";
 import { taskActions } from "./cloud/tasks.ts";
 import type { TrustStore } from "./cloud/trust.ts";
+import type { Vitals } from "@aitrack/core";
+import { Meter } from "./vitals.ts";
 
 export { createHttpServer, VERSION } from "./http.ts";
 export { HttpError, ProjectManager } from "./manager.ts";
@@ -59,6 +62,11 @@ export interface StartOptions {
    * this file) and move them there from the data folder. The desktop app does. Default: a file.
    */
   keychain?: boolean | string;
+  /**
+   * A person uses this app on this Mac: macOS may ask them whether it may control the terminal app. The desktop app and
+   * `aitrack serve` say so. Default: false, so that nothing else (a test) has a box come up on the screen.
+   */
+  asksMac?: boolean;
   /** A manager look that writes nothing for this long is stopped (tests: short). */
   managerQuietMs?: number;
   managerGraceMs?: number;
@@ -115,6 +123,12 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   manager.chats = { tell: await writeTell(dataDir), keyFile: chatKeyFile(dataDir) };
   const runs = new RunManager(manager, new RunnerStore(dataDir), dataDir);
 
+  if (options.asksMac && process.platform === "darwin") {
+    runs.control = new TerminalControl(() => {
+      for (const key of manager.keys()) runs.emit("runners", { key });
+    });
+  }
+
   const generator = new ProjectGenerator();
   const supervisor = new Supervisor(manager, runs, generator, dataDir, {
     delayMs: options.managerDelayMs,
@@ -129,7 +143,10 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const cloudFiles = new NodeFiles(path.join(dataDir, "cloud"), options.keychain);
   const cloudAdmin = options.cloud === false ? undefined : new CloudAdmin(dataDir, { node: () => admin.node(), restart: () => admin.restart() }, cloudFiles);
   const infos = new ProjectInfos(manager, dataDir, options.projectInfo);
-  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, infos, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin, plans: () => admin.plans(), away: () => admin.node() });
+  const vitalsHere = async (meter: Meter): Promise<Vitals> => ({ v: 1, app: VERSION, ...(await meter.look()), chats: runs.activeTotal(), limits: runs.waitingAccounts() });
+  // The screen looks every few seconds, the other computers are told of a minute: each has a meter of its own.
+  const shown = new Meter(dataDir);
+  const server = createHttpServer(manager, { vitals: () => vitalsHere(shown), uiDir: options.uiDir, runs, infos, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin, plans: () => admin.plans(), away: () => admin.node() });
   const preferred = options.port ?? 4317;
   let port = -1;
   let lastError: unknown;
@@ -152,7 +169,9 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     const { project, board } = manager.context(key);
     return { project, board, runners: runs.state(key), manager: supervisor.state(key), windowAsks: (agent) => runs.terminals.of(key, agent)?.question, glancing: (task) => runs.glancing(key).has(task) };
   };
+  const meter = new Meter(dataDir);
   const actions: NodeActions = {
+    vitals: () => vitalsHere(meter),
     projects: () => hubProjects(manager.list().map((p) => ({ key: p.key, id: p.id ?? undefined, name: p.name }))),
     run: async (key, task) => {
       const r = await runs.start(key, task);
@@ -237,6 +256,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       runs.leadChanged(key);
       if (runs.lead(key).here) supervisor.schedule(key);
     };
+    node.onMayBegin = (key) => runs.leadChanged(key);
     node.onComputers = () => {
       for (const p of manager.list()) {
         runs.emit("runners", { key: p.key });
@@ -257,6 +277,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   runs.computer = (key, id) => cloud?.computer(key, id) ?? { name: trusted?.get(id)?.name };
   runs.missing = (key) => cloud?.missing(key) ?? [];
   runs.plan = (key) => latest?.plan(key);
+  runs.tellsFirst = (key) => (cloud ?? failed)?.tellsFirst(key);
+  runs.waitsForHub = (key) => (cloud ?? failed)?.waitsForHub(key) === true;
   runs.mainHere = () => (cloud ?? failed)?.mainHere() ?? true;
   runs.away = (key) => latest?.away(key) ?? {};
   runs.asks = (key, board) => (cloud ? askedThere(board, cloud.theirChats(key)) : {});

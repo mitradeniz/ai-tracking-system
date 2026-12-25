@@ -39,6 +39,7 @@ enum class Look(val colors: LookColors, val mono: Boolean, val radius: Dp, val b
             veil = Color(0xFF000803).copy(alpha = 0.78f),
             core = Color(0xFFD8FFE0), deep = Color(0xFF003B12), iris = Color(0xFF12D64A), face = Color(0xFF010C04),
             ringDone = Color(0xFF12B545), ringRun = Color(0xFFD8FFE0), ringYou = Color(0xFFFFD166), ringWait = Color(0xFF14401F),
+            barDone = Color(0xFF00FF41), barRun = Color(0xFF0FA23A), barLeft = Color(0xFF14401F), barYou = Color(0xFFFFD166),
         ),
         mono = true, radius = 10.dp, buttonRadius = 8.dp,
     ),
@@ -53,6 +54,7 @@ enum class Look(val colors: LookColors, val mono: Boolean, val radius: Dp, val b
             veil = Color(0xFF000000).copy(alpha = 0.72f),
             core = Color(0xFFFFFFFF), deep = Color(0xFF8E8E93), iris = Color(0xFFFFFFFF), face = Color(0xFF000000),
             ringDone = Color(0xFF77777E), ringRun = Color(0xFFFFFFFF), ringYou = Color(0xFFFFFFFF), ringWait = Color(0xFF2C2C30),
+            barDone = Color(0xFFFFFFFF), barRun = Color(0xFF8E8E93), barLeft = Color(0xFF2C2C30), barYou = Color(0xFFFFD166),
         ),
         mono = false, radius = 18.dp, buttonRadius = 14.dp,
     ),
@@ -67,6 +69,7 @@ enum class Look(val colors: LookColors, val mono: Boolean, val radius: Dp, val b
             veil = Color(0xFF282A36).copy(alpha = 0.42f),
             core = Color(0xFF8E8F98), deep = Color(0xFF1C1C1E), iris = Color(0xFF6B6C76), face = Color(0xFFFFFFFF),
             ringDone = Color(0xFF1F8F4E), ringRun = Color(0xFF1C1C1E), ringYou = Color(0xFFD97A00), ringWait = Color(0xFFC3C4CE),
+            barDone = Color(0xFF1C1C1E), barRun = Color(0xFF7E7F88), barLeft = Color(0xFFD3D4DC), barYou = Color(0xFFA35200),
         ),
         mono = false, radius = 22.dp, buttonRadius = 16.dp,
     );
@@ -109,6 +112,12 @@ data class LookColors(
     val ringRun: Color,
     val ringYou: Color,
     val ringWait: Color,
+    // How far a project is, as a ring and as a bar: what is done stands out, what runs is paler, what is left is close to the ground.
+    val barDone: Color,
+    val barRun: Color,
+    val barLeft: Color,
+    /** What waits for the person there: not the colour of what is done, in no look. */
+    val barYou: Color,
     /** The same in every look. */
     val pupil: Color = Color(0xFF000000),
     val glint: Color = Color(0xFFFFFFFF),

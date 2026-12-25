@@ -7,13 +7,14 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { createInterface } from "node:readline";
-import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, handsToManager, heldElsewhere, limitReason, needsSignIn, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, STOPPED_BY_PERSON, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, withinAccess, type AgentView, type Answered, type AskedThere, type AwayWait, type Board, type Report, type TaskCommandArgs, type TaskIssue, type TaskView } from "@aitrack/core";
+import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, handsToManager, heldElsewhere, limitReason, limitsSaid, needsSignIn, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, STOPPED_BY_PERSON, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, withinAccess, withoutReports, type AgentView, type Answered, type AskedThere, type AwayWait, type Board, type Report, type TaskCommandArgs, type TaskIssue, type TaskView, type VitalLimit } from "@aitrack/core";
 import type { Here } from "../cloud/here.ts";
 import type { Wish } from "../cloud/offers.ts";
 import { NotTakenError } from "../cloud/tasks.ts";
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, codexHasProfiles, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
+import { NotAllowed, type ControlNote, type TerminalControl } from "./control.ts";
 import { asMessage, asRemoteMessage, openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, terminalAppName, terminalScript, ttyOfProcess, type ShownWindow, type WindowQuestion } from "./terminal.ts";
 import { TerminalWindows, type LeftWindow, type LiveWindow } from "./windows.ts";
 import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
@@ -82,9 +83,9 @@ interface Run extends RunSummary {
   stopRequested: boolean;
   stopNote?: string;
   /**
-   * Of a task that another computer sent here, and on the disk with the list of runs: its program did not start yet,
-   * or it may have. Left out for one that was stopped, and for every run of this computer's own: that waits for the
-   * person either way when the app closes.
+   * Of a task that the other computers are told of before it begins, and on the disk with the list of runs: its program
+   * did not start yet, or it may have. Left out for one that was stopped, and for every other run: that waits for the person
+   * either way when the app closes.
    */
   begun?: "no" | "maybe";
   /** The session this run started (not resumed), and the chat's session before it. */
@@ -203,7 +204,7 @@ export function limitKeyOf(runner: { provider: string; binary?: string }): strin
 }
 
 /** A chat whose runs open in a Terminal window (Claude Code, for computer use). */
-export function opensInTerminal(runner: Pick<ChatRunner, "provider" | "terminal">): boolean {
+export function opensInTerminal(runner: Partial<Pick<ChatRunner, "provider" | "terminal">>): boolean {
   return runner.provider === "claude" && runner.terminal === true;
 }
 
@@ -217,6 +218,15 @@ const WENT_ON_MS = 60_000;
 /** macOS refused to let the app control the terminal app (its Automation permission). */
 export const AUTOMATION_REFUSED =
   "macOS does not let the app control the terminal app. Allow it in System Settings → Privacy & Security → Automation (AI Tracking System → Terminal), then try again.";
+/** macOS has not been answered yet: its box waits on this Mac's screen. */
+export const AUTOMATION_ASKS =
+  "macOS asks on this computer's screen whether the app may control the terminal app. Allow it there, then try again.";
+/** A window was not brought to the front, because macOS does not let the app control the terminal app (yet). */
+export class ControlError extends HttpError {
+  constructor(readonly why: ControlNote) {
+    super(why === "asking" ? 409 : 403, why === "asking" ? AUTOMATION_ASKS : AUTOMATION_REFUSED);
+  }
+}
 /** The reason a task waits with when the report its turn ended with could not be read. */
 export const UNREAD_REPORT = "Its report could not be read, so the tracker did not take it: ";
 /** The note on such a task. */
@@ -249,7 +259,7 @@ const IDLE_REASON = "Needs you: Claude is waiting for your input";
 
 /** Whether a chat's last message asks the person something (it ends with a question). */
 export function asksPerson(message: string | undefined): boolean {
-  const text = (message ?? "").replace(/```[\s\S]*?```/g, "").trim();
+  const text = withoutReports(message ?? "").replace(/```[\s\S]*?```/g, "").trim();
   return /\?\s*[*_)"'»]*\s*$/.test(text);
 }
 
@@ -259,7 +269,7 @@ export function asksPerson(message: string | undefined): boolean {
  * for a reply. Null otherwise.
  */
 export function watchesInBackground(message: string | undefined): string | null {
-  const text = (message ?? "").replace(/```[\s\S]*?```/g, " ").trim();
+  const text = withoutReports(message ?? "").replace(/```[\s\S]*?```/g, " ").trim();
   if (!text || asksPerson(text) || waitsForPerson(text)) return null;
   const said =
     /arka ?planda[^.\n]{0,80}(?:izl|takip|bekl|çalış)|(?:izliyorum|izlemeyi sürdürüyorum|izlemeye devam ediyorum|takip etmeyi sürdürüyorum)/i.exec(text) ??
@@ -362,6 +372,8 @@ export interface RunnerState {
   lead?: LeadInfo;
   /** Other computers whose chats did something in the project (cloud version). */
   computers?: Array<{ id: string } & ComputerInfo>;
+  /** Chats whose window cannot be brought to the front, as macOS still asks the person or they said no. */
+  control?: Record<string, ControlNote>;
   /** The plan that several computers share: changes that wait for the person, and why it is not brought together now (cloud version). */
   plan?: PlanInfo;
   /** Ready tasks that no chat here can take, and why no other computer has them yet (cloud version). */
@@ -545,6 +557,8 @@ export class RunManager extends EventEmitter {
   /** Brings a window to the front by its tty, and finds the tty of a process (macOS; tests replace them). */
   showWindowIn: (app: string, tty: string) => Promise<ShownWindow> = showTerminalWindow;
   ttyOf: (pid: number) => Promise<string | null> = ttyOfProcess;
+  /** Whether macOS lets the app control the terminal app. Only where a person uses the app: macOS asks them (StartOptions.asksMac). */
+  control: TerminalControl | null = null;
   /** The platform Terminal runs are allowed on (macOS); replaced in tests. */
   terminalPlatform: NodeJS.Platform = process.platform;
   /** Whether this Mac has the Python 3 a window's relay runs with; replaced in tests. */
@@ -620,7 +634,7 @@ export class RunManager extends EventEmitter {
           if (window && this.terminals.neverStarted(window)) this.terminals.drop(window);
           // It opened, and the app ended before that was written: its chat is at work there.
           else if (window && !r.begun) continue;
-          // Another computer sent it and its program did not start: it can go to a chat again. Only when nothing came after that.
+          // The others were being told of it and its program did not start: it can go to a chat again. Only when nothing came after that.
           const sent = view?.runtime.history.findLast((e) => e.type === "dispatched");
           if (r.begun === "no" && view?.status === "dispatched" && !heldElsewhere(view.runtime) && sent?.message?.includes(`(${r.id})`)) {
             await this.letGo(r, "It did not begin here after all: the app closed first.");
@@ -710,11 +724,31 @@ export class RunManager extends EventEmitter {
       ...(!this.lead(key).here && { lead: this.lead(key) }),
       ...this.elsewhere(key, ctx.board),
       ...(this.plan(key) && { plan: this.plan(key) }),
+      ...this.controlNotes(key),
     };
   }
 
+  /** The chats with a Terminal window whose terminal app macOS does not let the app control (yet). */
+  private controlNotes(key: string): Pick<RunnerState, "control"> {
+    const notes = Object.entries(this.store.project(key).chats).flatMap(([agent, r]) => {
+      const note = opensInTerminal(r) ? this.control?.note(r.terminalApp) : undefined;
+      return note ? [[agent, note] as const] : [];
+    });
+    return notes.length ? { control: Object.fromEntries(notes) } : {};
+  }
+
+  /**
+   * The person just chose Terminal windows for a chat (or for new ones), so they are at this Mac: macOS asks now whether the
+   * app may control that terminal app, not when they first want a window from the phone. Nothing waits for their answer.
+   */
+  terminalChosen(before: Partial<ChatRunner> | null | undefined, now: Partial<ChatRunner> | null | undefined): void {
+    if (!now || !opensInTerminal(now)) return;
+    if (before && opensInTerminal(before) && terminalAppName(before.terminalApp) === terminalAppName(now.terminalApp)) return;
+    void this.control?.ask(now.terminalApp);
+  }
+
   private elsewhere(key: string, board: Board): Pick<RunnerState, "computers" | "away" | "others" | "asks"> {
-    const away = this.away(key);
+    const away = { ...this.forHub(key, board), ...this.away(key) };
     const asks = this.asks(key, board);
     const ids = new Set([...board.tasks.flatMap((v) => v.runtime.computer ?? []), ...this.missing(key), ...Object.values(away).flatMap((w) => w.flatMap((x) => x.computer ?? []))]);
     return { ...(ids.size && { computers: [...ids].map((id) => ({ id, ...this.computer(key, id) })) }), ...(Object.keys(away).length && { away }), ...(Object.keys(asks).length && { asks }), ...(this.others(key) && { others: true as const }) };
@@ -1200,6 +1234,11 @@ export class RunManager extends EventEmitter {
     return [...this.runs.values()].find((r) => r.key === key && r.agent === agentId && r.state === "running");
   }
 
+  /** The accounts that wait for their usage limit now, by their program's name. */
+  waitingAccounts(): VitalLimit[] {
+    return limitsSaid([...this.limits.values()].filter((l) => l.until > Date.now()).map((l) => ({ cli: l.cli, until: new Date(l.until).toISOString(), known: l.known })));
+  }
+
   /** Runs going on in every project. */
   activeTotal(): number {
     return [...this.runs.values()].filter((r) => r.state === "running").length + this.terminals.list().filter((w) => w.busy || w.question).length;
@@ -1234,6 +1273,11 @@ export class RunManager extends EventEmitter {
     if (!HOLDING.has(view.status) && !view.resumes && needsSignIn(view.task) && !this.mainHere(key)) {
       throw new HttpError(409, `${taskId} needs your own sign-ins, so it goes to a chat on your main computer only, and this one is not it (Settings → Cloud).`);
     }
+    // A new task that begins by itself: not before the computers that could begin it too know of it. What the person
+    // starts begins at once, and what a chat here has already goes on.
+    const first = options.auto && !options.told && view.status === "ready" && !view.resumes ? this.tellsFirst(key) : undefined;
+    if (first === "wait") throw new HttpError(409, `The hub cannot be reached, so ${taskId} waits: it could begin on another computer too.`);
+    const told = options.told ?? (first && (() => first.tell()));
     const settings = this.store.project(key);
     const runnable = (a: string) => (settings.chats[a]?.provider ?? "manual") !== "manual";
     const eligible = [view.task.agent, ...view.task.alsoAgents];
@@ -1316,7 +1360,7 @@ export class RunManager extends EventEmitter {
     await this.releaseTask(key, taskId, agent);
     const prompt = parts.join("\n\n---\n\n");
     const started = await this.spoken(key, taskId, extra ? options.person : undefined, extra ?? "", () =>
-      this.launch({ key, task: taskId, agent, runner, prompt, resume, kind: "task", auto: options.auto === true, sessionPrompt, retried: options.retried, extra, stops, told: options.told }),
+      this.launch({ key, task: taskId, agent, runner, prompt, resume, kind: "task", auto: options.auto === true, sessionPrompt, retried: options.retried, extra, stops, told }),
     );
     await this.began(key, taskId);
     return started;
@@ -1334,8 +1378,8 @@ export class RunManager extends EventEmitter {
   }
 
   /**
-   * Another computer sent the task here: the others have to know that it began here before the chat does anything. When
-   * they cannot be told, or one of them began it first, the chat does not begin, and the task is let go again.
+   * The others have to know that a task began here before the chat does anything: one that another computer sent here, and
+   * one that begins by itself where another computer could take the project over (tellsFirst). When they cannot be told, or one of them began it first, the chat does not begin, and the task is let go again.
    */
   private async tellOthers(run: Run, told: () => Promise<void>): Promise<void> {
     // Not any more when another computer began it first, or the person took it back meanwhile.
@@ -1358,7 +1402,7 @@ export class RunManager extends EventEmitter {
   }
 
   /**
-   * A task that another computer sent here, and that did not begin, is free again: from right after it was sent. By
+   * A task the others were to be told of, and that did not begin, is free again: from right after it was sent. By
    * the time this is known, the person may have begun it on another computer, and that comes after it.
    */
   private async letGo({ key, task }: Pick<Run, "key" | "task">, message: string): Promise<void> {
@@ -1369,7 +1413,7 @@ export class RunManager extends EventEmitter {
   /**
    * The last look before a run's program starts: false when it was stopped since the task was marked as sent (by the
    * person, the manager, or the app that closed). Its program does not start then, and the task waits, as with a run
-   * that is stopped later. One that another computer sent is let go when the app starts again.
+   * that is stopped later. One the others were being told of is let go when the app starts again.
    */
   private async mayStart(run: Run): Promise<boolean> {
     if (run.begun && !run.stopRequested) {
@@ -2615,10 +2659,13 @@ export class RunManager extends EventEmitter {
     const app = w.app ?? terminalAppName(this.store.chat(key, agent).terminalApp);
     let shown: ShownWindow;
     try {
-      shown = await this.showWindowIn(app, tty ?? "");
+      const show = () => this.showWindowIn(app, tty ?? "");
+      // Without a tty the app is only opened, which needs no permission.
+      shown = await (this.control && tty ? this.control.during(app, show) : show());
     } catch (e) {
+      if (e instanceof NotAllowed) throw new ControlError(e.why);
       const message = (e as Error).message;
-      if (/-1743|not authori[sz]ed|not allowed to send/i.test(message)) throw new HttpError(403, AUTOMATION_REFUSED);
+      if (/-1743|not authori[sz]ed|not allowed to send/i.test(message)) throw new ControlError("refused");
       throw new HttpError(500, `Could not bring its window to the front: ${clip(message, 300)}`);
     }
     if (shown === "none") throw new HttpError(404, "Its window was not found in the terminal app; it may have been closed there.");
@@ -3039,6 +3086,10 @@ export class RunManager extends EventEmitter {
   /** Whether tasks that need the person's sign-ins are for the chats of this computer (cloud version: its main one). */
   mainHere: (key: string) => boolean = () => true;
 
+  /** What a task that begins by itself waits for, where another computer could take the project over; and whether tasks wait as the hub cannot be reached (cloud version). */
+  tellsFirst: (key: string) => "wait" | { tell: () => Promise<void> } | undefined = () => undefined;
+  waitsForHub: (key: string) => boolean = () => false;
+
   /** Why ready tasks wait for another computer; and called when some may go to one: after what the chats here took (cloud version). */
   away: (key: string) => Record<string, AwayWait[]> = () => ({});
   onSpare: (key: string) => void = () => undefined;
@@ -3056,7 +3107,7 @@ export class RunManager extends EventEmitter {
   /** What waits for the person about the plan that several computers share (cloud version). */
   plan: (key: string) => PlanInfo | undefined = () => undefined;
 
-  /** This computer started or stopped managing a project. */
+  /** This computer started or stopped managing a project, or its tasks need not wait for the hub any more. */
   leadChanged(key: string): void {
     this.emit("runners", { key });
     this.scheduleAuto(key);
@@ -3119,8 +3170,11 @@ export class RunManager extends EventEmitter {
         // A Terminal chat gets its next task when its window is free (or closed) and the tracker can type in it.
         if (this.terminalBlocker(key, agent)) continue;
         if (this.limits.has(limitKeyOf(runner))) continue;
+        // Asked anew for each: the connection may be lost meanwhile.
+        const waits = this.tellsFirst(key) === "wait";
         const next = this.inOrder(key, view).find((id) => {
           const task = board.byId.get(id);
+          if (waits && !task?.resumes) return false;
           if (taken.has(id) || held.has(id) || task?.status !== "ready" || !(main || !needsSignIn(task.task))) return false;
           // One that another computer was asked to begin waits for its answer.
           if (this.manager.sentTo(key, id) === undefined) return true;
@@ -3134,7 +3188,8 @@ export class RunManager extends EventEmitter {
           started.push(next);
         } catch (e) {
           if (this.stops.get(key) !== stops) break;
-          this.errors.set(`${key}:${agent}`, (e as Error).message);
+          // It waits for the hub now, and its card says so: that is no fault of the chat.
+          if (this.tellsFirst(key) !== "wait") this.errors.set(`${key}:${agent}`, (e as Error).message);
           this.emit("runners", { key });
         }
       }
@@ -3156,6 +3211,18 @@ export class RunManager extends EventEmitter {
       .sort((a, b) => Date.parse(a[1].at) - Date.parse(b[1].at))
       .map(([id]) => id);
     return [...new Set([...[...due, ...(settings.firstUp ?? [])].filter((id) => view.dispatchable.includes(id)), ...view.dispatchable])];
+  }
+
+  /** The ready tasks that a free chat here would begin by itself, and that wait as the hub cannot be reached. */
+  private forHub(key: string, board: Board): Record<string, AwayWait[]> {
+    const settings = this.store.project(key);
+    if (!settings.autoDispatch || !this.waitsForHub(key)) return {};
+    const held = this.heldBack(key);
+    const main = this.mainHere(key);
+    const withPerson = new Set([...this.withPerson(key).values()].map((w) => w.agent));
+    const free = board.agents.filter(({ agent: { id }, hasRoom }) => hasRoom && (settings.chats[id]?.provider ?? "manual") !== "manual" && !withPerson.has(id) && !this.held.has(`${key}:${id}`) && !this.activeFor(key, id));
+    const tasks = free.flatMap((view) => this.inOrder(key, view)).map((id) => board.byId.get(id)!);
+    return Object.fromEntries(tasks.filter((v) => v.status === "ready" && !v.resumes && !held.has(v.task.id) && (main || !needsSignIn(v.task))).map((v) => [v.task.id, [{ why: "hub" as const }]]));
   }
 
   // ---- tasks for chats on other computers (cloud version, cloud/offers.ts) --------------------------
@@ -3729,6 +3796,7 @@ export class RunManager extends EventEmitter {
   /** Stops every run; used when the app quits. */
   async close(): Promise<void> {
     this.closed = true;
+    this.control?.close();
     if (this.windowTimer) clearInterval(this.windowTimer);
     this.windowTimer = null;
     for (const t of this.autoTimers.values()) clearTimeout(t);

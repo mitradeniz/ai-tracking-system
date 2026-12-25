@@ -19,10 +19,13 @@ import {
   openContent,
   openFile,
   openGrant,
+  openStatus,
   parseFileRef,
+  readVitals,
   sealContent,
   signEnvelope,
   signRecord,
+  statusRecord,
   unboxJson,
   verifyEnvelope,
   verifyRecord,
@@ -140,6 +143,25 @@ describe("content and boxes", () => {
     await expect(closeFile("landing-page", new Uint8Array(MAX_FILE_BYTES + 1))).rejects.toThrow("too large");
   });
 
+  it("says how a computer is doing to one device, in the same length whatever it says", async () => {
+    const [mac, phone, other] = [await device(), await device(), await device()];
+    const small = await statusRecord(mac.sign, mac.kid, phone, { v: 1 }, 5000);
+    const large = await statusRecord(mac.sign, mac.kid, phone, { v: 1, app: "0.3.0", limits: [{ cli: "Claude Code", until: "2026-12-25T18:00:00.000Z", known: true }] }, 5000);
+    expect(large.payload).not.toContain("Claude");
+    // The coordinates of the one-use key are always 43 characters.
+    expect(large.payload.length).toBe(small.payload.length);
+    expect(await openStatus(large, mac.jwk, phone.kid, phone.encPrivate)).toMatchObject({ from: mac.kid, at: 5000, status: { v: 1, app: "0.3.0" } });
+    // For another device, by another one, from the time to come, or something else that was signed.
+    expect(await openStatus(large, mac.jwk, other.kid, other.encPrivate)).toBeNull();
+    expect(await openStatus(large, mac.jwk, phone.kid, other.encPrivate)).toBeNull();
+    expect(await openStatus(large, other.jwk, phone.kid, phone.encPrivate)).toBeNull();
+    expect(await openStatus(large, mac.jwk, phone.kid, phone.encPrivate, 5000 - 10 * 60_000)).toBeNull();
+    const body = JSON.parse(Buffer.from(large.payload, "base64url").toString("utf8")).body;
+    expect(await openStatus(await signRecord(mac.sign, mac.kid, "result", body), mac.jwk, phone.kid, phone.encPrivate)).toBeNull();
+    // Its box, signed by somebody else as their own.
+    expect(await openStatus(await signRecord(other.sign, other.kid, "status", body), other.jwk, phone.kid, phone.encPrivate)).toBeNull();
+  });
+
   it("matches the shared test vectors (Kotlin checks the same file)", async () => {
     const { mac, phone, record, grant, doc, command, result } = vectors;
     expect(await deviceId(mac.jwk)).toBe(mac.kid);
@@ -152,6 +174,9 @@ describe("content and boxes", () => {
     const macPriv = await importEncPrivateJwk({ ...mac.enc, d: mac.encD });
     expect(await unboxJson("command", phone.kid, mac.kid, macPriv, command)).toEqual(vectors.commandBody);
     expect(await unboxJson(`result:${vectors.commandId}`, mac.kid, phone.kid, priv, result)).toEqual(vectors.resultBody);
+    const told = await openStatus(vectors.status, mac.jwk, phone.kid, priv);
+    expect(told).toMatchObject({ from: mac.kid, at: vectors.statusAt });
+    expect(readVitals(told!.status)).toEqual(vectors.statusBody);
     expect(new TextDecoder().decode((await openFile(vectors.project, vectors.file.ref, vectors.file.closed))!)).toBe(vectors.file.text);
   });
 });

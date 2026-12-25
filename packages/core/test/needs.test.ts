@@ -199,6 +199,7 @@ describe("what only the person can move on", () => {
     const text = "I fixed the gate.\n\n**Should I also rebase #43 on main?**\nThe rest is done.\n```\nwhat?\n```";
     expect(lastQuestion(text)).toBe("Should I also rebase #43 on main?");
     expect(lastQuestion("Done.\n```aitrack-report\n{\"fix\":\"why?\"")).toBe("Done.");
+    expect(lastQuestion("Which one?\n```aitrack-report\n{\"summary\":\"a ``` b\",\"fix\":\"why?\"}\n```")).toBe("Which one?");
     expect(lastQuestion(null)).toBe("");
   });
 });

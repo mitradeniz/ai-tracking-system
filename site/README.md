@@ -31,10 +31,29 @@ the encryption in the middle is real (the browser's own AES-256-GCM, with a key 
 The eye is cut out of `docs/images/logo.svg` by the place of its paths; the build stops if that drawing has another number of them.
 
 Everything in `site/dist` goes on the server as it is. Beside the pages there are `robots.txt`, `sitemap.xml`, and `404.html`, which the server
-has to be told to use for an address that is not there. The build with `--publish` links to `tr/`, the other one to `tr/index.html`, so that it opens from the disk too.
+has to be told to use for an address that is not there. `_headers` is for Cloudflare Pages, which sends what is in it with every page (always HTTPS, and no other site may show the page inside its own) and does not serve the file itself. The build with `--publish` links to `tr/`, the other one to `tr/index.html`, so that it opens from the disk too.
 
 The languages beside English and Turkish were translated by an AI and not read by a native speaker yet. The apps and the guides are in English and Turkish only, and those pages say so.
 Arabic runs from right to left, and the page is mirrored for it. A visitor picks the language in the menu; the page does not guess one.
+
+## Publishing
+
+The site is on Cloudflare Pages, in the project `aitrackingsystem`, uploaded by hand; no push publishes it. The hub is on another machine and has no part in it, and DNS needs no change.
+Publish only when the person asked for it.
+
+**Online now:** `e0b2068`, since 25 December 2026. Before it: `df464fa` (25 December), `5a320ce` (24 December). Write the new commit here after each upload.
+
+1. On an up-to-date `cloud`: `npx vitest run packages/server/test/site.test.ts`, then `node site/build.mjs --publish`. Note the commit.
+2. Zip what is **in** `site/dist`, so that `index.html` is at the top: `cd site/dist && zip -qrX ../../site.zip . -x '.*'` (do not commit the zip).
+3. In the Cloudflare dashboard, signed in by the person: Workers & Pages → `aitrackingsystem` → Create deployment → Production → the zip → Save and deploy.
+4. Wait a minute or two until it is everywhere, then compare every file but `_headers` at https://aitrackingsystem.com with `site/dist`, see that `curl -sI https://aitrackingsystem.com/` has the lines of `_headers`, ask for an address that is not there (404), and open the pages in a browser with nothing cached.
+
+**Back to the version before:** in the same project, under All deployments, the menu of the older one → Rollback to this deployment. Do not delete old deployments. The commit of each is in [PROGRESS.md](../docs/cloud/PROGRESS.md); building that commit gives the same files again.
+
+**Cached files:** Cloudflare lets browsers keep the style, the script, pictures and fonts for four hours, but not the pages. So the build with `--publish` asks for each of them with a mark of its content (`style.css?v=…`):
+another content is another address, the same content keeps its address, and nobody gets a new page with an old style. The build does this by itself; `site.test.ts` checks it for every language and the 404 page.
+
+**No measuring:** Cloudflare's Web Analytics is off for this domain (Web Analytics → `aitrackingsystem.com` → Manage site → Real User Measurements: Disable). It would add a script of another server to every page; the pages' policy blocks that, and the console shows an error.
 
 No prices, no payment, no contact address, and nothing the product does not do yet. `packages/server/test/site.test.ts` holds these rules.
 

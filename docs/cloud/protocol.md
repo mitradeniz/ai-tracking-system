@@ -53,10 +53,10 @@ Everything that makes a device do something is an envelope signed by the sender:
 
 | field | meaning |
 |-------|---------|
-| `typ` | `auth`, `command`, `device.trust`, `device.revoke` |
+| `typ` | `auth`, `command`, `device.trust`, `device.revoke`, `project.remove` |
 | `jti` | unique id, 16 to 64 of `A–Z a–z 0–9 _ -`: an envelope is accepted once |
 | `iat`, `exp` | epoch milliseconds; at most 5 minutes apart; `iat` at most 1 minute ahead of the verifier's clock |
-| `aud` | who it is for: a device id (`command`), the hub's id (`auth`), `*` (`device.trust`, `device.revoke`) |
+| `aud` | who it is for: a device id (`command`), the hub's id (`auth`, `project.remove`), `*` (`device.trust`, `device.revoke`) |
 | `body` | a JSON object |
 
 A verifier checks, in order: shape, that the signer is a key it trusts, that the key matches its id,
@@ -74,8 +74,9 @@ anything else is malformed, for all three:
 - numbers that are whole, not negative, at most 2^53 − 1, written as their digits (`1800000000000`, not `1.8e12`);
 - no half of a character that takes two (`\ud83d` alone).
 
-Other names than the ones described may be there and are passed over. The body of a `device.revoke` and of a
-`device.trust` is checked with the envelope: `kid` is a device's id; `device` has its `kid`, which is the one its
+Other names than the ones described may be there and are passed over. The body of a `device.revoke`, of a
+`device.trust` and of a `project.remove` is checked with the envelope: `kid` is a device's id; `project` is a
+[project's id](#http-api-prefix-v1); `device` has its `kid`, which is the one its
 key gives, a `jwk` that is a point on the curve, a `name`, a `kind` that is `node`, `app` or `browser`, and
 `strong` as `true`, `false` or not at all. What is missing or of another type is not guessed. The rules are in
 `packages/core/src/payload.ts`, `hub/envelope/payload.go` and `Payload.kt`; a change to one is a change to all
@@ -95,6 +96,7 @@ envelope's shape, its signature covers `aitrack-rec-v1.` + `payload`, and its pa
 | `device.enc` | `{enc}`: the signer's encryption key |
 | `key.grant` | `{project, key, to, box}`: the signer's content key of a project, for device `to` |
 | `result` | `{cmd, box}`: how the command with id `cmd` went |
+| `status` | `{to, box}`: [how the signing computer was doing](#how-a-computer-is-doing) at `iat`, for device `to` |
 
 ## Boxes: for one device
 
@@ -110,6 +112,7 @@ receiver's encryption key, with this `info`, which is also the additional data:
 |------|---------|---------|
 | a command's content | `aitrack-box-v1` | `command` |
 | a result `{ok, detail, code?}` | `aitrack-box-v1` | `result:<command jti>` |
+| [how a computer is doing](#how-a-computer-is-doing) | `aitrack-box-v1` | `status` |
 | a content key (32 bytes) | `aitrack-grant-v1` | `<project>\n<key id>` |
 
 A box taken out of one message opens in no other: who sent it, to whom and what for are part of its key.
@@ -260,6 +263,20 @@ computer: when what it waited for is done, only that computer is asked to go on 
 When another computer begins to manage the project meanwhile, there is no gap either: the one that begins a task asks the hub once more, after its event is there, whether
 the sender still manages the project, and does not begin when it does not. And whoever takes over reads what the others did up to that moment before it gives anything out.
 
+**The managing computer's own tasks** follow the same rule. Its lease lasts for some seconds after its connection is lost, and in that time another computer cannot know what
+begins there. So where another computer could take the project over, a new task that begins by itself (automatic dispatch, the manager) begins in three steps: the event that
+it begins goes to the hub; what is new of the others is read; and the hub is asked whether this computer still manages the project. Only then does the chat start. When one of
+these fails, the task is let go again, and is ready as before.
+
+- **While the hub cannot be reached, a new task waits** in the plan. The card and the task say why, and it goes on by itself when the connection is back and this computer still manages
+  the project. This has no end by time: a computer that was off for days may take the project over in just that moment.
+- **Another computer could take it over** when one is trusted here and one has wanted the project's lease before or has done something in it. Without one, tasks begin without the
+  hub too, as ever; also when `policy.json` keeps the project off the hub. Not known is a computer that opens the project for the first time while this one has no connection.
+- **What goes on is not stopped**: chats at work work on, and a task that a chat here has already (it waited for another task, or for a usage limit) is continued without the hub.
+- **What the person starts at this computer begins at once**, with the hub or without: they see that there is no connection, and may know that the other computer is off. The task
+  says that another computer may begin it too, as it cannot be told. Its event goes to the hub with the next connection.
+- When the hub took the event and its answer was lost, the task waits here, and the others take it for begun until this computer is connected again. It never runs twice for that.
+
 **When no computer takes it**, it waits in the plan as before, and the card and the task say why, for each computer; the phone too, from [`away`](#board) in the board. One that is off, or does not answer a signed `ping` within 8 seconds, is
 sent nothing. It is asked again when it is on; one that said no after a minute, then less and less often, up to every five minutes, and at once when something happens there.
 A chat on the managing computer that was free for the task while the other one was asked gets it as soon as that one says no, or the command did not go out.
@@ -334,6 +351,10 @@ answers `elsewhere` and does nothing.
   is `invalid`.
 
 **`task.show`** is for the window that is open on this task; `gone` when there is none (any more).
+On a Mac it needs the person's permission for the app to control the terminal app, which macOS asks for once, on the computer's
+screen. The computer does not wait for that: after a few seconds the result is `macAsks` (nobody has answered yet; the window still
+comes to the front if they allow it soon), and `macRefused` when it was refused. Only the person can give it, at the computer: no
+command does.
 
 **`task.later`**: `at` is a time with its offset (ISO 8601), in the future and at most 366 days ahead. Not for a
 task a chat is at work on (`busy`), nor for one that is finished (`gone`). A time that has passed is `invalid`.
@@ -342,9 +363,24 @@ task a chat is at work on (`busy`), nor for one that is finished (`gone`). A tim
 the argument and stop every chat. It stops the run, or ends the session of the window, that is at work on this
 task now; `gone` when none is, also when the chat went on to another task.
 
+**What waits for what.** A computer checks commands in the order they come (signature, time, id used up), and does not wait for
+one to be done before it checks the next. What they do then goes on side by side, but for this:
+
+- `stop.all`, `run.stop` and `task.stop` wait for no other command. What came before one of them, was to set a chat to work and has
+  not begun does not begin any more (`refused`); if a chat was just being set to work on the task, `task.stop` stops it as soon as
+  it is. What comes later about the same project (`task.stop`: the same task) waits until things are stopped.
+- What is about a task or a chat (`task.*`, `access.set`) waits for what came before it about the same task or chat, so the answers
+  of a task keep their order. A task begins with the access that was set before it.
+- What is for the manager (`manager.*`) goes one after the other, images that are asked for (`manager.image`) in a row of their own.
+- `task.show` holds up nothing but another one for the same task.
+
+A command that waited is checked once more when its turn comes: its time, whether its sender is still trusted, and the policy. One
+that is too late by then is refused and not done.
+
 **Results.** `code` says why a command was not done, for the phone to say in its own language (`detail` is
 English): `gone`, `busy`, `elsewhere`, `refused` (this computer does not take it), `strong` (it needs a key
-that asks for the person), `invalid` (a command or arguments it does not know), and for [`project.refresh`](#info) alone
+that asks for the person), `invalid` (a command or arguments it does not know), for `task.show` alone `macAsks` and `macRefused`
+(above), and for [`project.refresh`](#info) alone
 `noFolder`, `tooWide`, `slow`, `failed`. An unknown code, or none: the phone shows `detail`.
 
 A result that does not reach the hub is sent again by itself, like all else ([below](#http-api-prefix-v1)), never the
@@ -437,7 +473,8 @@ the person wrote, and shows the next board. Sending `task.answer` again is safe.
 The manager and automatic dispatch of a project run on the device that holds its `lead` lease: taken for
 30 seconds, renewed every 10. A device stops 5 seconds before its lease runs out, by the wall clock and
 by a clock that never goes back. Without the hub, a computer goes on only when no other device asked for
-the lease in the last day (the hub names them as `seekers`). A computer whose key or settings for the hub (`config.json`)
+the lease in the last day (the hub names them as `seekers`). Going on is not beginning: where another computer had the project at any time,
+[a new task waits for the hub](#a-task-for-another-computer) all the same. A computer whose key or settings for the hub (`config.json`)
 cannot be read does the same: it was set up, so it does not take itself for the only one. Its role stands in `lead.json` too, and
 counts then. While other computers are trusted and the hub is there, a computer also has to know
 [what they did](#events-of-other-computers), and the newest [plan](#the-plan), before it goes on as the lead: else it would send
@@ -656,6 +693,27 @@ written and the app says which file it is. From then on it is a copy like every 
 A hub that keeps the newest plan back can have an older one opened, as this computer has nothing to compare it with. It
 is replaced once the hub shows the newer one, and nothing goes out in between unless something is changed here.
 
+### Removing a project that nobody shares
+
+When the computer that shared a project is taken out, the hub still has the project, and nobody can open it: it stays in the
+lists, without a name. A computer (*Projects on your other computers* → *Remove from the hub*) or a phone's key that asks for the
+person (the project's page) deletes it with `POST /projects/remove`: its events, documents, files and the keys to them. It is gone
+from all lists, and does not come back with a connection. What the computers have in their own folders is not touched.
+
+The hub deletes it only when no **other computer that is in** has anything there: made it, wrote an event or a revision, gave a
+key, or holds the lead now. A computer that is off may still have the project open, so that counts too; the answer names the
+computers. What a phone has there does not count, as a phone shares no project. What the signer has there does not either: its app asks
+for it only when the project is not open on it. So when two computers had a project and neither has it open any more, one of them has to be
+taken out before the other can delete it: the hub cannot see that a file was closed.
+
+The hub makes a project for whoever names it (`PUT /projects/{id}`), so a request that comes after the removal would bring it back.
+A computer therefore writes nothing about a project that is not open on it, also in a round of sending that began before it was closed,
+and asks for the removal only once what it had sent about the project is answered or given up. When it hears that a project was removed,
+what it was just told about that project no longer counts: opened again, it is made anew.
+
+It is signed each time, for this hub and once, like the taking out of a device: with a session token alone nobody deletes
+anything. It is deleted and not hidden, because a list of what to hide would be needed on each device, and the data would stay.
+
 ### `board`
 
 `{v, project: {id, name, can?}, counts, chats?: […], tasks: […], waiting?: […]}`. Example with every field:
@@ -837,10 +895,11 @@ device taken out meanwhile gets none.
 | `POST /auth/challenge` | active device | `{kid}` → `{challenge}` (1 minute) |
 | `POST /auth/session` | active device | `{envelope}` of type `auth` for the hub's id with `{challenge}` → `{token, exp}` |
 | `DELETE /auth/session` | session | sign out: its streams end too |
-| `GET /devices` | session | the registry, with the approval and revocation envelopes that [it keeps](#what-the-hub-keeps) and who approved each device (`approvedBy`, the hub's word) |
+| `GET /devices` | session | the registry, with the approval and revocation envelopes that [it keeps](#what-the-hub-keeps) and who approved each device (`approvedBy`, the hub's word). Of active devices also [whether they are connected](#who-is-connected): `online`, `seenAt` |
 | `POST /devices/approve` | session | `{envelope}` of type `device.trust` signed by the session's device; must match the key, kind and strength that registered; at most 4 KB, with a name of at most 80 characters. 403 unless the signer is a computer or has a strong key; `507` when [too many devices](#what-the-hub-keeps) are in |
 | `POST /devices/revoke` | session | `{envelope}` of type `device.revoke`, at most 4 KB. 403 unless the signer is a computer, has a strong key or names itself; 409 when no active device, or none that may approve others, would be left. → `{kid, state, revoked: [ids]}`: those it let in go with it, each with a `device` event of its own that carries this envelope. For a device that is out already nobody goes (`revoked: []`): the others are told, and the hub keeps this envelope only when it has none for that device, or one whose signer was taken out since. Commands of the devices that go, and those that wait for them, are deleted |
 | `GET /projects`, `PUT /projects/{id}` | session | list; create or rename `{name}` (`id`: `[a-z0-9][a-z0-9-]{0,63}`, the plan's `project.id`); `507` past 200 projects ([some make room](#what-the-hub-keeps)), or 100 made by this device |
+| `POST /projects/remove` | session | `{envelope}` of type `project.remove` for the hub's id with `{project}`: [deletes it](#removing-a-project-that-nobody-shares) with all the hub has of it → `{project, state: "removed"}`. 403 unless the signer is the session's device and a computer or a strong key; 404 when there is no such project; 409 `{error, computers: [ids]}` while another computer that is in has something in it. An older hub answers 405 |
 | `POST /projects/{id}/events` | session | `{events: [{oid, event}]}` (≤ 500, each ≤ 128 KB, closed and signed by the sender for `event:<oid>` of this project: anything else is refused); numbered in arrival order and saved together, all or none; the same `oid` from the same device is kept once, as long as it is there. `429` past 6,000 events of a device at once, or 3,000 a minute: the rest later |
 | `GET /projects/{id}/events?after=&limit=` | session | `{events: [{seq, at, origin, oid, event}], last}`: about 2 MB at a time, ask again until `last`. `seq` grows, with gaps where [older ones were dropped](#what-the-hub-keeps) |
 | `GET /projects/{id}/docs/{name}` (`?rev=`) | session | `{rev, at, by, body}` |
@@ -853,7 +912,71 @@ device taken out meanwhile gets none.
 | `POST /commands` | session | `{envelope}` signed by the session's device for an active device; queued until it expires; `429` when 200 to that device, or 16 MB in all, wait |
 | `GET /commands/{jti}` | sender or target | `waiting`, `delivered`, `done` with its result |
 | `POST /commands/{jti}/result` | target | `{record}`: a `result` record, once |
+| `PUT /status` | session, of a computer | `{records}` (≤ 200): `status` records signed by the session's device, one for each device it trusts, each closed and at most 8 KB. They take the place of all it said before; one for a device that is not active is left out |
+| `GET /status` | session | `{records}`: what each computer said last to this device |
 | `GET /stream?projects=a,b&after=a:12,b:40` | session | server-sent events (below) |
+
+### Who is connected
+
+`GET /devices` says it of each active device, and only there: to a signed-in device that is approved, to nobody else.
+
+| field | |
+|-------|--|
+| `online` | `true` while the device has a [stream](#stream) open |
+| `seenAt` | when the hub saw it last, in milliseconds by the hub's clock: its last request, or the end of its stream. Only when `online` is `false`; missing when the hub has not seen it since it notes this |
+
+- **An older hub sends neither.** A device then says nothing about it: a missing `online` is not `false`. For a device that
+  waits for approval or was taken out, a hub never sends them.
+- **It is the hub's word, for showing only.** Nothing is trusted, sent or decided by it. A reader takes a `seenAt` that lies ahead
+  as now, and does not go on calling a device connected when it could not read the list again.
+- **A connection that dies without a word** (a computer that falls asleep, a phone that loses its network) counts as open until the
+  hub's system notices, which can take some minutes.
+- The hub has the times in memory and writes them to `seen.json` in its data folder at most every 10 minutes, and when it
+  stops. After a hub that broke off they may be up to 10 minutes too early. Of a device that was taken out none is kept.
+
+### How a computer is doing
+
+Each computer tells the devices it trusts how busy it is (`packages/core/src/vitals.ts`, `packages/server/src/cloud/computers.ts`,
+`hub/server/status.go`). It is about the computer and not about a project, so it is no document of one. Whether a computer is connected
+is not in it: that is [`online` and `seenAt`](#who-is-connected).
+
+A `status` record per device, its box closed for that device alone, with
+
+`{v: 1, app?, cpu?, cores?, memory?: {free, total}, disk?: {free, total}, chats?, limits?: [{cli, until, known}], fill}`
+
+| field | |
+|-------|--|
+| `app` | the app's version |
+| `cpu`, `cores` | how busy the processor was since the last look (a minute), all cores together, in whole percent; how many cores |
+| `memory` | in bytes. `free` is what programs can still get, also what the system only uses to be faster |
+| `disk` | in bytes, of the disk the app keeps its data on |
+| `chats` | how many chats are at work, in all projects of that computer, also those this device does not know |
+| `limits` | the accounts that wait for their usage limit, at most 6, the ones that go on first: the program's name, until when, and whether the program said so itself (`known`) or it is worked out. An empty list: none waits |
+| `fill` | makes the content 2048 bytes long, whatever it says |
+
+- **What is missing is not known**, and is shown as that. A reader checks each field for itself: one that is wrong is not known
+  either, and the rest counts. A `v` it does not know says nothing.
+- **Nothing personal is in it**: not whose account waits nor what the program wrote about it, no name of a project, task or folder. What a
+  computer's chats work on is in the board (`computer`). None of it is written into a log.
+- **When**: a computer looks at itself once a minute, and says something only when there is news: a chat more or less, another limit, the
+  processor by 20 points, free memory by 10 points of the whole, free disk by a tenth and at least 1 GB. Without news every 5 minutes. Also
+  when it connects, and when the devices it trusts change. So it is one request a minute at most, and none while no device is trusted.
+- **Who hears of it**: the stream tells computers (`status`). It does not tell apps, so that a phone is not woken up for it: an app asks
+  `GET /status` when its screen for it opens, and again while that is open.
+- **How old it is** is the record's `iat`, by the clock of the computer that says it. A reader takes only a record of a computer it trusts, for
+  itself, and none that is older than the one it has. It is how the computer is **now** only while the hub calls that computer
+  connected and the record is less than 11 minutes old. Else it is how it was then, and is shown with its time. **The same holds for
+  whoever decides something by it**: the hub can hold a record back or bring an old one, but not change its time. Nothing is started, allowed
+  or trusted by it alone.
+- **An older computer** says nothing: it is not known how it is doing, and that is no error. **An older hub** answers `404`; the computer
+  does not ask again before its next connection.
+- **The hub** has the last record of each computer for each device in memory only. After it was started anew it has none until the computers
+  connect again; of one that is off then, only `seenAt` is left. Of a device that is taken out it forgets all at once.
+
+The test vector is `status` in `protocol/vectors/seal.json`.
+
+A device that nobody approved in time stays in the list as `pending` with a `pairUntil` that is past, until the hub clears it
+away. The apps show it as run out, not as waiting: it has to register again.
 
 ## What the hub keeps
 
@@ -867,6 +990,7 @@ Copies, up to a limit: the computers have the events, and write the documents an
 | documents of a project | 16, with 32 MB of revisions; past that the older revisions go, never the last one of a document. Of all but `plan`, 10 to 100 revisions in any case |
 | all projects together | 1 GB and 400,000 events; the project that takes the most gives first |
 | files that wait to be taken | a day; 50 and 64 MB of one device, 200 and 256 MB in all. Nothing makes room for a new one: the answer is `507` until some are taken |
+| how computers are doing | the last `status` record of each computer for each device, 200 of one computer; in memory only |
 | a device at a time | 8 streams (the oldest ends for a new one), 64 MB of memory for its streams and the requests being answered (`429`; one request alone always passes), 16 MB of commands, 4,000 keys given. What is sent or read counts four times, which is about what the hub needs to check and save it; a stream counts 512 KB, and what waits for it |
 
 Of a device that was taken out the list keeps its id, key, name, times and its revocation; not its `enc`, and its approval only
@@ -875,7 +999,8 @@ meanwhile can still check each signature that counts, and trusts nobody that it 
 no longer in the list is not in: it can register like any stranger, and needs an approval with its code like one. A computer that did
 not hear in time that it was taken out may go on listing it; it gets nothing from the hub all the same.
 
-A project that made room and is made again is a new one: its events begin at 1. A stream that is open sends them from the first on.
+A project that made room, or [was removed](#removing-a-project-that-nobody-shares), and is made again is a new one, with another
+`createdAt`: its events begin at 1. A computer that sent it something before sees that by the time, and sends all of it again. A stream that is open sends them from the first on.
 
 A document whose last revision is from a device that was taken out also makes room: nobody takes it from there any
 more. When nothing older is left, the answer is `507` and what is there stays.
@@ -899,6 +1024,8 @@ hands it on to nobody.
 | `key` | `{project, from, key}`: a content key was given to this device |
 | `device` | `{kid, state, envelope}` approvals and revocations, for computers to check against their own trust |
 | `lease` | `{project, name, holder, until, epoch}` |
+| `status` | `{record}`: [how another computer is doing](#how-a-computer-is-doing), closed for this one. Only to computers |
+| `project` | `{project, state: "removed"}`: it is not on the hub any more. A phone reads the list again; a computer that still has it open makes it anew |
 
 A slow client misses nothing. Events and commands do not wait in the hub's memory: a stream knows how far it is, and
 the next ones are read when they are sent, however many there are. The other messages wait, up to 1 MB. A stream ends

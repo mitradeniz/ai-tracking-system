@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,6 +23,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,11 +53,17 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.Attached
@@ -64,7 +73,6 @@ import com.aitrackingsystem.shared.ManagerDoc
 import com.aitrackingsystem.shared.PersonMessage
 import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.ProjectView
-import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.Talk
 import com.aitrackingsystem.shared.UiState
@@ -85,7 +93,7 @@ fun ChatScreen(view: ProjectView?, state: UiState, model: Phone, drafts: Drafts)
     Conversation(view, state, model, drafts, low = maxHeight < 220.dp)
 }
 
-/** "low": without who it is with. */
+/** "low": without the eye and the choice of a project; whom the message goes to still stands above the field. */
 @Composable
 private fun Conversation(view: ProjectView?, state: UiState, model: Phone, drafts: Drafts, low: Boolean) {
     val m = view?.manager
@@ -95,47 +103,93 @@ private fun Conversation(view: ProjectView?, state: UiState, model: Phone, draft
     // What was just sent, and its answer, come into view.
     val newest = talks.firstOrNull()?.let { "${it.key}/${it.run?.state}" }
     LaunchedEffect(view?.id, newest) { list.animateScrollToItem(0) }
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    val several = view != null && state.projects.size > 1
+    val open = choosing && several && !low
+    SystemBack(open) { choosing = false }
+    // While it carries out what it decided it cannot be stopped; that ends in a moment.
+    val stops = m?.running == true && m.live?.acting != true && reaches
+    val stop = @Composable { on: Modifier -> StopButton(view?.let { stopKey(it.id) } !in state.busy, on) { view?.let { drafts.stop(model, it.id) } } }
     Column(Modifier.fillMaxSize()) {
         if (!low) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-            Eye(state.ring().ifEmpty { listOf(RingPart.Wait) }, if (state.away != null) EyeMood.Closed else if (m?.running == true) EyeMood.Busy else EyeMood.Watching, 72.dp, gaze = EyeGaze.Down, spoken = false)
-            Column(Modifier.weight(1f)) {
-                Title(stringResource(Res.string.nav_manager), 19.sp)
-                view?.let { Small(it.shownName()) }
-                Small(
-                    stringResource(
-                        when {
-                            state.away != null -> Res.string.away_title
-                            m?.running == true && talks.any { it.canStop } -> Res.string.chat_reading
-                            m?.running == true -> Res.string.chat_looking
-                            m?.enabled == true -> Res.string.chat_watching
-                            else -> Res.string.chat_off
-                        },
-                    ),
-                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                )
+            ProjectEye(view?.progress(), view?.eye(state) ?: EyeMood.Closed, 60.dp, gaze = EyeGaze.Down)
+            Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+                Small(listOfNotNull(stringResource(Res.string.nav_manager), view?.managerWords(state)).joinToString(" · "), Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite })
+                if (several) ProjectButton(view.shownName(), open) { choosing = !choosing } else view?.let { Title(it.shownName(), 17.sp) }
             }
-            // While it carries out what it decided it cannot be stopped; that ends in a moment.
-            if (m?.running == true && m.live?.acting != true && reaches) StopButton(stopKey(view.id) !in state.busy) { drafts.stop(model, view.id) }
+            if (stops && wide) stop(Modifier)
         }
+        // Beside the project's name there is no room for it in large type.
+        if (!low && stops && !wide) stop(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp).fillMaxWidth())
         HorizontalDivider(color = Look.current.colors.line)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp), list, reverseLayout = true, verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.Bottom)) {
-            item { Box(Modifier.size(1.dp)) }
-            if (view != null) items(talks, key = { it.key }) { Said(it, view, state, model, drafts) }
-            if (talks.isEmpty()) item { Small(stringResource(Res.string.chat_empty)) }
-            item { Box(Modifier.size(1.dp)) }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            // Under the list of projects it stays as it is, but is not read out.
+            LazyColumn(Modifier.fillMaxSize().then(if (open) Modifier.clearAndSetSemantics {} else Modifier).padding(horizontal = 20.dp), list, reverseLayout = true, verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.Bottom)) {
+                item { Box(Modifier.size(1.dp)) }
+                if (view != null) items(talks, key = { it.key }) { Said(it, view, state, model, drafts) }
+                if (talks.isEmpty()) item { Small(stringResource(Res.string.chat_empty)) }
+                item { Box(Modifier.size(1.dp)) }
+            }
+            if (open) ProjectList(view.id, state, drafts, { choosing = false }) { model.select(it) }
         }
         HorizontalDivider(color = Look.current.colors.line)
         if (view != null) Writing(view, talks, state, model, drafts)
     }
 }
 
+/** Whose manager this is; tapped, the others can be chosen. */
 @Composable
-private fun StopButton(enabled: Boolean, onClick: () -> Unit) {
+private fun ProjectButton(name: String, open: Boolean, onClick: () -> Unit) {
+    val c = Look.current.colors
+    val shape = RoundedCornerShape(Look.current.buttonRadius)
+    val says = stringResource(Res.string.chat_project, name)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(c.panel).border(1.dp, c.line, shape).clickable(role = Role.Button, onClick = onClick).semantics {
+            contentDescription = says
+            if (open) collapse { onClick(); true } else expand { onClick(); true }
+        }.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+        Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+    ) {
+        Text(name, Modifier.weight(1f).clearAndSetSemantics {}, color = c.strong, fontSize = 17.sp, fontWeight = FontWeight.Medium, lineHeight = 1.2.em, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Icon(if (open) Icons.Up else Icons.Down, null, Modifier.size(18.dp), tint = c.strong)
+    }
+}
+
+/** The projects, over the conversation. One with something half written says so: it stays with it when another is chosen. */
+@Composable
+private fun ProjectList(chosen: String, state: UiState, drafts: Drafts, close: () -> Unit, choose: (String) -> Unit) {
+    val c = Look.current.colors
+    val shut = stringResource(Res.string.chat_projects_close)
+    Box(Modifier.fillMaxSize().background(c.veil).clickable(remember { MutableInteractionSource() }, null, onClickLabel = shut, onClick = close))
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp)) {
+        val shape = RoundedCornerShape(Look.current.radius)
+        Column(Modifier.fillMaxWidth().clip(shape).background(c.panel2).border(1.dp, c.line, shape).selectableGroup()) {
+            state.projects.forEachIndexed { i, p ->
+                if (i > 0) HorizontalDivider(color = c.line)
+                Row(
+                    Modifier.fillMaxWidth().selectable(p.id == chosen, role = Role.RadioButton) { choose(p.id); close() }.heightIn(min = 64.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+                    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                ) {
+                    // Still, as the words beside it say the same.
+                    ProjectEye(p.progress(), p.eye(state), 44.dp, Modifier.clearAndSetSemantics {})
+                    Column(Modifier.weight(1f)) {
+                        Text(p.shownName(), color = c.strong, fontWeight = FontWeight.Medium)
+                        Small(listOfNotNull(p.shortly(), if (drafts.of(p.id).begun) stringResource(Res.string.chat_half) else null).joinToString(" · "))
+                    }
+                    if (p.id == chosen) Icon(Icons.Check, null, Modifier.size(20.dp), tint = c.strong)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StopButton(enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val c = Look.current.colors
     val shape = RoundedCornerShape(22.dp)
     Row(
-        Modifier.alpha(if (enabled) 1f else 0.5f).clip(shape).border(1.dp, c.line, shape).clickable(enabled, role = Role.Button, onClick = onClick).heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 8.dp),
-        Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+        modifier.alpha(if (enabled) 1f else 0.5f).clip(shape).border(1.dp, c.line, shape).clickable(enabled, role = Role.Button, onClick = onClick).heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+        Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
     ) {
         Box(Modifier.size(10.dp).background(c.main, RoundedCornerShape(2.dp)))
         Text(stringResource(Res.string.chat_stop), color = c.strong, fontSize = 14.sp)
@@ -151,8 +205,8 @@ private fun Said(t: Talk, view: ProjectView, state: UiState, model: Phone, draft
     val answer = run.reply ?: run.summary
     if (run.state == "failed") run.error?.let { Small(it, Modifier.widthIn(max = 322.dp), color = c.bad) }
     if (answer != null && !t.queued) Column(Modifier.widthIn(max = 322.dp)) {
-        Text(answer)
-        // Its picture stands under the first letter, not its edge.
+        Marked(answer)
+        // What is copied is what was written, with its marks. Its picture stands under the first letter, not its edge.
         Copy(answer, Modifier.offset(x = (-14).dp))
     }
 }
@@ -277,10 +331,14 @@ private fun Writing(view: ProjectView, talks: List<Talk>, state: UiState, model:
             }
         }
         state.strong?.let { WithFinger(it, finger, sending == null) { on -> drafts.finger(view.id, on) } }
+        if (state.projects.size > 1) Small(stringResource(Res.string.chat_to, view.shownName()), color = c.text)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             AttachButton(view, d.room, sending == null, drafts)
             val label = stringResource(Res.string.chat_write)
-            Field(d.text, { t -> drafts.change(view.id) { it.copy(text = t.take(MAX_ANSWER_CHARS)) } }, label, Modifier.weight(1f), placeholder = label, enabled = sending == null, lines = 5, labelShown = false)
+            // A field of its own for each project: a word the keyboard has not finished would else go on in the next one's.
+            key(view.id) {
+                Field(d.text, { t -> drafts.change(view.id) { it.copy(text = t.take(MAX_ANSWER_CHARS)) } }, label, Modifier.weight(1f), placeholder = label, enabled = sending == null, lines = 5, labelShown = false)
+            }
             SendButton(ready, stringResource(if (changed != null) Res.string.chat_save else Res.string.chat_send)) { drafts.send(model, view.id, d.editing.takeIf { changed != null }) }
         }
     }

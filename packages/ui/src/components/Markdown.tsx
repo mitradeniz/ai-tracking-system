@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import { reportBlocks, withoutReports } from "@aitrack/core";
 
 /**
  * A small Markdown renderer for what chats write: headings, paragraphs, lists, quotes, code,
@@ -9,12 +10,28 @@ export function Markdown({ text, className = "" }: { text: string; className?: s
   return <div className={`md ${className}`}>{blocks(text.replace(/\r\n?/g, "\n"))}</div>;
 }
 
+/** The words of a message without the marks for bold, code, headings, lists and quotes: for the one line that stands for it. */
+export function plainLine(text: string): string {
+  return text
+    .replace(/^\s*(#{1,6}|>|[-*+])\s+/gm, "")
+    .replace(/\*\*([^*]+?)\*\*/g, "$1")
+    .replace(/`+([^`]+)`+/g, "$1");
+}
+
+/** What the manager says, after its label when there is one: on the same line when it begins with plain words. */
+export function ManagerSays({ label, text, className = "" }: { label?: string; text: string; className?: string }) {
+  return (
+    <div className={`manager-says ${className}`}>
+      {label && <b>{label}:</b>} <Markdown text={text} />
+    </div>
+  );
+}
+
 /** A chat's message without the aitrack-report it ends with, and that report's text when there is one. */
 export function splitReport(text: string): { text: string; report: string | null } {
-  const fence = /```aitrack-report\s*\n([\s\S]*?)```/g;
-  const fenced = [...text.matchAll(fence)];
+  const fenced = reportBlocks(text).filter((b) => !b.open);
   if (fenced.length > 0) {
-    return { text: text.replace(fence, "").trim(), report: fenced.map((m) => m[1]!.trim()).join("\n") };
+    return { text: withoutReports(text).trim(), report: fenced.map((b) => b.body.trim()).join("\n") };
   }
   // An AI that forgot the fence: a JSON object with a task and a status.
   for (const o of jsonObjects(text).reverse()) {
@@ -69,6 +86,8 @@ function jsonObjects(text: string): Array<{ start: number; end: number; value: R
   return out;
 }
 
+/** Opens a block of code: what stands after the marks says the language and more, but closes nothing in the same line. */
+const FENCE = /^\s*(`{3,}(?!.*`)|~{3,})/;
 const LIST = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
 const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
@@ -83,6 +102,26 @@ function cells(line: string): string[] {
     .map((c) => c.trim());
 }
 
+/** The code that a fence in line "at" opens, without the spaces that the fence itself stands behind, and the line after it. */
+function fenced(lines: string[], at: number): { text: string; next: number } {
+  const before = lines[at]!.search(/\S/);
+  const mark = FENCE.exec(lines[at]!)![1]!;
+  const body: string[] = [];
+  let next = at + 1;
+  while (next < lines.length && !lines[next]!.trim().startsWith(mark)) {
+    const line = lines[next++]!;
+    const spaces = line.search(/\S|$/);
+    body.push(line.slice(Math.min(before, spaces)));
+  }
+  return { text: body.join("\n"), next: next + 1 };
+}
+
+const Code = ({ text }: { text: string }) => (
+  <pre>
+    <code>{text}</code>
+  </pre>
+);
+
 function blocks(text: string): ReactNode[] {
   const lines = text.split("\n");
   const out: ReactNode[] = [];
@@ -94,18 +133,10 @@ function blocks(text: string): ReactNode[] {
       i++;
       continue;
     }
-    // Fenced code.
-    const fence = /^\s*(```+|~~~+)\s*([\w-]*)\s*$/.exec(line);
-    if (fence) {
-      const body: string[] = [];
-      i++;
-      while (i < lines.length && !lines[i]!.trim().startsWith(fence[1]!)) body.push(lines[i++]!);
-      i++;
-      out.push(
-        <pre key={key++}>
-          <code>{body.join("\n")}</code>
-        </pre>,
-      );
+    if (FENCE.test(line)) {
+      const code = fenced(lines, i);
+      i = code.next;
+      out.push(<Code key={key++} text={code.text} />);
       continue;
     }
     const heading = HEADING.exec(line);
@@ -158,15 +189,23 @@ function blocks(text: string): ReactNode[] {
       continue;
     }
     if (LIST.test(line)) {
-      const items: Array<{ indent: number; ordered: boolean; text: string }> = [];
+      const items: Item[] = [];
       while (i < lines.length) {
         const m = LIST.exec(lines[i]!);
         if (m) {
-          items.push({ indent: m[1]!.replace(/\t/g, "  ").length, ordered: /\d/.test(m[2]!), text: m[3]! });
+          items.push({ indent: m[1]!.replace(/\t/g, "  ").length, ...(/\d/.test(m[2]!) && { number: parseInt(m[2]!, 10) }), parts: [m[3]!] });
           i++;
+        } else if (/^\s{2}/.test(lines[i]!) && FENCE.test(lines[i]!)) {
+          // Code under the item above: a box of its own in it, so the list goes on with its numbers.
+          const code = fenced(lines, i);
+          i = code.next;
+          items[items.length - 1]!.parts.push({ code: code.text });
         } else if (lines[i]!.trim() && /^\s{2,}/.test(lines[i]!) && items.length > 0) {
           // A wrapped line of the item above.
-          items[items.length - 1]!.text += `\n${lines[i]!.trim()}`;
+          const { parts } = items[items.length - 1]!;
+          const last = parts.at(-1);
+          if (typeof last === "string") parts[parts.length - 1] = `${last}\n${lines[i]!.trim()}`;
+          else parts.push(lines[i]!.trim());
           i++;
         } else break;
       }
@@ -174,13 +213,15 @@ function blocks(text: string): ReactNode[] {
       continue;
     }
     // A paragraph: lines until a blank line or another block. Line breaks are kept, as in a chat.
-    const para: string[] = [];
+    // Its first line is always taken: whatever it looks like, no other block has taken it.
+    const para: string[] = [lines[i++]!];
     while (
       i < lines.length &&
       lines[i]!.trim() &&
       !LIST.test(lines[i]!) &&
       !HEADING.test(lines[i]!) &&
-      !/^\s*(```|~~~|>)/.test(lines[i]!) &&
+      !FENCE.test(lines[i]!) &&
+      !/^\s*>/.test(lines[i]!) &&
       !(lines[i]!.includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1]!))
     ) {
       para.push(lines[i++]!);
@@ -199,10 +240,18 @@ function withBreaks(lines: string[]): ReactNode[] {
   ));
 }
 
+interface Item {
+  indent: number;
+  /** As it was written, in a numbered list. */
+  number?: number;
+  /** Its words, and the code between them. */
+  parts: Array<string | { code: string }>;
+}
+
 /** Nested lists by indentation. */
-function list(items: Array<{ indent: number; ordered: boolean; text: string }>): ReactNode {
+function list(items: Item[]): ReactNode {
   const base = items[0]?.indent ?? 0;
-  const ordered = items[0]?.ordered ?? false;
+  const first = items[0]?.number;
   const nodes: ReactNode[] = [];
   let n = 0;
   while (n < items.length) {
@@ -212,12 +261,13 @@ function list(items: Array<{ indent: number; ordered: boolean; text: string }>):
     while (n < items.length && items[n]!.indent > base) children.push(items[n++]!);
     nodes.push(
       <li key={nodes.length}>
-        {withBreaks(item.text.split("\n"))}
+        {item.parts.map((p, k) => (typeof p === "string" ? <Fragment key={k}>{withBreaks(p.split("\n"))}</Fragment> : <Code key={k} text={p.code} />))}
         {children.length > 0 && list(children)}
       </li>,
     );
   }
-  return ordered ? <ol>{nodes}</ol> : <ul>{nodes}</ul>;
+  // With an empty line between its items each is a list of its own, and goes on with its number.
+  return first !== undefined ? <ol start={first}>{nodes}</ol> : <ul>{nodes}</ul>;
 }
 
 const INLINE =

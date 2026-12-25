@@ -4,6 +4,7 @@ import kotlin.concurrent.Volatile
 import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +40,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
+import kotlin.time.TimeSource
 
 @Serializable
 data class ManagerRunDoc(
@@ -150,6 +152,12 @@ data class UiState(
             else -> null
         }
 
+    /**
+     * No computer that is let in shares this project, as far as this phone sees: none manages it, and none wrote its board. The hub
+     * looks at it itself before it deletes one.
+     */
+    fun left(project: ProjectView): Boolean = link == Link.Live && project.on == false && devices.none { it.kid == project.computer && it.computer }
+
     /** What is written now for this project goes to its computer. */
     fun reaches(project: String): Boolean = link == Link.Live && projects.find { it.id == project }?.on != false
 }
@@ -162,10 +170,12 @@ data class UiState(
  * heard (ms): it holds for a minute, and what comes five minutes after that is about nothing the person still has
  * in mind. "awake" keeps the phone from sleeping while it works.
  * "person": the key that asks for the person; only what a computer takes from no other key is signed with it.
+ * "dispatcher": where its work runs, and by whose time it waits; "clock": by which it asks again for what could not be read.
+ * A test has both of its own.
  */
-class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null, private val patience: Long = 90_000, private val opening: Long = 20_000, private val silence: Long = 60_000, private val kept: Long = 6 * 60_000, person: PersonKey? = null, awake: Awake = Awake {}) : Phone {
+class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null, private val patience: Long = 90_000, private val opening: Long = 20_000, private val silence: Long = 60_000, private val kept: Long = 6 * 60_000, person: PersonKey? = null, dispatcher: CoroutineDispatcher = Dispatchers.Default, clock: TimeSource.WithComparableMarks = TimeSource.Monotonic, awake: Awake = Awake {}) : Phone {
     private val awake = WakeBudget(awake)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val json = Json { ignoreUnknownKeys = true }
     private val envelopes = EnvelopeSigner(signer, crypto)
     private val sealer = Sealer(crypto, envelopes.kid)
@@ -178,7 +188,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         prefs.get("newest")?.let { runCatching { json.decodeFromString<Map<String, Long>>(it) }.getOrNull() }.orEmpty().toMutableMap()
     private val lock = Mutex()
     /** Boards the hub could not give when they were asked for; used under the lock. */
-    private val unread = Unread()
+    private val unread = Unread(clock)
     private val unreadMore = Channel<Unit>(Channel.CONFLATED)
     private var hub: Hub? = null
     private var work: Job? = null
@@ -607,6 +617,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         devices(listed)
         val from = Live(h)
         val ids = h.projects()
+        // Asked for again, one that is gone would be shown as a project without a name.
+        unread.only(ids.toSet())
         val projects = ids.map { id -> load(from, _state.value.projects.find { it.id == id } ?: ProjectView(id)) }
         cache?.let { c ->
             for (gone in cachedProjects() - ids.toSet()) for (k in kept(gone)) c.set(k, null)
@@ -785,7 +797,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     private suspend fun onEvent(h: Hub, e: HubEvent) {
         val data = runCatching { json.parseToJsonElement(e.data) as? JsonObject }.getOrNull() ?: return
         when (e.name) {
-            "device" -> refresh(h)
+            // Also when a project was removed: the hub's list says which are there.
+            "device", "project" -> refresh(h)
             // The information changes only when somebody asks for it: not read again with each new board.
             "doc", "key" -> lock.withLock {
                 show(h, text(data, "project") ?: return, if (e.name == "doc" && text(data, "name") in DOCS - "info") DOCS - "info" else DOCS)
@@ -1077,6 +1090,30 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             // The list is read again after this, but not by a phone that went too: the hub gives it nothing more.
             _state.update { s -> s.copy(devices = s.devices.filter { d -> d.kid !in out }, computers = computers()) }
         }
+
+    override suspend fun removeProject(project: String): Boolean {
+        val what = asks("project.out", project)
+        return withStrong(what) { s, h ->
+            if (!s.view.value.on) throw NoticeException(Say.NoFingerKey)
+            _state.value.projects.find { it.id == project }?.let { view ->
+                try {
+                    s.removeProject(project, view.confirmRemoval())
+                } catch (e: NoticeException) {
+                    throw e
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // The answer may have been lost, not the request: the hub's list says so.
+                    refreshQuietly(h)
+                    if (_state.value.projects.any { it.id == project }) throw e
+                }
+            }
+            _state.update { st -> st.copy(projects = st.projects.filter { it.id != project }).settled() }
+            refreshQuietly(h)
+            say(Say.ProjectOut, what)
+            true
+        } == true
+    }
 
     private suspend fun change(done: Say, what: Earlier, work: suspend (Strong) -> Unit): Boolean = withStrong(what) { s, h ->
         try {

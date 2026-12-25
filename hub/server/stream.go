@@ -247,6 +247,11 @@ func (sw streamWriter) send(m message) bool {
 func (s *Server) Online(kid string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.online(kid)
+}
+
+// online is Online for who holds s.mu.
+func (s *Server) online(kid string) bool {
 	for sub := range s.streams[kid] {
 		if !sub.q.ended {
 			return true
@@ -318,6 +323,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 			delete(s.streams, kid)
 		}
 		s.mu.Unlock()
+		s.saw(kid)
 	}()
 	// It is told of new events from here on. Each project is looked at once: what came meanwhile is there.
 	now := s.store.LastEvents()
@@ -371,6 +377,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 			if !out.send(message{}) {
 				return
 			}
+			s.saw(kid)
 		case <-sub.wake:
 		}
 	}

@@ -1,11 +1,11 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { authoringPrompt, EditError, parsePlan, parseTaskCommand, readGeneratedProject, ReportSchema, type AccessLevel, type Answered, type AuthoringInput, type IntegrationPlan } from "@aitrack/core";
+import { authoringPrompt, EditError, parsePlan, parseTaskCommand, readGeneratedProject, ReportSchema, type AccessLevel, type Answered, type AuthoringInput, type IntegrationPlan, type Vitals } from "@aitrack/core";
 import type { CallerCheck } from "./callers.ts";
 import { chatTalk, NONCE, tokenMatches, type TrackerRun } from "./control.ts";
 import { HttpError, type ProjectManager } from "./manager.ts";
@@ -16,7 +16,7 @@ import { applyPlan, checkPlan, integrationPrompt, openNotes, taskFromProposal } 
 import { planFolder, type RunManager } from "./runners/runs.ts";
 import type { Supervisor } from "./runners/supervisor.ts";
 import type { ProjectInfos } from "./project-info/index.ts";
-import type { CloudAdmin } from "./cloud/admin.ts";
+import type { CloudAdmin, ComputersView, ComputerView } from "./cloud/admin.ts";
 import type { CloudNode } from "./cloud/node.ts";
 import { MAX_IMAGE_BYTES } from "./runners/images.ts";
 
@@ -79,6 +79,8 @@ export interface HttpOptions {
   plans?: () => Pick<CloudNode, "planQuestions" | "planDecide" | "planJoin"> | null;
   /** Sends a task to a chat on another computer. Null while the cloud is off. */
   away?: () => Pick<CloudNode, "sendAway" | "answerThere"> | null;
+  /** How this computer is doing now. */
+  vitals?: () => Promise<Vitals>;
 }
 
 interface Ctx {
@@ -257,9 +259,12 @@ async function serveStatic(ctx: Ctx, uiDir: string): Promise<void> {
     return;
   }
   const ext = path.extname(file);
+  // Only what the build puts in assets/ has a name that changes with what is in it. A file whose name stays is asked
+  // for again each time: kept for a year, it would be the old one after an update.
+  const kept = file.startsWith(path.resolve(uiDir, "assets") + path.sep);
   await sendFile(ctx, file, {
     "content-type": MIME[ext] ?? "application/octet-stream",
-    "cache-control": file.endsWith("index.html") ? "no-store" : "public, max-age=31536000, immutable",
+    "cache-control": file.endsWith("index.html") ? "no-store" : kept ? "public, max-age=31536000, immutable" : "no-cache",
     "content-security-policy": CSP,
   });
 }
@@ -326,7 +331,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     if (!NONCE.test(nonce)) throw new HttpError(400, '"nonce" must be 64 hexadecimal digits.');
     send(ctx.res, 200, chats.hello(ctx.req.socket, nonce, `127.0.0.1:${ctx.port}`));
   }, "anyone");
-  route("GET", "/api/projects", (ctx) => send(ctx.res, 200, { projects: manager.list() }));
+  route("GET", "/api/projects", (ctx) => send(ctx.res, 200, { projects: manager.list(), cloud: Boolean(options.away?.()) }));
   route("POST", "/api/projects", async (ctx) => {
     const body = await readJson(ctx.req);
     if (typeof body.filePath !== "string" || !body.filePath) throw new HttpError(400, '"filePath" is required.');
@@ -903,12 +908,17 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     const body = await readJson(ctx.req);
     const scope = body.scope === "all" ? "all" : "project";
     if (body.runner !== null && (!body.runner || typeof body.runner !== "object")) throw new HttpError(400, '"runner" (or null) is required.');
-    send(ctx.res, 200, await runs().saveNewChat(key!, scope, body.runner));
+    const before = runs().store.templateFor(key!);
+    const saved = await runs().saveNewChat(key!, scope, body.runner);
+    runs().terminalChosen(before, runs().store.templateFor(key!));
+    send(ctx.res, 200, saved);
   });
   // A chat of a new project starts from the template for new chats, or with its CLI.
   route("POST", "/api/projects/:key/runners/:agent/start", async (ctx, [key, agent]) => {
     const body = await readJson(ctx.req);
+    const before = runs().store.chat(key!, decodeURIComponent(agent!));
     const saved = await runs().startNewChat(key!, decodeURIComponent(agent!), typeof body.tool === "string" ? body.tool : undefined);
+    runs().terminalChosen(before, saved);
     send(ctx.res, 200, saved ?? runs().store.chat(key!, decodeURIComponent(agent!)));
   });
   route("POST", "/api/projects/:key/runners/:agent", async (ctx, [key, agent]) => {
@@ -925,6 +935,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
       saved.access !== before.access ? `${id}: access ${before.access} → ${saved.access}` : "",
       (saved.locks ?? []).join(",") !== (before.locks ?? []).join(",") ? `${id}: locked settings ${saved.locks?.length ? saved.locks.join(", ") : "none"} (yours only)` : "",
     ]);
+    runs().terminalChosen(before, saved);
     send(ctx.res, 200, saved);
   });
   route("POST", "/api/projects/:key/tasks/:task/run", async (ctx, [key, task]) => {
@@ -989,6 +1000,19 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     if (!words(b.hub, 500) || !words(b.name, 80)) throw new HttpError(400, "Give the hub's address and a name for this computer.");
     send(ctx.res, 200, await admin.connect({ hub: words(b.hub, 500), name: words(b.name, 80), hubId: words(b.hubId, 253), setupCode: words(b.setupCode, 100) }));
   });
+  // The person's computers, how they are doing and what their chats work on; without a hub only this one.
+  route("GET", "/api/computers", async (ctx) => {
+    if (!options.vitals) throw new HttpError(404, "Not available.");
+    const mine = await options.vitals();
+    const view: ComputersView = options.cloud ? await options.cloud.computers(mine) : { computers: [{ name: hostname(), me: true, vitals: mine, at: Date.now(), now: true }], cloud: false, connected: false };
+    const tasks = manager
+      .list()
+      .filter((p) => p.ok)
+      .flatMap((p) => manager.context(p.key).board.tasks.filter((v) => v.status === "dispatched" || v.status === "in_progress").map((v) => ({ computer: v.runtime.computer, project: p.name, task: v.task.id, title: v.task.title })));
+    // By the boards here: the hub is told of no task for this, and one of a project that is not here is only counted.
+    const of = (c: ComputerView) => tasks.filter((x) => (c.me ? x.computer === undefined : x.computer === c.kid)).map(({ computer: _c, ...x }) => x);
+    send(ctx.res, 200, { ...view, computers: view.computers.map((c) => ({ ...c, tasks: of(c) })) });
+  });
   // Changes to the shared plan that did not go together with another computer's.
   const shared = async <T>(work: (plans: Pick<CloudNode, "planQuestions" | "planDecide" | "planJoin">) => Promise<T>): Promise<T> => {
     const plans = options.plans?.();
@@ -1021,6 +1045,12 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     const folder = inspectFolder(words(b.folder, 4000));
     if (!folder.isDir) throw new HttpError(400, "Choose the project's code folder: a folder that is on this computer.");
     send(ctx.res, 201, await admin.openHere(words(b.id, 64), folder.path, (file) => manager.addProject(file)));
+  });
+  route("POST", "/api/cloud/projects/remove", async (ctx) => {
+    const admin = cloud();
+    const b = await readJson(ctx.req);
+    await admin.removeElsewhere(words(b.id, 64));
+    send(ctx.res, 200, { ok: true });
   });
   route("POST", "/api/cloud/new-key", async (ctx) => send(ctx.res, 200, await cloud().newKey()));
   // "strong" and "computer" are the person's word about the device; anything but true is a no.

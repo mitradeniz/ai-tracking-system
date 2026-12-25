@@ -24,6 +24,7 @@ var (
 	// Small letters only: json.Unmarshal, which does not look at the case, finds the same name.
 	namePattern  = regexp.MustCompile(`^[a-z]{1,32}$`)
 	wholePattern = regexp.MustCompile(`^(?:0|[1-9][0-9]{0,15})$`)
+	idPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 	jtiPattern   = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 	errReading   = errors.New("not JSON that is read in one way")
 )
@@ -139,12 +140,15 @@ func halfCharacter(raw []byte) bool {
 
 var kinds = map[string]bool{"node": true, "app": true, "browser": true}
 
-// fits tells whether an approval or a revocation has all it takes, of the right kind: what is missing is not guessed.
+// fits tells whether an approval, a revocation or the removal of a project has all it takes, of the right kind: what is missing is not guessed.
 func fits(typ string, body map[string]any) bool {
 	switch typ {
 	case TypeRevoke:
 		kid, _ := body["kid"].(string)
 		return IsDeviceID(kid)
+	case TypeRemove:
+		project, _ := body["project"].(string)
+		return idPattern.MatchString(project)
 	case TypeTrust:
 		d, _ := body["device"].(map[string]any)
 		kid, _ := d["kid"].(string)

@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ACCESS_LEVELS, type AccessLevel } from "@aitrack/core";
 import { api, ApiError, type CloudDevice, type CloudView, type DeviceSays, type LeadRole } from "../api.ts";
-import { useI18n, type T } from "../i18n.ts";
-import { clockNote, cloudNotes, computerOf, keyNote, localError, type Model } from "../model.ts";
+import { useI18n, type Key, type T } from "../i18n.ts";
+import { clockNote, cloudNotes, computerOf, keyNote, localError, ranOut, seenNote, waitNote, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
-import { InfoTip } from "./Info.tsx";
+import { InfoTip, useNow } from "./Info.tsx";
 import { Segmented } from "./Settings.tsx";
 
 /** The hub: setting this computer up for it, the devices it trusts, and which computer manages. */
-export function CloudDialog({ onClose, onInfo, onProjects }: { onClose: () => void; onInfo: (message: string) => void; onProjects: () => void }) {
+export function CloudDialog({ onClose, onInfo, onProjects, onComputers }: { onClose: () => void; onInfo: (message: string) => void; onProjects: () => void; onComputers: () => void }) {
   const { t } = useI18n();
   const [view, setView] = useState<CloudView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,12 +70,20 @@ export function CloudDialog({ onClose, onInfo, onProjects }: { onClose: () => vo
       {view && !view.configured && (keyNote(view, t) ? <NoKey view={view} busy={busy} act={act} /> : <Setup busy={busy} act={act} />)}
       {view?.configured ? <Connected view={view} busy={busy} act={act} error={said} /> : said}
       {view?.configured && view.enabled && (
-        <div className="row hub-link">
-          <span className="small muted grow">{t("hub_intro")}</span>
-          <button className="btn" onClick={onProjects}>
-            {t("hub_title")}
-          </button>
-        </div>
+        <>
+          <div className="row hub-link">
+            <span className="small muted grow">{t("comp_intro")}</span>
+            <button className="btn" onClick={onComputers}>
+              {t("comp_title")}
+            </button>
+          </div>
+          <div className="row hub-link">
+            <span className="small muted grow">{t("hub_intro")}</span>
+            <button className="btn" onClick={onProjects}>
+              {t("hub_title")}
+            </button>
+          </div>
+        </>
       )}
     </Dialog>
   );
@@ -214,8 +222,14 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
   const pending = view.enabled === true && [view.status?.problem, view.problem].includes("waiting");
   const notes = cloudNotes(view, t, lang);
   const clock = clockNote(view, t, lang);
+  const wait = waitNote(view, t, useNow(view.waitsUntil !== undefined && !online));
+  const again = (
+    <button className={`btn ${wait?.over ? "primary" : "tiny"}`} disabled={busy} onClick={() => void act(async () => void (await api.cloudConnect({ hub: view.hub!, name: view.name! })))}>
+      {t("cloud_again")}
+    </button>
+  );
   const others = (view.devices ?? []).filter((d) => !d.me);
-  const waiting = others.filter((d) => d.state === "pending").length;
+  const waiting = others.filter((d) => d.state === "pending" && !ranOut(d, Date.now())).length;
   // Approving and revoking are signed with this computer's key; to stop trusting a device needs none.
   const signs = !keyNote(view, t);
 
@@ -246,15 +260,18 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
           <b>{t(!view.enabled ? "cloud_off" : online ? "cloud_on" : "cloud_offline")}</b> <span className="mono small">{view.hub}</span>
           {notes.state && <span className="small muted block">{notes.state}</span>}
         </span>
-        {pending && (
-          <button className="btn tiny" disabled={busy} onClick={() => void act(async () => void (await api.cloudConnect({ hub: view.hub!, name: view.name! })))}>
-            {t("cloud_again")}
-          </button>
-        )}
+        {pending && !wait?.over && again}
         <button className="btn tiny" disabled={busy} onClick={() => void act(async () => void (await api.cloudSettings({ enabled: !view.enabled })))}>
           {t(view.enabled ? "cloud_turnOff" : "cloud_turnOn")}
         </button>
       </div>
+      {wait && (
+        <div className={`cloud-clock cloud-wait ${wait.over ? "warn" : ""}`} role={wait.over ? "alert" : undefined}>
+          <strong>{wait.why}</strong>
+          <span className="small">{wait.how}</span>
+          {wait.over && again}
+        </div>
+      )}
       {clock && (
         <div className="warn cloud-clock" role="alert">
           <strong>{clock.why}</strong>
@@ -328,11 +345,21 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
         </p>
       )}
       {others.length === 0 && (!view.error || view.listedAt) && <p className="small muted">{t("cloud_noDevices")}</p>}
-      <ul className="cloud-devices">
-        {others.map((d) => (
-          <DeviceRow key={d.kid} device={d} others={others} manages={strangersOf(view).find((s) => s.kid === d.kid)?.projects} listed={Boolean(view.listedAt)} signs={signs} busy={busy} act={act} />
-        ))}
-      </ul>
+      {KINDS.map(([title, is]) => {
+        const group = others.filter(is);
+        return (
+          group.length > 0 && (
+            <section key={title} className="cloud-group">
+              <h4>{t(title)}</h4>
+              <ul className="cloud-devices">
+                {group.map((d) => (
+                  <DeviceRow key={d.kid} device={d} others={others} seen={seenNote(d, t, lang, Date.now(), view.error ? view.listedAt : undefined)} manages={strangersOf(view).find((s) => s.kid === d.kid)?.projects} listed={Boolean(view.listedAt)} signs={signs} busy={busy} act={act} />
+                ))}
+              </ul>
+            </section>
+          )
+        );
+      })}
 
       <h3 className="settings-h">
         {t("cloud_lead")} <InfoTip text={t("cloud_leadHint")} />
@@ -448,25 +475,39 @@ export function SureOut({ what, along, stays = [], busy, onYes, onNo, onRevoke }
   );
 }
 
-/** "manages": the projects that it manages now, although it is not trusted here. "listed": the hub's list was read. */
-function DeviceRow({ device: d, others, manages, listed, signs, busy, act }: { device: CloudDevice; others: CloudDevice[]; manages?: string[]; listed: boolean; signs: boolean; busy: boolean; act: Act }) {
+/** The devices apart by what they are; one of a kind this version does not know stands with the phones, as before. */
+const KINDS: Array<[Key, (d: CloudDevice) => boolean]> = [
+  ["cloud_computers", (d) => d.kind === "node"],
+  ["cloud_phones", (d) => d.kind !== "node" && d.kind !== "browser"],
+  ["cloud_browsers", (d) => d.kind === "browser"],
+];
+
+/** "seen": whether it is connected. "manages": the projects that it manages now, although it is not trusted here. "listed": the hub's list was read. */
+function DeviceRow({ device: d, others, seen, manages, listed, signs, busy, act }: { device: CloudDevice; others: CloudDevice[]; seen: ReturnType<typeof seenNote>; manages?: string[]; listed: boolean; signs: boolean; busy: boolean; act: Act }) {
   const { t } = useI18n();
   // Taking a device out asks once more, in place.
   const [sure, setSure] = useState<"untrust" | "revoke" | null>(null);
   const name = nameOf(d);
   const stays = sure === "untrust" ? staysOnHub(d, others, listed) : [];
-  const kind = t(d.kind === "node" ? "cloud_kind_node" : d.kind === "browser" ? "cloud_kind_browser" : "cloud_kind_app");
-  const state = d.state === "revoked" ? t("cloud_state_revoked") : d.state === "pending" ? t("cloud_state_pending") : d.trusted ? t("cloud_state_trusted") : t("cloud_state_untrusted");
+  const over = ranOut(d, Date.now());
+  const state = d.state === "revoked" ? t("cloud_state_revoked") : over ? t("cloud_state_ranOut") : d.state === "pending" ? t("cloud_state_pending") : d.trusted ? t("cloud_state_trusted") : t("cloud_state_untrusted");
   return (
     <li>
       <span className="grow">
-        <b>{name}</b> <span className="small muted">{kind}</span>
+        <b>{name}</b>
         {d.state === "active" && d.trusted && <span className="pill cloud-approved">✓ {t("cloud_state_approved")}</span>}
+        {seen && (
+          <span className={`small block ${seen.on ? "cloud-online" : "muted"}`}>
+            {seen.on && <span className="dot" aria-hidden="true" />}
+            {seen.text}
+          </span>
+        )}
         <span className="small muted block">
           {state}
           {d.trusted?.by && d.trusted.by !== "you" ? ` · ${t("cloud_by", { name: d.trusted.by })}` : ""}
           {d.trusted?.strong ? " · Face ID" : ""}
         </span>
+        {over && <span className="small muted block">{t("cloud_ranOut_how")}</span>}
         {d.trusted?.unconfirmed && d.state === "active" && <span className="small muted block">{t("cloud_unconfirmed")}</span>}
         {manages && <span className="small warn-text block">⚠ {t("cloud_managesNow", { projects: manages.join(", ") })}</span>}
       </span>

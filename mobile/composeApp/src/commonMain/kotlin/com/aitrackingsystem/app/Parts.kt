@@ -238,6 +238,11 @@ object Icons {
         .addPath(PathParser().parsePathString(d).toNodes(), stroke = SolidColor(Color.Black), strokeLineWidth = width, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round).build()
 
     val Back by lazy { icon("back", 2.2f, "M15 5l-7 7 7 7") }
+    val Down by lazy { icon("down", 2.2f, "M5 9l7 7 7-7") }
+    val Up by lazy { icon("up", 2.2f, "M5 15l7-7 7 7") }
+    val Right by lazy { icon("right", 2.2f, "M9 5l7 7-7 7") }
+    /** Three dots: short lines of the pen's own roundness. */
+    val More by lazy { icon("more", 4f, "M5 12h.01 M12 12h.01 M19 12h.01") }
     val Projects by lazy { icon("projects", 1.8f, "M6 4h12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M6 14h12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2z") }
     val Chat by lazy { icon("chat", 1.8f, "M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 17h-7l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 5z") }
     val Send by lazy { icon("send", 2.4f, "M12 20V5M5.5 11.5 12 5l6.5 6.5") }

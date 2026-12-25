@@ -48,6 +48,7 @@ suspend fun personWords(what: Confirm, settings: Settings): PersonWords {
             getString(if (what.name == null) Res.string.finger_take_out_unknown else if (what.computer) Res.string.finger_take_out_computer else Res.string.finger_take_out),
             what.name, what.code, (listOfNotNull(if (what.name == null) getString(Res.string.finger_unknown) else null) + along(what.along, what.stranded)).joinToString("\n").ifEmpty { null }, cancel,
         )
+        is Confirm.RemoveProject -> PersonWords(getString(Res.string.finger_remove_project), what.name ?: what.id ?: getString(Res.string.project_unopened), text = getString(Res.string.finger_remove_project_text), cancel = cancel)
         is Confirm.TurnOff -> PersonWords(getString(Res.string.finger_turn_off), text = along(what.along).joinToString("\n").ifEmpty { null }, cancel = cancel, own = what.along.isEmpty())
     }
 }

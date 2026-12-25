@@ -21,8 +21,9 @@ import {
   type TaskView,
 } from "@aitrack/core";
 import { HttpError, type ProjectManager } from "../manager.ts";
-import type { PersonKey, RunManager } from "../runners/runs.ts";
+import { ControlError, type PersonKey, type RunManager } from "../runners/runs.ts";
 import { asRemoteMessage } from "../runners/terminal.ts";
+import { Lanes } from "./lanes.ts";
 import { asksForRight, atWorkOn, canStart, chatBusy, inWindow, notForManager, runsElsewhere, takesReply, waitingNow, type BoardState } from "./board.ts";
 
 /** A command that is not done, with why for the phone to say in its own language. */
@@ -45,6 +46,8 @@ export class NotTakenError extends Refusal {
 }
 
 export interface TaskActions {
+  /** The chat that has the task, or that it is planned for: what goes to one chat goes there one after the other. Left out: not known. */
+  chat?(key: string, task: string): string | undefined;
   /**
    * Writes to the task's chat as the person. "strong", here and below: the key asked for the person when it
    * signed. Without it the words are marked so for the manager, and answer no question about a right.
@@ -210,17 +213,25 @@ export function taskActions({ manager, runs, state, changed, limit }: App): Task
     return `sent to ${agent}`;
   };
 
-  // One answer at a time: the next one sees what the last one closed, also when both came at once.
-  let last: Promise<unknown> = Promise.resolve();
-  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
-    const next = last.then(work, work);
-    last = next.catch(() => undefined);
-    return next;
+  const chat = (key: string, task: string): string | undefined => {
+    try {
+      return chatOf(viewOf(key, task));
+    } catch {
+      return undefined;
+    }
+  };
+  // One answer at a time to a chat, and about a task: the next one sees what the last one closed, also when both came at
+  // once. Other chats do not wait for it: a window that it opens may take a minute.
+  const lanes = new Lanes();
+  const inTurn = <T>(key: string, at: { task?: string; chat?: string }, work: () => Promise<T>): Promise<T> => {
+    const to = at.chat ?? chat(key, at.task ?? "");
+    return lanes.enter([...(at.task !== undefined ? [`task ${key} ${at.task}`] : []), ...(to !== undefined ? [`chat ${key} ${to}`] : [])], work);
   };
 
   return {
+    chat,
     reply: (key, task, text, strong) =>
-      inTurn(async () => {
+      inTurn(key, { task }, async () => {
         const view = viewOf(key, task);
         const agent = chatOf(view);
         const words = plain(text);
@@ -229,13 +240,15 @@ export function taskActions({ manager, runs, state, changed, limit }: App): Task
         await runs.reply(key, agent, words, task, { person: personKey(strong) });
         return `sent to ${agent}`;
       }),
-    answer: (key, args, strong) => inTurn(() => answer(key, args, strong)),
-    decide: (key, args) => inTurn(() => decide(key, args)),
+    answer: (key, args, strong) => inTurn(key, { task: args.task }, () => answer(key, args, strong)),
+    decide: (key, args) => inTurn(key, { task: args.task }, () => decide(key, args)),
     show: async (key, task) => {
       const view = viewOf(key, task);
       const agent = chatOf(view);
       if (runs.terminals.of(key, agent)?.task !== task) throw new Refusal("gone", `${task} has no open Terminal window`);
       await runs.showWindow(key, agent).catch((e) => {
+        // The phone says why, and what to do at the computer.
+        if (e instanceof ControlError) throw new Refusal(e.why === "asking" ? "macAsks" : "macRefused", e.message);
         throw coded(e, { 404: "gone" });
       });
       return `the window of ${agent} is in front`;
@@ -257,7 +270,7 @@ export function taskActions({ manager, runs, state, changed, limit }: App): Task
       return `${task} was stopped`;
     },
     access: (key, { chat, access }) =>
-      inTurn(async () => {
+      inTurn(key, { chat }, async () => {
         const { project, board } = manager.context(key);
         if (!project.agents.some((a) => a.id === chat)) throw new Refusal("gone", `there is no chat ${chat} here`);
         const { store } = runs;

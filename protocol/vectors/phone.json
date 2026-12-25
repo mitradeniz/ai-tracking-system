@@ -485,6 +485,16 @@
       "read": {"ok": false, "detail": "it was answered already", "code": "gone"}
     },
     {
+      "name": "macOS asks the person at the computer first",
+      "body": {"ok": false, "detail": "macOS asks on this computer's screen", "code": "macAsks"},
+      "read": {"ok": false, "detail": "macOS asks on this computer's screen", "code": "macAsks"}
+    },
+    {
+      "name": "macOS was told not to allow it",
+      "body": {"ok": false, "detail": "macOS does not let the app", "code": "macRefused"},
+      "read": {"ok": false, "detail": "macOS does not let the app", "code": "macRefused"}
+    },
+    {
       "name": "a reason from a later version",
       "body": {"ok": false, "detail": "the moon is full", "code": "moon", "until": 5},
       "read": {"ok": false, "detail": "the moon is full"}

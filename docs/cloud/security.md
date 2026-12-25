@@ -8,7 +8,7 @@ The design keeps the hub, the one part on the internet, from being able to do th
 | threat | what stops it |
 |--------|---------------|
 | The hub is taken over | It cannot make a computer run anything: commands are signed by the sending device and checked by the computer against keys **it** trusts. It cannot add a key to that list either: a new key is trusted only when the person types, on that computer, the code the new device shows (made from the device's own key, 80 bits, so the hub cannot offer another key for it), or by an approval signed by another computer or a strong key that the computer already trusts. It cannot read tasks, conversations or commands, nor show the phone a false board: content is encrypted for the devices the person approved and signed by the computer that wrote it (the phone takes none from another phone). What it can do: delay or drop messages (a revocation too), hold back news (the phone shows when the board was written), see who, when and how much, tell two computers that each of them manages a project, and give a wrong time: the computer then warns of its own clock on the screen, and no check goes by the hub's time. |
-| A session token is stolen | It gives the hub's own view: closed content, sizes and times (until it expires, 12 hours, or the device is revoked; an open stream ends with it). It does not allow reading content or sending a command: the hub checks that a command is signed by the session's own device, and the computer checks it again. Nor does it allow putting something in the place of a document: the hub checks the signature of documents and events too, and takes no revision again that it still has. Readers leave out one that is older than what they saw. |
+| A session token is stolen | It gives the hub's own view: closed content, sizes and times (until it expires, 12 hours, or the device is revoked; an open stream ends with it). It does not allow reading content or sending a command: the hub checks that a command is signed by the session's own device, and the computer checks it again. Nor does it allow deleting a project: that is signed each time, by a computer or a strong key. Nor putting something in the place of a document: the hub checks the signature of documents and events too, and takes no revision again that it still has. Readers leave out one that is older than what they saw. |
 | A phone or laptop is lost | Revoke it from a computer (or from a phone with a strong key): the hub ends its sessions, its streams and what it has begun, hands on none of the commands it had sent, and takes nothing from it any more; with it go the devices it let in, and those they let in. Only the device you revoke it from stays, whoever let that in. Computers drop its key and every key it approved, at once or when they are next on. Whoever has a lost computer's key *and* the hub can make a device that was off drop the others too, never let one in: type the codes again there. What is published from then on is encrypted with a new key that it does not get, whatever the hub says about who had the old one ([how](#who-has-a-content-key)); what it could read before, it may have kept. The keys a phone signs with live in the Secure Enclave / Android Keystore and are not exportable. So does the key that opens what is closed for it, but not on Android 12: there it is in the app's own folder, closed with a key from the Keystore ([why, and what that risks](#android-12-the-encryption-key-is-in-the-app)). |
 | A captured envelope is sent again | Each has a unique id and expires within 5 minutes; verifiers remember ids until they expire. A computer writes a command's id down before it runs it, so a restart does not make it run again. No approval, old or new, brings back a device that was taken out; only the person does. |
 | The hub makes a computer say "refused" for a command that it then lets run, or tells one reader something else than another | A computer signs an answer only for a command whose signature it checked and whose id it has used up, so what it says stays true. A signed payload is taken only when it can be read in one way: the hub, the computers and the phone refuse the same ones ([protocol](protocol.md#envelope)). |
@@ -172,6 +172,11 @@ own key is a file of the same user. With a Developer ID certificate this is wort
   and others. Only the content of one signed record, 64 KB at most, can take about 2 MB for the moment it is read.
   The keys it gave, 4,000 with up to 4 KB each, stay in memory as long as the hub keeps them.
   That is for each device: whoever may let others in can bring more of them.
+- **How busy your computers are is closed to the hub** ([the rule](protocol.md#how-a-computer-is-doing)). Each says it in a record
+  per device it trusts, all of one length. The hub sees which computer said something to which devices, and when: as there is a
+  record when a chat begins or ends, it can guess from the times that something changed, but not what. It writes none of them to
+  the disk. It can hold one back or bring an old one, which then has its old time and is not shown as now; it cannot make one up.
+  Whose account waits for a limit is said to nobody, only the program's name.
 - **Only a computer manages a project and writes its documents.** A phone does not get the lead, nor does its asking
   count as another computer that waits. Which device is a computer is what the one that let it in signed.
 
@@ -240,8 +245,16 @@ An Android phone has one key for every day and, when the person sets it up, a se
 - **The hub's word alone deletes no key.** The phone deletes its fingerprint key when it has the signature of a device that may
   take it out. When the hub only says so, the key stays, the settings say it, and the person can delete it there.
 - **No other app draws over this one** while it is open (`setHideOverlayWindows`): not over a code, nor over what is approved.
-- **No picture of the page that is read before the fingerprint** (`FLAG_SECURE`): no screenshot, no recording, and an empty card in the list of
-  recent apps. It holds for that page only. The question's card and the task's screen, where the same command can be read, can be photographed as before.
+- **No picture of the page that is read before the fingerprint** (`FLAG_SECURE`): no screenshot and no recording.
+  It holds for that page only. The question's card and the task's screen, where the same command can be read, can be photographed as before.
+- **The list of recent apps shows no page of the app** (`UnlistedActivity`). It has two ways to show one, and each is closed on its own:
+  - *The picture that Android keeps* once another app was opened: from Android 13 on the app has none taken (`setRecentsScreenshotEnabled`).
+  - *The app's own windows, made small and still at work*, when the list is opened straight from the app. `FLAG_SECURE` does not help there:
+    a screenshot is black, but the person in front of the phone reads the page. So the app covers all its windows, sheets too, as
+    soon as it is not the foremost app, and uncovers them when it is again. What stands behind the system's question about notifications is black for that reason.
+  - **Android 12** knows no way to leave out only the kept picture. The app covers itself there as well, and as that happens before Android takes the picture,
+    the picture may be black too; but Android does not promise that, and it was not tried. Count on the last page being readable there.
+  - **On a split screen** the app is not covered, or nobody could read it next to another app. A list opened from there shows it.
 - **Not confirmed means not sent**: nothing leaves the phone, and nothing is tried with the other key.
 - **Only "class 3" biometrics** count, Android's strongest class. Face unlock on most phones is not in it. A phone without it
   says what cannot be done there and that the computer does it; everything else works.
@@ -368,7 +381,7 @@ only in the manifest: one trusts a trial certificate, the other can also be debu
 | Getting the keys out with the app's own rights | not exportable |
 | Signing with the fingerprint key without a finger, with the app's own rights | refused by Android's Keystore; after one more finger was added the key signs nothing any more |
 | Words of the plan, names and tokens in the app's folder and in the system's log | none; what is kept of documents is as the hub has it, closed |
-| A picture of the page before the fingerprint, the list of recent apps, the lock screen | black, empty, and nothing of the app |
+| A picture of the page before the fingerprint, the list of recent apps, the lock screen | black, empty, and nothing of the app. The list was looked at in screenshots only, which was [not enough](#the-phones-two-keys): opened straight from that page, it showed the page to the eye. Closed since |
 | A hub that is not honest: 21 kinds of answers and events, among them nested 4 million deep, a compressed one of 900 MB, redirects, nonsense, 5000 projects | the app went on, **but for one kind: see below** |
 | Harmful text in *Project info*: signs that turn the writing round or cannot be seen, HTML, links, 3000 characters, names of 400 | plain text, cut, addresses covered; names that are not whole are left out |
 
@@ -379,11 +392,24 @@ Found:
 | medium | **A hub could end the app** within half a minute after it was opened: an answer within the size limit, made of millions of `{}`, took all memory. Nothing could be read or signed that way, but the phone was of no use | closed: the parts of an answer and of an event are counted before it is read (`MAX_PARTS` in `Hub.kt`), with tests |
 | low | The keys that a hub gave were kept on the phone also when they opened nothing, up to 9 MB for each project | closed, with a test: only those that open are kept |
 | low | Android shows for a moment what was just copied; so it did with a chat's text | closed, with a test: marked as private, Android 13 and newer shows dots |
-| low | A task's page and the chat can be photographed, and stand in the list of recent apps | open, as said [above](#the-phones-two-keys): only the page before the fingerprint is kept from pictures |
+| low | A task's page and the chat can be photographed, and stand in the list of recent apps | the list: closed, with tests, [but for Android 12 and a split screen](#the-phones-two-keys). Screenshots: open on purpose, only the page before the fingerprint is kept from them |
 | low | A hub can keep the phone busy with events without an end, which costs battery | open: whoever runs the hub can do that; taking the hub out of the phone ends it |
 
-Only a real phone can show: keys in secure hardware (the emulator has none), a real fingerprint reader, a maker's own way of moving
-apps to a new phone, its own lock screen and list of recent apps, and what a phone with root gives away.
+**What was left for a real phone, looked at once more** (later that day; the release build of `f1d82be` on an Android 15 emulator with a pretend
+finger, a trial hub and a trial computer). The person decided that their own phone is not used for this. So what only a device can show stands here as not
+tried, with the reason, and not as passed. One row got more later that day, when the person tried changing a chat's access on their phone.
+
+| point | on the emulator | on a real phone |
+|-------|-----------------|-----------------|
+| Keys in secure hardware | The emulator has none, and the app says so: *In software, not in secure hardware*, with what that means | **not tried**: only a phone with such hardware can show it. The settings name the place of each key ([line 2](last-tries.md)) |
+| Giving a right with the finger | A finger that the phone does not know, *Cancel*, too many wrong ones, the list of recent apps opened or the phone locked while the dialog stood there: the computer got nothing each time, and the app said so. A right finger put on the lock screen meanwhile did not count as a yes. With the right one the answer was taken once | **tried in part** on 25 December 2026 with the same mobile code, changing a chat's access: *Cancel* and a finger the phone does not know sent the computer nothing, the right one changed it ([notes](PROGRESS.md)). Giving a right to a waiting chat was tried with a real reader only in the debug build (24 December 2026: yes and *Cancel*). **Not tried**: too many wrong fingers, the recent apps or the lock while the dialog stands there |
+| The lock screen while a question waits | *Something waits for you*, and no word of the task, the chat or the question; also with the list opened, the notification unfolded or tapped, and in the first picture after locking. After the PIN the details are there | **not tried**: a maker's own lock screen may arrange it differently ([line 8](last-tries.md)) |
+| The list of recent apps | No page can be read there, as [said above](#the-phones-two-keys); tried again after the change with the release build, looking at the display itself and not at a screenshot: a project's page, a sheet, the page before the fingerprint and the system's dialog over it, the list opened from the app and from another one. Before the change all pages could be read, **also the one before the fingerprint** | **not tried**: a maker's own list may differ |
+| What was copied | Android's short notice shows dots in place of a chat's words; its keyboard offered nothing of them | **not tried**: a maker's own keyboard or clipboard may keep it. Android 12 and older do not know the mark |
+| A maker's way from phone to phone | Not there. Android's own way was refused above, and the app forbids both (`allowBackup`, `stays_here.xml`) | **not tried**: needs a second phone and the maker's tool, which may not keep to Android's rules. Even so, keys in the Keystore cannot be taken out; on Android 12 [the one for reading](#android-12-the-encryption-key-is-in-the-app) is in the app's folder |
+
+In the system's log the app wrote none of the trial's words. Nothing new of high or medium weight was found. What a phone with root gives away
+was not tried either: no phone in use is changed for that.
 
 ## Changing a chat's access from the phone
 
@@ -444,7 +470,8 @@ The last six stay: they run only while we build, on our own files, and are not i
 
 ## Not done yet
 
-- **What the hub still sees**: device names, project ids (from the plan's `project.id`), document names,
+- **What the hub still sees**: device names, when each device is connected and was seen last (the approved devices see that too,
+  [nobody else](protocol.md#who-is-connected); it stands in `seen.json` in the hub's folder, one time for each device, no history), project ids (from the plan's `project.id`), document names,
   sizes and times, and that an image went with a command (its size, not what it shows). What the chats on a computer ask
   changes with all they do and goes in steps of 4 KB: a long list of questions still shows as a larger document.
 - **The newest events can be held back.** A hub that leaves out one in the middle is found out
@@ -457,6 +484,10 @@ The last six stay: they run only while we build, on our own files, and are not i
 - **The hub's word about who let whom in is only shown.** The apps name the devices that go with one by the hub's own list
   (`approvedBy`). A hub that lies there can hide a name from the person; whom the computers stop trusting they go on deciding by the signed
   approvals. *Stop trusting* on a computer names them by that computer's own list, the one that decides it.
+- **Removing a project from the hub** needs a computer or a strong key, and the hub refuses it while another computer that is in has
+  something there ([the rule](protocol.md#removing-a-project-that-nobody-shares)). Whoever has a computer's key can delete what no other computer has a part in, copies
+  all of it; such a key could already take out every other device. A phone's everyday key deletes nothing. A hub that lies can say that it deleted a project and keep it, or delete one unasked: the content stays closed for it either way,
+  and a computer that has the project open sends it again.
 - **When the only computer is lost** and no phone has a strong key, nobody can let a new computer in: start the hub
   with an empty data folder (it makes a new setup code) and pair the devices again. What the hub had were copies.
 - **A separate macOS user** for chats, and a computer-side limit on folders. (There is one on [access](protocol.md#the-limit-of-a-computer) for what other devices start or set.)

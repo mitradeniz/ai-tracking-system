@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -109,6 +110,21 @@ class BoardTest {
         assertEquals(RingPart.Run, partOf(task("T-12")), "watched, when nothing of it waits")
     }
 
+    /** "counts" is what the desktop app shows; the phone counts by itself, and has to come to the same. */
+    @Test
+    fun theProgressIsTheOneOfTheDesktop() {
+        var seen = 0
+        for ((name, doc) in v) {
+            val b = readBoard(doc) ?: continue
+            val counts = ((doc as? JsonObject)?.get("counts") as? JsonObject)?.mapValues { it.value.jsonPrimitive.int } ?: continue
+            val p = progressOf(b.tasks, b.needsPerson.orEmpty())
+            if (counts["total"] != b.tasks.size) continue
+            assertEquals((counts["done"] ?: 0) to counts["total"], p.done to p.total, name)
+            seen++
+        }
+        assertTrue(seen >= 2, "$seen boards")
+    }
+
     @Test
     fun anOlderComputerCannotTell() {
         val old = assertNotNull(readBoard(v.getValue("older")))
@@ -161,6 +177,8 @@ class BoardTest {
         }
         assertTrue(said.getValue("done").ok)
         assertEquals(Notice(Say.Gone), refusal(said.getValue("the question is not there any more")))
+        assertEquals(Notice(Say.MacAsks), refusal(said.getValue("macOS asks the person at the computer first"), "task.show"))
+        assertEquals(Notice(Say.MacRefused), refusal(said.getValue("macOS was told not to allow it"), "task.show"))
         assertEquals(Notice(Say.Failed, "the moon is full"), refusal(said.getValue("a reason from a later version")))
     }
 

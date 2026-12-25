@@ -105,7 +105,42 @@
     <string name="task_open">Go to the task</string>
     <string name="task_show">Open its window</string>
     <!-- Projects and the board -->
-    <string name="project_line">%1$d done, %2$d running</string>
+    <string name="progress_percent">%1$d%</string>
+    <!-- The ring, for a screen reader. -->
+    <string name="progress_says">%1$d% done</string>
+    <plurals name="progress_of">
+        <item quantity="one">%1$d / %2$d task</item>
+        <item quantity="other">%1$d / %2$d tasks</item>
+    </plurals>
+    <plurals name="progress_done_of">
+        <item quantity="one">%1$d / %2$d task done</item>
+        <item quantity="other">%1$d / %2$d tasks done</item>
+    </plurals>
+    <string name="progress_left">%1$d left</string>
+    <plurals name="progress_tasks_left">
+        <item quantity="one">%1$d task left</item>
+        <item quantity="other">%1$d tasks left</item>
+    </plurals>
+    <string name="progress_all">All done</string>
+    <string name="progress_none">No tasks yet</string>
+    <string name="progress_running">%1$d running</string>
+    <string name="progress_still">nothing runs</string>
+    <plurals name="progress_you">
+        <item quantity="one">%1$d waits for you</item>
+        <item quantity="other">%1$d wait for you</item>
+    </plurals>
+    <string name="progress_bad">%1$d blocked</string>
+    <string name="progress_next">%1$d next</string>
+    <string name="progress_open">Left</string>
+    <string name="project_more">More: project info, access, stop</string>
+    <string name="tasks_done">Finished</string>
+    <string name="tasks_older">Show older ones</string>
+    <plurals name="tasks_more">
+        <item quantity="one">%1$d more</item>
+        <item quantity="other">%1$d more</item>
+    </plurals>
+    <string name="tasks_fewer">Show fewer</string>
+    <string name="task_answer">Answer</string>
     <string name="project_managed">%1$s manages it</string>
     <string name="board_written">%1$s wrote this board %2$s</string>
     <string name="board_old">This board is old: %1$s wrote it %2$s. It may be different now.</string>
@@ -115,6 +150,12 @@
     <string name="project_no_board">No board has come yet</string>
     <string name="project_talk">Write to the manager</string>
     <string name="project_stop_all">Stop all runs</string>
+    <string name="project_left">No computer shares this project any more. It is in the list because the hub still has its last copy.</string>
+    <string name="project_hub_id">The hub calls it %1$s.</string>
+    <string name="project_remove">Remove from the hub</string>
+    <string name="project_remove_text">All that the hub has of this project is deleted, for your computers and phones too: its board, plan, history and waiting images. This cannot be undone. Project files and code on your computers stay as they are; if no computer has the project file any more, the plan is lost.</string>
+    <string name="project_remove_yes">Yes, delete it for good</string>
+    <string name="project_remove_computer">It is removed on your computer: Settings → Cloud → Projects on your other computers. With a fingerprint key you can do it here too.</string>
     <string name="info_title">Project info</string>
     <string name="info_updated">Last updated: %1$s</string>
     <string name="info_updated_by">Last updated: %1$s, by %2$s</string>
@@ -223,6 +264,7 @@
     <string name="access_off">This computer does not take changes of access from the phone. Change it there.</string>
     <string name="access_make">Changing it from here needs the fingerprint key. Set it up under Settings → Fingerprint key, or change it on your computer.</string>
     <string name="access_waiting">Your fingerprint key still waits to be approved on your computer: Settings → Cloud. Until then, change it there.</string>
+    <string name="access_unknown">Your computer does not say what the chats may do.</string>
     <string name="access_none">This phone cannot ask for a fingerprint to sign a change. Change it on your computer.</string>
     <string name="group_you">Waits for you</string>
     <string name="group_bad">Blocked</string>
@@ -349,6 +391,10 @@
     <string name="chat_image_away">The image comes when the connection is back.</string>
     <string name="chat_uploading">Sending image %1$d of %2$d…</string>
     <string name="chat_asked">Waiting for your computer to take it…</string>
+    <string name="chat_to">You are writing to: %1$s</string>
+    <string name="chat_project">Project: %1$s. Choose another</string>
+    <string name="chat_projects_close">Close the list of projects</string>
+    <string name="chat_half">half written</string>
     <string name="chat_write">Write to the manager</string>
     <string name="chat_send">Send</string>
     <string name="chat_sending">Sending…</string>
@@ -426,6 +472,8 @@
     <string name="say_expired">Your computer saw it too late and did not do it. You can send it again.</string>
     <string name="say_strong">This gives a right, and your computer does not take it from this phone's key. Do it on your computer, or approve the fingerprint key there with its box ticked.</string>
     <string name="say_invalid">The computer does not know this command. Its app may be older than the phone's.</string>
+    <string name="say_mac_asks">The window did not come to the front yet: macOS is asking for permission on the computer\'s screen. At the computer, let AI Tracking System control the terminal app, then try again.</string>
+    <string name="say_mac_refused">The window cannot come to the front: macOS does not let AI Tracking System control the terminal app. On the computer, open System Settings → Privacy &amp; Security → Automation, turn it on under AI Tracking System, then try again.</string>
     <string name="say_failed">The computer did not do it.</string>
     <string name="say_close">Close</string>
 
@@ -522,6 +570,8 @@
     <string name="finger_take_out_computer">Remove a computer</string>
     <string name="finger_take_out_unknown">Remove an unknown device</string>
     <string name="finger_unknown">This phone knows only its code.</string>
+    <string name="finger_remove_project">Delete a project on the hub</string>
+    <string name="finger_remove_project_text">For all devices. This cannot be undone.</string>
     <string name="finger_read">You have just read all of it on the page before.</string>
     <string name="finger_turn_off">Turn off the fingerprint key</string>
     <string name="finger_message">Message to the manager</string>
@@ -536,7 +586,10 @@
     <string name="say_key_gone">The fingerprints on this phone changed, so the key does not work any more. Nothing was sent. Make a new one in the settings.</string>
     <string name="say_key_failed">The phone's key store did not answer, so nothing was sent. Try again.</string>
     <string name="say_key_taken_out">The fingerprint key was removed on another device. You can set up a new one in the settings.</string>
-    <string name="say_no_such_device">No device with that code is waiting. A new device waits for ten minutes; open its screen and try again.</string>
+    <string name="say_no_such_device">No device with that code is waiting. Its registration may have run out after ten minutes. On a computer that waits, press Register again; on a phone, open the screen that waits and give it a minute. Then compare the code again. If it is the same there and still not found, do not approve anything: the hub shows another device in its place.</string>
     <string name="say_device_in">Approved.</string>
     <string name="say_device_out">Removed.</string>
+    <string name="say_project_out">Removed from the hub.</string>
+    <string name="say_project_shared">Nothing was removed: a computer that the hub lets in still has this project. Take the project off the list there and remove it from the hub on that computer, or remove that computer first.</string>
+    <string name="say_hub_old">Nothing was removed: the hub is an older version that cannot do this yet. Update the hub, then try again.</string>
 </resources>

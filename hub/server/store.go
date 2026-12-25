@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"sync"
 
@@ -982,46 +983,90 @@ func (s *Store) dropDeadProject() (bool, error) {
 	if dead == "" {
 		return false, nil
 	}
-	p := s.projects[dead]
-	delete(s.projects, dead)
-	if err := writeJSON(filepath.Join(s.dir, "projects.json"), s.projects); err != nil {
-		s.projects[dead] = p
+	if _, err := s.dropProject(dead); err != nil {
 		return false, err
 	}
-	s.forget(dead)
-	_ = os.Remove(s.eventsPath(dead))
-	_ = os.RemoveAll(filepath.Join(s.dir, "docs", dead))
-	_ = os.RemoveAll(filepath.Join(s.dir, "files", dead))
-	_ = s.writeGrants(dead, nil)
 	return true, nil
+}
+
+// dropProject takes a project off the list, and then deletes all there is of it. With "err" nothing has changed;
+// "left": it is off the list, but something of it is still on the disk. The caller holds the lock, and has its turn
+// with the keys.
+func (s *Store) dropProject(id string) (left, err error) {
+	p := s.projects[id]
+	delete(s.projects, id)
+	if err := writeJSON(filepath.Join(s.dir, "projects.json"), s.projects); err != nil {
+		s.projects[id] = p
+		return nil, err
+	}
+	s.forget(id)
+	events := os.Remove(s.eventsPath(id))
+	if errors.Is(events, os.ErrNotExist) {
+		events = nil
+	}
+	return errors.Join(events, os.RemoveAll(filepath.Join(s.dir, "docs", id)), os.RemoveAll(filepath.Join(s.dir, "files", id)), s.writeGrants(id, nil)), nil
+}
+
+// RemoveProject deletes a project that no computer shares any more, with all there is of it here. A computer that is
+// in and has something in it may still have it open, also when it is off now: then it is errShared, and which ones.
+// What "by" has in it itself does not count, as it signed this. Nor does what a phone has: it shares none.
+func (s *Store) RemoveProject(id, by string) (sharers []string, left, err error) {
+	s.keysTurn.Lock()
+	defer s.keysTurn.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.active(by) {
+		return nil, nil, errInactive
+	}
+	p, ok := s.projects[id]
+	if !ok {
+		return nil, nil, errNotFound
+	}
+	found := map[string]bool{}
+	look := func(kid string) bool {
+		if d, ok := s.Device(kid); ok && kid != by && d.State == Active && d.Kind == "node" {
+			found[kid] = true
+		}
+		return false // on to the next one
+	}
+	look(p.CreatedBy)
+	s.anyIn(id, look)
+	if len(found) > 0 {
+		return slices.Sorted(maps.Keys(found)), nil, errShared
+	}
+	left, err = s.dropProject(id)
+	return nil, left, err
 }
 
 // inUse: whether a device that is in has something in a project: an event, a revision, or a key it gave. The caller
 // holds the project's lock, and has its turn with the keys.
-func (s *Store) inUse(id string) bool {
+func (s *Store) inUse(id string) bool { return s.anyIn(id, s.active) }
+
+// anyIn: whether "is" says yes to one of the devices that have something in a project. For who holds the same.
+func (s *Store) anyIn(id string, is func(kid string) bool) bool {
 	in := map[string]bool{} // each device is looked up once
-	active := func(kid string) bool {
-		is, known := in[kid]
+	yes := func(kid string) bool {
+		said, known := in[kid]
 		if !known {
-			is = s.active(kid)
-			in[kid] = is
+			said = is(kid)
+			in[kid] = said
 		}
-		return is
+		return said
 	}
 	for _, g := range s.grants[id] {
-		if active(g.From) {
+		if yes(g.From) {
 			return true
 		}
 	}
 	for _, l := range s.docs[id] {
 		for _, r := range l.revs {
-			if active(r.by) {
+			if yes(r.by) {
 				return true
 			}
 		}
 	}
 	for _, r := range s.events[id].recs {
-		if active(r.origin) {
+		if yes(r.origin) {
 			return true
 		}
 	}
@@ -1591,6 +1636,7 @@ var (
 	errNotFound     = errors.New("not found")
 	errInactive     = errors.New("device not active")
 	errAlready      = errors.New("that device is out already")
+	errShared       = errors.New("a computer still shares this project")
 	errAgain        = errors.New("that was a revision of this document already: close it anew")
 	errLastActive   = errors.New("the last active device cannot be revoked")
 	errLastToChange = errors.New("no device that can approve others would be left: approve another computer first, or revoke this one from there")

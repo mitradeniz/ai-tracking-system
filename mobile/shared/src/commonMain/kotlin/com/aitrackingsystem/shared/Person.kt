@@ -45,6 +45,9 @@ sealed interface Confirm {
     /** "name" null: no device this phone trusts has vouched for it, so nothing is known of it but its code. */
     data class TakeOut(val name: String?, val code: String, val computer: Boolean, val along: List<DeviceView> = emptyList(), val stranded: Boolean = false) : Confirm
 
+    /** All that the hub has of a project goes, for every device. "id": the hub's word for one whose name this phone never saw; null: not even that is shown. */
+    data class RemoveProject(val name: String?, val id: String?) : Confirm
+
     /** The key takes itself out, and with it the devices it let in. */
     data class TurnOff(val along: List<DeviceView> = emptyList()) : Confirm
 }
@@ -106,6 +109,11 @@ internal fun linesOf(s: String): List<String> = s.replace("\r\n", "\n").split('\
 fun Newcomer.confirm() = Confirm.LetIn(name, code, computer, strong)
 
 fun DeviceView.confirm() = Confirm.TakeOut(name.takeIf { known }, code, computer, along, stranded)
+
+fun ProjectView.confirmRemoval() = Confirm.RemoveProject(name.ifEmpty { null }, shownId())
+
+/** What the hub calls it, as far as it can be repeated: like a device's name it must not hold a code. */
+fun ProjectView.shownId(): String? = hubName(id).takeIf { it != "device" }
 
 /** The key does not work any more: the phone's fingerprints or faces have changed since it was made. */
 class KeyGone : Exception("the key is not usable any more")

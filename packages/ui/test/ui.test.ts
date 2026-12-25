@@ -4,16 +4,19 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { addDevice, Connected, goAlong, LeadNote, newDevice, NoKey, SettingsBroken, staysOnHub, StrangerNote, revokeDevice, SureNewDevice, SureOut } from "../src/components/Cloud.tsx";
 import { useNow } from "../src/components/Info.tsx";
-import { splitReport } from "../src/components/Markdown.tsx";
+import { RunEntry } from "../src/components/Manager.tsx";
+import { ManagerChat } from "../src/components/ManagerChat.tsx";
+import { Markdown, plainLine, splitReport } from "../src/components/Markdown.tsx";
 import { tasksWithPerson } from "../src/components/PersonControl.tsx";
 import { asksWhileWatching, computeBoard, lastQuestion, PHONE_REPLY, ProjectFileSchema, serializeBoard, WINDOW_ASKS, type TaskIssue, type TaskSnapshot, type TrackEvent } from "@aitrack/core";
 import { waitingNow, type BoardState } from "../../server/src/cloud/board.ts";
+import { AUTOMATION_ASKS, AUTOMATION_REFUSED } from "../../server/src/runners/runs.ts";
 import { ApiError, type CloudDevice, type CloudView, type RunSummary } from "../src/api.ts";
 import { I18nContext, translator, type Lang } from "../src/i18n.ts";
-import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model, windowNotes } from "../src/model.ts";
+import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, formatTime, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model, waitNote, windowNotes } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy, windowPick } from "../src/problemActions.ts";
 import { managerAnswersThere, needsYou, needsYouNote, waitingForYou } from "../src/waiting.ts";
-import type { ChatRunner } from "../src/api.ts";
+import type { ChatRunner, ManagerRun } from "../src/api.ts";
 
 describe("a chat's Terminal window on the board", () => {
   it("says that it looks frozen, or is over and still open, and nothing of one that is quiet or asks", () => {
@@ -27,6 +30,12 @@ describe("a chat's Terminal window on the board", () => {
       for (const quiet of [window, { ...window, busy: false }, { ...window, question: "Which one?" }, { ...window, watching: "CI" }]) expect(notes({ windows: [quiet] })).toEqual([]);
       expect(notes({ windows: [], left: [{ agent: "b", task: "T3" }, { agent: "b", task: "T4", used: true }, { agent: "a", task: "T1" }] })).toEqual([t("win_left", { task: "T3" }), t("win_leftUsed", { task: "T4" })]);
       expect(windowNotes({} as Parameters<typeof windowNotes>[0], "b", t)).toEqual([]);
+      // macOS has not let the app control the terminal app: why, and what to do, as the button says it.
+      expect(notes({ control: { b: "asking" } })).toEqual([localError(AUTOMATION_ASKS, t)]);
+      expect(notes({ control: { b: "refused" } })).toEqual([localError(AUTOMATION_REFUSED, t)]);
+      expect(notes({ control: { a: "asking" } })).toEqual([]);
+      expect(localError(AUTOMATION_ASKS, t)).toBe(t("err_automationAsks"));
+      expect(localError(AUTOMATION_REFUSED, t)).toBe(t("err_automation"));
     }
     expect(translator("tr")("win_leftUsed", { task: "T4" })).toMatch(/^T4 görevinin Terminal penceresi bitti ama hâlâ açık\. Şimdi kapatma/);
   });
@@ -51,6 +60,8 @@ describe("chat messages", () => {
   it("takes the report off the end of a message", () => {
     const fenced = splitReport('Done.\n\n```aitrack-report\n{"task":"T1","status":"done"}\n```');
     expect(fenced).toEqual({ text: "Done.", report: '{"task":"T1","status":"done"}' });
+    const code = splitReport('Done.\n\n```aitrack-report\n{"task":"T1","summary":"a line like ```npm test``` hung"}\n```\nBye.');
+    expect(code).toEqual({ text: "Done.\n\n\nBye.", report: '{"task":"T1","summary":"a line like ```npm test``` hung"}' });
     const bare = splitReport('All set.\n```json\n{"task":"T1","status":"blocked","pr":null}\n```\n');
     expect(bare.text).toBe("All set.");
     expect(JSON.parse(bare.report!)).toMatchObject({ task: "T1", status: "blocked" });
@@ -250,6 +261,174 @@ describe("this computer's key on the cloud screen", () => {
     const html = show({ ...base, code: "7Z9C-R8J2-4KQM-X0TB", keys: "keychain", error: "This computer's key is not in the Keychain: make a new one" }, "en");
     expect(html).toContain("7Z9C-R8J2-4KQM-X0TB");
     expect(html).not.toContain("as a new device");
+  });
+});
+
+describe("what the manager says", () => {
+  const SAID = "Two are **done**.\n\n1. first\n\n2. second `npm test`\n   - under it\n\n> as you said\n\n```sh title=x\nnpm run build -- <all>\n```\n\n<img src=x onerror=alert(1)> [site](https://example.com) [bad](javascript:alert(1))";
+  const run = (more: Partial<ManagerRun> = {}): ManagerRun => ({ id: "r1", trigger: "manual", provider: "claude", state: "done", startedAt: "2026-12-25T10:00:00.000Z", actions: [], forYou: [], message: "is **it** done?\n- or not", reply: SAID, ...more }) as ManagerRun;
+  const shown = (of: Parameters<typeof createElement>[0], props: object) => renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator("en"), lang: "en" } }, createElement(of, props as never)));
+  const inEye = (r: ManagerRun) => shown(ManagerChat as never, { projectKey: "k", state: { settings: {}, running: false, log: [r] }, now: Date.now(), line: () => ({}) });
+  const inManager = (r: ManagerRun) => shown(RunEntry as never, { run: r, projectKey: "k", lang: "en" });
+
+  it("has its bold words, lists, quotes and code, in the eye and on the manager's screen", () => {
+    for (const html of [inEye(run()), inManager(run()), inEye(run({ reply: undefined, summary: SAID })), inManager(run({ reply: undefined, summary: SAID }))]) {
+      expect(html).toContain("Two are <strong>done</strong>.");
+      // Each number as it was written, though an empty line stands between them.
+      expect(html).toContain('<ol start="1"><li>first</li></ol><ol start="2"><li>second <code>npm test</code><ul><li>under it</li></ul></li></ol>');
+      expect(html).toContain("<blockquote><p>as you said</p></blockquote>");
+      expect(html).toContain("<pre><code>npm run build -- &lt;all&gt;</code></pre>");
+      expect(html).not.toContain("**done**");
+    }
+  });
+
+  it("brings no markup of its own: HTML stays text, and only web addresses become links", () => {
+    for (const html of [inEye(run()), inManager(run())]) {
+      expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+      expect(html).not.toContain("<img");
+      expect(html.match(/href="[^"]*"/g)).toEqual(['href="https://example.com"']);
+    }
+  });
+
+  it("leaves the person's own message as they wrote it, and an error or a missing answer as it was", () => {
+    for (const html of [inEye(run()), inManager(run())]) expect(html).toContain("is **it** done?\n- or not");
+    expect(inEye(run({ reply: undefined }))).toMatch(/<p><b>[^<]*:<\/b> —<\/p>/);
+    expect(inEye(run({ state: "failed", error: "it **broke**" }))).not.toContain("manager-says");
+  });
+
+  it("never stops at a line that looks like the beginning of a block", () => {
+    const html = (text: string) => shown(Markdown as never, { text });
+    // Each of these hung the page, until its memory was full.
+    expect(html("```npm test``` passed")).toBe('<div class="md "><p><code>npm test</code> passed</p></div>');
+    expect(html("so\n```ts title=x\na < b\n```\nend")).toBe('<div class="md "><p>so</p><pre><code>a &lt; b</code></pre><p>end</p></div>');
+    expect(html("~~~ some text")).toBe('<div class="md "><pre><code></code></pre></div>');
+    for (const text of ["```", "``` a ` b", "~~~", ">", "> ```x``` y", "- ```a``` b", "|", "|\n|-|", "#", "1.", "***", "```a```\n```b```"]) expect(html(text), text).toContain("md");
+  });
+
+  it("shows code under an item of a list in a box, and the list goes on with its numbers", () => {
+    const html = (text: string) => shown(Markdown as never, { text }).replace(/^<div class="md ">(.*)<\/div>$/s, "$1");
+    expect(html("1. Run:\n   ```sh\n   npm ci\n     x\n   ```\n2. Look")).toBe('<ol start="1"><li>Run:<pre><code>npm ci\n  x</code></pre></li><li>Look</li></ol>');
+    // Words after it, a second one, and a list inside the list.
+    expect(html("3. a\n   ```\n   1. no item\n   ```\n   then **b**\n   more\n   ~~~\n   d\n   ~~~\n   - c\n     ```\n     e\n     ```\n4. f")).toBe(
+      '<ol start="3"><li>a<pre><code>1. no item</code></pre>then <strong>b</strong><br/>more<pre><code>d</code></pre><ul><li>c<pre><code>e</code></pre></li></ul></li><li>f</li></ol>',
+    );
+    // With empty lines around it, and one that is cut off before it closes.
+    expect(html("1. Run:\n\n   ```\n   npm ci\n\n   x\n   ```\n\n2. Look")).toBe('<ol start="1"><li>Run:</li></ol><pre><code>npm ci\n\nx</code></pre><ol start="2"><li>Look</li></ol>');
+    expect(html("- a\n  ```\n  npm ci")).toBe("<ul><li>a<pre><code>npm ci</code></pre></li></ul>");
+    // Beside the list and not under its item: it ends the list, as before.
+    expect(html("- a\n```\nb\n```\n- c")).toBe("<ul><li>a</li></ul><pre><code>b</code></pre><ul><li>c</li></ul>");
+  });
+
+  it("stands in one line without its marks", () => {
+    expect(plainLine("## Now\n- **ATS-1** needs `npm ci`\n> yes")).toBe("Now\nATS-1 needs npm ci\nyes");
+    expect(plainLine("2 * 3 * 4, __init__ and a_b")).toBe("2 * 3 * 4, __init__ and a_b");
+  });
+});
+
+describe("a task that waits for the hub", () => {
+  it("says so on its card, in both languages, and no more once it is not ready", () => {
+    const model = { runners: { away: { T1: [{ why: "hub" }] } } } as unknown as Model;
+    const card = (status: string, lang: Lang) => cardNote(model, { id: "T1", status, reasons: [] } as unknown as TaskSnapshot, translator(lang));
+    expect(card("ready", "en")).toMatch(/hub cannot be reached.*does not begin on two computers.*goes on by itself/);
+    expect(card("ready", "tr")).toMatch(/Hub'a ulaşılamıyor.*iki bilgisayarda birden başlamasın.*kendiliğinden sürer/);
+    expect(card("started", "en")).not.toMatch(/hub/);
+  });
+});
+
+describe("a computer that waits for approval", () => {
+  const MIN = 60_000;
+  const view = (left?: number, more: Partial<CloudView> = {}): CloudView => ({ configured: true, enabled: true, name: "Mac mini", hub: "https://hub.example.com", code: "7Z9C-R8J2-4KQM-X0TB", keys: "file", status: { connected: false, error: "not an active device", problem: "waiting" }, problem: "waiting", error: "The hub: not an active device", ...(left !== undefined && { waitsUntil: Date.now() + left }), ...more });
+  const show = (v: CloudView, lang: Lang) =>
+    renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(Connected, { view: v, busy: false, act: async () => true }))).replaceAll("&#x27;", "'");
+
+  it("sees how long its registration still counts", () => {
+    expect(show(view(7 * MIN + 42_400), "en")).toMatch(/Waits for approval\. Time left: 7:4\d<.*type the code below there.*7Z9C-R8J2/);
+    expect(show(view(7 * MIN + 42_400), "tr")).toMatch(/Onay bekliyor\. Kalan süre: 7:4\d<.*aşağıdaki kodu oraya yaz.*7Z9C-R8J2/);
+    for (const lang of ["en", "tr"] as const) {
+      const t = translator(lang);
+      expect(show(view(MIN), lang)).not.toContain(t("cloud_wait_over"));
+      // Said once.
+      expect(show(view(MIN), lang)).not.toContain(t("cloud_problem_waiting"));
+    }
+  });
+
+  it("is told to register again once it ran out, beside the button that does it", () => {
+    expect(show(view(-1), "en")).toMatch(/role="alert".*registration has run out.*Press Register again, then compare the code there anew.*<button class="btn primary"[^>]*>Register again<.*7Z9C-R8J2/);
+    expect(show(view(-1), "tr")).toMatch(/role="alert".*kaydının süresi doldu.*Yeniden kaydol'a bas, sonra orada kodu yeniden karşılaştırıp onayla.*<button class="btn primary"[^>]*>Yeniden kaydol<.*7Z9C-R8J2/);
+    for (const lang of ["en", "tr"] as const) expect(show(view(-1), lang).split(`>${translator(lang)("cloud_again")}</button>`)).toHaveLength(2);
+    const t = translator("en");
+    const now = Date.now();
+    expect([1, 0].map((left) => waitNote(view(0, { waitsUntil: now + left }), t, now)?.over)).toEqual([false, true]);
+  });
+
+  it("hears of the limit when its end is not known, and nothing of it when it is connected or off", () => {
+    expect(show(view(), "en")).toMatch(/keeps one for 10 minutes.*press Register again.*<button[^>]*>Register again</);
+    expect(show(view(), "tr")).toMatch(/10 dakika tutar.*Yeniden kaydol'a bas.*<button[^>]*>Yeniden kaydol</);
+    const t = translator("en");
+    for (const more of [{ enabled: false }, { status: { connected: true } }]) expect(waitNote(view(-1, more), t, Date.now())).toBeNull();
+  });
+
+  it("is not found by its code: that says why and what to do first, and keeps the warning of another device", () => {
+    for (const said of ["No device that waits for approval has a key with that code. Its registration…", "No active device has a key with that code. Check…"]) {
+      expect(localError(said, translator("en"))).toMatch(/^No device matches this code\. Its registration may have run out.*10 minutes.*press Register again.*compare the code anew.*registered again, the codes are the same.*do not approve anything: the hub shows another device/);
+      expect(localError(said, translator("tr"))).toMatch(/^Bu kodla eşleşen cihaz yok\. Kaydının süresi dolmuş olabilir.*10 dakika.*Yeniden kaydol'a bas.*kodu yeniden karşılaştır.*Kayıt yenilendiği ve kodlar aynı olduğu hâlde.*hiçbir şeyi onaylama: hub onun yerine başka bir cihaz/);
+    }
+    // The hub has it in its list yet, and refuses it.
+    expect(localError("The hub: its pairing expired: register it again", translator("tr"))).toMatch(/kaydının süresi dolmuş.*Yeniden kaydol'a bas/);
+    expect(localError("The hub: its pairing expired: register it again", translator("en"))).toMatch(/registration of that device has run out.*press Register again/);
+  });
+});
+
+describe("who is connected, in the list of devices", () => {
+  const now = Date.now();
+  const listedAt = new Date(now - 5 * 60_000).toISOString();
+  const active = (kid: string, name: string, kind: CloudDevice["kind"], more: Partial<CloudDevice> = {}): CloudDevice => ({ kid, name, kind, state: "active", trusted: { name, by: "you" }, ...more });
+  const page = (devices: CloudDevice[], lang: Lang = "tr", more: Partial<CloudView> = {}) =>
+    renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(Connected, { view: { configured: true, enabled: true, status: { connected: true }, listedAt, devices, ...more }, busy: false, act: async () => true })));
+  const list = (html: string) => html.slice(html.indexOf("cloud-group"));
+
+  it("says it for each, computers and phones apart", () => {
+    const devices = [
+      active("d_p", "Pixel", "app", { online: true }),
+      active("d_m", "Studio", "node", { online: false, seenAt: now - 12 * 60_000 }),
+      active("d_t", "Tablet", "app", { online: false }),
+      active("d_l", "Laptop", "node", { online: false, seenAt: now - 5_000 }),
+    ];
+    const tr = list(page(devices));
+    const order = ["Bilgisayarlar", "Studio", "Son görülme: 12 dakika önce", "Laptop", "Son görülme: az önce", "Telefonlar", "Pixel", "Bağlı", "Tablet", "Son görülme: henüz bilinmiyor"].map((x) => tr.indexOf(x));
+    expect(order.every((at, i) => at > (order[i - 1] ?? -1)), order.join()).toBe(true);
+    expect(tr).not.toContain("Tarayıcılar");
+    const en = list(page(devices, "en"));
+    for (const said of ["Computers", "Phones", "Connected", "Last seen: 12 minutes ago", "Last seen: just now", "Last seen: not known yet"]) expect(en).toContain(said);
+    // Longer ago: the day and the time.
+    const long = now - 3 * 86_400_000;
+    expect(page([active("d_m", "Studio", "node", { online: false, seenAt: long })])).toContain(`Son görülme: ${formatTime(new Date(long).toISOString(), "tr")}`);
+  });
+
+  it("says nothing with a hub that does not tell it, and nothing of devices that are not in", () => {
+    const html = page([active("d_m", "Studio", "node"), active("d_p", "Pixel", "app"), ...["pending", "revoked", "unlisted"].map((state) => active(`d_${state}`, state, "app", { state, online: true }))]);
+    for (const name of ["Studio", "Pixel", "pending", "revoked", "unlisted"]) expect(html).toContain(name);
+    expect(html).not.toContain("Son görülme");
+    expect(list(html)).not.toContain("Bağlı");
+  });
+
+  it("tells a device whose registration has run out from one that waits, and does not count it", () => {
+    const wait = (name: string, more: Partial<CloudDevice> = {}): CloudDevice => ({ kid: `d_${name}`, name, kind: "app", state: "pending", ...more });
+    const [late, early, unsaid] = [wait("Late", { pairUntil: now - 1000 }), wait("Early", { pairUntil: now + 5 * 60_000 }), wait("Unsaid")];
+    const tr = page([late, early, unsaid]);
+    expect(tr).toContain("2 bekliyor");
+    expect(list(tr)).toMatch(/Late.*Süresi doldu.*O cihazda yeniden bağlan.*Early.*Onay bekliyor.*Unsaid.*Onay bekliyor/);
+    expect(tr.split("Süresi doldu")).toHaveLength(2);
+    expect(list(page([late], "en"))).toMatch(/Ran out.*Connect again on that device/);
+    expect(page([late])).not.toContain("bekliyor");
+    // Once it is in, that time says nothing any more.
+    expect(page([active("d_p", "Pixel", "app", { pairUntil: now - 1000 })])).not.toContain("Süresi doldu");
+  });
+
+  it("does not call a device connected by a list that is old", () => {
+    const html = page([active("d_p", "Pixel", "app", { online: true })], "tr", { error: "The hub cannot be reached: x", problem: "unreachable" });
+    expect(list(html)).not.toContain("Bağlı");
+    expect(html).toContain("Son görülme: 5 dakika önce");
   });
 });
 
@@ -1080,6 +1259,8 @@ describe("a project that an untrusted computer manages", () => {
     expect(by({ name: "Pad", by: "Studio" })).toContain("approved by Studio");
     const t = translator("tr");
     expect(localError("A computer that is not trusted here manages this project now: revoke it, or trust it again with its code if it is yours.", t)).toBe(t("err_awayStranger"));
+    expect(localError("This computer is not connected to your others.", t)).toBe(t("away_hubSend"));
+    expect(localError("The hub cannot be reached, so T-1 waits: it could begin on another computer too.", t)).toBe(t("away_hub"));
     expect(localError("A-1 was sent to another computer (Studio), and it is not known yet whether it began there. Wait.", t)).toContain("A-1, Studio bilgisayarına gönderildi");
     expect(localError("A-1 was sent to another computer, and it is not known yet whether it began there. Wait.", t)).toContain("A-1 başka bir bilgisayara gönderildi");
   });

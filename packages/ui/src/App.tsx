@@ -12,6 +12,7 @@ import { HandBackAll, tasksWithPerson } from "./components/PersonControl.tsx";
 import { useEyeOverview } from "./eyeOverview.ts";
 import { ProposalsDialog, ProposalsStrip } from "./components/Proposals.tsx";
 import { CloudDialog, LeadNote } from "./components/Cloud.tsx";
+import { ComputersDialog } from "./components/Computers.tsx";
 import { HubProjects } from "./components/HubProjects.tsx";
 import { ProjectInfoDialog } from "./components/ProjectInfo.tsx";
 import { PlanChanges, PlanNote } from "./components/PlanChanges.tsx";
@@ -30,6 +31,7 @@ import { buildModel, localError } from "./model.ts";
 import { needsYou } from "./waiting.ts";
 import { usePref } from "./prefs.ts";
 import { useUpdates } from "./updates.ts";
+import logo from "./logo.svg";
 
 interface Toast {
   id: number;
@@ -76,6 +78,7 @@ export function App() {
     | "manager"
     | "planChanges"
     | "hubProjects"
+    | "computers"
     | "projectInfo"
     | null
   >(null);
@@ -123,7 +126,7 @@ export function App() {
     [t, toast],
   );
 
-  const { projects, loaded, locked, detail, live, refresh, runners } = useTracker(selected, onActivity, (m) => toast(localError(m, t), "failed"));
+  const { projects, cloud, loaded, locked, detail, live, refresh, runners } = useTracker(selected, onActivity, (m) => toast(localError(m, t), "failed"));
   // Every project a manager runs, for the tabs of the eye on the board (the desktop app's eye window keeps its own).
   const eyeProjects = useEyeOverview(projects, t, !eyeWindow);
 
@@ -282,7 +285,7 @@ export function App() {
       <div className={`app ${collapsed ? "collapsed" : ""}`}>
         <nav className="sidebar" aria-label={t("projects")}>
           <div className="brand">
-            <img src="/favicon.svg" alt="" />
+            <img src={logo} alt="" />
             {!collapsed && <span className="brand-name">{t("appName")}</span>}
             <TestTag />
             <button
@@ -345,6 +348,15 @@ export function App() {
               </svg>
               {!collapsed && t("floating")}
             </button>
+            {cloud && (
+              <button className="btn" onClick={() => setDialog("computers")} title={t("comp_title")} aria-label={t("comp_title")}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="4" y="4" width="16" height="11" rx="2" />
+                  <path d="M2 19h20" />
+                </svg>
+                {!collapsed && t("comp_button")}
+              </button>
+            )}
             <div className={collapsed ? "stack-tight" : "row"}>
               <button className="btn small ghost" onClick={() => chooseLang(lang === "tr" ? "en" : "tr")} title={t("language")}>
                 {collapsed ? (lang === "tr" ? "EN" : "TR") : t("language")}
@@ -369,7 +381,7 @@ export function App() {
         <main className="main">
           {!detail ? (
             <div className="empty welcome">
-              <img src="/favicon.svg" alt="" width={44} height={44} />
+              <img src={logo} alt="" width={44} height={44} />
               <h2>{t("welcome_title")}</h2>
               <p>{t("welcome_text")}</p>
               <div className="row wrap center">
@@ -793,7 +805,8 @@ export function App() {
           onCloud={() => setDialog("cloud")}
         />
       )}
-      {dialog === "cloud" && <CloudDialog onClose={() => setDialog(null)} onInfo={(m) => toast(m, "done")} onProjects={() => setDialog("hubProjects")} />}
+      {dialog === "cloud" && <CloudDialog onClose={() => setDialog(null)} onInfo={(m) => toast(m, "done")} onProjects={() => setDialog("hubProjects")} onComputers={() => setDialog("computers")} />}
+      {dialog === "computers" && <ComputersDialog onClose={() => setDialog(null)} onCloud={() => setDialog("cloud")} />}
       {dialog === "hubProjects" && (
         <HubProjects
           onClose={() => setDialog(null)}

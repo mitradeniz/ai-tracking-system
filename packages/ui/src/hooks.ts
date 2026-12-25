@@ -11,6 +11,7 @@ export const RUNLOG_EVENT = "aitrack:runlog";
  */
 export function useTracker(selected: string | null, onActivity?: (a: Activity) => void, onError?: (message: string) => void) {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [cloud, setCloud] = useState(false);
   const [loaded, setLoaded] = useState(false);
   // The tracker does not take this page's key, or the page has none.
   const [locked, setLocked] = useState(false);
@@ -26,7 +27,9 @@ export function useTracker(selected: string | null, onActivity?: (a: Activity) =
 
   const loadProjects = useCallback(async () => {
     try {
-      setProjects(await api.projects());
+      const r = await api.projects();
+      setProjects(r.projects);
+      setCloud(r.cloud === true);
       setLoaded(true);
       setLocked(false);
     } catch (e) {
@@ -132,5 +135,5 @@ export function useTracker(selected: string | null, onActivity?: (a: Activity) =
     };
   }, [refresh, loadRunners]);
 
-  return { projects, loaded, locked, detail, live, refresh, runners };
+  return { projects, cloud, loaded, locked, detail, live, refresh, runners };
 }

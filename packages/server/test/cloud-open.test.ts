@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { deviceCode } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
-import { deviceKey, HubClient, NodeFiles } from "../src/cloud/node.ts";
+import { deviceKey, HubClient, HubError, NodeFiles } from "../src/cloud/node.ts";
 import { openElsewhere, projectsElsewhere, type Elsewhere, type HubProject } from "../src/cloud/open-project.ts";
 import type { TrustedKey } from "../src/cloud/trust.ts";
 import { startServer, type RunningServer } from "../src/index.ts";
@@ -77,7 +77,7 @@ describe.skipIf(!go)("opening a project of another computer", () => {
   }, 120_000);
   beforeEach(() => start(one));
   afterEach(async () => {
-    between.state.change = undefined;
+    between.state.change = between.state.hold = undefined;
     for (const c of open.splice(0).reverse()) await c.app?.close();
   });
   afterAll(async () => {
@@ -224,6 +224,180 @@ describe.skipIf(!go)("opening a project of another computer", () => {
     two.app = await startServer({ port: 0, dataDir: two.data, watch: false, controlToken: token });
     expect(await ask(two, "GET", "")).toMatchObject({ status: 409, body: { error: "This computer is not connected to the hub now." } });
   });
+
+  const remove = (c: Computer, id: string) => ask(c, "POST", "/remove", { id });
+  const onHub = async () => (await one.client.call<{ projects: Array<{ id: string }> }>("GET", "v1/projects")).projects.map((p) => p.id);
+  const eventsOf = async (id: string) => (await one.client.call<{ events: Array<{ oid: string }> }>("GET", `v1/projects/${id}/events?after=0`)).events.map((e) => e.oid);
+
+  it("removes a project of a computer that was taken out, from every list, and it does not come back", { timeout: 90_000 }, async () => {
+    const old = await second("Old");
+    await start(old);
+    const file = path.join(await folder("code-of-Old"), "left-page.aitrack");
+    await writeFile(file, JSON.stringify({ ...(await example()), project: { id: "left-page", name: "Left" } }));
+    const { key } = await old.app!.manager.addProject(file);
+    await old.app!.manager.addEvent(key, { type: "started", task: "T-01" }, "ui");
+    await until(async () => (await eventsOf("left-page").catch(() => [])).length > 0, 15_000);
+    const phone = await hub.phone("Finger");
+    await phone.client.register(undefined, "app", true);
+    await aitrack(one, "approve", phone.code, "--strong");
+    const weak = await hub.phone("Weak");
+    await weak.client.register(undefined, "app");
+    await aitrack(one, "approve", weak.code);
+
+    // It is still shared: refused, and the computer that has it is named.
+    expect(await remove(one, "left-page")).toMatchObject({ status: 409, body: { error: "A computer still shares this project: Old" } });
+    await expect(phone.client.removeProject("left-page")).rejects.toMatchObject({ status: 409, computers: [old.client.key.kid] });
+    await old.app!.close();
+    await aitrack(one, "revoke", old.client.key.kid);
+    expect((await list(one)).find((p) => p.id === "left-page")).toMatchObject({ why: "untrusted" });
+    await expect(weak.client.removeProject("left-page")).rejects.toMatchObject({ status: 403 });
+    expect(await onHub()).toContain("left-page");
+
+    await phone.client.removeProject("left-page");
+    expect(await onHub()).not.toContain("left-page");
+    expect((await list(one)).map((p) => p.id)).not.toContain("left-page");
+    // Gone already: as the person wants it.
+    expect((await remove(one, "left-page")).status).toBe(200);
+    // Neither with a new connection, nor by the one that was taken out.
+    await one.app!.close();
+    await start(one);
+    await expect(old.client.call("PUT", "v1/projects/left-page", { name: "left-page" })).rejects.toThrow();
+    expect((await list(one)).map((p) => p.id)).not.toContain("left-page");
+    expect(await hub.disk().then((text) => text.includes('"project":"left-page","name"'))).toBe(false);
+  });
+
+  it("removes what this computer does not have open any more, and sends all of it again when it is opened anew", { timeout: 90_000 }, async () => {
+    const { file, key } = await project("own-page");
+    await one.app!.manager.addEvent(key, { type: "started", task: "T-01" }, "ui");
+    await one.app!.manager.addEvent(key, { type: "done", task: "T-01" }, "ui");
+    await until(async () => (await eventsOf("own-page").catch(() => [])).length >= 2, 15_000);
+    const sent = await eventsOf("own-page");
+    const board = async () => (await one.client.call<{ rev: number }>("GET", "v1/projects/own-page/docs/board")).rev;
+    await until(async () => (await board()) > 0, 15_000);
+    // Open here: refused, and nothing is asked of the hub.
+    expect(await remove(one, "own-page")).toMatchObject({ status: 409, body: { error: "This project is on this computer already." } });
+    expect((await remove(one, "../own-page")).status).toBe(400);
+    expect(await eventsOf("own-page")).toEqual(sent);
+
+    await one.app!.manager.removeProject(key);
+    expect((await list(one)).map((p) => p.id)).toContain("own-page");
+    expect((await remove(one, "own-page")).status).toBe(200);
+    expect(await onHub()).not.toContain("own-page");
+    await one.app!.cloud!.pushAll();
+    await one.app!.cloud!.publishAll();
+    expect(await onHub()).not.toContain("own-page");
+
+    await one.app!.manager.addProject(file);
+    await until(async () => (await eventsOf("own-page").catch(() => [])).length >= sent.length, 15_000);
+    expect(await eventsOf("own-page")).toEqual(sent);
+    await until(async () => (await board()) > 0, 15_000);
+    // Only the app itself may ask.
+    expect((await fetch(`${one.app!.url}/api/cloud/projects/remove`, { method: "POST", body: "{}" })).status).toBe(401);
+  });
+
+  // Whatever was on its way when the project was closed and removed: the request that makes it on the hub, or one before
+  // the next of those. Held at the hub's door for as long as the test wants, so that no computer has to be slow for it.
+  it.each([
+    ["the project itself", "PUT", ""],
+    ["its events", "POST", "/events"],
+    ["its board", "PUT", "/docs/board"],
+  ])("does not bring a removed project back with what was on its way: %s", { timeout: 90_000 }, async (what, method, at) => {
+    const id = `way-${at.split("/").at(-1) || "itself"}`;
+    const two = await second(`Way ${what}`);
+    const file = path.join(await folder(`code-of-${id}`), `${id}.aitrack`);
+    await writeFile(file, JSON.stringify({ ...(await example()), project: { id, name: "On its way" } }));
+    await start(two, [file]);
+    const { manager } = two.app!;
+    const { key } = manager.list()[0]!;
+    await manager.addEvent(key, { type: "started", task: "T-01" }, "ui");
+    await until(async () => (await eventsOf(id).catch(() => [])).length > 0, 15_000);
+    const put = `PUT /v1/projects/${id}`;
+    // It reads what the hub says once its first round is over: that the project was removed, too.
+    const { kid, jwk, enc } = two.client.key;
+    const { jti } = await one.client.command({ kid, enc }, id, "ping");
+    await until(async () => (await one.client.result(jti, { kid, jwk })) !== null, 15_000);
+
+    let release = (): void => undefined;
+    const door = new Promise<void>((r) => (release = r));
+    let held = false;
+    between.state.hold = (asked) => (asked === `${method} /v1/projects/${id}${at}` && !held ? ((held = true), door) : undefined);
+    // With a new connection the hub is told of each project anew.
+    if (at === "") between.cut();
+    else await manager.addEvent(key, { type: "done", task: "T-01" }, "ui");
+    await until(() => held && two.app!.cloud!.status().connected, 15_000);
+    await manager.removeProject(key);
+    between.clear();
+    let over = false;
+    const gone = remove(two, id).finally(() => (over = true));
+    await until(() => over, 1500).catch(() => undefined);
+    // The hub is not asked to remove it while something for it is still on its way.
+    const early = between.count("POST /v1/projects/remove");
+    release();
+    expect(await gone).toEqual({ status: 200, body: expect.anything() as unknown });
+    await two.app!.cloud!.pushAll();
+    await two.app!.cloud!.publishAll();
+    await new Promise((r) => setTimeout(r, 1500));
+    expect({ early, again: between.count(put), there: (await onHub()).includes(id) }).toEqual({ early: 0, again: 0, there: false });
+
+    // Shared again on purpose.
+    await manager.addProject(file);
+    await until(async () => (await eventsOf(id).catch(() => [])).length >= (at === "" ? 1 : 2), 15_000);
+    await until(async () => (await one.client.call<{ rev: number }>("GET", `v1/projects/${id}/docs/board`)).rev > 0, 15_000);
+  });
+
+  it("shares a project again whose removal came while the hub was still being asked about it", { timeout: 60_000 }, async () => {
+    const two = await second("Quick");
+    await start(two);
+    const { manager } = two.app!;
+    const file = path.join(await folder("code-of-quick"), "quick-page.aitrack");
+    await writeFile(file, JSON.stringify({ ...(await example()), project: { id: "quick-page", name: "Quick" } }));
+    let release = (): void => undefined;
+    const door = new Promise<void>((r) => (release = r));
+    let held = false;
+    // The answer to what follows the first request about a project: it is on the hub by then, and this computer about to note that.
+    between.state.change = (at, json) => (at === "GET /v1/projects/quick-page/keys" && !held ? ((held = true), door.then(() => json)) : json);
+    const { key } = await manager.addProject(file);
+    await until(() => held, 15_000);
+    await manager.removeProject(key);
+    expect((await remove(two, "quick-page")).status).toBe(200);
+    // The hub's word of the removal came before this, on the same connection.
+    const { kid, jwk, enc } = two.client.key;
+    const { jti } = await one.client.command({ kid, enc }, "quick-page", "ping");
+    await until(async () => (await one.client.result(jti, { kid, jwk })) !== null, 15_000);
+    release();
+    expect(await onHub()).not.toContain("quick-page");
+    const again = await manager.addProject(file);
+    await manager.addEvent(again.key, { type: "started", task: "T-01" }, "ui");
+    await until(async () => (await eventsOf("quick-page").catch(() => [])).length > 0, 15_000);
+  });
+
+  it("goes to the hub again when it was removed there while it is open here", { timeout: 60_000 }, async () => {
+    const { key } = await project("open-page");
+    await one.app!.manager.addEvent(key, { type: "started", task: "T-01" }, "ui");
+    await until(async () => (await eventsOf("open-page").catch(() => [])).length > 0, 15_000);
+    const sent = await eventsOf("open-page");
+    // Not through the app, which refuses it: with this computer's key alone.
+    await one.client.removeProject("open-page");
+    await until(async () => (await eventsOf("open-page").catch(() => [])).length >= sent.length, 15_000);
+    expect(await eventsOf("open-page")).toEqual(sent);
+    await until(async () => (await one.client.call<{ rev: number }>("GET", "v1/projects/open-page/docs/board")).rev > 0, 15_000);
+  });
+
+  it("says that an older hub cannot remove a project, and that one it does not reach did not", { timeout: 60_000 }, async () => {
+    const two = await second("Late");
+    await start(two);
+    const real = HubClient.prototype.removeProject;
+    try {
+      HubClient.prototype.removeProject = () => Promise.reject(new HubError(405, "HTTP 405"));
+      expect((await remove(two, "gone-page")).body.error).toBe("The hub cannot remove projects yet: it has to be updated.");
+      HubClient.prototype.removeProject = () => Promise.reject(new HubError(409, "a computer still shares this project", ["d_nobody", 7]));
+      expect((await remove(two, "gone-page")).body.error).toBe("A computer still shares this project: one that is not trusted here");
+      HubClient.prototype.removeProject = () => Promise.reject(new Error("fetch failed"));
+      expect(await remove(two, "gone-page")).toMatchObject({ status: 502, body: { error: "The hub cannot be reached: fetch failed" } });
+    } finally {
+      HubClient.prototype.removeProject = real;
+    }
+  });
 });
 
 describe("what the hub says about projects", () => {
@@ -238,6 +412,7 @@ describe("what the hub says about projects", () => {
     read: async () => ({ rev: 1, by: "d_mac", n: "n", got: body === undefined ? null : { at: 1, seq: 5, body } }),
     trusted: (kid) => (kid === "d_mac" ? computer : undefined),
     anew: async () => undefined,
+    over: async () => undefined,
     opened: async () => undefined,
     ...more,
   });

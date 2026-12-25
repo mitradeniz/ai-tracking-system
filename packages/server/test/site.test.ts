@@ -1,7 +1,8 @@
 /** The website (site/): twelve languages, no contact address, one script that asks and keeps nothing, nothing from other servers, no prices, and what a server and a shared link need. */
 
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -176,11 +177,14 @@ describe.skipIf(process.platform === "win32")("the website", () => {
     expect(build("--publish").status).toBe(0);
     expect(read("robots.txt")).toBe("User-agent: *\nAllow: /\n\nSitemap: https://aitrackingsystem.com/sitemap.xml\n");
     expect([...read("sitemap.xml").matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1])).toEqual(KEYS.map((k) => `https://aitrackingsystem.com/${folder(k)}`));
+    const headers = read("_headers").split("\n");
+    expect(headers[0]).toBe("/*");
+    for (const h of ["Strict-Transport-Security: max-age=31536000", "Content-Security-Policy: frame-ancestors 'none'", "X-Frame-Options: DENY"]) expect(headers).toContain(`  ${h}`);
     const lost = read("404.html");
     expect(lost).toContain('<meta name="robots" content="noindex">');
     expect(lost).not.toMatch(/<script|<style|style="/i);
     // It is shown for an address in any folder, so nothing in it may start from where it is.
-    const uses = [...lost.matchAll(/ (?:src|href)="([^"]+)"/g)].map((m) => m[1]!);
+    const uses = [...lost.matchAll(/ (?:src|href)="([^"?]+)(?:\?v=[0-9a-f]{10})?"/g)].map((m) => m[1]!);
     expect(uses).toEqual(expect.arrayContaining([...KEYS.map((k) => `/${folder(k)}`), "/style.css", "/logo.svg", "/icon.svg"]));
     for (const to of uses) {
       expect(to).toMatch(/^\//);
@@ -190,6 +194,47 @@ describe.skipIf(process.platform === "win32")("the website", () => {
     expect(read("index.html")).toContain('<a href="tr/"');
     expect(read("tr/index.html")).toContain('<a href="../"');
     for (const p of PAGES) expect(read(p)).not.toContain('index.html"');
+  });
+
+  it("gives each kept file an address of its content on the server, in every language and on the 404 page", () => {
+    const files = [...PAGES, "404.html", "style.css"];
+    /** Every file asked for: where, its path, and its mark. */
+    const asked = () =>
+      files.flatMap((page) =>
+        [...read(page).matchAll(/(?:(?:src|href)="|content="https:\/\/aitrackingsystem\.com\/|url\(")([^":?]+\.(?:css|js|svg|png|ttf))(?:\?v=([0-9a-f]{10}))?"/g)].map((m) => {
+          const from = page === "404.html" || m[0].startsWith("content") ? "" : path.dirname(page);
+          return { page, file: path.join(from, m[1]!.replace(/^\//, "")), mark: m[2] };
+        }),
+      );
+    const marks = () => {
+      const found = new Map<string, string>();
+      for (const { page, file, mark } of asked()) {
+        expect(there(file), `${page}: ${file}`).toBe(true);
+        const right = createHash("sha256").update(readFileSync(path.join(dir, "site/dist", file))).digest("hex").slice(0, 10);
+        expect(mark, `${page}: ${file}`).toBe(right);
+        found.set(file, right);
+      }
+      return found;
+    };
+    expect(build("--publish").status).toBe(0);
+    const first = marks();
+    for (const file of ["style.css", "site.js", "logo.svg", "icon.svg", "icon-180.png", "phone.png", "board.png", "mono-400.ttf", "mono-700.ttf", "books/two.svg", "share-ar.png"]) expect([...first.keys()]).toContain(file);
+    for (const page of files) expect(asked().filter((a) => a.page === page).length, page).toBeGreaterThan(1);
+    // The same content, the same address; another content, another address, and only for that file.
+    expect(build("--publish").status).toBe(0);
+    expect(marks()).toEqual(first);
+    const style = path.join(dir, "site/style.css");
+    const before = readFileSync(style);
+    writeFileSync(style, `${before}\n/* changed */\n`);
+    try {
+      expect(build("--publish").status).toBe(0);
+      expect([...marks()].filter(([file, mark]) => first.get(file) !== mark).map(([file]) => file)).toEqual(["style.css"]);
+    } finally {
+      writeFileSync(style, before);
+    }
+    // Opened from the disk, the page names the files as they are.
+    build();
+    expect(asked().every((a) => a.mark === undefined)).toBe(true);
   });
 
   it("says the same in every language, and names no price", async () => {

@@ -1,12 +1,12 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readdir, readlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } from "node:fs/promises";
 import { ServerResponse } from "node:http";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectFileSchema, serializeProject } from "@aitrack/core";
 import { startServer, type RunningServer } from "../src/index.ts";
 
@@ -44,13 +44,23 @@ const many = (port: number, count: number) => Promise.all(Array.from({ length: c
 const status = (s: { got: string }) => Number(/^HTTP\/1\.1 (\d+)/.exec(s.got)?.[1] ?? 0);
 
 describe.skipIf(process.platform === "win32")("a tracker with few files left", () => {
-  /**
-   * The real program, with this many files at most. It starts from its sources here, and Node opens many of those at
-   * once: on Linux 100 were too few for that now and then. (The app itself is one file.)
-   */
+  let bundle: string;
+  let cli: string;
+  // One file, as people run it: from its sources Node opens many at once, and on Linux that alone was too much now and then.
+  beforeAll(async () => {
+    const root = path.join(import.meta.dirname, "..");
+    bundle = await mkdtemp(path.join(tmpdir(), "aitrack-connections-cli-"));
+    cli = path.join(bundle, "cli.mjs");
+    const { scripts } = JSON.parse(await readFile(path.join(root, "package.json"), "utf8")) as { scripts: { build: string } };
+    const build = scripts.build.replace("--outfile=dist/cli.js", `--outfile="${cli}"`);
+    expect(build).toContain(cli);
+    execFileSync(build, { cwd: root, shell: true, stdio: "pipe", env: { ...process.env, PATH: `${path.join(root, "../../node_modules/.bin")}${path.delimiter}${process.env.PATH}` } });
+  }, 60_000);
+  afterAll(() => rm(bundle, { recursive: true, force: true }));
+
+  /** The real program, with this many files at most. */
   async function serve(files: number) {
-    const cli = path.join(import.meta.dirname, "../src/cli.ts");
-    const child = spawn("sh", ["-c", `ulimit -n ${files}; exec "$0" "$@"`, process.execPath, "--import", import.meta.resolve("tsx"), cli, "serve", path.join(dir, "demo.aitrack"), "--port", "0", "--data-dir", path.join(dir, "data"), "--ui-dir", ui], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("sh", ["-c", `ulimit -n ${files}; exec "$0" "$@"`, process.execPath, cli, "serve", path.join(dir, "demo.aitrack"), "--port", "0", "--data-dir", path.join(dir, "data"), "--ui-dir", ui], { stdio: ["ignore", "pipe", "pipe"] });
     ends.push(() => child.kill("SIGKILL"));
     let out = "";
     for (const s of [child.stdout, child.stderr]) s.on("data", (d) => (out += d));

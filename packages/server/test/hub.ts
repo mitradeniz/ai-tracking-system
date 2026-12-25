@@ -1,7 +1,7 @@
 /** The real Go hub and a phone, for the tests that need them: built here when Go is installed. */
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { createServer as createHttpServer, request } from "node:http";
 import { createServer } from "node:net";
 import path from "node:path";
@@ -84,19 +84,21 @@ export const noTasks: TaskActions = { reply: async () => "ok", answer: async () 
  */
 export async function startCounter(hub: string) {
   const asked: string[] = [];
-  const state = { mode: "pass" as "pass" | "busy" | "down" | "silent", change: undefined as ((at: string, json: Record<string, unknown>) => Record<string, unknown> | undefined) | undefined, /** What does not reach the hub at all ("change" only spoils its answer). */ lose: undefined as ((at: string) => boolean) | undefined };
-  const server = createHttpServer((req, res) => {
+  const state = { mode: "pass" as "pass" | "busy" | "down" | "silent", change: undefined as ((at: string, json: Record<string, unknown>) => Record<string, unknown> | undefined | Promise<Record<string, unknown>>) | undefined, /** What does not reach the hub at all ("change" only spoils its answer). */ lose: undefined as ((at: string) => boolean) | undefined, /** What reaches the hub only once this is over. */ hold: undefined as ((at: string) => Promise<void> | undefined) | undefined };
+  const server = createHttpServer(async (req, res) => {
     const at = `${req.method} ${new URL(req.url ?? "/", hub).pathname}`;
     asked.push(at);
     if (state.mode === "silent") return;
     if (state.mode === "down" || state.lose?.(at)) return void req.socket.destroy();
     if (state.mode === "busy") return void res.writeHead(429, { "content-type": "application/json" }).end('{"error":"too many requests"}');
+    const held = state.hold?.(at);
+    if (held) await held;
     const on = request(new URL(req.url ?? "/", hub), { method: req.method, headers: req.headers }, (r) => {
       const { change } = state;
       if (change && !at.endsWith("/stream")) {
         const parts: Buffer[] = [];
-        r.on("data", (d: Buffer) => parts.push(d)).on("end", () => {
-          const json = change(at, JSON.parse(Buffer.concat(parts).toString("utf8") || "{}") as Record<string, unknown>);
+        r.on("data", (d: Buffer) => parts.push(d)).on("end", async () => {
+          const json = await change(at, JSON.parse(Buffer.concat(parts).toString("utf8") || "{}") as Record<string, unknown>);
           res.writeHead(json ? (r.statusCode ?? 502) : 503, { "content-type": "application/json" }).end(JSON.stringify(json ?? { error: "a fault" }));
         });
         return;
@@ -127,6 +129,27 @@ export async function startCounter(hub: string) {
   };
 }
 
+/**
+ * All files of a folder that a program is still writing to, as one text. The hub writes a file beside the old one and
+ * renames it into place, so one that was listed can be gone when its turn comes: then all of it is read again, as what
+ * was in it stands under another name now.
+ */
+export async function allText(dir: string, read = (file: string) => readFile(file, "utf8")): Promise<string> {
+  const of = async (at: string): Promise<string> => {
+    let out = "";
+    for (const e of await readdir(at, { withFileTypes: true })) out += e.isDirectory() ? await of(path.join(at, e.name)) : await read(path.join(at, e.name));
+    return out;
+  };
+  for (;;) {
+    try {
+      return await of(dir);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      await stat(dir); // The folder itself is missing: that is an error.
+    }
+  }
+}
+
 /** Builds the hub into a folder and starts it there. "openLimit" (for a device's requests too) 0: the hub's own limits, as it runs for real. */
 export async function startHub(dir: string, openLimit = 1000) {
   const bin = path.join(dir, "aitrack-hub");
@@ -137,18 +160,13 @@ export async function startHub(dir: string, openLimit = 1000) {
   const url = `http://127.0.0.1:${port}`;
   const hub = spawn(bin, ["-addr", `127.0.0.1:${port}`, "-data", data, "-id", "hub.test", "-open-limit", String(openLimit), "-device-limit", String(openLimit)], { stdio: "ignore" });
   await until(async () => (await fetch(`${url}/v1/health`).catch(() => null))?.ok === true, 15000);
-  const disk = async (at = data): Promise<string> => {
-    let out = "";
-    for (const e of await readdir(at, { withFileTypes: true })) out += e.isDirectory() ? await disk(path.join(at, e.name)) : await readFile(path.join(at, e.name), "utf8");
-    return out;
-  };
   return {
     url,
     setupCode: (await readFile(path.join(data, "setup-code"), "utf8")).trim(),
     /** Wait for it before the folder is removed, or a hub is started in it again. */
     stop: () => end(hub),
     /** Everything the hub wrote to its disk, as one text. */
-    disk: () => disk(),
+    disk: () => allText(data),
     /** A phone as the tests see it: its own files, its keys, and what it can read. */
     async phone(name: string) {
       const files = new NodeFiles(path.join(dir, name.toLowerCase()));

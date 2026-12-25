@@ -7,7 +7,7 @@ package com.aitrackingsystem.shared
  */
 data class Notice(val say: Say, val detail: String? = null, val of: Earlier? = null, val late: Boolean = false) {
     /** It went as the person wanted. */
-    val good: Boolean get() = say == Say.Done || say == Say.InfoDone || say == Say.AccessSet || say == Say.Sent || say == Say.Shown || say == Say.DeviceIn || say == Say.DeviceOut
+    val good: Boolean get() = say == Say.Done || say == Say.InfoDone || say == Say.AccessSet || say == Say.Sent || say == Say.Shown || say == Say.DeviceIn || say == Say.DeviceOut || say == Say.ProjectOut
 }
 
 /** What the person asked for, where ("project" as it is shown; empty: it has no name yet; for a device its name), and when. */
@@ -95,6 +95,9 @@ enum class Say {
     /** Why the computer did not do it, as its result says. */
     Gone, Busy, Elsewhere, Refused, Strong, Invalid,
 
+    /** The window is not in front: macOS asks on the computer's screen whether the app may control the terminal, or was told that it may not. */
+    MacAsks, MacRefused,
+
     /** The key that asks for the person: they did not confirm, so nothing was sent. */
     NotConfirmed,
 
@@ -116,6 +119,15 @@ enum class Say {
     /** The hub let the device in, or took it out; computers follow when they hear of it. */
     DeviceIn,
     DeviceOut,
+
+    /** The hub deleted the project. */
+    ProjectOut,
+
+    /** The hub deleted nothing: a computer that is still let in has something in this project. */
+    ProjectShared,
+
+    /** The hub is an older one that cannot do this. */
+    HubOld,
 
     /** A computer took the key out. */
     KeyTakenOut,
@@ -172,6 +184,8 @@ fun refusal(r: CommandResult, action: String? = null): Notice = (if (action == R
     "refused" -> Notice(if (r.detail == "refused: expired") Say.Expired else Say.Refused)
     "strong" -> Notice(Say.Strong)
     "invalid" -> Notice(Say.Invalid)
+    "macAsks" -> Notice(Say.MacAsks)
+    "macRefused" -> Notice(Say.MacRefused)
     else -> Notice(Say.Failed, r.detail.ifBlank { null })
 }
 

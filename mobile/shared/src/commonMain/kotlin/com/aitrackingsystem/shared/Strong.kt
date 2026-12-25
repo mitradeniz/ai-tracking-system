@@ -237,6 +237,8 @@ class Strong(
     /** Returns all that went. */
     suspend fun takeOut(device: DeviceView): Set<String> = device.confirm().let { what -> signing(what) { it.revoke(device.kid, what) } }
 
+    suspend fun removeProject(id: String, what: Confirm) = signing(what) { it.removeProject(id, what) }
+
     /** Takes itself out on the hub, and forgets the key. "along": the devices that go with it. "out": done with its id in between. */
     suspend fun turnOff(along: List<DeviceView>, out: suspend (kid: String) -> Unit = {}) {
         val own = kid

@@ -98,7 +98,41 @@
     <string name="manager_note">Yöneticinin notu</string>
     <string name="task_open">Göreve git</string>
     <string name="task_show">Pencereyi aç</string>
-    <string name="project_line">%1$d bitti, %2$d çalışıyor</string>
+    <string name="progress_percent">%%1$d</string>
+    <string name="progress_says">%%1$d bitti</string>
+    <plurals name="progress_of">
+        <item quantity="one">%1$d / %2$d görev</item>
+        <item quantity="other">%1$d / %2$d görev</item>
+    </plurals>
+    <plurals name="progress_done_of">
+        <item quantity="one">%1$d / %2$d görev bitti</item>
+        <item quantity="other">%1$d / %2$d görev bitti</item>
+    </plurals>
+    <string name="progress_left">%1$d kaldı</string>
+    <plurals name="progress_tasks_left">
+        <item quantity="one">%1$d görev kaldı</item>
+        <item quantity="other">%1$d görev kaldı</item>
+    </plurals>
+    <string name="progress_all">Hepsi bitti</string>
+    <string name="progress_none">Henüz görev yok</string>
+    <string name="progress_running">%1$d çalışıyor</string>
+    <string name="progress_still">çalışan iş yok</string>
+    <plurals name="progress_you">
+        <item quantity="one">%1$d seni bekliyor</item>
+        <item quantity="other">%1$d seni bekliyor</item>
+    </plurals>
+    <string name="progress_bad">%1$d engelli</string>
+    <string name="progress_next">%1$d sırada</string>
+    <string name="progress_open">Kaldı</string>
+    <string name="project_more">Diğer: proje bilgileri, erişim, durdurma</string>
+    <string name="tasks_done">Bitenler</string>
+    <string name="tasks_older">Daha eskileri göster</string>
+    <plurals name="tasks_more">
+        <item quantity="one">%1$d tane daha</item>
+        <item quantity="other">%1$d tane daha</item>
+    </plurals>
+    <string name="tasks_fewer">Daha az göster</string>
+    <string name="task_answer">Cevapla</string>
     <string name="project_managed">%1$s yönetiyor</string>
     <string name="board_written">Bu panoyu %1$s yazdı: %2$s</string>
     <string name="board_old">Bu pano eski: %1$s yazdı, %2$s. Şimdi başka olabilir.</string>
@@ -108,6 +142,12 @@
     <string name="project_no_board">Pano henüz gelmedi</string>
     <string name="project_talk">Yöneticiye yaz</string>
     <string name="project_stop_all">Bütün çalışanları durdur</string>
+    <string name="project_left">Bu projeyi artık hiçbir bilgisayar paylaşmıyor. Hub'da son kopyası durduğu için listede.</string>
+    <string name="project_hub_id">Hub'daki adı: %1$s.</string>
+    <string name="project_remove">Hub'dan kaldır</string>
+    <string name="project_remove_text">Hub'da bu proje için duran her şey silinir; bilgisayarlarının ve telefonlarının listesinden de kalkar: panosu, planı, geçmişi ve bekleyen görselleri. Bu geri alınamaz. Bilgisayarlarındaki proje dosyaları ve kod olduğu gibi kalır; proje dosyası artık hiçbir bilgisayarda yoksa plan da kaybolur.</string>
+    <string name="project_remove_yes">Evet, kalıcı olarak sil</string>
+    <string name="project_remove_computer">Bilgisayarından kaldırılır: Ayarlar → Bulut → Öteki bilgisayarlardaki projeler. Parmak izi anahtarıyla buradan da yapabilirsin.</string>
     <string name="info_title">Proje bilgileri</string>
     <string name="info_updated">Son güncelleme: %1$s</string>
     <string name="info_updated_by">Son güncelleme: %1$s, %2$s</string>
@@ -216,6 +256,7 @@
     <string name="access_off">Bu bilgisayar, erişimin telefondan değiştirilmesini kabul etmiyor. Orada değiştir.</string>
     <string name="access_make">Buradan değiştirmek için parmak izi anahtarı gerekir. Ayarlar → Parmak izi anahtarı'ndan kur ya da bilgisayarında değiştir.</string>
     <string name="access_waiting">Parmak izi anahtarın hâlâ bilgisayarında onay bekliyor: Ayarlar → Bulut. O zamana kadar orada değiştir.</string>
+    <string name="access_unknown">Bilgisayarın sohbetlerin neler yapabileceğini söylemiyor.</string>
     <string name="access_none">Bu telefon imza için parmak izi isteyemiyor. Erişimi bilgisayarında değiştir.</string>
     <string name="group_you">Seni bekliyor</string>
     <string name="group_bad">Engelli</string>
@@ -340,6 +381,10 @@
     <string name="chat_image_away">Resim bağlantı gelince gelir.</string>
     <string name="chat_uploading">Resim gönderiliyor: %1$d / %2$d</string>
     <string name="chat_asked">Bilgisayarının alması bekleniyor…</string>
+    <string name="chat_to">Şu projeye yazıyorsun: %1$s</string>
+    <string name="chat_project">Proje: %1$s. Başkasını seç</string>
+    <string name="chat_projects_close">Proje listesini kapat</string>
+    <string name="chat_half">yarım yazı var</string>
     <string name="chat_write">Yöneticiye yaz</string>
     <string name="chat_send">Gönder</string>
     <string name="chat_sending">Gönderiliyor…</string>
@@ -415,6 +460,8 @@
     <string name="say_expired">Bilgisayarın bunu geç gördü ve yapmadı. Yeniden gönderebilirsin.</string>
     <string name="say_strong">Bu bir hak verir ve bilgisayarın bunu telefonun bu anahtarından kabul etmiyor. Bilgisayarından yap ya da orada parmak izi anahtarını kutusunu işaretleyerek onayla.</string>
     <string name="say_invalid">Bilgisayar bu komutu tanımıyor. Oradaki uygulama telefondakinden eski olabilir.</string>
+    <string name="say_mac_asks">Pencere henüz öne gelmedi: macOS bilgisayarın ekranında izin istiyor. Bilgisayarın başında AI Tracking System\'in terminal uygulamasını denetlemesine izin ver, sonra yeniden dene.</string>
+    <string name="say_mac_refused">Pencere öne gelemiyor: macOS, AI Tracking System\'in terminal uygulamasını denetlemesine izin vermiyor. Bilgisayarda Sistem Ayarları → Gizlilik ve Güvenlik → Otomasyon\'u aç, AI Tracking System altında izni ver, sonra yeniden dene.</string>
     <string name="say_failed">Bilgisayar yapmadı.</string>
     <string name="say_close">Kapat</string>
 
@@ -511,6 +558,8 @@
     <string name="finger_take_out_computer">Bilgisayarı kaldır</string>
     <string name="finger_take_out_unknown">Bilinmeyen cihazı kaldır</string>
     <string name="finger_unknown">Bu telefon onun yalnız kodunu biliyor.</string>
+    <string name="finger_remove_project">Projeyi hub'dan sil</string>
+    <string name="finger_remove_project_text">Bütün cihazlar için. Geri alınamaz.</string>
     <string name="finger_read">Tamamını az önceki sayfada okudun.</string>
     <string name="finger_turn_off">Parmak izi anahtarını kapat</string>
     <string name="finger_message">Yöneticiye mesaj</string>
@@ -525,7 +574,10 @@
     <string name="say_key_gone">Bu telefondaki parmak izleri değişti, anahtar artık çalışmıyor. Hiçbir şey gönderilmedi. Ayarlardan yenisini oluştur.</string>
     <string name="say_key_failed">Telefonun anahtar deposu cevap vermedi, hiçbir şey gönderilmedi. Yeniden dene.</string>
     <string name="say_key_taken_out">Parmak izi anahtarı başka bir cihazdan kaldırıldı. Ayarlardan yenisini kurabilirsin.</string>
-    <string name="say_no_such_device">Bu kodla bekleyen bir cihaz yok. Yeni cihaz on dakika bekler; ekranını açıp yeniden dene.</string>
+    <string name="say_no_such_device">Bu kodla bekleyen bir cihaz yok. Kaydının süresi on dakika sonra dolmuş olabilir. Bekleyen bilgisayarda Yeniden kaydol'a bas; bekleyen telefonda bekleme ekranını aç ve bir dakika bekle. Sonra kodu yeniden karşılaştır. Orada da aynıysa ve yine bulunamıyorsa hiçbir şeyi onaylama: hub onun yerine başka bir cihaz gösteriyor.</string>
     <string name="say_device_in">Onaylandı.</string>
     <string name="say_device_out">Kaldırıldı.</string>
+    <string name="say_project_out">Hub'dan kaldırıldı.</string>
+    <string name="say_project_shared">Hiçbir şey kaldırılmadı: hub'ın kabul ettiği bir bilgisayarda bu proje hâlâ var. Projeyi o bilgisayarda listeden çıkarıp hub'dan oradan kaldır ya da önce o bilgisayarı kaldır.</string>
+    <string name="say_hub_old">Hiçbir şey kaldırılmadı: hub'ın sürümü eski, bunu henüz yapamıyor. Hub'ı güncelle, sonra yeniden dene.</string>
 </resources>

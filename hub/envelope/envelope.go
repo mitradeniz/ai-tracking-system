@@ -39,9 +39,10 @@ const (
 	TypeCmd    = "command"
 	TypeTrust  = "device.trust"
 	TypeRevoke = "device.revoke"
+	TypeRemove = "project.remove"
 )
 
-var types = map[string]bool{TypeAuth: true, TypeCmd: true, TypeTrust: true, TypeRevoke: true}
+var types = map[string]bool{TypeAuth: true, TypeCmd: true, TypeTrust: true, TypeRevoke: true, TypeRemove: true}
 
 var (
 	kidPattern = regexp.MustCompile(`^d_[A-Za-z0-9_-]{22}$`)

@@ -728,7 +728,7 @@ if (!gotLock) {
     } else {
       try {
         const example = edition.test ? firstProject(edition.dataDir, path.join(sourceDir, "examples", "landing-page.aitrack")) : null;
-        running = await startServer({ port: edition.port, dataDir: edition.dataDir, uiDir: uiDir(), projects: example ? [example] : [], keychain: edition.keychain });
+        running = await startServer({ port: edition.port, dataDir: edition.dataDir, uiDir: uiDir(), projects: example ? [example] : [], keychain: edition.keychain, asksMac: true });
         baseUrl = running.url;
       } catch (e) {
         dialog.showErrorBox(edition.name, `The local tracker could not start.\n\n${(e as Error).message}`);

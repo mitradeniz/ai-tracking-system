@@ -17,7 +17,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -47,11 +46,20 @@ fun accessWords(access: Access) = when (access) {
     Access.Full -> Res.string.access_full_text
 }
 
-/** How much each chat may do, and a button to change it where the computer takes that. Nothing from a computer that does not say. */
+/** How much each chat may do: a page of its own, from the project's menu. */
 @Composable
-fun AccessPanel(view: ProjectView, state: UiState, desk: Desk) {
+fun AccessScreen(view: ProjectView, state: UiState, desk: Desk) = Scrolling {
+    BackTo(view.shownName()) { desk.go(Place.Project) }
+    Title(stringResource(Res.string.access_chats), 22.sp)
+    BoardAge(view, state)
+    AccessPanel(view, state, desk)
+}
+
+/** The chats, and a button to change what one may do where the computer takes that. */
+@Composable
+private fun AccessPanel(view: ProjectView, state: UiState, desk: Desk) {
     val chats = view.board?.chats.orEmpty().filter { it.access != null || it.without != null }
-    if (chats.isEmpty()) return
+    if (chats.isEmpty()) return Text(stringResource(if (view.board == null) Res.string.project_no_board else Res.string.access_unknown))
     val c = Look.current.colors
     val finger = state.strong?.on == true
     var open by rememberSaveable { mutableStateOf<String?>(null) }
@@ -60,7 +68,6 @@ fun AccessPanel(view: ProjectView, state: UiState, desk: Desk) {
         AccessSheet(view, chat, state.reaches(view.id), { open = null }) { desk.access(view.id, chat.id, it) }
     }
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-        Small(stringResource(Res.string.access_chats), Modifier.semantics { heading() })
         Panel(padding = PaddingValues(0.dp), gap = 0) {
             chats.forEachIndexed { i, chat ->
                 if (i > 0) HorizontalDivider(color = c.line)

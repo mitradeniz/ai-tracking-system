@@ -8,7 +8,6 @@ import {
   type Report,
   type TrackEvent,
 } from "./schema.ts";
-import { fencedBlocks } from "./text.ts";
 
 export const FILE_EXTENSION = ".aitrack";
 export const SCHEMA_URL =
@@ -182,6 +181,66 @@ export function jsonObjectsIn(text: string): Array<{ start: number; end: number;
   return out;
 }
 
+/** Where an aitrack-report block stands in a text, with its fences, and what is in it. */
+export interface ReportBlock {
+  start: number;
+  end: number;
+  body: string;
+  /** Nothing ends it: it goes to the end of the text. */
+  open?: true;
+}
+
+const FENCE = "```";
+const OPENING = "```aitrack-report";
+
+/**
+ * The aitrack-report blocks of a text. The words of a JSON report may hold a fence themselves (a chat that tells of
+ * code), so its block ends at the first fence that is in none of its strings. In any other block it is the first one.
+ */
+export function reportBlocks(text: string): ReportBlock[] {
+  const out: ReportBlock[] = [];
+  const opening = new RegExp(`${OPENING}\\s*\\n`, "g");
+  for (let m = opening.exec(text); m; m = opening.exec(text)) {
+    const from = opening.lastIndex;
+    const json = /\s*[[{]/y;
+    json.lastIndex = from;
+    const close = json.test(text) ? fenceAfterJson(text, from) : text.indexOf(FENCE, from);
+    if (close < 0) {
+      out.push({ start: m.index, end: text.length, body: text.slice(from), open: true });
+      break;
+    }
+    out.push({ start: m.index, end: close + FENCE.length, body: text.slice(from, close) });
+    opening.lastIndex = close + FENCE.length;
+  }
+  return out;
+}
+
+/** The first fence after "from" that is not in a string of the JSON there; -1 when there is none. */
+function fenceAfterJson(text: string, from: number): number {
+  for (let i = from; i < text.length; i++) {
+    if (text.startsWith(FENCE, i)) return i;
+    if (text[i] !== '"') continue;
+    const string = i;
+    for (i++; i < text.length && text[i] !== '"' && text[i] !== "\n"; i++) if (text[i] === "\\" && text[i + 1] !== "\n") i++;
+    if (text[i] === '"') continue;
+    // The line ends before the string does, so this is no JSON and nothing says what is a string: the first fence counts.
+    const inside = text.slice(string, i).indexOf(FENCE);
+    if (inside >= 0) return string + inside;
+  }
+  return -1;
+}
+
+/** What a chat wrote besides its reports. One that nothing ends is left out up to the end. */
+export function withoutReports(text: string): string {
+  let out = "";
+  let at = 0;
+  for (const b of reportBlocks(text)) {
+    out += text.slice(at, b.start);
+    at = b.end;
+  }
+  return out + text.slice(at);
+}
+
 const looksLikeReport = (o: Record<string, unknown>) => typeof o.task === "string" && typeof o.status === "string";
 
 /** The plain fields a report can have in its `key: value` form. */
@@ -255,7 +314,7 @@ export function looseReport(block: string): Record<string, unknown> | null {
 export function parseReports(text: string, defaults: { task?: string } = {}): ParsedReports {
   const reports: Report[] = [];
   const errors: string[] = [];
-  const blocks = fencedBlocks(text, /```aitrack-report\s*\n/g, "```");
+  const blocks = reportBlocks(text).flatMap((b) => (b.open ? [] : [b.body]));
   if (blocks.length === 0 && text.trim().length > 0) {
     let whole = true;
     try {

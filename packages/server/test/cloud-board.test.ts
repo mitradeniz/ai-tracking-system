@@ -103,6 +103,13 @@ describe("the board for the phone", () => {
     expect(JSON.stringify(doc(s))).not.toContain("REPLY-TEXT");
     const report = 'All good.\n```aitrack-report\n{"issues":[{"title":"x","fix":"FIX-PROMPT"}]}\n```';
     expect(task(state([blocked([colour], { message: report })])).last).toBe("All good.");
+    // Also when its words hold code marks, and when it is long, cut or not closed.
+    const code = (more: object) => `All good.\n\`\`\`aitrack-report\n${JSON.stringify({ summary: "a ```line``` of code", ...more, issues: [{ title: "x", fix: "FIX-PROMPT" }] })}`;
+    for (const text of [`${code({})}\n\`\`\``, `${code({ verify: "word ".repeat(2000) })}\n\`\`\``, code({})]) {
+      const s = state([blocked([colour], { message: text })]);
+      expect(task(s).last).toBe("All good.");
+      expect(JSON.stringify(doc(s))).not.toMatch(/FIX-PROMPT|of code/);
+    }
   });
 
   it("gives a question one id while it is the same question, and another when anything about it is not", () => {

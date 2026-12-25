@@ -9,7 +9,8 @@ import { ProjectFileSchema, serializeProject } from "@aitrack/core";
 import { startServer, type RunningServer } from "../src/index.ts";
 import type { DetectedProvider } from "../src/runners/env.ts";
 import { clearAutoModeCache, helpHasAutoMode, parseAgyModels, parseCodexModels, parseCopilotModels, parseCursorModels } from "../src/runners/env.ts";
-import { claudeMemoryDir, conversationUsage, OPENED_AGAIN, runnerPreamble, runUsage, watchesInBackground } from "../src/runners/runs.ts";
+import { TerminalControl, type Allowed } from "../src/runners/control.ts";
+import { AUTOMATION_ASKS, AUTOMATION_REFUSED, claudeMemoryDir, conversationUsage, OPENED_AGAIN, runnerPreamble, runUsage, watchesInBackground } from "../src/runners/runs.ts";
 import { idleNotice, normalizeHook, watchOf } from "../src/runners/hooks.ts";
 import { normalizeRunner, RunnerStore } from "../src/runners/store.ts";
 import { sweepTempFiles, writeFileAtomic } from "../src/store.ts";
@@ -2522,6 +2523,8 @@ describe("reading chats and cleaning up", () => {
     expect(watchesInBackground("I'm watching the deploy in the background; I'll report when it is live.")).toMatch(/watching the deploy/);
     expect(watchesInBackground("Arka planda izliyorum, ama hangi dalı kullanayım?")).toBeNull();
     expect(watchesInBackground("Bitti, cevabını bekliyorum.")).toBeNull();
+    // What stands in the report is not what the message says, whatever is in it.
+    expect(watchesInBackground('Bitti.\n```aitrack-report\n{"summary":"a ``` b","verify":"I\'ll watch it"}\n```')).toBeNull();
     expect(watchesInBackground(undefined)).toBeNull();
   });
 
@@ -3438,6 +3441,49 @@ describe("Terminal runs (computer use)", () => {
     expect(refused.json.error).toMatch(/^macOS does not let the app control the terminal app/);
   });
 
+  it("has macOS ask when a chat gets Terminal windows, and says in the app what waits or was refused", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    let says: Allowed = "asks";
+    const asked: string[] = [];
+    let answer: () => void = () => undefined;
+    const box = () => new Promise<void>((r) => (answer = r));
+    const control = new TerminalControl(
+      () => undefined,
+      { look: async () => says, ask: (b) => (asked.push(b), box()), open: async () => undefined },
+      { answer: 50, opens: 5, look: 20, lookMost: 50 },
+    );
+    running.runs.control = control;
+    try {
+      await setRunner("b", { provider: "claude", access: "full" });
+      expect(asked).toEqual([]);
+      await setRunner("b", { provider: "claude", access: "full", terminal: true });
+      const state = async () => (await call("GET", `/api/projects/${key}/runners`)).json.control;
+      await vi.waitFor(async () => expect(await state()).toEqual({ b: "asking" }));
+      expect(asked).toEqual(["com.apple.Terminal"]);
+      // Saved again: chosen already.
+      await setRunner("b", { provider: "claude", access: "edit", terminal: true });
+      expect(asked).toHaveLength(1);
+      await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      await fakeRelay(opened[0]!.file);
+      running.runs.ttyOf = async () => "/dev/ttys009";
+      running.runs.showWindowIn = async () => "shown";
+      const show = () => call("POST", `/api/projects/${key}/agents/b/window/show`, {});
+      const waits = await show();
+      expect([waits.status, waits.json.error]).toEqual([409, AUTOMATION_ASKS]);
+      says = "refused";
+      answer();
+      const refused = await show();
+      expect([refused.status, refused.json.error]).toEqual([403, AUTOMATION_REFUSED]);
+      expect(await state()).toEqual({ b: "refused" });
+      says = "yes";
+      expect((await show()).json).toEqual({ shown: "shown" });
+      expect(await state()).toBeUndefined();
+    } finally {
+      control.close();
+      running.runs.control = null;
+    }
+  });
+
   it("asks Terminal or iTerm2 for the tab on a tty, and only brings another terminal app to the front", async () => {
     const ran: Array<{ command: string; args: string[] }> = [];
     const run = (answer: string) => async (command: string, args: string[]) => {
@@ -4347,11 +4393,12 @@ describe("Terminal runs (computer use)", () => {
     // Sent again with its PRs as a list: read, finished.
     await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "send it again" });
     await waitFor("T3", "in_progress");
-    const prs = 'Both merged.\n```aitrack-report\n{"task":"T3","status":"done","summary":"merged","pr":["https://x/pull/1066","https://x/pull/1068"]}\n```';
+    const prs = 'Both merged.\n```aitrack-report\n{"task":"T3","status":"done","summary":"merged; ```npm test``` in a line does not hang it","pr":["https://x/pull/1066","https://x/pull/1068"]}\n```';
     expect((await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: prs })).detail).toBe("report done");
     t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
     expect(["review", "done"]).toContain(t3.status);
     expect(t3.pr).toBe("https://x/pull/1066 https://x/pull/1068");
+    expect(t3.lastMessage).toContain("```npm test``` in a line does not hang it");
   });
 
   it("has the manager check a task that may be finished but stuck: handed back first, settled where it really is", { timeout: 30000 }, async () => {

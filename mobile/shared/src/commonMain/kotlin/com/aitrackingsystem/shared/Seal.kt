@@ -59,7 +59,7 @@ private val PROJECT = Regex("^[a-z0-9][a-z0-9-]{0,63}$")
 internal fun isProjectId(s: String): Boolean = PROJECT.matches(s)
 
 private val JTI = Regex("^[A-Za-z0-9_-]{16,64}$")
-private val TYPES = setOf("command", "device.trust", "device.revoke", "auth")
+private val TYPES = setOf("command", "device.trust", "device.revoke", "project.remove", "auth")
 private val KINDS = setOf("node", "app", "browser")
 
 internal fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -90,6 +90,7 @@ class Sealer(private val crypto: DeviceCrypto, val kid: String) {
         if (p.text("typ") !in TYPES || p.text("jti")?.let { JTI.matches(it) } != true || p.number("iat") == null || p.number("exp") == null || p.text("aud").isNullOrEmpty()) return false
         return when (p.text("typ")) {
             "device.revoke" -> body.text("kid")?.let { KID.matches(it) } == true
+            "project.remove" -> body.text("project")?.let(::isProjectId) == true
             "device.trust" -> {
                 val d = body["device"] as? JsonObject ?: return false
                 val strong = d["strong"]
