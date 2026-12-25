@@ -250,6 +250,8 @@ export function localError(message: string, t: T): string {
   const breaks = /^The plan does not allow it now: ([\s\S]+)$/.exec(message);
   if (breaks) return t("err_planRules", { why: breaks[1]! });
   if (/ has a key with that code\./.test(message)) return t("err_cloudCode");
+  // The hub still lists it, and lets nobody approve it any more.
+  if (/^(The hub: )?its pairing expired/.test(message)) return t("err_cloudExpired");
   if (message.startsWith("The hub cannot be reached")) return t("err_cloudUnreachable");
   if (message.startsWith("This computer is not connected to the hub now")) return t("hub_offline");
   if (message.startsWith("This computer's policy.json cannot be read")) return t("hub_noPolicy");
@@ -298,8 +300,8 @@ export function cloudNotes(view: CloudView, t: T, lang: string): { state?: strin
   // Said where the code would be (keyNote).
   if (isKeyProblem(view.problem)) return { list: t("cloud_listNone") };
   const say = (problem: CloudView["problem"], error: string | undefined) =>
-    // Said above it, with how much and what to do (clockNote).
-    problem === "clock" && view.clockOff !== undefined ? undefined : problem ? t(`cloud_problem_${problem}` as Key) : error && localError(error, t);
+    // Said in a note of its own, with how much and what to do (clockNote, waitNote).
+    (problem === "clock" && view.clockOff !== undefined) || (problem === "waiting" && waitNote(view, t, 0)) ? undefined : problem ? t(`cloud_problem_${problem}` as Key) : error && localError(error, t);
   const online = view.status?.connected === true;
   const same = view.status?.sameId;
   const state = online ? same && t("cloud_sameId", { names: same.join(", ") }) : view.status?.error ? say(view.status.problem, view.status.error) : say(view.problem, view.error);
@@ -307,6 +309,14 @@ export function cloudNotes(view: CloudView, t: T, lang: string): { state?: strin
   const why = say(view.problem, view.error);
   const old = view.listedAt ? t("cloud_listOld", { time: formatTime(view.listedAt, lang) }) : t("cloud_listNone");
   return { ...(state && { state }), list: why && why !== state ? `${why} ${old}` : old };
+}
+
+/** What the cloud screen says while this computer waits for approval: how long the hub still keeps its registration, or that it has run out and what to do. */
+export function waitNote(view: CloudView, t: T, now: number): { over: boolean; why: string; how: string } | null {
+  if (!view.enabled || view.status?.connected || view.waitsUntil === undefined) return null;
+  const left = view.waitsUntil - now;
+  if (left <= 0) return { over: true, why: t("cloud_wait_over"), how: t("cloud_wait_over_how") };
+  return { over: false, why: t("cloud_wait_left", { time: formatDuration(left) }), how: t("cloud_wait_how") };
 }
 
 /**

@@ -387,6 +387,8 @@ export interface CloudView {
   error?: string;
   problem?: HubProblem | KeyProblem;
   listedAt?: string;
+  /** Not approved yet: until when the hub keeps this computer's registration (milliseconds, by this computer's clock). Past: it has run out. */
+  waitsUntil?: number;
   /** This computer's clock is wrong by the hub's: by so many milliseconds (more than 0: ahead). */
   clockOff?: number;
   /** The list of trusted devices cannot be read: nobody is trusted until a device's code is typed again. */
