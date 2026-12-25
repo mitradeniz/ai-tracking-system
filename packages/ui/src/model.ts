@@ -1,6 +1,6 @@
 import type { Agent, AwayWait, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
 import { modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
-import type { ChatRunner, CloudDevice, CloudView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, PlanQuestion, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
+import type { ChatRunner, CloudDevice, CloudView, ComputersView, ComputerView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, PlanQuestion, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
 export interface Model {
@@ -322,20 +322,32 @@ export const ranOut = (d: CloudDevice, now: number): boolean => d.state === "pen
  * Whether a device is connected, or when it was seen last. "old": the time of the list when the hub did not give a newer
  * one: who was connected then was seen then. Null when the hub does not say it (an older one), or for a device that is not in.
  */
-export function seenNote(d: CloudDevice, t: T, lang: string, now: number, old?: string): { on: boolean; text: string } | null {
+export function seenNote(d: Pick<CloudDevice, "state" | "online" | "seenAt">, t: T, lang: string, now: number, old?: string): { on: boolean; text: string } | null {
   if (d.state !== "active" || d.online === undefined) return null;
   if (d.online && !old) return { on: true, text: t("cloud_seen_on") };
   const at = d.online ? Date.parse(old!) : d.seenAt;
-  const minutes = at === undefined ? 0 : Math.floor((now - at) / 60_000);
-  const time =
-    at === undefined
-      ? t("cloud_seen_unknown")
-      : minutes < 1
-        ? t("cloud_seen_now")
-        : minutes < 60
-          ? new Intl.RelativeTimeFormat(lang === "tr" ? "tr-TR" : "en-US").format(-minutes, "minute")
-          : formatTime(new Date(at).toISOString(), lang);
-  return { on: false, text: t("cloud_seen_at", { time }) };
+  return { on: false, text: t("cloud_seen_at", { time: at === undefined ? t("cloud_seen_unknown") : agoText(at, t, lang, now) }) };
+}
+
+/** "just now", "12 minutes ago", and from an hour on the day and the time. */
+export function agoText(at: number, t: T, lang: string, now: number): string {
+  const minutes = Math.floor((now - at) / 60_000);
+  if (minutes < 1) return t("cloud_seen_now");
+  return minutes < 60 ? new Intl.RelativeTimeFormat(lang === "tr" ? "tr-TR" : "en-US").format(-minutes, "minute") : formatTime(new Date(at).toISOString(), lang);
+}
+
+/** Whether a computer is connected, why nothing is known of how it is doing, or from when that is. */
+export function computerNote(c: ComputerView, view: Pick<ComputersView, "connected" | "listedAt" | "hubOld">, t: T, lang: string, now: number): { seen: ReturnType<typeof seenNote>; unknown?: string; old?: string } {
+  if (c.me) return { seen: null };
+  const seen = seenNote({ state: "active", ...c }, t, lang, now, view.connected ? undefined : view.listedAt);
+  if (c.vitals) return { seen, ...(!c.now && { old: t("comp_old", { time: agoText(c.at ?? 0, t, lang, now) }) }) };
+  return { seen, unknown: t(view.hubOld ? "comp_unknown_hub" : !view.connected ? "comp_unknown_here" : c.online === false ? "comp_unknown_off" : "comp_unknown_old") };
+}
+
+/** Bytes in GB. Memory is counted as its makers do (16 GB are 16 × 1024³), a disk as the Mac shows it. */
+export function formatGB(bytes: number, lang: string, kind: "memory" | "disk"): string {
+  const gb = bytes / (kind === "memory" ? 1024 ** 3 : 1e9);
+  return gb.toLocaleString(lang === "tr" ? "tr-TR" : "en-US", { maximumFractionDigits: gb < 10 ? 1 : 0 });
 }
 
 /** What the cloud screen says while this computer waits for approval: how long the hub still keeps its registration, or that it has run out and what to do. */

@@ -1,4 +1,4 @@
-import type { AccessLevel, Answered, Architecture, AskedThere, AwayWait, BoardSnapshot, HeldChange, IntegrationPlan, Issue, ProjectFile, ProjectInfoState, Suggestion, TrackEvent } from "@aitrack/core";
+import type { AccessLevel, Answered, Architecture, AskedThere, AwayWait, BoardSnapshot, HeldChange, IntegrationPlan, Issue, ProjectFile, ProjectInfoState, Suggestion, TrackEvent, Vitals } from "@aitrack/core";
 
 export type PlanChoice = "mine" | "theirs" | "both";
 /** A change to the shared plan made here that did not go together with another computer's: "now" is this one's, "there" what is in the plan. */
@@ -354,6 +354,34 @@ export interface CloudDevice {
   pairUntil?: number;
 }
 
+/** A computer of the person and how it is doing. */
+export interface ComputerView {
+  kid?: string;
+  name: string;
+  me?: true;
+  /** As in CloudDevice. */
+  online?: boolean;
+  seenAt?: number;
+  /** What it said of itself last, and when (milliseconds). Missing: it says nothing, or not yet. */
+  vitals?: Vitals;
+  at?: number;
+  /** "vitals" are how it is now; else how it was then. */
+  now: boolean;
+  /** The tasks its chats have by the boards here. */
+  tasks: Array<{ project: string; task: string; title: string }>;
+}
+
+export interface ComputersView {
+  /** This one first. */
+  computers: ComputerView[];
+  cloud: boolean;
+  /** Connected to the hub, and its list is from now. */
+  connected: boolean;
+  listedAt?: string;
+  /** The hub is too old to pass it on. */
+  hubOld?: true;
+}
+
 /** What the person says about a device they let in; the device's own word does not count. */
 export interface DeviceSays {
   strong: boolean;
@@ -698,7 +726,9 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 const enc = encodeURIComponent;
 
 export const api = {
-  projects: () => request<{ projects: ProjectSummary[] }>("GET", "/api/projects").then((r) => r.projects),
+  /** "cloud": this computer is on a hub, so there may be others. */
+  projects: () => request<{ projects: ProjectSummary[]; cloud?: boolean }>("GET", "/api/projects"),
+  computers: () => request<ComputersView>("GET", "/api/computers"),
   project: (key: string) => request<ProjectDetail>("GET", `/api/projects/${enc(key)}`),
   addProject: (filePath: string) => request<ProjectSummary>("POST", "/api/projects", { filePath }),
   createProject: (input: {

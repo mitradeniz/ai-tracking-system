@@ -73,9 +73,11 @@ import {
   type TaskCommand,
   type TaskCommandArgs,
   type TrackEvent,
+  type Vitals,
 } from "@aitrack/core";
 import { createHash } from "node:crypto";
 import { Asks, CHATS, chatsName, filled } from "./asks.ts";
+import { Computers, type Told } from "./computers.ts";
 import { ContentKeys, HubReader, planKey } from "./content.ts";
 import { HttpError } from "../manager.ts";
 import { DEFAULT_HERE, readHere, type Here } from "./here.ts";
@@ -181,6 +183,8 @@ const covers = (policy: Policy, project: string) => !policy.projects?.length || 
 
 /** What a command can do here: the app's own functions, given by the server. */
 export interface NodeActions {
+  /** How this computer is doing, for the devices it trusts; without it nobody is told. */
+  vitals?: () => Promise<Vitals>;
   /** Local projects: their key and their hub id. */
   projects(): Array<{ key: string; hubId: string; name: string }>;
   run(key: string, task: string): Promise<string>;
@@ -1253,6 +1257,8 @@ export class CloudNode {
   /** What the chats on the others ask; of which computer it is to be read ("<project> <computer>"). */
   private asks?: Asks;
   private readonly unread = new Set<string>();
+  /** How the computers are doing: tells the others of this one, and has what they said. */
+  private fleet?: Computers;
   private reading: Promise<void> | null = null;
   private readonly plans?: Plans;
   private readonly offers?: Offers;
@@ -1426,6 +1432,10 @@ export class CloudNode {
     this.pusher = new EventPusher(this.client, this.files, this.eventsDir, (p, slot, seq, body) => this.seal(p, slot, seq, body));
     // Known before anything starts by itself (tellsFirst).
     for (const p of this.projects().own) await this.goesOut(p.hubId);
+    if (this.actions.vitals) {
+      this.fleet = new Computers(this.client, key, this.trust, this.actions.vitals, this.log);
+      this.fleet.start();
+    }
     void this.loop();
     return true;
   }
@@ -1448,6 +1458,7 @@ export class CloudNode {
     this.retrying?.();
     if (this.connected) void this.lead?.leave();
     this.others?.stop();
+    this.fleet?.stop();
     this.plans?.stop();
     this.offers?.stop();
     for (const a of [...this.asking.values()]) a.answer(null);
@@ -1488,6 +1499,16 @@ export class CloudNode {
     if (names !== this.sameSaid && names) this.log(`cloud: these projects have the same id, so none of them goes to the hub: ${names}`);
     this.sameSaid = names;
     return { own: all.filter((p) => count.get(p.hubId) === 1), same };
+  }
+
+  /** How another computer that is trusted here was doing when it said so last. */
+  vitalsOf(kid: string): Told | undefined {
+    return this.fleet?.of(kid);
+  }
+
+  /** The hub does not pass on how computers are doing: it is older than that. */
+  get hubWithoutVitals(): boolean {
+    return this.fleet?.hubOld === true;
   }
 
   /** Its session with the hub, for what else this app asks there (admin.ts). */
@@ -2355,6 +2376,7 @@ export class CloudNode {
         for (const jti of this.asking.keys()) void this.answered(jti);
         await this.takeAll();
         await this.leadTick();
+        void this.fleet?.connected();
         // Not waited for: the commands that came meanwhile are read after this.
         void this.takeAsks(this.projects().own.map((p) => p.hubId));
         await this.pushAll();
@@ -2378,6 +2400,7 @@ export class CloudNode {
         if (!this.stopped && !this.woke) this.log(`cloud: ${(e as Error).message}; trying again in ${Math.round(wait / 1000)} s`);
       }
       this.connected = false;
+      this.fleet?.disconnected();
       this.lookWhatWaits();
       // Also when something after it failed: the hub does not go on sending to nobody.
       abort.abort();
@@ -2431,6 +2454,10 @@ export class CloudNode {
         .then(() => (name === "key" ? this.takeAsks([String(value.project)], from) : undefined))
         .then(() => this.lookWhoIsOn())
         .then(() => this.offerAll());
+      return;
+    }
+    if (name === "status") {
+      void this.fleet?.take(value.record);
       return;
     }
     if (name === "doc" && String(value.name).startsWith(CHATS)) {
@@ -2513,6 +2540,8 @@ export class CloudNode {
     if (this.computers) await this.pushAll();
     // What one asks that was taken out is not shown any more.
     if (this.asks?.forget()) this.onComputers();
+    // Who is new hears how this computer is doing, and who is out does not any more.
+    void this.fleet?.tick();
     await this.takeAsks(this.projects().own.map((p) => p.hubId));
     await this.publishAll();
   }

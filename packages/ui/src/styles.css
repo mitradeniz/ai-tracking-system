@@ -7343,6 +7343,60 @@ details.advanced[open] {
   font-weight: 600;
   color: var(--muted);
 }
+.computers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.computers > li {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--edge);
+}
+.computers > li:last-child {
+  border-bottom: 0;
+}
+.computers p {
+  margin: 6px 0 0;
+}
+.computer-bars {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+.computer-bar {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.computer-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--glass-3);
+  overflow: hidden;
+}
+.computer-track > span {
+  display: block;
+  height: 100%;
+  background: var(--text);
+}
+.computer-track.full > span {
+  background: var(--blocked);
+}
+/* Not how it is now: it does not look like the ones that are. */
+.computers > li.old .computer-is {
+  opacity: 0.5;
+}
+.computer-tasks {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.computer-tasks li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .cloud-online {
   color: var(--ready);
 }

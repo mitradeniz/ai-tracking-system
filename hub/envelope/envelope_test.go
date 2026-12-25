@@ -208,6 +208,7 @@ func TestSealVectors(t *testing.T) {
 		} `json:"phone"`
 		Record  Envelope        `json:"record"`
 		Grant   Envelope        `json:"grant"`
+		Status  Envelope        `json:"status"`
 		Doc     json.RawMessage `json:"doc"`
 		Command json.RawMessage `json:"command"`
 	}
@@ -220,6 +221,12 @@ func TestSealVectors(t *testing.T) {
 	}
 	if _, err := VerifyRecord(v.Grant, v.Mac.JWK, RecordGrant, now); err != nil {
 		t.Fatalf("grant: %v", err)
+	}
+	if _, err := VerifyRecord(v.Status, v.Mac.JWK, RecordStatus, now); err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if _, err := VerifyRecord(v.Status, v.Mac.JWK, RecordResult, now); err == nil {
+		t.Fatal("a status is not a result")
 	}
 	if _, err := VerifyRecord(v.Grant, v.Mac.JWK, RecordEnc, now); err == nil {
 		t.Fatal("a grant is not an encryption key")

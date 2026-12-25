@@ -20,10 +20,10 @@ const FILE_CONTEXT = "aitrack-file-v1";
 /**
  * A record is a signed statement that stays true: it has no expiry, so it must never make anybody do
  * something. "device.enc": this is my encryption key. "key.grant": the key of my content, for one
- * device. "result": how the command you sent me went.
+ * device. "result": how the command you sent me went. "status": how this computer was doing then, for one device.
  */
-export type RecordType = "device.enc" | "key.grant" | "result";
-const RECORD_TYPES: readonly RecordType[] = ["device.enc", "key.grant", "result"];
+export type RecordType = "device.enc" | "key.grant" | "result" | "status";
+const RECORD_TYPES: readonly RecordType[] = ["device.enc", "key.grant", "result", "status"];
 
 export interface RecordPayload<B = Record<string, unknown>> {
   typ: RecordType;
@@ -148,6 +148,27 @@ export async function unboxJson(purpose: string, from: string, to: string, encPr
   } catch {
     return undefined;
   }
+}
+
+// --- how a computer is doing --------------------------------------------------------------------
+
+/** As long as this whatever is in it, so that its length says nothing. More than there can be to say. */
+const STATUS_BYTES = 2048;
+
+/** How a computer is doing, closed for one device. The hub sees who, for whom and when. */
+export async function statusRecord(signKey: CryptoKeyLike, from: string, to: { kid: string; enc: PublicJwk }, status: object, now = Date.now()): Promise<Envelope> {
+  const size = utf8(JSON.stringify({ ...status, fill: "" })).length;
+  const box = await boxJson("status", from, to.kid, to.enc, { ...status, fill: "-".repeat(Math.max(0, STATUS_BYTES - size)) });
+  return signRecord(signKey, from, "status", { to: to.kid, box }, now);
+}
+
+/** What a computer says of itself to this device, and when it said it; null when it is not from it or not for this one. */
+export async function openStatus(value: unknown, fromJwk: PublicJwk | undefined, me: string, encPrivate: CryptoKeyLike, now = Date.now()): Promise<{ from: string; at: number; status: unknown } | null> {
+  const p = await verifyRecord<{ to?: unknown; box?: unknown }>(value, fromJwk, "status", now);
+  if (!p || p.body.to !== me) return null;
+  const from = (value as Envelope).kid;
+  const status = await unboxJson("status", from, me, encPrivate, p.body.box);
+  return status === undefined ? null : { from, at: p.iat, status };
 }
 
 // --- content: what a device publishes for a project ----------------------------------------------

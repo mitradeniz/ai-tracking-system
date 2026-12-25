@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { createInterface } from "node:readline";
-import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, handsToManager, heldElsewhere, limitReason, needsSignIn, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, STOPPED_BY_PERSON, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, withinAccess, withoutReports, type AgentView, type Answered, type AskedThere, type AwayWait, type Board, type Report, type TaskCommandArgs, type TaskIssue, type TaskView } from "@aitrack/core";
+import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, handsToManager, heldElsewhere, limitReason, limitsSaid, needsSignIn, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, STOPPED_BY_PERSON, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, withinAccess, withoutReports, type AgentView, type Answered, type AskedThere, type AwayWait, type Board, type Report, type TaskCommandArgs, type TaskIssue, type TaskView, type VitalLimit } from "@aitrack/core";
 import type { Here } from "../cloud/here.ts";
 import type { Wish } from "../cloud/offers.ts";
 import { NotTakenError } from "../cloud/tasks.ts";
@@ -1198,6 +1198,11 @@ export class RunManager extends EventEmitter {
 
   private activeFor(key: string, agentId: string): Run | undefined {
     return [...this.runs.values()].find((r) => r.key === key && r.agent === agentId && r.state === "running");
+  }
+
+  /** The accounts that wait for their usage limit now, by their program's name. */
+  waitingAccounts(): VitalLimit[] {
+    return limitsSaid([...this.limits.values()].filter((l) => l.until > Date.now()).map((l) => ({ cli: l.cli, until: new Date(l.until).toISOString(), known: l.known })));
   }
 
   /** Runs going on in every project. */
