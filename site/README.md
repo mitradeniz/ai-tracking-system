@@ -48,7 +48,8 @@ Publish only when the person asked for it.
 
 **Back to the version before:** in the same project, under All deployments, the menu of the older one → Rollback to this deployment. Do not delete old deployments. The commit of each is in [PROGRESS.md](../docs/cloud/PROGRESS.md); building that commit gives the same files again.
 
-**Cached files:** Cloudflare lets browsers keep the style, the script and the pictures for four hours, but not the pages. After a change, whoever was there shortly before gets the new page with the old style until then, or until a reload without the cache.
+**Cached files:** Cloudflare lets browsers keep the style, the script, pictures and fonts for four hours, but not the pages. So the build with `--publish` asks for each of them with a mark of its content (`style.css?v=…`):
+another content is another address, the same content keeps its address, and nobody gets a new page with an old style. The build does this by itself; `site.test.ts` checks it for every language and the 404 page.
 
 No prices, no payment, no contact address, and nothing the product does not do yet. `packages/server/test/site.test.ts` holds these rules.
 
