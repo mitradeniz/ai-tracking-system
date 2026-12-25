@@ -3281,10 +3281,15 @@ export class RunManager extends EventEmitter {
 
   /** The computers of a project while they work together: the person wants it, and there is another one. */
   together(key: string): ComputersOf | undefined {
+    return this.cowork(key) ? this.computersOf(key) : undefined;
+  }
+
+  /** Whether the plan says that the computers of a project work together. */
+  cowork(key: string): boolean {
     try {
-      return worksTogether(this.manager.context(key).project) ? this.computersOf(key) : undefined;
+      return worksTogether(this.manager.context(key).project);
     } catch {
-      return undefined;
+      return false;
     }
   }
 

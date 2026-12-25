@@ -192,6 +192,8 @@ export interface NodeActions {
   load?: () => Promise<Vitals>;
   /** Whether the computers of a project work together now (cowork.ts). */
   together?: (key: string) => boolean;
+  /** Whether the plan says that they do, also before anything is known of the others. */
+  cowork?: (key: string) => boolean;
   /** Local projects: their key and their hub id. */
   projects(): Array<{ key: string; hubId: string; name: string }>;
   run(key: string, task: string): Promise<string>;
@@ -1630,13 +1632,14 @@ export class CloudNode {
    * What a task that begins here by itself has to wait for. Where another computer could take the project over, that one
    * has to know of it, or it begins the task too: so the hub is told first, and asked whether this computer still
    * manages the project ("tell"); while that cannot be done, the task waits ("wait"). Undefined where nobody else can take
-   * it: no other computer is trusted, none ever had the project, or nothing of it goes to the hub. And where another one
+   * it: no other computer is trusted, none ever had the project (and the plan does not say that they work together: this one
+   * hears only after a while that another one opened it), or nothing of it goes to the hub. And where another one
    * manages it: nothing begins here by itself then, only what the person asks the manager here for.
    */
   tellsFirst(key: string): "wait" | { tell: () => Promise<void> } | undefined {
     const p = this.projects().own.find((x) => x.key === key);
     // A list that cannot be read may name one.
-    if (!p || !(this.trust.broken !== undefined || this.trust.list().some(isComputer)) || !(this.lead.shared(p.hubId) || this.others?.seen(p.hubId).length) || this.out.get(p.hubId) === false) return undefined;
+    if (!p || !(this.trust.broken !== undefined || this.trust.list().some(isComputer)) || !(this.lead.shared(p.hubId) || this.others?.seen(p.hubId).length || this.actions.cowork?.(key)) || this.out.get(p.hubId) === false) return undefined;
     const { hubId } = p;
     const { here, holder } = this.leadState(hubId);
     if (holder) return undefined;

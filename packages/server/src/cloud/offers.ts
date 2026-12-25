@@ -283,7 +283,12 @@ export class Offers {
 
   private async offer(key: string, project: string, w: Wish, kid: string): Promise<"sent" | "gone" | AwayWait> {
     const there = await this.alive(project, kid);
-    if (there !== "yes") return this.note(project, w, kid, there);
+    if (there !== "yes") {
+      const word = this.note(project, w, kid, there);
+      // It was for that one alone: now another computer may have it, or this one.
+      if (w.to) this.shop.back(key);
+      return word;
+    }
     if (this.stopped || !this.line.ready(project) || this.to(project, w.task) || !this.shop.free(key, w.task, w.to)) return "gone";
     // From here on nobody else gets it. Written down before it goes: a restart does not forget it.
     const sent: Sent = { task: w.task, chat: w.chat, to: kid, until: Number.MAX_SAFE_INTEGER, ...(w.why && { why: w.why }) };

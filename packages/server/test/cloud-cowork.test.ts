@@ -22,6 +22,8 @@ describe.skipIf(!go)("two computers work together on a project", () => {
   let hub: TestHub;
   /** Between the second computer and the hub. */
   let between: Awaited<ReturnType<typeof startCounter>>;
+  /** Between the managing one and the hub. */
+  let before: Awaited<ReturnType<typeof startCounter>>;
   let one: Computer;
   let two: Computer;
   let log: string;
@@ -78,11 +80,16 @@ describe.skipIf(!go)("two computers work together on a project", () => {
   const says = async (c: Computer, is: Computer["is"]) => {
     c.is = is;
     // Said also when it is hardly news.
-    Object.assign(inside(c), { busy: undefined });
-    Object.assign(inside(c).fleet, { last: undefined });
-    await inside(c).fleet.tick();
     const other = c === one ? two : one;
-    await until(() => (other.app!.cloud as unknown as { vitalsOf(k: string): { vitals: Vitals } | undefined }).vitalsOf(c.kid)?.vitals.cpu === is.cpu, 15_000);
+    const heard = () => (other.app!.cloud as unknown as { vitalsOf(k: string): { vitals: Vitals } | undefined }).vitalsOf(c.kid)?.vitals.cpu === is.cpu;
+    // One that is being said right now may still be the one before.
+    await until(async () => {
+      if (heard()) return true;
+      Object.assign(inside(c), { busy: undefined });
+      Object.assign(inside(c).fleet, { last: undefined });
+      await inside(c).fleet.tick();
+      return heard();
+    }, SOON, 300);
   };
   /** Every start of a chat's program: which task, and on which computer. */
   const began = async () =>
@@ -100,7 +107,7 @@ describe.skipIf(!go)("two computers work together on a project", () => {
     root = await mkdtemp(path.join(tmpdir(), "aitrack-cowork-"));
   });
   afterEach(async () => {
-    if (between) Object.assign(between.state, { change: undefined, lose: undefined, mode: "pass" });
+    for (const c of [before, between]) if (c) Object.assign(c.state, { change: undefined, lose: undefined, mode: "pass" });
     if (gate) await finish();
     for (const close of open.splice(0).reverse()) await close();
     for (const k of ["FAKE_LOG", "FAKE_SCENARIO", "FAKE_UNTIL"]) if (env[k] === undefined) delete process.env[k];
@@ -116,9 +123,9 @@ describe.skipIf(!go)("two computers work together on a project", () => {
     Object.assign(process.env, { FAKE_LOG: log, FAKE_UNTIL: gate, FAKE_SCENARIO: "done" });
     hub = await startHub(dir);
     open.push(() => hub.stop());
-    between = await startCounter(hub.url);
-    open.push(() => between.stop());
-    one = await computer("Studio", "first", hub.url);
+    [before, between] = [await startCounter(hub.url), await startCounter(hub.url)];
+    open.push(() => before.stop(), () => between.stop());
+    one = await computer("Studio", "first", before.url);
     two = await computer("Mini", "backup", between.url);
     await one.client.register(hub.setupCode, "node");
     await two.client.register(undefined, "node");
@@ -306,6 +313,39 @@ describe.skipIf(!go)("two computers work together on a project", () => {
     expect((await began()).every((x) => x.endsWith("Studio"))).toBe(true);
   });
 
+  it("nothing begins on the managing computer before the hub knows of it, from the first moment on", { timeout: 90_000 }, async () => {
+    await both("First", [{ id: "X", agent: "a" }]);
+    await chat(one, "a");
+    // It has not heard yet that the other one wants the project too: that comes only when it renews its lease.
+    const lead = (one.app!.cloud as unknown as { lead: { rivals: Map<string, number>; sawRival: () => Promise<void> } }).lead;
+    lead.sawRival = async () => undefined;
+    lead.rivals.clear();
+    let lost = 0;
+    before.state.lose = (at) => at.endsWith("/events") && Boolean((lost += 1));
+    await auto(one);
+    await until(() => lost > 0, SOON);
+    await new Promise((r) => setTimeout(r, 2000));
+    expect(await began()).toEqual([]);
+    before.state.lose = undefined;
+    await until(async () => (await began()).length === 1, 60_000);
+    expect(await began()).toEqual(["X Studio"]);
+  });
+
+  it("a computer that is taken for on and does not answer gets nothing: what was for it begins here", { timeout: 90_000 }, async () => {
+    await both("Silent", [{ id: "X", agent: "a", allowedPaths: ["x/"] }, { id: "Y", agent: "b", allowedPaths: ["y/"] }]);
+    await everywhere("a", "b");
+    const { offers } = inside(one);
+    // As long as in the app: only the answer that does not come can bring it here within the test.
+    Object.assign(offers.times, { again: 60_000, most: 60_000, there: 0, pong: 1000 });
+    await quit(two);
+    const node = one.app!.cloud as unknown as { on: Map<string, boolean>; lookWhoIsOn: () => Promise<void> };
+    node.lookWhoIsOn = async () => undefined;
+    node.on.set(two.kid, true);
+    await auto(one);
+    await until(async () => (await began()).length === 2, SOON);
+    expect((await began()).sort()).toEqual(["X Studio", "Y Studio"]);
+  });
+
   it("connections that break change nothing: each task runs once, and none beside one in its way", { timeout: 200_000 }, async () => {
     const tasks: T[] = Array.from({ length: 12 }, (_, i) => ({ id: `B${i}`, agent: ["a", "b", "c"][i % 3]!, allowedPaths: [`f${i % 5}/`] }));
     await both("Breaks", tasks);
@@ -341,12 +381,12 @@ describe.skipIf(!go)("two computers work together on a project", () => {
     const seen: unknown[] = [];
     const note = (e: unknown) => void seen.push(e);
     process.on("unhandledRejection", note);
-    const before = (one.app!.cloud as unknown as { vitalsOf(k: string): unknown }).vitalsOf(two.kid);
+    const known = (one.app!.cloud as unknown as { vitalsOf(k: string): unknown }).vitalsOf(two.kid);
     for (const record of [null, undefined, 7, {}, { kid: two.kid }, { kid: two.kid, box: "x", iat: Date.now() }]) await handle.call(one.app!.cloud, "status", JSON.stringify({ record }));
     await new Promise((r) => setTimeout(r, 300));
     process.off("unhandledRejection", note);
     expect(seen).toEqual([]);
-    expect((one.app!.cloud as unknown as { vitalsOf(k: string): unknown }).vitalsOf(two.kid)).toEqual(before);
+    expect((one.app!.cloud as unknown as { vitalsOf(k: string): unknown }).vitalsOf(two.kid)).toEqual(known);
   });
 
   it("the managing computer goes off in the middle: the other one goes on, and nothing begins twice or beside what is in its way", { timeout: 240_000 }, async () => {

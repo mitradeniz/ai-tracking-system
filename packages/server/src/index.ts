@@ -175,6 +175,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     vitals: () => vitalsHere(meter),
     load: () => vitalsHere(busy),
     together: (key) => runs.together(key) !== undefined,
+    cowork: (key) => runs.cowork(key),
     projects: () => hubProjects(manager.list().map((p) => ({ key: p.key, id: p.id ?? undefined, name: p.name }))),
     run: async (key, task) => {
       const r = await runs.start(key, task);

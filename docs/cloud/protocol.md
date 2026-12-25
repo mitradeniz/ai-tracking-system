@@ -271,7 +271,8 @@ these fails, the task is let go again, and is ready as before.
 
 - **While the hub cannot be reached, a new task waits** in the plan. The card and the task say why, and it goes on by itself when the connection is back and this computer still manages
   the project. This has no end by time: a computer that was off for days may take the project over in just that moment.
-- **Another computer could take it over** when one is trusted here and one has wanted the project's lease before or has done something in it. Without one, tasks begin without the
+- **Another computer could take it over** when one is trusted here and one has wanted the project's lease before or has done something in it, or the plan says that they [work together](#working-together): that one opened the
+  project is heard only some seconds later. Without one, tasks begin without the
   hub too, as ever; also when `policy.json` keeps the project off the hub. Not known is a computer that opens the project for the first time while this one has no connection.
 - **What goes on is not stopped**: chats at work work on, and a task that a chat here has already (it waited for another task, or for a usage limit) is continued without the hub.
 - **What the person starts at this computer begins at once**, with the hub or without: they see that there is no connection, and may know that the other computer is off. The task
