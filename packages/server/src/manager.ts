@@ -484,6 +484,14 @@ export class ProjectManager extends EventEmitter {
     return this.summary(this.get(key));
   }
 
+  /** Writes what the person approved so that several computers can work on the plan (cowork.ts). "statusOf": as on the board now. */
+  async saveSplit(key: string, edit: (text: string, statusOf: (task: string) => string | undefined) => string): Promise<void> {
+    await this.editFile(key, (text) => {
+      const { board } = this.context(key);
+      return edit(text, (id) => board.byId.get(id)?.status);
+    });
+  }
+
   private editFile(key: string, edit: (text: string) => string): Promise<void> {
     return this.oneByOne(key, () => this.edited(key, edit));
   }

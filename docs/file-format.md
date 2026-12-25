@@ -105,6 +105,7 @@ The **session prompt** of a chat is the bodies of its `bootstrapPrompts`, in ord
 | `{{agent.id}}`, `{{agent.name}}` | The chat the prompt is copied for. |
 | `{{milestone}}`, `{{milestoneLine}}` | Milestone name (and date); the line form starts with ` · Milestone:`. |
 | `{{scopeLine}}`, `{{dependenciesLine}}`, `{{allowedPathsLine}}`, `{{acceptanceLine}}` | Ready-made lines, empty when the field is empty. |
+| `{{togetherLine}}` | While `settings.cowork` is on: a worktree, a branch and a pull request of its own for the task, merged one after the other. Empty otherwise. |
 | `{{prompts}}` | The bodies of `task.prompts`. |
 | `{{instructions}}` | `task.instructions`. |
 | `{{report}}` | The rendered report template (dispatch template only). |

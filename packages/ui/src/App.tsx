@@ -4,6 +4,7 @@ import { useAppearance, useApplyAppearance } from "./appearance.ts";
 import { AddProjectDialog, AgentDialog, ExportDialog, PasteDialog } from "./components/Dialogs.tsx";
 import { Menu, type MenuItem } from "./components/Menu.tsx";
 import { NewProjectWizard, PlanWithAIDialog } from "./components/NewProject.tsx";
+import { CoworkDialog } from "./components/Cowork.tsx";
 import { CodeFolderBanner, ProjectList, ProjectSettingsDialog, RemoveProjectDialog } from "./components/Projects.tsx";
 import { AutoDispatch, RunnerDialog } from "./components/Runners.tsx";
 import { ManagerDialog, ManagerSwitch } from "./components/Manager.tsx";
@@ -79,6 +80,7 @@ export function App() {
     | "planChanges"
     | "hubProjects"
     | "computers"
+    | "cowork"
     | "projectInfo"
     | null
   >(null);
@@ -750,9 +752,22 @@ export function App() {
           }}
         />
       )}
+      {dialog === "cowork" && model && (
+        <CoworkDialog
+          key={model.detail.key}
+          model={model}
+          onClose={() => setDialog(null)}
+          onDone={(message) => {
+            toast(message, "done");
+            refresh();
+          }}
+          onError={(message) => toast(message, "failed")}
+        />
+      )}
       {dialog === "projectSettings" && model && (
         <ProjectSettingsDialog
           model={model}
+          onCowork={() => setDialog("cowork")}
           onClose={() => setDialog(null)}
           onDone={(message) => {
             toast(message, "done");

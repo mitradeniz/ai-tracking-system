@@ -24,6 +24,7 @@ export * from "./computers.ts";
 export * from "./vitals.ts";
 export * from "./cowork.ts";
 export * from "./ready.ts";
+export * from "./split.ts";
 export * from "./asks.ts";
 export * from "./models.ts";
 export * from "./project-info.ts";

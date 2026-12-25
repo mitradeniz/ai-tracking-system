@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -58,7 +59,7 @@ describe.skipIf(!go)("two computers work together on a project", () => {
     return { name, kid: key.kid, code: await deviceCode(key.jwk), data, plan, client: new HubClient({ hub: hub.url, hubId: "hub.test", name }, key), key: "", is: { cpu: 5, memory: { free: 8 * GB, total: 16 * GB } } };
   };
   const start = async (c: Computer) => {
-    c.app = await startServer({ port: 0, dataDir: c.data, projects: [c.plan], watch: false, controlToken: token, managerDelayMs: 60_000 });
+    c.app = await startServer({ port: 0, dataDir: c.data, projects: [c.plan], watch: false, controlToken: token, managerDelayMs: 60_000, ready: { path: async () => path.join(dir, "bin") } });
     c.key = c.app.manager.list()[0]!.key;
     // This test's computer may be busy itself: each says what the test wants.
     const { actions, fleet } = inside(c);
@@ -218,10 +219,27 @@ describe.skipIf(!go)("two computers work together on a project", () => {
     await both("Switch", [{ id: "X", agent: "a", allowedPaths: ["x/"] }, { id: "Y", agent: "b", allowedPaths: ["y/"] }], { cowork: false });
     await everywhere("a", "b");
     const settings = (c: Computer) => c.app!.manager.context(c.key).project.settings.cowork === true;
-    const flip = async (cowork: boolean) => {
-      const url = one.app!.url.replace(/\/$/, "");
-      const r = await fetch(`${url}/api/projects/${one.key}/info`, { method: "POST", headers: { "content-type": "application/json", "x-aitrack-token": token }, body: JSON.stringify({ cowork }) });
+    // Both have a clone of the same repository; this git sends nothing anywhere.
+    const git = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    await mkdir(path.join(dir, "bin"));
+    await writeFile(path.join(dir, "bin", "git"), `#!/bin/sh\ncase " $* " in *" push "*) exit 0 ;; esac\nexec "${git}" "$@"\n`, { mode: 0o755 });
+    for (const c of [one, two]) {
+      const at = path.dirname(c.plan);
+      execFileSync(git, ["-C", at, "init", "-q"]);
+      execFileSync(git, ["-C", at, "remote", "add", "origin", "https://github.com/acme/shop.git"]);
+    }
+    const post = async (at: string, body: object) => {
+      const r = await fetch(`${one.app!.url.replace(/\/$/, "")}/api/projects/${one.key}/${at}`, { method: "POST", headers: { "content-type": "application/json", "x-aitrack-token": token }, body: JSON.stringify(body) });
       expect(r.status).toBe(200);
+      return (await r.json()) as { at: string; blocks: unknown[]; others: Array<{ state: string; ready?: { repo: string } }> };
+    };
+    const flip = async (cowork: boolean) => {
+      // On goes over setting it up: what the computers say, and the approval.
+      if (cowork) {
+        const check = await post("cowork/check", {});
+        expect([check.blocks, check.others.map((o) => [o.state, o.ready?.repo])]).toEqual([[], [["ready", "same"]]]);
+        await post("cowork/apply", { at: check.at, changes: [] });
+      } else await post("info", { cowork });
       await until(() => settings(one) === cowork && settings(two) === cowork, SOON);
     };
     await flip(true);

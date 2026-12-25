@@ -12,6 +12,11 @@ if (args[0] === "sandbox" && args.includes("--help")) {
   process.stdout.write(`Usage: codex sandbox [OPTIONS]\n${process.env.FAKE_PROFILES ? "  -P, --permission-profile <NAME>\n" : ""}`);
   process.exit(0);
 }
+// `codex login status`: somebody is signed in.
+if (args[0] === "login") {
+  process.stderr.write("Logged in using ChatGPT\n");
+  process.exit(0);
+}
 // `claude --help`: lists auto mode among the permission modes when FAKE_AUTO is set.
 if (args.includes("--help")) {
   const modes = ['"acceptEdits"', ...(process.env.FAKE_AUTO ? ['"auto"'] : []), '"bypassPermissions"', '"plan"'];

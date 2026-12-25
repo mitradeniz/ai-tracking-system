@@ -1,3 +1,4 @@
+import { worksTogether } from "./cowork.ts";
 import type { ProjectFile, Task } from "./schema.ts";
 
 export interface RenderContext {
@@ -52,12 +53,16 @@ export const DEFAULT_DISPATCH_TEMPLATE = `TASK {{task.id}} — {{task.title}}
 Chat: {{agent.name}} ({{agent.id}}){{milestoneLine}}
 {{scopeLine}}{{dependenciesLine}}{{allowedPathsLine}}
 Before coding: restate the task, list its dependencies and whether they are merged, propose the design and the PR breakdown, and wait for approval.
-While working: stay inside the allowed paths; use mocks for anything not merged yet; keep PRs small; ask instead of guessing.
+While working: stay inside the allowed paths; use mocks for anything not merged yet; keep PRs small; ask instead of guessing.{{togetherLine}}
 Done when: the acceptance criteria are met, checks are green, and you have reported "done".{{acceptanceLine}}
 
 {{prompts}}{{instructions}}
 
 {{report}}`;
+
+/** While the computers work together: chats on other ones change the same repository at the same time. */
+const TOGETHER =
+  "Several computers work on this project at the same time: work in a worktree and on a branch of this task's own, made from the newest state of the branch the project merges into, and open one pull request for it. Pull requests are merged one after the other: before yours is, bring it up to date with what was merged meanwhile and run the checks again.";
 
 function line(label: string, value: string | undefined, leadingNewline = true): string {
   if (!value || value.trim() === "") return "";
@@ -90,6 +95,7 @@ export function taskVariables(project: ProjectFile, task: Task, ctx: RenderConte
     scopeLine: line("Scope for this chat", task.scope, false),
     dependenciesLine: line("Depends on (done)", task.dependsOn.join(", ")),
     allowedPathsLine: line("Allowed paths for this task", task.allowedPaths.join(", ")),
+    togetherLine: worksTogether(project) ? `\n${TOGETHER}` : "",
     acceptanceLine: line("Acceptance", task.acceptance),
     prompts: promptBodies.join(SEPARATOR),
     instructions: task.instructions ? `${promptBodies.length ? SEPARATOR : ""}${task.instructions.trim()}` : "",
