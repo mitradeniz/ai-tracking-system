@@ -98,7 +98,8 @@ export async function cloudCommand(args: string[]): Promise<void> {
       for (const d of v.devices ?? []) {
         // Its code is not printed: it has to come from the device's own screen.
         const note = d.me ? "  this computer" : d.trusted ? `  trusted here as ${d.trusted.name}` : d.state === "pending" ? "  waits: approve it with the code on its screen" : d.state === "active" ? "  not trusted here" : "";
-        out(`${d.kid}  ${d.state.padEnd(8)} ${d.kind.padEnd(8)} ${d.name}${note}`);
+        const seen = d.online === undefined ? "" : d.online ? "  connected" : `  last seen: ${d.seenAt === undefined ? "not known yet" : new Date(d.seenAt).toLocaleString()}`;
+        out(`${d.kid}  ${d.state.padEnd(8)} ${d.kind.padEnd(8)} ${d.name}${note}${seen}`);
       }
       return;
     }

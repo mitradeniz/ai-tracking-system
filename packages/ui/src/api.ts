@@ -347,6 +347,9 @@ export interface CloudDevice {
   strong?: boolean;
   /** The ids of the devices that go with it when it is revoked here, by the hub's list. */
   with?: string[];
+  /** Connected to the hub when the list was read, or else when it was seen last (milliseconds). Missing with a hub that does not say it yet. */
+  online?: boolean;
+  seenAt?: number;
 }
 
 /** What the person says about a device they let in; the device's own word does not count. */

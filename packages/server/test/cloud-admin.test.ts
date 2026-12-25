@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CloudAdmin, type CloudView, type DeviceView } from "../src/cloud/admin.ts";
 import { cloudCommand } from "../src/cloud/cli.ts";
-import { HubClient, HubError, hubProblem, type CloudNode } from "../src/cloud/node.ts";
+import { deviceKey, HubClient, HubError, hubProblem, NodeFiles, type CloudNode } from "../src/cloud/node.ts";
 import { startServer } from "../src/index.ts";
 import { go, startCounter, startHub, until, type TestHub } from "./hub.ts";
 
@@ -106,7 +106,10 @@ describe.skipIf(!go)("Settings → Cloud", () => {
       await until(async () => (await screen()).status?.connected === true);
       const v = await screen();
       expect(v.problem).toBeUndefined();
-      expect(device(v, kid)).toEqual(device(refused, kid));
+      // Whether it is connected only the hub can say.
+      const { online: _, ...known } = device(v, kid)!;
+      const { online: __, ...said } = device(refused, kid)!;
+      expect(known).toEqual(said);
       return device(v, kid);
     };
     expect(await after("approve", { code: phone.code })).toMatchObject({ state: "active", trusted: { name: "Phone", by: "you" } });
@@ -145,6 +148,36 @@ describe.skipIf(!go)("Settings → Cloud", () => {
     await until(async () => (await screen()).problem === undefined);
     expect(states(await screen())).toEqual(["revoked", "revoked", "active"]);
     await expect(pad.client.devices()).rejects.toThrow();
+  });
+
+  it("says who is connected and when the others were seen last, and nothing of itself or of one that is out", { timeout: 30_000 }, async () => {
+    const phone = await hub.phone("Seen");
+    await phone.client.register(undefined, "app");
+    const kid = phone.key.kid;
+    expect(device(await screen(), kid)).not.toHaveProperty("online");
+    await ask("POST", "/api/cloud/approve", { code: phone.code });
+    // Approved, and never there yet.
+    const fresh = device(await screen(), kid)!;
+    expect(fresh.online).toBe(false);
+    expect(fresh).not.toHaveProperty("seenAt");
+
+    const open = new AbortController();
+    await phone.client.stream("", open.signal);
+    await until(async () => device(await screen(), kid)?.online === true);
+    expect(device(await screen(), kid)).not.toHaveProperty("seenAt");
+    const left = Date.now();
+    open.abort();
+    await until(async () => device(await screen(), kid)?.online === false);
+    const gone = device(await screen(), kid)!;
+    expect(gone.seenAt).toBeLessThanOrEqual(Date.now());
+    expect(Math.abs(gone.seenAt! - left)).toBeLessThan(5000);
+    const me = (await screen()).devices!.find((d) => d.me)!;
+    expect("online" in me || "seenAt" in me).toBe(false);
+
+    await ask("POST", "/api/cloud/revoke", { kid });
+    const out = device(await screen(), kid)!;
+    expect(out.state).toBe("revoked");
+    expect("online" in out || "seenAt" in out).toBe(false);
   });
 
   it("does not let a list that was asked for before a change undo it on the screen", async () => {
@@ -379,6 +412,28 @@ describe("why the hub gave nothing", () => {
       const hubNow = Date.now() - off;
       expect(Math.abs(client.hereAt(hubNow + 10 * MIN) - (Date.now() + 10 * MIN)), String(off)).toBeLessThan(2500);
     }
+  });
+
+  it("takes when a device was seen by this computer's clock, only when it makes sense, and does without it from an older hub", async () => {
+    const jwk = (await deviceKey(new NodeFiles(await mkdtemp(path.join(tmpdir(), "aitrack-seen-"))))).jwk;
+    const MIN = 60_000;
+    const off = 7 * MIN; // this computer is ahead
+    const list = async (more: object) => {
+      const answer = async () => new Response(JSON.stringify({ devices: [{ kid: "x", name: "P", kind: "app", state: "active", jwk, ...more }] }), { headers: { date: new Date(Date.now() - off).toUTCString() } });
+      const client = new HubClient({ hub: "http://hub.test", hubId: "hub.test", name: "x" }, {} as never, answer as unknown as typeof fetch);
+      (client as unknown as { token: string }).token = "t";
+      const [d] = await client.devices();
+      return { online: d!.online, seenAt: d!.seenAt };
+    };
+    const seen = await list({ online: false, seenAt: Date.now() - off - 30 * MIN });
+    expect(seen.online).toBe(false);
+    expect(Math.abs(seen.seenAt! - (Date.now() - 30 * MIN))).toBeLessThan(2500);
+    expect((await list({ online: false, seenAt: Date.now() + 60 * MIN })).seenAt).toBeLessThanOrEqual(Date.now());
+    const nothing = { online: undefined, seenAt: undefined };
+    expect(await list({})).toEqual(nothing);
+    for (const online of [null, "yes", 1]) expect(await list({ online, seenAt: 5 })).toEqual(nothing);
+    for (const seenAt of [undefined, null, "5", -1, 0, 1e300]) expect(await list({ online: false, seenAt })).toEqual({ online: false, seenAt: undefined });
+    expect(await list({ online: true, seenAt: 5 })).toEqual({ online: true, seenAt: undefined });
   });
 
   it("has a word for what the screen explains, and none for the rest", () => {

@@ -239,6 +239,7 @@ type Server struct {
 	now   func() time.Time
 
 	savingLeases sync.Mutex
+	savingSeen   sync.Mutex
 	later        sync.WaitGroup // what goes on after its request is answered
 	// registering: one device after another, so that the setup code makes one owner, and the counts are right.
 	registering sync.Mutex
@@ -254,7 +255,9 @@ type Server struct {
 	commands   map[string]*command
 	leases     map[string]*Lease
 	streams    map[string]map[*subscriber]struct{}
-	opened     int64 // streams so far
+	opened     int64            // streams so far
+	seen       map[string]int64 // when each device was there last, in milliseconds (seen.go)
+	seenSaved  time.Time
 	posted     int64 // commands so far
 	stall      time.Duration
 	limits     *limiter
@@ -282,10 +285,12 @@ func New(cfg Config) (*Server, error) {
 		sessions:    map[string]session{}, requests: map[*request]struct{}{}, challenges: map[string]challenge{},
 		authSeen: envelope.NewNonceCache(100_000), cmdSeen: envelope.NewNonceCache(100_000),
 		commands: map[string]*command{}, leases: map[string]*Lease{}, streams: map[string]map[*subscriber]struct{}{},
+		seen:   map[string]int64{},
 		limits: newLimiter(), unsaid: map[string]int{}, stall: streamStall,
 	}
 	store.SweepFiles(s.now())
 	s.loadLeases()
+	s.loadSeen()
 	if store.CountActive() == 0 {
 		s.setupCode = cfg.SetupCode
 		if s.setupCode == "" {
@@ -302,6 +307,7 @@ func New(cfg Config) (*Server, error) {
 // Close waits for what still goes on and closes the store.
 func (s *Server) Close() {
 	s.later.Wait()
+	s.SaveSeen()
 	s.store.Close()
 }
 
@@ -462,6 +468,7 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, string)) http
 			fail(w, http.StatusTooManyRequests, "too many requests")
 			return
 		}
+		s.saw(sess.kid)
 		h(w, r, sess.kid)
 	}
 }
@@ -880,7 +887,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ string) {
 }
 
 func (s *Server) listDevices(w http.ResponseWriter, r *http.Request, _ string) {
-	s.sendList(w, r, "devices", s.store.Devices())
+	s.sendList(w, r, "devices", s.listedDevices())
 }
 
 type trustBody struct {

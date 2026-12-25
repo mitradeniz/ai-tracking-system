@@ -7337,6 +7337,15 @@ details.advanced[open] {
   flex: 1;
   min-width: 0;
 }
+.cloud-group h4 {
+  margin: 10px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.cloud-online {
+  color: var(--ready);
+}
 .cloud-approved {
   margin-left: 6px;
   color: var(--ready);

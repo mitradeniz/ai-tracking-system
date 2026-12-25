@@ -12,7 +12,7 @@ import { asksWhileWatching, computeBoard, lastQuestion, PHONE_REPLY, ProjectFile
 import { waitingNow, type BoardState } from "../../server/src/cloud/board.ts";
 import { ApiError, type CloudDevice, type CloudView, type RunSummary } from "../src/api.ts";
 import { I18nContext, translator, type Lang } from "../src/i18n.ts";
-import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model, waitNote, windowNotes } from "../src/model.ts";
+import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, formatTime, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model, waitNote, windowNotes } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy, windowPick } from "../src/problemActions.ts";
 import { managerAnswersThere, needsYou, needsYouNote, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner, ManagerRun } from "../src/api.ts";
@@ -369,6 +369,46 @@ describe("a computer that waits for approval", () => {
     // The hub has it in its list yet, and refuses it.
     expect(localError("The hub: its pairing expired: register it again", translator("tr"))).toMatch(/kaydının süresi dolmuş.*Yeniden kaydol'a bas/);
     expect(localError("The hub: its pairing expired: register it again", translator("en"))).toMatch(/registration of that device has run out.*press Register again/);
+  });
+});
+
+describe("who is connected, in the list of devices", () => {
+  const now = Date.now();
+  const listedAt = new Date(now - 5 * 60_000).toISOString();
+  const active = (kid: string, name: string, kind: CloudDevice["kind"], more: Partial<CloudDevice> = {}): CloudDevice => ({ kid, name, kind, state: "active", trusted: { name, by: "you" }, ...more });
+  const page = (devices: CloudDevice[], lang: Lang = "tr", more: Partial<CloudView> = {}) =>
+    renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(Connected, { view: { configured: true, enabled: true, status: { connected: true }, listedAt, devices, ...more }, busy: false, act: async () => true })));
+  const list = (html: string) => html.slice(html.indexOf("cloud-group"));
+
+  it("says it for each, computers and phones apart", () => {
+    const devices = [
+      active("d_p", "Pixel", "app", { online: true }),
+      active("d_m", "Studio", "node", { online: false, seenAt: now - 12 * 60_000 }),
+      active("d_t", "Tablet", "app", { online: false }),
+      active("d_l", "Laptop", "node", { online: false, seenAt: now - 5_000 }),
+    ];
+    const tr = list(page(devices));
+    const order = ["Bilgisayarlar", "Studio", "Son görülme: 12 dakika önce", "Laptop", "Son görülme: az önce", "Telefonlar", "Pixel", "Bağlı", "Tablet", "Son görülme: henüz bilinmiyor"].map((x) => tr.indexOf(x));
+    expect(order.every((at, i) => at > (order[i - 1] ?? -1)), order.join()).toBe(true);
+    expect(tr).not.toContain("Tarayıcılar");
+    const en = list(page(devices, "en"));
+    for (const said of ["Computers", "Phones", "Connected", "Last seen: 12 minutes ago", "Last seen: just now", "Last seen: not known yet"]) expect(en).toContain(said);
+    // Longer ago: the day and the time.
+    const long = now - 3 * 86_400_000;
+    expect(page([active("d_m", "Studio", "node", { online: false, seenAt: long })])).toContain(`Son görülme: ${formatTime(new Date(long).toISOString(), "tr")}`);
+  });
+
+  it("says nothing with a hub that does not tell it, and nothing of devices that are not in", () => {
+    const html = page([active("d_m", "Studio", "node"), active("d_p", "Pixel", "app"), ...["pending", "revoked", "unlisted"].map((state) => active(`d_${state}`, state, "app", { state, online: true }))]);
+    for (const name of ["Studio", "Pixel", "pending", "revoked", "unlisted"]) expect(html).toContain(name);
+    expect(html).not.toContain("Son görülme");
+    expect(list(html)).not.toContain("Bağlı");
+  });
+
+  it("does not call a device connected by a list that is old", () => {
+    const html = page([active("d_p", "Pixel", "app", { online: true })], "tr", { error: "The hub cannot be reached: x", problem: "unreachable" });
+    expect(list(html)).not.toContain("Bağlı");
+    expect(html).toContain("Son görülme: 5 dakika önce");
   });
 });
 

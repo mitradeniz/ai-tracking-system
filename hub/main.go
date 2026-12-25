@@ -88,6 +88,8 @@ func main() {
 		}
 	}()
 	<-ctx.Done()
+	// Before the open streams are waited for: a container is given 10 seconds to stop.
+	srv.SaveSeen()
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpServer.Shutdown(shutdown)
