@@ -1143,6 +1143,11 @@ export class CloudNode {
   /** The content key used last per project, for a moment: many events are closed in a row. */
   private warm = new Map<string, { key: ContentKey; until: number }>();
   private leadTimer: NodeJS.Timeout | null = null;
+  /** Projects where the hub could not be told of a task that was to begin, until it can be again; those whose tasks waited for the hub at the last look. */
+  private readonly untold = new Set<string>();
+  private waited = "";
+  /** What the policy said of a project last (goesOut). */
+  private readonly out = new Map<string, boolean | undefined>();
   /** The projects that go from a backup to a computer that manages first; those that this one is letting go. */
   readonly handover: Handover;
   private readonly leaving = new Set<string>();
@@ -1185,6 +1190,8 @@ export class CloudNode {
   private keyWork = new Map<string, Promise<unknown>>();
   /** Called with a local project's key when this computer starts or stops managing it. */
   onLead: (key: string) => void = () => undefined;
+  /** Called with a local project's key when its tasks waited for the hub and may begin now (tellsFirst). */
+  onMayBegin: (key: string) => void = () => undefined;
   /** Called when another computer was switched on or off, events of one are missing or came after all, or the plan has other questions. */
   onComputers: () => void = () => undefined;
 
@@ -1289,6 +1296,8 @@ export class CloudNode {
     });
     this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.leadState(p).here, this.client, async (kid) => (await this.registered(kid))?.jwk, this.actions.take && ((p, args, from) => this.takeTask(p, args, from)), (hubId, kid) => this.managedBy(hubId, kid), (hubId) => this.handover.wanted(hubId)).remember(this.files.seen);
     this.pusher = new EventPusher(this.client, this.files, this.eventsDir, (p, slot, seq, body) => this.seal(p, slot, seq, body));
+    // Known before anything starts by itself (tellsFirst).
+    for (const p of this.projects().own) await this.goesOut(p.hubId);
     void this.loop();
     return true;
   }
@@ -1406,6 +1415,62 @@ export class CloudNode {
     return behind || (s.here && this.leaving.has(hubId)) ? { here: false, waiting: true } : s;
   }
 
+  /**
+   * What a task that begins here by itself has to wait for. Where another computer could take the project over, that one
+   * has to know of it, or it begins the task too: so the hub is told first, and asked whether this computer still
+   * manages the project ("tell"); while that cannot be done, the task waits ("wait"). Undefined where nobody else can take
+   * it: no other computer is trusted, none ever had the project, or nothing of it goes to the hub. And where another one
+   * manages it: nothing begins here by itself then, only what the person asks the manager here for.
+   */
+  tellsFirst(key: string): "wait" | { tell: () => Promise<void> } | undefined {
+    const p = this.projects().own.find((x) => x.key === key);
+    // A list that cannot be read may name one.
+    if (!p || !(this.trust.broken !== undefined || this.trust.list().some(isComputer)) || !(this.lead.shared(p.hubId) || this.others?.seen(p.hubId).length) || this.out.get(p.hubId) === false) return undefined;
+    const { hubId } = p;
+    const { here, holder } = this.leadState(hubId);
+    if (holder) return undefined;
+    if (!this.connected || this.stopped || !here || !this.lead.holds(hubId) || this.held.has(`${hubId}/events`) || this.untold.has(hubId)) return "wait";
+    return {
+      tell: async () => {
+        try {
+          await this.knownToHub(hubId);
+        } catch (e) {
+          this.untold.add(hubId);
+          this.lookWhatWaits();
+          throw e;
+        }
+      },
+    };
+  }
+
+  /** The hub has all that happened here, what the others did is here, and by the hub's word this computer manages the project. */
+  private async knownToHub(hubId: string): Promise<void> {
+    if (!(await this.hubHas(hubId))) throw new Error("the hub could not be told that the task began here");
+    // Another computer may have begun it first.
+    if (!(await this.upToDate(hubId))) throw new Error("the hub did not say what the other computers did");
+    // One that manages it from now on reads all of that before it gives anything out (leadChanged).
+    if (!(await this.lead.isWith(hubId, this.client.key.kid))) throw new Error("another computer manages the project now");
+  }
+
+  /** Whether the tasks of a project wait because the hub cannot be reached, for the person. Not for the moment in which this computer connects. */
+  waitsForHub(key: string): boolean {
+    if (this.tellsFirst(key) !== "wait") return false;
+    const { hubId } = this.projects().own.find((x) => x.key === key)!;
+    return this.connected ? this.untold.has(hubId) || this.held.has(`${hubId}/events`) : this.lastError !== undefined || !this.client;
+  }
+
+  /** Tasks that waited for the hub may begin now, or wait from now on: whoever gives them out, or shows them, is told. */
+  private lookWhatWaits(): void {
+    const own = this.projects().own;
+    const waiting = own.filter((p) => this.tellsFirst(p.key) === "wait");
+    const now = JSON.stringify([waiting.map((p) => p.key), waiting.filter((p) => this.waitsForHub(p.key)).map((p) => p.key)]);
+    if (now === this.waited) return;
+    const before = this.waited ? (JSON.parse(this.waited) as string[][])[0]! : [];
+    this.waited = now;
+    for (const p of own) if (before.includes(p.key) && !waiting.includes(p)) this.onMayBegin(p.key);
+    this.onComputers();
+  }
+
   /** Whether all that the others did and the newest plan are here: this computer could go on with the project where the one that has it stops. */
   private knowsAll(hubId: string): boolean {
     const p = this.projects().own.find((x) => x.hubId === hubId);
@@ -1453,6 +1518,13 @@ export class CloudNode {
     void this.publishAll();
   }
 
+  /** Where the hub could not be told of a task: whether it can be now. */
+  private async tellAgain(): Promise<void> {
+    if (!this.connected || this.stopped) return;
+    await Promise.all([...this.untold].map((p) => this.knownToHub(p).then(() => this.untold.delete(p), () => undefined)));
+    this.lookWhatWaits();
+  }
+
   private async leadTick(): Promise<void> {
     if (this.stopped || this.leading) return;
     this.leading = true;
@@ -1476,6 +1548,8 @@ export class CloudNode {
         .then(() => this.offerAll())
         .then(() => (this.connected && !this.stopped ? this.handover.want(this.projects().own.map((p) => p.hubId)) : undefined));
       this.settled();
+      void this.tellAgain();
+      this.lookWhatWaits();
       // Changed by hand, in its file: what goes out follows it.
       const policy = JSON.stringify(await policyIn(this.files.policy));
       if (this.connected && this.policy !== undefined && policy !== this.policy) void this.pushAll().then(() => this.publishAll());
@@ -1546,6 +1620,7 @@ export class CloudNode {
     await this.pushAll();
     await this.publishAll();
     if (!this.held.size) this.retryIn = RETRY_MS;
+    this.lookWhatWaits();
   }
 
   // --- closing content ---------------------------------------------------------------------------
@@ -1679,6 +1754,7 @@ export class CloudNode {
           }
         }
         if (this.lacking() !== before) this.onComputers();
+        this.lookWhatWaits();
       }
     } finally {
       // In the same moment as the last look at "takeAgain": what comes in after it starts a new one.
@@ -2072,7 +2148,9 @@ export class CloudNode {
     const policy = await policyIn(this.files.policy);
     if (!policy && !this.policyBroken) this.log(`cloud: ${this.files.policy} cannot be read as a policy: no command is taken and nothing is published until it is repaired`);
     this.policyBroken = !policy;
-    return policy ? covers(policy, project) : undefined;
+    const out = policy ? covers(policy, project) : undefined;
+    this.out.set(project, out);
+    return out;
   }
 
   /** The commands this computer's policy lets through for a project. */
@@ -2151,6 +2229,9 @@ export class CloudNode {
         // Not waited for: the commands that came meanwhile are read after this.
         void this.takeAsks(this.projects().own.map((p) => p.hubId));
         await this.pushAll();
+        // The hub has all that happened meanwhile: what waited for it may begin.
+        this.untold.clear();
+        this.lookWhatWaits();
         await this.publishAll();
         wait = 1000;
         const read = () => within(SILENT_MS, `nothing came from the hub for ${SILENT_MS / 1000} s`, body.read());
@@ -2166,6 +2247,7 @@ export class CloudNode {
         if (!this.stopped && !this.woke) this.log(`cloud: ${(e as Error).message}; trying again in ${Math.round(wait / 1000)} s`);
       }
       this.connected = false;
+      this.lookWhatWaits();
       // Also when something after it failed: the hub does not go on sending to nobody.
       abort.abort();
       // The hub may have been set up anew: it is told the projects again.

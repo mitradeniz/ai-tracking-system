@@ -5,7 +5,9 @@
  *
  * The hub is not needed by a computer that is alone with a project: a hub that is down does not stop
  * its manager. Where another computer wants the same project, only the lease decides: without it
- * nothing new is started, because two managers would do the same work twice.
+ * nothing new is started, because two managers would do the same work twice. The lease alone does not
+ * see to that: it lasts for some seconds after the connection is lost. So a new task also begins only
+ * once the hub has it that it does (node.ts, "tellsFirst").
  */
 
 import { readJson, writeSecretJson } from "./trust.ts";
@@ -104,6 +106,11 @@ export class Lead {
 
   private rival(project: string): boolean {
     return this.clock.wall() - (this.rivals.get(project) ?? -Infinity) < RIVAL_MS;
+  }
+
+  /** Another computer has wanted the project at some time: it may take it over, however long it was off. */
+  shared(project: string): boolean {
+    return this.rivals.has(project);
   }
 
   private async sawRival(project: string): Promise<void> {

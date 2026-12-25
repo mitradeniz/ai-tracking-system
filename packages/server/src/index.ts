@@ -237,6 +237,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       runs.leadChanged(key);
       if (runs.lead(key).here) supervisor.schedule(key);
     };
+    node.onMayBegin = (key) => runs.leadChanged(key);
     node.onComputers = () => {
       for (const p of manager.list()) {
         runs.emit("runners", { key: p.key });
@@ -257,6 +258,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   runs.computer = (key, id) => cloud?.computer(key, id) ?? { name: trusted?.get(id)?.name };
   runs.missing = (key) => cloud?.missing(key) ?? [];
   runs.plan = (key) => latest?.plan(key);
+  runs.tellsFirst = (key) => (cloud ?? failed)?.tellsFirst(key);
+  runs.waitsForHub = (key) => (cloud ?? failed)?.waitsForHub(key) === true;
   runs.mainHere = () => (cloud ?? failed)?.mainHere() ?? true;
   runs.away = (key) => latest?.away(key) ?? {};
   runs.asks = (key, board) => (cloud ? askedThere(board, cloud.theirChats(key)) : {});

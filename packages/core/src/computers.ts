@@ -65,7 +65,7 @@ export function readTakeAnswer(ok: boolean, detail: string): { event: string } |
  * - off: that computer is not on, or does not answer
  * - refused: it does not take this command (its policy, or it does not trust this computer)
  * - old: its version of the app does not know the command
- * - hub: this computer has no connection to the hub
+ * - hub: the hub cannot be reached; also of a task for a chat of this computer, when another one could take the project over
  */
 export const AWAY_WHY = [...NOT_TAKEN, "asked", "sent", "off", "refused", "old", "hub"] as const;
 export interface AwayWait {

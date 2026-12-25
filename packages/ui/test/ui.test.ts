@@ -318,6 +318,16 @@ describe("what the manager says", () => {
   });
 });
 
+describe("a task that waits for the hub", () => {
+  it("says so on its card, in both languages, and no more once it is not ready", () => {
+    const model = { runners: { away: { T1: [{ why: "hub" }] } } } as unknown as Model;
+    const card = (status: string, lang: Lang) => cardNote(model, { id: "T1", status, reasons: [] } as unknown as TaskSnapshot, translator(lang));
+    expect(card("ready", "en")).toMatch(/hub cannot be reached.*does not begin on two computers.*goes on by itself/);
+    expect(card("ready", "tr")).toMatch(/Hub'a ulaşılamıyor.*iki bilgisayarda birden başlamasın.*kendiliğinden sürer/);
+    expect(card("started", "en")).not.toMatch(/hub/);
+  });
+});
+
 describe("a computer that waits for approval", () => {
   const MIN = 60_000;
   const view = (left?: number, more: Partial<CloudView> = {}): CloudView => ({ configured: true, enabled: true, name: "Mac mini", hub: "https://hub.example.com", code: "7Z9C-R8J2-4KQM-X0TB", keys: "file", status: { connected: false, error: "not an active device", problem: "waiting" }, problem: "waiting", error: "The hub: not an active device", ...(left !== undefined && { waitsUntil: Date.now() + left }), ...more });
@@ -1189,6 +1199,8 @@ describe("a project that an untrusted computer manages", () => {
     expect(by({ name: "Pad", by: "Studio" })).toContain("approved by Studio");
     const t = translator("tr");
     expect(localError("A computer that is not trusted here manages this project now: revoke it, or trust it again with its code if it is yours.", t)).toBe(t("err_awayStranger"));
+    expect(localError("This computer is not connected to your others.", t)).toBe(t("away_hubSend"));
+    expect(localError("The hub cannot be reached, so T-1 waits: it could begin on another computer too.", t)).toBe(t("away_hub"));
     expect(localError("A-1 was sent to another computer (Studio), and it is not known yet whether it began there. Wait.", t)).toContain("A-1, Studio bilgisayarına gönderildi");
     expect(localError("A-1 was sent to another computer, and it is not known yet whether it began there. Wait.", t)).toContain("A-1 başka bir bilgisayara gönderildi");
   });

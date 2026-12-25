@@ -242,7 +242,8 @@ export function localError(message: string, t: T): string {
   if (sentAway) return sentAway[2] ? t("err_sentAway", { task: sentAway[1]!, name: sentAway[2] }) : t("err_sentAwayOther", { task: sentAway[1]! });
   const signIn = /^(\S+) needs your own sign-ins/.exec(message);
   if (signIn) return t("err_signIn", { task: signIn[1]! });
-  if (message.startsWith("This computer is not connected to your others")) return t("away_hub");
+  if (message.startsWith("This computer is not connected to your others")) return t("away_hubSend");
+  if (/^The hub cannot be reached, so \S+ waits/.test(message)) return t("away_hub");
   if (message.startsWith("Another computer manages this project now")) return t("err_awayLead");
   if (message.startsWith("A computer that is not trusted here manages this project now")) return t("err_awayStranger");
   if (message === "This project is not shared with another computer.") return t("err_awayAlone");
