@@ -1,26 +1,17 @@
 package com.aitrackingsystem.app
 
-import android.app.Application
-import android.content.ComponentName
-import android.os.Looper
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import com.aitrackingsystem.shared.PersonWords
 import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.Prefs
 import com.aitrackingsystem.shared.Reader
 import com.aitrackingsystem.shared.UiState
 import java.lang.reflect.Proxy
-import java.time.Duration
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import kotlin.test.Test
 import kotlin.test.assertFalse
@@ -32,9 +23,6 @@ import kotlin.test.assertTrue
 class UnpicturedTest {
     @Test
     fun onlyThePageBeforeTheFingerprintIsKeptFromPictures() {
-        wakeCompose()
-        val context: Application = RuntimeEnvironment.getApplication()
-        shadowOf(context.packageManager).addActivityIfNotPresent(ComponentName(context, ComponentActivity::class.java))
         val state = MutableStateFlow(UiState(stage = UiState.Stage.Ready))
         // Only its state is asked for here; the rest is what Java wants of every object.
         val phone = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Phone::class.java)) { self, m, args ->
@@ -45,19 +33,21 @@ class UnpicturedTest {
             override fun set(key: String, value: String?) = Unit
         })
         val reader = Reader()
-        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-        activity.setContent { App(phone, settings, Drafts(), reader = reader) }
-        fun kept(): Boolean {
-            // Some frames, for the screens to follow.
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
-            return activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+        val screen = Screen(Look.entries.first()) { App(phone, settings, Drafts(), reader = reader) }
+        fun kept() = screen.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+        fun page() = "npm publish" in screen.texts()
+        // Looked at in the moment the page comes or goes, not some time after it.
+        fun gone(what: String) {
+            screen.waitFor(what) { !page() && screen.texts().isNotEmpty() }
+            assertFalse(kept(), "$what: no picture of it can be taken")
         }
-        assertFalse(kept(), "the app itself")
-        for (leave in listOf(reader::goOn, reader::goBack)) {
+        gone("the app itself")
+        for ((how, leave) in listOf("read" to reader::goOn, "given up" to reader::goBack)) {
             MainScope().launch { runCatching { reader.read(PersonWords("Title", cancel = "No", text = "npm publish")) } }
-            assertTrue(kept(), "the page")
+            screen.waitFor("the page before the fingerprint", ::page)
+            assertTrue(kept(), "the page before the fingerprint: a picture of it can be taken")
             leave()
-            assertFalse(kept(), "after it")
+            gone("the app after the page was $how")
         }
     }
 }
