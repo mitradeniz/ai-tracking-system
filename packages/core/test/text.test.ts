@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { extractProjectJson } from "../src/authoring.ts";
-import { jsonObjectsIn, looseReport, parseReports } from "../src/io.ts";
+import { jsonObjectsIn, looseReport, parseReports, reportBlocks, withoutReports } from "../src/io.ts";
 import { neededPermission } from "../src/permissions.ts";
 import { permissionVerdict } from "../src/steps.ts";
 import { fencedBlocks, withoutTrailing } from "../src/text.ts";
@@ -27,6 +27,8 @@ describe("reads a text as the plain expression does", () => {
     for (const t of texts(["```aitrack-report", "```", "\n", " ", "{", "a"], 20_000)) {
       const plain = [...t.matchAll(/```aitrack-report\s*\n([\s\S]*?)```/g)].map((m) => m[1]);
       expect(fencedBlocks(t, /```aitrack-report\s*\n/g, "```"), JSON.stringify(t)).toEqual(plain);
+      // Without a string in it a report ends where it always did.
+      expect(reportBlocks(t).flatMap((b) => (b.open ? [] : [b.body])), JSON.stringify(t)).toEqual(plain);
       found += plain.length;
     }
     expect(found).toBeGreaterThan(1000);
@@ -77,12 +79,70 @@ it("finds an object inside something that is none", () => {
   expect(jsonObjectsIn('{ not { json {"task":"T1"} } }').map((o) => o.value)).toEqual([{ task: "T1" }]);
 });
 
+describe("a report with a fence in its words", () => {
+  const F = "```";
+  const fence = (body: string) => `${F}aitrack-report\n${body}\n${F}`;
+  const report = (summary: string, task = "T1") => ({ task, status: "done" as const, summary });
+
+  it("is read whole, on one line or many, and the words around it stay", () => {
+    for (const summary of [`A line like ${F}npm test${F} hung it.`, `${F}`, `ends with ${F}`, `${F}aitrack-report\n{"task":"T9","status":"failed"}\n${F}`, `a \\" quote, a \\ and\n${F}ts\nx\n${F}\n`, `odd: ${F} once`]) {
+      const r = { ...report(summary), issues: [{ title: `See ${F}`, fix: `Run ${F}npm ci${F}` }] };
+      for (const json of [JSON.stringify(r), JSON.stringify(r, null, 2), JSON.stringify([r])]) {
+        const text = `Done.\n${fence(json)}\nBye?`;
+        expect(parseReports(text), json).toEqual({ reports: [r], errors: [] });
+        expect(withoutReports(text), json).toBe("Done.\n\nBye?");
+      }
+      // The block ends on the report's own line, or is not ended at all.
+      expect(parseReports(`Done.\n${F}aitrack-report\n${JSON.stringify(r)}${F}`).reports).toEqual([r]);
+      expect(parseReports(`Done.\n${F}aitrack-report\n${JSON.stringify(r)}`).reports).toEqual([r]);
+    }
+  });
+
+  it("does not take the next block with it, nor code between them", () => {
+    const [a, b] = [report(`one ${F} two`), report("three", "T2")];
+    const text = `First\n${fence(JSON.stringify(a))}\n${F}sh\nls\n${F}\n${fence(JSON.stringify(b))}\n${fence("task: T3\nstatus: done\nsummary: four")}`;
+    expect(parseReports(text)).toEqual({ reports: [a, b, report("four", "T3")], errors: [] });
+    expect(withoutReports(text)).toBe(`First\n\n${F}sh\nls\n${F}\n\n`);
+  });
+
+  it("ends key: value lines at the first fence, as before", () => {
+    expect(parseReports(`${fence('status: done\ntask: T1\nsummary: "one"')}\nsummary: two`).reports).toEqual([report("one")]);
+    expect(parseReports(`${F}aitrack-report\ntask: T1\nstatus: done${F} and more`).reports).toEqual([{ task: "T1", status: "done" }]);
+  });
+
+  it("is still an error when the JSON is cut or broken, and the next report still counts", () => {
+    const good = fence(JSON.stringify(report("good", "T2")));
+    const whole = JSON.stringify(report(`a ${F}b${F} c`));
+    const broken = {
+      "cut in a string": fence(whole.slice(0, whole.indexOf(" c"))),
+      "cut in a string, on one line": `${F}aitrack-report\n{"task":"T1","status":"done","summary":"x${F}`,
+      "cut after a string": fence('{"task":"T1","status":"done"'),
+      "a comma is missing": fence(`{"task":"T1","status":"done","summary":"a ${F} b" "pr":"x"}`),
+      "a quote is missing": fence('{"task":"T1","status":"done,"summary":"x"}'),
+      "a new line in a string": fence(`{"task":"T1","status":"done","summary":"a ${F}\nb"}`),
+    };
+    for (const [what, block] of Object.entries(broken)) {
+      const alone = parseReports(`Done.\n${block}`);
+      expect(alone.reports, what).toEqual([]);
+      expect(alone.errors[0], what).toMatch(/^Not valid JSON: /);
+      const two = parseReports(`${block}\n${good}`);
+      expect(two.reports, what).toEqual([report("good", "T2")]);
+      expect(two.errors, what).toHaveLength(1);
+    }
+    // The whole message ends in the middle of it.
+    for (let end = 1; end < whole.length; end += 1) expect(parseReports(`${F}aitrack-report\n${whole.slice(0, end)}`).reports, whole.slice(0, end)).toEqual([]);
+  });
+});
+
 describe("a long text takes no longer than its length asks for", () => {
   const N = 200_000;
   const block = (body: string) => `\`\`\`aitrack-report\n${body}`;
   const verdict = (tool: string, input: Record<string, unknown>) => permissionVerdict(tool, input, ["/w"]);
   const cases: Record<string, () => unknown> = {
     "a block that is not closed": () => parseReports(block("\n ".repeat(N / 2))),
+    "strings without an end": () => parseReports(block('{"'.repeat(N / 2))),
+    "blocks with strings without an end": () => parseReports(`x\`\`\`aitrack-report\n{"\`\`\`y`.repeat(N / 25)),
+    "blocks with a fence in a string": () => parseReports(`${block('{"a":"```"}')}\n\`\`\`\n`.repeat(N / 40)),
     "a value": () => parseReports(block(`status:${" ".repeat(N)}x\u2028x\n\`\`\``)),
     "an entry of a list": () => parseReports(block(`facts: a\n-${" ".repeat(N)}x\u2028x\n\`\`\``)),
     "a list": () => parseReports(block(`status: done\nfacts:\n${"- a\n".repeat(N / 4)}\n\`\`\``)),

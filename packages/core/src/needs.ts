@@ -7,6 +7,7 @@
 
 import type { AskedThere } from "./asks.ts";
 import type { BoardStatus } from "./board.ts";
+import { withoutReports } from "./io.ts";
 import { parseLimitReason } from "./limit.ts";
 import { neededPermission, type NeededPermission } from "./permissions.ts";
 import type { TaskIssue } from "./schema.ts";
@@ -305,7 +306,7 @@ export function shownAs(s: TaskSnapshot, needs?: ReadonlyMap<string, unknown>): 
 
 /** What a chat that waits for a reply asked: the last line of its message with a question mark, or its last line. */
 export function lastQuestion(message: string | null | undefined): string {
-  const lines = (message ?? "")
+  const lines = withoutReports(message ?? "")
     .replace(/```[\s\S]*?(?:```|$)/g, "")
     .replace(/\*\*/g, "")
     .split("\n")

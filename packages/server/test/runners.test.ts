@@ -2522,6 +2522,8 @@ describe("reading chats and cleaning up", () => {
     expect(watchesInBackground("I'm watching the deploy in the background; I'll report when it is live.")).toMatch(/watching the deploy/);
     expect(watchesInBackground("Arka planda izliyorum, ama hangi dalı kullanayım?")).toBeNull();
     expect(watchesInBackground("Bitti, cevabını bekliyorum.")).toBeNull();
+    // What stands in the report is not what the message says, whatever is in it.
+    expect(watchesInBackground('Bitti.\n```aitrack-report\n{"summary":"a ``` b","verify":"I\'ll watch it"}\n```')).toBeNull();
     expect(watchesInBackground(undefined)).toBeNull();
   });
 
@@ -4347,11 +4349,12 @@ describe("Terminal runs (computer use)", () => {
     // Sent again with its PRs as a list: read, finished.
     await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "send it again" });
     await waitFor("T3", "in_progress");
-    const prs = 'Both merged.\n```aitrack-report\n{"task":"T3","status":"done","summary":"merged","pr":["https://x/pull/1066","https://x/pull/1068"]}\n```';
+    const prs = 'Both merged.\n```aitrack-report\n{"task":"T3","status":"done","summary":"merged; ```npm test``` in a line does not hang it","pr":["https://x/pull/1066","https://x/pull/1068"]}\n```';
     expect((await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: prs })).detail).toBe("report done");
     t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
     expect(["review", "done"]).toContain(t3.status);
     expect(t3.pr).toBe("https://x/pull/1066 https://x/pull/1068");
+    expect(t3.lastMessage).toContain("```npm test``` in a line does not hang it");
   });
 
   it("has the manager check a task that may be finished but stuck: handed back first, settled where it really is", { timeout: 30000 }, async () => {
