@@ -706,6 +706,11 @@ computers. What a phone has there does not count, as a phone shares no project. 
 for it only when the project is not open on it. So when two computers had a project and neither has it open any more, one of them has to be
 taken out before the other can delete it: the hub cannot see that a file was closed.
 
+The hub makes a project for whoever names it (`PUT /projects/{id}`), so a request that comes after the removal would bring it back.
+A computer therefore writes nothing about a project that is not open on it, also in a round of sending that began before it was closed,
+and asks for the removal only once what it had sent about the project is answered or given up. When it hears that a project was removed,
+what it was just told about that project no longer counts: opened again, it is made anew.
+
 It is signed each time, for this hub and once, like the taking out of a device: with a session token alone nobody deletes
 anything. It is deleted and not hidden, because a list of what to hide would be needed on each device, and the data would stay.
 

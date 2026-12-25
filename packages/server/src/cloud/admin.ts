@@ -186,7 +186,14 @@ export class CloudAdmin {
    */
   async removeElsewhere(id: string): Promise<void> {
     if (!PROJECT_ID.test(id)) throw new HttpError(400, "That is not a project's id.");
-    if ((await this.running().here()).includes(id)) throw new HttpError(409, "This project is on this computer already.");
+    const node = this.running();
+    const notHere = async () => {
+      if ((await node.here()).includes(id)) throw new HttpError(409, "This project is on this computer already.");
+    };
+    await notHere();
+    // It may just have been closed: what comes to the hub after the removal would make it there anew.
+    await node.over(id);
+    await notHere();
     const c = await this.client();
     await this.hub(async () => {
       try {

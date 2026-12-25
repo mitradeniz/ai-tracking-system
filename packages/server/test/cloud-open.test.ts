@@ -77,7 +77,7 @@ describe.skipIf(!go)("opening a project of another computer", () => {
   }, 120_000);
   beforeEach(() => start(one));
   afterEach(async () => {
-    between.state.change = undefined;
+    between.state.change = between.state.hold = undefined;
     for (const c of open.splice(0).reverse()) await c.app?.close();
   });
   afterAll(async () => {
@@ -295,6 +295,82 @@ describe.skipIf(!go)("opening a project of another computer", () => {
     expect((await fetch(`${one.app!.url}/api/cloud/projects/remove`, { method: "POST", body: "{}" })).status).toBe(401);
   });
 
+  // Whatever was on its way when the project was closed and removed: the request that makes it on the hub, or one before
+  // the next of those. Held at the hub's door for as long as the test wants, so that no computer has to be slow for it.
+  it.each([
+    ["the project itself", "PUT", ""],
+    ["its events", "POST", "/events"],
+    ["its board", "PUT", "/docs/board"],
+  ])("does not bring a removed project back with what was on its way: %s", { timeout: 90_000 }, async (what, method, at) => {
+    const id = `way-${at.split("/").at(-1) || "itself"}`;
+    const two = await second(`Way ${what}`);
+    const file = path.join(await folder(`code-of-${id}`), `${id}.aitrack`);
+    await writeFile(file, JSON.stringify({ ...(await example()), project: { id, name: "On its way" } }));
+    await start(two, [file]);
+    const { manager } = two.app!;
+    const { key } = manager.list()[0]!;
+    await manager.addEvent(key, { type: "started", task: "T-01" }, "ui");
+    await until(async () => (await eventsOf(id).catch(() => [])).length > 0, 15_000);
+    const put = `PUT /v1/projects/${id}`;
+    // It reads what the hub says once its first round is over: that the project was removed, too.
+    const { kid, jwk, enc } = two.client.key;
+    const { jti } = await one.client.command({ kid, enc }, id, "ping");
+    await until(async () => (await one.client.result(jti, { kid, jwk })) !== null, 15_000);
+
+    let release = (): void => undefined;
+    const door = new Promise<void>((r) => (release = r));
+    let held = false;
+    between.state.hold = (asked) => (asked === `${method} /v1/projects/${id}${at}` && !held ? ((held = true), door) : undefined);
+    // With a new connection the hub is told of each project anew.
+    if (at === "") between.cut();
+    else await manager.addEvent(key, { type: "done", task: "T-01" }, "ui");
+    await until(() => held && two.app!.cloud!.status().connected, 15_000);
+    await manager.removeProject(key);
+    between.clear();
+    let over = false;
+    const gone = remove(two, id).finally(() => (over = true));
+    await until(() => over, 1500).catch(() => undefined);
+    // The hub is not asked to remove it while something for it is still on its way.
+    const early = between.count("POST /v1/projects/remove");
+    release();
+    expect(await gone).toEqual({ status: 200, body: expect.anything() as unknown });
+    await two.app!.cloud!.pushAll();
+    await two.app!.cloud!.publishAll();
+    await new Promise((r) => setTimeout(r, 1500));
+    expect({ early, again: between.count(put), there: (await onHub()).includes(id) }).toEqual({ early: 0, again: 0, there: false });
+
+    // Shared again on purpose.
+    await manager.addProject(file);
+    await until(async () => (await eventsOf(id).catch(() => [])).length >= (at === "" ? 1 : 2), 15_000);
+    await until(async () => (await one.client.call<{ rev: number }>("GET", `v1/projects/${id}/docs/board`)).rev > 0, 15_000);
+  });
+
+  it("shares a project again whose removal came while the hub was still being asked about it", { timeout: 60_000 }, async () => {
+    const two = await second("Quick");
+    await start(two);
+    const { manager } = two.app!;
+    const file = path.join(await folder("code-of-quick"), "quick-page.aitrack");
+    await writeFile(file, JSON.stringify({ ...(await example()), project: { id: "quick-page", name: "Quick" } }));
+    let release = (): void => undefined;
+    const door = new Promise<void>((r) => (release = r));
+    let held = false;
+    // The answer to what follows the first request about a project: it is on the hub by then, and this computer about to note that.
+    between.state.change = (at, json) => (at === "GET /v1/projects/quick-page/keys" && !held ? ((held = true), door.then(() => json)) : json);
+    const { key } = await manager.addProject(file);
+    await until(() => held, 15_000);
+    await manager.removeProject(key);
+    expect((await remove(two, "quick-page")).status).toBe(200);
+    // The hub's word of the removal came before this, on the same connection.
+    const { kid, jwk, enc } = two.client.key;
+    const { jti } = await one.client.command({ kid, enc }, "quick-page", "ping");
+    await until(async () => (await one.client.result(jti, { kid, jwk })) !== null, 15_000);
+    release();
+    expect(await onHub()).not.toContain("quick-page");
+    const again = await manager.addProject(file);
+    await manager.addEvent(again.key, { type: "started", task: "T-01" }, "ui");
+    await until(async () => (await eventsOf("quick-page").catch(() => [])).length > 0, 15_000);
+  });
+
   it("goes to the hub again when it was removed there while it is open here", { timeout: 60_000 }, async () => {
     const { key } = await project("open-page");
     await one.app!.manager.addEvent(key, { type: "started", task: "T-01" }, "ui");
@@ -336,6 +412,7 @@ describe("what the hub says about projects", () => {
     read: async () => ({ rev: 1, by: "d_mac", n: "n", got: body === undefined ? null : { at: 1, seq: 5, body } }),
     trusted: (kid) => (kid === "d_mac" ? computer : undefined),
     anew: async () => undefined,
+    over: async () => undefined,
     opened: async () => undefined,
     ...more,
   });

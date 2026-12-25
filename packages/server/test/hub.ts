@@ -84,19 +84,21 @@ export const noTasks: TaskActions = { reply: async () => "ok", answer: async () 
  */
 export async function startCounter(hub: string) {
   const asked: string[] = [];
-  const state = { mode: "pass" as "pass" | "busy" | "down" | "silent", change: undefined as ((at: string, json: Record<string, unknown>) => Record<string, unknown> | undefined) | undefined, /** What does not reach the hub at all ("change" only spoils its answer). */ lose: undefined as ((at: string) => boolean) | undefined };
-  const server = createHttpServer((req, res) => {
+  const state = { mode: "pass" as "pass" | "busy" | "down" | "silent", change: undefined as ((at: string, json: Record<string, unknown>) => Record<string, unknown> | undefined | Promise<Record<string, unknown>>) | undefined, /** What does not reach the hub at all ("change" only spoils its answer). */ lose: undefined as ((at: string) => boolean) | undefined, /** What reaches the hub only once this is over. */ hold: undefined as ((at: string) => Promise<void> | undefined) | undefined };
+  const server = createHttpServer(async (req, res) => {
     const at = `${req.method} ${new URL(req.url ?? "/", hub).pathname}`;
     asked.push(at);
     if (state.mode === "silent") return;
     if (state.mode === "down" || state.lose?.(at)) return void req.socket.destroy();
     if (state.mode === "busy") return void res.writeHead(429, { "content-type": "application/json" }).end('{"error":"too many requests"}');
+    const held = state.hold?.(at);
+    if (held) await held;
     const on = request(new URL(req.url ?? "/", hub), { method: req.method, headers: req.headers }, (r) => {
       const { change } = state;
       if (change && !at.endsWith("/stream")) {
         const parts: Buffer[] = [];
-        r.on("data", (d: Buffer) => parts.push(d)).on("end", () => {
-          const json = change(at, JSON.parse(Buffer.concat(parts).toString("utf8") || "{}") as Record<string, unknown>);
+        r.on("data", (d: Buffer) => parts.push(d)).on("end", async () => {
+          const json = await change(at, JSON.parse(Buffer.concat(parts).toString("utf8") || "{}") as Record<string, unknown>);
           res.writeHead(json ? (r.statusCode ?? 502) : 503, { "content-type": "application/json" }).end(JSON.stringify(json ?? { error: "a fault" }));
         });
         return;
