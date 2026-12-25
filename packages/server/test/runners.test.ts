@@ -3768,6 +3768,11 @@ describe("Terminal runs (computer use)", () => {
   it.each([
     ["is stopped", /^Stopped from the tracker\./, async (run: string) => void running.runs.stop(run)],
     ["is closed from the app", /^Its window was closed from the tracker before its question was answered\./, async () => void (await call("POST", `/api/projects/${key}/agents/b/window/close`, {}))],
+    ["is gone when the app starts", /^The Terminal window that asked is not open any more\./, async () => {
+      const w = running.runs.terminals.of(key, "b")!;
+      running.runs.terminals.drop(w);
+      await (running.runs as unknown as { sweepOrphans: () => Promise<void> }).sweepOrphans();
+    }],
     ["ends by itself", /^Its Terminal window closed before its question was answered\./, async (_run: string, ctl: string) => void process.kill(Number(await readFile(`${ctl}.pid`, "utf8")), "SIGKILL")],
   ] as const)("a question of a window goes with the window, when it %s", { timeout: 20000 }, async (_how, why, ends) => {
     const opened = catchTerminal();

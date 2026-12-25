@@ -2208,7 +2208,7 @@ export class RunManager extends EventEmitter {
       const { board } = this.manager.context(w.key);
       const view = board.byId.get(w.task);
       status = view?.status;
-      asked = this.asksInWindow(view);
+      asked = this.asksInWindow(view, w.agent);
       const onIt = view?.runtime.agent === w.agent && !heldElsewhere(view.runtime);
       // Meanwhile a message opened its next window, or its task went to another chat.
       if (w.endedAt !== undefined && (this.terminals.of(w.key, w.agent) || this.activeFor(w.key, w.agent) || !onIt)) return;
@@ -2279,7 +2279,7 @@ export class RunManager extends EventEmitter {
         continue;
       }
       for (const view of board.tasks) {
-        const asked = this.asksInWindow(view);
+        const asked = this.asksInWindow(view, view.runtime.agent ?? view.task.agent);
         if (!asked && view.status !== "dispatched" && view.status !== "in_progress") continue;
         // Its window is on the other computer.
         if (heldElsewhere(view.runtime)) continue;
@@ -2482,9 +2482,9 @@ export class RunManager extends EventEmitter {
     if (carded) await this.closeCards(w.key, w.task);
   }
 
-  /** Whether a task waits for the answer to a question of its chat's Terminal window. */
-  private asksInWindow(view: TaskView | undefined): boolean {
-    return view?.status === "blocked" && view.runtime.issues.some((i) => !i.state && i.title.startsWith(WINDOW_ASKS));
+  /** Whether a task waits for the answer to a question of this chat's Terminal window, on this computer. */
+  private asksInWindow(view: TaskView | undefined, agent: string): boolean {
+    return view?.status === "blocked" && view.runtime.agent === agent && !heldElsewhere(view.runtime) && view.runtime.issues.some((i) => !i.state && i.title.startsWith(WINDOW_ASKS));
   }
 
   /** The window that asked is gone, so nobody can answer: its card is closed, and the task waits with why. */
@@ -2640,7 +2640,7 @@ export class RunManager extends EventEmitter {
         const view = this.manager.context(key).board.byId.get(w.task);
         if (view?.status === "dispatched" || view?.status === "in_progress") {
           await this.manager.addEvent(key, { type: "blocked", task: w.task, agent, reason: `Its window was closed from the tracker before it reported. ${WINDOW_GONE}` }, "runner");
-        } else if (this.asksInWindow(view)) {
+        } else if (this.asksInWindow(view, agent)) {
           await this.askedAndGone(key, w.task, agent, `Its window was closed from the tracker before its question was answered. ${WINDOW_GONE}`);
         }
       } catch {
@@ -3005,7 +3005,7 @@ export class RunManager extends EventEmitter {
         // window asked something: a finished, approved or parked task keeps its status.
         const view = this.manager.context(key).board.byId.get(task);
         const reason = note ? clip(note, 1000) : STOPPED_BY_PERSON;
-        if (this.asksInWindow(view)) return this.askedAndGone(key, task, agent, reason);
+        if (this.asksInWindow(view, agent)) return this.askedAndGone(key, task, agent, reason);
         if (view?.status !== "dispatched" && view?.status !== "in_progress") return undefined;
         return this.manager.addEvent(key, { type: "blocked", task, agent, reason }, "runner").then(() => undefined);
       })
