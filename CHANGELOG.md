@@ -47,6 +47,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Phone: **Stop everything, stopping one task and your answers no longer wait for another command.** When you opened a chat's window from the phone and macOS asked at the computer whether the app may control Terminal, everything you sent after it waited up to 90 seconds and was then refused as too late. `docs/cloud/protocol.md`
 - Cloud: **a task no longer begins on two computers when the connection is lost at the wrong moment.** The Mac that manages a project now tells the hub first that a task begins. While it cannot, new tasks wait, their cards say why, and they go on by themselves once the connection is back. What runs is not stopped, what you start yourself begins at once, and a project that is on one Mac only works without the hub as before.
 - **Code under an item of a list is shown in a box of its own**, in the manager's answers and a chat's messages. Until now its marks and lines stood in the item as plain words. The list goes on with its numbers.
 - **A chat's report is read whole when its words have code marks in them.** Three backticks in a summary cut the report there: it could not be read, and the task waited for you without a reason. A report that is really cut or broken still says why.
