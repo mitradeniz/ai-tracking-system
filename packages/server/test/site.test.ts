@@ -177,6 +177,9 @@ describe.skipIf(process.platform === "win32")("the website", () => {
     expect(build("--publish").status).toBe(0);
     expect(read("robots.txt")).toBe("User-agent: *\nAllow: /\n\nSitemap: https://aitrackingsystem.com/sitemap.xml\n");
     expect([...read("sitemap.xml").matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1])).toEqual(KEYS.map((k) => `https://aitrackingsystem.com/${folder(k)}`));
+    const headers = read("_headers").split("\n");
+    expect(headers[0]).toBe("/*");
+    for (const h of ["Strict-Transport-Security: max-age=31536000", "Content-Security-Policy: frame-ancestors 'none'", "X-Frame-Options: DENY"]) expect(headers).toContain(`  ${h}`);
     const lost = read("404.html");
     expect(lost).toContain('<meta name="robots" content="noindex">');
     expect(lost).not.toMatch(/<script|<style|style="/i);

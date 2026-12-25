@@ -31,7 +31,7 @@ the encryption in the middle is real (the browser's own AES-256-GCM, with a key 
 The eye is cut out of `docs/images/logo.svg` by the place of its paths; the build stops if that drawing has another number of them.
 
 Everything in `site/dist` goes on the server as it is. Beside the pages there are `robots.txt`, `sitemap.xml`, and `404.html`, which the server
-has to be told to use for an address that is not there. The build with `--publish` links to `tr/`, the other one to `tr/index.html`, so that it opens from the disk too.
+has to be told to use for an address that is not there. `_headers` is for Cloudflare Pages, which sends what is in it with every page (always HTTPS, and no other site may show the page inside its own) and does not serve the file itself. The build with `--publish` links to `tr/`, the other one to `tr/index.html`, so that it opens from the disk too.
 
 The languages beside English and Turkish were translated by an AI and not read by a native speaker yet. The apps and the guides are in English and Turkish only, and those pages say so.
 Arabic runs from right to left, and the page is mirrored for it. A visitor picks the language in the menu; the page does not guess one.
@@ -46,7 +46,7 @@ Publish only when the person asked for it.
 1. On an up-to-date `cloud`: `npx vitest run packages/server/test/site.test.ts`, then `node site/build.mjs --publish`. Note the commit.
 2. Zip what is **in** `site/dist`, so that `index.html` is at the top: `cd site/dist && zip -qrX ../../site.zip . -x '.*'` (do not commit the zip).
 3. In the Cloudflare dashboard, signed in by the person: Workers & Pages → `aitrackingsystem` → Create deployment → Production → the zip → Save and deploy.
-4. Wait a minute or two until it is everywhere, then compare every file at https://aitrackingsystem.com with `site/dist`, ask for an address that is not there (404), and open the pages in a browser with nothing cached.
+4. Wait a minute or two until it is everywhere, then compare every file but `_headers` at https://aitrackingsystem.com with `site/dist`, see that `curl -sI https://aitrackingsystem.com/` has the lines of `_headers`, ask for an address that is not there (404), and open the pages in a browser with nothing cached.
 
 **Back to the version before:** in the same project, under All deployments, the menu of the older one → Rollback to this deployment. Do not delete old deployments. The commit of each is in [PROGRESS.md](../docs/cloud/PROGRESS.md); building that commit gives the same files again.
 
