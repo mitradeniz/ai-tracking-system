@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { detectProviders } from "../src/runners/env.ts";
 import { lastModel, ModelsSeen } from "../src/runners/models.ts";
 import { PROVIDER_INFO, OutputParser } from "../src/runners/providers.ts";
 
@@ -13,6 +14,10 @@ beforeEach(async () => {
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 const seen = () => new ModelsSeen(path.join(dir, "models.json"));
 const line = (o: object) => JSON.stringify(o) + "\n";
+
+it("the tests ask no AI program of this computer for its models", async () => {
+  for (const p of await detectProviders(true)) expect(p, p.id).toMatchObject({ path: null, version: null, models: PROVIDER_INFO[p.id].models });
+});
 
 describe("the model a conversation runs", () => {
   it("reads the last answer's model, also behind a long tool result", async () => {
