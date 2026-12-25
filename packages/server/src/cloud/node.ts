@@ -572,7 +572,13 @@ export class HubClient {
   async devices(): Promise<HubDevice[]> {
     const { devices } = await this.call<{ devices?: HubDevice[] }>("GET", "v1/devices");
     const out: HubDevice[] = [];
-    for (const d of devices ?? []) if (validJwk(d?.jwk)) out.push({ ...d, kid: await deviceId(d.jwk) });
+    for (const d of devices ?? []) {
+      if (!validJwk(d?.jwk)) continue;
+      const { online, seenAt, pairUntil, ...rest } = d;
+      // Never later than now: the hub's clock is told in whole seconds.
+      const at = Number.isSafeInteger(seenAt) && seenAt! > 0 ? Math.min(this.hereAt(seenAt!), Date.now()) : undefined;
+      out.push({ ...rest, kid: await deviceId(d.jwk), ...(Number.isSafeInteger(pairUntil) && pairUntil! > 0 && { pairUntil: this.hereAt(pairUntil!) }), ...(typeof online === "boolean" && { online, ...(!online && at !== undefined && { seenAt: at }) }) });
+    }
     return out;
   }
 

@@ -117,7 +117,9 @@ describe.skipIf(!go)("a project that a computer manages which is not trusted her
     expect(told).toBeGreaterThan(0);
     expect(await lead()).toMatchObject({ untrusted: true, name: "Old Mac" });
     // It is on the hub as before: what the question before it says is so.
-    expect((await screen()).devices).toContainEqual({ kid: old.kid, name: "Old Mac", kind: "node", state: "active" });
+    const listed = (await screen()).devices!.find((d) => d.kid === old.kid);
+    expect(listed).toMatchObject({ name: "Old Mac", kind: "node", state: "active" });
+    expect(listed).not.toHaveProperty("trusted");
 
     // This computer wants it now, and does not get it: nothing starts here, and a task is not sent from here.
     await ask("POST", "/api/cloud/settings", { lead: "first" });

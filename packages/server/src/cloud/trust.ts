@@ -49,6 +49,12 @@ export interface HubDevice {
   enc?: Envelope;
   approval?: Envelope;
   revocation?: Envelope;
+  /** Whether it is connected to the hub now; missing from a hub that does not say it yet. Only for showing, like "seenAt". */
+  online?: boolean;
+  /** When the hub saw it last, for one that is not connected: in milliseconds, by this computer's clock (HubClient.devices). */
+  seenAt?: number;
+  /** While it waits: until when the hub lets it be approved, by this computer's clock too. */
+  pairUntil?: number;
 }
 
 /**

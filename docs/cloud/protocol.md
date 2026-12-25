@@ -869,7 +869,7 @@ device taken out meanwhile gets none.
 | `POST /auth/challenge` | active device | `{kid}` → `{challenge}` (1 minute) |
 | `POST /auth/session` | active device | `{envelope}` of type `auth` for the hub's id with `{challenge}` → `{token, exp}` |
 | `DELETE /auth/session` | session | sign out: its streams end too |
-| `GET /devices` | session | the registry, with the approval and revocation envelopes that [it keeps](#what-the-hub-keeps) and who approved each device (`approvedBy`, the hub's word) |
+| `GET /devices` | session | the registry, with the approval and revocation envelopes that [it keeps](#what-the-hub-keeps) and who approved each device (`approvedBy`, the hub's word). Of active devices also [whether they are connected](#who-is-connected): `online`, `seenAt` |
 | `POST /devices/approve` | session | `{envelope}` of type `device.trust` signed by the session's device; must match the key, kind and strength that registered; at most 4 KB, with a name of at most 80 characters. 403 unless the signer is a computer or has a strong key; `507` when [too many devices](#what-the-hub-keeps) are in |
 | `POST /devices/revoke` | session | `{envelope}` of type `device.revoke`, at most 4 KB. 403 unless the signer is a computer, has a strong key or names itself; 409 when no active device, or none that may approve others, would be left. → `{kid, state, revoked: [ids]}`: those it let in go with it, each with a `device` event of its own that carries this envelope. For a device that is out already nobody goes (`revoked: []`): the others are told, and the hub keeps this envelope only when it has none for that device, or one whose signer was taken out since. Commands of the devices that go, and those that wait for them, are deleted |
 | `GET /projects`, `PUT /projects/{id}` | session | list; create or rename `{name}` (`id`: `[a-z0-9][a-z0-9-]{0,63}`, the plan's `project.id`); `507` past 200 projects ([some make room](#what-the-hub-keeps)), or 100 made by this device |
@@ -887,6 +887,27 @@ device taken out meanwhile gets none.
 | `GET /commands/{jti}` | sender or target | `waiting`, `delivered`, `done` with its result |
 | `POST /commands/{jti}/result` | target | `{record}`: a `result` record, once |
 | `GET /stream?projects=a,b&after=a:12,b:40` | session | server-sent events (below) |
+
+### Who is connected
+
+`GET /devices` says it of each active device, and only there: to a signed-in device that is approved, to nobody else.
+
+| field | |
+|-------|--|
+| `online` | `true` while the device has a [stream](#stream) open |
+| `seenAt` | when the hub saw it last, in milliseconds by the hub's clock: its last request, or the end of its stream. Only when `online` is `false`; missing when the hub has not seen it since it notes this |
+
+- **An older hub sends neither.** A device then says nothing about it: a missing `online` is not `false`. For a device that
+  waits for approval or was taken out, a hub never sends them.
+- **It is the hub's word, for showing only.** Nothing is trusted, sent or decided by it. A reader takes a `seenAt` that lies ahead
+  as now, and does not go on calling a device connected when it could not read the list again.
+- **A connection that dies without a word** (a computer that falls asleep, a phone that loses its network) counts as open until the
+  hub's system notices, which can take some minutes.
+- The hub has the times in memory and writes them to `seen.json` in its data folder at most every 10 minutes, and when it
+  stops. After a hub that broke off they may be up to 10 minutes too early. Of a device that was taken out none is kept.
+
+A device that nobody approved in time stays in the list as `pending` with a `pairUntil` that is past, until the hub clears it
+away. The apps show it as run out, not as waiting: it has to register again.
 
 ## What the hub keeps
 

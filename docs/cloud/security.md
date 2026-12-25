@@ -444,7 +444,8 @@ The last six stay: they run only while we build, on our own files, and are not i
 
 ## Not done yet
 
-- **What the hub still sees**: device names, project ids (from the plan's `project.id`), document names,
+- **What the hub still sees**: device names, when each device is connected and was seen last (the approved devices see that too,
+  [nobody else](protocol.md#who-is-connected); it stands in `seen.json` in the hub's folder, one time for each device, no history), project ids (from the plan's `project.id`), document names,
   sizes and times, and that an image went with a command (its size, not what it shows). What the chats on a computer ask
   changes with all they do and goes in steps of 4 KB: a long list of questions still shows as a larger document.
 - **The newest events can be held back.** A hub that leaves out one in the middle is found out

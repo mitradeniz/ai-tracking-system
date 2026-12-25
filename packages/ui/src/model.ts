@@ -1,6 +1,6 @@
 import type { Agent, AwayWait, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
 import { modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
-import type { ChatRunner, CloudView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, PlanQuestion, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
+import type { ChatRunner, CloudDevice, CloudView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, PlanQuestion, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
 export interface Model {
@@ -313,6 +313,29 @@ export function cloudNotes(view: CloudView, t: T, lang: string): { state?: strin
   const why = say(view.problem, view.error);
   const old = view.listedAt ? t("cloud_listOld", { time: formatTime(view.listedAt, lang) }) : t("cloud_listNone");
   return { ...(state && { state }), list: why && why !== state ? `${why} ${old}` : old };
+}
+
+/** Whether a device that was not approved in time has to register again: the hub keeps it in its list for a while. */
+export const ranOut = (d: CloudDevice, now: number): boolean => d.state === "pending" && d.pairUntil !== undefined && d.pairUntil <= now;
+
+/**
+ * Whether a device is connected, or when it was seen last. "old": the time of the list when the hub did not give a newer
+ * one: who was connected then was seen then. Null when the hub does not say it (an older one), or for a device that is not in.
+ */
+export function seenNote(d: CloudDevice, t: T, lang: string, now: number, old?: string): { on: boolean; text: string } | null {
+  if (d.state !== "active" || d.online === undefined) return null;
+  if (d.online && !old) return { on: true, text: t("cloud_seen_on") };
+  const at = d.online ? Date.parse(old!) : d.seenAt;
+  const minutes = at === undefined ? 0 : Math.floor((now - at) / 60_000);
+  const time =
+    at === undefined
+      ? t("cloud_seen_unknown")
+      : minutes < 1
+        ? t("cloud_seen_now")
+        : minutes < 60
+          ? new Intl.RelativeTimeFormat(lang === "tr" ? "tr-TR" : "en-US").format(-minutes, "minute")
+          : formatTime(new Date(at).toISOString(), lang);
+  return { on: false, text: t("cloud_seen_at", { time }) };
 }
 
 /** What the cloud screen says while this computer waits for approval: how long the hub still keeps its registration, or that it has run out and what to do. */

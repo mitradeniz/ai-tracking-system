@@ -39,6 +39,18 @@ export interface DeviceView {
   strong?: boolean;
   /** The ids of the devices that go with it when this computer revokes it on the hub: they were let in through it. */
   with?: string[];
+  /**
+   * Whether another device that is in was connected to the hub when the list was read ("listedAt"), and when it was seen
+   * last, in milliseconds, if it was not. By the hub's word, for showing only. Both are missing with a hub that does not
+   * say it yet; "seenAt" alone when the hub has not seen it since it notes that.
+   */
+  online?: boolean;
+  seenAt?: number;
+  /**
+   * For one that waits for approval: until when that is possible, in milliseconds by this computer's clock. Past: its
+   * registration has run out, and it has to register again. Missing when the hub does not say it.
+   */
+  pairUntil?: number;
 }
 
 export interface CloudView {
@@ -334,7 +346,7 @@ export class CloudAdmin {
       const strangers = node.strangers();
       if (strangers.length) view.strangers = strangers;
     }
-    view.devices = listed.map((d) => ({ kid: d.kid, name: plainName(d.name), kind: plainName(d.kind) as DeviceKind, state: plainName(d.state), ...(d.strong && { strong: true }), ...(d.kid === view.kid && { me: true }), ...trustedAs(d.kid) }));
+    view.devices = listed.map((d) => ({ kid: d.kid, name: plainName(d.name), kind: plainName(d.kind) as DeviceKind, state: plainName(d.state), ...(d.strong && { strong: true }), ...(d.kid === view.kid ? { me: true } : d.state === "active" && d.online !== undefined && { online: d.online, ...(d.seenAt !== undefined && { seenAt: d.seenAt }) }), ...(d.state === "pending" && d.pairUntil !== undefined && { pairUntil: d.pairUntil }), ...trustedAs(d.kid) }));
     // Trusted here, and the hub does not list it: shown, so the person can take it out.
     for (const t of trust.list()) if (!listed.some((d) => d.kid === t.kid)) view.devices.push({ kid: t.kid, name: t.name, kind: t.kind ?? "app", state: "unlisted", ...trustedAs(t.kid) });
     // Without the hub's list, by who let them in here.
