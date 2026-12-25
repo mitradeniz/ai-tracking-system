@@ -37,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.mapSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +61,7 @@ import com.aitrackingsystem.shared.Notice
 import com.aitrackingsystem.shared.KeyPlaces
 import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.REFRESH
+import com.aitrackingsystem.shared.ProjectView
 import com.aitrackingsystem.shared.Reader
 import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.Say
@@ -69,7 +71,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
-enum class Place { Home, Projects, Project, Task, Info, Chat, Settings }
+enum class Place { Home, Projects, Project, Task, Info, Access, Chat, Settings }
 
 /**
  * The app: pairing with a computer, then the eye with the projects on one side and the manager on the other.
@@ -164,19 +166,30 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
     if (stopping.isNotEmpty()) StopSheet(state, stopping, { stopping = emptyList() }) { scope.launch { model.stopAll(it) } }
     SystemBack(way.size > 1) { back() }
     // The one that was opened last, else the first: the manager's screen is always some project's.
-    val project = state.projects.find { it.id == state.selected } ?: state.projects.firstOrNull()
+    // Kept when the system ends the app: what was half written is found again where it was.
+    var last by rememberSaveable { mutableStateOf<String?>(null) }
+    val project = state.projects.find { it.id == (state.selected ?: last) } ?: state.projects.firstOrNull()
+    LaunchedEffect(state.selected) { state.selected?.let { last = it } }
+    // Whoever writes stays with that project, also when the hub names another one first the next time.
+    LaunchedEffect(here, project?.id) { if (here == Place.Chat && state.selected == null) project?.let { if (last == null || last == it.id) model.select(it.id) } }
+    // A project's page stays as it was while something of it is open, and is new for whoever comes from the list.
+    val pages = rememberSaveableStateHolder()
+    LaunchedEffect(Place.Project in way) { if (Place.Project !in way) state.projects.forEach { pages.removeState(it.id) } }
+    @Composable
+    fun page(p: ProjectView) = pages.SaveableStateProvider(p.id) { ProjectScreen(p, state, desk) }
     Column(Modifier.fillMaxSize()) {
         if (state.away != null && here != Place.Home) AwayLine(state)
         Box(Modifier.weight(1f)) {
             when (here) {
                 Place.Home -> HomeScreen(state, desk) { given.alerts?.let { a -> AskAlerts(a, settings) { go(Place.Settings) } } }
                 Place.Projects -> ProjectsScreen(state, desk)
-                Place.Project -> if (project != null) ProjectScreen(project, state, desk) else ProjectsScreen(state, desk)
+                Place.Project -> if (project != null) page(project) else ProjectsScreen(state, desk)
                 // A task that is no longer on the board leaves its place to the board.
                 Place.Task -> project?.board?.tasks?.find { it.id == task }.let { t ->
-                    if (project == null) ProjectsScreen(state, desk) else if (t == null) ProjectScreen(project, state, desk) else key(t.id) { TaskScreen(project, t, state, desk) }
+                    if (project == null) ProjectsScreen(state, desk) else if (t == null) page(project) else key(t.id) { TaskScreen(project, t, state, desk) }
                 }
                 Place.Info -> if (project != null) InfoScreen(project, state, desk) else ProjectsScreen(state, desk)
+                Place.Access -> if (project != null) AccessScreen(project, state, desk) else ProjectsScreen(state, desk)
                 Place.Chat -> ChatScreen(project, state, model, talk)
                 Place.Settings -> SettingsScreen(state, model, settings, given.onLeft, given.alerts, given.keys) { back() }
             }
@@ -193,6 +206,9 @@ private fun AwayLine(state: UiState) = Row(Modifier.fillMaxWidth().background(Lo
     Small(if (seen == null) stringResource(Res.string.away_line_never) else stringResource(Res.string.away_line, clockText(seen)), color = Look.current.colors.strong)
 }
 
+/** The screens that belong to the projects' side of the bar. */
+private val OF_PROJECTS = setOf(Place.Projects, Place.Project, Place.Task, Place.Info, Place.Access)
+
 /** Projects, the eye, the manager. Its words grow with the phone's type size only a little, as bars do; they are short. */
 @Composable
 private fun Dock(state: UiState, here: Place, go: (Place) -> Unit) {
@@ -200,12 +216,12 @@ private fun Dock(state: UiState, here: Place, go: (Place) -> Unit) {
     CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f))) {
         HorizontalDivider(color = Look.current.colors.line)
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Tab(Icons.Projects, stringResource(Res.string.nav_projects), here in setOf(Place.Projects, Place.Project, Place.Task, Place.Info)) { go(Place.Projects) }
+            Tab(Icons.Projects, stringResource(Res.string.nav_projects), here in OF_PROJECTS) { go(Place.Projects) }
             Box(Modifier.weight(1f), Alignment.Center) {
                 val says = stringResource(Res.string.nav_eye)
                 Box(Modifier.clip(CircleShape).selectable(here == Place.Home, role = Role.Tab) { go(Place.Home) }.semantics { contentDescription = says }) {
                     val gaze = when (here) {
-                        Place.Projects, Place.Project, Place.Task, Place.Info -> EyeGaze.Left
+                        in OF_PROJECTS -> EyeGaze.Left
                         Place.Chat -> EyeGaze.Right
                         else -> EyeGaze.Up
                     }

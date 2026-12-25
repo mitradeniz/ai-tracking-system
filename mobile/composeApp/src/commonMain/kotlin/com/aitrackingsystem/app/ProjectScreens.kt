@@ -1,41 +1,76 @@
 package com.aitrackingsystem.app
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.BoardTask
+import com.aitrackingsystem.shared.Progress
 import com.aitrackingsystem.shared.ProjectView
 import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.UiState
+import com.aitrackingsystem.shared.Waiting
+import com.aitrackingsystem.shared.WaitingKind
+import com.aitrackingsystem.shared.barWidths
+import com.aitrackingsystem.shared.epochMs
+import com.aitrackingsystem.shared.lastDone
+import com.aitrackingsystem.shared.nextUp
+import com.aitrackingsystem.shared.progressOf
+import com.aitrackingsystem.shared.progressPart
 import com.aitrackingsystem.shared.ringOf
+import com.aitrackingsystem.shared.talksOf
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 fun ProjectView.ring() = ringOf(board?.tasks.orEmpty(), board?.needsPerson.orEmpty())
 
-@Composable
-private fun ProjectView.eye(state: UiState) = if (state.away != null || on == false) EyeMood.Closed else if (manager?.running == true) EyeMood.Busy else EyeMood.Watching
+/** How far it is; null: no board of it has come yet. */
+fun ProjectView.progress(): Progress? = board?.let { progressOf(it.tasks, it.needsPerson.orEmpty()) }
+
+fun ProjectView.eye(state: UiState) = if (state.away != null || on == false) EyeMood.Closed else if (manager?.running == true) EyeMood.Busy else EyeMood.Watching
 
 /** What is shown may not be how it is: its computer cannot be reached, or has written nothing for a day. */
 @Composable
@@ -52,20 +87,39 @@ fun BoardAge(view: ProjectView, state: UiState) {
     if (view.board?.newer == true) Small(stringResource(Res.string.board_newer), color = c.warn)
 }
 
-/** "3 done, 1 running, 2 tasks wait for you". */
+/** "22 left · 1 task waits for you": what is left, and what of it matters most now. */
 @Composable
-private fun ProjectView.line(state: UiState): String {
-    val ring = ring()
-    if (board == null) return stringResource(Res.string.project_no_board)
-    val you = ring.count { it == RingPart.You }
-    val bad = ring.count { it == RingPart.Bad }
-    val run = ring.count { it == RingPart.Run }
-    if (eye(state) == EyeMood.Busy && you + bad == 0) return stringResource(Res.string.eye_looking) + ", " + if (run > 0) pluralStringResource(Res.plurals.home_running, run, run) else stringResource(Res.string.home_none_running)
-    return listOfNotNull(
-        stringResource(Res.string.project_line, ring.count { it == RingPart.Done }, run),
-        if (you > 0) pluralStringResource(Res.plurals.eye_you, you, you) else null,
-        if (bad > 0) pluralStringResource(Res.plurals.eye_bad, bad, bad) else null,
-    ).joinToString(", ")
+private fun leftWords(p: Progress): AnnotatedString {
+    val c = Look.current.colors
+    val strong = SpanStyle(c.strong, fontWeight = FontWeight.Medium)
+    val words = listOfNotNull(
+        (if (p.left == 0) stringResource(Res.string.progress_all) else stringResource(Res.string.progress_left, p.left)) to null,
+        if (p.you > 0) pluralStringResource(Res.plurals.eye_you, p.you, p.you) to strong else null,
+        if (p.bad > 0) pluralStringResource(Res.plurals.eye_bad, p.bad, p.bad) to SpanStyle(c.bad) else null,
+        if (p.run > 0) stringResource(Res.string.progress_running, p.run) to null else null,
+        if (p.left > 0 && p.run + p.you + p.bad == 0) stringResource(Res.string.progress_still) to null else null,
+    )
+    return buildAnnotatedString {
+        words.forEachIndexed { i, (text, style) ->
+            if (i > 0) append(" · ")
+            if (style == null) append(text) else withStyle(style) { append(text) }
+        }
+    }
+}
+
+/** "85% · 1 task waits for you", for a line of its own in a list. */
+@Composable
+fun ProjectView.shortly(): String {
+    val p = progress() ?: return stringResource(Res.string.project_no_board)
+    if (p.total == 0) return stringResource(Res.string.progress_none)
+    val then = when {
+        p.left == 0 -> stringResource(Res.string.progress_all)
+        p.you > 0 -> pluralStringResource(Res.plurals.eye_you, p.you, p.you)
+        p.bad > 0 -> pluralStringResource(Res.plurals.eye_bad, p.bad, p.bad)
+        p.run > 0 -> stringResource(Res.string.progress_running, p.run)
+        else -> stringResource(Res.string.progress_still)
+    }
+    return stringResource(Res.string.progress_percent, p.percent) + " · " + then
 }
 
 @Composable
@@ -79,29 +133,53 @@ fun ProjectsScreen(state: UiState, desk: Desk) = Scrolling(gap = 14) {
         Text(stringResource(Res.string.home_no_projects_hint))
     }
     for (p in state.projects) Panel(Modifier.clickable { desk.phone.select(p.id); desk.go(Place.Project) }) {
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Eye(p.ring().ifEmpty { listOf(RingPart.Wait) }, p.eye(state), 84.dp, gaze = EyeGaze.Right, spoken = false)
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        val eye = @Composable { ProjectEye(p.progress(), p.eye(state), 84.dp, gaze = EyeGaze.Right) }
+        // In large type the rest gets the whole width, below the eye and the name.
+        if (wide) Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            eye()
+            Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
                 Title(p.shownName(), 17.sp)
-                Text(p.line(state))
-                p.computerName?.let { Small(stringResource(Res.string.project_managed, it)) }
-                if (p.stale(state) || p.board?.newer == true) BoardAge(p, state)
+                Facts(p, state)
             }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                eye()
+                Title(p.shownName(), 17.sp, Modifier.weight(1f))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { Facts(p, state) }
         }
     }
-    if (state.projects.isNotEmpty()) Legend(state.ring())
+    if (state.projects.any { it.progress()?.let { p -> p.total > 0 } == true }) Legend()
+}
+
+/** What a project's card says below its name. */
+@Composable
+private fun Facts(p: ProjectView, state: UiState) {
+    val progress = p.progress()
+    if (progress == null || progress.total == 0) Text(progressWords(progress))
+    else {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(Res.string.progress_percent, progress.percent), Modifier.alignByBaseline(), color = Look.current.colors.strong, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 1.15.em)
+            Text(pluralStringResource(Res.plurals.progress_of, progress.total, progress.done, progress.total), Modifier.alignByBaseline())
+        }
+        Text(leftWords(progress), color = Look.current.colors.soft, fontSize = 13.sp)
+    }
+    val busy = if (p.eye(state) == EyeMood.Busy) stringResource(Res.string.eye_looking) else null
+    val by = p.computerName?.let { stringResource(Res.string.project_managed, it) }
+    if (busy != null || by != null) Small(listOfNotNull(busy, by).joinToString(" · "))
+    if (p.stale(state) || p.board?.newer == true) BoardAge(p, state)
 }
 
 /** What the ring's colours say. */
 @Composable
-private fun Legend(ring: List<RingPart>) {
+private fun Legend() {
     val c = Look.current.colors
-    val marks = listOfNotNull(RingPart.You to c.ringYou, RingPart.Run to c.ringRun, RingPart.Done to c.ringDone, RingPart.Wait to c.ringWait, if (RingPart.Bad in ring) RingPart.Bad to c.bad else null)
-    Pairs(marks.size) { i, m ->
-        val (part, color) = marks[i]
-        Row(m, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            Box(Modifier.size(18.dp, if (part == RingPart.You) 7.dp else 3.dp).background(color, CircleShape))
-            Small(stringResource(partName(part)))
+    FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(4.dp)) {
+        for ((color, name) in listOf(c.barDone to Res.string.group_done, c.barRun to Res.string.group_run, c.barLeft to Res.string.progress_open)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(18.dp, 5.dp).background(color, CircleShape))
+                Small(stringResource(name))
+            }
         }
     }
 }
@@ -110,59 +188,206 @@ private fun Legend(ring: List<RingPart>) {
 @Composable
 fun ProjectView.shownName(): String = name.ifEmpty { stringResource(Res.string.project_unopened) }
 
+/** What the manager of this project does now. */
+@Composable
+fun ProjectView.managerWords(state: UiState): String = stringResource(
+    when {
+        state.away != null -> Res.string.away_title
+        manager?.running == true && talksOf(manager!!).any { it.canStop } -> Res.string.chat_reading
+        manager?.running == true -> Res.string.chat_looking
+        manager?.enabled == true -> Res.string.chat_watching
+        else -> Res.string.chat_off
+    },
+)
+
+/** How many tasks of a part that is shortened stand there at once. */
+private const val NEXT_SHOWN = 2
+private const val DONE_SHOWN = 5
+private const val DONE_MORE = 20
+
 @Composable
 fun ProjectScreen(view: ProjectView, state: UiState, desk: Desk) = Scrolling {
-    BackTo(stringResource(Res.string.nav_projects)) { desk.go(Place.Projects) }
-    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Eye(view.ring().ifEmpty { listOf(RingPart.Wait) }, view.eye(state), 116.dp, gaze = EyeGaze.Down, spoken = false)
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Title(view.shownName(), 22.sp)
-            Text(view.line(state))
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        BackTo(stringResource(Res.string.nav_projects)) { desk.go(Place.Projects) }
+        More(view, state, desk)
+    }
+    val progress = view.progress()
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        ProjectEye(progress, view.eye(state), 64.dp, gaze = EyeGaze.Down)
+        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+            Title(view.shownName(), 21.sp)
+            Small(stringResource(Res.string.nav_manager) + " · " + view.managerWords(state))
         }
     }
     BoardAge(view, state)
-    val parts = view.ring()
-    for (part in listOf(RingPart.You, RingPart.Bad, RingPart.Run, RingPart.Wait, RingPart.Done)) {
-        val tasks = view.board?.tasks.orEmpty().filterIndexed { i, _ -> parts[i] == part }
-        if (tasks.isNotEmpty()) Group(part, view, tasks) { desk.open(view.id, it.id) }
+    if (progress == null || progress.total == 0) return@Scrolling Text(progressWords(progress), color = Look.current.colors.strong)
+    HowFar(progress)
+    val board = view.board ?: return@Scrolling
+    val parts = board.needsPerson.orEmpty().let { needs -> board.tasks.groupBy { progressPart(it, needs) } }
+    val open = { t: BoardTask -> desk.open(view.id, t.id) }
+    for (t in parts[RingPart.You].orEmpty()) Card(RingPart.You, t, board.waiting?.find { it.task == t.id }, open)
+    for (t in parts[RingPart.Bad].orEmpty()) Card(RingPart.Bad, t, null, open)
+    parts[RingPart.Run]?.let { Group(RingPart.Run, it.size) { Rows(it, open) { t -> board.chat(t.agent) } } }
+    parts[RingPart.Wait]?.let { all ->
+        // One more is as long as the button that would show it.
+        val short = all.size > NEXT_SHOWN + 1
+        var whole by rememberSaveable(view.id) { mutableStateOf(false) }
+        Group(RingPart.Wait, all.size) {
+            Rows(nextUp(all).take(if (short && !whole) NEXT_SHOWN else all.size), open) { board.chat(it.agent) }
+            if (short) RowButton(if (whole) stringResource(Res.string.tasks_fewer) else pluralStringResource(Res.plurals.tasks_more, all.size - NEXT_SHOWN, all.size - NEXT_SHOWN)) { whole = !whole }
+        }
     }
-    AccessPanel(view, state, desk)
-    LineButton(stringResource(Res.string.info_title), Modifier.fillMaxWidth()) { desk.go(Place.Info) }
-    LineButton(stringResource(Res.string.project_talk), Modifier.fillMaxWidth()) { desk.go(Place.Chat) }
-    LineButton(stringResource(Res.string.project_stop_all), Modifier.fillMaxWidth(), enabled = state.reaches(view.id), ink = Look.current.colors.bad) { desk.stop(listOf(view.id)) }
+    parts[RingPart.Done]?.let { DoneTasks(view.id, it, open) }
 }
 
+/** The percentage, what it comes from, and the same as a bar with a word for each of its colours. */
 @Composable
-private fun Group(part: RingPart, view: ProjectView, tasks: List<BoardTask>, open: (BoardTask) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    Small(stringResource(partName(part)), Modifier.semantics { heading() })
+private fun HowFar(p: Progress) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
     val c = Look.current.colors
-    Panel(edge = if (part == RingPart.You) c.warn else if (part == RingPart.Bad) c.bad else c.line, padding = PaddingValues(0.dp), gap = 0) {
-        tasks.forEachIndexed { i, t ->
-            if (i > 0) HorizontalDivider(color = c.line)
-            TaskRow(t, view.board?.chat(t.agent)) { open(t) }
+    val much = @Composable { m: Modifier -> Text(stringResource(Res.string.progress_percent, p.percent), m, color = c.strong, fontSize = if (wide) 56.sp else 40.sp, fontWeight = FontWeight.Bold, lineHeight = 1.em, maxLines = 1) }
+    val counts = @Composable { m: Modifier, align: TextAlign ->
+        Column(m) {
+            Text(pluralStringResource(Res.plurals.progress_done_of, p.total, p.done, p.total), Modifier.fillMaxWidth(), color = c.strong, fontWeight = FontWeight.Medium, textAlign = align)
+            Small(if (p.left == 0) stringResource(Res.string.progress_all) else pluralStringResource(Res.plurals.progress_tasks_left, p.left, p.left), Modifier.fillMaxWidth(), align = align)
+        }
+    }
+    if (wide) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.Bottom) {
+        much(Modifier)
+        counts(Modifier.weight(1f), TextAlign.End)
+    } else {
+        much(Modifier)
+        counts(Modifier, TextAlign.Start)
+    }
+    val parts = p.parts()
+    fun color(part: RingPart) = when (part) {
+        RingPart.Done -> c.barDone
+        RingPart.Run -> c.barRun
+        RingPart.You -> c.barYou
+        RingPart.Bad -> c.bad
+        RingPart.Wait -> c.barLeft
+    }
+    // Silent for a screen reader: the words around it say all of it.
+    Canvas(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape)) {
+        val gap = 2.dp.toPx()
+        var x = 0f
+        barWidths(parts.map { it.second }, size.width - gap * (parts.size - 1), 4.dp.toPx()).forEachIndexed { i, w ->
+            drawRect(color(parts[i].first), Offset(x, 0f), Size(w, size.height))
+            x += w + gap
+        }
+    }
+    FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Arrangement.spacedBy(2.dp)) {
+        for ((part, n) in parts) if (part != RingPart.Done) {
+            val words = when (part) {
+                RingPart.Run -> stringResource(Res.string.progress_running, n)
+                RingPart.You -> pluralStringResource(Res.plurals.progress_you, n, n)
+                RingPart.Bad -> stringResource(Res.string.progress_bad, n)
+                else -> stringResource(Res.string.progress_next, n)
+            }
+            val ink = when (part) { RingPart.You -> c.barYou; RingPart.Bad -> c.bad; else -> c.strong }
+            val at = words.indexOf(n.toString())
+            Text(buildAnnotatedString {
+                append(words)
+                if (at >= 0) addStyle(SpanStyle(ink, fontWeight = FontWeight.Bold), at, at + n.toString().length)
+            }, color = c.soft, fontSize = 13.sp)
         }
     }
 }
 
-/** One line; in large type the number and the chat stand above the title. */
+/** What is about the project itself, behind the three dots. */
 @Composable
-private fun TaskRow(t: BoardTask, who: String?, open: () -> Unit) {
-    val title = @Composable { m: Modifier ->
-        Column(m, Arrangement.spacedBy(2.dp)) {
-            Text(t.title, color = Look.current.colors.strong)
-            t.away.firstOrNull()?.let { a ->
-                val why = awayText(a, short = true)
-                Small(if (t.away.size == 1) why else pluralStringResource(Res.plurals.elsewhere_more, t.away.size - 1, why, t.away.size - 1))
-            }
+private fun More(view: ProjectView, state: UiState, desk: Desk) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    fun pick(what: () -> Unit) {
+        open = false
+        what()
+    }
+    IconButton(Icons.More, stringResource(Res.string.project_more)) { open = true }
+    if (open) Sheet({ open = false }) {
+        Title(view.shownName(), 19.sp, align = TextAlign.Center)
+        Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+            LineButton(stringResource(Res.string.info_title), Modifier.fillMaxWidth()) { pick { desk.go(Place.Info) } }
+            LineButton(stringResource(Res.string.access_chats), Modifier.fillMaxWidth()) { pick { desk.go(Place.Access) } }
+            LineButton(stringResource(Res.string.project_stop_all), Modifier.fillMaxWidth(), enabled = state.reaches(view.id), ink = Look.current.colors.bad) { pick { desk.stop(listOf(view.id)) } }
+            PlainButton(stringResource(Res.string.cancel), Modifier.fillMaxWidth()) { open = false }
         }
     }
-    val row = Modifier.fillMaxWidth().clickable(onClick = open).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp)
-    if (wide) Row(row, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        Small(t.id, Modifier.widthIn(min = 40.dp, max = 96.dp))
-        title(Modifier.weight(1f))
-        who?.let { Small(it, Modifier.widthIn(max = 110.dp), align = TextAlign.End) }
-    } else Column(row, Arrangement.spacedBy(4.dp)) {
-        Small(listOfNotNull(t.id, who).joinToString(" · "))
-        title(Modifier)
+}
+
+/** A task that stands still: what it waits for is on its own page, so the whole card goes there. */
+@Composable
+private fun Card(part: RingPart, t: BoardTask, asks: Waiting?, open: (BoardTask) -> Unit) {
+    val c = Look.current.colors
+    val ink = if (part == RingPart.You) c.barYou else c.bad
+    Panel(Modifier.clickable { open(t) }, edge = ink, padding = PaddingValues(14.dp), gap = 6) {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(partName(part)), Modifier.weight(1f), color = ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(t.id, color = ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        }
+        Text(t.title, color = c.strong, fontWeight = FontWeight.Medium)
+        val more = asks?.question ?: t.reason?.let { reasonText(it) }
+        more?.let { Text(it, maxLines = 4, overflow = TextOverflow.Ellipsis) }
+        if (part == RingPart.You) {
+            val answers = asks != null && (asks.kind == WaitingKind.Decision || asks.kind == WaitingKind.Approval)
+            MainButton(stringResource(if (answers) Res.string.task_answer else Res.string.task_open), Modifier.fillMaxWidth()) { open(t) }
+        }
+    }
+}
+
+@Composable
+private fun Group(part: RingPart, count: Int, rows: @Composable ColumnScope.() -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), Arrangement.spacedBy(10.dp)) {
+        Text(stringResource(partName(part)), Modifier.weight(1f).semantics { heading() }, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Small("$count")
+    }
+    Panel(padding = PaddingValues(0.dp), gap = 0, content = rows)
+}
+
+/** Closed: one line. Open: the last few, and older ones when they are asked for. */
+@Composable
+private fun DoneTasks(project: String, tasks: List<BoardTask>, open: (BoardTask) -> Unit) {
+    val c = Look.current.colors
+    var shown by rememberSaveable(project) { mutableIntStateOf(0) }
+    val turn = { shown = if (shown == 0) DONE_SHOWN else 0 }
+    Panel(padding = PaddingValues(0.dp), gap = 0) {
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = turn).semantics {
+                heading()
+                if (shown == 0) expand { turn(); true } else collapse { turn(); true }
+            }.heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+            Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+        ) {
+            Text(stringResource(Res.string.tasks_done), Modifier.weight(1f), color = c.strong, fontWeight = FontWeight.Medium)
+            Text("${tasks.size}", color = c.soft)
+            Icon(if (shown == 0) Icons.Right else Icons.Down, null, Modifier.size(18.dp), tint = c.soft)
+        }
+        if (shown > 0) {
+            HorizontalDivider(color = c.line)
+            Rows(lastDone(tasks).take(shown), open, c.text) { t -> t.at?.let(::epochMs)?.let(::clockText) }
+            if (tasks.size > shown) RowButton(stringResource(Res.string.tasks_older)) { shown += DONE_MORE }
+        }
+    }
+}
+
+/** The last line of a list, that shows more of it. */
+@Composable
+private fun RowButton(text: String, onClick: () -> Unit) {
+    val c = Look.current.colors
+    HorizontalDivider(color = c.line)
+    Box(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 12.dp), Alignment.Center) {
+        Text(text, color = c.strong, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+    }
+}
+
+/** A line for each task: its title, and below that its number with "more": its chat, or when it was done. */
+@Composable
+private fun Rows(tasks: List<BoardTask>, open: (BoardTask) -> Unit, color: Color = Look.current.colors.strong, more: (BoardTask) -> String?) = tasks.forEachIndexed { i, t ->
+    if (i > 0) HorizontalDivider(color = Look.current.colors.line)
+    Column(Modifier.fillMaxWidth().clickable { open(t) }.heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 9.dp), Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
+        Text(t.title, color = color)
+        Small(listOfNotNull(t.id, more(t)).joinToString(" · "))
+        t.away.firstOrNull()?.let { a ->
+            val why = awayText(a, short = true)
+            Small(if (t.away.size == 1) why else pluralStringResource(Res.plurals.elsewhere_more, t.away.size - 1, why, t.away.size - 1))
+        }
     }
 }

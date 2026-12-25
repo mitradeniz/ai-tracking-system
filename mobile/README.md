@@ -54,8 +54,12 @@ What it does now:
   of it are shown.
   Before a device is removed, the settings and the dialog name the devices that go with it, because they were approved through it. This phone can be one of
   them: when it removes the computer that approved it, it has to be paired again. Why it is made so: [the phone's two keys](../docs/cloud/security.md#the-phones-two-keys).
-- **Projects**, each with its own eye and the computer that manages it, and its **board**, grouped by what the
-  tasks do (the hub document `board`). It says when the computer wrote it, in amber when that computer cannot be
+- **Projects**, each with its own eye, whose ring is a bar of how far the project is: done, running, and what is left. Below the name
+  stand the percentage, the tasks done of all (`85%`, `128 / 150 tasks`) and how many are left, with what waits for you or is blocked. The
+  numbers are the desktop app's (`Progress` in `shared/…/Ring.kt`, rounded the same way). A project without a task says so.
+- **A project's page**: the percentage and a bar with every sort of task, then what waits for you, what is blocked, what runs, and the next two
+  tasks with a button for the others. What is done is one closed line: opened, it shows the last five, and older ones when asked. *Project info*,
+  what each chat may do and *Stop all runs* are behind the three dots. It says when the computer wrote it, in amber when that computer cannot be
   reached or the board is older than a day. A computer writes only when something changed.
 - **A task**: how it stands, its questions, what its chat wrote last, writing to the chat, and the buttons
   that the computer names for it (`can`): leave to the manager, look at it later, open its window, stop the chat,
@@ -64,10 +68,10 @@ What it does now:
   up to three such notices stand one below the other: "done" for one does not cover that nothing is known of another. An answer that comes
   later also says when the request was made, and is shown as long as you have asked for nothing else or its "not known" still
   stands; six minutes after the request none is taken any more.
-- **What each chat may do**, on the project's page: read only, edit files or full access, as the computer's board says. *Change* is there only
+- **What each chat may do**, from the project's menu (the three dots): read only, edit files or full access, as the computer's board says. *Change* is there only
   when the computer's `policy.json` names `access.set` ([how](../docs/cloud/protocol.md#a-chats-access)) and this phone has its fingerprint key; a chat run by hand or
   with a command of its own has no such setting. What the chat does now goes on with the old access.
-- **Project info**, from the project's page: technologies and versions, main folders, workflows with the last results on GitHub, and the test, build and check
+- **Project info**, from the same menu: technologies and versions, main folders, workflows with the last results on GitHub, and the test, build and check
   commands, to read only. The date and the computer that collected it stand first. *Update* has the computer that manages the project
   collect it again; no fingerprint is needed. If that does not work the app says why, and the old information stays with its date. No button, and why, when there is
   no connection, the computer is off, or its board does not name the command: its app is older or its `policy.json` leaves it out
@@ -81,6 +85,8 @@ What it does now:
   *With my fingerprint* above the writing row signs what you send, a change too, with the fingerprint key. It then counts like
   a message written at the computer; without it the manager leaves rights, approvals, settings and chats to you. The dialog shows the message and
   how many images go with it. Not confirmed, nothing is sent and what you wrote stays. Without that key it says how to get one.
+  Its header names the project: tapped, it lists them all, and the chosen one's manager is written to from then on. Above the field stands which project
+  a message goes to. Something half written, or an image, stays with the project it was meant for; the list says where there is something.
 - **Images** in the conversation: up to 6 in a message, from the system's photo picker or the camera app; neither needs
   a permission. The phone makes them anew from their pixels, upright and at most 2000 long (`Photos.android.kt`), and
   takes out whatever else is in the file, such as where it was taken, before it is sent (`shared/…/Pictures.kt`): an
@@ -108,7 +114,7 @@ Not yet, on iOS: the key that asks for the person, and notifications.
 
 ![Pairing: the two codes, waiting for the approval, a wrong code, the eye opens](docs/app-pairing.png)
 
-![The eye with what waits, a task, projects, a board, stopping everything](docs/app-screens.png)
+![The eye with what waits, the projects, a project, a task, and choosing whose manager to write to](docs/app-screens.png)
 
 ![No connection: the hub, the computer, the manager's screen, large type](docs/app-no-connection.png)
 
@@ -197,6 +203,7 @@ Nothing is sent: a command only looks as if a computer did it. `--es board board
 from before, from after), `--es away hub|computer`, `--es clock ahead|behind`, `--es look …`, `--es language tr|en`,
 `--es alerts all|missing` (the notifications' part, with the phone's permissions in place or not),
 `--es keys hardware|software|unknown|phone` (where the keys are; two with a comma: the one that signs, the one that opens; `phone`: where the app's own are),
+`--es projects many` (four more projects: a large one, one without a task, one that is done, one whose board has not come),
 `--es access off` (the computer takes no change of a chat's access),
 `--es info doc|empty|newer|broken|none` (what came of the project info) and `--es refresh InfoSlow` (why *Update* fails, a name of `Say`; without it, it works),
 `--es strong none|notsetup|off|waiting|on|doubt|gone` (the fingerprint key; `on` opens the system's real dialog, with a key of the

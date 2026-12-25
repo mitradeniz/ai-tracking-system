@@ -98,7 +98,41 @@
     <string name="manager_note">Yöneticinin notu</string>
     <string name="task_open">Göreve git</string>
     <string name="task_show">Pencereyi aç</string>
-    <string name="project_line">%1$d bitti, %2$d çalışıyor</string>
+    <string name="progress_percent">%%1$d</string>
+    <string name="progress_says">%%1$d bitti</string>
+    <plurals name="progress_of">
+        <item quantity="one">%1$d / %2$d görev</item>
+        <item quantity="other">%1$d / %2$d görev</item>
+    </plurals>
+    <plurals name="progress_done_of">
+        <item quantity="one">%1$d / %2$d görev bitti</item>
+        <item quantity="other">%1$d / %2$d görev bitti</item>
+    </plurals>
+    <string name="progress_left">%1$d kaldı</string>
+    <plurals name="progress_tasks_left">
+        <item quantity="one">%1$d görev kaldı</item>
+        <item quantity="other">%1$d görev kaldı</item>
+    </plurals>
+    <string name="progress_all">Hepsi bitti</string>
+    <string name="progress_none">Henüz görev yok</string>
+    <string name="progress_running">%1$d çalışıyor</string>
+    <string name="progress_still">çalışan iş yok</string>
+    <plurals name="progress_you">
+        <item quantity="one">%1$d seni bekliyor</item>
+        <item quantity="other">%1$d seni bekliyor</item>
+    </plurals>
+    <string name="progress_bad">%1$d engelli</string>
+    <string name="progress_next">%1$d sırada</string>
+    <string name="progress_open">Kaldı</string>
+    <string name="project_more">Diğer: proje bilgileri, erişim, durdurma</string>
+    <string name="tasks_done">Bitenler</string>
+    <string name="tasks_older">Daha eskileri göster</string>
+    <plurals name="tasks_more">
+        <item quantity="one">%1$d tane daha</item>
+        <item quantity="other">%1$d tane daha</item>
+    </plurals>
+    <string name="tasks_fewer">Daha az göster</string>
+    <string name="task_answer">Cevapla</string>
     <string name="project_managed">%1$s yönetiyor</string>
     <string name="board_written">Bu panoyu %1$s yazdı: %2$s</string>
     <string name="board_old">Bu pano eski: %1$s yazdı, %2$s. Şimdi başka olabilir.</string>
@@ -216,6 +250,7 @@
     <string name="access_off">Bu bilgisayar, erişimin telefondan değiştirilmesini kabul etmiyor. Orada değiştir.</string>
     <string name="access_make">Buradan değiştirmek için parmak izi anahtarı gerekir. Ayarlar → Parmak izi anahtarı'ndan kur ya da bilgisayarında değiştir.</string>
     <string name="access_waiting">Parmak izi anahtarın hâlâ bilgisayarında onay bekliyor: Ayarlar → Bulut. O zamana kadar orada değiştir.</string>
+    <string name="access_unknown">Bilgisayarın sohbetlerin neler yapabileceğini söylemiyor.</string>
     <string name="access_none">Bu telefon imza için parmak izi isteyemiyor. Erişimi bilgisayarında değiştir.</string>
     <string name="group_you">Seni bekliyor</string>
     <string name="group_bad">Engelli</string>
@@ -340,6 +375,10 @@
     <string name="chat_image_away">Resim bağlantı gelince gelir.</string>
     <string name="chat_uploading">Resim gönderiliyor: %1$d / %2$d</string>
     <string name="chat_asked">Bilgisayarının alması bekleniyor…</string>
+    <string name="chat_to">Şu projeye yazıyorsun: %1$s</string>
+    <string name="chat_project">Proje: %1$s. Başkasını seç</string>
+    <string name="chat_projects_close">Proje listesini kapat</string>
+    <string name="chat_half">yarım yazı var</string>
     <string name="chat_write">Yöneticiye yaz</string>
     <string name="chat_send">Gönder</string>
     <string name="chat_sending">Gönderiliyor…</string>

@@ -25,7 +25,7 @@ class LowScreenTest {
         val state = UiState(stage = UiState.Stage.Ready, strong = StrongView(StrongView.Stage.Off, Biometry.Ready))
         val nodes = drawn(Look.entries.first()) { Box(Modifier.height(height.dp)) { ChatScreen(ProjectView("p"), state, noPhone(), Drafts()) } }
         val send = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("Send") }
-        return send.boundsInRoot.height.toInt() to nodes.any { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Manager" } }
+        return send.boundsInRoot.height.toInt() to nodes.any { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text.startsWith("Manager") } }
     }
 
     @Test

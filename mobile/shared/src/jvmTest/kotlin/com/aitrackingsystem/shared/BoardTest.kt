@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -107,6 +108,21 @@ class BoardTest {
         assertEquals(setOf("T-04", "T-05", "T-06", "T-10", "T-11", "T-12"), ring.filterValues { it == RingPart.You }.keys)
         assertEquals(RingPart.Wait, ring["T-13"], "blocked, but only until another task is done")
         assertEquals(RingPart.Run, partOf(task("T-12")), "watched, when nothing of it waits")
+    }
+
+    /** "counts" is what the desktop app shows; the phone counts by itself, and has to come to the same. */
+    @Test
+    fun theProgressIsTheOneOfTheDesktop() {
+        var seen = 0
+        for ((name, doc) in v) {
+            val b = readBoard(doc) ?: continue
+            val counts = ((doc as? JsonObject)?.get("counts") as? JsonObject)?.mapValues { it.value.jsonPrimitive.int } ?: continue
+            val p = progressOf(b.tasks, b.needsPerson.orEmpty())
+            if (counts["total"] != b.tasks.size) continue
+            assertEquals((counts["done"] ?: 0) to counts["total"], p.done to p.total, name)
+            seen++
+        }
+        assertTrue(seen >= 2, "$seen boards")
     }
 
     @Test
