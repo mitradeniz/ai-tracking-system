@@ -13,7 +13,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings as SystemSettings
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -146,7 +145,7 @@ class TrackerApp : Application() {
     }
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : UnlistedActivity() {
     private val app get() = application as TrackerApp
     private lateinit var alerts: PhoneAlerts
     private var opening by mutableStateOf<Opening?>(null)

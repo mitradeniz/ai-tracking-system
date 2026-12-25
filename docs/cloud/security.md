@@ -245,8 +245,16 @@ An Android phone has one key for every day and, when the person sets it up, a se
 - **The hub's word alone deletes no key.** The phone deletes its fingerprint key when it has the signature of a device that may
   take it out. When the hub only says so, the key stays, the settings say it, and the person can delete it there.
 - **No other app draws over this one** while it is open (`setHideOverlayWindows`): not over a code, nor over what is approved.
-- **No picture of the page that is read before the fingerprint** (`FLAG_SECURE`): no screenshot, no recording, and an empty card in the list of
-  recent apps. It holds for that page only. The question's card and the task's screen, where the same command can be read, can be photographed as before.
+- **No picture of the page that is read before the fingerprint** (`FLAG_SECURE`): no screenshot and no recording.
+  It holds for that page only. The question's card and the task's screen, where the same command can be read, can be photographed as before.
+- **The list of recent apps shows no page of the app** (`UnlistedActivity`). It has two ways to show one, and each is closed on its own:
+  - *The picture that Android keeps* once another app was opened: from Android 13 on the app has none taken (`setRecentsScreenshotEnabled`).
+  - *The app's own windows, made small and still at work*, when the list is opened straight from the app. `FLAG_SECURE` does not help there:
+    a screenshot is black, but the person in front of the phone reads the page. So the app covers all its windows, sheets too, as
+    soon as it is not the foremost app, and uncovers them when it is again. What stands behind the system's question about notifications is black for that reason.
+  - **Android 12** knows no way to leave out only the kept picture. The app covers itself there as well, and as that happens before Android takes the picture,
+    the picture may be black too; but Android does not promise that, and it was not tried. Count on the last page being readable there.
+  - **On a split screen** the app is not covered, or nobody could read it next to another app. A list opened from there shows it.
 - **Not confirmed means not sent**: nothing leaves the phone, and nothing is tried with the other key.
 - **Only "class 3" biometrics** count, Android's strongest class. Face unlock on most phones is not in it. A phone without it
   says what cannot be done there and that the computer does it; everything else works.
@@ -373,7 +381,7 @@ only in the manifest: one trusts a trial certificate, the other can also be debu
 | Getting the keys out with the app's own rights | not exportable |
 | Signing with the fingerprint key without a finger, with the app's own rights | refused by Android's Keystore; after one more finger was added the key signs nothing any more |
 | Words of the plan, names and tokens in the app's folder and in the system's log | none; what is kept of documents is as the hub has it, closed |
-| A picture of the page before the fingerprint, the list of recent apps, the lock screen | black, empty, and nothing of the app |
+| A picture of the page before the fingerprint, the list of recent apps, the lock screen | black, empty, and nothing of the app. The list was looked at in screenshots only, which was [not enough](#the-phones-two-keys): opened straight from that page, it showed the page to the eye. Closed since |
 | A hub that is not honest: 21 kinds of answers and events, among them nested 4 million deep, a compressed one of 900 MB, redirects, nonsense, 5000 projects | the app went on, **but for one kind: see below** |
 | Harmful text in *Project info*: signs that turn the writing round or cannot be seen, HTML, links, 3000 characters, names of 400 | plain text, cut, addresses covered; names that are not whole are left out |
 
@@ -384,7 +392,7 @@ Found:
 | medium | **A hub could end the app** within half a minute after it was opened: an answer within the size limit, made of millions of `{}`, took all memory. Nothing could be read or signed that way, but the phone was of no use | closed: the parts of an answer and of an event are counted before it is read (`MAX_PARTS` in `Hub.kt`), with tests |
 | low | The keys that a hub gave were kept on the phone also when they opened nothing, up to 9 MB for each project | closed, with a test: only those that open are kept |
 | low | Android shows for a moment what was just copied; so it did with a chat's text | closed, with a test: marked as private, Android 13 and newer shows dots |
-| low | A task's page and the chat can be photographed, and stand in the list of recent apps | open, as said [above](#the-phones-two-keys): only the page before the fingerprint is kept from pictures |
+| low | A task's page and the chat can be photographed, and stand in the list of recent apps | the list: closed, with tests, [but for Android 12 and a split screen](#the-phones-two-keys). Screenshots: open on purpose, only the page before the fingerprint is kept from them |
 | low | A hub can keep the phone busy with events without an end, which costs battery | open: whoever runs the hub can do that; taking the hub out of the phone ends it |
 
 **What was left for a real phone, looked at once more** (later that day; the release build of `f1d82be` on an Android 15 emulator with a pretend
@@ -396,7 +404,7 @@ tried, with the reason, and not as passed. One row got more later that day, when
 | Keys in secure hardware | The emulator has none, and the app says so: *In software, not in secure hardware*, with what that means | **not tried**: only a phone with such hardware can show it. The settings name the place of each key ([line 2](last-tries.md)) |
 | Giving a right with the finger | A finger that the phone does not know, *Cancel*, too many wrong ones, the list of recent apps opened or the phone locked while the dialog stood there: the computer got nothing each time, and the app said so. A right finger put on the lock screen meanwhile did not count as a yes. With the right one the answer was taken once | **tried in part** on 25 December 2026 with the same mobile code, changing a chat's access: *Cancel* and a finger the phone does not know sent the computer nothing, the right one changed it ([notes](PROGRESS.md)). Giving a right to a waiting chat was tried with a real reader only in the debug build (24 December 2026: yes and *Cancel*). **Not tried**: too many wrong fingers, the recent apps or the lock while the dialog stands there |
 | The lock screen while a question waits | *Something waits for you*, and no word of the task, the chat or the question; also with the list opened, the notification unfolded or tapped, and in the first picture after locking. After the PIN the details are there | **not tried**: a maker's own lock screen may arrange it differently ([line 8](last-tries.md)) |
-| The list of recent apps | The page before the fingerprint is black there and in a picture of the screen; the dialog's own text is not in the list. **Other pages can be read there**, as said above | **not tried**: a maker's own list may differ |
+| The list of recent apps | No page can be read there, as [said above](#the-phones-two-keys); tried again after the change with the release build, looking at the display itself and not at a screenshot: a project's page, a sheet, the page before the fingerprint and the system's dialog over it, the list opened from the app and from another one. Before the change all pages could be read, **also the one before the fingerprint** | **not tried**: a maker's own list may differ |
 | What was copied | Android's short notice shows dots in place of a chat's words; its keyboard offered nothing of them | **not tried**: a maker's own keyboard or clipboard may keep it. Android 12 and older do not know the mark |
 | A maker's way from phone to phone | Not there. Android's own way was refused above, and the app forbids both (`allowBackup`, `stays_here.xml`) | **not tried**: needs a second phone and the maker's tool, which may not keep to Android's rules. Even so, keys in the Keystore cannot be taken out; on Android 12 [the one for reading](#android-12-the-encryption-key-is-in-the-app) is in the app's folder |
 
