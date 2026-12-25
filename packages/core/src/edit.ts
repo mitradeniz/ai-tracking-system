@@ -17,7 +17,8 @@ export class EditError extends Error {
       | "not_found"
       | "exists"
       | "has_tasks"
-      | "invalid_result",
+      | "invalid_result"
+      | "stale",
     readonly details: Record<string, unknown> = {},
   ) {
     super(message);

@@ -26,6 +26,9 @@ function partsOf(path: string): string[] {
   return parts.includes("..") ? [] : parts.map((x) => x.normalize("NFC").toLowerCase());
 }
 
+/** Whether a path of the plan counts as everything, so that naming it says nothing. */
+export const isEverywhere = (path: string): boolean => partsOf(path).length === 0;
+
 /** The paths a task names; none when it says nothing of them. */
 const pathsOf = (task: { allowedPaths: string[] }): string[] => task.allowedPaths.filter((p) => p.trim());
 

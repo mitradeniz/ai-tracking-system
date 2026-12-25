@@ -386,6 +386,22 @@ chats work in: SHA-256 of `aitrack repository`, a line break and `host/owner/nam
 - **At most once every 10 seconds** a computer looks at itself for a project, whoever asks, and for 35 seconds at the most.
 - **An older app** answers `invalid`, one whose `policy.json` leaves the command out `refused`, one without the project `elsewhere`. That is shown as such, and is no reason against the mode.
 
+**Then the tasks** (`packages/core/src/split.ts`, *Set up cowork* in the project's settings). The manager's program reads the plan and the code, with no right to change anything, and says what the open tasks lack:
+
+- the paths a task will change, only for one that names none; tasks it has to wait for, besides those it waits for already; and whether it needs the person's sign-ins, a phone or a tool that only the main computer has (`needs-sign-in`). It takes nothing away and
+  replaces nothing, and says nothing about a task that was begun.
+- What does not fit the plan is left out, and shown: a path that leads out of the repository or stands for everything, a task that is not there, tasks that would wait for each other.
+- The screen shows in rounds what can be done at the same time, by the rules above. It is a forecast. **No task is tied to a computer**: the one with the least to do takes it when its turn comes.
+
+**One approval for all.** Until the person approves, nothing is written. Then the changes they left ticked and `cowork: true` go into the plan in one step, or nothing does: when a computer lacks the repository, when the check they saw is not the last one or older
+than half an hour, or when the plan changed so that a change does not fit any more. The app turns the mode on in no other way; off is one click in the project's settings. Whoever edits the plan's file by hand can set it there, as anything else in it.
+
+**Branches.** While the mode is on, a task's text says so: a worktree, a branch and a pull request of its own, merged one after the other, each brought up to date before (`{{togetherLine}}`). A project with a template of its own for that text adds the line itself.
+The app merges nothing.
+
+**Files that every task adds a line to**, a changelog or a list of what was done, would put all tasks in each other's way if they were in `allowedPaths`. So the manager is told to leave them out: two tasks may both add a line, and the one that is merged second brings itself up to date.
+A file for each task (`changes/<task>.md`, put together at a release) would avoid that too, but every project would have to change how it makes its releases for it. So the app does not ask for that; a project that wants it writes it into its prompts.
+
 #### How many at once on a computer
 
 Beside each project's own number there is one for the computer, over all its projects, with the mode or without (`packages/server/src/runners`: `store.ts`, `runs.ts`). It is a run setting of that computer (`atOnce` in
@@ -401,6 +417,7 @@ Beside each project's own number there is one for the computer, over all its pro
 2. The rules (`packages/core/src/cowork.ts`): whose way a task is in, which computer is freest, room for each computer: done.
 3. The managing computer shares out by them, and the one that is asked looks at them again (`runs.ts`, `cloud/offers.ts`, `cloud/node.ts`): done.
 4. The switch (the project's settings), and what the cards say: done.
+5. Setting it up: whether the computers are ready, what the tasks lack, and the person's approval: done.
 
 ### A message to the manager
 

@@ -280,6 +280,8 @@ export function localError(message: string, t: T): string {
   const way = /^(\S+) waits for (\S+): (?:both change (.+)|one of them names no paths, .*)\.$/.exec(message);
   if (way) return way[3] ? t("together_paths", { task: way[2]!, path: way[3] }) : t("together_noPaths", { task: way[2]! });
   if (/^\S+ waits: this computer is at its limit now/.test(message)) return t("err_computerBusy");
+  if (message.startsWith("The computers have to be looked at again first")) return t("err_coworkLook");
+  if (message.startsWith("The plan changed meanwhile, so nothing was written")) return t("err_coworkStale");
   if (message === "This was decided already.") return t("err_planDecided");
   const breaks = /^The plan does not allow it now: ([\s\S]+)$/.exec(message);
   if (breaks) return t("err_planRules", { why: breaks[1]! });

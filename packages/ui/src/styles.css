@@ -7359,6 +7359,11 @@ details.advanced[open] {
 .computers > li:last-child {
   border-bottom: 0;
 }
+.ready-lines {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
 .computers p {
   margin: 6px 0 0;
 }

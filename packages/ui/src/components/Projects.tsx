@@ -323,7 +323,7 @@ export function RemoveProjectDialog({
 }
 
 /** Name, description, prompt language and approval of a project. */
-export function ProjectSettingsDialog({ model, onClose, onDone }: { model: Model; onClose: () => void; onDone: (message: string) => void }) {
+export function ProjectSettingsDialog({ model, onClose, onDone, onCowork }: { model: Model; onClose: () => void; onDone: (message: string) => void; onCowork: () => void }) {
   const { t } = useI18n();
   const project = model.detail.project!;
   const [name, setName] = useState(project.project.name);
@@ -419,11 +419,23 @@ export function ProjectSettingsDialog({ model, onClose, onDone }: { model: Model
       </label>
       {(model.runners?.others || model.runners?.computers?.length || project.settings.cowork) && (
         <>
-          <label className="check wide-check">
-            <input type="checkbox" checked={cowork} onChange={(e) => setCowork(e.target.checked)} />
-            {t("ps_cowork")}
-            <InfoTip text={t("ps_coworkHint")} />
-          </label>
+          {/* Off is one click. On goes over setting it up, which shows first whether the computers are ready. */}
+          {project.settings.cowork ? (
+            <label className="check wide-check">
+              <input type="checkbox" checked={cowork} onChange={(e) => setCowork(e.target.checked)} />
+              {t("ps_cowork")}
+              <InfoTip text={t("ps_coworkHint")} />
+            </label>
+          ) : (
+            <div>
+              {t("ps_cowork")} <InfoTip text={t("ps_coworkHint")} />
+            </div>
+          )}
+          <div>
+            <button className="btn small" onClick={onCowork}>
+              {t(project.settings.cowork ? "cw_setUpMore" : "cw_setUp")}
+            </button>
+          </div>
           {cowork && (
             <span className="small muted">
               {t("ps_coworkRule")} {paths.none > 0 && <b>{t(paths.none === paths.open ? "ps_coworkNoneAll" : "ps_coworkNone", { n: paths.none, all: paths.open })}</b>}
