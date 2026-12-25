@@ -204,6 +204,28 @@ describe.skipIf(!go)("two computers work together on a project", () => {
     expect(state(one).away ?? {}).toEqual({});
   });
 
+  it("turned on at one computer it holds on both, without a restart, and off again as well", { timeout: 90_000 }, async () => {
+    await both("Switch", [{ id: "X", agent: "a", allowedPaths: ["x/"] }, { id: "Y", agent: "b", allowedPaths: ["y/"] }], { cowork: false });
+    await everywhere("a", "b");
+    const settings = (c: Computer) => c.app!.manager.context(c.key).project.settings.cowork === true;
+    const flip = async (cowork: boolean) => {
+      const url = one.app!.url.replace(/\/$/, "");
+      const r = await fetch(`${url}/api/projects/${one.key}/info`, { method: "POST", headers: { "content-type": "application/json", "x-aitrack-token": token }, body: JSON.stringify({ cowork }) });
+      expect(r.status).toBe(200);
+      await until(() => settings(one) === cowork && settings(two) === cowork, SOON);
+    };
+    await flip(true);
+    expect(state(one).together).toBeDefined();
+    await flip(false);
+    expect(state(one)).not.toHaveProperty("together");
+    expect(await readFile(two.plan, "utf8")).not.toContain("cowork");
+    await flip(true);
+    await auto(two);
+    await auto(one);
+    await until(async () => (await began()).length === 2, SOON);
+    expect((await began()).map((x) => x.split(" ")[1]).sort()).toEqual(["Mini", "Studio"]);
+  });
+
   it("the same chat works on both, each in a conversation and a folder of its own", { timeout: 90_000 }, async () => {
     await both("Same", ["P", "Q", "R"].map((id) => ({ id, agent: "a", allowedPaths: [`${id}/`] })));
     await everywhere("a");
