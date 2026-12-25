@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - With a hub: update it first (`sudo aitrack-hub-update` on the server), then every computer, then the phone app. The new app works with a hub that is not updated yet, but the list of devices does not say who is connected, *Computers* says nothing of the others, and a project cannot be removed from the hub.
 - Update all your computers, not only one: how busy a computer is comes from that computer, and the fix for tasks that began twice is in the one that manages the project, which can be any of them.
 - On the phone, put the new [signed app](mobile/README.md#on-your-own-phone) over the old one, signed with the same key.
+- On a Mac, this update is still made by the old updater, which stops without a word when more than 20 changes come at once. If the app has not restarted after a few minutes, double-click `update-macos.command` in your clone once: by then it is the new one, and it installs what was fetched.
 
 ### Added
 
@@ -60,6 +61,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **An update on macOS no longer stops half way without a word.** With more than 20 changes at once the updater fetched the new code and ended before it installed it, while the app went on saying *Updating…* and then *Up to date*. Now it goes on to the end; code that was fetched and not installed is offered again and installed by the next update; and however the updater stops, also when it is killed or the computer goes off, the app says that the update failed. With *Install new versions by itself* on, a version that cannot be installed is tried once, not over and over, until the app is opened again or a newer version comes.
 - Cloud: **a project you remove from the hub does not come back by itself.** If you closed a project and removed it while something of it was still being sent, that could make it on the hub again. The app now waits for what is on its way before it asks for the removal, and sends nothing about a closed project. A project that is closed, removed and opened again in quick succession is shared again; before, that could wait for the next connection. `docs/cloud/protocol.md`
 - Phone: **Stop everything, stopping one task and your answers no longer wait for another command.** When you opened a chat's window from the phone and macOS asked at the computer whether the app may control Terminal, everything you sent after it waited up to 90 seconds and was then refused as too late. `docs/cloud/protocol.md`
 - Cloud: **a task no longer begins on two computers when the connection is lost at the wrong moment.** The Mac that manages a project now tells the hub first that a task begins. While it cannot, new tasks wait, their cards say why, and they go on by themselves once the connection is back. What runs is not stopped, what you start yourself begins at once, and a project that is on one Mac only works without the hub as before.

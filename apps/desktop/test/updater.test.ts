@@ -1,9 +1,9 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { blockingChanges, checkForUpdates, findRepo, readProgress } from "../src/updater.ts";
+import { blockingChanges, checkForUpdates, findRepo, installedCommit, readProgress, startUpdate } from "../src/updater.ts";
 
 const dirs: string[] = [];
 const temp = () => {
@@ -103,11 +103,206 @@ describe("updater", () => {
     expect(await checkForUpdates(opts(app))).toMatchObject({ state: "blocked", reason: "no-upstream" });
   });
 
+  it("offers code that an earlier update fetched and did not install", WITH_GIT, async () => {
+    const { app, publish } = setup();
+    const installed = git(app, "rev-parse", "--short", "HEAD").trim();
+    publish("second");
+    publish("third");
+    git(app, "pull", "-q", "--ff-only");
+    expect(await checkForUpdates({ ...opts(app), installed })).toMatchObject({
+      state: "available",
+      behind: 2,
+      ahead: 0,
+      current: { sha: installed, subject: "first" },
+      commits: [{ subject: "third" }, { subject: "second" }],
+    });
+    // Together with what came to GitHub since.
+    publish("fourth");
+    expect(await checkForUpdates({ ...opts(app), installed })).toMatchObject({ state: "available", behind: 3 });
+    git(app, "pull", "-q", "--ff-only");
+    expect(await checkForUpdates({ ...opts(app), installed: git(app, "rev-parse", "HEAD").trim() })).toMatchObject({ state: "current", behind: 0 });
+    // A commit the clone does not know (another branch or clone): the clone counts, as without a record.
+    expect(await checkForUpdates({ ...opts(app), installed: "0123456" })).toMatchObject({ state: "current", current: { subject: "fourth" } });
+    // The person's own commits are not offered as an update.
+    writeFileSync(path.join(app, "local.txt"), "mine");
+    git(app, "add", ".");
+    git(app, "commit", "-q", "-m", "local");
+    expect(await checkForUpdates({ ...opts(app), installed })).toMatchObject({ state: "current", ahead: 1, behind: 0 });
+  });
+
+  it("reads the installed commit, and only a commit", () => {
+    const data = temp();
+    expect(installedCommit(data)).toBeUndefined();
+    for (const [commit, expected] of [["a30cd27", "a30cd27"], ["", undefined], ["local", undefined], ["--output=x", undefined], [7, undefined]] as const) {
+      writeFileSync(path.join(data, "install.json"), JSON.stringify({ commit }));
+      expect(installedCommit(data)).toBe(expected);
+    }
+  });
+
   it("reads progress without colour codes", () => {
     const data = temp();
     expect(readProgress(data)).toEqual({ state: "idle", log: [], message: undefined, at: undefined, from: undefined, to: undefined });
     writeFileSync(path.join(data, "update-status.json"), JSON.stringify({ state: "running", message: "2/4  Building", from: "abc", to: "def" }));
     writeFileSync(path.join(data, "update.log"), "\u001b[1mChecking\u001b[0m\n\n2/4  Building\n");
     expect(readProgress(data)).toMatchObject({ state: "running", message: "2/4  Building", from: "abc", to: "def", log: ["Checking", "2/4  Building"] });
+  });
+  it("says that an update failed when its updater is gone", () => {
+    const data = temp();
+    const write = (status: object) => writeFileSync(path.join(data, "update-status.json"), JSON.stringify(status));
+    const now = new Date().toISOString();
+    write({ state: "running", message: "2/4  Building", at: now, pid: process.pid });
+    expect(readProgress(data)).toMatchObject({ state: "running" });
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+    write({ state: "running", message: "2/4  Building", at: now, to: "def", pid: gone });
+    expect(readProgress(data)).toMatchObject({ state: "failed", message: "The update stopped before it was done.", at: now, to: "def" });
+    // The computer was started again since: the process id means nothing any more.
+    write({ state: "running", message: "2/4  Building", at: "2001-01-01T00:00:00Z", pid: process.pid });
+    expect(readProgress(data).state).toBe("failed");
+    write({ state: "done", message: "Installed def", at: now, pid: gone });
+    expect(readProgress(data).state).toBe("done");
+  });
+});
+
+/**
+ * The real scripts, in a clone and a home folder made for the test. In the clone the installer is a stand-in that only
+ * writes what the real one writes; where the real one runs, npm is a stand-in that never lets it past its first step.
+ */
+describe.skipIf(process.platform === "win32")("the update scripts", () => {
+  const source = path.resolve(import.meta.dirname, "../../..");
+  const INSTALLER = `#!/bin/bash
+commit="$(git rev-parse --short HEAD)"
+echo "$AITRACK_FROM $AITRACK_TO" >>"$HOME/installs"
+printf '{"repo":"%s","app":"x","commit":"%s","installedAt":"x"}\\n' "$PWD" "$commit" >"$HOME/.aitrack/install.json"
+printf '{"state":"done","message":"Installed %s","at":"2026-01-01T00:00:00Z","from":"","to":""}\\n' "$commit" >"$HOME/.aitrack/update-status.json"
+`;
+
+  function scripts(installer = INSTALLER) {
+    const { root, app, publish } = setup();
+    const dev = path.join(root, "dev");
+    copyFileSync(path.join(source, "update-macos.command"), path.join(dev, "update-macos.command"));
+    writeFileSync(path.join(dev, "install-macos.command"), installer);
+    for (const f of ["update-macos.command", "install-macos.command"]) chmodSync(path.join(dev, f), 0o755);
+    publish("scripts");
+    git(app, "pull", "-q", "--ff-only");
+    const home = path.join(root, "home");
+    const data = path.join(home, ".aitrack");
+    mkdirSync(data, { recursive: true });
+    const head = () => git(app, "rev-parse", "--short", "HEAD").trim();
+    const install = (commit: string) => writeFileSync(path.join(data, "install.json"), `{"repo":"${app}","app":"x","commit":"${commit}","installedAt":"x"}\n`);
+    install(head());
+    const env = { ...process.env, HOME: home, AITRACK_UNATTENDED: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+    const run = (script = "update-macos.command", more: NodeJS.ProcessEnv = {}) =>
+      spawnSync("/bin/bash", [path.join(app, script)], { env: { ...env, ...more }, encoding: "utf8", timeout: 60_000 });
+    const status = () => JSON.parse(readFileSync(path.join(data, "update-status.json"), "utf8")) as { state: string; message: string; pid?: number };
+    const installs = () => (existsSync(path.join(home, "installs")) ? readFileSync(path.join(home, "installs"), "utf8").trim().split("\n") : []);
+    return { root, dev, app, data, home, env, publish, head, install, run, status, installs };
+  }
+
+  /** Many commits at once, with long subjects: more than a pipe holds, so a reader that stops early is always noticed. */
+  function publishMany(dev: string, n: number) {
+    const subject = "x".repeat(1000);
+    let stream = "";
+    for (let i = 1; i <= n; i += 1) {
+      const message = `change ${i} ${subject}`;
+      stream += `commit refs/heads/main\ncommitter t <t@example.com> ${1_700_000_000 + i} +0000\ndata ${message.length}\n${message}\n`;
+      if (i === 1) stream += "from refs/heads/main^0\n";
+    }
+    execFileSync("git", ["fast-import", "--quiet"], { cwd: dev, input: stream });
+    git(dev, "push", "-q", "origin", "main");
+  }
+
+  it("gets to the installer with more than 20 changes", WITH_GIT, () => {
+    const s = scripts();
+    const before = s.head();
+    publishMany(s.dev, 300);
+    const r = s.run();
+    expect(r.status, r.stderr).toBe(0);
+    expect(s.head()).not.toBe(before);
+    expect(s.installs()).toEqual([`${before} ${s.head()}`]);
+    expect(s.status()).toMatchObject({ state: "done", message: `Installed ${s.head()}` });
+    expect(r.stdout.match(/^[0-9a-f]+ change \d+/gm)).toHaveLength(20);
+  });
+
+  it("installs what an earlier update fetched and did not install, once", WITH_GIT, () => {
+    const s = scripts();
+    const before = s.head();
+    s.publish("second");
+    git(s.app, "pull", "-q", "--ff-only");
+    expect(s.run().status).toBe(0);
+    expect(s.installs()).toEqual([`${before} ${s.head()}`]);
+    expect(s.run().stdout).toContain("already up to date");
+    expect(s.status()).toMatchObject({ state: "current" });
+    expect(s.installs()).toHaveLength(1);
+    // An installed commit that this clone does not have.
+    s.install("0123456");
+    expect(s.run().status).toBe(0);
+    expect(s.installs()[1]).toBe(`0123456 ${s.head()}`);
+    // No record: only what the pull brings.
+    rmSync(path.join(s.data, "install.json"));
+    s.run();
+    expect(s.installs()).toHaveLength(2);
+  });
+
+  it("says that it failed however the updater stops", WITH_GIT, async () => {
+    // A git of the test's own, for a step that fails without a message and for one that never ends.
+    const s = scripts();
+    s.publish("second");
+    const functions = path.join(s.root, "functions.sh");
+    writeFileSync(functions, 'git() { if [ "$1 ${2:-}" = "rev-parse HEAD" ]; then return 3; fi; command git "$@"; }\n');
+    expect(s.run("update-macos.command", { BASH_ENV: functions }).status).toBe(3);
+    expect(s.status()).toMatchObject({ state: "failed", message: "The update stopped before it was done." });
+    expect(readProgress(s.data)).toMatchObject({ state: "failed" });
+
+    for (const signal of ["TERM", "HUP", "INT"]) {
+      writeFileSync(functions, `git() { if [ "$1" = pull ]; then kill -${signal} $$; fi; command git "$@"; }\n`);
+      writeFileSync(path.join(s.data, "update-status.json"), "{}");
+      expect(s.run("update-macos.command", { BASH_ENV: functions }).status, signal).toBeGreaterThan(128);
+      expect(s.status(), signal).toMatchObject({ state: "failed" });
+    }
+    expect(s.installs()).toEqual([]);
+
+    // Killed: the script cannot write anything, the app sees that it is gone.
+    writeFileSync(functions, 'git() { if [ "$1" = pull ]; then kill -KILL $$; fi; command git "$@"; }\n');
+    s.run("update-macos.command", { BASH_ENV: functions });
+    expect(s.status()).toMatchObject({ state: "running" });
+    expect(readProgress(s.data)).toMatchObject({ state: "failed", message: "The update stopped before it was done." });
+  });
+
+  it("says that it failed however the installer stops", WITH_GIT, () => {
+    const s = scripts(readFileSync(path.join(source, "install-macos.command"), "utf8"));
+    s.publish("second");
+    const functions = path.join(s.root, "functions.sh");
+    // Nothing of this may reach the computer the test runs on: every command that builds or installs is a stand-in.
+    const none = "uname() { echo Darwin; }\nnode() { echo 22.12.0; }\n" + ["npx", "ditto", "codesign", "osascript", "pgrep", "open", "xattr", "hdiutil", "find", "rm"].map((c) => `${c}() { exit 99; }\n`).join("");
+    const stops: [string, string][] = [
+      ["return 1", "Installation stopped because a step failed (see the messages above)."],
+      ["kill -TERM $$", "The installation stopped before it was done."],
+      ['echo "$not_set"', "The installation stopped before it was done."],
+    ];
+    for (const [how, message] of stops) {
+      writeFileSync(functions, `${none}npm() { ${how}; }\n`);
+      writeFileSync(path.join(s.data, "update-status.json"), "{}");
+      expect(s.run("update-macos.command", { BASH_ENV: functions }).status, how).not.toBe(0);
+      expect(s.status(), how).toMatchObject({ state: "failed", message });
+    }
+  });
+
+  it("is started by the app and followed to its end", WITH_GIT, async () => {
+    const s = scripts('#!/bin/bash\nexit 7\n');
+    s.publish("second");
+    writeFileSync(path.join(s.data, "update-status.json"), JSON.stringify({ state: "failed", message: "the one before", at: new Date().toISOString() }));
+    const home = process.env.HOME;
+    process.env.HOME = s.home;
+    try {
+      startUpdate(s.app, s.data);
+    } finally {
+      process.env.HOME = home;
+    }
+    // The result of the update before is gone at once.
+    expect(readProgress(s.data)).toMatchObject({ state: "running", message: "" });
+    for (let i = 0; i < 600 && readProgress(s.data).state === "running"; i += 1) await new Promise((r) => setTimeout(r, 50));
+    // This installer ended without a word.
+    expect(readProgress(s.data)).toMatchObject({ state: "failed", message: "The update stopped before it was done." });
+    expect(readProgress(s.data).log.join("\n")).toContain("Updating");
   });
 });

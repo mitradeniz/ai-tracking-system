@@ -19,6 +19,7 @@ export function useUpdates(onResult?: (kind: "done" | "failed", progress: Update
   const [seenAt, setSeenAt] = usePref<string>("updateSeenAt", "");
   const resultRef = useRef(onResult);
   resultRef.current = onResult;
+  const triedRef = useRef<string | null>(null);
 
   const check = useCallback(async () => {
     if (!bridge) return null;
@@ -92,17 +93,21 @@ export function useUpdates(onResult?: (kind: "done" | "failed", progress: Update
     return () => window.clearInterval(id);
   }, [bridge, autoCheck, check]);
 
-  // Install by itself when allowed and nothing is running.
+  // Install by itself when allowed and nothing is running. Once for a version: one that fails to install is still
+  // available, and would be built again and again.
+  const newest = info?.state === "available" ? (info.commits[0]?.sha ?? "") : null;
   useEffect(() => {
-    if (!autoInstall || info?.state !== "available" || progress?.state === "running") return;
+    if (!autoInstall || newest === null || newest === triedRef.current || progress?.state === "running") return;
     let cancelled = false;
     void api.activeRuns().then((n) => {
-      if (!cancelled && n === 0) void run();
+      if (cancelled || n !== 0) return;
+      triedRef.current = newest;
+      void run();
     });
     return () => {
       cancelled = true;
     };
-  }, [autoInstall, info?.state, progress?.state, run]);
+  }, [autoInstall, newest, progress?.state, run]);
 
   return {
     supported: Boolean(bridge),
