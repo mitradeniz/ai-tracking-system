@@ -85,6 +85,7 @@ What it does now:
   Its answers are Markdown and shown so (`shared/…/Marks.kt` takes them apart like the desktop's `Markdown.tsx`,
   `composeApp/…/Marked.kt` draws them): headings, bold, italic, lists, quotes, code, tables and links to the web. A wide
   table or command moves sideways in its own place. Your own messages stay as you wrote them, and copying gives the answer with its marks.
+  A task's page and its card show a chat's words the same way, but not a question that asks for a right: the command to allow may stand in it, so it is shown letter for letter.
   *With my fingerprint* above the writing row signs what you send, a change too, with the fingerprint key. It then counts like
   a message written at the computer; without it the manager leaves rights, approvals, settings and chats to you. The dialog shows the message and
   how many images go with it. Not confirmed, nothing is sent and what you wrote stays. Without that key it says how to get one.
