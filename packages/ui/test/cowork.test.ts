@@ -1,8 +1,9 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { computeBoard, PLACE_WHY, ProjectFileSchema, serializeBoard, type TrackEvent } from "@aitrack/core";
+import { computeBoard, PLACE_WHY, ProjectFileSchema, REPO_STATES, serializeBoard, SIGN_INS, THERE_STATES, type Ready, type TrackEvent } from "@aitrack/core";
 import { NotNow } from "../../server/src/runners/together.ts";
+import { ComputersReady, SplitView } from "../src/components/Cowork.tsx";
 import { ProjectSettingsDialog } from "../src/components/Projects.tsx";
 import { TaskCard } from "../src/components/TaskCard.tsx";
 import { I18nContext, translator, type Lang } from "../src/i18n.ts";
@@ -75,15 +76,46 @@ describe("computers that work together", () => {
   });
 
   it("the switch is there when there is another computer, and says what becomes of tasks without paths", () => {
-    const dialog = (m: ReturnType<typeof model>, lang: Lang = "tr") => show(lang, createElement(ProjectSettingsDialog, { model: m, onClose: () => undefined, onDone: () => undefined }));
+    const dialog = (m: ReturnType<typeof model>, lang: Lang = "tr") => show(lang, createElement(ProjectSettingsDialog, { model: m, onClose: () => undefined, onDone: () => undefined, onCowork: () => undefined }));
     expect(dialog(model({ computers: undefined }, false))).not.toContain("birlikte çalışsın");
     const off = dialog(model({ computers: undefined, others: true }, false));
     expect(off).toContain("Bilgisayarlarım birlikte çalışsın");
     expect(off).not.toContain("yol yazmıyor");
+    // It is not turned on with one click: that is the last step of setting it up.
+    expect(off).toContain("Cowork ayarla…");
+    expect(off.match(/type="checkbox"/g)).toHaveLength(1);
+    expect(dialog(model({})).match(/type="checkbox"/g)).toHaveLength(2);
     // Done ones do not count.
     expect(withoutPaths(model({}))).toEqual({ open: 4, none: 1 });
     expect(dialog(model({}))).toContain("Açık 4 görevin 1 tanesinde yol yazmıyor.");
     // On and no other computer any more: it can still be turned off.
     expect(dialog(model({ computers: undefined }), "en")).toContain("Work together on my computers");
+  });
+
+  it("setting it up says in plain words what each computer lacks, and why it cannot be turned on", () => {
+    const m = model({}, false);
+    const ready: Ready = { v: 1, repo: "same", push: "yes", chats: [{ chat: "a", signIn: "yes" }, { chat: "b", signIn: "no" }], disk: "yes", memory: "yes" };
+    const screen = (over: object, lang: Lang = "tr") => show(lang, createElement(ComputersReady, { model: m, check: { at: ts, here: ready, others: [], blocks: [], ...over } }));
+    const mini = { id: "d_mini", name: "Mini", state: "ready" as const, ready: { ...ready, repo: "noRemote" as const, chats: [{ chat: "a", signIn: "missing" as const }], disk: "no" as const } };
+    const html = screen({ others: [mini], blocks: [{ computer: "d_mini", why: "noRemote" }] });
+    for (const said of ["Bu bilgisayar", "Aynı depo klonlu", "Depoya kod gönderebiliyor", "Giriş var: a", "Programına giriş yapılmamış: b", "Cowork henüz açılamaz", "Mini: kodun GitHub gibi bir yerde uzak deposu yok", "Programı kurulu değil: a", "Diskte 5 GB&#x27;tan az boş yer var".replace("&#x27;", "'")]) expect(html).toContain(said);
+    // Nothing is said about sending code where there is nowhere to send it.
+    expect(html.match(/kod gönder/g)).toHaveLength(1);
+    expect(screen({})).not.toContain("Cowork henüz açılamaz");
+    expect(screen({ others: [{ id: "d_mini", name: "Mini", state: "off" }] }, "en")).toContain("It is off or not connected now.");
+    // Every word a computer can answer has its sentence, in both languages.
+    for (const lang of ["en", "tr"] as Lang[]) {
+      for (const repo of REPO_STATES) for (const word of ["yes", "no", "unknown"] as const) expect(screen({ here: { ...ready, repo, push: word, disk: word, memory: word, chats: SIGN_INS.map((signIn) => ({ chat: signIn, signIn })) }, blocks: repo === "same" || repo === "some" ? [] : [{ why: repo }] }, lang)).not.toMatch(/cw_|\{\w+\}/);
+      for (const state of THERE_STATES) if (state !== "ready") expect(screen({ others: [{ id: "x", name: "X", state }] }, lang)).not.toMatch(/cw_/);
+    }
+  });
+
+  it("the suggestion can be taken or left task by task, and what runs at the same time follows from that", () => {
+    const m = model({}, false);
+    const changes = [{ id: "N", allowedPaths: ["docs/"], dependsOn: ["X"], mainOnly: true as const, why: "yalnız belge" }];
+    const screen = (picked: string[]) => show("tr", createElement(SplitView, { model: m, changes, dropped: [{ task: "X", why: "circle", what: "Y" }], picked: new Set(picked), onPick: () => undefined, computers: 2 })).replace(/<[^>]+>/g, "");
+    for (const said of ["Değiştireceği yerler: docs/", "X bekle", "Yalnız ana bilgisayarında", "yalnız belge", "Cevabın 1 parçası alınmadı", "bu görev ile Y birbirini beklerdi"]) expect(screen(["N"])).toContain(said);
+    expect(screen([])).toContain("X · Y 2 görev aynı andaW tek başınaN tek başına, çünkü yolu yazmıyor");
+    expect(screen(["N"])).toContain("X · Y 2 görev aynı andaW · N 2 görev aynı anda");
   });
 });

@@ -22,7 +22,7 @@ export interface Programs {
   timeout?: number;
 }
 
-interface Said {
+export interface Said {
   ok: boolean;
   out: string;
   err: string;
@@ -35,9 +35,10 @@ function environment(searchPath: string): NodeJS.ProcessEnv {
   return { ...env, PATH: searchPath, NO_COLOR: "1", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" };
 }
 
-function ask(program: string, args: string[], cwd: string, { path: searchPath, signal, timeout = 15_000 }: Programs): Promise<Said> {
+/** Runs a program without a shell and reads what it says. "more": added to its environment, which other users cannot see, as they can its arguments. */
+export function ask(program: string, args: string[], cwd: string, { path: searchPath, signal, timeout = 15_000 }: Programs, more: Record<string, string> = {}): Promise<Said> {
   return new Promise((resolve) => {
-    const child = execFile(program, args, { cwd, timeout, signal, killSignal: "SIGKILL", maxBuffer: 2 * 1024 * 1024, encoding: "utf8", env: environment(searchPath), windowsHide: true }, (error, out, err) =>
+    const child = execFile(program, args, { cwd, timeout, signal, killSignal: "SIGKILL", maxBuffer: 2 * 1024 * 1024, encoding: "utf8", env: { ...environment(searchPath), ...more }, windowsHide: true }, (error, out, err) =>
       resolve({ ok: !error, out, err, code: error?.code ?? undefined }),
     );
     child.stdin?.end();
@@ -45,7 +46,7 @@ function ask(program: string, args: string[], cwd: string, { path: searchPath, s
 }
 
 /** A program that is not a part of the project: one lying in its folder is never started. */
-async function program(name: string, root: string, searchPath: string): Promise<string | null> {
+export async function program(name: string, root: string, searchPath: string): Promise<string | null> {
   const outside = searchPath.split(path.delimiter).filter((dir) => path.isAbsolute(dir));
   for (const dir of outside) {
     const found = which(name, dir);

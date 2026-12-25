@@ -5,15 +5,16 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Socket } from "node:net";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { authoringPrompt, EditError, parsePlan, parseTaskCommand, readGeneratedProject, ReportSchema, type AccessLevel, type Answered, type AuthoringInput, type IntegrationPlan, type Vitals } from "@aitrack/core";
+import { authoringPrompt, EditError, parsePlan, parseSplit, parseTaskCommand, readGeneratedProject, ReportSchema, worksTogether, type AccessLevel, type Answered, type AuthoringInput, type IntegrationPlan, type SplitChange, type Vitals } from "@aitrack/core";
 import type { CallerCheck } from "./callers.ts";
 import { chatTalk, NONCE, tokenMatches, type TrackerRun } from "./control.ts";
 import { HttpError, type ProjectManager } from "./manager.ts";
 import { detectProviders } from "./runners/env.ts";
 import { normalizeHook, readPermissionAsk } from "./runners/hooks.ts";
 import { GENERATOR_PROVIDERS, type GeneratorProvider, type ProjectGenerator } from "./runners/generate.ts";
+import { splitPrompt, type CoworkSetup } from "./cowork.ts";
 import { applyPlan, checkPlan, integrationPrompt, openNotes, taskFromProposal } from "./proposals.ts";
-import { planFolder, type RunManager } from "./runners/runs.ts";
+import { defaultWorkdir, planFolder, type RunManager } from "./runners/runs.ts";
 import type { Supervisor } from "./runners/supervisor.ts";
 import type { ProjectInfos } from "./project-info/index.ts";
 import type { CloudAdmin, ComputersView, ComputerView } from "./cloud/admin.ts";
@@ -79,6 +80,8 @@ export interface HttpOptions {
   plans?: () => Pick<CloudNode, "planQuestions" | "planDecide" | "planJoin"> | null;
   /** Sends a task to a chat on another computer. Null while the cloud is off. */
   away?: () => Pick<CloudNode, "sendAway" | "answerThere"> | null;
+  /** Setting up that the person's computers work together on a project. */
+  cowork?: CoworkSetup;
   /** How this computer is doing now. */
   vitals?: () => Promise<Vitals>;
 }
@@ -362,6 +365,8 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   });
   route("POST", "/api/projects/:key/info", async (ctx, [key]) => {
     const body = await readJson(ctx.req);
+    // Turning it on is the last step of setting it up, below: there the person sees first whether the computers are ready.
+    if (body.cowork === true && !worksTogether(manager.context(key!).project)) throw new HttpError(409, "Working together is turned on with \"Set up cowork\", which looks first whether the computers are ready.");
     send(
       ctx.res,
       200,
@@ -374,6 +379,57 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
         repoPath: typeof body.repoPath === "string" ? body.repoPath : body.repoPath === null ? null : undefined,
       }),
     );
+  });
+  // Whether the person's computers are ready to work together on the project. Changes nothing.
+  const cowork = (): CoworkSetup => {
+    if (!options.cowork) throw new HttpError(404, "Not found");
+    return options.cowork;
+  };
+  route("POST", "/api/projects/:key/cowork/check", async (ctx, [key]) => {
+    await readJson(ctx.req);
+    manager.context(key!);
+    send(ctx.res, 200, await cowork().check(key!));
+  });
+  // The manager's CLI reads the plan and the code, and says what the tasks lack. Its answer changes nothing.
+  route("POST", "/api/projects/:key/cowork/suggest", async (ctx, [key]) => {
+    const body = await readJson(ctx.req);
+    const provider = String(body.provider ?? "") as GeneratorProvider;
+    if (!GENERATOR_PROVIDERS.includes(provider)) throw new HttpError(400, `Unknown CLI "${provider}".`);
+    const { project, board, filePath } = manager.context(key!);
+    const code = defaultWorkdir(filePath, project.settings.repoPath);
+    send(
+      ctx.res,
+      201,
+      await generator().startPrompt({
+        provider,
+        model: typeof body.model === "string" ? body.model : undefined,
+        binary: typeof body.binary === "string" && body.binary ? body.binary : undefined,
+        cwd: existsSync(code) ? code : planFolder(filePath),
+        // Only the person reads it, on the screen they have in front of them.
+        prompt: splitPrompt(project, board, body.language === "en" || body.language === "tr" ? body.language : undefined),
+      }),
+    );
+  });
+  route("POST", "/api/projects/:key/cowork/preview", async (ctx, [key]) => {
+    const body = await readJson(ctx.req);
+    try {
+      send(ctx.res, 200, cowork().preview(key!, String(body.answer ?? "")));
+    } catch (e) {
+      throw e instanceof HttpError ? e : new HttpError(422, (e as Error).message);
+    }
+  });
+  // The person approved the summary: the plan gets these changes and the mode is on, or nothing happens.
+  route("POST", "/api/projects/:key/cowork/apply", async (ctx, [key]) => {
+    const body = await readJson(ctx.req);
+    let changes: SplitChange[];
+    try {
+      changes = parseSplit(JSON.stringify({ tasks: body.changes ?? [] })).tasks;
+    } catch (e) {
+      throw new HttpError(422, (e as Error).message);
+    }
+    await cowork().apply(key!, String(body.at ?? ""), changes);
+    options.supervisor?.personChanged(key!, [`the computers work together on this project${changes.length ? `; paths or dependencies added to ${changes.map((c) => c.id).join(", ")}` : ""}`]);
+    send(ctx.res, 200, { changed: changes.map((c) => c.id) });
   });
   // What the project is made of, by its files. It is collected at the second one only, which answers before that is over.
   const infos = (): ProjectInfos => {

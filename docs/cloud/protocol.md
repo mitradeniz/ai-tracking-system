@@ -179,6 +179,7 @@ The envelope's `body` is `{"box": …}`; in the box:
 | `task.take` | `task`, `chat`, and nothing else: a chat on this computer begins a ready task ([below](#a-task-for-another-computer)) | low; only from the **computer** that manages the project |
 | `task.decide` | as `task.answer`: the manager of the project answers a plain question of a chat on this computer ([below](#the-managers-answer)) | low; only from the **computer** that manages the project |
 | `project.handover` | none: any argument is refused. A backup lets the project go, for the sender to manage it ([below](#back-from-a-backup)) | low; only from a **computer**, and only a backup that manages the project does it |
+| `cowork.check` | `repos?`: marks of repositories, and nothing else. Whether this computer is [ready to work together](#before-they-work-together) | low; only from a **computer** |
 
 `images` is a list of at most 6: `{"file", "key"}` for a new image (see *Files*), `{"id"}` for one the
 message already had.
@@ -207,7 +208,7 @@ about](#which-projects-go-out). The outcome goes back to the sender and into the
 
   ```json
   {"allow": ["ping", "task.run", "task.reply", "task.handBack", "task.answer", "task.show", "task.later", "task.stop", "run.stop", "stop.all",
-    "manager.message", "manager.edit", "manager.unsend", "manager.image", "manager.stop", "task.take", "task.decide", "project.refresh", "project.handover", "access.set"]}
+    "manager.message", "manager.edit", "manager.unsend", "manager.image", "manager.stop", "task.take", "task.decide", "project.refresh", "project.handover", "cowork.check", "access.set"]}
   ```
 
 - Without a *strong* key the answer is `strong`, also for less access than the chat has. A level that is none of the three, or no
@@ -360,6 +361,47 @@ done, so nobody else gets one out of the way. When events are missing nothing is
 **Older versions.** An older app that manages the project gives tasks out as without the mode. One that is asked takes a task by the older rules: it counts a chat for all computers together and says `busy` when the chat works elsewhere. To an older app that asks, `load` and `paths` are a no that it does not know, and it shows
 that the computer takes nothing from it now.
 
+#### Before they work together
+
+The work of one computer reaches the others only over the repository they share. So before the person turns the mode on, every computer looks at itself and says what it lacks
+(`packages/core/src/ready.ts`, `packages/server/src/ready.ts`, `cowork.ts`). The one the person sits at asks the others that it trusts with `cowork.check`; `repos` has a mark for each repository its own
+chats work in: SHA-256 of `aitrack repository`, a line break and `host/owner/name` in lower case, as base64url. The answer's `detail` is JSON:
+
+`{v: 1, repo, push, chats: [{chat, signIn}], disk, memory}`
+
+| field | |
+|-------|--|
+| `repo` | the code the chats there work in: `same` (a clone of one that was named), `some` (none was named), `unknown` (git is not there or does not answer), `other`, `noRemote`, `noRepository`, `noFolder`. Of several folders, the one that lacks the most. A remote that is a folder on that computer counts as none |
+| `push` | `yes`, `no` or `unknown` (no connection): whether it may send code there |
+| `chats` | the chats that are set up on that computer, by their id in the plan, and whether somebody is signed in to their program: `yes`, `no`, `unknown` (the program cannot say so without being given work), `missing` (not installed) |
+| `disk`, `memory` | `yes`, `no` or `unknown`: at least 5 GB of the disk and 10 % of the memory are free |
+
+- **Fixed words only.** An answer with any other field, word or text in it is not read. So no address, folder, account, key or output of a program has a place in it, not even closed. The hub sees neither the question nor the answer, as with
+  every command.
+- **How it is found out.** Nothing is changed and nothing of the project is run. The right to send code is asked with a push that is only tried (`git push --dry-run`), of an empty commit to a branch that does not exist, from an empty repository of the
+  app's own: the hooks and settings in the project's repository have no part in it, the person's own settings for git do. The programs are asked with their own command for it (`claude auth status`, `codex login status`, `cursor-agent status`, `agy models`); of what they say only
+  *signed in or not* is taken.
+- **What stops the mode**: a computer without a repository that all share, that is any `repo` but `same`. The computer the person sits at always needs one; another one when chats are set up there, as it would get tasks. All else is
+  said and stops nothing: a computer that is off, or lacks something else, may be put right later.
+- **At most once every 10 seconds** a computer looks at itself for a project, whoever asks, and for 35 seconds at the most.
+- **An older app** answers `invalid`, one whose `policy.json` leaves the command out `refused`, one without the project `elsewhere`. That is shown as such, and is no reason against the mode.
+
+**Then the tasks** (`packages/core/src/split.ts`, *Set up cowork* in the project's settings). The manager's program reads the plan and the code, with no right to change anything, and says what the open tasks lack:
+
+- the paths a task will change, only for one that names none; tasks it has to wait for, besides those it waits for already; and whether it needs the person's sign-ins, a phone or a tool that only the main computer has (`needs-sign-in`). It takes nothing away and
+  replaces nothing, and says nothing about a task that was begun.
+- What does not fit the plan is left out, and shown: a path that leads out of the repository or stands for everything, a task that is not there, tasks that would wait for each other.
+- The screen shows in rounds what can be done at the same time, by the rules above. It is a forecast. **No task is tied to a computer**: the one with the least to do takes it when its turn comes.
+
+**One approval for all.** Until the person approves, nothing is written. Then the changes they left ticked and `cowork: true` go into the plan in one step, or nothing does: when a computer lacks the repository, when the check they saw is not the last one or older
+than half an hour, or when the plan changed so that a change does not fit any more. The app turns the mode on in no other way; off is one click in the project's settings. Whoever edits the plan's file by hand can set it there, as anything else in it.
+
+**Branches.** While the mode is on, a task's text says so: a worktree, a branch and a pull request of its own, merged one after the other, each brought up to date before (`{{togetherLine}}`). A project with a template of its own for that text adds the line itself.
+The app merges nothing.
+
+**Files that every task adds a line to**, a changelog or a list of what was done, would put all tasks in each other's way if they were in `allowedPaths`. So the manager is told to leave them out: two tasks may both add a line, and the one that is merged second brings itself up to date.
+A file for each task (`changes/<task>.md`, put together at a release) would avoid that too, but every project would have to change how it makes its releases for it. So the app does not ask for that; a project that wants it writes it into its prompts.
+
 #### How many at once on a computer
 
 Beside each project's own number there is one for the computer, over all its projects, with the mode or without (`packages/server/src/runners`: `store.ts`, `runs.ts`). It is a run setting of that computer (`atOnce` in
@@ -375,6 +417,7 @@ Beside each project's own number there is one for the computer, over all its pro
 2. The rules (`packages/core/src/cowork.ts`): whose way a task is in, which computer is freest, room for each computer: done.
 3. The managing computer shares out by them, and the one that is asked looks at them again (`runs.ts`, `cloud/offers.ts`, `cloud/node.ts`): done.
 4. The switch (the project's settings), and what the cards say: done.
+5. Setting it up: whether the computers are ready, what the tasks lack, and the person's approval: done.
 
 ### A message to the manager
 

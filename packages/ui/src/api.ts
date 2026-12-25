@@ -1,4 +1,4 @@
-import type { AccessLevel, Answered, Architecture, AskedThere, AwayWait, BoardSnapshot, HeldChange, IntegrationPlan, Issue, PlaceWhy, ProjectFile, ProjectInfoState, Suggestion, TogetherWait, TrackEvent, Vitals } from "@aitrack/core";
+import type { AccessLevel, Answered, Architecture, AskedThere, AwayWait, BoardSnapshot, CoworkBlock, HeldChange, IntegrationPlan, Issue, PlaceWhy, ProjectFile, ProjectInfoState, ReadyCheck, SplitChange, SplitDropped, Suggestion, TogetherWait, TrackEvent, Vitals } from "@aitrack/core";
 
 export type PlanChoice = "mine" | "theirs" | "both";
 /** A change to the shared plan made here that did not go together with another computer's: "now" is this one's, "there" what is in the plan. */
@@ -553,6 +553,15 @@ export interface AuthoringCheck {
   architecture?: Architecture | null;
 }
 
+/** What the computers said of whether they are ready to work together, and what stands against it. */
+export type CheckedComputers = ReadyCheck & { blocks: CoworkBlock[] };
+/** What of the manager's suggestion fits the plan. */
+export interface SplitSuggestion {
+  changes: SplitChange[];
+  dropped: SplitDropped[];
+  summary?: string;
+}
+
 export interface GenerateJob {
   id: string;
   provider: "claude" | "codex" | "antigravity" | "gemini" | "copilot" | "cursor" | "deepseek";
@@ -902,6 +911,10 @@ export const api = {
     request<ApplyResult>("POST", `/api/projects/${enc(key)}/proposals/add`, { id, agent }),
   setProposals: (key: string, ids: string[], state: "ignored" | "open") =>
     request<TrackEvent>("POST", `/api/projects/${enc(key)}/proposals/state`, { ids, state }),
+  coworkCheck: (key: string) => request<CheckedComputers>("POST", `/api/projects/${enc(key)}/cowork/check`, {}),
+  coworkSuggest: (key: string, provider: ManagerProvider, language: "en" | "tr", model?: string) => request<GenerateJob>("POST", `/api/projects/${enc(key)}/cowork/suggest`, { provider, language, model }),
+  coworkPreview: (key: string, answer: string) => request<SplitSuggestion>("POST", `/api/projects/${enc(key)}/cowork/preview`, { answer }),
+  coworkApply: (key: string, at: string, changes: SplitChange[]) => request<{ changed: string[] }>("POST", `/api/projects/${enc(key)}/cowork/apply`, { at, changes }),
   integrateProposals: (key: string, provider: ManagerProvider, model?: string) =>
     request<GenerateJob>("POST", `/api/projects/${enc(key)}/proposals/integrate`, { provider, model }),
   previewPlan: (key: string, answer: string) =>
