@@ -105,7 +105,42 @@
     <string name="task_open">Go to the task</string>
     <string name="task_show">Open its window</string>
     <!-- Projects and the board -->
-    <string name="project_line">%1$d done, %2$d running</string>
+    <string name="progress_percent">%1$d%</string>
+    <!-- The ring, for a screen reader. -->
+    <string name="progress_says">%1$d% done</string>
+    <plurals name="progress_of">
+        <item quantity="one">%1$d / %2$d task</item>
+        <item quantity="other">%1$d / %2$d tasks</item>
+    </plurals>
+    <plurals name="progress_done_of">
+        <item quantity="one">%1$d / %2$d task done</item>
+        <item quantity="other">%1$d / %2$d tasks done</item>
+    </plurals>
+    <string name="progress_left">%1$d left</string>
+    <plurals name="progress_tasks_left">
+        <item quantity="one">%1$d task left</item>
+        <item quantity="other">%1$d tasks left</item>
+    </plurals>
+    <string name="progress_all">All done</string>
+    <string name="progress_none">No tasks yet</string>
+    <string name="progress_running">%1$d running</string>
+    <string name="progress_still">nothing runs</string>
+    <plurals name="progress_you">
+        <item quantity="one">%1$d waits for you</item>
+        <item quantity="other">%1$d wait for you</item>
+    </plurals>
+    <string name="progress_bad">%1$d blocked</string>
+    <string name="progress_next">%1$d next</string>
+    <string name="progress_open">Left</string>
+    <string name="project_more">More: project info, access, stop</string>
+    <string name="tasks_done">Finished</string>
+    <string name="tasks_older">Show older ones</string>
+    <plurals name="tasks_more">
+        <item quantity="one">%1$d more</item>
+        <item quantity="other">%1$d more</item>
+    </plurals>
+    <string name="tasks_fewer">Show fewer</string>
+    <string name="task_answer">Answer</string>
     <string name="project_managed">%1$s manages it</string>
     <string name="board_written">%1$s wrote this board %2$s</string>
     <string name="board_old">This board is old: %1$s wrote it %2$s. It may be different now.</string>
@@ -229,6 +264,7 @@
     <string name="access_off">This computer does not take changes of access from the phone. Change it there.</string>
     <string name="access_make">Changing it from here needs the fingerprint key. Set it up under Settings → Fingerprint key, or change it on your computer.</string>
     <string name="access_waiting">Your fingerprint key still waits to be approved on your computer: Settings → Cloud. Until then, change it there.</string>
+    <string name="access_unknown">Your computer does not say what the chats may do.</string>
     <string name="access_none">This phone cannot ask for a fingerprint to sign a change. Change it on your computer.</string>
     <string name="group_you">Waits for you</string>
     <string name="group_bad">Blocked</string>
@@ -355,6 +391,10 @@
     <string name="chat_image_away">The image comes when the connection is back.</string>
     <string name="chat_uploading">Sending image %1$d of %2$d…</string>
     <string name="chat_asked">Waiting for your computer to take it…</string>
+    <string name="chat_to">You are writing to: %1$s</string>
+    <string name="chat_project">Project: %1$s. Choose another</string>
+    <string name="chat_projects_close">Close the list of projects</string>
+    <string name="chat_half">half written</string>
     <string name="chat_write">Write to the manager</string>
     <string name="chat_send">Send</string>
     <string name="chat_sending">Sending…</string>

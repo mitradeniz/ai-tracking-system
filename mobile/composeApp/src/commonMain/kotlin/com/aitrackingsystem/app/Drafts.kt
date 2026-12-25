@@ -31,6 +31,9 @@ data class Draft(
     enum class Problem { Unreadable, TooMany }
 
     val empty get() = text.isBlank() && images.isEmpty()
+
+    /** Something is half written here, or being made ready. */
+    val begun get() = !empty || preparing.isNotEmpty()
     val room get() = (MAX_IMAGES - images.size - preparing.size).coerceAtLeast(0)
 
     /** An image is ready (null: it could not be read): for what it was chosen for, which may be put aside by now, or be gone. */
