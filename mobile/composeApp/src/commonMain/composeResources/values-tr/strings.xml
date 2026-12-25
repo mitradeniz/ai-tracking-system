@@ -519,6 +519,12 @@
     <string name="read_first">Parmak izin istenmeden önce bunu oku</string>
     <string name="read_go_on">Okudum, devam et</string>
     <string name="devices_computer">Cihazlar bilgisayarında onaylanır ve kaldırılır: Ayarlar → Bulut. Parmak izi anahtarıyla buradan da yapabilirsin.</string>
+    <string name="devices_computers">Bilgisayarlar</string>
+    <string name="devices_phones">Telefonlar</string>
+    <string name="devices_others">Diğerleri</string>
+    <string name="device_on">Bağlı</string>
+    <string name="device_seen">Son görülme: %1$s</string>
+    <string name="device_seen_unknown">henüz bilinmiyor</string>
     <string name="device_computer">Bilgisayar</string>
     <string name="device_phone">Telefon</string>
     <string name="device_strong">Telefon, parmak izi istiyor</string>
