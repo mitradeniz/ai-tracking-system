@@ -7,7 +7,7 @@ package com.aitrackingsystem.shared
  */
 data class Notice(val say: Say, val detail: String? = null, val of: Earlier? = null, val late: Boolean = false) {
     /** It went as the person wanted. */
-    val good: Boolean get() = say == Say.Done || say == Say.InfoDone || say == Say.AccessSet || say == Say.Sent || say == Say.Shown || say == Say.DeviceIn || say == Say.DeviceOut
+    val good: Boolean get() = say == Say.Done || say == Say.InfoDone || say == Say.AccessSet || say == Say.Sent || say == Say.Shown || say == Say.DeviceIn || say == Say.DeviceOut || say == Say.ProjectOut
 }
 
 /** What the person asked for, where ("project" as it is shown; empty: it has no name yet; for a device its name), and when. */
@@ -116,6 +116,15 @@ enum class Say {
     /** The hub let the device in, or took it out; computers follow when they hear of it. */
     DeviceIn,
     DeviceOut,
+
+    /** The hub deleted the project. */
+    ProjectOut,
+
+    /** The hub deleted nothing: a computer that is still let in has something in this project. */
+    ProjectShared,
+
+    /** The hub is an older one that cannot do this. */
+    HubOld,
 
     /** A computer took the key out. */
     KeyTakenOut,

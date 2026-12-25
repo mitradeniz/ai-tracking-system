@@ -53,10 +53,10 @@ Everything that makes a device do something is an envelope signed by the sender:
 
 | field | meaning |
 |-------|---------|
-| `typ` | `auth`, `command`, `device.trust`, `device.revoke` |
+| `typ` | `auth`, `command`, `device.trust`, `device.revoke`, `project.remove` |
 | `jti` | unique id, 16 to 64 of `A–Z a–z 0–9 _ -`: an envelope is accepted once |
 | `iat`, `exp` | epoch milliseconds; at most 5 minutes apart; `iat` at most 1 minute ahead of the verifier's clock |
-| `aud` | who it is for: a device id (`command`), the hub's id (`auth`), `*` (`device.trust`, `device.revoke`) |
+| `aud` | who it is for: a device id (`command`), the hub's id (`auth`, `project.remove`), `*` (`device.trust`, `device.revoke`) |
 | `body` | a JSON object |
 
 A verifier checks, in order: shape, that the signer is a key it trusts, that the key matches its id,
@@ -74,8 +74,9 @@ anything else is malformed, for all three:
 - numbers that are whole, not negative, at most 2^53 − 1, written as their digits (`1800000000000`, not `1.8e12`);
 - no half of a character that takes two (`\ud83d` alone).
 
-Other names than the ones described may be there and are passed over. The body of a `device.revoke` and of a
-`device.trust` is checked with the envelope: `kid` is a device's id; `device` has its `kid`, which is the one its
+Other names than the ones described may be there and are passed over. The body of a `device.revoke`, of a
+`device.trust` and of a `project.remove` is checked with the envelope: `kid` is a device's id; `project` is a
+[project's id](#http-api-prefix-v1); `device` has its `kid`, which is the one its
 key gives, a `jwk` that is a point on the curve, a `name`, a `kind` that is `node`, `app` or `browser`, and
 `strong` as `true`, `false` or not at all. What is missing or of another type is not guessed. The rules are in
 `packages/core/src/payload.ts`, `hub/envelope/payload.go` and `Payload.kt`; a change to one is a change to all
@@ -656,6 +657,22 @@ written and the app says which file it is. From then on it is a copy like every 
 A hub that keeps the newest plan back can have an older one opened, as this computer has nothing to compare it with. It
 is replaced once the hub shows the newer one, and nothing goes out in between unless something is changed here.
 
+### Removing a project that nobody shares
+
+When the computer that shared a project is taken out, the hub still has the project, and nobody can open it: it stays in the
+lists, without a name. A computer (*Projects on your other computers* → *Remove from the hub*) or a phone's key that asks for the
+person (the project's page) deletes it with `POST /projects/remove`: its events, documents, files and the keys to them. It is gone
+from all lists, and does not come back with a connection. What the computers have in their own folders is not touched.
+
+The hub deletes it only when no **other computer that is in** has anything there: made it, wrote an event or a revision, gave a
+key, or holds the lead now. A computer that is off may still have the project open, so that counts too; the answer names the
+computers. What a phone has there does not count, as a phone shares no project. What the signer has there does not either: its app asks
+for it only when the project is not open on it. So when two computers had a project and neither has it open any more, one of them has to be
+taken out before the other can delete it: the hub cannot see that a file was closed.
+
+It is signed each time, for this hub and once, like the taking out of a device: with a session token alone nobody deletes
+anything. It is deleted and not hidden, because a list of what to hide would be needed on each device, and the data would stay.
+
 ### `board`
 
 `{v, project: {id, name, can?}, counts, chats?: […], tasks: […], waiting?: […]}`. Example with every field:
@@ -841,6 +858,7 @@ device taken out meanwhile gets none.
 | `POST /devices/approve` | session | `{envelope}` of type `device.trust` signed by the session's device; must match the key, kind and strength that registered; at most 4 KB, with a name of at most 80 characters. 403 unless the signer is a computer or has a strong key; `507` when [too many devices](#what-the-hub-keeps) are in |
 | `POST /devices/revoke` | session | `{envelope}` of type `device.revoke`, at most 4 KB. 403 unless the signer is a computer, has a strong key or names itself; 409 when no active device, or none that may approve others, would be left. → `{kid, state, revoked: [ids]}`: those it let in go with it, each with a `device` event of its own that carries this envelope. For a device that is out already nobody goes (`revoked: []`): the others are told, and the hub keeps this envelope only when it has none for that device, or one whose signer was taken out since. Commands of the devices that go, and those that wait for them, are deleted |
 | `GET /projects`, `PUT /projects/{id}` | session | list; create or rename `{name}` (`id`: `[a-z0-9][a-z0-9-]{0,63}`, the plan's `project.id`); `507` past 200 projects ([some make room](#what-the-hub-keeps)), or 100 made by this device |
+| `POST /projects/remove` | session | `{envelope}` of type `project.remove` for the hub's id with `{project}`: [deletes it](#removing-a-project-that-nobody-shares) with all the hub has of it → `{project, state: "removed"}`. 403 unless the signer is the session's device and a computer or a strong key; 404 when there is no such project; 409 `{error, computers: [ids]}` while another computer that is in has something in it. An older hub answers 405 |
 | `POST /projects/{id}/events` | session | `{events: [{oid, event}]}` (≤ 500, each ≤ 128 KB, closed and signed by the sender for `event:<oid>` of this project: anything else is refused); numbered in arrival order and saved together, all or none; the same `oid` from the same device is kept once, as long as it is there. `429` past 6,000 events of a device at once, or 3,000 a minute: the rest later |
 | `GET /projects/{id}/events?after=&limit=` | session | `{events: [{seq, at, origin, oid, event}], last}`: about 2 MB at a time, ask again until `last`. `seq` grows, with gaps where [older ones were dropped](#what-the-hub-keeps) |
 | `GET /projects/{id}/docs/{name}` (`?rev=`) | session | `{rev, at, by, body}` |
@@ -875,7 +893,8 @@ meanwhile can still check each signature that counts, and trusts nobody that it 
 no longer in the list is not in: it can register like any stranger, and needs an approval with its code like one. A computer that did
 not hear in time that it was taken out may go on listing it; it gets nothing from the hub all the same.
 
-A project that made room and is made again is a new one: its events begin at 1. A stream that is open sends them from the first on.
+A project that made room, or [was removed](#removing-a-project-that-nobody-shares), and is made again is a new one, with another
+`createdAt`: its events begin at 1. A computer that sent it something before sees that by the time, and sends all of it again. A stream that is open sends them from the first on.
 
 A document whose last revision is from a device that was taken out also makes room: nobody takes it from there any
 more. When nothing older is left, the answer is `507` and what is there stays.
@@ -899,6 +918,7 @@ hands it on to nobody.
 | `key` | `{project, from, key}`: a content key was given to this device |
 | `device` | `{kid, state, envelope}` approvals and revocations, for computers to check against their own trust |
 | `lease` | `{project, name, holder, until, epoch}` |
+| `project` | `{project, state: "removed"}`: it is not on the hub any more. A phone reads the list again; a computer that still has it open makes it anew |
 
 A slow client misses nothing. Events and commands do not wait in the hub's memory: a stream knows how far it is, and
 the next ones are read when they are sent, however many there are. The other messages wait, up to 1 MB. A stream ends

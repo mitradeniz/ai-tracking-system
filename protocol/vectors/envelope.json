@@ -211,6 +211,30 @@
       }
     },
     {
+      "name": "removal of a project",
+      "aud": "hub.example",
+      "types": [
+        "project.remove"
+      ],
+      "envelope": {
+        "v": 1,
+        "alg": "ES256",
+        "kid": "d_-sxyiIdb8qMCLU2KbNMK4A",
+        "payload": "eyJ0eXAiOiJwcm9qZWN0LnJlbW92ZSIsImp0aSI6InZlY3Rvci1yZW1vdmUtMDAwMSIsImlhdCI6MTgwMDAwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwMDAwLCJhdWQiOiJodWIuZXhhbXBsZSIsImJvZHkiOnsicHJvamVjdCI6ImxhbmRpbmctcGFnZSJ9fQ",
+        "sig": "3_asyc6erDInfKQOqUjXVjtgn58FHRZ1qtxniGgsicZ5Mc_DdwLUAJ29PtoaoeekdXdao4iWSqBbitMPEagmXQ"
+      },
+      "payload": {
+        "typ": "project.remove",
+        "jti": "vector-remove-0001",
+        "iat": 1800000000000,
+        "exp": 1800000060000,
+        "aud": "hub.example",
+        "body": {
+          "project": "landing-page"
+        }
+      }
+    },
+    {
       "name": "spaces, escapes and every kind of value",
       "aud": "d_AAAAAAAAAAAAAAAAAAAAAA",
       "types": [
@@ -897,6 +921,51 @@
         "sig": "DO-7y867N_nTCLk5isA0TlSkfhIn5A05n2padB_KSrcpX8Y6doTNyJnHzREc3Ln5FNNRhwi84hdOPmnzOT-vgQ"
       },
       "error": "malformed payload"
+    },
+    {
+      "name": "a removal that names no project",
+      "aud": "hub.example",
+      "types": [
+        "project.remove"
+      ],
+      "envelope": {
+        "v": 1,
+        "alg": "ES256",
+        "kid": "d_-sxyiIdb8qMCLU2KbNMK4A",
+        "payload": "eyJ0eXAiOiJwcm9qZWN0LnJlbW92ZSIsImp0aSI6InZlY3Rvci1yZW1vdmUtMDAwMiIsImlhdCI6MTgwMDAwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwMDAwLCJhdWQiOiJodWIuZXhhbXBsZSIsImJvZHkiOnt9fQ",
+        "sig": "cLOIhr9cvBx5hlh4849q1WOuiPlWD7QzujDNeKEJ-28neQjcYWXoJZXnmGpf73YGMmUftBOZ63vcsonSH1TBMQ"
+      },
+      "error": "malformed payload"
+    },
+    {
+      "name": "a removal with an id that is none",
+      "aud": "hub.example",
+      "types": [
+        "project.remove"
+      ],
+      "envelope": {
+        "v": 1,
+        "alg": "ES256",
+        "kid": "d_-sxyiIdb8qMCLU2KbNMK4A",
+        "payload": "eyJ0eXAiOiJwcm9qZWN0LnJlbW92ZSIsImp0aSI6InZlY3Rvci1yZW1vdmUtMDAwMyIsImlhdCI6MTgwMDAwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwMDAwLCJhdWQiOiJodWIuZXhhbXBsZSIsImJvZHkiOnsicHJvamVjdCI6Ii4uL2xhbmRpbmctcGFnZSJ9fQ",
+        "sig": "Zbguv7CI9XK98FD0osAawfTyJMbA8pjP2emotHtlbqHHi0fHxR_ka8-FXraG4kjI2HFZzYd6yLE7SVRRDoGVXg"
+      },
+      "error": "malformed payload"
+    },
+    {
+      "name": "a removal for another hub",
+      "aud": "hub.other",
+      "types": [
+        "project.remove"
+      ],
+      "envelope": {
+        "v": 1,
+        "alg": "ES256",
+        "kid": "d_-sxyiIdb8qMCLU2KbNMK4A",
+        "payload": "eyJ0eXAiOiJwcm9qZWN0LnJlbW92ZSIsImp0aSI6InZlY3Rvci1yZW1vdmUtMDAwNCIsImlhdCI6MTgwMDAwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwMDAwLCJhdWQiOiJodWIuZXhhbXBsZSIsImJvZHkiOnsicHJvamVjdCI6ImxhbmRpbmctcGFnZSJ9fQ",
+        "sig": "-h6ad7shtZ7RIQ_qMAABbRtN9TdT523Xm_mky6JZNZsVdTaf9W-YXN1IkNqGHPddBaD5UztJ-XA73PdYjTzWgQ"
+      },
+      "error": "not for this device"
     },
     {
       "name": "another spelling of the same bytes",

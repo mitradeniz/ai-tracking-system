@@ -27,8 +27,10 @@ import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.BoardTask
 import com.aitrackingsystem.shared.ProjectView
 import com.aitrackingsystem.shared.RingPart
+import com.aitrackingsystem.shared.STRONG_KEY
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.ringOf
+import com.aitrackingsystem.shared.shownId
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -130,6 +132,16 @@ fun ProjectScreen(view: ProjectView, state: UiState, desk: Desk) = Scrolling {
     LineButton(stringResource(Res.string.info_title), Modifier.fillMaxWidth()) { desk.go(Place.Info) }
     LineButton(stringResource(Res.string.project_talk), Modifier.fillMaxWidth()) { desk.go(Place.Chat) }
     LineButton(stringResource(Res.string.project_stop_all), Modifier.fillMaxWidth(), enabled = state.reaches(view.id), ink = Look.current.colors.bad) { desk.stop(listOf(view.id)) }
+    if (state.left(view)) Left(view, state, desk)
+}
+
+/** No computer shares it any more: it can be deleted on the hub, with the key that asks for the person; without it, where that is done. */
+@Composable
+private fun Left(view: ProjectView, state: UiState, desk: Desk) = Panel {
+    Text(stringResource(Res.string.project_left))
+    if (view.name.isEmpty()) view.shownId()?.let { Small(stringResource(Res.string.project_hub_id, it)) }
+    if (state.strong?.on != true) return@Panel Small(stringResource(Res.string.project_remove_computer))
+    Sure(stringResource(Res.string.project_remove), { stringResource(Res.string.project_remove_text) }, stringResource(Res.string.project_remove_yes), STRONG_KEY !in state.busy) { desk.phone.removeProject(view.id) }
 }
 
 @Composable

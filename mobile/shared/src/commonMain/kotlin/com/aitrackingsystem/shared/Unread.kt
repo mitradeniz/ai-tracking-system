@@ -25,6 +25,11 @@ internal class Unread(private val clock: TimeSource.WithComparableMarks = TimeSo
         places.remove(place)
     }
 
+    /** Only these projects are there any more. */
+    fun only(projects: Set<String>) {
+        places.keys.removeAll { it.project !in projects }
+    }
+
     fun clear() = places.clear()
 
     /** The next one, and how long until then (zero: now); null: none. */

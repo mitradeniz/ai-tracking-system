@@ -1025,6 +1025,12 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     if (!folder.isDir) throw new HttpError(400, "Choose the project's code folder: a folder that is on this computer.");
     send(ctx.res, 201, await admin.openHere(words(b.id, 64), folder.path, (file) => manager.addProject(file)));
   });
+  route("POST", "/api/cloud/projects/remove", async (ctx) => {
+    const admin = cloud();
+    const b = await readJson(ctx.req);
+    await admin.removeElsewhere(words(b.id, 64));
+    send(ctx.res, 200, { ok: true });
+  });
   route("POST", "/api/cloud/new-key", async (ctx) => send(ctx.res, 200, await cloud().newKey()));
   // "strong" and "computer" are the person's word about the device; anything but true is a no.
   route("POST", "/api/cloud/approve", async (ctx) => {

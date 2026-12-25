@@ -9,6 +9,7 @@ export function HubProjects({ onClose, onOpened, onCloud }: { onClose: () => voi
   const { t } = useI18n();
   const [list, setList] = useState<HubProject[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
 
   const load = useCallback(async () => {
@@ -25,6 +26,7 @@ export function HubProjects({ onClose, onOpened, onCloud }: { onClose: () => voi
   }, [t]);
   const again = useCallback(async () => {
     setError(null);
+    setDone(null);
     const wrong = await load();
     if (wrong) setError(wrong);
   }, [load]);
@@ -33,6 +35,7 @@ export function HubProjects({ onClose, onOpened, onCloud }: { onClose: () => voi
   const open = async (p: HubProject, folder: string) => {
     setBusy(true);
     setError(null);
+    setDone(null);
     try {
       const { key, name } = await api.openHubProject(p.id, folder);
       onOpened(key, t("hub_opened", { name }));
@@ -44,6 +47,21 @@ export function HubProjects({ onClose, onOpened, onCloud }: { onClose: () => voi
     }
   };
 
+  const remove = async (p: HubProject) => {
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    let said: string | null = null;
+    try {
+      await api.removeHubProject(p.id);
+      setDone(t("hub_removed", { id: p.id }));
+    } catch (e) {
+      said = localError((e as Error).message, t);
+    }
+    const wrong = await load();
+    setError(said ?? wrong ?? null);
+  };
+
   return (
     <Dialog title={t("hub_title")} onClose={onClose} wide>
       <p className="small muted">{t("hub_hint")}</p>
@@ -52,8 +70,13 @@ export function HubProjects({ onClose, onOpened, onCloud }: { onClose: () => voi
           {error}
         </p>
       )}
+      {done && (
+        <p className="small" role="status">
+          {done}
+        </p>
+      )}
       {!list && busy && <p className="muted">{t("loading")}</p>}
-      {list && <HubList list={list} busy={busy} onOpen={(p, folder) => void open(p, folder)} />}
+      {list && <HubList list={list} busy={busy} onOpen={(p, folder) => void open(p, folder)} onRemove={(p) => void remove(p)} />}
       <div className="row">
         <button className="btn ghost small" onClick={onCloud}>
           {t("hub_cloud")}
@@ -76,8 +99,23 @@ export function whyNot(p: HubProject, t: T): string {
   return t(`hub_why_${key}` as Key, { name: p.by ?? t(p.mine ? "hub_thisComputer" : "computer_other"), detail: p.detail ?? "" }).trim();
 }
 
-export function HubList({ list, busy, onOpen, first }: { list: HubProject[]; busy: boolean; onOpen: (p: HubProject, folder: string) => void; /** The one whose folder is asked for at first. */ first?: string }) {
+/** Whether its removal is offered: not while its plan is from another computer that is trusted here, as that one shares it. The hub looks at it again. */
+export const mayGo = (p: HubProject) => Boolean(p.mine) || !p.by || p.why === "untrusted";
+
+interface HubListProps {
+  list: HubProject[];
+  busy: boolean;
+  onOpen: (p: HubProject, folder: string) => void;
+  onRemove?: (p: HubProject) => void;
+  /** The one whose folder is asked for at first. */
+  first?: string;
+  /** The one whose removal is asked about at first. */
+  sure?: string;
+}
+
+export function HubList({ list, busy, onOpen, onRemove, first, sure }: HubListProps) {
   const { t } = useI18n();
+  const [leaving, setLeaving] = useState(sure ?? null);
   const [picked, setPicked] = useState(first ?? null);
   const [folder, setFolder] = useState("");
   const choose = async (p: HubProject) => {
@@ -110,7 +148,30 @@ export function HubList({ list, busy, onOpen, first }: { list: HubProject[]; bus
                 {t("hub_pick")}
               </button>
             )}
+            {onRemove && mayGo(p) && leaving !== p.id && (
+              <button className="btn small ghost" disabled={busy} onClick={() => setLeaving(p.id)}>
+                {t("hub_remove")}
+              </button>
+            )}
           </div>
+          {onRemove && mayGo(p) && leaving === p.id && (
+            <div className="cloud-sure hub-sure" role="group">
+              <span className="small grow">{t("hub_sure", { id: p.name && p.name !== p.id ? `${p.name} (${p.id})` : p.id })}</span>
+              <button
+                className="btn tiny danger"
+                disabled={busy}
+                onClick={() => {
+                  setLeaving(null);
+                  onRemove(p);
+                }}
+              >
+                {t("hub_yes")}
+              </button>
+              <button className="btn tiny" onClick={() => setLeaving(null)}>
+                {t("cancel")}
+              </button>
+            </div>
+          )}
           {p.why && (
             <p className="small hub-why" role="note">
               <b>{t("hub_cannot")}</b> {whyNot(p, t)}

@@ -115,6 +115,12 @@
     <string name="project_no_board">No board has come yet</string>
     <string name="project_talk">Write to the manager</string>
     <string name="project_stop_all">Stop all runs</string>
+    <string name="project_left">No computer shares this project any more. It is in the list because the hub still has its last copy.</string>
+    <string name="project_hub_id">The hub calls it %1$s.</string>
+    <string name="project_remove">Remove from the hub</string>
+    <string name="project_remove_text">All that the hub has of this project is deleted, for your computers and phones too: its board, plan, history and waiting images. This cannot be undone. Project files and code on your computers stay as they are; if no computer has the project file any more, the plan is lost.</string>
+    <string name="project_remove_yes">Yes, delete it for good</string>
+    <string name="project_remove_computer">It is removed on your computer: Settings → Cloud → Projects on your other computers. With a fingerprint key you can do it here too.</string>
     <string name="info_title">Project info</string>
     <string name="info_updated">Last updated: %1$s</string>
     <string name="info_updated_by">Last updated: %1$s, by %2$s</string>
@@ -522,6 +528,8 @@
     <string name="finger_take_out_computer">Remove a computer</string>
     <string name="finger_take_out_unknown">Remove an unknown device</string>
     <string name="finger_unknown">This phone knows only its code.</string>
+    <string name="finger_remove_project">Delete a project on the hub</string>
+    <string name="finger_remove_project_text">For all devices. This cannot be undone.</string>
     <string name="finger_read">You have just read all of it on the page before.</string>
     <string name="finger_turn_off">Turn off the fingerprint key</string>
     <string name="finger_message">Message to the manager</string>
@@ -539,4 +547,7 @@
     <string name="say_no_such_device">No device with that code is waiting. Its registration may have run out after ten minutes. On a computer that waits, press Register again; on a phone, open the screen that waits and give it a minute. Then compare the code again. If it is the same there and still not found, do not approve anything: the hub shows another device in its place.</string>
     <string name="say_device_in">Approved.</string>
     <string name="say_device_out">Removed.</string>
+    <string name="say_project_out">Removed from the hub.</string>
+    <string name="say_project_shared">Nothing was removed: a computer that the hub lets in still has this project. Take the project off the list there and remove it from the hub on that computer, or remove that computer first.</string>
+    <string name="say_hub_old">Nothing was removed: the hub is an older version that cannot do this yet. Update the hub, then try again.</string>
 </resources>

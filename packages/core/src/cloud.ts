@@ -25,8 +25,8 @@ export const CLOCK_SKEW_MS = 60_000;
 /** The largest payload accepted (base64url characters). */
 export const MAX_PAYLOAD_CHARS = 64 * 1024;
 
-export type EnvelopeType = "auth" | "command" | "device.trust" | "device.revoke";
-export const ENVELOPE_TYPES: readonly EnvelopeType[] = ["auth", "command", "device.trust", "device.revoke"];
+export type EnvelopeType = "auth" | "command" | "device.trust" | "device.revoke" | "project.remove";
+export const ENVELOPE_TYPES: readonly EnvelopeType[] = ["auth", "command", "device.trust", "device.revoke", "project.remove"];
 
 /** A public key as JSON (RFC 7517), P-256 only. */
 export interface PublicJwk {
@@ -252,6 +252,7 @@ export function peekPayload(envelope: Envelope): EnvelopePayload | null {
   if (typeof p.aud !== "string" || !p.aud || !isObject(p.body)) return null;
   if (p.typ === "device.revoke" && !isDeviceId(p.body.kid)) return null;
   if (p.typ === "device.trust" && !isDevice(p.body.device)) return null;
+  if (p.typ === "project.remove" && !(typeof p.body.project === "string" && PROJECT_ID.test(p.body.project))) return null;
   return p as unknown as EnvelopePayload;
 }
 
