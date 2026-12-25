@@ -413,6 +413,13 @@ for (const [key, t] of all) {
 writeFileSync(path.join(out, "404.html"), notFound());
 writeFileSync(path.join(out, "sitemap.xml"), sitemap());
 writeFileSync(path.join(out, "robots.txt"), `User-agent: *\nAllow: /\n\nSitemap: ${SITE}/sitemap.xml\n`);
+// What a page cannot say about itself, read by Cloudflare Pages: always HTTPS, and never inside another site's page.
+writeFileSync(path.join(out, "_headers"), `/*
+  Strict-Transport-Security: max-age=31536000
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+`);
 writeFileSync(path.join(out, "eye.svg"), eyeSvg);
 mkdirSync(path.join(out, "books"));
 for (const [id, svg] of Object.entries(pictures)) writeFileSync(path.join(out, "books", `${id}.svg`), svg);
