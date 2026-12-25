@@ -65,6 +65,18 @@ func (s *Server) putStatus(w http.ResponseWriter, r *http.Request, kid string) {
 			said[body.To] = e
 		}
 	}
+	// Whom to tell, before the hub shares the map: from then on a device that is taken out is deleted from it (s.mu).
+	// Computers are told. An app asks while its screen shows it: a phone is not woken up each minute for this.
+	type telling struct {
+		to     string
+		record envelope.Envelope
+	}
+	kept, tell := len(said), make([]telling, 0, len(said))
+	for to, e := range said {
+		if s.computer(to) {
+			tell = append(tell, telling{to, e})
+		}
+	}
 	own := requestOf(r)
 	s.mu.Lock()
 	// Taken out while this was read: nothing of it stays.
@@ -75,13 +87,10 @@ func (s *Server) putStatus(w http.ResponseWriter, r *http.Request, kid string) {
 	}
 	s.statuses[kid] = said
 	s.mu.Unlock()
-	// Computers are told. An app asks while its screen shows it: a phone is not woken up each minute for this.
-	for to, e := range said {
-		if s.computer(to) {
-			s.to(to, event{name: "status", data: map[string]any{"record": e}})
-		}
+	for _, m := range tell {
+		s.to(m.to, event{name: "status", data: map[string]any{"record": m.record}})
 	}
-	send(w, http.StatusOK, map[string]any{"saved": len(said)})
+	send(w, http.StatusOK, map[string]any{"saved": kept})
 }
 
 // getStatus: what the computers said last to this device.

@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/mitradeniz/ai-tracking-system/hub/envelope"
 )
@@ -163,5 +165,60 @@ func TestOfADeviceThatWasTakenOutNoStatusStays(t *testing.T) {
 	defer h.srv.mu.Unlock()
 	if _, there := h.srv.statuses[owner.kid][node.kid]; there || h.srv.statuses[node.kid] != nil {
 		t.Fatal("kept")
+	}
+}
+
+// With -race: whoever is told is read from what this request has for itself, not from what the hub shares by then.
+func TestDevicesAreTakenOutWhileAComputerSaysHowItIsDoing(t *testing.T) {
+	h := newHub(t, t.TempDir(), nil)
+	owner, node := pair(t, h)
+	records := []envelope.Envelope{node.status(owner)}
+	others := make([]*device, 24)
+	for i := range others {
+		others[i] = h.newDevice()
+		others[i].register("node", "")
+		if status, out := owner.approve(others[i], "node"); status != http.StatusOK {
+			t.Fatalf("approve: %d %v", status, out)
+		}
+		records = append(records, node.status(others[i]))
+	}
+	done := make(chan struct{})
+	var saying sync.WaitGroup
+	said := make([]int, 4)
+	for i := range said {
+		saying.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+					if node.says(records...) == http.StatusOK {
+						said[i]++
+					}
+				}
+			}
+		})
+	}
+	for _, d := range others {
+		status, out := h.call("POST", "/v1/devices/revoke", owner.token, map[string]any{"envelope": owner.sign("device.revoke", "*", map[string]any{"kid": d.kid}, time.Minute)})
+		if status != http.StatusOK {
+			t.Errorf("revoke: %d %v", status, out)
+		}
+	}
+	close(done)
+	saying.Wait()
+	for i, n := range said {
+		if n == 0 {
+			t.Errorf("%d said nothing meanwhile", i)
+		}
+	}
+	// The hub goes on, and has only what is for those that are still in.
+	if got := node.says(records...); got != http.StatusOK || len(owner.hears()) != 1 {
+		t.Fatalf("afterwards: %d", got)
+	}
+	h.srv.mu.Lock()
+	defer h.srv.mu.Unlock()
+	if n := len(h.srv.statuses[node.kid]); n != 1 {
+		t.Fatalf("kept for %d devices", n)
 	}
 }
