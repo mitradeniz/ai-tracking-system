@@ -35,6 +35,7 @@ import com.aitrackingsystem.shared.Notice
 import com.aitrackingsystem.shared.NoticeException
 import com.aitrackingsystem.shared.PersonKey
 import com.aitrackingsystem.shared.PersonMessage
+import com.aitrackingsystem.shared.Presence
 import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.Prefs
 import com.aitrackingsystem.shared.ProjectInfo
@@ -85,7 +86,7 @@ class ExampleActivity : ComponentActivity() {
         val reader = Reader()
         // The system's real dialog, with a key of the example's own that nobody trusts.
         val finger = KeystorePersonKey(this, reader, { wasRead(settings) }, "aitrack-example-person") { personWords(it, settings) }
-        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"), asked("long") != null, asked("access") != "off", finger, asked("info") ?: "doc", asked("refresh"), asked("projects") != null)
+        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"), asked("long") != null, asked("access") != "off", finger, asked("info") ?: "doc", asked("refresh"), asked("projects") != null, asked("hub") == "old")
         val drafts = Drafts()
         // --es alerts all|missing: with the notifications' part, everything in place or not.
         val alerts = asked("alerts")?.let { ExampleAlerts(settings, it == "all") }
@@ -112,9 +113,10 @@ private class ExampleAlerts(private val settings: Settings, all: Boolean) : Aler
  * "strong": none|notsetup|off|waiting|on|doubt|gone, the key that asks for a fingerprint. "clock": ahead|behind, the phone's is wrong.
  * "info": doc|empty|newer|broken|none, what came about what the project is made of. "refresh": why collecting it again fails (a name of Say).
  * "many": projects of every sort beside it: a large one, one without a task, one where all is done, one whose board has not come.
+ * "oldHub" (--es hub old): the hub does not say which devices are connected.
  * "access" false: the computer takes no change of a chat's access. "long": the permission is for a command, and the devices have names, that the system's dialog has no room for.
  */
-private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?, private val long: Boolean, access: Boolean, private val finger: PersonKey, info: String, private val refresh: String?, many: Boolean) : Phone {
+private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?, private val long: Boolean, access: Boolean, private val finger: PersonKey, info: String, private val refresh: String?, many: Boolean, private val oldHub: Boolean) : Phone {
     override val state: MutableStateFlow<UiState>
 
     init {
@@ -286,6 +288,15 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
     override suspend fun findDevice(code: String): Newcomer? = Newcomer("c", "MacBook", if (code.startsWith("1") || code.startsWith("2")) "node" else "app", code.startsWith("2") || code.startsWith("3"), Jwk(x = "", y = ""), "9DQS-V2JK-7MXA-T8WE").also { play(STRONG_KEY, null) }
     override suspend fun letIn(device: Newcomer) = confirmed(device.confirm()) && play(STRONG_KEY, Say.DeviceIn, Earlier("device.in", device.name, null, nowMillis())) { it.copy(devices = it.devices + DeviceView(device.kid, device.name, device.code, device.computer, device.strong)) }
     override suspend fun takeOut(device: DeviceView) = confirmed(device.confirm()) && play(STRONG_KEY, Say.DeviceOut, Earlier("device.out", device.name, null, nowMillis())) { it.copy(devices = it.devices - device - device.along.toSet()) }
+
+    override suspend fun watchPresence() {
+        if (!oldHub) state.update { it.copy(presence = mapOf("a" to Presence(true), "b" to Presence(false, nowMillis() - 3 * 3_600_000), "d" to Presence(false)), presenceAt = nowMillis()) }
+        // As a hub would, so that it does not grow old.
+        while (true) {
+            delay(30_000)
+            state.update { it.copy(presenceAt = nowMillis()) }
+        }
+    }
 
     override suspend fun removeProject(project: String) = confirmed(state.value.projects.first { it.id == project }.confirmRemoval()) && play(STRONG_KEY, Say.ProjectOut, of("project.out", project)) { s -> s.copy(projects = s.projects.filter { it.id != project }) }
 

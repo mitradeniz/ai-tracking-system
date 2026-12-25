@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
@@ -26,7 +27,10 @@ import java.time.Duration
 import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** A phone that is only looked at: whatever is asked of it is an error. */
 internal fun noPhone(): Phone = Proxy.newProxyInstance(Phone::class.java.classLoader, arrayOf(Phone::class.java)) { self, m, args ->
@@ -38,19 +42,44 @@ internal fun drawn(look: Look, content: @Composable () -> Unit): List<SemanticsN
 
 internal fun drawnTexts(look: Look, content: @Composable () -> Unit): List<String> = Screen(look, content).texts()
 
+/**
+ * For the start of a test that waits for a screen to change. Compose has one dispatcher for all tests and notes that its work is posted.
+ * When a test ends, Robolectric throws away what is posted; Compose would go on waiting for it, and no screen would change any more.
+ */
+internal fun wakeCompose() {
+    val dispatcher = AndroidUiDispatcher.Main[ContinuationInterceptor]!!
+    for (posted in listOf("scheduledTrampolineDispatch", "scheduledFrameDispatch")) {
+        dispatcher.javaClass.getDeclaredField(posted).apply { isAccessible = true }.setBoolean(dispatcher, false)
+    }
+}
+
 /** What is drawn, for tests that also touch it. */
 internal class Screen(look: Look, content: @Composable () -> Unit) {
     /** Windows of screens that the same test drew before. */
     private val before = WindowInspector.getGlobalWindowViews().toSet()
 
+    val activity: ComponentActivity
+
     init {
+        wakeCompose()
         val context: Application = RuntimeEnvironment.getApplication()
         // The eyes never stop moving, and the test would wait for that.
         Global.putFloat(context.contentResolver, Global.ANIMATOR_DURATION_SCALE, 0f)
         shadowOf(context.packageManager).addActivityIfNotPresent(ComponentName(context, ComponentActivity::class.java))
-        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
         activity.setContent { LookTheme(look) { content() } }
         settle()
+    }
+
+    /** Lets the screen go on, a frame at a time, until this is so. A busy computer only takes longer; what never comes ends the test, and is named. */
+    fun waitFor(what: String, check: () -> Boolean) {
+        val begun = TimeSource.Monotonic.markNow()
+        while (!check()) {
+            if (begun.elapsedNow() > LONGEST) throw AssertionError("waited $LONGEST for: $what. On the screen: ${texts()}")
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+            // For what another thread does.
+            Thread.sleep(1)
+        }
     }
 
     private fun settle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
@@ -100,6 +129,9 @@ internal class Screen(look: Look, content: @Composable () -> Unit) {
         }
     }
 }
+
+/** By the computer's own time. A screen that works is there within a second or two, also on a busy one. */
+private val LONGEST = 30.seconds
 
 /** With letters twice as large. */
 @Composable
