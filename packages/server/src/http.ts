@@ -257,9 +257,12 @@ async function serveStatic(ctx: Ctx, uiDir: string): Promise<void> {
     return;
   }
   const ext = path.extname(file);
+  // Only what the build puts in assets/ has a name that changes with what is in it. A file whose name stays is asked
+  // for again each time: kept for a year, it would be the old one after an update.
+  const kept = file.startsWith(path.resolve(uiDir, "assets") + path.sep);
   await sendFile(ctx, file, {
     "content-type": MIME[ext] ?? "application/octet-stream",
-    "cache-control": file.endsWith("index.html") ? "no-store" : "public, max-age=31536000, immutable",
+    "cache-control": file.endsWith("index.html") ? "no-store" : kept ? "public, max-age=31536000, immutable" : "no-cache",
     "content-security-policy": CSP,
   });
 }

@@ -30,6 +30,7 @@ import { buildModel, localError } from "./model.ts";
 import { needsYou } from "./waiting.ts";
 import { usePref } from "./prefs.ts";
 import { useUpdates } from "./updates.ts";
+import logo from "./logo.svg";
 
 interface Toast {
   id: number;
@@ -282,7 +283,7 @@ export function App() {
       <div className={`app ${collapsed ? "collapsed" : ""}`}>
         <nav className="sidebar" aria-label={t("projects")}>
           <div className="brand">
-            <img src="/favicon.svg" alt="" />
+            <img src={logo} alt="" />
             {!collapsed && <span className="brand-name">{t("appName")}</span>}
             <TestTag />
             <button
@@ -369,7 +370,7 @@ export function App() {
         <main className="main">
           {!detail ? (
             <div className="empty welcome">
-              <img src="/favicon.svg" alt="" width={44} height={44} />
+              <img src={logo} alt="" width={44} height={44} />
               <h2>{t("welcome_title")}</h2>
               <p>{t("welcome_text")}</p>
               <div className="row wrap center">

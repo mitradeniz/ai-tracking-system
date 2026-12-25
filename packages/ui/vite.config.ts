@@ -7,6 +7,8 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     sourcemap: false,
+    // A file with an address of its own, which changes with what is in it: after an update no window shows an old copy.
+    assetsInlineLimit: (file) => (file.endsWith("logo.svg") ? false : undefined),
   },
   server: {
     port: 5317,

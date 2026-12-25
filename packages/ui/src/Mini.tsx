@@ -30,6 +30,7 @@ import { StopButton, stopRun } from "./components/Runners.tsx";
 import { TestTag } from "./components/TestTag.tsx";
 import { readJson, usePref } from "./prefs.ts";
 import { needsYou as forYouOf } from "./waiting.ts";
+import logo from "./logo.svg";
 
 type MiniView = "overview" | "compact" | "lanes";
 interface MiniSettings {
@@ -369,7 +370,7 @@ export function MiniApp() {
     <I18nContext.Provider value={{ t, lang }}>
       <div className="mini" style={desktop ? undefined : { opacity: settings.opacity }}>
         <header className="mini-head">
-          <img src="/favicon.svg" alt="" />
+          <img src={logo} alt="" />
           <TestTag />
           <select
             className="input tiny no-drag"
