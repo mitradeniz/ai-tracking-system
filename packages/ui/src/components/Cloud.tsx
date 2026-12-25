@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ACCESS_LEVELS, type AccessLevel } from "@aitrack/core";
 import { api, ApiError, type CloudDevice, type CloudView, type DeviceSays, type LeadRole } from "../api.ts";
 import { useI18n, type Key, type T } from "../i18n.ts";
-import { clockNote, cloudNotes, computerOf, keyNote, localError, seenNote, waitNote, type Model } from "../model.ts";
+import { clockNote, cloudNotes, computerOf, keyNote, localError, ranOut, seenNote, waitNote, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip, useNow } from "./Info.tsx";
 import { Segmented } from "./Settings.tsx";
@@ -221,7 +221,7 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
     </button>
   );
   const others = (view.devices ?? []).filter((d) => !d.me);
-  const waiting = others.filter((d) => d.state === "pending").length;
+  const waiting = others.filter((d) => d.state === "pending" && !ranOut(d, Date.now())).length;
   // Approving and revoking are signed with this computer's key; to stop trusting a device needs none.
   const signs = !keyNote(view, t);
 
@@ -481,7 +481,8 @@ function DeviceRow({ device: d, others, seen, manages, listed, signs, busy, act 
   const [sure, setSure] = useState<"untrust" | "revoke" | null>(null);
   const name = nameOf(d);
   const stays = sure === "untrust" ? staysOnHub(d, others, listed) : [];
-  const state = d.state === "revoked" ? t("cloud_state_revoked") : d.state === "pending" ? t("cloud_state_pending") : d.trusted ? t("cloud_state_trusted") : t("cloud_state_untrusted");
+  const over = ranOut(d, Date.now());
+  const state = d.state === "revoked" ? t("cloud_state_revoked") : over ? t("cloud_state_ranOut") : d.state === "pending" ? t("cloud_state_pending") : d.trusted ? t("cloud_state_trusted") : t("cloud_state_untrusted");
   return (
     <li>
       <span className="grow">
@@ -498,6 +499,7 @@ function DeviceRow({ device: d, others, seen, manages, listed, signs, busy, act 
           {d.trusted?.by && d.trusted.by !== "you" ? ` · ${t("cloud_by", { name: d.trusted.by })}` : ""}
           {d.trusted?.strong ? " · Face ID" : ""}
         </span>
+        {over && <span className="small muted block">{t("cloud_ranOut_how")}</span>}
         {d.trusted?.unconfirmed && d.state === "active" && <span className="small muted block">{t("cloud_unconfirmed")}</span>}
         {manages && <span className="small warn-text block">⚠ {t("cloud_managesNow", { projects: manages.join(", ") })}</span>}
       </span>

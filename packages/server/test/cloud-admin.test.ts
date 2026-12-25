@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { CloudAdmin, type CloudView, type DeviceView } from "../src/cloud/admin.ts";
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { deviceKey, HubClient, HubError, hubProblem, NodeFiles, type CloudNode } from "../src/cloud/node.ts";
@@ -178,6 +178,45 @@ describe.skipIf(!go)("Settings → Cloud", () => {
     const out = device(await screen(), kid)!;
     expect(out.state).toBe("revoked");
     expect("online" in out || "seenAt" in out).toBe(false);
+  });
+
+  it("says until when a device may be approved, and in Terminal that its registration ran out", { timeout: 30_000 }, async () => {
+    const phone = await hub.phone("Waits");
+    await phone.client.register(undefined, "app");
+    const kid = phone.key.kid;
+    const MIN = 60_000;
+    const print = async () => {
+      const said: string[] = [];
+      const log = vi.spyOn(process.stdout, "write").mockImplementation((line) => said.push(String(line)) > 0);
+      try {
+        await cloudCommand(["devices", "--data-dir", path.join(dir, "mac")]);
+      } finally {
+        log.mockRestore();
+      }
+      return said.find((line) => line.includes(kid));
+    };
+    const left = device(await screen(), kid)!.pairUntil! - Date.now();
+    expect(left).toBeGreaterThan(9 * MIN);
+    expect(left).toBeLessThan(10 * MIN + 5000);
+    expect(await print()).toContain("waits: approve it");
+    /** The hub's list, with another end of the wait for this device. */
+    const ends = (pairUntil: unknown) => (between.state.change = (what, json) => (what === "GET /v1/devices" ? { ...json, devices: (json as { devices: Array<{ kid: string }> }).devices.map((d) => (d.kid === kid ? { ...d, pairUntil } : d)) } : json));
+    try {
+      ends(Date.now() - MIN);
+      expect(device(await screen(), kid)!.pairUntil).toBeLessThan(Date.now());
+      expect(await print()).toContain("its registration ran out: connect again on that device");
+      // Not said, or nothing that could be a time: as before.
+      for (const odd of [undefined, null, "soon", -1, 1e300]) {
+        ends(odd);
+        expect(device(await screen(), kid), String(odd)).not.toHaveProperty("pairUntil");
+      }
+      expect(await print()).toContain("waits: approve it");
+    } finally {
+      between.state.change = undefined;
+    }
+    await ask("POST", "/api/cloud/approve", { code: phone.code });
+    expect(device(await screen(), kid)).toMatchObject({ state: "active" });
+    expect(device(await screen(), kid)).not.toHaveProperty("pairUntil");
   });
 
   it("does not let a list that was asked for before a change undo it on the screen", async () => {

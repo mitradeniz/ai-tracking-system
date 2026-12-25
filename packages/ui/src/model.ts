@@ -315,6 +315,9 @@ export function cloudNotes(view: CloudView, t: T, lang: string): { state?: strin
   return { ...(state && { state }), list: why && why !== state ? `${why} ${old}` : old };
 }
 
+/** Whether a device that was not approved in time has to register again: the hub keeps it in its list for a while. */
+export const ranOut = (d: CloudDevice, now: number): boolean => d.state === "pending" && d.pairUntil !== undefined && d.pairUntil <= now;
+
 /**
  * Whether a device is connected, or when it was seen last. "old": the time of the list when the hub did not give a newer
  * one: who was connected then was seen then. Null when the hub does not say it (an older one), or for a device that is not in.

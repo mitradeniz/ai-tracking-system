@@ -906,6 +906,9 @@ device taken out meanwhile gets none.
 - The hub has the times in memory and writes them to `seen.json` in its data folder at most every 10 minutes, and when it
   stops. After a hub that broke off they may be up to 10 minutes too early. Of a device that was taken out none is kept.
 
+A device that nobody approved in time stays in the list as `pending` with a `pairUntil` that is past, until the hub clears it
+away. The apps show it as run out, not as waiting: it has to register again.
+
 ## What the hub keeps
 
 Copies, up to a limit: the computers have the events, and write the documents anew.

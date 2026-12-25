@@ -53,6 +53,8 @@ export interface HubDevice {
   online?: boolean;
   /** When the hub saw it last, for one that is not connected: in milliseconds, by this computer's clock (HubClient.devices). */
   seenAt?: number;
+  /** While it waits: until when the hub lets it be approved, by this computer's clock too. */
+  pairUntil?: number;
 }
 
 /**

@@ -405,6 +405,19 @@ describe("who is connected, in the list of devices", () => {
     expect(list(html)).not.toContain("Bağlı");
   });
 
+  it("tells a device whose registration has run out from one that waits, and does not count it", () => {
+    const wait = (name: string, more: Partial<CloudDevice> = {}): CloudDevice => ({ kid: `d_${name}`, name, kind: "app", state: "pending", ...more });
+    const [late, early, unsaid] = [wait("Late", { pairUntil: now - 1000 }), wait("Early", { pairUntil: now + 5 * 60_000 }), wait("Unsaid")];
+    const tr = page([late, early, unsaid]);
+    expect(tr).toContain("2 bekliyor");
+    expect(list(tr)).toMatch(/Late.*Süresi doldu.*O cihazda yeniden bağlan.*Early.*Onay bekliyor.*Unsaid.*Onay bekliyor/);
+    expect(tr.split("Süresi doldu")).toHaveLength(2);
+    expect(list(page([late], "en"))).toMatch(/Ran out.*Connect again on that device/);
+    expect(page([late])).not.toContain("bekliyor");
+    // Once it is in, that time says nothing any more.
+    expect(page([active("d_p", "Pixel", "app", { pairUntil: now - 1000 })])).not.toContain("Süresi doldu");
+  });
+
   it("does not call a device connected by a list that is old", () => {
     const html = page([active("d_p", "Pixel", "app", { online: true })], "tr", { error: "The hub cannot be reached: x", problem: "unreachable" });
     expect(list(html)).not.toContain("Bağlı");
