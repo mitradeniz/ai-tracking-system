@@ -54,6 +54,7 @@ async function main(): Promise<void> {
     dataDir: arg(rest, "--data-dir"),
     uiDir: arg(rest, "--ui-dir") ?? defaultUiDir(),
     projects,
+    asksMac: true,
   });
   running.manager.on("warning", (e: unknown) => process.stderr.write(`warning: ${(e as Error)?.message ?? e}\n`));
   running.manager.on("activity", ({ event, projectName }: { event: { task: string; type: string }; projectName?: string }) =>

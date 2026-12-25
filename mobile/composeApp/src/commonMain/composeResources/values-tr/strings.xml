@@ -460,6 +460,8 @@
     <string name="say_expired">Bilgisayarın bunu geç gördü ve yapmadı. Yeniden gönderebilirsin.</string>
     <string name="say_strong">Bu bir hak verir ve bilgisayarın bunu telefonun bu anahtarından kabul etmiyor. Bilgisayarından yap ya da orada parmak izi anahtarını kutusunu işaretleyerek onayla.</string>
     <string name="say_invalid">Bilgisayar bu komutu tanımıyor. Oradaki uygulama telefondakinden eski olabilir.</string>
+    <string name="say_mac_asks">Pencere henüz öne gelmedi: macOS bilgisayarın ekranında izin istiyor. Bilgisayarın başında AI Tracking System\'in terminal uygulamasını denetlemesine izin ver, sonra yeniden dene.</string>
+    <string name="say_mac_refused">Pencere öne gelemiyor: macOS, AI Tracking System\'in terminal uygulamasını denetlemesine izin vermiyor. Bilgisayarda Sistem Ayarları → Gizlilik ve Güvenlik → Otomasyon\'u aç, AI Tracking System altında izni ver, sonra yeniden dene.</string>
     <string name="say_failed">Bilgisayar yapmadı.</string>
     <string name="say_close">Kapat</string>
 

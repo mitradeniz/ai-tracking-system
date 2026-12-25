@@ -472,6 +472,8 @@
     <string name="say_expired">Your computer saw it too late and did not do it. You can send it again.</string>
     <string name="say_strong">This gives a right, and your computer does not take it from this phone's key. Do it on your computer, or approve the fingerprint key there with its box ticked.</string>
     <string name="say_invalid">The computer does not know this command. Its app may be older than the phone's.</string>
+    <string name="say_mac_asks">The window did not come to the front yet: macOS is asking for permission on the computer\'s screen. At the computer, let AI Tracking System control the terminal app, then try again.</string>
+    <string name="say_mac_refused">The window cannot come to the front: macOS does not let AI Tracking System control the terminal app. On the computer, open System Settings → Privacy &amp; Security → Automation, turn it on under AI Tracking System, then try again.</string>
     <string name="say_failed">The computer did not do it.</string>
     <string name="say_close">Close</string>
 

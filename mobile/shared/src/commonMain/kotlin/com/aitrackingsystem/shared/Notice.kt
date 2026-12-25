@@ -95,6 +95,9 @@ enum class Say {
     /** Why the computer did not do it, as its result says. */
     Gone, Busy, Elsewhere, Refused, Strong, Invalid,
 
+    /** The window is not in front: macOS asks on the computer's screen whether the app may control the terminal, or was told that it may not. */
+    MacAsks, MacRefused,
+
     /** The key that asks for the person: they did not confirm, so nothing was sent. */
     NotConfirmed,
 
@@ -181,6 +184,8 @@ fun refusal(r: CommandResult, action: String? = null): Notice = (if (action == R
     "refused" -> Notice(if (r.detail == "refused: expired") Say.Expired else Say.Refused)
     "strong" -> Notice(Say.Strong)
     "invalid" -> Notice(Say.Invalid)
+    "macAsks" -> Notice(Say.MacAsks)
+    "macRefused" -> Notice(Say.MacRefused)
     else -> Notice(Say.Failed, r.detail.ifBlank { null })
 }
 

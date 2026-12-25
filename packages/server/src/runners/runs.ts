@@ -14,6 +14,7 @@ import { NotTakenError } from "../cloud/tasks.ts";
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, codexHasProfiles, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
+import { NotAllowed, type ControlNote, type TerminalControl } from "./control.ts";
 import { asMessage, asRemoteMessage, openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, terminalAppName, terminalScript, ttyOfProcess, type ShownWindow, type WindowQuestion } from "./terminal.ts";
 import { TerminalWindows, type LeftWindow, type LiveWindow } from "./windows.ts";
 import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
@@ -203,7 +204,7 @@ export function limitKeyOf(runner: { provider: string; binary?: string }): strin
 }
 
 /** A chat whose runs open in a Terminal window (Claude Code, for computer use). */
-export function opensInTerminal(runner: Pick<ChatRunner, "provider" | "terminal">): boolean {
+export function opensInTerminal(runner: Partial<Pick<ChatRunner, "provider" | "terminal">>): boolean {
   return runner.provider === "claude" && runner.terminal === true;
 }
 
@@ -217,6 +218,15 @@ const WENT_ON_MS = 60_000;
 /** macOS refused to let the app control the terminal app (its Automation permission). */
 export const AUTOMATION_REFUSED =
   "macOS does not let the app control the terminal app. Allow it in System Settings → Privacy & Security → Automation (AI Tracking System → Terminal), then try again.";
+/** macOS has not been answered yet: its box waits on this Mac's screen. */
+export const AUTOMATION_ASKS =
+  "macOS asks on this computer's screen whether the app may control the terminal app. Allow it there, then try again.";
+/** A window was not brought to the front, because macOS does not let the app control the terminal app (yet). */
+export class ControlError extends HttpError {
+  constructor(readonly why: ControlNote) {
+    super(why === "asking" ? 409 : 403, why === "asking" ? AUTOMATION_ASKS : AUTOMATION_REFUSED);
+  }
+}
 /** The reason a task waits with when the report its turn ended with could not be read. */
 export const UNREAD_REPORT = "Its report could not be read, so the tracker did not take it: ";
 /** The note on such a task. */
@@ -362,6 +372,8 @@ export interface RunnerState {
   lead?: LeadInfo;
   /** Other computers whose chats did something in the project (cloud version). */
   computers?: Array<{ id: string } & ComputerInfo>;
+  /** Chats whose window cannot be brought to the front, as macOS still asks the person or they said no. */
+  control?: Record<string, ControlNote>;
   /** The plan that several computers share: changes that wait for the person, and why it is not brought together now (cloud version). */
   plan?: PlanInfo;
   /** Ready tasks that no chat here can take, and why no other computer has them yet (cloud version). */
@@ -545,6 +557,8 @@ export class RunManager extends EventEmitter {
   /** Brings a window to the front by its tty, and finds the tty of a process (macOS; tests replace them). */
   showWindowIn: (app: string, tty: string) => Promise<ShownWindow> = showTerminalWindow;
   ttyOf: (pid: number) => Promise<string | null> = ttyOfProcess;
+  /** Whether macOS lets the app control the terminal app. Only where a person uses the app: macOS asks them (StartOptions.asksMac). */
+  control: TerminalControl | null = null;
   /** The platform Terminal runs are allowed on (macOS); replaced in tests. */
   terminalPlatform: NodeJS.Platform = process.platform;
   /** Whether this Mac has the Python 3 a window's relay runs with; replaced in tests. */
@@ -710,7 +724,27 @@ export class RunManager extends EventEmitter {
       ...(!this.lead(key).here && { lead: this.lead(key) }),
       ...this.elsewhere(key, ctx.board),
       ...(this.plan(key) && { plan: this.plan(key) }),
+      ...this.controlNotes(key),
     };
+  }
+
+  /** The chats with a Terminal window whose terminal app macOS does not let the app control (yet). */
+  private controlNotes(key: string): Pick<RunnerState, "control"> {
+    const notes = Object.entries(this.store.project(key).chats).flatMap(([agent, r]) => {
+      const note = opensInTerminal(r) ? this.control?.note(r.terminalApp) : undefined;
+      return note ? [[agent, note] as const] : [];
+    });
+    return notes.length ? { control: Object.fromEntries(notes) } : {};
+  }
+
+  /**
+   * The person just chose Terminal windows for a chat (or for new ones), so they are at this Mac: macOS asks now whether the
+   * app may control that terminal app, not when they first want a window from the phone. Nothing waits for their answer.
+   */
+  terminalChosen(before: Partial<ChatRunner> | null | undefined, now: Partial<ChatRunner> | null | undefined): void {
+    if (!now || !opensInTerminal(now)) return;
+    if (before && opensInTerminal(before) && terminalAppName(before.terminalApp) === terminalAppName(now.terminalApp)) return;
+    void this.control?.ask(now.terminalApp);
   }
 
   private elsewhere(key: string, board: Board): Pick<RunnerState, "computers" | "away" | "others" | "asks"> {
@@ -2625,10 +2659,13 @@ export class RunManager extends EventEmitter {
     const app = w.app ?? terminalAppName(this.store.chat(key, agent).terminalApp);
     let shown: ShownWindow;
     try {
-      shown = await this.showWindowIn(app, tty ?? "");
+      const show = () => this.showWindowIn(app, tty ?? "");
+      // Without a tty the app is only opened, which needs no permission.
+      shown = await (this.control && tty ? this.control.during(app, show) : show());
     } catch (e) {
+      if (e instanceof NotAllowed) throw new ControlError(e.why);
       const message = (e as Error).message;
-      if (/-1743|not authori[sz]ed|not allowed to send/i.test(message)) throw new HttpError(403, AUTOMATION_REFUSED);
+      if (/-1743|not authori[sz]ed|not allowed to send/i.test(message)) throw new ControlError("refused");
       throw new HttpError(500, `Could not bring its window to the front: ${clip(message, 300)}`);
     }
     if (shown === "none") throw new HttpError(404, "Its window was not found in the terminal app; it may have been closed there.");
@@ -3759,6 +3796,7 @@ export class RunManager extends EventEmitter {
   /** Stops every run; used when the app quits. */
   async close(): Promise<void> {
     this.closed = true;
+    this.control?.close();
     if (this.windowTimer) clearInterval(this.windowTimer);
     this.windowTimer = null;
     for (const t of this.autoTimers.values()) clearTimeout(t);

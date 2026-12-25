@@ -908,12 +908,17 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     const body = await readJson(ctx.req);
     const scope = body.scope === "all" ? "all" : "project";
     if (body.runner !== null && (!body.runner || typeof body.runner !== "object")) throw new HttpError(400, '"runner" (or null) is required.');
-    send(ctx.res, 200, await runs().saveNewChat(key!, scope, body.runner));
+    const before = runs().store.templateFor(key!);
+    const saved = await runs().saveNewChat(key!, scope, body.runner);
+    runs().terminalChosen(before, runs().store.templateFor(key!));
+    send(ctx.res, 200, saved);
   });
   // A chat of a new project starts from the template for new chats, or with its CLI.
   route("POST", "/api/projects/:key/runners/:agent/start", async (ctx, [key, agent]) => {
     const body = await readJson(ctx.req);
+    const before = runs().store.chat(key!, decodeURIComponent(agent!));
     const saved = await runs().startNewChat(key!, decodeURIComponent(agent!), typeof body.tool === "string" ? body.tool : undefined);
+    runs().terminalChosen(before, saved);
     send(ctx.res, 200, saved ?? runs().store.chat(key!, decodeURIComponent(agent!)));
   });
   route("POST", "/api/projects/:key/runners/:agent", async (ctx, [key, agent]) => {
@@ -930,6 +935,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
       saved.access !== before.access ? `${id}: access ${before.access} → ${saved.access}` : "",
       (saved.locks ?? []).join(",") !== (before.locks ?? []).join(",") ? `${id}: locked settings ${saved.locks?.length ? saved.locks.join(", ") : "none"} (yours only)` : "",
     ]);
+    runs().terminalChosen(before, saved);
     send(ctx.res, 200, saved);
   });
   route("POST", "/api/projects/:key/tasks/:task/run", async (ctx, [key, task]) => {

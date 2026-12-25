@@ -364,6 +364,11 @@ export function RunnerDialog({
                 </label>
                 {lock("terminal")}
               </div>
+              {model.runners?.control?.[agentId] && (
+                <p className="small" role="status">
+                  ⚠ {t(model.runners.control[agentId] === "asking" ? "err_automationAsks" : "err_automation")}
+                </p>
+              )}
               {openWin && (
                 <div className="row small window-open">
                   <span aria-hidden="true">⧉</span>

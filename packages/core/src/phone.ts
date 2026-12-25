@@ -244,9 +244,11 @@ export function parseAccessCommand(args: unknown): AccessArgs | null {
  * - refused: this computer does not take it (its policy, or a key it does not trust)
  * - strong: it needs a key that asks for the person each time it signs
  * - invalid: the command or its arguments are not ones this version knows
+ * - macAsks: "task.show" waits for the person: macOS asks on the computer's screen whether the app may control the terminal
+ * - macRefused: "task.show" is not possible: macOS was told not to let the app control the terminal
  * - noFolder, tooWide, slow, failed: "project.refresh" collected nothing, and why (UPDATE_PROBLEMS)
  */
-export const RESULT_CODES = ["gone", "busy", "elsewhere", "refused", "strong", "invalid", ...UPDATE_PROBLEMS] as const;
+export const RESULT_CODES = ["gone", "busy", "elsewhere", "refused", "strong", "invalid", "macAsks", "macRefused", ...UPDATE_PROBLEMS] as const;
 export type ResultCode = (typeof RESULT_CODES)[number];
 
 /** What goes back to the sender of a command, in its box. */
