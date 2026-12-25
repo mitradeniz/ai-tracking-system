@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { createInterface } from "node:readline";
-import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, atItsLimit, handsToManager, heldElsewhere, inTheWay, limitReason, limitsSaid, needsSignIn, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, placedOn, readyInOrder, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, shareOut, STOPPED_BY_PERSON, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, withinAccess, withoutReports, worksTogether, type AgentView, type Answered, type AskedThere, type AwayWait, type Board, type Placed, type PlaceWhy, type Report, type Shared, type TaskCommandArgs, type TaskIssue, type TaskView, type VitalLimit } from "@aitrack/core";
+import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, atItsLimit, handsToManager, heldElsewhere, inTheWay, limitReason, limitsSaid, needsSignIn, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, placedOn, readyInOrder, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, shareOut, STOPPED_BY_PERSON, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, withinAccess, withoutReports, withoutTrailing, worksTogether, type AgentView, type Answered, type AskedThere, type AwayWait, type Board, type Placed, type PlaceWhy, type Report, type Shared, type TaskCommandArgs, type TaskIssue, type TaskView, type VitalLimit } from "@aitrack/core";
 import type { Here } from "../cloud/here.ts";
 import type { Wish } from "../cloud/offers.ts";
 import { NotTakenError } from "../cloud/tasks.ts";
@@ -267,7 +267,8 @@ const IDLE_REASON = "Needs you: Claude is waiting for your input";
 /** Whether a chat's last message asks the person something (it ends with a question). */
 export function asksPerson(message: string | undefined): boolean {
   const text = withoutReports(message ?? "").replace(/```[\s\S]*?```/g, "").trim();
-  return /\?\s*[*_)"'»]*\s*$/.test(text);
+  // From the end: looked for from each question mark on, one with many spaces after it takes minutes.
+  return withoutTrailing(withoutTrailing(text, /[*_)"'»]/), /\s/).endsWith("?");
 }
 
 /**
