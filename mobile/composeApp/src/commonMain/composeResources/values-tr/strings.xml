@@ -564,7 +564,7 @@
     <string name="say_key_gone">Bu telefondaki parmak izleri değişti, anahtar artık çalışmıyor. Hiçbir şey gönderilmedi. Ayarlardan yenisini oluştur.</string>
     <string name="say_key_failed">Telefonun anahtar deposu cevap vermedi, hiçbir şey gönderilmedi. Yeniden dene.</string>
     <string name="say_key_taken_out">Parmak izi anahtarı başka bir cihazdan kaldırıldı. Ayarlardan yenisini kurabilirsin.</string>
-    <string name="say_no_such_device">Bu kodla bekleyen bir cihaz yok. Yeni cihaz on dakika bekler; ekranını açıp yeniden dene.</string>
+    <string name="say_no_such_device">Bu kodla bekleyen bir cihaz yok. Kaydının süresi on dakika sonra dolmuş olabilir. Bekleyen bilgisayarda Yeniden kaydol'a bas; bekleyen telefonda bekleme ekranını aç ve bir dakika bekle. Sonra kodu yeniden karşılaştır. Orada da aynıysa ve yine bulunamıyorsa hiçbir şeyi onaylama: hub onun yerine başka bir cihaz gösteriyor.</string>
     <string name="say_device_in">Onaylandı.</string>
     <string name="say_device_out">Kaldırıldı.</string>
 </resources>

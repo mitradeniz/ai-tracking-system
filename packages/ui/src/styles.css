@@ -7199,6 +7199,10 @@ details.advanced[open] {
 .cloud-clock .small {
   color: var(--text);
 }
+.cloud-wait .btn {
+  align-self: flex-start;
+  margin-top: 4px;
+}
 .cloud-code {
   display: flex;
   flex-direction: column;

@@ -80,6 +80,10 @@ export async function cloudCommand(args: string[]): Promise<void> {
       out(`Hub: ${v.hub}${v.enabled ? "" : " — off"}${v.error ? ` — ${v.error}` : ""}`);
       if (v.clockOff !== undefined) out(`This computer's clock is ${Math.round(Math.abs(v.clockOff) / 60_000)} min ${v.clockOff > 0 ? "ahead of" : "behind"} the hub's: commands are refused until it is right. Let the system set the date and time automatically.`);
       if (v.kid) out(`This computer: ${v.kid} (${v.name}), code ${v.code}`);
+      if (v.waitsUntil !== undefined) {
+        const left = Math.ceil((v.waitsUntil - Date.now()) / 60_000);
+        out(left > 0 ? `It waits for approval, for ${left} more min.` : "Nobody approved it in time, so its registration ran out. Register it again: aitrack cloud init with the same --hub and --name");
+      }
       out(`Other devices reach at most this access here: ${v.access}${v.main ? "; your main computer" : ""}`);
       out(`Its keys: ${v.keys === "keychain" ? "in this Mac's Keychain" : "in a file only this user can read"}`);
       if (v.trustBroken) out("The list of trusted devices is damaged and cannot be read: nobody is trusted now. For each device you still use: aitrack cloud trust <the code on its screen>. The damaged file is kept.");

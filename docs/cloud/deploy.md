@@ -59,7 +59,9 @@ Any Ubuntu 24.04 server works the same way; `deploy/server-setup.sh` does the wo
    server is up: until then, whoever has the code would be the first device.
 7. **Other devices** register without the code and wait. Each shows a code of its own (16 characters);
    type it on an active computer: Settings → Cloud → Approve a device (or `aitrack cloud approve
-   <code>`). Take it from the device's own screen, not from anywhere else. Another computer needs your word
+   <code>`). Take it from the device's own screen, not from anywhere else. The hub keeps a registration for 10 minutes: a
+   computer that waits shows the time left, and *Register again* once it has run out (a phone renews its own while its
+   screen is open). Another computer needs your word
    that it is one, as computers may let devices in and take them out: tick *That device is a computer* (or add
    `--computer`). Then do the same on the new one with the code of the first. A project of the first one opens there with
    *Open project file* → *From another computer…*: you show the folder with its code, and the plan comes from the hub. For a phone leave it unticked; how

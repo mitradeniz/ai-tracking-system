@@ -4,6 +4,7 @@
  */
 
 import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { ACCESS_LEVELS, deviceCode, encKeyOf, parseDeviceCode, type AccessLevel, type DeviceKind } from "@aitrack/core";
 import { HttpError } from "../manager.ts";
@@ -13,7 +14,7 @@ import { giveUpKey, keyProblem, keysIn } from "./device-key.ts";
 import type { KeyProblem } from "./keychain.ts";
 import { deviceKey, HubClient, HubError, hubProblem, NodeFiles, readConfig, readPolicy, type CloudConfig, type CloudNode, type CloudStatus, type DeviceKey, type HubProblem, type Policy, type Stranger } from "./node.ts";
 import { openElsewhere, projectsElsewhere, type Elsewhere, type HubProject } from "./open-project.ts";
-import { goesWith, plainName, putAside, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
+import { goesWith, plainName, putAside, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 
 const BROKEN = "This computer's settings for the hub are damaged and cannot be read";
 /** After a device was taken out here, the list is read once more this many ms later. */
@@ -68,12 +69,24 @@ export interface CloudView {
   error?: string;
   problem?: HubProblem | KeyProblem;
   listedAt?: string;
+  /**
+   * Not approved yet: until when the hub keeps this computer's registration, in milliseconds by this computer's
+   * clock. Past: it has run out, and has to be made again. Missing when it is not known. For telling the person only.
+   */
+  waitsUntil?: number;
   /** This computer's clock is wrong by the hub's: by so many milliseconds (more than 0: ahead). Commands are refused then. */
   clockOff?: number;
   /** The list of trusted devices cannot be read: nobody is trusted until the person types a device's code again. */
   trustBroken?: true;
   /** It was set up, but its settings cannot be read ("configured" is false): it has to be set up again. */
   configBroken?: true;
+}
+
+/** What is kept of a registration that waits for approval: whose, where, and until when (by this computer's clock). */
+interface Wait {
+  kid: string;
+  hub: string;
+  until: number;
 }
 
 /** The hub's devices as this process saw them last, and why there is no newer list. */
@@ -210,6 +223,8 @@ export class CloudAdmin {
     }
     if (broken) await putAside(this.files.config);
     await writeSecretJson(this.files.config, config, true);
+    if (r.state === "pending" && Number.isSafeInteger(r.pairUntil)) await writeSecretJson(this.files.wait, { kid: c.key.kid, hub, until: c.hereAt(r.pairUntil!) } satisfies Wait);
+    else await rm(this.files.wait, { force: true });
     await this.app?.restart();
     this.changed();
     return { kid: c.key.kid, state: plainName(r.state), code: await deviceCode(c.key.jwk) };
@@ -279,7 +294,12 @@ export class CloudAdmin {
       const { devices, at, failed } = await this.look(config, key);
       listed = devices;
       if (at) view.listedAt = at;
-      if (failed) Object.assign(view, { error: failed.error, ...(failed.problem && { problem: failed.problem }) });
+      if (failed) {
+        Object.assign(view, { error: failed.error, ...(failed.problem && { problem: failed.problem }) });
+        // Of this key at this hub; another one was not registered then.
+        const wait = await readJson<Partial<Wait> | null>(this.files.wait, null);
+        if (wait?.kid === key.kid && wait.hub === config.hub && Number.isFinite(wait.until)) view.waitsUntil = wait.until;
+      } else if (devices.some((d) => d.kid === key.kid && d.state === "active")) await rm(this.files.wait, { force: true });
       // Not from a hub that is out of reach: the clock may have been set since it answered.
       const off = view.problem === "unreachable" ? undefined : this.session(config, key).wrongClock;
       if (off !== undefined) view.clockOff = off;
@@ -327,7 +347,9 @@ export class CloudAdmin {
     }
     throw new HttpError(
       404,
-      `No ${state === "pending" ? "device that waits for approval" : "active device"} has a key with that code. Check the code on the device's own screen; if it is the same there, do not approve anything: the hub lists another key for it.`,
+      state === "pending"
+        ? "No device that waits for approval has a key with that code. Its registration may have run out: the hub keeps one for 10 minutes. Register it again on that device, then compare the code anew. If it was registered again and the code is the same there, do not approve anything: the hub lists another key for it."
+        : "No active device has a key with that code. Check the code on the device's own screen; if it is the same there, do not approve anything: the hub lists another key for it.",
     );
   }
 

@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ACCESS_LEVELS, type AccessLevel } from "@aitrack/core";
 import { api, ApiError, type CloudDevice, type CloudView, type DeviceSays, type LeadRole } from "../api.ts";
 import { useI18n, type T } from "../i18n.ts";
-import { clockNote, cloudNotes, computerOf, keyNote, localError, type Model } from "../model.ts";
+import { clockNote, cloudNotes, computerOf, keyNote, localError, waitNote, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
-import { InfoTip } from "./Info.tsx";
+import { InfoTip, useNow } from "./Info.tsx";
 import { Segmented } from "./Settings.tsx";
 
 /** The hub: setting this computer up for it, the devices it trusts, and which computer manages. */
@@ -214,6 +214,12 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
   const pending = view.enabled === true && [view.status?.problem, view.problem].includes("waiting");
   const notes = cloudNotes(view, t, lang);
   const clock = clockNote(view, t, lang);
+  const wait = waitNote(view, t, useNow(view.waitsUntil !== undefined && !online));
+  const again = (
+    <button className={`btn ${wait?.over ? "primary" : "tiny"}`} disabled={busy} onClick={() => void act(async () => void (await api.cloudConnect({ hub: view.hub!, name: view.name! })))}>
+      {t("cloud_again")}
+    </button>
+  );
   const others = (view.devices ?? []).filter((d) => !d.me);
   const waiting = others.filter((d) => d.state === "pending").length;
   // Approving and revoking are signed with this computer's key; to stop trusting a device needs none.
@@ -246,15 +252,18 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
           <b>{t(!view.enabled ? "cloud_off" : online ? "cloud_on" : "cloud_offline")}</b> <span className="mono small">{view.hub}</span>
           {notes.state && <span className="small muted block">{notes.state}</span>}
         </span>
-        {pending && (
-          <button className="btn tiny" disabled={busy} onClick={() => void act(async () => void (await api.cloudConnect({ hub: view.hub!, name: view.name! })))}>
-            {t("cloud_again")}
-          </button>
-        )}
+        {pending && !wait?.over && again}
         <button className="btn tiny" disabled={busy} onClick={() => void act(async () => void (await api.cloudSettings({ enabled: !view.enabled })))}>
           {t(view.enabled ? "cloud_turnOff" : "cloud_turnOn")}
         </button>
       </div>
+      {wait && (
+        <div className={`cloud-clock cloud-wait ${wait.over ? "warn" : ""}`} role={wait.over ? "alert" : undefined}>
+          <strong>{wait.why}</strong>
+          <span className="small">{wait.how}</span>
+          {wait.over && again}
+        </div>
+      )}
       {clock && (
         <div className="warn cloud-clock" role="alert">
           <strong>{clock.why}</strong>
