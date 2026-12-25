@@ -50,6 +50,8 @@ export interface Elsewhere {
   trusted(kid: string): TrustedKey | undefined;
   /** A new copy of the project comes: what is known of one that was here before says nothing about it. */
   anew(project: string): Promise<void>;
+  /** Done when nothing this computer began to send about the project is on its way any more. */
+  over(project: string): Promise<void>;
   /** The project is open now: what the others did is taken, and this computer takes part. */
   opened(): Promise<void>;
 }

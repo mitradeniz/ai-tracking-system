@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+**Several computers and the phone, after the first days of use.** You see which computers and phones are connected and how busy each computer is, a task begins on one computer only, *Stop everything* from the phone waits for nothing, and the phone's screens are shorter and easier to read.
+
+**After the update:**
+
+- With a hub: update it first (`sudo aitrack-hub-update` on the server), then every computer, then the phone app. The new app works with a hub that is not updated yet, but the list of devices does not say who is connected, *Computers* says nothing of the others, and a project cannot be removed from the hub.
+- Update all your computers, not only one: how busy a computer is comes from that computer, and the fix for tasks that began twice is in the one that manages the project, which can be any of them.
+- On the phone, put the new [signed app](mobile/README.md#on-your-own-phone) over the old one, signed with the same key.
+
 ### Added
 
 - **When macOS has not let the app control Terminal, the app and the phone say so.** *Show window* needs that permission, and macOS asks for it once, on the Mac's screen only; from the phone it looked as if the computer did not answer. Now macOS asks when you turn on the Terminal window for a chat, while you are there. If it still waits for you, or you refused, the chat's lane, its run settings and the phone say why and what to do. The app never gives itself the permission. `docs/agent-runners.md`
@@ -51,6 +59,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Cloud: **a project you remove from the hub does not come back by itself.** If you closed a project and removed it while something of it was still being sent, that could make it on the hub again. The app now waits for what is on its way before it asks for the removal, and sends nothing about a closed project. A project that is closed, removed and opened again in quick succession is shared again; before, that could wait for the next connection. `docs/cloud/protocol.md`
 - Phone: **Stop everything, stopping one task and your answers no longer wait for another command.** When you opened a chat's window from the phone and macOS asked at the computer whether the app may control Terminal, everything you sent after it waited up to 90 seconds and was then refused as too late. `docs/cloud/protocol.md`
 - Cloud: **a task no longer begins on two computers when the connection is lost at the wrong moment.** The Mac that manages a project now tells the hub first that a task begins. While it cannot, new tasks wait, their cards say why, and they go on by themselves once the connection is back. What runs is not stopped, what you start yourself begins at once, and a project that is on one Mac only works without the hub as before.
 - **Code under an item of a list is shown in a box of its own**, in the manager's answers and a chat's messages. Until now its marks and lines stood in the item as plain words. The list goes on with its numbers.

@@ -84,6 +84,7 @@ import { DEFAULT_HERE, readHere, type Here } from "./here.ts";
 import { Offers, takenUntil, wait as soon, type Shop } from "./offers.ts";
 import type { Elsewhere } from "./open-project.ts";
 import { Others } from "./others.ts";
+import { Outgoing, writesTo } from "./outgoing.ts";
 import { Plans, type PlanChoice, type PlanFiles, type PlanQuestion, type PlanTrouble } from "./plans.ts";
 import { deviceKey, moveKeys, type DeviceKey } from "./device-key.ts";
 import { openKeychain, type SecretStore } from "./keychain.ts";
@@ -458,6 +459,8 @@ export class HubClient {
   private off = 0;
   /** The clock was wrong and is right again. */
   onClockRight: () => void = () => undefined;
+  /** Through which goes what is written about a project, where one can be closed meanwhile (the running node). */
+  outgoing?: Outgoing;
   constructor(
     readonly config: CloudConfig,
     readonly key: DeviceKey,
@@ -499,7 +502,12 @@ export class HubClient {
     return res;
   }
 
-  async call<T = Record<string, unknown>>(method: string, p: string, body?: unknown, auth = true): Promise<T> {
+  call<T = Record<string, unknown>>(method: string, p: string, body?: unknown, auth = true): Promise<T> {
+    const project = this.outgoing && writesTo(method, p);
+    return project === undefined ? this.request(method, p, body, auth) : this.outgoing!.send(project, () => this.request(method, p, body, auth));
+  }
+
+  private async request<T>(method: string, p: string, body: unknown, auth: boolean): Promise<T> {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (auth && !this.token) await this.signIn();
       const token = this.token;
@@ -1313,6 +1321,9 @@ export class CloudNode {
   private policyBroken = false;
   /** Projects the hub knows (it is told once per start). */
   private told = new Set<string>();
+  /** How often the hub said that a project was removed. */
+  private removals = 0;
+  private readonly outgoing = new Outgoing((hubId) => !this.stopped && this.openHere(hubId));
   /** When each was made on the hub, as it said then. */
   private readonly made = new Map<string, number>();
   /** What was published last per project and document: its revision and a hash of its body. */
@@ -1406,6 +1417,7 @@ export class CloudNode {
     this.client = new HubClient(config, key, this.fetchImpl, this.pace.signIn);
     // Refused for its clock it waits longer each time; there is no need to any more.
     this.client.onClockRight = () => this.goOn();
+    this.client.outgoing = this.outgoing;
     this.keys = await new ContentKeys(this.files.keys, key).load();
     this.lead = await new Lead(this.client, key.kid, this.files.lead, () => config.lead ?? "first", (p) => this.leadChanged(p)).load();
     this.watchLead();
@@ -1499,6 +1511,11 @@ export class CloudNode {
     if (names !== this.sameSaid && names) this.log(`cloud: these projects have the same id, so none of them goes to the hub: ${names}`);
     this.sameSaid = names;
     return { own: all.filter((p) => count.get(p.hubId) === 1), same };
+  }
+
+  /** Whether a project is in the list of this app now. */
+  private openHere(hubId: string): boolean {
+    return this.actions.projects().some((p) => p.hubId === hubId);
   }
 
   /** How another computer that is trusted here was doing when it said so last. */
@@ -1714,13 +1731,15 @@ export class CloudNode {
    */
   private async tell(hubId: string): Promise<void> {
     if (this.told.has(hubId)) return;
+    const { removals } = this;
     const { project } = await this.client.call<{ project?: { createdAt?: unknown } }>("PUT", `v1/projects/${hubId}`, { name: hubId });
     const made = Number.isSafeInteger(project?.createdAt) ? (project!.createdAt as number) : undefined;
     // Another one than before: what was published in that one is not in this one.
     if (this.made.get(hubId) !== made) for (const place of [...this.published.keys()]) if (place.startsWith(`${hubId}/`)) this.published.delete(place);
     if (made !== undefined) this.made.set(hubId, made);
     await this.checkGiven(hubId);
-    this.told.add(hubId);
+    // Removed meanwhile, this one or another: it is asked about again the next time.
+    if (removals === this.removals) this.told.add(hubId);
   }
 
   // --- what did not reach the hub ----------------------------------------------------------------
@@ -1728,10 +1747,14 @@ export class CloudNode {
   /** Does one thing at the hub. When it fails it goes again later, and holds nothing else up. */
   private async attempt(what: string, work: () => Promise<unknown>): Promise<void> {
     if (this.stopped || this.held.has(what)) return;
+    // Closed since the round began: nothing more goes out for it, and nothing goes again later.
+    const closed = () => what.includes("/") && !this.openHere(what.slice(0, what.indexOf("/")));
+    if (closed()) return;
     try {
       await work();
       if (!this.held.has(what)) this.said.delete(what);
     } catch (e) {
+      if (closed()) return void this.said.delete(what);
       this.again(what, e as Error);
     }
   }
@@ -2201,6 +2224,7 @@ export class CloudNode {
         this.caught.delete(p);
         await this.plans?.anew(p);
       },
+      over: (p) => this.outgoing.over(p),
       opened: async () => {
         await this.leadTick();
         await this.takeAll();
@@ -2481,6 +2505,7 @@ export class CloudNode {
     if (name === "project") {
       // Removed from the hub: told anew when it is opened here again. One that is open here goes there again at once.
       const id = String(value.project);
+      this.removals += 1;
       this.told.delete(id);
       if (this.projects().own.some((p) => p.hubId === id)) void this.pushAll().then(() => this.publishAll());
       return;
