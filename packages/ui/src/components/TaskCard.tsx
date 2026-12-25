@@ -104,7 +104,11 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
           <span aria-hidden="true">{askMine ? "🟠" : "🔴"}</span> {t(askMine ? "ask_person" : "ask_manager")} · {ask.title}
         </div>
       )}
-      {note && <div className="note">{note}</div>}
+      {note && (
+        <div className="note" title={note}>
+          {note}
+        </div>
+      )}
       {place && (
         <div className={`note place ${place.off ? "off" : ""}`} title={place.text}>
           🖥 {place.text}

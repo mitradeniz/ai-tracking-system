@@ -418,7 +418,7 @@ export function ProjectSettingsDialog({ model, onClose, onDone }: { model: Model
         <InfoTip text={t("ps_approvalHint")} />
       </label>
       {(model.runners?.others || model.runners?.computers?.length || project.settings.cowork) && (
-        <div className="field">
+        <>
           <label className="check wide-check">
             <input type="checkbox" checked={cowork} onChange={(e) => setCowork(e.target.checked)} />
             {t("ps_cowork")}
@@ -429,7 +429,7 @@ export function ProjectSettingsDialog({ model, onClose, onDone }: { model: Model
               {t("ps_coworkRule")} {paths.none > 0 && <b>{t(paths.none === paths.open ? "ps_coworkNoneAll" : "ps_coworkNone", { n: paths.none, all: paths.open })}</b>}
             </span>
           )}
-        </div>
+        </>
       )}
       <div className="small muted">
         {t("ps_file")} <span className="mono">{model.detail.filePath}</span>
