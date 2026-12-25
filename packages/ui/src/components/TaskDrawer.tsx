@@ -394,6 +394,7 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
                 🖥 {w.text}
               </span>
             ))}
+            {chosenRunner && waits?.some((w) => w.why === "hub") && <span className="small muted">{t("away_hubSelf")}</span>}
             {asked && (
               <div className="actions">
                 <button className="btn" disabled={busy} title={t("away_backHint")} onClick={() => act("reopened")}>

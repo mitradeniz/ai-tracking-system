@@ -261,6 +261,20 @@ computer: when what it waited for is done, only that computer is asked to go on 
 When another computer begins to manage the project meanwhile, there is no gap either: the one that begins a task asks the hub once more, after its event is there, whether
 the sender still manages the project, and does not begin when it does not. And whoever takes over reads what the others did up to that moment before it gives anything out.
 
+**The managing computer's own tasks** follow the same rule. Its lease lasts for some seconds after its connection is lost, and in that time another computer cannot know what
+begins there. So where another computer could take the project over, a new task that begins by itself (automatic dispatch, the manager) begins in three steps: the event that
+it begins goes to the hub; what is new of the others is read; and the hub is asked whether this computer still manages the project. Only then does the chat start. When one of
+these fails, the task is let go again, and is ready as before.
+
+- **While the hub cannot be reached, a new task waits** in the plan. The card and the task say why, and it goes on by itself when the connection is back and this computer still manages
+  the project. This has no end by time: a computer that was off for days may take the project over in just that moment.
+- **Another computer could take it over** when one is trusted here and one has wanted the project's lease before or has done something in it. Without one, tasks begin without the
+  hub too, as ever; also when `policy.json` keeps the project off the hub. Not known is a computer that opens the project for the first time while this one has no connection.
+- **What goes on is not stopped**: chats at work work on, and a task that a chat here has already (it waited for another task, or for a usage limit) is continued without the hub.
+- **What the person starts at this computer begins at once**, with the hub or without: they see that there is no connection, and may know that the other computer is off. The task
+  says that another computer may begin it too, as it cannot be told. Its event goes to the hub with the next connection.
+- When the hub took the event and its answer was lost, the task waits here, and the others take it for begun until this computer is connected again. It never runs twice for that.
+
 **When no computer takes it**, it waits in the plan as before, and the card and the task say why, for each computer; the phone too, from [`away`](#board) in the board. One that is off, or does not answer a signed `ping` within 8 seconds, is
 sent nothing. It is asked again when it is on; one that said no after a minute, then less and less often, up to every five minutes, and at once when something happens there.
 A chat on the managing computer that was free for the task while the other one was asked gets it as soon as that one says no, or the command did not go out.
@@ -438,7 +452,8 @@ the person wrote, and shows the next board. Sending `task.answer` again is safe.
 The manager and automatic dispatch of a project run on the device that holds its `lead` lease: taken for
 30 seconds, renewed every 10. A device stops 5 seconds before its lease runs out, by the wall clock and
 by a clock that never goes back. Without the hub, a computer goes on only when no other device asked for
-the lease in the last day (the hub names them as `seekers`). A computer whose key or settings for the hub (`config.json`)
+the lease in the last day (the hub names them as `seekers`). Going on is not beginning: where another computer had the project at any time,
+[a new task waits for the hub](#a-task-for-another-computer) all the same. A computer whose key or settings for the hub (`config.json`)
 cannot be read does the same: it was set up, so it does not take itself for the only one. Its role stands in `lead.json` too, and
 counts then. While other computers are trusted and the hub is there, a computer also has to know
 [what they did](#events-of-other-computers), and the newest [plan](#the-plan), before it goes on as the lead: else it would send

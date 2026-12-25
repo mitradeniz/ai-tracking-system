@@ -91,7 +91,7 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
     root = await mkdtemp(path.join(tmpdir(), "aitrack-away-"));
   });
   afterEach(async () => {
-    if (between) between.state.change = between.state.lose = undefined;
+    if (between) Object.assign(between.state, { change: undefined, lose: undefined, mode: "pass" });
     for (const close of open.splice(0).reverse()) await close();
     for (const k of ["FAKE_LOG", "FAKE_SCENARIO", "FAKE_WAIT"]) if (env[k] === undefined) delete process.env[k];
   });
@@ -516,6 +516,105 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
     expect(view(two, "A-1").runtime.computer).toBe(one.kid);
     await two.app!.runs.autoDispatch(two.key);
     expect(await began("A-1")).toEqual(["Studio"]);
+  });
+
+  /** The second computer manages, with the first one there to take over. Its connection can be broken ("between"). */
+  const managedBySecond = async (name: string, plan: object[], chats?: string[]) => {
+    const { two } = await both(name, plan, "first", chats);
+    await start(two);
+    await leads(two);
+    await start(one);
+    await until(() => one.app!.runs.lead(one.key).name === name, STUCK);
+    // With its next look at the lease it knows that another one would take the project.
+    const node = two.app!.cloud as unknown as { leadTick(): Promise<void>; lead: { rivals: Map<string, number>; holds(project: string): boolean } };
+    await until(async () => (await node.leadTick(), node.lead.rivals.has(PROJECT)), STUCK, 200);
+    for (const c of [one, two]) await chat(c, "there");
+    return { two, node };
+  };
+
+  // As it was seen on two real computers: the connection of the one that manages is lost, and a moment later it has a task to give out.
+  for (const [how, mode] of [["breaks", "down"], ["is dead without a word", "silent"]] as const)
+    it(`a task begins once when the connection ${how} before it begins, and another computer takes over`, { timeout: 240_000 }, async () => {
+      const { two } = await managedBySecond(`Cut-${mode}`, [{ id: "A-1", title: "Both could", agent: "there" }]);
+      process.env.FAKE_SCENARIO = "sleep";
+      await auto(one, true);
+      between.state.mode = mode;
+      if (mode === "down") between.cut();
+      expect(two.app!.runs.lead(two.key).here).toBe(true);
+      await auto(two, true);
+      await two.app!.runs.autoDispatch(two.key);
+      await until(async () => (await began("A-1")).includes("Studio"), STUCK);
+      expect(await began("A-1")).toEqual(["Studio"]);
+      // The connection is back: it is known here where the task is, and nothing begins again.
+      between.state.mode = "pass";
+      between.cut();
+      await until(() => view(two, "A-1").runtime.computer === one.kid, STUCK);
+      await two.app!.runs.autoDispatch(two.key);
+      await until(() => view(one, "A-1").runtime.computer === undefined && two.app!.cloud!.status().connected, STUCK);
+      expect([status(one, "A-1"), await began("A-1")]).toEqual([expect.stringMatching(/dispatched|started|progress/), ["Studio"]]);
+    });
+
+  it("without the hub what runs goes on, a new task waits and says why, the person can start one, and the rest goes on by itself", { timeout: 240_000 }, async () => {
+    const { two, node } = await managedBySecond("Waiting", [
+      { id: "H-1", title: "At work", agent: "here" },
+      { id: "A-1", title: "Next", agent: "there" },
+      { id: "B-1", title: "By hand", agent: "hand" },
+    ], ["here", "there", "hand"]);
+    // The other one is off, so that it does not take the project over.
+    await quit(one);
+    const hold = path.join(dir, "finish");
+    Object.assign(process.env, { FAKE_UNTIL: hold });
+    open.push(() => void delete process.env.FAKE_UNTIL);
+    await chat(two, "here");
+    await two.app!.runs.saveChat(two.key, "there", { provider: "manual" });
+    await auto(two, true);
+    await until(async () => (await began("H-1")).length === 1, STUCK);
+    between.state.mode = "down";
+    between.cut();
+    await until(() => !two.app!.cloud!.status().connected && two.app!.cloud!.status().error !== undefined, STUCK);
+    await chat(two, "there");
+    await two.app!.runs.autoDispatch(two.key);
+    await until(() => away(two, "A-1") !== undefined, STUCK);
+    expect(away(two, "A-1")).toEqual([{ why: "hub" }]);
+    expect([status(two, "A-1"), view(two, "A-1").runtime.history, two.app!.runs.state(two.key).errors]).toEqual(["ready", [], {}]);
+    // The same once the time of its lease is over, and for the manager; not for what the person starts.
+    (node.lead as unknown as { held: Map<string, unknown> }).held.clear();
+    await node.leadTick();
+    expect(two.app!.runs.lead(two.key)).toMatchObject({ here: false, waiting: true });
+    expect(away(two, "A-1")).toEqual([{ why: "hub" }]);
+    await expect(two.app!.runs.start(two.key, "A-1", undefined, { auto: true })).rejects.toThrow(/^The hub cannot be reached, so A-1 waits/);
+    await chat(two, "hand");
+    await two.app!.runs.start(two.key, "B-1", undefined, { person: "strong" });
+    await until(async () => (await began("B-1")).length === 1, STUCK);
+    expect([await began("A-1"), two.app!.runs.state(two.key).runs.filter((r) => r.state === "running").map((r) => r.task).sort()]).toEqual([[], ["B-1", "H-1"]]);
+    // Nobody does anything here: the connection comes back.
+    between.state.mode = "pass";
+    await until(async () => (await began("A-1")).length === 1, STUCK);
+    expect(away(two, "A-1")).toBeUndefined();
+    await writeFile(hold, "");
+    await until(() => ["H-1", "A-1", "B-1"].every((id) => status(two, id) === "done"), STUCK);
+    for (const id of ["H-1", "A-1", "B-1"]) expect(await began(id), id).toEqual(["Waiting"]);
+  });
+
+  it("without the hub a task begins as ever where no other computer could take the project over", { timeout: 180_000 }, async () => {
+    const { two } = await both("Alone", [1, 2].map((n) => ({ id: `A-${n}`, title: "Mine", agent: "there" })), "first");
+    // The other computer is trusted, and never had this project.
+    await start(two);
+    await leads(two);
+    await chat(two, "there");
+    between.state.mode = "down";
+    between.cut();
+    await until(() => !two.app!.cloud!.status().connected, STUCK);
+    await auto(two, true);
+    await until(() => ["A-1", "A-2"].every((id) => status(two, id) === "done"), STUCK);
+    expect([await began("A-1"), await began("A-2"), away(two, "A-1")]).toEqual([["Alone"], ["Alone"], undefined]);
+    // One that had it, and is not trusted any more, takes nothing over either.
+    const node = two.app!.cloud as unknown as { lead: { rivals: Map<string, number> } };
+    node.lead.rivals.set(PROJECT, Date.now() - 48 * 3_600_000);
+    expect(two.app!.cloud!.tellsFirst(two.key)).toBe("wait");
+    await aitrack(two, "untrust", one.kid);
+    await two.app!.cloud!.trust.load();
+    expect(two.app!.cloud!.tellsFirst(two.key)).toBeUndefined();
   });
 
   it("many tasks, two computers that both could do them, and connections that break: each runs once", { timeout: 300_000 }, async () => {
