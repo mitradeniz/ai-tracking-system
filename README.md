@@ -240,7 +240,7 @@ There is no download server: the app updates the git clone it was installed from
 
 1. **Check.** `git fetch` in the clone; your branch is compared with the one it follows (usually `origin/main`). Nothing changes.
 2. **Update.** `update-macos.command` runs in the background: `git pull --ff-only`, then `install-macos.command`.
-3. **Rebuild and swap.** Locked dependencies, build, package, quit the app, replace it, open the new version.
+3. **Rebuild and swap.** Locked dependencies, build, package, quit the app, replace it, open the new version. If it stops before that, the app says so, and the next update installs what was already fetched.
 4. **Report back.** Progress in `~/.aitrack/update-status.json`, output in `~/.aitrack/update.log`.
 
 Only **fast-forward** updates: nothing is merged, rebased or overwritten, and local changes stop it (except a rewritten `package-lock.json`, which is restored). Running chats stop when the app restarts, so it asks first; interrupted runs go on with **Reply** or **Send**.
@@ -258,6 +258,7 @@ Only **fast-forward** updates: nothing is merged, rebased or overwritten, and lo
 | *The clone has local changes.* | Commit or stash them (`git stash`), then update. |
 | *Your clone and GitHub both have new commits.* | `git pull` in the clone, then update. |
 | *The update failed: …* | Read `~/.aitrack/update.log`, fix the cause (often an old Node.js or no network), try again. |
+| It stays on *Updating…*, or says *Up to date* after an update that did not restart the app. | The updater before this fix stopped when more than 20 changes came at once. Double-click `update-macos.command` in your clone once: it installs what was fetched. |
 
 </details>
 

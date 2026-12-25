@@ -247,6 +247,7 @@ computer: when what it waited for is done, only that computer is asked to go on 
   | `main` | the task needs the person's sign-ins, and that is not the main computer |
   | `apart` | it does not have the same plan or the same news, or the task is not ready there |
   | `failed` | the chat could not be started; why stands in the app there |
+  | `load`, `paths` | only while the computers [work together](#working-together): it is at its limit; a task at work is in the way |
 
 **One task, one computer.** Three things see to it:
 
@@ -270,7 +271,8 @@ these fails, the task is let go again, and is ready as before.
 
 - **While the hub cannot be reached, a new task waits** in the plan. The card and the task say why, and it goes on by itself when the connection is back and this computer still manages
   the project. This has no end by time: a computer that was off for days may take the project over in just that moment.
-- **Another computer could take it over** when one is trusted here and one has wanted the project's lease before or has done something in it. Without one, tasks begin without the
+- **Another computer could take it over** when one is trusted here and one has wanted the project's lease before or has done something in it, or the plan says that they [work together](#working-together): that one opened the
+  project is heard only some seconds later. Without one, tasks begin without the
   hub too, as ever; also when `policy.json` keeps the project off the hub. Not known is a computer that opens the project for the first time while this one has no connection.
 - **What goes on is not stopped**: chats at work work on, and a task that a chat here has already (it waited for another task, or for a usage limit) is continued without the hub.
 - **What the person starts at this computer begins at once**, with the hub or without: they see that there is no connection, and may know that the other computer is off. The task
@@ -301,7 +303,7 @@ Together: the phone can change a chat's access up to the limit, and from then on
 
 ### Working together
 
-> Designed; built so far are [how many at once on a computer](#how-many-at-once-on-a-computer) and the rules, which nothing uses yet. The rest comes in small steps ([below](#the-steps)).
+> Built but for the switch and what the cards say ([the steps](#the-steps)): until then only a plan changed by hand turns it on.
 
 Without this mode another computer gets a task only when no chat of the managing one can have it. With it, the ready tasks of a project are shared
 out over all its computers at the same time. The person turns it on for one project. **Off, everything is as described above**, to the letter.
@@ -371,7 +373,7 @@ Beside each project's own number there is one for the computer, over all its pro
 
 1. How many at once on a computer, over all its projects: done.
 2. The rules (`packages/core/src/cowork.ts`): whose way a task is in, which computer is freest, room for each computer: done.
-3. The managing computer shares out by them, and the one that is asked looks at them again.
+3. The managing computer shares out by them, and the one that is asked looks at them again (`runs.ts`, `cloud/offers.ts`, `cloud/node.ts`): done.
 4. The switch, and what the cards say. Only with this can the mode be turned on.
 
 ### A message to the manager
@@ -825,7 +827,7 @@ A task:
 | `can?` | the commands that do something for this task now, of the ones this computer's policy lets through. The phone shows buttons for these and no others; the computer checks again when one comes |
 
 In `away`, `why` is one of `AWAY_WHY` (`packages/core/src/computers.ts`): what the other computer [answered](#a-task-for-another-computer) (`setup`, `auto`,
-`busy`, `full`, `limit`, `access`, `main`, `apart`, `failed`), or what the one that manages the project knows itself:
+`busy`, `full`, `limit`, `access`, `main`, `apart`, `failed`, `load`, `paths`), or what the one that manages the project knows itself:
 
 | why | |
 |-----|---|

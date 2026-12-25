@@ -135,9 +135,10 @@ export interface Place {
  * - signIn: it needs the person's sign-ins, and that is their main computer
  * - begun: it was begun there before
  * - person: the person started it there
+ * - manager: the manager sent it to a chat there
  * - given: the computer that manages the project gave it to this one, and knows why
  */
-export const PLACE_WHY = ["freest", "only", "paths", "signIn", "begun", "person", "given"] as const;
+export const PLACE_WHY = ["freest", "only", "paths", "signIn", "begun", "person", "manager", "given"] as const;
 export type PlaceWhy = (typeof PLACE_WHY)[number];
 
 export interface Given {
