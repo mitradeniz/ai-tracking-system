@@ -53,7 +53,6 @@ import com.aitrackingsystem.shared.ProjectView
 import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.Waiting
-import com.aitrackingsystem.shared.WaitingKind
 import com.aitrackingsystem.shared.barWidths
 import com.aitrackingsystem.shared.epochMs
 import com.aitrackingsystem.shared.lastDone
@@ -327,7 +326,8 @@ private fun Card(part: RingPart, t: BoardTask, asks: Waiting?, open: (BoardTask)
         val more = asks?.question ?: t.reason?.let { reasonText(it) }
         more?.let { Text(it, maxLines = 4, overflow = TextOverflow.Ellipsis) }
         if (part == RingPart.You) {
-            val answers = asks != null && (asks.kind == WaitingKind.Decision || asks.kind == WaitingKind.Approval)
+            // Some can only be answered at the computer; what then is to be done stands on the task's page.
+            val answers = asks != null && t.can("task.answer")
             MainButton(stringResource(if (answers) Res.string.task_answer else Res.string.task_open), Modifier.fillMaxWidth()) { open(t) }
         }
     }

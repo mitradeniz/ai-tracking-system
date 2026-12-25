@@ -15,6 +15,7 @@ import com.aitrackingsystem.shared.Biometry
 import com.aitrackingsystem.shared.BoardChat
 import com.aitrackingsystem.shared.BoardDoc
 import com.aitrackingsystem.shared.BoardTask
+import com.aitrackingsystem.shared.Choice
 import com.aitrackingsystem.shared.Clock
 import com.aitrackingsystem.shared.Confirm
 import com.aitrackingsystem.shared.DeviceView
@@ -145,10 +146,10 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
             ProjectView(id, name, BoardDoc(chats = listOf(BoardChat("claude-a", "Arayüz")), tasks = tasks, waiting = waiting), ManagerDoc(enabled = true), id, "Mac mini", now - 120_000, on = true)
         val large = List(128) { task(it + 1, "done") } + listOf(
             task(129, "in_progress", "Fiyat kartlarını hizala"), task(130, "in_progress", "Kayıt formunu bağla"), task(133, "review", "Yazıları düzelt"),
-            task(131, "blocked", "Fiyat sayfası"), task(132, "blocked", "Alan adı kaydı").copy(reason = "Alan adı kaydı bekleniyor"),
+            task(131, "blocked", "Fiyat sayfası").copy(can = setOf("task.answer", "task.reply", "task.handBack")), task(132, "blocked", "Alan adı kaydı").copy(reason = "Alan adı kaydı bekleniyor"),
         ) + List(17) { task(134 + it, if (it == 3) "ready" else "waiting") }
         return listOf(
-            of("shop", "Örnek: mağaza", large, listOf(Waiting("aaaaaaaaaaaaaaaaaaaaaaaa", "T-131", WaitingKind.Decision, "claude-a", now - 600_000, "Fiyat sayfasında yıllık plan da görünsün mü?", text = true))),
+            of("shop", "Örnek: mağaza", large, listOf(Waiting("aaaaaaaaaaaaaaaaaaaaaaaa", "T-131", WaitingKind.Decision, "claude-a", now - 600_000, "Fiyat sayfasında yıllık plan da görünsün mü?", choices = listOf(Choice("Evet", recommended = true), Choice("Hayır")), text = true))),
             of("empty", "Örnek: yeni proje", emptyList()),
             of("papers", "Örnek: belgeler", List(20) { task(it + 1, "done") }),
             ProjectView("later", "Örnek: henüz gelmedi", on = true),

@@ -35,7 +35,7 @@ class ProjectScreensTest {
         "shop", "Shop",
         BoardDoc(
             chats = listOf(BoardChat("ui", "Interface", Access.Edit)),
-            tasks = List(128) { task(it + 1, "done") } + listOf(task(129, "in_progress"), task(130, "review"), task(133, "in_progress"), task(131, "blocked"), task(132, "blocked").copy(reason = "The name is not registered")) + List(17) { task(134 + it, "waiting") },
+            tasks = List(128) { task(it + 1, "done") } + listOf(task(129, "in_progress"), task(130, "review"), task(133, "in_progress"), task(131, "blocked").copy(can = setOf("task.answer")), task(132, "blocked").copy(reason = "The name is not registered")) + List(17) { task(134 + it, "waiting") },
             waiting = listOf(Waiting("aaaaaaaaaaaaaaaaaaaaaaaa", "T-131", WaitingKind.Decision, "ui", 1, "Yearly too?", text = true)),
         ),
         ManagerDoc(enabled = true), on = true,
@@ -107,6 +107,10 @@ class ProjectScreensTest {
         assertTrue(texts.indexOf("Yearly too?") < texts.indexOf("Task 129"))
         screen.touch("Answer")
         assertEquals(listOf("open shop T-131"), asked)
+        // One that is answered at the computer does not promise it here.
+        val there = shop.copy(board = shop.board!!.let { b -> b.copy(tasks = b.tasks.map { it.copy(can = emptySet()) }) })
+        val other = drawnTexts(Look.Ra) { ProjectScreen(there, state(there), desk()) }
+        assertTrue("Go to the task" in other && "Answer" !in other, "$other")
     }
 
     @Test
