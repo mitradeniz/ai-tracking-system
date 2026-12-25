@@ -4,6 +4,7 @@ import kotlin.concurrent.Volatile
 import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +40,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
+import kotlin.time.TimeSource
 
 @Serializable
 data class ManagerRunDoc(
@@ -168,10 +170,12 @@ data class UiState(
  * heard (ms): it holds for a minute, and what comes five minutes after that is about nothing the person still has
  * in mind. "awake" keeps the phone from sleeping while it works.
  * "person": the key that asks for the person; only what a computer takes from no other key is signed with it.
+ * "dispatcher": where its work runs, and by whose time it waits; "clock": by which it asks again for what could not be read.
+ * A test has both of its own.
  */
-class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null, private val patience: Long = 90_000, private val opening: Long = 20_000, private val silence: Long = 60_000, private val kept: Long = 6 * 60_000, person: PersonKey? = null, awake: Awake = Awake {}) : Phone {
+class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null, private val patience: Long = 90_000, private val opening: Long = 20_000, private val silence: Long = 60_000, private val kept: Long = 6 * 60_000, person: PersonKey? = null, dispatcher: CoroutineDispatcher = Dispatchers.Default, clock: TimeSource.WithComparableMarks = TimeSource.Monotonic, awake: Awake = Awake {}) : Phone {
     private val awake = WakeBudget(awake)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val json = Json { ignoreUnknownKeys = true }
     private val envelopes = EnvelopeSigner(signer, crypto)
     private val sealer = Sealer(crypto, envelopes.kid)
@@ -184,7 +188,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         prefs.get("newest")?.let { runCatching { json.decodeFromString<Map<String, Long>>(it) }.getOrNull() }.orEmpty().toMutableMap()
     private val lock = Mutex()
     /** Boards the hub could not give when they were asked for; used under the lock. */
-    private val unread = Unread()
+    private val unread = Unread(clock)
     private val unreadMore = Channel<Unit>(Channel.CONFLATED)
     private var hub: Hub? = null
     private var work: Job? = null

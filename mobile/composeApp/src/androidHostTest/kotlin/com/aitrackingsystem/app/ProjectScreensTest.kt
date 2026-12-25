@@ -10,6 +10,7 @@ import com.aitrackingsystem.shared.BoardDoc
 import com.aitrackingsystem.shared.BoardTask
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.ManagerDoc
+import com.aitrackingsystem.shared.Need
 import com.aitrackingsystem.shared.ProjectView
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.Waiting
@@ -57,6 +58,23 @@ class ProjectScreensTest {
             assertFalse(texts.any { it.startsWith("0 ") || it == "0%" }, "$texts")
             assertEquals(listOf("85% done", "No tasks yet", "100% done", "No board has come yet"), screen.says().filter { "done" in it || "yet" in it })
         }
+    }
+
+    /** On its page the question has its bold words and code; here there is a line for it. What asks for a right stays as it was written. */
+    @Test
+    fun aRowSaysTheQuestionWithoutItsMarks() {
+        val written = "**Yearly** too, or `monthly`?\n\n- one\n- two"
+        val plain = "Yearly too, or monthly? one two"
+        val ask = shop.board!!.waiting!!.single()
+        fun texts(w: Waiting?, reason: String? = null) = shop.board!!.let { b -> b.copy(waiting = listOfNotNull(w), tasks = b.tasks.map { if (it.id == "T-131") it.copy(reason = reason) else it }) }
+            .let { b -> Screen(Look.Ra) { ProjectScreen(shop.copy(board = b), state(shop.copy(board = b)), desk()) }.texts() }
+        for (kind in listOf(WaitingKind.Decision, WaitingKind.Review, WaitingKind.Failed)) texts(ask.copy(kind = kind, question = written)).let { assertTrue(plain in it && written !in it, "$kind: $it") }
+        val exact = listOf(ask.copy(kind = WaitingKind.Approval), ask.copy(kind = WaitingKind.SignIn), ask.copy(strong = true), ask.copy(need = Need.Command))
+        for (w in exact) {
+            texts(w.copy(question = written)).let { assertTrue(written in it && plain !in it, "$w: $it") }
+            texts(w.copy(question = null), reason = written).let { assertTrue(written in it && plain !in it, "$w: $it") }
+        }
+        texts(null, reason = written).let { assertTrue(plain in it, "the chat's reason too: $it") }
     }
 
     @Test

@@ -159,7 +159,7 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
         val w = a.waiting
         val who = a.view.board?.chat(w.agent) ?: getString(Res.string.ask_someone)
         val (reason, args) = w.question?.let(::reasonWords) ?: (whatWords(w.kind) to emptyList())
-        val text = if (reason == null) w.question else getString(reason, *args.toTypedArray())
+        val text = if (reason == null) w.question?.let { w.line(it) } else getString(reason, *args.toTypedArray())
         return Words("${w.task} · ${getString(askWords(w.kind), who)}", text?.take(MAX_TEXT), a.view.name.takeIf { several }, details = true)
     }
 
