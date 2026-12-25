@@ -191,6 +191,12 @@ export function LanesView({
                   agent.tool && <span className="badge">{agent.tool}</span>
                 )}
                 <ComputerMark model={model} id={av?.computer} last={!av?.holding.length} />
+                {/* While the computers work together a chat may have a task on more than one. */}
+                {Object.keys(av?.there ?? {})
+                  .filter((id) => id !== av?.computer)
+                  .map((id) => (
+                    <ComputerMark key={id} model={model} id={id} />
+                  ))}
                 {(() => {
                   const ctxRun = lastContextRun(model, agent.id);
                   const pct = contextPercent(ctxRun);

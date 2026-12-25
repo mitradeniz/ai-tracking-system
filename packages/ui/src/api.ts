@@ -1,4 +1,4 @@
-import type { AccessLevel, Answered, Architecture, AskedThere, AwayWait, BoardSnapshot, HeldChange, IntegrationPlan, Issue, ProjectFile, ProjectInfoState, Suggestion, TrackEvent, Vitals } from "@aitrack/core";
+import type { AccessLevel, Answered, Architecture, AskedThere, AwayWait, BoardSnapshot, HeldChange, IntegrationPlan, Issue, PlaceWhy, ProjectFile, ProjectInfoState, Suggestion, TogetherWait, TrackEvent, Vitals } from "@aitrack/core";
 
 export type PlanChoice = "mine" | "theirs" | "both";
 /** A change to the shared plan made here that did not go together with another computer's: "now" is this one's, "there" what is in the plan. */
@@ -308,6 +308,8 @@ export interface RunnerState {
   away?: Record<string, AwayWait[]>;
   /** The person can send a ready task to a chat on another computer from here. */
   others?: true;
+  /** While the computers work together on the project: why each task is where it is, and what ready ones wait for. */
+  together?: { places: Record<string, { why: PlaceWhy; computer?: string }>; waits: Record<string, TogetherWait> };
   /** The plan that several computers share: how many changes wait for the person, and why it is not brought together now. */
   plan?: { questions: number; trouble?: { why: "closed" | "errors" | "other" | "refused"; by?: string; name?: string; detail?: string } };
   /** Chats whose Terminal window is open: the task in it, whether it works, and the question it asks. */
@@ -751,7 +753,7 @@ export const api = {
   orderProjects: (keys: string[]) => request<{ projects: ProjectSummary[] }>("POST", "/api/projects/order", { keys }).then((r) => r.projects),
   saveInfo: (
     key: string,
-    info: { name?: string; description?: string; language?: "en" | "tr" | null; requireApproval?: boolean; repoPath?: string | null },
+    info: { name?: string; description?: string; language?: "en" | "tr" | null; requireApproval?: boolean; repoPath?: string | null; cowork?: boolean },
   ) => request<ProjectSummary>("POST", `/api/projects/${enc(key)}/info`, info),
   createCodeFolder: (key: string) =>
     request<{ path: string; created: boolean; git: boolean }>("POST", `/api/projects/${enc(key)}/code-folder`, {}),

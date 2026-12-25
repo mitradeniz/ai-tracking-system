@@ -370,6 +370,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
         description: typeof body.description === "string" ? body.description : undefined,
         language: body.language === "en" || body.language === "tr" ? body.language : body.language === null ? null : undefined,
         requireApproval: typeof body.requireApproval === "boolean" ? body.requireApproval : undefined,
+        cowork: typeof body.cowork === "boolean" ? body.cowork : undefined,
         repoPath: typeof body.repoPath === "string" ? body.repoPath : body.repoPath === null ? null : undefined,
       }),
     );

@@ -30,6 +30,8 @@ import {
   type Problem,
   windowOf,
   localError,
+  placeLine,
+  togetherLine,
 } from "../model.ts";
 import { allowSteps, choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, setProblemState, settledBy, windowPick, type PermissionGrant } from "../problemActions.ts";
 import { usePlanEditing } from "../editing.ts";
@@ -225,6 +227,8 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
   const hasSession = Boolean(run?.sessionId || msgRunner?.sessionId);
   // Its chat is on another computer: from here it is only let go, approved or noted on.
   const elsewhere = snap.elsewhere ? computerOf(model, snap.computer, t) : null;
+  const place = placeLine(model, snap, t);
+  const inWay = togetherLine(model, snap, t);
   // No chat here can take it now: why no other computer has it, and whether one was asked and has not answered.
   const waits = s === "ready" ? model.runners?.away?.[taskId] : undefined;
   const asked = isAsked(waits);
@@ -389,6 +393,12 @@ export function TaskDrawer({ model, taskId, onClose, onOpen, onError, onInfo, on
             {needsSignIn(task) && <span className="small muted">🔑 {t("te_signIn")}</span>}
             {elsewhere && <span className="small muted">{t(elsewhere.off ? "computer_taskOff" : "computer_task", { name: elsewhere.name })}</span>}
 
+            {place?.why && (
+              <span className="small muted">
+                🖥 {t("place_line", { name: place.name, why: place.why })}
+              </span>
+            )}
+            {inWay && <span className="small muted">⏳ {inWay}</span>}
             {awayLines(model, waits, t).map((w) => (
               <span key={w.text} className="small muted">
                 🖥 {w.text}
