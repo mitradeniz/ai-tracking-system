@@ -41,6 +41,8 @@ Arabic runs from right to left, and the page is mirrored for it. A visitor picks
 The site is on Cloudflare Pages, in the project `aitrackingsystem`, uploaded by hand; no push publishes it. The hub is on another machine and has no part in it, and DNS needs no change.
 Publish only when the person asked for it.
 
+**Online now:** `e0b2068`, since 25 December 2026. Before it: `df464fa` (25 December), `5a320ce` (24 December). Write the new commit here after each upload.
+
 1. On an up-to-date `cloud`: `npx vitest run packages/server/test/site.test.ts`, then `node site/build.mjs --publish`. Note the commit.
 2. Zip what is **in** `site/dist`, so that `index.html` is at the top: `cd site/dist && zip -qrX ../../site.zip . -x '.*'` (do not commit the zip).
 3. In the Cloudflare dashboard, signed in by the person: Workers & Pages → `aitrackingsystem` → Create deployment → Production → the zip → Save and deploy.
@@ -50,6 +52,8 @@ Publish only when the person asked for it.
 
 **Cached files:** Cloudflare lets browsers keep the style, the script, pictures and fonts for four hours, but not the pages. So the build with `--publish` asks for each of them with a mark of its content (`style.css?v=…`):
 another content is another address, the same content keeps its address, and nobody gets a new page with an old style. The build does this by itself; `site.test.ts` checks it for every language and the 404 page.
+
+**No measuring:** Cloudflare's Web Analytics is off for this domain (Web Analytics → `aitrackingsystem.com` → Manage site → Real User Measurements: Disable). It would add a script of another server to every page; the pages' policy blocks that, and the console shows an error.
 
 No prices, no payment, no contact address, and nothing the product does not do yet. `packages/server/test/site.test.ts` holds these rules.
 
