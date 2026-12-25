@@ -149,6 +149,9 @@ data class UiState(
     /** Which of them are connected, by their ids, and when the hub said so (epoch ms): see present. */
     val presence: Map<String, Presence> = emptyMap(),
     val presenceAt: Long? = null,
+    /** What each computer said last of itself, by its id, and why the hub's last answer brought nothing (null: it did): see doing. */
+    val told: Map<String, SaidVitals> = emptyMap(),
+    val untold: Unsaid? = Unsaid.Asking,
 ) {
     enum class Stage { Setup, Waiting, Ready }
 
@@ -177,6 +180,17 @@ data class UiState(
         val said = presence[kid] ?: return null
         val asked = presenceAt ?: return null
         return if (!said.on || link == Link.Live && now - asked < PRESENCE_HOLDS) said else Presence(false, asked)
+    }
+
+    /**
+     * How a computer is doing. It is so now only while the hub calls it connected and it has said it a short time ago; else it was
+     * so then, and is shown with its time.
+     */
+    fun doing(kid: String, now: Long): Doing {
+        val on = present(kid, now)?.on
+        val said = told[kid]
+        if (said != null) return Doing(said, on == true && link == Link.Live && now - said.at < VITALS_OLD, null)
+        return Doing(null, false, if (link != Link.Live) (if (link == Link.Connecting) Unsaid.Asking else Unsaid.NoHub) else untold ?: if (on == false) Unsaid.Off else Unsaid.Silent)
     }
 
     /** What is written now for this project goes to its computer. */
@@ -676,20 +690,47 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         _state.update { it.copy(devices = all).withKey() }
     }
 
-    override suspend fun watchPresence() = withContext(dispatcher) {
+    override suspend fun watchPresence() = whileLookedAt { presence(it) }
+
+    override suspend fun watchVitals() = whileLookedAt {
+        presence(it)
+        vitals(it)
+    }
+
+    /** Asks the hub at once and then every half a minute, as long as the app is in front and connected. */
+    private suspend fun whileLookedAt(ask: suspend (Hub) -> Unit) = withContext(dispatcher) {
         combine(foreground, _state.map { it.link == Link.Live }) { here, live -> here && live }.distinctUntilChanged().collectLatest { on ->
             while (on) {
-                try {
-                    hub?.presence()?.let { all -> _state.update { s -> s.copy(presence = all.filterKeys { k -> s.devices.any { it.kid == k } }, presenceAt = nowMillis()) } }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // Nobody is called connected by a list that could not be read again.
-                    _state.update { s -> s.copy(presence = s.presence.mapValues { (_, p) -> if (p.on) Presence(false, s.presenceAt) else p }) }
-                }
+                hub?.let { ask(it) }
                 delay(PRESENCE_CHECK)
             }
         }
+    }
+
+    private suspend fun presence(h: Hub) {
+        try {
+            val all = h.presence()
+            _state.update { s -> s.copy(presence = all.filterKeys { k -> s.devices.any { it.kid == k } }, presenceAt = nowMillis()) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Nobody is called connected by a list that could not be read again.
+            _state.update { s -> s.copy(presence = s.presence.mapValues { (_, p) -> if (p.on) Presence(false, s.presenceAt) else p }) }
+        }
+    }
+
+    private suspend fun vitals(h: Hub) {
+        val records = try {
+            h.statuses()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return _state.update { it.copy(untold = Unsaid.Later) }
+        }
+        val now = nowMillis()
+        val said = records.orEmpty().take(MAX_DEVICES).mapNotNull { r -> trust.get(r.kid)?.let { from -> sealer.openStatus(r, from, now) }?.let { r.kid to it } }.sortedBy { it.second.at }
+        // The hub may hold one back or bring an old one: it never takes the place of a newer one.
+        _state.update { s -> s.copy(told = s.told + said.filter { (kid, t) -> t.at > (s.told[kid]?.at ?: Long.MIN_VALUE) }, untold = if (records == null) Unsaid.HubOld else null) }
     }
 
     /** While a computer has not let the second key in: it stays registered, and the hub's list is looked at now and then. */

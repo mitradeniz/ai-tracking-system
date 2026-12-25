@@ -213,6 +213,13 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
             }.getOrNull()
         }.toMap()
 
+    /** What the computers said last to this phone of how they are doing; null: the hub is from before this. */
+    suspend fun statuses(): List<Envelope>? = try {
+        call("GET", "v1/status").jsonObject.getValue("records").jsonArray.mapNotNull { runCatching { json.decodeFromJsonElement<Envelope>(it) }.getOrNull() }
+    } catch (e: HubException) {
+        if (e.status == 404 || e.status == 405) null else throw e
+    }
+
     suspend fun doc(project: String, name: String): DocRev = json.decodeFromJsonElement(call("GET", "v1/projects/$project/docs/$name"))
 
     suspend fun grants(project: String): List<Envelope> =

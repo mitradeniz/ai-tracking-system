@@ -586,4 +586,35 @@
     <string name="say_project_out">Hub'dan kaldırıldı.</string>
     <string name="say_project_shared">Hiçbir şey kaldırılmadı: hub'ın kabul ettiği bir bilgisayarda bu proje hâlâ var. Projeyi o bilgisayarda listeden çıkarıp hub'dan oradan kaldır ya da önce o bilgisayarı kaldır.</string>
     <string name="say_hub_old">Hiçbir şey kaldırılmadı: hub'ın sürümü eski, bunu henüz yapamıyor. Hub'ı güncelle, sonra yeniden dene.</string>
+    <!-- How the computers are doing. -->
+    <string name="comp_open">Bilgisayarlarının durumu</string>
+    <string name="comp_title">Bilgisayarların</string>
+    <string name="comp_none">Bu telefon henüz hiçbir bilgisayara güvenmiyor.</string>
+    <string name="comp_chats">Sohbetler</string>
+    <string name="comp_chats_none">çalışan yok</string>
+    <plurals name="comp_chats_n">
+        <item quantity="one">%1$d çalışıyor</item>
+        <item quantity="other">%1$d çalışıyor</item>
+    </plurals>
+    <string name="comp_cpu">İşlemci</string>
+    <string name="comp_busy">%%1$d meşgul</string>
+    <string name="comp_memory">Bellek</string>
+    <string name="comp_disk">Disk</string>
+    <string name="comp_free">%1$s GB boş, toplam %2$s</string>
+    <string name="comp_point">,</string>
+    <string name="comp_not_known">bilinmiyor</string>
+    <string name="comp_version">Sürüm %1$s</string>
+    <string name="comp_no_version">Sürümü bilinmiyor</string>
+    <string name="comp_limit">%1$s kullanım sınırında, %2$s zamanına kadar bekliyor</string>
+    <string name="comp_limit_about">%1$s kullanım sınırında, yaklaşık %2$s zamanına kadar bekliyor</string>
+    <string name="comp_limit_over">%1$s, %2$s zamanına kadar kullanım sınırında bekledi</string>
+    <string name="comp_old">Şu anki durumu değil, son bildirdiği: %1$s.</string>
+    <string name="comp_says">%1$s: %2$s</string>
+    <string name="comp_says_then">%1$s, o zaman: %2$s</string>
+    <string name="comp_why_asking">Durumu soruluyor…</string>
+    <string name="comp_why_no_hub">Bilinmiyor: bu telefon hub'a bağlı değil.</string>
+    <string name="comp_why_later">Bilinmiyor: hub şu an söyleyemedi. Kendiliğinden yeniden sorulur.</string>
+    <string name="comp_why_hub_old">Bilinmiyor: hub'ın sürümü bunu henüz iletmiyor. Hub'ı güncelle.</string>
+    <string name="comp_why_off">Bilinmiyor: bağlı değil.</string>
+    <string name="comp_why_silent">Bilinmiyor: henüz bildirmedi. Birkaç dakika böyle kalırsa oradaki uygulama eski demektir; o bilgisayarda güncelle.</string>
 </resources>

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
@@ -52,8 +53,14 @@ fun HomeScreen(state: UiState, desk: Desk, ask: @Composable () -> Unit = {}) {
         val stop = @Composable { m: Modifier -> StopPill(m) { desk.stop(state.projects.map { it.id }) } }
         val stops = state.projects.any { state.reaches(it.id) }
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            Dot(if (state.away != null) Look.current.colors.bad else if (state.link == Link.Live) Look.current.colors.ringDone else Look.current.colors.soft)
-            Small(statusText(state), Modifier.weight(1f))
+            Row(
+                Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = stringResource(Res.string.comp_open)) { desk.go(Place.Computers) }.heightIn(min = 48.dp),
+                Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+            ) {
+                Dot(if (state.away != null) Look.current.colors.bad else if (state.link == Link.Live) Look.current.colors.ringDone else Look.current.colors.soft)
+                Small(statusText(state), Modifier.weight(1f, fill = false))
+                Icon(Icons.Right, null, Modifier.size(14.dp), tint = Look.current.colors.soft)
+            }
             if (stops && wide) stop(Modifier)
             IconButton(Icons.Settings, stringResource(Res.string.settings)) { desk.go(Place.Settings) }
         }
