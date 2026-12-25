@@ -378,6 +378,7 @@ export function RunnerDialog({
                       </span>
                     )}
                     {openWin.relay === false && <span className="muted block">{t("win_noRelay")}</span>}
+                    {openWin.stuck && <span className="muted block">{t("win_stuck")}</span>}
                   </span>
                   <ShowWindow model={model} agent={agentId} className="btn tiny" onError={setError} />
                   <button
@@ -1066,9 +1067,11 @@ export function RunnerBadge({ model, agentId, onClick }: { model: Model; agentId
   const running = openWin ? openWin.model : run?.usage?.model;
   const warn = openWin?.question
     ? t("win_asks", { q: openWin.question })
-    : foreign
-      ? t("session_otherCli", { old: PROVIDER_LABEL[foreign] || foreign, cli: runner ? PROVIDER_LABEL[runner.provider] || runner.provider : "" })
-      : null;
+    : openWin?.stuck
+      ? t("win_stuck")
+      : foreign
+        ? t("session_otherCli", { old: PROVIDER_LABEL[foreign] || foreign, cli: runner ? PROVIDER_LABEL[runner.provider] || runner.provider : "" })
+        : null;
   return (
     <button
       data-tour="runner"

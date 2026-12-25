@@ -175,12 +175,20 @@ function relayLines(relay: { script: string; ctl: string }, binary: string, args
  * when the CLI ends. Closing the window ends the CLI. In Terminal it learns which window is its own while
  * the CLI runs and keeps that in <ctl>.window ("id 123"). Once the CLI has ended it writes there whether that
  * window still stands ("open", "closed", "unknown"), and closes it (only a window of one tab, with nothing
- * running in it any more).
+ * running in it any more). <ctl>.stuck is there while Terminal takes nothing of what the CLI shows, and
+ * <ctl>.left while a window whose session ended could not be closed.
  */
-export const RELAY = String.raw`import os, pty, select, signal, subprocess, sys, termios, threading, time, tty, fcntl
+export const RELAY = String.raw`import json, os, pty, select, signal, struct, subprocess, sys, termios, threading, time, tty, fcntl
 
 # How long Terminal may take to answer once.
 ANSWER_S = 10
+# What the window has not drawn yet waits here, up to this much.
+SHOWN_MAX = 262144
+# Terminal took nothing for this long: the chat no longer waits for it; and for this long: the tracker is told.
+STALL_S = 2
+STUCK_S = 10
+# How often an ended window that could not be closed is looked at again.
+LEFT_S = 30
 
 # Every window with its tabs: their terminal, and whether a program runs in them. A window being closed is left out.
 WINDOWS = '''on run
@@ -268,6 +276,13 @@ def leave_window(ctl, wid, name):
     # Terminal keeps a window whose session ended ("[Process completed]"). A process of its own waits until
     # the shell has ended, tells the tracker whether the window still stands (somebody who closes the window
     # ends the session with it), and then closes that window: only this one, of one tab, with nothing in it.
+    # One it cannot close is told in <ctl>.left while it stands: what was in it, and whether another window
+    # with its terminal's name is at work ("used": this one is left alone meanwhile).
+    try:
+        with open(ctl + ".json") as f:
+            about = json.load(f)
+    except (OSError, ValueError):
+        about = None
     if os.fork():
         return
     try:
@@ -285,13 +300,115 @@ def leave_window(ctl, wid, name):
         # Not once the tracker has forgotten the window, with its files.
         if os.path.exists(ctl + ".json"):
             note(ctl, state)
-        if state != "closed":
-            for wait in (0, 1, 2, 4, 8, 15):
-                time.sleep(wait)
-                if ask(CLOSE_WINDOW, wid, name) in ("closed", "none"):
-                    break
+        waits, silent, told = [0, 1, 2, 4, 8, 15], 0, None
+        while state != "closed" and silent < 20:
+            time.sleep(waits.pop(0) if waits else LEFT_S)
+            listing = ask(WINDOWS)
+            if listing is None:
+                silent += 1
+                continue
+            silent = 0
+            tabs = dict(windows(listing))
+            if name not in tabs.pop(wid, {}):
+                break
+            used = any(t.get(name) == "true" for t in tabs.values())
+            if not used and ask(CLOSE_WINDOW, wid, name) == "closed":
+                break
+            if about and told != used and (used or not waits):
+                with open(ctl + ".left.new", "w", opener=private) as f:
+                    json.dump(dict(about, helper=os.getpid(), used=used), f)
+                os.rename(ctl + ".left.new", ctl + ".left")
+                told = used
     finally:
+        try:
+            os.unlink(ctl + ".left")
+        except OSError:
+            pass
         os._exit(0)
+
+class Shown:
+    # What the chat shows, on its way to the window. Terminal may stop taking it: the relay does not wait
+    # for it then, so messages, keys and the end of the session still go through. All of it is in
+    # <ctl>.screen already; what the window missed is made good by having the chat draw itself anew.
+    def __init__(self, ctl, redraw):
+        self.mark, self.redraw = ctl + ".stuck", redraw
+        self.wait, self.missed, self.told, self.took = b"", False, False, time.monotonic()
+        # Opened anew: "does not wait" would otherwise hold for the shell's terminal too.
+        try:
+            self.fd = os.open(os.ttyname(1), os.O_WRONLY | os.O_NOCTTY | os.O_NONBLOCK) if os.isatty(1) else None
+        except OSError:
+            self.fd = None
+
+    def stalled(self, seconds=STALL_S):
+        return bool(self.wait) and time.monotonic() - self.took >= seconds
+
+    def room(self):
+        # A window that draws slowly holds the chat back, as any terminal does; one that takes nothing does not.
+        return len(self.wait) < SHOWN_MAX or self.stalled()
+
+    def add(self, data):
+        if self.fd is None:
+            try:
+                os.write(1, data)
+            except OSError:
+                pass
+            return
+        if not self.wait:
+            self.took = time.monotonic()
+        elif len(self.wait) + len(data) > SHOWN_MAX and self.stalled():
+            # Goes on with the newest, from a line or a sequence that is whole, and out of one that was cut.
+            starts = [i for i in (data.find(b"\n"), data.find(b"\x1b")) if i >= 0]
+            self.wait, self.missed, data = b"\x18\x1b\\\x1b[0m", True, data[min(starts):] if starts else b""
+        self.wait += data
+        self.draw()
+
+    def draw(self):
+        try:
+            n = os.write(self.fd, self.wait[:65536])
+        except BlockingIOError:
+            return
+        except OSError:
+            # The window is gone.
+            self.wait = b""
+            return
+        self.wait = self.wait[n:]
+        self.took = time.monotonic()
+        if self.missed and not self.wait:
+            self.missed = False
+            self.redraw()
+
+    def tell(self):
+        stuck = self.stalled(STUCK_S)
+        if stuck == self.told:
+            return
+        self.told = stuck
+        try:
+            if stuck:
+                with open(self.mark, "w", opener=private):
+                    pass
+            else:
+                os.unlink(self.mark)
+        except OSError:
+            pass
+
+    def finish(self):
+        # A moment for the last of it; a terminal that takes nothing is not waited for.
+        until = time.monotonic() + 1
+        while time.monotonic() < until:
+            if self.wait and self.fd is not None:
+                self.draw()
+            elif not queued():
+                break
+            time.sleep(0.02)
+        self.wait = b""
+        self.tell()
+
+def queued():
+    # What the terminal itself still holds.
+    try:
+        return int.from_bytes(fcntl.ioctl(1, termios.TIOCOUTQ, b"\0" * 4), sys.byteorder)
+    except OSError:
+        return 0
 
 def private(name, flags):
     return os.open(name, flags, 0o600)
@@ -319,13 +436,21 @@ def main():
         f.write(str(os.getpid()))
     tty_in = os.isatty(0)
 
-    def resize(*_):
+    def resize(*_, more=0):
         if not tty_in:
             return
         try:
-            fcntl.ioctl(master, termios.TIOCSWINSZ, fcntl.ioctl(0, termios.TIOCGWINSZ, b"\0" * 8))
+            rows, *rest = struct.unpack("4H", fcntl.ioctl(0, termios.TIOCGWINSZ, b"\0" * 8))
+            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("4H", rows + more, *rest))
         except OSError:
             pass
+
+    back = []
+
+    def redraw():
+        # One row higher for a moment: Claude Code draws its whole screen anew.
+        resize(more=1)
+        back[:] = [time.monotonic() + 0.4]
 
     def hangup(*_):
         try:
@@ -349,14 +474,22 @@ def main():
     typed = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
     keep = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
     screen = open(ctl + ".screen", "ab", buffering=0, opener=private)
-    sources = [master, typed] + ([0] if tty_in else [])
+    shown = Shown(ctl, redraw)
+    sources = [typed] + ([0] if tty_in else [])
     pending = b""
     try:
         while True:
             try:
-                ready, writable, _ = select.select(sources, [master] if pending else [], [], 1.0)
+                takes = ([master] if pending else []) + ([shown.fd] if shown.wait else [])
+                ready, writable, _ = select.select(sources + ([master] if shown.room() else []), takes, [], 0.1 if back else 1.0)
             except InterruptedError:
                 continue
+            if shown.fd in writable and shown.wait:
+                shown.draw()
+            shown.tell()
+            if back and time.monotonic() >= back[0]:
+                back.clear()
+                resize()
             if master in ready:
                 try:
                     data = os.read(master, 65536)
@@ -369,14 +502,11 @@ def main():
             else:
                 data = None
             if data:
-                try:
-                    os.write(1, data)
-                except OSError:
-                    pass
                 if screen.tell() > 4000000:
                     screen.truncate(0)
                     screen.seek(0)
                 screen.write(data)
+                shown.add(data)
             if 0 in ready:
                 data = os.read(0, 4096)
                 if data:
@@ -396,9 +526,10 @@ def main():
                 except OSError:
                     pending = b""
     finally:
+        shown.finish()
         if saved is not None:
             try:
-                termios.tcsetattr(0, termios.TCSADRAIN, saved)
+                termios.tcsetattr(0, termios.TCSANOW, saved)
             except termios.error:
                 pass
         code = 0

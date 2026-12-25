@@ -3765,6 +3765,31 @@ describe("Terminal runs (computer use)", () => {
     expect(opened).toHaveLength(1);
   });
 
+  it.each([
+    ["is stopped", /^Stopped from the tracker\./, async (run: string) => void running.runs.stop(run)],
+    ["is closed from the app", /^Its window was closed from the tracker before its question was answered\./, async () => void (await call("POST", `/api/projects/${key}/agents/b/window/close`, {}))],
+    ["is gone when the app starts", /^The Terminal window that asked is not open any more\./, async () => {
+      const w = running.runs.terminals.of(key, "b")!;
+      running.runs.terminals.drop(w);
+      await (running.runs as unknown as { sweepOrphans: () => Promise<void> }).sweepOrphans();
+    }],
+    ["ends by itself", /^Its Terminal window closed before its question was answered\./, async (_run: string, ctl: string) => void process.kill(Number(await readFile(`${ctl}.pid`, "utf8")), "SIGKILL")],
+  ] as const)("a question of a window goes with the window, when it %s", { timeout: 20000 }, async (_how, why, ends) => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "edit", terminal: true });
+    const run = (await call("POST", `/api/projects/${key}/tasks/T3/run`, {})).json.id as string;
+    const relay = await fakeRelay(opened[0]!.file);
+    await relay.show(["Bash command", "", "╌".repeat(60), "│ rm -rf build", "╌".repeat(60), "", "Do you want to proceed?", "❯ 1. Yes", "2. No", "", "Esc to cancel", ""].join("\r\n"));
+    await waitFor("T3", "blocked", 8000);
+    const asked = async () => ((await call("GET", `/api/projects/${key}`)).json.board.tasks as { id: string; reason?: string; issues: TaskIssue[] }[]).find((t) => t.id === "T3")!;
+    expect((await asked()).issues.filter((i) => !i.state)).toHaveLength(1);
+    await ends(run, relay.ctl);
+    // Nobody can answer it any more: the task says what happened, and has no question that is open.
+    await until(async () => why.test((await asked()).reason ?? ""), 8000);
+    expect((await asked()).issues.filter((i) => !i.state)).toEqual([]);
+    expect(await statusOf("T3")).toBe("blocked");
+  });
+
   it("does not open a window again that was stopped or closed from the app, also in the moment after its session ended", { timeout: 40000 }, async () => {
     const opened = catchTerminal();
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
@@ -4900,22 +4925,35 @@ describe("Terminal runs (computer use)", () => {
    * the file "windows" and closes a window by taking its line out. "slow" holds its answers back.
    */
   const python = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"].find((p) => existsSync(p));
-  const DRIVER = String.raw`import os, pty, signal, sys
-# A terminal around the relay; its name goes to "tty", what it shows is thrown away.
+  const DRIVER = String.raw`import fcntl, os, pty, select, struct, sys, termios, time
+# A terminal around the relay, held by a shell as in Terminal; its name goes to "tty", what it shows to "seen".
+# While "hold" is there it takes nothing, with "slow-screen" a little at a time; "press" is typed in it.
 work, py, relay, ctl, cli = sys.argv[1:]
 pid, fd = pty.fork()
 if pid == 0:
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("4H", 40, 100, 0, 0))
     with open(work + "/tty.new", "w") as f:
         f.write(os.ttyname(0))
     os.rename(work + "/tty.new", work + "/tty")
-    os.execv(py, [py, relay, ctl, "--", cli])
-with open(work + "/pid", "w") as f:
-    f.write(str(pid))
-try:
-    while os.read(fd, 65536):
-        pass
-except OSError:
-    pass
+    os.execv("/bin/sh", ["sh", "-c", '"$0" "$@"; exit 0', py, relay, ctl, "--", cli])
+seen = open(work + "/seen", "ab", buffering=0)
+there = lambda name: os.path.exists(work + "/" + name)
+while True:
+    if there("press"):
+        os.write(fd, open(work + "/press", "rb").read())
+        os.unlink(work + "/press")
+    if there("hold") or not select.select([fd], [], [], 0.05)[0]:
+        time.sleep(0.02)
+        continue
+    if there("slow-screen"):
+        time.sleep(0.004)
+    try:
+        data = os.read(fd, 4096)
+    except OSError:
+        break
+    if not data:
+        break
+    seen.write(data)
 os.waitpid(pid, 0)
 `;
   const TERMINAL = String.raw`import os, sys, time
@@ -4943,14 +4981,22 @@ else:
     else:
         print("busy" if own else "none")
 `;
-  async function inTerminal(cli: string, answerS = 10) {
+  async function inTerminal(cli: string, answerS = 10, waits = "[0, 1, 2, 4, 8, 15]", files: Record<string, string> = {}) {
     const work = await mkdtemp(path.join(tmpdir(), "aitrack-own-"));
     const at = (name: string) => path.join(work, name);
-    await writeFile(at("relay.py"), RELAY.replace("ANSWER_S = 10", `ANSWER_S = ${answerS}`));
+    const quick = { "ANSWER_S = 10": `ANSWER_S = ${answerS}`, "STUCK_S = 10": "STUCK_S = 3", "LEFT_S = 30": "LEFT_S = 1", "[0, 1, 2, 4, 8, 15]": waits };
+    let relay = RELAY;
+    for (const [was, now] of Object.entries(quick)) {
+      expect(relay.split(was)).toHaveLength(2);
+      relay = relay.replace(was, now);
+    }
+    await writeFile(at("relay.py"), relay);
     await writeFile(at("driver.py"), DRIVER);
     await writeFile(at("terminal.py"), TERMINAL);
     await writeFile(at("osascript"), `#!/bin/sh\nexec ${shq(python!)} ${shq(at("terminal.py"))} "$@"\n`);
     await writeFile(at("cli.sh"), `#!/bin/bash\n${cli}\n`);
+    // Before the session starts: it may need them at once.
+    for (const [name, text] of Object.entries(files)) await writeFile(at(name), text);
     await chmod(at("osascript"), 0o755);
     await chmod(at("cli.sh"), 0o755);
     await writeFile(at("windows"), "");
@@ -4967,6 +5013,7 @@ else:
       /** Terminal's windows, as "<id> <tty>=<busy> …". */
       windows: (...list: string[]) => writeFile(at("windows"), list.join("\n")),
       read,
+      at,
       write: (name: string, text: string) => writeFile(at(name), text),
       clean: () => rm(work, { recursive: true, force: true }),
     };
@@ -5031,12 +5078,174 @@ else:
     await until(() => t.read("r-1.window") === "id 12");
     // The person closes the window: it is gone, and its session is hung up.
     await t.windows(`13 /dev/ttys901=true`);
-    process.kill(Number(t.read("pid")), "SIGHUP");
+    process.kill(Number(t.read("r-1.relay")), "SIGHUP");
     await t.over;
     expect(t.read("r-1.exit")).toBe("129");
     await until(() => t.read("r-1.window") === "closed", 10_000);
     expect(t.read("asked")).not.toContain("close");
     await t.clean();
+  });
+
+  /** Stands in for Claude Code: writes numbered lines when told to, notes the keys it gets, and draws itself anew when its size changes. */
+  const DRAWS = String.raw`import fcntl, os, select, signal, struct, sys, termios, tty
+work = os.path.dirname(os.path.abspath(__file__))
+tty.setraw(0)
+def draw(*_):
+    rows = struct.unpack("4H", fcntl.ioctl(0, termios.TIOCGWINSZ, b"\0" * 8))[0]
+    os.write(1, b"\x1b[2J\x1b[Hdrawn %d\r\n" % rows)
+signal.signal(signal.SIGWINCH, draw)
+n = 0
+while True:
+    if 0 in select.select([0], [], [], 0.05)[0]:
+        with open(work + "/keys", "ab") as f:
+            f.write(os.read(0, 4096))
+    if os.path.exists(work + "/write"):
+        os.unlink(work + "/write")
+        for _ in range(15000):
+            n += 1
+            out = b"line %06d of what the chat shows here\r\n" % n
+            while out:
+                out = out[os.write(1, out):]
+        open(work + "/wrote-%d" % (n // 15000), "w").close()
+`;
+  const drawing = () => inTerminal(`exec ${shq(python!)} "$(dirname "$0")/draws.py"`, 10, "[0, 1, 2, 4, 8, 15]", { "draws.py": DRAWS });
+  const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `line ${String(from + i).padStart(6, "0")} of what the chat shows here`);
+  const shownLines = (text: string) => text.match(/line \d{6} of what the chat shows here/g) ?? [];
+
+  it.skipIf(!python)("goes on when the terminal takes nothing: messages, keys and closing work, and the screen is right again after", { timeout: 60000 }, async () => {
+    const t = await drawing();
+    await until(() => t.read("r-1.relay") !== "" && existsSync(t.at("r-1.in")));
+    await t.write("hold", "");
+    await t.write("write", "");
+    // The chat is not held up (600 kB, far more than waits for the window), and its record is whole.
+    await until(() => existsSync(t.at("wrote-1")), 15_000);
+    await until(() => shownLines(t.read("r-1.screen")).length === 15000);
+    expect(shownLines(t.read("r-1.screen"))).toEqual(lines(1, 15000));
+    // A message, and a key pressed in the window.
+    const fd = openSync(t.at("r-1.in"), fsConstants.O_WRONLY | fsConstants.O_NONBLOCK);
+    writeSync(fd, "a message\r");
+    closeSync(fd);
+    await until(() => t.read("keys") === "a message\r");
+    await t.write("press", "k");
+    await until(() => t.read("keys") === "a message\rk");
+    await until(() => existsSync(t.at("r-1.stuck")));
+    // It takes again: a part was left out, and the chat draws its screen anew, at its size.
+    await rm(t.at("hold"));
+    await until(() => /drawn 41\r\n[^]*drawn 40\r\n$/.test(t.read("seen")), 10_000);
+    expect(shownLines(t.read("seen")).length).toBeLessThan(15000);
+    expect(shownLines(t.read("seen")).at(-1)).toBe(lines(15000, 15000)[0]);
+    await until(() => !existsSync(t.at("r-1.stuck")));
+    // Told to end while it takes nothing.
+    await t.write("hold", "");
+    await t.write("write", "");
+    await until(() => existsSync(t.at("wrote-2")), 15_000);
+    const pid = Number(t.read("r-1.relay"));
+    const asked = Date.now();
+    process.kill(pid, "SIGTERM");
+    await until(() => {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    }, 8000);
+    expect(Date.now() - asked).toBeLessThan(6000);
+    expect(t.read("r-1.exit")).toBe("129");
+    expect(existsSync(t.at("r-1.stuck"))).toBe(false);
+    await rm(t.at("hold"));
+    await t.over;
+    await t.clean();
+  });
+
+  it.skipIf(!python)("leaves nothing out for a terminal that is only slow, and does not call a silent chat stuck", { timeout: 60000 }, async () => {
+    const t = await drawing();
+    await until(() => t.read("r-1.relay") !== "");
+    await t.write("slow-screen", "");
+    await t.write("write", "");
+    await until(() => shownLines(t.read("seen")).length === 15000, 30_000);
+    expect(t.read("seen")).toBe(t.read("r-1.screen"));
+    expect(t.read("seen")).not.toContain("drawn 41");
+    // Nobody draws, and nothing waits to be drawn.
+    await t.write("hold", "");
+    await new Promise((r) => setTimeout(r, 4500));
+    expect(existsSync(t.at("r-1.stuck"))).toBe(false);
+    process.kill(Number(t.read("r-1.relay")), "SIGTERM");
+    await rm(t.at("hold"));
+    await t.over;
+    await t.clean();
+  });
+
+  it.skipIf(!python)("tells of an ended window that still stands, and leaves it alone while its terminal's name is at work elsewhere", { timeout: 60000 }, async () => {
+    const about = { key: "k", agent: "b", task: "T3" };
+    const left = (t: { read: (n: string) => string }) => (t.read("r-1.left") ? JSON.parse(t.read("r-1.left")) : null);
+    let t = await inTerminal(RUNS, 10, "[0, 1]");
+    await t.write("r-1.json", JSON.stringify(about));
+    await t.windows(`12 ${t.tty}=true`);
+    await until(() => t.read("r-1.window") === "id 12");
+    await t.ends();
+    await t.over;
+    // Another chat's window got its name: closing this one is left until that one is over.
+    await t.windows(`12 ${t.tty}=false`, `13 ${t.tty}=true`);
+    await until(() => left(t) !== null, 10_000);
+    expect(left(t)).toMatchObject({ ...about, used: true });
+    expect(t.read("asked")).not.toContain("close");
+    await t.windows(`12 ${t.tty}=false`, `13 ${t.tty}=false`);
+    await until(() => t.read("windows") === `13 ${t.tty}=false`, 10_000);
+    await until(() => left(t) === null);
+    await t.clean();
+    // One of two tabs is not closed: told, until somebody closes it.
+    t = await inTerminal(RUNS, 10, "[0, 1]");
+    await t.write("r-1.json", JSON.stringify(about));
+    await t.windows(`12 ${t.tty}=true /dev/ttys901=true`);
+    await until(() => t.read("r-1.window") === "id 12");
+    await t.ends();
+    await t.over;
+    await t.windows(`12 ${t.tty}=false /dev/ttys901=true`);
+    await until(() => left(t) !== null, 10_000);
+    expect(left(t)).toMatchObject({ ...about, used: false });
+    await t.windows("");
+    await until(() => left(t) === null, 10_000);
+    await t.clean();
+  });
+
+  it("shows a window Terminal draws nothing of, and an ended one that still stands, but no silent or asking chat", { timeout: 30000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    const state = async () => (await call("GET", `/api/projects/${key}/runners`)).json;
+    let told = 0;
+    running.runs.on("runners", () => (told += 1));
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: res.json.sessionId, cwd: dir, prompt: "go" });
+    await relay.show(dialogs.addDir!.replace("{{OTHER}}", "/somewhere/else"));
+    await until(async () => Boolean((await state()).windows[0]?.question), 8000);
+    // Quiet for long, with a question: neither.
+    running.runs.terminals.of(key, "b")!.changedAt = Date.now() - 3600_000;
+    await new Promise((r) => setTimeout(r, 1500));
+    expect((await state()).windows[0].stuck).toBeUndefined();
+    expect((await state()).left).toBeUndefined();
+    told = 0;
+    await writeFile(`${relay.ctl}.stuck`, "");
+    await until(async () => (await state()).windows[0].stuck === true);
+    expect(told).toBeGreaterThan(0);
+    expect(running.runs.health(key)[0]!.window!.stuck).toBe(true);
+    await rm(`${relay.ctl}.stuck`);
+    await until(async () => (await state()).windows[0].stuck === undefined);
+    // Its session ends, and the relay's helper tells that the window stands.
+    await call("POST", `/api/projects/${key}/agents/b/window/close`, {});
+    const helper = spawn("sleep", ["60"], { stdio: "ignore" });
+    sleepers.push(helper);
+    const left = { key, agent: "b", task: "T3", helper: helper.pid };
+    await writeFile(`${relay.ctl}.left`, JSON.stringify({ ...left, used: true }));
+    await until(async () => (await state()).left !== undefined, 8000);
+    expect((await state()).left).toEqual([{ agent: "b", task: "T3", used: true }]);
+    await writeFile(`${relay.ctl}.left`, JSON.stringify({ ...left, used: false }));
+    await until(async () => (await state()).left?.[0]?.used === undefined, 8000);
+    // The helper is gone (the Mac was restarted, say): what it told no longer counts.
+    helper.kill("SIGKILL");
+    await until(async () => (await state()).left === undefined, 8000);
+    expect(existsSync(`${relay.ctl}.left`)).toBe(false);
   });
 
   it("tells every chat to end only its own processes, by their id", () => {

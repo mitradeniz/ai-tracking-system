@@ -28,6 +28,7 @@ import com.aitrackingsystem.shared.Waiting
 import com.aitrackingsystem.shared.WaitingKind
 import com.aitrackingsystem.shared.busyKey
 import com.aitrackingsystem.shared.parts
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** What waits for the person, on the eye's screen: answered here, or a step away from its task. */
@@ -142,6 +143,8 @@ fun whatWords(kind: WaitingKind) = when (kind) {
 private fun Question(w: Waiting) {
     val c = Look.current.colors
     if (w.question != null) Text(reasonText(w.question!!), color = c.strong, fontSize = if (w.kind == WaitingKind.SignIn) 15.sp else 16.sp) else Text(stringResource(whatWords(w.kind)))
+    // There it is the program's own line, which does not say where: nobody signs in on the phone.
+    if (w.question != null && w.kind == WaitingKind.SignIn) Small(stringResource(whatWords(w.kind)))
 }
 
 /** Its question is not being answered, nor this done to it, and the computer can be reached. */
@@ -172,16 +175,23 @@ private fun Choices(view: ProjectView, w: Waiting, task: BoardTask?, state: UiSt
         return
     }
     for (x in w.choices) Text("• " + if (x.recommended) stringResource(Res.string.choice_marked, label(x)) else label(x), color = c.strong)
-    val hint = when {
+    choiceHint(w, task, state.strong)?.let { Small(stringResource(it)) }
+}
+
+/** Why the options are no buttons, and where the question is answered; null: nothing to say. */
+internal fun choiceHint(w: Waiting, task: BoardTask?, strong: StrongView?): StringResource? {
+    val answers = task?.can("task.answer") == true
+    return when {
         w.strong -> when {
             !answers || w.choices.isEmpty() -> Res.string.choice_strong
-            state.strong?.able == Biometry.Ready -> if (state.strong?.stage == StrongView.Stage.Waiting) Res.string.choice_strong_waiting else Res.string.choice_strong_make
-            state.strong != null -> Res.string.choice_strong_none
+            strong?.able == Biometry.Ready -> if (strong.stage == StrongView.Stage.Waiting) Res.string.choice_strong_waiting else Res.string.choice_strong_make
+            strong != null -> Res.string.choice_strong_none
             else -> Res.string.choice_strong
         }
         w.choices.isNotEmpty() && task?.can("task.reply") == true -> Res.string.choice_write
-        w.choices.isNotEmpty() || (!answers && task?.can("task.reply") != true && w.kind != WaitingKind.SignIn) -> Res.string.choice_computer
+        w.choices.isNotEmpty() || (!answers && task?.can("task.reply") != true && w.kind != WaitingKind.SignIn) ->
+            // The computer takes no answer while the chat is at work, and does once it pauses.
+            if (task?.can("task.stop") == true) Res.string.choice_working else Res.string.choice_computer
         else -> null
     }
-    hint?.let { Small(stringResource(it)) }
 }

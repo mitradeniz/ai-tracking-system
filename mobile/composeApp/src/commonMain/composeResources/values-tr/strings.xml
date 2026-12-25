@@ -92,6 +92,7 @@
     <string name="choice_strong">Bu, sohbete bir hak verir. Yalnız bilgisayarında cevaplanır.</string>
     <string name="choice_write">Bunlar telefondan henüz seçilemiyor. Göreve gidip cevabını sohbete yaz.</string>
     <string name="choice_computer">Bilgisayarında cevapla.</string>
+    <string name="choice_working">Sohbet şu an çalışıyor. Durunca buradan, istersen bilgisayarında cevaplayabilirsin.</string>
     <string name="answer_taken">Cevabın alındı</string>
     <string name="answer_write">Cevabını yaz</string>
     <string name="manager_note">Yöneticinin notu</string>

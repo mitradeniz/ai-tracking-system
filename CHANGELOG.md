@@ -26,6 +26,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - **A plan written by an AI marks the tasks that need your sign-in**, such as work in an app store or a console in the browser, so with several computers they go only to your main one. Until now you set the mark by hand in each task. The instructions you copy for another AI say it too. `docs/authoring-with-ai.md`
 - The website for the cloud version is in the repository (`site/`), in twelve languages (English, Turkish, Spanish, Chinese, Hindi, Arabic, Portuguese, French, German, Russian, Japanese, Korean): many computers and AI tools under one manager, what the app is for and what it can do, the phone, several computers, security in short, common questions, where it runs and what it needs, and the way to the setup guide. The Eye of Ra comes out of a black and white rain and looks at you; you can run a small swarm on the page, type a message and see what the hub gets of it, and talk to a terminal. Not published yet. [site/README.md](site/README.md)
+- The website has a new look: a stone wall by candlelight, with an eye that opens and follows the pointer. Twelve books on a shelf show with pictures how an example project is set up, step by step; the blocks of the wall break when you strike them. In its words the manager is called the manager, and no longer Ra. `site/README.md`
 - The READMEs show what the cloud version and the phone app do, and send you to [the website](https://aitrackingsystem.com) for download and setup. The steps are now all in [docs/cloud/deploy.md](docs/cloud/deploy.md#the-whole-way-from-the-start) and [mobile/README.md](mobile/README.md#on-your-own-phone).
 
 ### Security
@@ -38,6 +39,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Phone: **when the connection breaks right after your computer's hub took what you sent, the app no longer says that it was refused.** It asks the hub, waits for your computer's answer and tells you that one. Until now you could be told to look and try again, though it was done.
+- Phone: **on a phone turned on its side you see what you write to the manager.** The keyboard covered the field and the send button.
+- Phone: the card of a chat that is signed out says that somebody has to sign in at the computer. It showed only the program's own line.
+- **Stopping a chat whose Terminal window asks something closes the question too.** So does closing the window, or its session ending. Until now the question stayed on the task and on the phone, though nobody could answer it any more; now the task says what happened and what you can do.
+- Phone: **an app that is closed while it waits for your computer's approval goes on waiting** when you open it again. Until now you had to type the computer's code once more.
+- Phone: when a chat is at work and has another question open, the card says that you can answer it here once the chat pauses. It said "Answer it on your computer".
+- Phone: on a phone that was removed at the computer, *Remove this phone* is at the top of the settings, where its button leads. It was at the very end.
+- **A chat no longer stops when Terminal stops drawing its window.** It works on, and your messages, keys and *Close window* still reach it; once Terminal draws again, the screen is drawn anew. The chat's lane says that the window only looks frozen, so that you do not close it. It also names a window that is over but could not be closed, and says when it is better not to close it yourself.
 - **A chat closes only its own Terminal window when its task is done.** It looked for the window by the terminal's name, which macOS gives out again: with an older, ended window still open it could close that one, and its own stayed on the screen, looking frozen. It now learns its own window while it runs, closes no window when it is not sure, and asks again when Terminal answers late. *Show window* no longer brings such an ended window to the front either.
 - **A chat whose session ends by itself goes on by itself.** When its Terminal window is still there, nobody closed it: a new window opens on the same conversation, once an hour at most. The second time, the task waits for you and says why. What you closed or stopped is not opened again.
 - Chats are told to end only processes they started, by their id, and never by a pattern such as `pkill -f`: that could end the sessions of other chats.

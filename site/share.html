@@ -1,13 +1,17 @@
 <!DOCTYPE html>
 <!-- The source of the pictures in share/, what a link to the site shows in a message. It is not part of the site.
-     Open it in a browser and take a picture of each card at 1200 x 630. The words are the headings in texts/. -->
+     Open it in a browser and take a picture of each card at 1200 x 630. The words are the headings in texts/;
+     share/wall.jpg is the wall of the page itself, without its words and its eye. -->
 <html lang="en">
 <meta charset="utf-8">
 <title>The picture of a shared link</title>
 <style>
   @font-face { font-family: "JetBrains Mono"; font-weight: 700; src: url("../mobile/composeApp/src/commonMain/composeResources/font/jetbrains_mono_bold.ttf"); }
   body { margin: 0; background: #333; font-family: "JetBrains Mono", monospace; font-weight: 700; }
-  .card { position: relative; width: 1200px; height: 630px; margin-bottom: 40px; overflow: hidden; background: #000; color: #f3f3f4; }
+  .card { position: relative; width: 1200px; height: 630px; margin-bottom: 40px; overflow: hidden; background: #0b0806 url("share/wall.jpg"); color: #e8d8b2; }
+  .card::before { content: ""; position: absolute; inset: 0; background: linear-gradient(to right, #0b0806cc, #0b080655 55%, #0b080600); }
+  .card[dir="rtl"]::before { transform: scaleX(-1); }
+  .card > * { filter: drop-shadow(0 0 14px #000); }
   .logo { position: absolute; inset-inline-start: 60px; top: 62px; width: 400px; }
   h1 { position: absolute; inset-inline-start: 72px; top: 330px; margin: 0; font-size: 65px; letter-spacing: -.06em; line-height: 1.05; text-transform: uppercase; }
   h1 span { display: block; white-space: nowrap; }
@@ -19,74 +23,74 @@
 </style>
 <div class="card" id="en" lang="en" dir="ltr">
   <img class="logo" src="../docs/images/logo.svg" alt="">
-  <h1><span>Leave the desk.</span><span>Keep the swarm.</span></h1>
+  <h1><span>You will.</span><span>They process.</span></h1>
   <p>AI Tracking System</p>
-  <img class="phone" src="../docs/images/phone.png" alt="">
+  <img class="phone" src="phone.png" alt="">
 </div>
 <div class="card" id="tr" lang="tr" dir="ltr">
   <img class="logo" src="../docs/images/logo.svg" alt="">
-  <h1><span>Masadan kalk.</span><span>Sürü sende kalsın.</span></h1>
+  <h1><span>İrade sensin.</span><span>Süreç onlar.</span></h1>
   <p>AI Tracking System</p>
-  <img class="phone" src="../docs/images/phone.png" alt="">
+  <img class="phone" src="phone.png" alt="">
 </div>
 <div class="card" id="es" lang="es" dir="ltr">
   <img class="logo" src="../docs/images/logo.svg" alt="">
-  <h1><span>Deja el escritorio.</span><span>Llévate el enjambre.</span></h1>
+  <h1><span>Tuya la voluntad.</span><span>Suyo el proceso.</span></h1>
   <p>AI Tracking System</p>
-  <img class="phone" src="../docs/images/phone.png" alt="">
+  <img class="phone" src="phone.png" alt="">
 </div>
 <div class="card" id="zh" lang="zh-Hans" dir="ltr">
   <img class="logo" src="../docs/images/logo.svg" alt="">
-  <h1><span>离开工位。</span><span>带上蜂群。</span></h1>
+  <h1><span>意由你生。</span><span>事由它成。</span></h1>
   <p>AI Tracking System</p>
-  <img class="phone" src="../docs/images/phone.png" alt="">
+  <img class="phone" src="phone.png" alt="">
 </div>
 <div class="card" id="hi" lang="hi" dir="ltr">
   <img class="logo" src="../docs/images/logo.svg" alt="">
-  <h1><span>डेस्क छोड़ें।</span><span>झुंड साथ रखें।</span></h1>
+  <h1><span>संकल्प आपका।</span><span>प्रक्रिया उनकी।</span></h1>
   <p>AI Tracking System</p>
-  <img class="phone" src="../docs/images/phone.png" alt="">
+  <img class="phone" src="phone.png" alt="">
 </div>
 <div class="card" id="ar" lang="ar" dir="rtl">
   <img class="logo" src="../docs/images/logo.svg" alt="">
-  <h1><span>اترك المكتب.</span><span>واحتفظ بالسرب.</span></h1>
+  <h1><span>لك الإرادة.</span><span>ولهم السيرورة.</span></h1>
   <p>AI Tracking System</p>
-  <img class="phone" src="../docs/images/phone.png" alt="">
+  <img class="phone" src="phone.png" alt="">
 </div>
 <div class="card" id="pt" lang="pt-BR" dir="ltr">
   <img class="logo" src="../docs/images/logo.svg" alt="">
-  <h1><span>Largue a mesa.</span><span>Leve o enxame.</span></h1>
+  <h1><span>Sua, a vontade.</span><span>Deles, o processo.</span></h1>
   <p>AI Tracking System</p>
-  <img class="phone" src="../docs/images/phone.png" alt="">
+  <img class="phone" src="phone.png" alt="">
 </div>
 <div class="card" id="fr" lang="fr" dir="ltr">
   <img class="logo" src="../docs/images/logo.svg" alt="">
-  <h1><span>Quitte ton bureau.</span><span>Garde l'essaim.</span></h1>
+  <h1><span>Toi, la volonté.</span><span>Eux, le processus.</span></h1>
   <p>AI Tracking System</p>
-  <img class="phone" src="../docs/images/phone.png" alt="">
+  <img class="phone" src="phone.png" alt="">
 </div>
 <div class="card" id="de" lang="de" dir="ltr">
   <img class="logo" src="../docs/images/logo.svg" alt="">
-  <h1><span>Weg vom Schreibtisch.</span><span>Behalt den Schwarm.</span></h1>
+  <h1><span>Der Wille bist du.</span><span>Der Weg sind sie.</span></h1>
   <p>AI Tracking System</p>
-  <img class="phone" src="../docs/images/phone.png" alt="">
+  <img class="phone" src="phone.png" alt="">
 </div>
 <div class="card" id="ru" lang="ru" dir="ltr">
   <img class="logo" src="../docs/images/logo.svg" alt="">
-  <h1><span>Встань из-за стола.</span><span>Рой возьми с собой.</span></h1>
+  <h1><span>Воля твоя.</span><span>Процесс за ними.</span></h1>
   <p>AI Tracking System</p>
-  <img class="phone" src="../docs/images/phone.png" alt="">
+  <img class="phone" src="phone.png" alt="">
 </div>
 <div class="card" id="ja" lang="ja" dir="ltr">
   <img class="logo" src="../docs/images/logo.svg" alt="">
-  <h1><span>机を離れろ。</span><span>群れは手放すな。</span></h1>
+  <h1><span>意志はあなた。</span><span>過程は彼ら。</span></h1>
   <p>AI Tracking System</p>
-  <img class="phone" src="../docs/images/phone.png" alt="">
+  <img class="phone" src="phone.png" alt="">
 </div>
 <div class="card" id="ko" lang="ko" dir="ltr">
   <img class="logo" src="../docs/images/logo.svg" alt="">
-  <h1><span>책상을 떠나라.</span><span>스웜은 놓지 마라.</span></h1>
+  <h1><span>의지는 당신.</span><span>과정은 그들.</span></h1>
   <p>AI Tracking System</p>
-  <img class="phone" src="../docs/images/phone.png" alt="">
+  <img class="phone" src="phone.png" alt="">
 </div>
 </html>

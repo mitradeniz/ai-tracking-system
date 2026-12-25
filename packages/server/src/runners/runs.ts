@@ -15,7 +15,7 @@ import { HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, codexHasProfiles, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
 import { asMessage, asRemoteMessage, openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, terminalAppName, terminalScript, ttyOfProcess, type ShownWindow, type WindowQuestion } from "./terminal.ts";
-import { TerminalWindows, type LiveWindow } from "./windows.ts";
+import { TerminalWindows, type LeftWindow, type LiveWindow } from "./windows.ts";
 import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
 import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ModelChoice, type ProviderId, type RunUsage } from "./providers.ts";
@@ -71,7 +71,7 @@ export interface RunHealth {
   pid?: number;
   /** Its log (background) or what its window shows (Terminal, with the relay). */
   log?: string;
-  window?: { busy: boolean; question?: string; relay?: boolean; usage?: string; limited?: boolean; watching?: string };
+  window?: { busy: boolean; question?: string; relay?: boolean; usage?: string; limited?: boolean; watching?: string; stuck?: boolean };
 }
 
 interface Run extends RunSummary {
@@ -286,6 +286,9 @@ const GO_ON_AGAIN =
 const EARLY_END_MS = 120_000;
 /** How long after a window ended the next one opens, while Terminal closes the ended one. */
 const WINDOW_GAP_MS = 4_000;
+/** How often ended windows that still stand are looked for, and how long after the last window ended. */
+const LEFT_EVERY_MS = 3_000;
+const LEFT_WAIT_MS = 5 * 60_000;
 /** How long "no Python 3 on this Mac" holds before it is asked again. */
 const PYTHON_AGAIN_MS = 60_000;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -349,7 +352,11 @@ export interface RunnerState {
     /** The model that answers in it, and the one the chat would open with now when that is another. */
     model?: string;
     next?: string;
+    /** Terminal takes nothing of what the chat shows: the window looks frozen, and the chat works on. */
+    stuck?: true;
   }>;
+  /** Windows whose session has ended and that are still on the screen. "used": closing one now could end a chat at work. */
+  left?: Array<{ agent: string; task: string; used?: true }>;
   hooks?: ReturnType<typeof hookSnippets>;
   /** Another computer manages the project now, or it is not known yet which one does (cloud version). */
   lead?: LeadInfo;
@@ -559,6 +566,9 @@ export class RunManager extends EventEmitter {
   readonly models: ModelsSeen;
   private modelsScanned = false;
   private windowTimer: NodeJS.Timeout | null = null;
+  /** Ended windows that still stand on the screen, and when they were last looked for. */
+  private left: LeftWindow[] = [];
+  private leftAt = 0;
   private windowTicking = false;
   /**
    * This Mac has no Python 3 for the relay (asked when a window's relay did not start): new Terminal
@@ -596,7 +606,9 @@ export class RunManager extends EventEmitter {
     this.models.load();
     // Terminal windows that stayed open while the app was closed: the tracker knows them again, so a
     // message goes to them instead of opening a second window on the same conversation.
-    if (this.terminals.restore().length) this.watchWindows();
+    const open = this.terminals.restore();
+    this.left = this.terminals.left();
+    if (open.length || this.left.length) this.watchWindows();
     // Runs that were going when the app last quit: tell the board they stopped.
     try {
       const stale = JSON.parse(await readFile(this.activeFile, "utf8")) as Array<RunSummary & Pick<Run, "begun">>;
@@ -689,9 +701,11 @@ export class RunManager extends EventEmitter {
           ...this.modelOf(w),
           ...(w.relay !== undefined && { relay: w.relay }),
           ...(w.question && { question: w.question.text }),
+          ...(w.stuck && { stuck: true as const }),
           // What it watches, and until when (HH:MM).
           ...(w.watchUntil && w.watchUntil > Date.now() && { watching: `${w.watchWhat ?? "what it started"} (until ${new Date(w.watchUntil).toTimeString().slice(0, 5)})` }),
         })),
+      ...(this.left.some((l) => l.key === key) && { left: this.left.filter((l) => l.key === key).map((l) => ({ agent: l.agent, task: l.task, ...(l.used && { used: true as const }) })) }),
       hooks: this.manager.chats && hookSnippets(this.manager.serverUrl, this.manager.chats),
       ...(!this.lead(key).here && { lead: this.lead(key) }),
       ...this.elsewhere(key, ctx.board),
@@ -1167,6 +1181,7 @@ export class RunManager extends EventEmitter {
           ...(w.relay !== undefined && { relay: w.relay }),
           ...(w.usage && { usage: w.usage }),
           ...(w.autoContinue && { limited: true }),
+          ...(w.stuck && { stuck: true }),
           ...(w.watchUntil && w.watchUntil > Date.now() && { watching: `${w.watchWhat ?? "what it started"} until ${new Date(w.watchUntil).toTimeString().slice(0, 5)}` }),
         },
         ...(pid && { pid }),
@@ -2008,7 +2023,9 @@ export class RunManager extends EventEmitter {
    */
   private async tickWindows(): Promise<void> {
     const list = this.terminals.list();
-    if (!list.length && this.windowTimer) {
+    this.lookForLeft();
+    // One that ended a while ago may still turn out to stand.
+    if (!list.length && !this.left.length && Date.now() - this.terminals.goneAt > LEFT_WAIT_MS && this.windowTimer) {
       clearInterval(this.windowTimer);
       this.windowTimer = null;
       return;
@@ -2045,6 +2062,12 @@ export class RunManager extends EventEmitter {
         continue;
       }
       this.lookAtModel(w);
+      const stuck = this.terminals.stuck(w);
+      if (stuck !== Boolean(w.stuck)) {
+        w.stuck = stuck;
+        this.note(w, stuck ? `⚠ ${w.app ?? "Terminal"} takes nothing of what this chat shows, so its window looks frozen. The chat works on.` : "✓ The window draws again.");
+        this.emit("runners", { key: w.key });
+      }
       const knew = w.relay;
       this.terminals.checkRelay(w);
       if (w.relay === false) {
@@ -2157,6 +2180,16 @@ export class RunManager extends EventEmitter {
     }
   }
 
+  /** Ended windows that still stand: looked for every few seconds, and the board is told when that changes. */
+  private lookForLeft(): void {
+    if (Date.now() - this.leftAt < LEFT_EVERY_MS) return;
+    this.leftAt = Date.now();
+    const before = this.left;
+    this.left = this.terminals.left();
+    const said = (list: LeftWindow[], key: string) => JSON.stringify(list.filter((l) => l.key === key));
+    for (const key of new Set([...before, ...this.left].map((l) => l.key))) if (said(before, key) !== said(this.left, key)) this.emit("runners", { key });
+  }
+
   /**
    * A window ended that the tracker did not close: its task, when its chat was still at work on it,
    * waits with why, so the person or the manager sends it on (a reply opens a new window on the same
@@ -2169,11 +2202,13 @@ export class RunManager extends EventEmitter {
    */
   private async windowEnded(w: LiveWindow, ended: { stands: boolean; never: boolean; lived: number; code?: number; last: string[] }): Promise<void> {
     let status: string | undefined;
+    let asked = false;
     let again: "yes" | "no" | "twice" = "no";
     try {
       const { board } = this.manager.context(w.key);
       const view = board.byId.get(w.task);
       status = view?.status;
+      asked = this.asksInWindow(view, w.agent);
       const onIt = view?.runtime.agent === w.agent && !heldElsewhere(view.runtime);
       // Meanwhile a message opened its next window, or its task went to another chat.
       if (w.endedAt !== undefined && (this.terminals.of(w.key, w.agent) || this.activeFor(w.key, w.agent) || !onIt)) return;
@@ -2205,6 +2240,8 @@ export class RunManager extends EventEmitter {
         }
         if (again === "twice") how = `${how.replace(/([^.!?…])$/, "$1.")} It was opened again by itself less than an hour ago, so not once more.`;
         await this.manager.addEvent(w.key, { type: "blocked", task: w.task, agent: w.agent, reason: `${how} ${WINDOW_GONE}` }, "runner");
+      } else if (asked) {
+        await this.askedAndGone(w.key, w.task, w.agent, `Its Terminal window closed before its question was answered. ${WINDOW_GONE}`);
       } else if (early) {
         await this.manager.addEvent(w.key, { type: "note", task: w.task, agent: w.agent, message: how }, "runner");
       }
@@ -2242,11 +2279,16 @@ export class RunManager extends EventEmitter {
         continue;
       }
       for (const view of board.tasks) {
-        if (view.status !== "dispatched" && view.status !== "in_progress") continue;
+        const asked = this.asksInWindow(view, view.runtime.agent ?? view.task.agent);
+        if (!asked && view.status !== "dispatched" && view.status !== "in_progress") continue;
         // Its window is on the other computer.
         if (heldElsewhere(view.runtime)) continue;
         const agent = view.runtime.agent ?? view.task.agent;
         if (!opensInTerminal(this.store.chat(key, agent)) || this.activeFor(key, agent) || open.has(`${key}\u0000${agent}\u0000${view.task.id}`)) continue;
+        if (asked) {
+          await this.askedAndGone(key, view.task.id, agent, `The Terminal window that asked is not open any more. ${WINDOW_GONE}`).catch(() => undefined);
+          continue;
+        }
         await this.manager
           .addEvent(key, { type: "blocked", task: view.task.id, agent, reason: `No Terminal window works on it any more, and it did not report. ${WINDOW_GONE}` }, "runner")
           .catch(() => undefined);
@@ -2440,6 +2482,17 @@ export class RunManager extends EventEmitter {
     if (carded) await this.closeCards(w.key, w.task);
   }
 
+  /** Whether a task waits for the answer to a question of this chat's Terminal window, on this computer. */
+  private asksInWindow(view: TaskView | undefined, agent: string): boolean {
+    return view?.status === "blocked" && view.runtime.agent === agent && !heldElsewhere(view.runtime) && view.runtime.issues.some((i) => !i.state && i.title.startsWith(WINDOW_ASKS));
+  }
+
+  /** The window that asked is gone, so nobody can answer: its card is closed, and the task waits with why. */
+  private async askedAndGone(key: string, task: string, agent: string, reason: string): Promise<void> {
+    await this.closeCards(key, task);
+    await this.manager.addEvent(key, { type: "blocked", task, agent, reason }, "runner");
+  }
+
   /** Closes the cards of questions a task's Terminal window asked. */
   private async closeCards(key: string, task: string): Promise<void> {
     try {
@@ -2584,9 +2637,11 @@ export class RunManager extends EventEmitter {
     const gone = await this.endWindow(w);
     if (gone && options.byPerson) {
       try {
-        const status = this.manager.context(key).board.byId.get(w.task)?.status;
-        if (status === "dispatched" || status === "in_progress") {
+        const view = this.manager.context(key).board.byId.get(w.task);
+        if (view?.status === "dispatched" || view?.status === "in_progress") {
           await this.manager.addEvent(key, { type: "blocked", task: w.task, agent, reason: `Its window was closed from the tracker before it reported. ${WINDOW_GONE}` }, "runner");
+        } else if (this.asksInWindow(view, agent)) {
+          await this.askedAndGone(key, w.task, agent, `Its window was closed from the tracker before its question was answered. ${WINDOW_GONE}`);
         }
       } catch {
         // The project is no longer open.
@@ -2946,11 +3001,12 @@ export class RunManager extends EventEmitter {
     w.closing = true;
     void this.closeWindow(key, agent)
       .then(() => {
-        // Only a task still at work waits (with the manager's note, or as stopped by the person); a
-        // finished, approved or parked task keeps its status.
-        const status = this.manager.context(key).board.byId.get(task)?.status;
-        if (status !== "dispatched" && status !== "in_progress") return undefined;
+        // Only a task still at work waits (with the manager's note, or as stopped by the person), and one whose
+        // window asked something: a finished, approved or parked task keeps its status.
+        const view = this.manager.context(key).board.byId.get(task);
         const reason = note ? clip(note, 1000) : STOPPED_BY_PERSON;
+        if (this.asksInWindow(view, agent)) return this.askedAndGone(key, task, agent, reason);
+        if (view?.status !== "dispatched" && view?.status !== "in_progress") return undefined;
         return this.manager.addEvent(key, { type: "blocked", task, agent, reason }, "runner").then(() => undefined);
       })
       .catch(() => undefined);
