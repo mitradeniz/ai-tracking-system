@@ -51,6 +51,16 @@ const only = (s: BoardState) => {
 const task = (s: BoardState, id = "T1") => doc(s).tasks.find((x) => x.id === id)!;
 
 describe("the board for the phone", () => {
+  it("says which task a ready one waits for while the computers work together", () => {
+    const waits = (wait?: object) => {
+      const s = state([]);
+      return task({ ...s, runners: { ...s.runners, ...(wait && { together: { places: {}, waits: { T1: wait } } }) } as BoardState["runners"] }).waitsFor;
+    };
+    expect(waits({ why: "paths", task: "T3", path: "src/" })).toEqual(["T3"]);
+    expect(waits({ why: "load" })).toBeUndefined();
+    expect(waits()).toBeUndefined();
+  });
+
   it("says what waits with its options, and nothing of the prompts, the plan or what an option tells the chat", () => {
     const s = state([{ type: "dispatched", message: "Sent to Codex CLI (r-1)." }, blocked([colour])]);
     const d = doc(s);

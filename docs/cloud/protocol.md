@@ -825,7 +825,7 @@ A task:
 | `can?` | the commands that do something for this task now, of the ones this computer's policy lets through. The phone shows buttons for these and no others; the computer checks again when one comes |
 
 In `away`, `why` is one of `AWAY_WHY` (`packages/core/src/computers.ts`): what the other computer [answered](#a-task-for-another-computer) (`setup`, `auto`,
-`busy`, `full`, `limit`, `access`, `main`, `apart`, `failed`), or what the one that manages the project knows itself:
+`busy`, `full`, `limit`, `access`, `main`, `apart`, `failed`, `load`, `paths`), or what the one that manages the project knows itself:
 
 | why | |
 |-----|---|
