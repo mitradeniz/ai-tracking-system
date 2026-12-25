@@ -295,6 +295,10 @@
     <string name="elsewhere_apart_short">%1$s: henüz güncel değil</string>
     <string name="elsewhere_failed">%1$s: sohbet başlatılamadı. Nedeni oradaki uygulamada yazıyor.</string>
     <string name="elsewhere_failed_short">%1$s: sohbet başlatılamadı</string>
+    <string name="elsewhere_load">%1$s: şu an sınırında, işlemcisi ya da belleği dolu.</string>
+    <string name="elsewhere_load_short">%1$s: işlemci ya da bellek dolu</string>
+    <string name="elsewhere_paths">%1$s: orada aynı yolları değiştiren bir görev var.</string>
+    <string name="elsewhere_paths_short">%1$s: aynı yolları değiştiren görev var</string>
     <string name="elsewhere_asked">%1$s: görev oraya gönderildi, cevap henüz gelmedi. O zamana kadar başka kimseye verilmez.</string>
     <string name="elsewhere_asked_short">%1$s: cevabı bekleniyor</string>
     <string name="elsewhere_sent">%1$s: görevi aldı. Pano birazdan güncellenir.</string>
