@@ -66,7 +66,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Cloud: on a Mac that does not manage the project, a chat's question is marked *Needs you* also when the manager is switched on there. That manager does nothing while another Mac manages, so nobody was told.
 - When you close the app, the change you made last to the manager's settings or its log is on the disk first. Several in quick succession are written in their order.
 
-## [0.3.0] - 2026-12-24
+## [0.3.0] - 2026-12-25
 
 **The phone.** An Android app shows what waits for you, takes your answer and talks to the manager, over a hub: a small server of your own that passes on what it cannot read. It is optional; without a hub the app works as before. How to set it up, and what was tried and what was not: [README](README.md#-on-your-phone). The hub and the phone app are new in this version: the fixes that name them were made on the way to it.
 
