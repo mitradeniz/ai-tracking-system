@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -78,7 +80,14 @@ private const val LONG_LOOK_MS = 2 * 60_000L
 
 /** The conversation with a project's manager: what the eye's chat does on the desktop, by the same rules (Talk). */
 @Composable
-fun ChatScreen(view: ProjectView?, state: UiState, model: Phone, drafts: Drafts) {
+fun ChatScreen(view: ProjectView?, state: UiState, model: Phone, drafts: Drafts) = BoxWithConstraints(Modifier.fillMaxSize()) {
+    // On a phone that lies on its side the keyboard leaves room for the field and nothing else.
+    Conversation(view, state, model, drafts, low = maxHeight < 220.dp)
+}
+
+/** "low": without who it is with. */
+@Composable
+private fun Conversation(view: ProjectView?, state: UiState, model: Phone, drafts: Drafts, low: Boolean) {
     val m = view?.manager
     val talks = remember(m) { talksOf(m ?: ManagerDoc()).asReversed() }
     val reaches = view != null && state.reaches(view.id)
@@ -87,7 +96,7 @@ fun ChatScreen(view: ProjectView?, state: UiState, model: Phone, drafts: Drafts)
     val newest = talks.firstOrNull()?.let { "${it.key}/${it.run?.state}" }
     LaunchedEffect(view?.id, newest) { list.animateScrollToItem(0) }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+        if (!low) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
             Eye(state.ring().ifEmpty { listOf(RingPart.Wait) }, if (state.away != null) EyeMood.Closed else if (m?.running == true) EyeMood.Busy else EyeMood.Watching, 72.dp, gaze = EyeGaze.Down, spoken = false)
             Column(Modifier.weight(1f)) {
                 Title(stringResource(Res.string.nav_manager), 19.sp)
@@ -238,7 +247,8 @@ private fun Writing(view: ProjectView, talks: List<Talk>, state: UiState, model:
     val finger = drafts.finger(view.id)
     // Chosen, and there is no key for it: nothing goes with the other one instead.
     val ready = reaches && sending == null && !d.empty && d.preparing.isEmpty() && (!finger || state.strong?.on == true)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
+    // Where it does not fit, its end stays in view: the field and the button.
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState(), reverseScrolling = true).padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
         if ((d.editing != null || d.anew) && sending == null) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Small(stringResource(if (d.anew) Res.string.chat_editing_anew else if (changed == null) Res.string.chat_editing_new else if (changed.queued) Res.string.chat_editing_waits else Res.string.chat_editing_reading), Modifier.weight(1f), color = c.warn)
             Tool(stringResource(Res.string.cancel)) { drafts.drop(view.id) }

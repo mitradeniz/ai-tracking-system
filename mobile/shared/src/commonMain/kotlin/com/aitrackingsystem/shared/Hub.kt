@@ -213,6 +213,22 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
      */
     suspend fun result(jti: String): JsonObject? = if (signer.strong && token == null) throw HubException(401) else (call("GET", "v1/commands/$jti", again = !signer.strong) as? JsonObject)?.get("result") as? JsonObject
 
+    /**
+     * Whether a command that was refused as wrong is one that the hub has. When its first answer is lost on the way, the phone's
+     * network library sends the same request again by itself, and the hub refuses the second one: it takes an id only once.
+     * When that cannot be asked either it is not known, so not said to be refused.
+     */
+    suspend fun tookIt(refused: Exception, jti: String): Boolean = refused is HubException && refused.status == 400 && try {
+        result(jti)
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: HubException) {
+        e.status >= 500
+    } catch (e: Exception) {
+        true
+    }
+
     /** Puts an image on the hub, closed; what is returned goes in a command. */
     suspend fun putFile(project: String, bytes: ByteArray): FileRef = closeFile(project, bytes).let { (ref, closed) -> ref.also { putFile(project, it, closed) } }
 

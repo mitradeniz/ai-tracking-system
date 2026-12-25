@@ -143,6 +143,8 @@ fun whatWords(kind: WaitingKind) = when (kind) {
 private fun Question(w: Waiting) {
     val c = Look.current.colors
     if (w.question != null) Text(reasonText(w.question!!), color = c.strong, fontSize = if (w.kind == WaitingKind.SignIn) 15.sp else 16.sp) else Text(stringResource(whatWords(w.kind)))
+    // There it is the program's own line, which does not say where: nobody signs in on the phone.
+    if (w.question != null && w.kind == WaitingKind.SignIn) Small(stringResource(whatWords(w.kind)))
 }
 
 /** Its question is not being answered, nor this done to it, and the computer can be reached. */
