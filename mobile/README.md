@@ -82,6 +82,9 @@ What it does now:
   A message that waits can be changed or taken back; changing the one it is reading makes its look start over;
   *Stop* ends the look; an answered one is changed and goes as a new one; a stopped or failed one is sent again. What
   the app wrote for you (a button) cannot be changed. A look that takes long can be stopped for an answer.
+  Its answers are Markdown and shown so (`shared/…/Marks.kt` takes them apart like the desktop's `Markdown.tsx`,
+  `composeApp/…/Marked.kt` draws them): headings, bold, italic, lists, quotes, code, tables and links to the web. A wide
+  table or command moves sideways in its own place. Your own messages stay as you wrote them, and copying gives the answer with its marks.
   *With my fingerprint* above the writing row signs what you send, a change too, with the fingerprint key. It then counts like
   a message written at the computer; without it the manager leaves rights, approvals, settings and chats to you. The dialog shows the message and
   how many images go with it. Not confirmed, nothing is sent and what you wrote stays. Without that key it says how to get one.
