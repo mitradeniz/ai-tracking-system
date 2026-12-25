@@ -4,7 +4,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { addDevice, Connected, goAlong, LeadNote, newDevice, NoKey, SettingsBroken, staysOnHub, StrangerNote, revokeDevice, SureNewDevice, SureOut } from "../src/components/Cloud.tsx";
 import { useNow } from "../src/components/Info.tsx";
-import { splitReport } from "../src/components/Markdown.tsx";
+import { RunEntry } from "../src/components/Manager.tsx";
+import { ManagerChat } from "../src/components/ManagerChat.tsx";
+import { Markdown, plainLine, splitReport } from "../src/components/Markdown.tsx";
 import { tasksWithPerson } from "../src/components/PersonControl.tsx";
 import { asksWhileWatching, computeBoard, lastQuestion, PHONE_REPLY, ProjectFileSchema, serializeBoard, WINDOW_ASKS, type TaskIssue, type TaskSnapshot, type TrackEvent } from "@aitrack/core";
 import { waitingNow, type BoardState } from "../../server/src/cloud/board.ts";
@@ -13,7 +15,7 @@ import { I18nContext, translator, type Lang } from "../src/i18n.ts";
 import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model, waitNote, windowNotes } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy, windowPick } from "../src/problemActions.ts";
 import { managerAnswersThere, needsYou, needsYouNote, waitingForYou } from "../src/waiting.ts";
-import type { ChatRunner } from "../src/api.ts";
+import type { ChatRunner, ManagerRun } from "../src/api.ts";
 
 describe("a chat's Terminal window on the board", () => {
   it("says that it looks frozen, or is over and still open, and nothing of one that is quiet or asks", () => {
@@ -250,6 +252,53 @@ describe("this computer's key on the cloud screen", () => {
     const html = show({ ...base, code: "7Z9C-R8J2-4KQM-X0TB", keys: "keychain", error: "This computer's key is not in the Keychain: make a new one" }, "en");
     expect(html).toContain("7Z9C-R8J2-4KQM-X0TB");
     expect(html).not.toContain("as a new device");
+  });
+});
+
+describe("what the manager says", () => {
+  const SAID = "Two are **done**.\n\n1. first\n\n2. second `npm test`\n   - under it\n\n> as you said\n\n```sh title=x\nnpm run build -- <all>\n```\n\n<img src=x onerror=alert(1)> [site](https://example.com) [bad](javascript:alert(1))";
+  const run = (more: Partial<ManagerRun> = {}): ManagerRun => ({ id: "r1", trigger: "manual", provider: "claude", state: "done", startedAt: "2026-12-25T10:00:00.000Z", actions: [], forYou: [], message: "is **it** done?\n- or not", reply: SAID, ...more }) as ManagerRun;
+  const shown = (of: Parameters<typeof createElement>[0], props: object) => renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator("en"), lang: "en" } }, createElement(of, props as never)));
+  const inEye = (r: ManagerRun) => shown(ManagerChat as never, { projectKey: "k", state: { settings: {}, running: false, log: [r] }, now: Date.now(), line: () => ({}) });
+  const inManager = (r: ManagerRun) => shown(RunEntry as never, { run: r, projectKey: "k", lang: "en" });
+
+  it("has its bold words, lists, quotes and code, in the eye and on the manager's screen", () => {
+    for (const html of [inEye(run()), inManager(run()), inEye(run({ reply: undefined, summary: SAID })), inManager(run({ reply: undefined, summary: SAID }))]) {
+      expect(html).toContain("Two are <strong>done</strong>.");
+      // Each number as it was written, though an empty line stands between them.
+      expect(html).toContain('<ol start="1"><li>first</li></ol><ol start="2"><li>second <code>npm test</code><ul><li>under it</li></ul></li></ol>');
+      expect(html).toContain("<blockquote><p>as you said</p></blockquote>");
+      expect(html).toContain("<pre><code>npm run build -- &lt;all&gt;</code></pre>");
+      expect(html).not.toContain("**done**");
+    }
+  });
+
+  it("brings no markup of its own: HTML stays text, and only web addresses become links", () => {
+    for (const html of [inEye(run()), inManager(run())]) {
+      expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+      expect(html).not.toContain("<img");
+      expect(html.match(/href="[^"]*"/g)).toEqual(['href="https://example.com"']);
+    }
+  });
+
+  it("leaves the person's own message as they wrote it, and an error or a missing answer as it was", () => {
+    for (const html of [inEye(run()), inManager(run())]) expect(html).toContain("is **it** done?\n- or not");
+    expect(inEye(run({ reply: undefined }))).toMatch(/<p><b>[^<]*:<\/b> —<\/p>/);
+    expect(inEye(run({ state: "failed", error: "it **broke**" }))).not.toContain("manager-says");
+  });
+
+  it("never stops at a line that looks like the beginning of a block", () => {
+    const html = (text: string) => shown(Markdown as never, { text });
+    // Each of these hung the page, until its memory was full.
+    expect(html("```npm test``` passed")).toBe('<div class="md "><p><code>npm test</code> passed</p></div>');
+    expect(html("so\n```ts title=x\na < b\n```\nend")).toBe('<div class="md "><p>so</p><pre><code>a &lt; b</code></pre><p>end</p></div>');
+    expect(html("~~~ some text")).toBe('<div class="md "><pre><code></code></pre></div>');
+    for (const text of ["```", "``` a ` b", "~~~", ">", "> ```x``` y", "- ```a``` b", "|", "|\n|-|", "#", "1.", "***", "```a```\n```b```"]) expect(html(text), text).toContain("md");
+  });
+
+  it("stands in one line without its marks", () => {
+    expect(plainLine("## Now\n- **ATS-1** needs `npm ci`\n> yes")).toBe("Now\nATS-1 needs npm ci\nyes");
+    expect(plainLine("2 * 3 * 4, __init__ and a_b")).toBe("2 * 3 * 4, __init__ and a_b");
   });
 });
 

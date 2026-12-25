@@ -40,6 +40,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **What the manager answers is shown as it is meant**, in the eye and on the manager's screen: bold words, lists, quotes, code and tables, in place of their marks. *Copy* still gives the text as it was written, and your own messages stay as you typed them.
+- **A message with a line like ` ```npm test``` passed ` no longer hangs the window.** Numbered lists with empty lines between their items keep their numbers.
 - **After an update the window shows the new logo.** It kept the old one, as the app told it to keep every file for a year, also those whose name does not change. Windows that already have an old copy get the new logo too.
 - Cloud: **a computer that waits for approval shows how long its registration still counts**, and once it has run out it says so and what to do: press *Register again*. The computer where you type the code says first that the registration may have run out, in place of only warning you of another device; it still tells you to approve nothing when a new registration with the same code is not found either. The phone says the same when it lets a device in.
 - **The field for writing to the manager is two lines high again when it is empty.** In the eye it stayed as tall as it was measured while the window was still opening, about seven lines.
