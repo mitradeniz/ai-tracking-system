@@ -1629,32 +1629,57 @@ export class CloudNode {
   }
 
   /**
-   * What a task that begins here by itself has to wait for. Where another computer could take the project over, that one
-   * has to know of it, or it begins the task too: so the hub is told first, and asked whether this computer still
-   * manages the project ("tell"); while that cannot be done, the task waits ("wait"). Undefined where nobody else can take
-   * it: no other computer is trusted, none ever had the project (and the plan does not say that they work together: this one
-   * hears only after a while that another one opened it), or nothing of it goes to the hub. And where another one
-   * manages it: nothing begins here by itself then, only what the person asks the manager here for.
+   * What a task that begins here by itself has to do first. Another computer that takes the project over has to know of
+   * it, or it begins the task too: so the hub is told, and asked whether this computer still manages the project ("tell").
+   * Where one is known to want the project, the task waits while that cannot be done ("wait"). Where none is known to, one
+   * may have opened it a moment ago, which is heard only with the next look at the lease: the hub is told as well when it
+   * is there, but no task waits for it. Undefined where nobody else can take it: no other computer is trusted, or nothing
+   * of the project goes to the hub; and where another one manages it: nothing begins here by itself then, only what the
+   * person asks the manager here for.
    */
   tellsFirst(key: string): "wait" | { tell: () => Promise<void> } | undefined {
     const p = this.projects().own.find((x) => x.key === key);
     // A list that cannot be read may name one.
-    if (!p || !(this.trust.broken !== undefined || this.trust.list().some(isComputer)) || !(this.lead.shared(p.hubId) || this.others?.seen(p.hubId).length || this.actions.cowork?.(key)) || this.out.get(p.hubId) === false) return undefined;
+    if (!p || !(this.trust.broken !== undefined || this.trust.list().some(isComputer)) || this.out.get(p.hubId) === false) return undefined;
     const { hubId } = p;
     const { here, holder } = this.leadState(hubId);
     if (holder) return undefined;
+    const wanted = () => this.lead.shared(hubId) || Boolean(this.others?.seen(hubId).length) || this.actions.cowork?.(key) === true;
+    if (!wanted()) {
+      if (!this.connected || this.stopped || this.held.has(`${hubId}/events`)) return undefined;
+      return {
+        tell: async () => {
+          let timer: NodeJS.Timeout | undefined;
+          const late = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error("the hub does not answer")), TOLD_MS)));
+          try {
+            await Promise.race([this.knownToHub(hubId), late]);
+          } catch (e) {
+            // As without a connection. Not when it was heard meanwhile that another one wants it, nor when the app closes.
+            if (!wanted() && !this.stopped) return;
+            if (!this.stopped) this.notTold(hubId);
+            throw e;
+          } finally {
+            clearTimeout(timer);
+          }
+        },
+      };
+    }
     if (!this.connected || this.stopped || !here || !this.lead.holds(hubId) || this.held.has(`${hubId}/events`) || this.untold.has(hubId)) return "wait";
     return {
       tell: async () => {
         try {
           await this.knownToHub(hubId);
         } catch (e) {
-          this.untold.add(hubId);
-          this.lookWhatWaits();
+          this.notTold(hubId);
           throw e;
         }
       },
     };
+  }
+
+  private notTold(hubId: string): void {
+    this.untold.add(hubId);
+    this.lookWhatWaits();
   }
 
   /** The hub has all that happened here, what the others did is here, and by the hub's word this computer manages the project. */

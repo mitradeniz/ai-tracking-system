@@ -91,7 +91,7 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
     root = await mkdtemp(path.join(tmpdir(), "aitrack-away-"));
   });
   afterEach(async () => {
-    if (between) Object.assign(between.state, { change: undefined, lose: undefined, mode: "pass" });
+    if (between) Object.assign(between.state, { change: undefined, lose: undefined, hold: undefined, mode: "pass" });
     for (const close of open.splice(0).reverse()) await close();
     for (const k of ["FAKE_LOG", "FAKE_SCENARIO", "FAKE_WAIT"]) if (env[k] === undefined) delete process.env[k];
   });
@@ -594,6 +594,106 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
     await writeFile(hold, "");
     await until(() => ["H-1", "A-1", "B-1"].every((id) => status(two, id) === "done"), STUCK);
     for (const id of ["H-1", "A-1", "B-1"]) expect(await began(id), id).toEqual(["Waiting"]);
+  });
+
+  /** The second computer has the project and manages it; the first one is trusted there. */
+  const managed = async (name: string, chats = ["there"]) => {
+    const { two } = await both(name, chats.map((agent, i) => ({ id: `A-${i + 1}`, title: "Both could", agent })), "first", chats);
+    await start(two);
+    await leads(two);
+    for (const id of chats) await chat(two, id);
+    return two;
+  };
+
+  it("another computer opens the project for the first time, and the one that manages it closes before it heard of that: a task begins once", { timeout: 240_000 }, async () => {
+    const two = await managed("Unheard");
+    // It hears of the other one only when it renews its lease: here not at all before it closes.
+    const { lead } = two.app!.cloud as unknown as { lead: { rivals: Map<string, number>; sawRival: () => Promise<void> } };
+    lead.sawRival = async () => undefined;
+    lead.rivals.clear();
+    await start(one);
+    await until(() => one.app!.runs.lead(one.key).name === "Unheard", STUCK);
+    await chat(one, "there");
+    // And what it tells the hub is still on its way then.
+    let sent = 0;
+    let over = () => undefined as void;
+    const gate = new Promise<void>((done) => (over = done));
+    between.state.hold = (at) => (at.startsWith("POST") && at.endsWith("/events") ? ((sent += 1), gate) : undefined);
+    open.push(() => ((between.state.hold = undefined), over()));
+    await auto(two, true);
+    await until(() => sent > 0, STUCK);
+    await new Promise((r) => setTimeout(r, 1500));
+    await quit(two);
+    await auto(one, true);
+    await until(async () => (await began("A-1")).includes("Studio"), STUCK);
+    expect(await began("A-1")).toEqual(["Studio"]);
+  });
+
+  // Nobody is known to want the project: then the hub is told when it can be, and nothing waits for it for long.
+  for (const [how, mode] of [["is lost", "lose"], ["is never answered", "hold"]] as const)
+    it(`a task begins all the same when what the hub is told ${how}, while no other computer has wanted the project`, { timeout: 180_000 }, async () => {
+      const two = await managed(`Told-${mode}`, ["a", "b", "c"]);
+      let sent = 0;
+      let over = () => undefined as void;
+      const gate = new Promise<void>((done) => (over = done));
+      open.push(() => ((between.state.hold = undefined), over()));
+      const events = (at: string) => at.startsWith("POST") && at.endsWith("/events") && Boolean((sent += 1));
+      if (mode === "lose") between.state.lose = events;
+      else between.state.hold = (at) => (events(at) ? gate : undefined);
+      const from = Date.now();
+      await auto(two, true);
+      const all = async () => (await Promise.all(["A-1", "A-2", "A-3"].map(began))).flat();
+      await until(async () => (await all()).length === 3, STUCK);
+      expect(sent).toBeGreaterThan(0);
+      // Not so long for each: once a request is over without an answer (twenty seconds), the others begin at once.
+      expect(Date.now() - from).toBeLessThan(28_000);
+      expect([await all(), away(two, "A-1"), two.app!.runs.state(two.key).errors]).toEqual([Array(3).fill(`Told-${mode}`), undefined, {}]);
+    });
+
+  it("a task waits when the hub cannot be told and it is heard in that moment that another computer wants the project", { timeout: 180_000 }, async () => {
+    const two = await managed("Heard");
+    const { lead } = two.app!.cloud as unknown as { lead: { sawRival: (project: string) => Promise<void> } };
+    let sent = 0;
+    between.state.lose = (at) => {
+      if (!at.startsWith("POST") || !at.endsWith("/events")) return false;
+      if ((sent += 1) === 1) void lead.sawRival(PROJECT);
+      return true;
+    };
+    await auto(two, true);
+    await until(() => sent > 0 && away(two, "A-1") !== undefined, STUCK);
+    expect([away(two, "A-1"), status(two, "A-1"), await began("A-1")]).toEqual([[{ why: "hub" }], "ready", []]);
+    between.state.lose = undefined;
+    await until(async () => (await began("A-1")).length > 0, STUCK);
+    expect(await began("A-1")).toEqual(["Heard"]);
+  });
+
+  it("without another trusted computer, or with a project that stays off the hub, nothing is told first and nothing waits", { timeout: 240_000 }, async () => {
+    const two = await managed("Own");
+    const tells = () => two.app!.cloud!.tellsFirst(two.key);
+    expect(tells()).toEqual({ tell: expect.any(Function) });
+    // The person keeps the project off the hub.
+    await quit(two);
+    const policy = path.join(two.data, "cloud", "policy.json");
+    await writeFile(policy, JSON.stringify({ projects: ["another-project"] }));
+    await start(two);
+    await leads(two);
+    expect(tells()).toBeUndefined();
+    await quit(two);
+    await rm(policy);
+    // The only computer the person has.
+    await aitrack(two, "untrust", one.kid);
+    await start(two);
+    await leads(two);
+    expect(tells()).toBeUndefined();
+    let sent = 0;
+    between.state.lose = (at) => at.startsWith("POST") && at.endsWith("/events") && Boolean((sent += 1));
+    between.state.mode = "down";
+    between.cut();
+    await until(() => !two.app!.cloud!.status().connected, STUCK);
+    expect(tells()).toBeUndefined();
+    await auto(two, true);
+    await until(() => status(two, "A-1") === "done", STUCK);
+    expect(await began("A-1")).toEqual(["Own"]);
   });
 
   it("without the hub a task begins as ever where no other computer could take the project over", { timeout: 180_000 }, async () => {
