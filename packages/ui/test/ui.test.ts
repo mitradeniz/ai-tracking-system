@@ -298,6 +298,20 @@ describe("what the manager says", () => {
     for (const text of ["```", "``` a ` b", "~~~", ">", "> ```x``` y", "- ```a``` b", "|", "|\n|-|", "#", "1.", "***", "```a```\n```b```"]) expect(html(text), text).toContain("md");
   });
 
+  it("shows code under an item of a list in a box, and the list goes on with its numbers", () => {
+    const html = (text: string) => shown(Markdown as never, { text }).replace(/^<div class="md ">(.*)<\/div>$/s, "$1");
+    expect(html("1. Run:\n   ```sh\n   npm ci\n     x\n   ```\n2. Look")).toBe('<ol start="1"><li>Run:<pre><code>npm ci\n  x</code></pre></li><li>Look</li></ol>');
+    // Words after it, a second one, and a list inside the list.
+    expect(html("3. a\n   ```\n   1. no item\n   ```\n   then **b**\n   more\n   ~~~\n   d\n   ~~~\n   - c\n     ```\n     e\n     ```\n4. f")).toBe(
+      '<ol start="3"><li>a<pre><code>1. no item</code></pre>then <strong>b</strong><br/>more<pre><code>d</code></pre><ul><li>c<pre><code>e</code></pre></li></ul></li><li>f</li></ol>',
+    );
+    // With empty lines around it, and one that is cut off before it closes.
+    expect(html("1. Run:\n\n   ```\n   npm ci\n\n   x\n   ```\n\n2. Look")).toBe('<ol start="1"><li>Run:</li></ol><pre><code>npm ci\n\nx</code></pre><ol start="2"><li>Look</li></ol>');
+    expect(html("- a\n  ```\n  npm ci")).toBe("<ul><li>a<pre><code>npm ci</code></pre></li></ul>");
+    // Beside the list and not under its item: it ends the list, as before.
+    expect(html("- a\n```\nb\n```\n- c")).toBe("<ul><li>a</li></ul><pre><code>b</code></pre><ul><li>c</li></ul>");
+  });
+
   it("stands in one line without its marks", () => {
     expect(plainLine("## Now\n- **ATS-1** needs `npm ci`\n> yes")).toBe("Now\nATS-1 needs npm ci\nyes");
     expect(plainLine("2 * 3 * 4, __init__ and a_b")).toBe("2 * 3 * 4, __init__ and a_b");

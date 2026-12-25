@@ -1,10 +1,10 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { end, go, startHub } from "./hub.ts";
+import { allText, end, go, startHub } from "./hub.ts";
 
 let dir: string;
 const started: ChildProcess[] = [];
@@ -53,6 +53,25 @@ describe("ending a program", () => {
     await end(child, 200);
     expect(child.signalCode).toBe("SIGKILL");
     expect(said).toHaveBeenCalledOnce();
+  });
+});
+
+describe("reading a folder that the hub writes to", () => {
+  it("reads all of it again when a file got its name in between, and loses nothing of it", async () => {
+    await mkdir(path.join(dir, "p"));
+    for (const [file, text] of [["a.json", "one "], ["leases.json", "old "], ["leases.json.tmp", "new "], ["p/x.json", "two "]] as const) await writeFile(path.join(dir, file), text);
+    // The hub's own way to write a file, exactly between the list and the reading.
+    const read = async (file: string) => {
+      if (file.endsWith(".tmp")) await rename(file, file.slice(0, -4));
+      return readFile(file, "utf8");
+    };
+    expect(await allText(dir, read)).toBe("one new two ");
+  });
+
+  it("is an error when the folder is not there, or a file cannot be read", { timeout: 5000 }, async () => {
+    await expect(allText(path.join(dir, "none"))).rejects.toThrow("ENOENT");
+    await writeFile(path.join(dir, "a.json"), "");
+    await expect(allText(dir, () => Promise.reject(new Error("broken")))).rejects.toThrow("broken");
   });
 });
 

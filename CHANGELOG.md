@@ -45,6 +45,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **Code under an item of a list is shown in a box of its own**, in the manager's answers and a chat's messages. Until now its marks and lines stood in the item as plain words. The list goes on with its numbers.
 - **A chat's report is read whole when its words have code marks in them.** Three backticks in a summary cut the report there: it could not be read, and the task waited for you without a reason. A report that is really cut or broken still says why.
 - Phone: **the end of a chat's report no longer stands under its message** when the report has code marks in its words.
 - **What the manager answers is shown as it is meant**, in the eye and on the manager's screen: bold words, lists, quotes, code and tables, in place of their marks. *Copy* still gives the text as it was written, and your own messages stay as you typed them.
