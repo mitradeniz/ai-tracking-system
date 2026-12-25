@@ -6,7 +6,7 @@ A chat can also be set up to **run by itself**. Then:
 - **Send** starts the chat's session (or continues it) with the task prompt, in the chat's folder, and shows its output live.
 - The task's status follows the run: *sent* → *in progress* when the agent starts → *done* when its final message carries a `done` report, or *waiting for your reply* when it stops to ask something.
 - **Reply** in the task drawer continues the same session with your answer ("Approved, go ahead.", a correction, the missing value).
-- **Auto-dispatch** sends each free chat its most urgent ready task as soon as it is free, within a limit of runs at once.
+- **Auto-dispatch** sends each free chat its most urgent ready task as soon as it is free, within a limit of runs at once. Beside each project's own limit you can set one for the computer, over all projects (*Computers*): what begins by itself keeps to both.
 
 Sessions you keep opening by hand can update the board too, through [hooks](#hooks-for-sessions-you-open-yourself).
 

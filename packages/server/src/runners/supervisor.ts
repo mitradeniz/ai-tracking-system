@@ -2266,6 +2266,7 @@ export class Supervisor extends EventEmitter {
     return {
       autoDispatch: p.autoDispatch,
       atOnce: p.maxConcurrent,
+      ...(this.runs.store.atOnce && { computerAtOnce: this.runs.store.atOnce }),
       saving: p.saving === true,
       review: approves({ ...p.manager, review: p.manager.review }) ? "manager" : "person",
       chats: chatsPolicy(p.manager),
@@ -2471,6 +2472,8 @@ export interface ChatLine {
 export interface AppSettings {
   autoDispatch: boolean;
   atOnce: number;
+  /** At most this many on the computer, over all projects: the person's to change. */
+  computerAtOnce?: number;
   saving: boolean;
   /** Who reviews finished work. */
   review: "manager" | "person";
@@ -2581,7 +2584,7 @@ export function appSettingsText(app: AppSettings | undefined, changes: SettingsC
   const when = (iso: string) => iso.slice(0, 16).replace("T", " ") + "Z";
   return `
 APP SETTINGS (the person sees and changes these in the app; they ARE the rules about what they set)
-- automatic dispatch: ${app.autoDispatch ? "on" : "off"} · at once: ${app.atOnce} chat${app.atOnce === 1 ? "" : "s"} · saving mode: ${app.saving ? "on" : "off"}
+- automatic dispatch: ${app.autoDispatch ? "on" : "off"} · at once: ${app.atOnce} chat${app.atOnce === 1 ? "" : "s"}${app.computerAtOnce ? ` (and ${app.computerAtOnce} on this computer over all projects; only the person changes that)` : ""} · saving mode: ${app.saving ? "on" : "off"}
 - finished work is reviewed by: ${app.review === "manager" ? "you, the manager" : "the person (do not approve or send back finished tasks unless the person asks you in a message)"}
 - adding and removing chats: ${app.chats === "auto" ? "you may, when the person asks or when the work needs it" : app.chats === "never" ? "only the person" : "you, only when the person asks in a message"}
 - the Terminal window of a finished task: ${app.closeDone ? "the app closes it when the task is in review or done and its turn is over, and the chat's next task opens a new window; do not stop it yourself" : "stays open, and the chat's next task is written into it"}

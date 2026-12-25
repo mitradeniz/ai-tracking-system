@@ -248,6 +248,8 @@ export function localError(message: string, t: T): string {
   if (message.startsWith("Another computer manages this project now")) return t("err_awayLead");
   if (message.startsWith("A computer that is not trusted here manages this project now")) return t("err_awayStranger");
   if (message === "This project is not shared with another computer.") return t("err_awayAlone");
+  const full = /^As many chats work on this computer as may at once \((\d+),/.exec(message);
+  if (full) return t("err_computerFull", { n: Number(full[1]) });
   if (message === "This was decided already.") return t("err_planDecided");
   const breaks = /^The plan does not allow it now: ([\s\S]+)$/.exec(message);
   if (breaks) return t("err_planRules", { why: breaks[1]! });

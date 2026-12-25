@@ -301,7 +301,7 @@ Together: the phone can change a chat's access up to the limit, and from then on
 
 ### Working together
 
-> Designed, not built yet. It comes in small steps ([below](#the-steps)); each one takes what it built out of this note.
+> Designed; built so far is only [how many at once on a computer](#how-many-at-once-on-a-computer). The rest comes in small steps ([below](#the-steps)).
 
 Without this mode another computer gets a task only when no chat of the managing one can have it. With it, the ready tasks of a project are shared
 out over all its computers at the same time. The person turns it on for one project. **Off, everything is as described above**, to the letter.
@@ -348,10 +348,6 @@ These rules are for what begins by itself: automatic dispatch, the manager, a ta
 conversations that know nothing of each other: the session, the working folder and the access of a chat are settings of its computer and never leave it, so each works in the clone or worktree that is set there. What one has to know of the
 other's work is in the plan and in the repository, where every task has a branch of its own. A chat that the person stopped on the managing computer gets nothing anywhere until they write to it, as before; one they talk with there gets nothing *there*.
 
-**How many at once on a computer.** Beside each project's own number there is one for the computer, over all its projects, with the mode or without. It is a run setting of that computer (`atOnce` in `runners.json`), is not set at first
-(then nothing changes), and only the person at that computer sets it; no command does, and the manager does not. A task that begins by itself waits while so many chats are at work. What the person starts begins and counts.
-Another computer hears `full`.
-
 **What the person sees.** With the mode on a card says on which computer the task is and why it is there: *freest*, *the only one that can take it*, *your sign-in*, *it was begun there*, *you started it*. The managing computer knows the reason and keeps it for itself (events have no words
 in them), so another one shows the computer and, for its own chats, that the managing one gave the task. A ready task says what it waits for: the task in its way and the path they share, or which computers are at their limit. On the phone the
 tasks in the way are in `waitsFor` of the [board](#board).
@@ -362,9 +358,18 @@ done, so nobody else gets one out of the way. When events are missing nothing is
 **Older versions.** An older app that manages the project gives tasks out as without the mode. One that is asked takes a task by the older rules: it counts a chat for all computers together and says `busy` when the chat works elsewhere. To an older app that asks, `load` and `paths` are a no that it does not know, and it shows
 that the computer takes nothing from it now.
 
+#### How many at once on a computer
+
+Beside each project's own number there is one for the computer, over all its projects, with the mode or without (`packages/server/src/runners`: `store.ts`, `runs.ts`). It is a run setting of that computer (`atOnce` in
+`runners.json`), is not set at first (then nothing changes), and only the person at that computer sets it, under *Computers*: no command does, and the manager does not.
+
+- **What begins by itself waits** while so many chats are at work: automatic dispatch, a task the manager sends, one from another computer (it hears `full`), one whose usage limit is over. A place that gets free goes to the project
+  with the fewest chats at work.
+- **What the person starts begins at once, and counts.** So does what a chat that has its task already goes on with: an answer, a message of the manager, a Terminal window that stands open.
+
 #### The steps
 
-1. How many at once on a computer, over all its projects.
+1. How many at once on a computer, over all its projects: done.
 2. The rules in `packages/core`: whose way a task is in, which computer is freest, room for each computer.
 3. The managing computer shares out by them, and the one that is asked looks at them again.
 4. The switch, and what the cards say. Only with this can the mode be turned on.
