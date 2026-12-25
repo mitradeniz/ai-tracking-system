@@ -134,6 +134,14 @@ describe("a report with a fence in its words", () => {
   });
 });
 
+describe("the tasks that a report waits for", () => {
+  it("are read with or without spaces, brackets and quotes", () => {
+    const read = (value: string) => looseReport(`status: blocked\nwaitingFor: ${value}`)!.waitingFor;
+    for (const value of ["T1, T2", "T1,T2", "[T1 ,\tT2]", "['T1', 'T2']", ", T1,, T2 ,", "\n- T1\n- T2"]) expect(read(value), value).toEqual(["T1", "T2"]);
+    expect(read("[]")).toEqual([]);
+  });
+});
+
 describe("a long text takes no longer than its length asks for", () => {
   const N = 200_000;
   const block = (body: string) => `\`\`\`aitrack-report\n${body}`;
@@ -145,6 +153,8 @@ describe("a long text takes no longer than its length asks for", () => {
     "blocks with a fence in a string": () => parseReports(`${block('{"a":"```"}')}\n\`\`\`\n`.repeat(N / 40)),
     "a value": () => parseReports(block(`status:${" ".repeat(N)}x\u2028x\n\`\`\``)),
     "an entry of a list": () => parseReports(block(`facts: a\n-${" ".repeat(N)}x\u2028x\n\`\`\``)),
+    "the tasks it waits for": () => ["", "\u2028", ","].map((x) => looseReport(`status: blocked\nwaitingFor: T1${" ".repeat(N)}${x}T2`)),
+    "a line of spaces": () => ["\u2028", "\u2028x", "x"].map((x) => looseReport(`status:${" ".repeat(N)}${x}\n${" ".repeat(N)}${x}\nfacts:\n-${" ".repeat(N)}${x}\n${" ".repeat(N)}-${x}`)),
     "a list": () => parseReports(block(`status: done\nfacts:\n${"- a\n".repeat(N / 4)}\n\`\`\``)),
     "braces": () => parseReports("{".repeat(N / 2) + "}".repeat(N / 2)),
     "an AI's answer": () => extractProjectJson(`\`\`\`\n${"\n ".repeat(N / 2)}`),
