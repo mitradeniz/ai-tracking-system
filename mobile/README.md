@@ -110,7 +110,7 @@ Not yet, on iOS: the key that asks for the person, and notifications.
 | folder | what |
 |--------|------|
 | `shared/` | protocol (base64url, SHA-256, DER → r‖s, envelopes, device id), the hub client (Ktor, server-sent events), the app's state. Platform parts: Android Keystore signer, iOS preferences, HTTP engines |
-| `shared/src/commonTest`, `jvmTest` | tests against the values in `protocol/vectors/` (envelopes, sealed content, the board and its commands): `./gradlew :shared:jvmTest` |
+| `shared/src/commonTest`, `jvmTest` | tests against the values in `protocol/vectors/` (envelopes, sealed content, the board and its commands): `./gradlew :shared:jvmTest`. What is about time is written with `timed` (`AppModelTest`), so that a busy computer changes nothing |
 | `composeApp/src/androidHostTest` | tests of what needs Android, on the computer with Robolectric (the notifications, the camera's file, the page that gives no screenshot): `./gradlew :composeApp:testAndroidHostTest`. The first run loads Android's own code, about 300 MB |
 | `composeApp/` | the screens (Compose Multiplatform), iOS `MainViewController` |
 | `androidApp/` | the installable Android app: `MainActivity` and the manifest. A module of its own because the Android Gradle plugin 9 no longer builds an app out of a multiplatform module |

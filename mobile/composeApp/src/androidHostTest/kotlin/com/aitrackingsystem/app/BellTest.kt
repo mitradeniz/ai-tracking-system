@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import com.aitrackingsystem.shared.BoardDoc
 import com.aitrackingsystem.shared.Link
+import com.aitrackingsystem.shared.Need
 import com.aitrackingsystem.shared.Prefs
 import com.aitrackingsystem.shared.ProjectView
 import com.aitrackingsystem.shared.UiState
@@ -78,6 +79,25 @@ class BellTest {
         follow.cancelAndJoin()
         // What stays when nobody follows any more.
         assertTrue(there().values.none { it.detailed() && it.visibility != Notification.VISIBILITY_SECRET })
+    }
+
+    /** The words of a question without their marks; what asks for a right, or for a sign-in, as it was written. On the lock screen neither. */
+    @Test
+    fun aQuestionIsOneLineWithoutMarks() = runBlocking<Unit> {
+        val written = "Secret **red** or `blue`?\n\n- `red.css`\n- blue"
+        val plain = "Secret red or blue? red.css blue"
+        fun w(id: String, kind: WaitingKind, strong: Boolean = false, need: Need? = null) = Waiting(id = id, task = "T-0$id", kind = kind, question = written, since = 1, strong = strong, need = need)
+        val all = listOf(w("1", WaitingKind.Decision), w("2", WaitingKind.Review), w("3", WaitingKind.Failed), w("4", WaitingKind.Approval), w("5", WaitingKind.SignIn), w("6", WaitingKind.Decision, strong = true), w("7", WaitingKind.Decision, need = Need.Command))
+        val states = MutableStateFlow(state().let { it.copy(projects = listOf(it.projects.single().copy(board = BoardDoc(waiting = all)))) })
+        val follow = CoroutineScope(Dispatchers.Default).launch { bell.follow(states, { false }, locked, false) }
+        until("all of them") { there().size == all.size }
+        for (key in listOf(Notification.EXTRA_TEXT, Notification.EXTRA_BIG_TEXT)) {
+            assertEquals(all.associate { "p/${it.id}" to if (it.id in listOf("1", "2", "3")) plain else written }, there().mapValues { it.value.extras.getCharSequence(key)?.toString() })
+        }
+        locked.value = true
+        until("no details") { there().values.none { it.detailed() } }
+        assertTrue(there().values.none { n -> n.says().any { "red" in it } }, "${there().mapValues { it.value.says() }}")
+        follow.cancelAndJoin()
     }
 
     @Test

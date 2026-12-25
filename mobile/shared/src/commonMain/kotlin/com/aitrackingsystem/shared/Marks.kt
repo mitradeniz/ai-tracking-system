@@ -40,6 +40,25 @@ private const val MAX_COLUMNS = 12
 
 fun marksOf(text: String): List<Block> = blocks(text.replace("\r\n", "\n").replace('\r', '\n').split("\n"), 0)
 
+private val SPACES = Regex("""\s+""")
+
+/** The words alone, on one line: for where there is no room for how they look, as in a notification. */
+fun plainLine(text: String): String {
+    fun said(words: List<Span>) = words.joinToString("") { it.text }
+    fun said(b: Block): String = when (b) {
+        is Block.Heading -> said(b.words)
+        is Block.Paragraph -> said(b.words)
+        is Block.Code -> b.text
+        is Block.Quote -> b.blocks.joinToString(" ") { said(it) }
+        is Block.Listing -> b.items.joinToString(" ") { said(it.words) }
+        is Block.Table -> (b.head + b.rows.flatten()).joinToString(" ") { said(it) }
+        Block.Rule -> ""
+    }
+    fun line(s: String) = s.replace(SPACES, " ").trim()
+    // Of nothing but marks there would be nothing left.
+    return line(marksOf(text).joinToString(" ") { said(it) }).ifEmpty { line(text) }
+}
+
 private class Line(val indent: Int, val number: Int?, var text: String)
 
 private val LIST = Regex("""(\s*)([-*+]|[0-9]{1,3}[.)])\s+(.*)""")
