@@ -97,8 +97,20 @@ export function ManagerChat({ projectKey, state, now, line }: { projectKey: stri
   useEffect(() => {
     const el = field.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight + 2, 160)}px`;
+    const fit = () => {
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight + 2, 160)}px`;
+    };
+    fit();
+    // The eye's window opens narrow, where even the hint takes many lines: measured again at each new width.
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fit();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [draft.text]);
 
   // What was just sent, and its answer, come into view (not when the eye opens: what it has to say comes first).

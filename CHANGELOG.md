@@ -39,6 +39,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **The field for writing to the manager is two lines high again when it is empty.** In the eye it stayed as tall as it was measured while the window was still opening, about seven lines.
 - Phone: **when the connection breaks right after your computer's hub took what you sent, the app no longer says that it was refused.** It asks the hub, waits for your computer's answer and tells you that one. Until now you could be told to look and try again, though it was done.
 - Phone: **on a phone turned on its side you see what you write to the manager.** The keyboard covered the field and the send button.
 - Phone: the card of a chat that is signed out says that somebody has to sign in at the computer. It showed only the program's own line.
