@@ -357,6 +357,20 @@ task a chat is at work on (`busy`), nor for one that is finished (`gone`). A tim
 the argument and stop every chat. It stops the run, or ends the session of the window, that is at work on this
 task now; `gone` when none is, also when the chat went on to another task.
 
+**What waits for what.** A computer checks commands in the order they come (signature, time, id used up), and does not wait for
+one to be done before it checks the next. What they do then goes on side by side, but for this:
+
+- `stop.all`, `run.stop` and `task.stop` wait for no other command. What came before one of them, was to set a chat to work and has
+  not begun does not begin any more (`refused`); if a chat was just being set to work on the task, `task.stop` stops it as soon as
+  it is. What comes later about the same project (`task.stop`: the same task) waits until things are stopped.
+- What is about a task or a chat (`task.*`, `access.set`) waits for what came before it about the same task or chat, so the answers
+  of a task keep their order. A task begins with the access that was set before it.
+- What is for the manager (`manager.*`) goes one after the other, images that are asked for (`manager.image`) in a row of their own.
+- `task.show` holds up nothing but another one for the same task: macOS may ask the person at the computer first, and it waits for that.
+
+A command that waited is checked once more when its turn comes: its time, whether its sender is still trusted, and the policy. One
+that is too late by then is refused and not done.
+
 **Results.** `code` says why a command was not done, for the phone to say in its own language (`detail` is
 English): `gone`, `busy`, `elsewhere`, `refused` (this computer does not take it), `strong` (it needs a key
 that asks for the person), `invalid` (a command or arguments it does not know), and for [`project.refresh`](#info) alone

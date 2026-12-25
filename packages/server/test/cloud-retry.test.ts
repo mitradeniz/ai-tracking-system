@@ -651,7 +651,7 @@ describe.skipIf(!go)("what did not reach the hub", () => {
       }
     });
 
-    it("is not one over which something came, nor one that waits while a command takes long", { timeout: 30_000 }, async () => {
+    it("is not one over which something came; it is listened to while a command takes long, and may even break then", { timeout: 30_000 }, async () => {
       const mac = await computer("long", ["long"], undefined, true);
       try {
         const mi = await writer("Long", mac, "long");
@@ -659,19 +659,29 @@ describe.skipIf(!go)("what did not reach the hub", () => {
         const [first] = mac.alarms;
         let done: (() => void) | undefined;
         mac.actions.message = async (_key, text) => {
+          mac.ran.push(text);
           await new Promise<void>((r) => (done = r));
           return `read: ${text}`;
         };
         const jti = await mi.say("A long one");
         await until(() => done !== undefined);
-        // The hub is not waited for now, however long this takes.
-        expect(mac.alarms).toEqual([]);
-        done!();
         await until(() => mac.alarms.length === 1);
         expect(mac.alarms[0]!.ms).toBe(60_000);
         expect(mac.alarms[0]).not.toBe(first);
-        await until(async () => (await mi.answer(jti)) !== null);
         expect(mac.way.asked.filter((at) => at === "GET stream")).toHaveLength(1);
+        // The connection dies meanwhile. The hub sends the command again over the new one, and it is not done again.
+        const streams = () => mac.way.asked.filter((at) => at === "GET stream").length;
+        const log = () => readFile(mac.files.log, "utf8").catch(() => "");
+        mac.way.line.dead = true;
+        mac.alarms[0]!.ring();
+        await until(() => !mac.node.status().connected || streams() > 1);
+        for (const a of mac.alarms.filter((x) => x.ms < 60_000)) a.ring();
+        await until(async () => streams() === 2 && /replayed/.test(await log()));
+        expect(await mi.answer(jti)).toBeNull();
+        done!();
+        await until(async () => (await mi.answer(jti)) !== null);
+        expect(await mi.answer(jti)).toEqual({ ok: true, detail: "read: A long one" });
+        expect(mac.ran).toEqual(["A long one"]);
       } finally {
         mac.node.stop();
       }

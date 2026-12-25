@@ -55,6 +55,7 @@ import {
   verifyRecord,
   WRONG_TIME,
   type CommandAction,
+  type CommandBody,
   type ContentKey,
   type CryptoKeyLike,
   type DeviceKind,
@@ -85,6 +86,7 @@ import { Plans, type PlanChoice, type PlanFiles, type PlanQuestion, type PlanTro
 import { deviceKey, moveKeys, type DeviceKey } from "./device-key.ts";
 import { openKeychain, type SecretStore } from "./keychain.ts";
 import { Handover } from "./handover.ts";
+import { Lanes } from "./lanes.ts";
 import { lastRole, Lead, LEAD_ROLES, RENEW_MS, type LeadRole, type LeadState } from "./lead.ts";
 import { NotTakenError, Refusal, type TaskActions } from "./tasks.ts";
 import { isComputer, plainName, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
@@ -673,8 +675,29 @@ export interface CommandRun extends CommandOutcome {
   later?: Promise<CommandRun>;
 }
 
+/** A command that passed the checks of its envelope. */
+interface Checked {
+  cmd: CommandBody;
+  /** The key that signed it. */
+  kid: string;
+  base: Required<Pick<CommandRun, "jti" | "from" | "exp" | "final" | "action" | "project">>;
+}
+
 /** Commands about which tasks go out, and about what is published: for the computer that manages the project. */
 const FOR_LEAD: ReadonlySet<CommandAction> = new Set(["task.run", "task.handBack", "task.later", "project.refresh"]);
+
+/** Commands that set a chat to work: one that has not begun when everything is stopped does not begin after that. */
+const STARTS: ReadonlySet<CommandAction> = new Set(["task.run", "task.reply", "task.answer", "task.decide", "task.take"]);
+
+/** A command's place among the others. */
+interface Turn {
+  /** It waited for others since it was checked. */
+  waited: boolean;
+  /** Fails when it was stopped since it came. */
+  still: () => void;
+  /** It stops things: what came before it and has not begun does not begin any more. */
+  stops: () => void;
+}
 
 /**
  * Runs a command that came over the hub, after every check. Never throws: whatever happens is the
@@ -684,6 +707,10 @@ export class CommandRunner {
   private seen = new NonceCache();
   /** Writes an accepted command's id down before it runs. */
   private accepted: (jti: string, exp: number) => Promise<void> = async () => undefined;
+  private readonly lanes = new Lanes();
+  /** Commands so far, and the last one that stopped a project, or a task that something was under way for. */
+  private count = 0;
+  private readonly stopped = new Map<string, number>();
   constructor(
     private readonly me: { kid: string; encPrivate: CryptoKeyLike },
     private readonly trust: TrustStore,
@@ -694,7 +721,7 @@ export class CommandRunner {
     /** The key of a device that is not trusted here, from the hub's list: to tell whether it signed what is refused. */
     private readonly registered: (kid: string) => Promise<PublicJwk | undefined> = async () => undefined,
     /** Another computer gives a chat here a task. Left out: this one takes none. */
-    private readonly take?: (project: { key: string; hubId: string }, args: TakeArgs, from: string) => Promise<string>,
+    private readonly takeTask?: (project: { key: string; hubId: string }, args: TakeArgs, from: string, still: () => void) => Promise<string>,
     /** Whether that computer manages the project now. Left out: no other one does, and no manager elsewhere answers a chat here. */
     private readonly managedBy: (hubId: string, kid: string) => Promise<boolean> = async () => false,
     /** Another computer wants to manage the project in place of this one (handover.ts). Left out: it does not get it. */
@@ -735,7 +762,86 @@ export class CommandRunner {
     return this;
   }
 
+  /** Checks a command and does it: what became of it. */
   async run(value: unknown): Promise<CommandRun> {
+    return (await this.take(value)).done;
+  }
+
+  /**
+   * Checks a command: its signature, its time, and that it did not come before. That is done once this returns, and
+   * whoever reads the commands waits for it, so they are checked in the order they came. What it does goes on by itself
+   * ("done"): a command that takes long holds up only those that have to come after it (inLane).
+   */
+  async take(value: unknown): Promise<{ done: Promise<CommandRun> }> {
+    const checked = await this.check(value);
+    return { done: "cmd" in checked ? this.inLane(value, checked) : Promise.resolve(checked) };
+  }
+
+  /**
+   * Which commands wait for which:
+   * - what stops (stop.all, run.stop, task.stop) waits for none, and what came before it and has not begun does not begin
+   *   any more; what comes after it waits until things are stopped;
+   * - what is about a task or a chat waits for what came before it about that task or chat;
+   * - messages to the manager wait for each other, and so do the images it is asked for;
+   * - bringing a window to the front holds up nothing but another one for the same task: macOS may ask the person first.
+   */
+  private inLane(value: unknown, { cmd, kid, base }: Checked): Promise<CommandRun> {
+    const { project, action } = cmd;
+    const n = (this.count += 1);
+    const named = (what: string) => (typeof cmd.args?.[what] === "string" ? (cmd.args[what] as string) : undefined);
+    const task = action.startsWith("task.") ? named("task") : undefined;
+    const [all, access] = [`stop ${project}`, `access ${project}`];
+    const ofTask = `task ${project} ${task}`;
+    const places = task === undefined ? [project] : [project, ofTask];
+    const ahead = this.lanes.tail([ofTask]);
+    const turn = (waited: boolean): Turn => ({
+      waited,
+      still: () => {
+        if (places.some((p) => (this.stopped.get(p) ?? 0) > n)) throw new Refusal("refused", "it was stopped before it began");
+      },
+      stops: () => {
+        if (action !== "task.stop") this.stopped.set(project, n);
+        else if (ahead) this.stopped.set(ofTask, n);
+      },
+    });
+    const work = (waited: boolean) => this.perform(value, cmd, kid, base, turn(waited));
+
+    if (action === "stop.all" || action === "run.stop") {
+      const done = work(false);
+      this.lanes.hold([all], done);
+      return done;
+    }
+    if (action === "task.stop") {
+      // Something before it may be about to set the chat to work: there is nothing to stop yet, and a moment later there is.
+      const done = work(false).then(async (r) => {
+        if (!ahead || r.ok || (r.code !== "gone" && r.code !== "elsewhere")) return r;
+        await ahead;
+        return work(false);
+      });
+      this.lanes.hold([ofTask], done);
+      return done;
+    }
+    if (action === "ping") return work(false);
+    const lanes: string[] = [];
+    const after = [all];
+    if (action === "task.show") {
+      lanes.push(`show ${project} ${task}`);
+      after.push(ofTask);
+    } else if (action === "access.set") lanes.push(`chat ${project} ${named("chat")}`, access);
+    else if (task !== undefined) {
+      const local = this.actions.projects().find((p) => p.hubId === project);
+      const chat = action === "task.take" ? named("chat") : local && this.actions.tasks.chat?.(local.key, task);
+      lanes.push(ofTask);
+      if (chat !== undefined) lanes.push(`chat ${project} ${chat}`);
+      // With the access that was set before it.
+      after.push(access);
+    } else if (action === "manager.image") lanes.push(`image ${project}`);
+    else if (action.startsWith("manager.")) lanes.push(`manager ${project}`);
+    return this.lanes.enter(lanes, work, after);
+  }
+
+  /** Every check of the envelope. What comes back is refused, or a command that this computer takes once and never again. */
+  private async check(value: unknown): Promise<CommandRun | Checked> {
     const env = parseEnvelope(value) as Envelope | null;
     const said = env && peekPayload(env);
     const jti = said?.jti;
@@ -762,8 +868,18 @@ export class CommandRunner {
     const { exp } = v.payload;
     const cmd = parseCommand(await unboxJson("command", v.kid, this.me.kid, this.me.encPrivate, (v.payload.body as { box?: unknown }).box));
     if (!cmd) return { ok: false, code: "invalid", detail: "refused: not a command this app knows", jti, from: v.kid, exp, final: true };
-    const base = { jti, from: v.kid, exp, final: true, action: cmd.action, project: cmd.project };
-    if (COMMAND_ACTIONS[cmd.action] === "high" && !this.trust.get(v.kid)?.strong) return { ...base, ok: false, code: "strong", detail: "refused: this needs a key that asks for the person (Face ID, fingerprint)" };
+    return { cmd, kid: v.kid, base: { jti: said.jti, from: v.kid, exp, final: true, action: cmd.action, project: cmd.project } };
+  }
+
+  /** Whether the sender may do this here, and then does it. */
+  private async perform(value: unknown, cmd: CommandBody, kid: string, base: Checked["base"], turn: Turn): Promise<CommandRun> {
+    if (turn.waited) {
+      // Its time may be over by now, or whoever sent it taken out: as if it came now.
+      await this.trust.load();
+      const v = await verifyEnvelope(value, () => this.trust.get(kid)?.jwk, { aud: this.me.kid, types: ["command"] });
+      if (!v.ok) return { ...base, ok: false, code: "refused", detail: `refused: ${v.error}` };
+    }
+    if (COMMAND_ACTIONS[cmd.action] === "high" && !this.trust.get(kid)?.strong) return { ...base, ok: false, code: "strong", detail: "refused: this needs a key that asks for the person (Face ID, fingerprint)" };
     const policy = await this.policy();
     if (!policy.allow.includes(cmd.action)) return { ...base, ok: false, code: "refused", detail: `refused: ${cmd.action} is not allowed on this computer` };
     if (policy.projects?.length && !policy.projects.includes(cmd.project)) return { ...base, ok: false, code: "refused", detail: "refused: this computer does not take commands for that project" };
@@ -786,13 +902,14 @@ export class CommandRunner {
     // Looked up when it is needed: the images of a message may take a while to come.
     // And only while this computer manages the project: else the person read another one's board, which could say something
     // else than the chat here asks. What gives a right is answered at this computer then.
-    const strong = () => leads && Boolean(this.trust.get(v.kid)?.strong);
+    const strong = () => leads && Boolean(this.trust.get(kid)?.strong);
     const failed = (e: unknown): CommandRun => {
       // A computer that does not manage the project may just not have that chat: another one does.
       const code = e instanceof Refusal ? (e.code === "gone" && !leads && !e.here ? "elsewhere" : e.code) : undefined;
       return { ...base, ok: false, ...(code && { code }), detail: (e as Error).message.slice(0, 1000) };
     };
     try {
+      if (STARTS.has(cmd.action)) turn.still();
       switch (cmd.action) {
         case "task.run":
           return { ...base, ok: true, detail: await this.actions.run(local.key, arg("task")) };
@@ -802,22 +919,27 @@ export class CommandRunner {
           return { ...base, ok: true, detail: await this.actions.tasks.answer(local.key, given("task.answer"), strong()) };
         case "task.decide": {
           // The manager's answer, from the computer it works on. The person answers with task.answer, from a phone too.
-          if (!isComputer(this.trust.get(v.kid))) throw new Refusal("refused", "only another computer of the person answers for the manager");
+          if (!isComputer(this.trust.get(kid))) throw new Refusal("refused", "only another computer of the person answers for the manager");
           const args = parseTaskCommand("task.answer", cmd.args);
           if (!args) throw new Refusal("invalid", "task.decide was not given what it takes");
-          if (!(await this.managedBy(cmd.project, v.kid))) throw new Refusal("elsewhere", "you do not manage this project now");
+          if (!(await this.managedBy(cmd.project, kid))) throw new Refusal("elsewhere", "you do not manage this project now");
+          turn.still();
           return { ...base, ok: true, detail: await this.actions.tasks.decide(local.key, args) };
         }
         case "task.show":
           return { ...base, ok: true, detail: await this.actions.tasks.show(local.key, given("task.show").task) };
         case "task.later":
           return { ...base, ok: true, detail: await this.actions.tasks.later(local.key, given("task.later"), strong()) };
-        case "task.stop":
-          return { ...base, ok: true, detail: await this.actions.tasks.stop(local.key, given("task.stop").task) };
+        case "task.stop": {
+          const { task } = given("task.stop");
+          turn.stops();
+          return { ...base, ok: true, detail: await this.actions.tasks.stop(local.key, task) };
+        }
         case "task.handBack":
           return { ...base, ok: true, detail: await this.actions.handBack(local.key, arg("task")) };
         case "run.stop":
         case "stop.all":
+          turn.stops();
           return { ...base, ok: true, detail: await this.actions.stopRuns(local.key) };
         case "manager.message": {
           const text = arg("text").trim().slice(0, 4000);
@@ -848,15 +970,15 @@ export class CommandRunner {
         }
         case "task.take": {
           // Only from one of the person's computers: a phone gives a task to a chat with task.run, which the lead decides about.
-          if (!isComputer(this.trust.get(v.kid))) throw new Refusal("refused", "only another computer of the person sends a task here");
+          if (!isComputer(this.trust.get(kid))) throw new Refusal("refused", "only another computer of the person sends a task here");
           const args = parseTakeCommand(cmd.args);
           if (!args) throw new Refusal("invalid", "task.take takes a task and a chat, and nothing else");
-          if (!this.take) throw new Refusal("refused", "this computer takes no tasks from others");
-          return { ...base, ok: true, detail: await this.take(local, args, v.kid) };
+          if (!this.takeTask) throw new Refusal("refused", "this computer takes no tasks from others");
+          return { ...base, ok: true, detail: await this.takeTask(local, args, kid, turn.still) };
         }
         case "project.handover": {
           // Only one of the person's computers can manage a project.
-          if (!isComputer(this.trust.get(v.kid))) throw new Refusal("refused", "only another computer of the person manages a project");
+          if (!isComputer(this.trust.get(kid))) throw new Refusal("refused", "only another computer of the person manages a project");
           if (Object.keys(cmd.args ?? {}).length) throw new Refusal("invalid", "project.handover takes the project, and nothing else");
           if (!this.handOver) throw new Refusal("refused", "this computer gives no project away");
           // Not waited for here either: the hub is told what happened before that.
@@ -1300,7 +1422,7 @@ export class CloudNode {
       computers: () => this.trust.list().filter(isComputer).map((k) => k.kid),
       takenOut: (kid) => this.trust.takenOut(kid),
     });
-    this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.leadState(p).here, this.client, async (kid) => (await this.registered(kid))?.jwk, this.actions.take && ((p, args, from) => this.takeTask(p, args, from)), (hubId, kid) => this.managedBy(hubId, kid), (hubId) => this.handover.wanted(hubId)).remember(this.files.seen);
+    this.runner = await new CommandRunner(key, this.trust, () => readPolicy(this.files.policy), this.actions, (p) => this.leadState(p).here, this.client, async (kid) => (await this.registered(kid))?.jwk, this.actions.take && ((p, args, from, still) => this.takeTask(p, args, from, still)), (hubId, kid) => this.managedBy(hubId, kid), (hubId) => this.handover.wanted(hubId)).remember(this.files.seen);
     this.pusher = new EventPusher(this.client, this.files, this.eventsDir, (p, slot, seq, body) => this.seal(p, slot, seq, body));
     // Known before anything starts by itself (tellsFirst).
     for (const p of this.projects().own) await this.goesOut(p.hubId);
@@ -1957,12 +2079,13 @@ export class CloudNode {
    * Another computer gives a chat here a task. Only the one that manages the project may, and only when this computer
    * has the newest events and the newest plan: by those it decides.
    */
-  private async takeTask({ key, hubId }: { key: string; hubId: string }, args: TakeArgs, from: string): Promise<string> {
+  private async takeTask({ key, hubId }: { key: string; hubId: string }, args: TakeArgs, from: string, still: () => void): Promise<string> {
     const lead = this.leadState(hubId);
     if (lead.here || lead.holder !== from) throw new Refusal("elsewhere", "you do not manage this project now");
     this.plans?.stale(hubId);
     if (!(await this.upToDate(hubId)) || this.plan(key)?.trouble) throw new NotTakenError("apart");
     this.here = await readHere(this.files.here);
+    still();
     return this.actions.take!(key, args, this.here, async () => {
       if (!(await this.hubHas(hubId))) throw new Error("the hub could not be told that the task began here");
       // It has a place among all events now. If another computer began it first, that is known too.
@@ -2205,7 +2328,7 @@ export class CloudNode {
     let wait = 1000;
     while (!this.stopped) {
       const abort = (this.abort = new AbortController());
-      // Counted only while the hub is waited for: a command that takes long here is not the hub's silence.
+      // Counted only while the hub is waited for: what an event takes long for here is not the hub's silence.
       const within = async <T>(ms: number, why: string, work: Promise<T>): Promise<T> => {
         const off = this.pace.alarm(() => abort.abort(new DOMException(why, "TimeoutError")), ms);
         return work.finally(off);
@@ -2243,7 +2366,9 @@ export class CloudNode {
         const read = () => within(SILENT_MS, `nothing came from the hub for ${SILENT_MS / 1000} s`, body.read());
         for await (const e of readEvents({ read })) {
           if (this.stopped) break;
-          await this.handle(e.name, e.data);
+          // A command only until it was checked: what it does may take a minute, and the next one may be the one that stops it.
+          const work = await this.hear(e.name, e.data);
+          work?.done.catch((why: Error) => this.log(`cloud: a command failed: ${why.message}`));
         }
         this.lastError = "the connection ended";
         this.lastProblem = "unreachable";
@@ -2271,8 +2396,13 @@ export class CloudNode {
     }
   }
 
-  /** One event of the stream. */
+  /** One event of the stream, and all that comes of it. */
   async handle(name: string, data: string): Promise<void> {
+    await (await this.hear(name, data))?.done;
+  }
+
+  /** One event of the stream. What a command does goes on by itself ("done"); everything else is over once this returns. */
+  private async hear(name: string, data: string): Promise<{ done: Promise<void> } | undefined> {
     let value: Record<string, unknown>;
     try {
       value = JSON.parse(data) as Record<string, unknown>;
@@ -2328,9 +2458,13 @@ export class CloudNode {
       if (this.projects().own.some((p) => p.hubId === id)) void this.pushAll().then(() => this.publishAll());
       return;
     }
-    if (name === "result") return this.answered(String(value.jti), value.record);
+    if (name === "result") await this.answered(String(value.jti), value.record);
     if (name !== "command") return;
-    const outcome = await this.runner.run(value.envelope);
+    const { done } = await this.runner.take(value.envelope);
+    return { done: done.then((outcome) => this.done(outcome)) };
+  }
+
+  private async done(outcome: CommandRun): Promise<void> {
     if (!outcome.later) return this.finished(outcome);
     void outcome.later.then(async (then) => {
       // Before the answer, so that whoever asked mostly finds it there.
