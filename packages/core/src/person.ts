@@ -4,13 +4,15 @@
  * and English, as the chats write.
  */
 
+import { partsAtMarks } from "./text.ts";
+
 /** Its parts that stand on their own: sentences and clauses, without code. */
 function clauses(text: string): string[] {
-  return text
+  const words = text
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`[^`\n]*`/g, " x ")
-    .replace(/[*_]/g, "")
-    .split(/[.;!?\n,:]+(?=\s|$)|\n+/)
+    .replace(/[*_]/g, "");
+  return partsAtMarks(words)
     .map((c) => c.trim())
     .filter(Boolean);
 }
@@ -27,8 +29,8 @@ const WAITS: RegExp[] = [
   // "senden yalnızca bir test lazım", "sizden bir karar bekliyorum"
   /(?:^|\s)(?:senden|sizden)\s.{0,160}?(?:bekliyorum|istiyorum|gerekiyor|gerekli|lazım|rica ediyorum)(?:\s|$)/iu,
   /(?:^|\s)(?:sana|size)\s(?:.{0,40}\s)?ihtiyacım var(?:\s|$)/iu,
-  // "denemeni bekliyorum", "onaylamanızı istiyorum"
-  /\p{L}+m[ae]n[ıi](?:z[ıi])?\s+(?:bekliyorum|istiyorum|rica ediyorum)(?:\s|$)/iu,
+  // "denemeni bekliyorum", "onaylamanızı istiyorum". One letter before it is enough: more of them would be read anew from each.
+  /\p{L}m[ae]n[ıi](?:z[ıi])?\s+(?:bekliyorum|istiyorum|rica ediyorum)(?:\s|$)/iu,
   // "onayınızı bekliyorum", "onaylarınız kaldı", "kararınız gerekiyor"
   /(?:^|\s)(?:onay|karar)(?:lar)?ı(?:n|nız)ı?\s(?:.{0,80}\s)?(?:bekliyorum|bekleniyor|bekliyor|gerekiyor|lazım|kaldı)(?:\s|$)/iu,
   // "birleştirme kuralı için karar bekleniyor", "kararı hâlâ açık"
