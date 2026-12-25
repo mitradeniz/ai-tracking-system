@@ -371,6 +371,8 @@ export interface ComputerView {
   now: boolean;
   /** The tasks its chats have by the boards here. */
   tasks: Array<{ project: string; task: string; title: string }>;
+  /** Of this computer: at most so many chats at once, over all projects; null: not set. */
+  atOnce?: number | null;
 }
 
 export interface ComputersView {
@@ -731,6 +733,7 @@ export const api = {
   /** "cloud": this computer is on a hub, so there may be others. */
   projects: () => request<{ projects: ProjectSummary[]; cloud?: boolean }>("GET", "/api/projects"),
   computers: () => request<ComputersView>("GET", "/api/computers"),
+  setAtOnce: (atOnce: number | null) => request<{ atOnce: number | null }>("POST", "/api/computers/at-once", { atOnce }),
   project: (key: string) => request<ProjectDetail>("GET", `/api/projects/${enc(key)}`),
   addProject: (filePath: string) => request<ProjectSummary>("POST", "/api/projects", { filePath }),
   createProject: (input: {

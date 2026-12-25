@@ -227,6 +227,12 @@ export class ControlError extends HttpError {
     super(why === "asking" ? 409 : 403, why === "asking" ? AUTOMATION_ASKS : AUTOMATION_REFUSED);
   }
 }
+/** Nothing more begins by itself on this computer now: as many chats work here as the person wants at once. No fault of the task or its chat. */
+export class ComputerFull extends HttpError {
+  constructor(n: number) {
+    super(409, `As many chats work on this computer as may at once (${n}, over all projects).`);
+  }
+}
 /** The reason a task waits with when the report its turn ended with could not be read. */
 export const UNREAD_REPORT = "Its report could not be read, so the tracker did not take it: ";
 /** The note on such a task. */
@@ -539,6 +545,8 @@ export class RunManager extends EventEmitter {
   private deciding = new Set<string>();
   /** Projects in which a chat was free for a task that another computer was asked to begin. */
   private passedBy = new Set<string>();
+  /** Tasks whose usage limit is over, and that go on when there is room on this computer: project and task. */
+  private readonly afterLimit = new Set<string>();
   /**
    * Claude Code binaries that could not run in auto mode here (the CLI fell back to another mode or
    * refused it), with the mode they ran in. They get the usual permissions until the app restarts.
@@ -1244,6 +1252,42 @@ export class RunManager extends EventEmitter {
     return [...this.runs.values()].filter((r) => r.state === "running").length + this.terminals.list().filter((w) => w.busy || w.question).length;
   }
 
+  /** Whether as many chats work on this computer as may at once, over all projects: nothing begins by itself then. */
+  private get computerFull(): boolean {
+    return this.store.atOnce !== undefined && this.activeTotal() >= this.store.atOnce;
+  }
+
+  private refuseFull(): void {
+    if (this.computerFull) throw new ComputerFull(this.store.atOnce!);
+  }
+
+  /** The person says how many chats may work on this computer at once, over all projects; null: only each project's own number counts. */
+  async setAtOnce(n: number | null): Promise<void> {
+    try {
+      await this.store.setAtOnce(n);
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+    this.roomAgain();
+  }
+
+  /** There may be room on this computer again: for what waited for it in any project, those with the fewest chats at work first. */
+  private roomAgain(but?: string): void {
+    for (const place of [...this.afterLimit]) {
+      if (this.closed || this.computerFull) break;
+      this.afterLimit.delete(place);
+      const [key, task] = place.split("\u0000") as [string, string];
+      try {
+        const view = this.manager.context(key).board.byId.get(task);
+        if (view) void this.goOnAfterLimit(key, view);
+      } catch {
+        // The project is no longer open.
+      }
+    }
+    const keys = this.manager.keys().filter((k) => k !== but);
+    for (const key of keys.sort((a, b) => this.activeCount(a) - this.activeCount(b))) this.scheduleAuto(key, true);
+  }
+
   private activeCount(key: string): number {
     // Terminal windows at work count too: the project's limit holds for them.
     return [...this.runs.values()].filter((r) => r.key === key && r.state === "running").length + this.terminals.active(key);
@@ -1302,6 +1346,9 @@ export class RunManager extends EventEmitter {
       throw new HttpError(409, `Task ${taskId} is ${view.status}${heldByOther ? ` with ${view.runtime.agent}` : ""}.`);
     }
     if (view.status === "waiting") throw new HttpError(409, `Task ${taskId} still waits for its dependencies.`);
+    // What begins by itself; not one that starts over at once, as it was at work already.
+    const room = options.auto === true && !options.retried;
+    if (room) this.refuseFull();
     if (!eligible.includes(agent) && !HOLDING.has(view.status)) throw new HttpError(400, `Chat ${agent} cannot take task ${taskId}.`);
     const limit = this.limits.get(limitKeyOf(runner));
     if (options.auto && limit) {
@@ -1360,7 +1407,7 @@ export class RunManager extends EventEmitter {
     await this.releaseTask(key, taskId, agent);
     const prompt = parts.join("\n\n---\n\n");
     const started = await this.spoken(key, taskId, extra ? options.person : undefined, extra ?? "", () =>
-      this.launch({ key, task: taskId, agent, runner, prompt, resume, kind: "task", auto: options.auto === true, sessionPrompt, retried: options.retried, extra, stops, told }),
+      this.launch({ key, task: taskId, agent, runner, prompt, resume, kind: "task", auto: options.auto === true, sessionPrompt, retried: options.retried, extra, stops, told, room }),
     );
     await this.began(key, taskId);
     return started;
@@ -1443,7 +1490,7 @@ export class RunManager extends EventEmitter {
    * "person": the words are the person's, and what the key they came with says of them. "option": the person
    * only picked one the chat gave, so the words are the chat's.
    */
-  async reply(key: string, agentId: string, message: string, taskId?: string, options: { extraTools?: string[]; auto?: boolean; person?: PersonKey; option?: boolean } = {}): Promise<RunSummary> {
+  async reply(key: string, agentId: string, message: string, taskId?: string, options: { extraTools?: string[]; auto?: boolean; person?: PersonKey; option?: boolean; room?: boolean } = {}): Promise<RunSummary> {
     // The person's own words, or the manager's: those are no command of the chat's CLI, in the background too.
     const text = options.person ? message.trim() : asRemoteMessage(message);
     if (!asMessage(text)) throw new HttpError(400, "The reply is empty.");
@@ -1467,7 +1514,7 @@ export class RunManager extends EventEmitter {
     const forRun = extra.length ? { ...runner, allowedTools: [runner.allowedTools ?? "", ...extra].filter(Boolean).join("\n") } : runner;
     const stops = this.stops.get(key);
     const sent = await this.spoken(key, task, options.option && options.person === "everyday" ? undefined : options.person, text, () =>
-      this.launch({ key, task, agent: agentId, runner: forRun, prompt: text, resume, kind: "reply", auto: options.auto === true, person: options.person, extra: text, stops }),
+      this.launch({ key, task, agent: agentId, runner: forRun, prompt: text, resume, kind: "reply", auto: options.auto === true, person: options.person, extra: text, stops, room: options.room }),
     );
     // The person wrote to the chat from the app: the task is theirs until they hand it back (which
     // they may do in the same words, "yöneticiye raporla").
@@ -1498,6 +1545,8 @@ export class RunManager extends EventEmitter {
     /** How many times everything was stopped when it was asked for (see `stops`). */
     stops: number | undefined;
     told?: () => Promise<void>;
+    /** Only while there is room on this computer (see `ComputerFull`). */
+    room?: boolean;
   }): Promise<RunSummary> {
     const { key, task, agent, runner, prompt, resume, kind, auto, sessionPrompt } = input;
     // Once the session is known: the prompt it read, and the conversation this task has.
@@ -1584,6 +1633,8 @@ export class RunManager extends EventEmitter {
     // waited for from here until it is in the list.
     this.refuseRunning(key, task);
     if (this.activeFor(key, agent)) throw new HttpError(409, "This chat is busy with another run.");
+    // Two projects may have looked at the same last place meanwhile.
+    if (input.room) this.refuseFull();
 
     const id = `r-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`;
     const run: Run = {
@@ -2981,6 +3032,8 @@ export class RunManager extends EventEmitter {
   async stopAll(key: string): Promise<{ stopped: number }> {
     this.manager.context(key);
     this.stops.set(key, (this.stops.get(key) ?? 0) + 1);
+    // What stops makes room here, and nothing of this project goes on by that.
+    for (const place of [...this.afterLimit]) if (place.startsWith(`${key}\u0000`)) this.afterLimit.delete(place);
     const running = [...this.runs.values()].filter((r) => r.key === key && r.state === "running");
     for (const r of running) this.stop(r.id);
     // Before the windows, which take a while to close: nothing goes to the other chats meanwhile.
@@ -3113,7 +3166,9 @@ export class RunManager extends EventEmitter {
     this.scheduleAuto(key);
   }
 
-  private scheduleAuto(key: string): void {
+  private scheduleAuto(key: string, one = false): void {
+    // A place that got free here is one for every project.
+    if (!one && !this.closed && this.store.atOnce !== undefined) this.roomAgain(key);
     if (this.closed || !this.store.project(key).autoDispatch || !this.lead(key).here) return;
     clearTimeout(this.autoTimers.get(key));
     const timer = setTimeout(() => {
@@ -3163,7 +3218,7 @@ export class RunManager extends EventEmitter {
         if (!this.lead(key).here) break;
         // The person stopped everything meanwhile.
         if (this.stops.get(key) !== stops) break;
-        if (this.activeCount(key) >= settings.maxConcurrent) break;
+        if (this.activeCount(key) >= settings.maxConcurrent || this.computerFull) break;
         const agent = view.agent.id;
         const runner = settings.chats[agent];
         if (!runner || runner.provider === "manual" || !view.hasRoom || this.activeFor(key, agent) || this.held.has(`${key}:${agent}`)) continue;
@@ -3187,7 +3242,7 @@ export class RunManager extends EventEmitter {
           await this.start(key, next, agent, { auto: true });
           started.push(next);
         } catch (e) {
-          if (this.stops.get(key) !== stops) break;
+          if (this.stops.get(key) !== stops || e instanceof ComputerFull) break;
           // It waits for the hub now, and its card says so: that is no fault of the chat.
           if (this.tellsFirst(key) !== "wait") this.errors.set(`${key}:${agent}`, (e as Error).message);
           this.emit("runners", { key });
@@ -3243,7 +3298,7 @@ export class RunManager extends EventEmitter {
     }
     const held = this.heldBack(key);
     const main = this.mainHere(key);
-    const full = this.activeCount(key) >= settings.maxConcurrent;
+    const full = this.activeCount(key) >= settings.maxConcurrent || this.computerFull;
     const withPerson = new Set([...this.withPerson(key).values()].map((w) => w.agent));
     const out: Wish[] = [];
     // What its chat waited for is done: it goes on where that chat has it, and the computer that manages says when.
@@ -3314,10 +3369,11 @@ export class RunManager extends EventEmitter {
     const withPerson = [...this.withPerson(key).values()].some((w) => w.agent === chat);
     if (!agent.hasRoom || withPerson || this.heldBack(key).has(task) || this.held.has(`${key}:${chat}`) || this.activeFor(key, chat) || this.terminalBlocker(key, chat)) throw new NotTakenError("busy");
     if (!view.candidates.includes(chat)) throw new NotTakenError("apart");
-    if (this.activeCount(key) >= settings.maxConcurrent) throw new NotTakenError("full");
+    if (this.activeCount(key) >= settings.maxConcurrent || this.computerFull) throw new NotTakenError("full");
     try {
       await this.start(key, task, chat, { auto: true, ...(!view.resumes && { told }) });
     } catch (e) {
+      if (e instanceof ComputerFull) throw new NotTakenError("full");
       // Why is for the person at this computer: it may name a folder.
       this.errors.set(`${key}:${chat}`, (e as Error).message);
       this.emit("runners", { key });
@@ -3732,20 +3788,26 @@ export class RunManager extends EventEmitter {
     const agent = view.runtime.agent ?? view.task.agent;
     const runner = this.store.chat(key, agent);
     if (this.limits.has(limitKeyOf(runner)) || runner.provider === "manual" || this.terminalBlocker(key, agent) || this.activeFor(key, agent)) return;
+    // Others work here meanwhile: it goes on when there is room (see roomAgain).
+    if (this.computerFull) {
+      this.afterLimit.add(`${key}\u0000${view.task.id}`);
+      return;
+    }
     // The same conversation when one was started; else the task again, told to go on from where it got to.
     const last = [...this.runs.values()].reverse().find((r) => r.key === key && r.agent === agent && r.task === view.task.id);
     const noConversation = Boolean(last?.freshSession) && !last?.tools && !last?.usage?.output;
     try {
       if (noConversation) await this.start(key, view.task.id, agent, { auto: true });
       else {
-        await this.reply(key, agent, CONTINUE_AFTER_LIMIT, view.task.id, { auto: true }).catch((e) => {
+        await this.reply(key, agent, CONTINUE_AFTER_LIMIT, view.task.id, { auto: true, room: true }).catch((e) => {
           // Its window cannot take a message now: it goes on there once it can (see tickWindows).
-          if (this.terminals.of(key, agent)?.lineTaken) throw e;
+          if (e instanceof ComputerFull || this.terminals.of(key, agent)?.lineTaken) throw e;
           return this.start(key, view.task.id, agent, { auto: true });
         });
       }
     } catch (e) {
-      this.errors.set(`${key}:${agent}`, (e as Error).message);
+      if (e instanceof ComputerFull) this.afterLimit.add(`${key}\u0000${view.task.id}`);
+      else this.errors.set(`${key}:${agent}`, (e as Error).message);
     }
   }
 

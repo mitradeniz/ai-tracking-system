@@ -186,7 +186,13 @@ interface RunnerFile {
   projects: Record<string, ProjectRunners>;
   /** How new chats start in every project without a template of its own. */
   newChat?: ChatRunner;
+  /** At most this many chats at work on this computer, over all projects. Left out: only each project's own number counts. */
+  atOnce?: number;
 }
+
+/** The most the person can set for a computer. */
+export const MAX_AT_ONCE = 30;
+const atOnceOf = (v: unknown): number | undefined => (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= MAX_AT_ONCE ? (v as number) : undefined);
 
 /**
  * A template for new chats: run settings as a chat has them, without what belongs to one chat — its
@@ -432,7 +438,7 @@ export class RunnerStore {
 
   async load(): Promise<void> {
     try {
-      const raw = JSON.parse(await readFile(this.file, "utf8")) as { projects?: Record<string, unknown>; newChat?: unknown };
+      const raw = JSON.parse(await readFile(this.file, "utf8")) as { projects?: Record<string, unknown>; newChat?: unknown; atOnce?: unknown };
       const projects: Record<string, ProjectRunners> = {};
       for (const [key, value] of Object.entries(raw.projects ?? {})) projects[key] = normalizeProject(value);
       let newChat: ChatRunner | undefined;
@@ -441,7 +447,8 @@ export class RunnerStore {
       } catch {
         newChat = undefined;
       }
-      this.data = { version: 1, projects, ...(newChat && { newChat }) };
+      const atOnce = atOnceOf(raw.atOnce);
+      this.data = { version: 1, projects, ...(newChat && { newChat }), ...(atOnce && { atOnce }) };
     } catch {
       this.data = { version: 1, projects: {} };
     }
@@ -490,6 +497,19 @@ export class RunnerStore {
     }
     await this.save();
     return this.project(key);
+  }
+
+  /** How many chats may work on this computer at once, over all projects; undefined: as many as the projects say. */
+  get atOnce(): number | undefined {
+    return this.data.atOnce;
+  }
+
+  async setAtOnce(n: number | null): Promise<void> {
+    const atOnce = atOnceOf(n);
+    if (n !== null && atOnce === undefined) throw new Error(`"atOnce" is a whole number from 1 to ${MAX_AT_ONCE}, or null.`);
+    if (atOnce) this.data.atOnce = atOnce;
+    else delete this.data.atOnce;
+    await this.save();
   }
 
   /** The person's templates for new chats: this project's, and the one for all projects. */
