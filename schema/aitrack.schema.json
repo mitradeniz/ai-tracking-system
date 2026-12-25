@@ -83,6 +83,10 @@
             "en",
             "tr"
           ]
+        },
+        "cowork": {
+          "description": "When true, the ready tasks are shared out over all computers that have the project (cloud version).",
+          "type": "boolean"
         }
       }
     },
