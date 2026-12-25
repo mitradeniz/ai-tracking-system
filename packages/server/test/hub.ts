@@ -84,10 +84,13 @@ export const noTasks: TaskActions = { reply: async () => "ok", answer: async () 
  */
 export async function startCounter(hub: string) {
   const asked: string[] = [];
+  /** What was sent to the hub, word for word. */
+  const sent: Buffer[] = [];
   const state = { mode: "pass" as "pass" | "busy" | "down" | "silent", change: undefined as ((at: string, json: Record<string, unknown>) => Record<string, unknown> | undefined | Promise<Record<string, unknown>>) | undefined, /** What does not reach the hub at all ("change" only spoils its answer). */ lose: undefined as ((at: string) => boolean) | undefined, /** What reaches the hub only once this is over. */ hold: undefined as ((at: string) => Promise<void> | undefined) | undefined };
   const server = createHttpServer(async (req, res) => {
     const at = `${req.method} ${new URL(req.url ?? "/", hub).pathname}`;
     asked.push(at);
+    req.on("data", (d: Buffer) => sent.push(d));
     if (state.mode === "silent") return;
     if (state.mode === "down" || state.lose?.(at)) return void req.socket.destroy();
     if (state.mode === "busy") return void res.writeHead(429, { "content-type": "application/json" }).end('{"error":"too many requests"}');
@@ -117,6 +120,7 @@ export async function startCounter(hub: string) {
     /** Ends the connections that are open now. */
     cut: () => server.closeAllConnections(),
     asked,
+    sent: () => Buffer.concat(sent).toString("utf8"),
     /** How often something was asked since the last "clear". */
     count: (what: string) => asked.filter((a) => a === what).length,
     /** Requests anyone may make: the hub limits these per address. */

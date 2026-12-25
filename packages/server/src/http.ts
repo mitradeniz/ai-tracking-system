@@ -12,6 +12,7 @@ import { HttpError, type ProjectManager } from "./manager.ts";
 import { detectProviders } from "./runners/env.ts";
 import { normalizeHook, readPermissionAsk } from "./runners/hooks.ts";
 import { GENERATOR_PROVIDERS, type GeneratorProvider, type ProjectGenerator } from "./runners/generate.ts";
+import type { CoworkSetup } from "./cowork.ts";
 import { applyPlan, checkPlan, integrationPrompt, openNotes, taskFromProposal } from "./proposals.ts";
 import { planFolder, type RunManager } from "./runners/runs.ts";
 import type { Supervisor } from "./runners/supervisor.ts";
@@ -79,6 +80,8 @@ export interface HttpOptions {
   plans?: () => Pick<CloudNode, "planQuestions" | "planDecide" | "planJoin"> | null;
   /** Sends a task to a chat on another computer. Null while the cloud is off. */
   away?: () => Pick<CloudNode, "sendAway" | "answerThere"> | null;
+  /** Setting up that the person's computers work together on a project. */
+  cowork?: CoworkSetup;
   /** How this computer is doing now. */
   vitals?: () => Promise<Vitals>;
 }
@@ -374,6 +377,16 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
         repoPath: typeof body.repoPath === "string" ? body.repoPath : body.repoPath === null ? null : undefined,
       }),
     );
+  });
+  // Whether the person's computers are ready to work together on the project. Changes nothing.
+  const cowork = (): CoworkSetup => {
+    if (!options.cowork) throw new HttpError(404, "Not found");
+    return options.cowork;
+  };
+  route("POST", "/api/projects/:key/cowork/check", async (ctx, [key]) => {
+    await readJson(ctx.req);
+    manager.context(key!);
+    send(ctx.res, 200, await cowork().check(key!));
   });
   // What the project is made of, by its files. It is collected at the second one only, which answers before that is over.
   const infos = (): ProjectInfos => {
