@@ -53,6 +53,8 @@ describe("chat messages", () => {
   it("takes the report off the end of a message", () => {
     const fenced = splitReport('Done.\n\n```aitrack-report\n{"task":"T1","status":"done"}\n```');
     expect(fenced).toEqual({ text: "Done.", report: '{"task":"T1","status":"done"}' });
+    const code = splitReport('Done.\n\n```aitrack-report\n{"task":"T1","summary":"a line like ```npm test``` hung"}\n```\nBye.');
+    expect(code).toEqual({ text: "Done.\n\n\nBye.", report: '{"task":"T1","summary":"a line like ```npm test``` hung"}' });
     const bare = splitReport('All set.\n```json\n{"task":"T1","status":"blocked","pr":null}\n```\n');
     expect(bare.text).toBe("All set.");
     expect(JSON.parse(bare.report!)).toMatchObject({ task: "T1", status: "blocked" });

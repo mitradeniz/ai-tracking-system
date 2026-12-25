@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import { reportBlocks, withoutReports } from "@aitrack/core";
 
 /**
  * A small Markdown renderer for what chats write: headings, paragraphs, lists, quotes, code,
@@ -28,10 +29,9 @@ export function ManagerSays({ label, text, className = "" }: { label?: string; t
 
 /** A chat's message without the aitrack-report it ends with, and that report's text when there is one. */
 export function splitReport(text: string): { text: string; report: string | null } {
-  const fence = /```aitrack-report\s*\n([\s\S]*?)```/g;
-  const fenced = [...text.matchAll(fence)];
+  const fenced = reportBlocks(text).filter((b) => !b.open);
   if (fenced.length > 0) {
-    return { text: text.replace(fence, "").trim(), report: fenced.map((m) => m[1]!.trim()).join("\n") };
+    return { text: withoutReports(text).trim(), report: fenced.map((b) => b.body.trim()).join("\n") };
   }
   // An AI that forgot the fence: a JSON object with a task and a status.
   for (const o of jsonObjects(text).reverse()) {
