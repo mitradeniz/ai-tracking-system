@@ -102,6 +102,26 @@ function cells(line: string): string[] {
     .map((c) => c.trim());
 }
 
+/** The code that a fence in line "at" opens, without the spaces that the fence itself stands behind, and the line after it. */
+function fenced(lines: string[], at: number): { text: string; next: number } {
+  const before = lines[at]!.search(/\S/);
+  const mark = FENCE.exec(lines[at]!)![1]!;
+  const body: string[] = [];
+  let next = at + 1;
+  while (next < lines.length && !lines[next]!.trim().startsWith(mark)) {
+    const line = lines[next++]!;
+    const spaces = line.search(/\S|$/);
+    body.push(line.slice(Math.min(before, spaces)));
+  }
+  return { text: body.join("\n"), next: next + 1 };
+}
+
+const Code = ({ text }: { text: string }) => (
+  <pre>
+    <code>{text}</code>
+  </pre>
+);
+
 function blocks(text: string): ReactNode[] {
   const lines = text.split("\n");
   const out: ReactNode[] = [];
@@ -113,18 +133,10 @@ function blocks(text: string): ReactNode[] {
       i++;
       continue;
     }
-    // Fenced code.
-    const fence = FENCE.exec(line);
-    if (fence) {
-      const body: string[] = [];
-      i++;
-      while (i < lines.length && !lines[i]!.trim().startsWith(fence[1]!)) body.push(lines[i++]!);
-      i++;
-      out.push(
-        <pre key={key++}>
-          <code>{body.join("\n")}</code>
-        </pre>,
-      );
+    if (FENCE.test(line)) {
+      const code = fenced(lines, i);
+      i = code.next;
+      out.push(<Code key={key++} text={code.text} />);
       continue;
     }
     const heading = HEADING.exec(line);
@@ -181,11 +193,19 @@ function blocks(text: string): ReactNode[] {
       while (i < lines.length) {
         const m = LIST.exec(lines[i]!);
         if (m) {
-          items.push({ indent: m[1]!.replace(/\t/g, "  ").length, ...(/\d/.test(m[2]!) && { number: parseInt(m[2]!, 10) }), text: m[3]! });
+          items.push({ indent: m[1]!.replace(/\t/g, "  ").length, ...(/\d/.test(m[2]!) && { number: parseInt(m[2]!, 10) }), parts: [m[3]!] });
           i++;
+        } else if (/^\s{2}/.test(lines[i]!) && FENCE.test(lines[i]!)) {
+          // Code under the item above: a box of its own in it, so the list goes on with its numbers.
+          const code = fenced(lines, i);
+          i = code.next;
+          items[items.length - 1]!.parts.push({ code: code.text });
         } else if (lines[i]!.trim() && /^\s{2,}/.test(lines[i]!) && items.length > 0) {
           // A wrapped line of the item above.
-          items[items.length - 1]!.text += `\n${lines[i]!.trim()}`;
+          const { parts } = items[items.length - 1]!;
+          const last = parts.at(-1);
+          if (typeof last === "string") parts[parts.length - 1] = `${last}\n${lines[i]!.trim()}`;
+          else parts.push(lines[i]!.trim());
           i++;
         } else break;
       }
@@ -224,7 +244,8 @@ interface Item {
   indent: number;
   /** As it was written, in a numbered list. */
   number?: number;
-  text: string;
+  /** Its words, and the code between them. */
+  parts: Array<string | { code: string }>;
 }
 
 /** Nested lists by indentation. */
@@ -240,7 +261,7 @@ function list(items: Item[]): ReactNode {
     while (n < items.length && items[n]!.indent > base) children.push(items[n++]!);
     nodes.push(
       <li key={nodes.length}>
-        {withBreaks(item.text.split("\n"))}
+        {item.parts.map((p, k) => (typeof p === "string" ? <Fragment key={k}>{withBreaks(p.split("\n"))}</Fragment> : <Code key={k} text={p.code} />))}
         {children.length > 0 && list(children)}
       </li>,
     );
