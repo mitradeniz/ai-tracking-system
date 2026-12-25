@@ -341,6 +341,8 @@ private fun noticeText(say: Say) = when (say) {
     Say.Elsewhere -> Res.string.say_elsewhere
     Say.Refused -> Res.string.say_refused
     Say.Strong -> Res.string.say_strong
+    Say.MacAsks -> Res.string.say_mac_asks
+    Say.MacRefused -> Res.string.say_mac_refused
     Say.NotConfirmed -> Res.string.say_not_confirmed
     Say.NoFingerKey -> Res.string.say_no_finger_key
     Say.TooSlow -> Res.string.say_too_slow

@@ -9,7 +9,8 @@ import { ProjectFileSchema, serializeProject } from "@aitrack/core";
 import { startServer, type RunningServer } from "../src/index.ts";
 import type { DetectedProvider } from "../src/runners/env.ts";
 import { clearAutoModeCache, helpHasAutoMode, parseAgyModels, parseCodexModels, parseCopilotModels, parseCursorModels } from "../src/runners/env.ts";
-import { claudeMemoryDir, conversationUsage, OPENED_AGAIN, runnerPreamble, runUsage, watchesInBackground } from "../src/runners/runs.ts";
+import { TerminalControl, type Allowed } from "../src/runners/control.ts";
+import { AUTOMATION_ASKS, AUTOMATION_REFUSED, claudeMemoryDir, conversationUsage, OPENED_AGAIN, runnerPreamble, runUsage, watchesInBackground } from "../src/runners/runs.ts";
 import { idleNotice, normalizeHook, watchOf } from "../src/runners/hooks.ts";
 import { normalizeRunner, RunnerStore } from "../src/runners/store.ts";
 import { sweepTempFiles, writeFileAtomic } from "../src/store.ts";
@@ -3438,6 +3439,49 @@ describe("Terminal runs (computer use)", () => {
     const refused = await call("POST", `/api/projects/${key}/agents/b/window/show`, {});
     expect(refused.status).toBe(403);
     expect(refused.json.error).toMatch(/^macOS does not let the app control the terminal app/);
+  });
+
+  it("has macOS ask when a chat gets Terminal windows, and says in the app what waits or was refused", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    let says: Allowed = "asks";
+    const asked: string[] = [];
+    let answer: () => void = () => undefined;
+    const box = () => new Promise<void>((r) => (answer = r));
+    const control = new TerminalControl(
+      () => undefined,
+      { look: async () => says, ask: (b) => (asked.push(b), box()), open: async () => undefined },
+      { answer: 50, opens: 5, look: 20, lookMost: 50 },
+    );
+    running.runs.control = control;
+    try {
+      await setRunner("b", { provider: "claude", access: "full" });
+      expect(asked).toEqual([]);
+      await setRunner("b", { provider: "claude", access: "full", terminal: true });
+      const state = async () => (await call("GET", `/api/projects/${key}/runners`)).json.control;
+      await vi.waitFor(async () => expect(await state()).toEqual({ b: "asking" }));
+      expect(asked).toEqual(["com.apple.Terminal"]);
+      // Saved again: chosen already.
+      await setRunner("b", { provider: "claude", access: "edit", terminal: true });
+      expect(asked).toHaveLength(1);
+      await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      await fakeRelay(opened[0]!.file);
+      running.runs.ttyOf = async () => "/dev/ttys009";
+      running.runs.showWindowIn = async () => "shown";
+      const show = () => call("POST", `/api/projects/${key}/agents/b/window/show`, {});
+      const waits = await show();
+      expect([waits.status, waits.json.error]).toEqual([409, AUTOMATION_ASKS]);
+      says = "refused";
+      answer();
+      const refused = await show();
+      expect([refused.status, refused.json.error]).toEqual([403, AUTOMATION_REFUSED]);
+      expect(await state()).toEqual({ b: "refused" });
+      says = "yes";
+      expect((await show()).json).toEqual({ shown: "shown" });
+      expect(await state()).toBeUndefined();
+    } finally {
+      control.close();
+      running.runs.control = null;
+    }
   });
 
   it("asks Terminal or iTerm2 for the tab on a tty, and only brings another terminal app to the front", async () => {

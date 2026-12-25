@@ -229,6 +229,7 @@ export function localError(message: string, t: T): string {
   if (message.startsWith("The tracker answers only to the app's control token")) return t("err_noToken");
   if (DEEPSEEK_NO_KEY.test(message)) return t("err_deepseekKey");
   if (message.startsWith("macOS does not let the app control the terminal app.")) return t("err_automation");
+  if (message.startsWith("macOS asks on this computer's screen whether the app may control")) return t("err_automationAsks");
   if (message.startsWith("Its window was not found in the terminal app")) return t("err_windowGone");
   if (message === "This chat has no open Terminal window.") return t("err_noWindow");
   if (message.startsWith("This is not the question the chat's Terminal window asks now")) return t("err_notWindowCard");
@@ -896,11 +897,12 @@ export function managerTalks(state: Pick<ManagerState, "log" | "queued">): Talk[
   return talks;
 }
 
-/** What to know of a chat's Terminal windows before closing one: it looks frozen, or its session has ended and it still stands. */
+/** What to know of a chat's Terminal windows before closing one: it looks frozen, or its session has ended and it still stands. And why it cannot be brought to the front. */
 export function windowNotes(model: Model, agentId: string, t: T): string[] {
   const stuck = model.runners?.windows?.some((w) => w.agent === agentId && w.stuck);
   const left = (model.runners?.left ?? []).filter((l) => l.agent === agentId);
-  return [...(stuck ? [t("win_stuck")] : []), ...left.map((l) => t(l.used ? "win_leftUsed" : "win_left", { task: l.task }))];
+  const control = model.runners?.control?.[agentId];
+  return [...(control ? [t(control === "asking" ? "err_automationAsks" : "err_automation")] : []), ...(stuck ? [t("win_stuck")] : []), ...left.map((l) => t(l.used ? "win_leftUsed" : "win_left", { task: l.task }))];
 }
 
 /** The open Terminal window a task runs in, if any. */

@@ -8,6 +8,7 @@ import { closeDataFolder } from "./private.ts";
 import type { DetectedProvider } from "./runners/env.ts";
 import { ProjectGenerator } from "./runners/generate.ts";
 import { INFO_DIR, ProjectInfos, type ProjectInfosOptions } from "./project-info/index.ts";
+import { TerminalControl } from "./runners/control.ts";
 import { RunManager } from "./runners/runs.ts";
 import { RunnerStore } from "./runners/store.ts";
 import { Supervisor } from "./runners/supervisor.ts";
@@ -61,6 +62,11 @@ export interface StartOptions {
    * this file) and move them there from the data folder. The desktop app does. Default: a file.
    */
   keychain?: boolean | string;
+  /**
+   * A person uses this app on this Mac: macOS may ask them whether it may control the terminal app. The desktop app and
+   * `aitrack serve` say so. Default: false, so that nothing else (a test) has a box come up on the screen.
+   */
+  asksMac?: boolean;
   /** A manager look that writes nothing for this long is stopped (tests: short). */
   managerQuietMs?: number;
   managerGraceMs?: number;
@@ -116,6 +122,12 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const chatKey = await ensureChatKey(dataDir);
   manager.chats = { tell: await writeTell(dataDir), keyFile: chatKeyFile(dataDir) };
   const runs = new RunManager(manager, new RunnerStore(dataDir), dataDir);
+
+  if (options.asksMac && process.platform === "darwin") {
+    runs.control = new TerminalControl(() => {
+      for (const key of manager.keys()) runs.emit("runners", { key });
+    });
+  }
 
   const generator = new ProjectGenerator();
   const supervisor = new Supervisor(manager, runs, generator, dataDir, {

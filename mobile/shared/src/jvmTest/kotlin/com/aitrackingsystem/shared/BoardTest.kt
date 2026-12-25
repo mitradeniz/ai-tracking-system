@@ -177,6 +177,8 @@ class BoardTest {
         }
         assertTrue(said.getValue("done").ok)
         assertEquals(Notice(Say.Gone), refusal(said.getValue("the question is not there any more")))
+        assertEquals(Notice(Say.MacAsks), refusal(said.getValue("macOS asks the person at the computer first"), "task.show"))
+        assertEquals(Notice(Say.MacRefused), refusal(said.getValue("macOS was told not to allow it"), "task.show"))
         assertEquals(Notice(Say.Failed, "the moon is full"), refusal(said.getValue("a reason from a later version")))
     }
 

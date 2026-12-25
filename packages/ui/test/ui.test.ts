@@ -10,6 +10,7 @@ import { Markdown, plainLine, splitReport } from "../src/components/Markdown.tsx
 import { tasksWithPerson } from "../src/components/PersonControl.tsx";
 import { asksWhileWatching, computeBoard, lastQuestion, PHONE_REPLY, ProjectFileSchema, serializeBoard, WINDOW_ASKS, type TaskIssue, type TaskSnapshot, type TrackEvent } from "@aitrack/core";
 import { waitingNow, type BoardState } from "../../server/src/cloud/board.ts";
+import { AUTOMATION_ASKS, AUTOMATION_REFUSED } from "../../server/src/runners/runs.ts";
 import { ApiError, type CloudDevice, type CloudView, type RunSummary } from "../src/api.ts";
 import { I18nContext, translator, type Lang } from "../src/i18n.ts";
 import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, formatTime, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model, waitNote, windowNotes } from "../src/model.ts";
@@ -29,6 +30,12 @@ describe("a chat's Terminal window on the board", () => {
       for (const quiet of [window, { ...window, busy: false }, { ...window, question: "Which one?" }, { ...window, watching: "CI" }]) expect(notes({ windows: [quiet] })).toEqual([]);
       expect(notes({ windows: [], left: [{ agent: "b", task: "T3" }, { agent: "b", task: "T4", used: true }, { agent: "a", task: "T1" }] })).toEqual([t("win_left", { task: "T3" }), t("win_leftUsed", { task: "T4" })]);
       expect(windowNotes({} as Parameters<typeof windowNotes>[0], "b", t)).toEqual([]);
+      // macOS has not let the app control the terminal app: why, and what to do, as the button says it.
+      expect(notes({ control: { b: "asking" } })).toEqual([localError(AUTOMATION_ASKS, t)]);
+      expect(notes({ control: { b: "refused" } })).toEqual([localError(AUTOMATION_REFUSED, t)]);
+      expect(notes({ control: { a: "asking" } })).toEqual([]);
+      expect(localError(AUTOMATION_ASKS, t)).toBe(t("err_automationAsks"));
+      expect(localError(AUTOMATION_REFUSED, t)).toBe(t("err_automation"));
     }
     expect(translator("tr")("win_leftUsed", { task: "T4" })).toMatch(/^T4 görevinin Terminal penceresi bitti ama hâlâ açık\. Şimdi kapatma/);
   });

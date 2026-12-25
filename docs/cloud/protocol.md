@@ -351,6 +351,10 @@ answers `elsewhere` and does nothing.
   is `invalid`.
 
 **`task.show`** is for the window that is open on this task; `gone` when there is none (any more).
+On a Mac it needs the person's permission for the app to control the terminal app, which macOS asks for once, on the computer's
+screen. The computer does not wait for that: after a few seconds the result is `macAsks` (nobody has answered yet; the window still
+comes to the front if they allow it soon), and `macRefused` when it was refused. Only the person can give it, at the computer: no
+command does.
 
 **`task.later`**: `at` is a time with its offset (ISO 8601), in the future and at most 366 days ahead. Not for a
 task a chat is at work on (`busy`), nor for one that is finished (`gone`). A time that has passed is `invalid`.
@@ -368,14 +372,15 @@ one to be done before it checks the next. What they do then goes on side by side
 - What is about a task or a chat (`task.*`, `access.set`) waits for what came before it about the same task or chat, so the answers
   of a task keep their order. A task begins with the access that was set before it.
 - What is for the manager (`manager.*`) goes one after the other, images that are asked for (`manager.image`) in a row of their own.
-- `task.show` holds up nothing but another one for the same task: macOS may ask the person at the computer first, and it waits for that.
+- `task.show` holds up nothing but another one for the same task.
 
 A command that waited is checked once more when its turn comes: its time, whether its sender is still trusted, and the policy. One
 that is too late by then is refused and not done.
 
 **Results.** `code` says why a command was not done, for the phone to say in its own language (`detail` is
 English): `gone`, `busy`, `elsewhere`, `refused` (this computer does not take it), `strong` (it needs a key
-that asks for the person), `invalid` (a command or arguments it does not know), and for [`project.refresh`](#info) alone
+that asks for the person), `invalid` (a command or arguments it does not know), for `task.show` alone `macAsks` and `macRefused`
+(above), and for [`project.refresh`](#info) alone
 `noFolder`, `tooWide`, `slow`, `failed`. An unknown code, or none: the phone shows `detail`.
 
 A result that does not reach the hub is sent again by itself, like all else ([below](#http-api-prefix-v1)), never the

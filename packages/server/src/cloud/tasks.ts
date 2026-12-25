@@ -21,7 +21,7 @@ import {
   type TaskView,
 } from "@aitrack/core";
 import { HttpError, type ProjectManager } from "../manager.ts";
-import type { PersonKey, RunManager } from "../runners/runs.ts";
+import { ControlError, type PersonKey, type RunManager } from "../runners/runs.ts";
 import { asRemoteMessage } from "../runners/terminal.ts";
 import { Lanes } from "./lanes.ts";
 import { asksForRight, atWorkOn, canStart, chatBusy, inWindow, notForManager, runsElsewhere, takesReply, waitingNow, type BoardState } from "./board.ts";
@@ -247,6 +247,8 @@ export function taskActions({ manager, runs, state, changed, limit }: App): Task
       const agent = chatOf(view);
       if (runs.terminals.of(key, agent)?.task !== task) throw new Refusal("gone", `${task} has no open Terminal window`);
       await runs.showWindow(key, agent).catch((e) => {
+        // The phone says why, and what to do at the computer.
+        if (e instanceof ControlError) throw new Refusal(e.why === "asking" ? "macAsks" : "macRefused", e.message);
         throw coded(e, { 404: "gone" });
       });
       return `the window of ${agent} is in front`;

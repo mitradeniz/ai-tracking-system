@@ -327,6 +327,8 @@ export interface RunnerState {
   }>;
   /** Windows whose session has ended and that are still on the screen. "used": closing one now could end a chat at work. */
   left?: Array<{ agent: string; task: string; used?: true }>;
+  /** Chats whose window cannot be brought to the front: macOS still asks the person at this Mac, or they said no. */
+  control?: Record<string, "asking" | "refused">;
 }
 
 export type LeadRole = "first" | "backup" | "never";
