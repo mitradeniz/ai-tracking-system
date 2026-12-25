@@ -335,7 +335,7 @@ private fun Card(part: RingPart, t: BoardTask, asks: Waiting?, open: (BoardTask)
             Text(t.id, color = ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
         Text(t.title, color = c.strong, fontWeight = FontWeight.Medium)
-        val more = asks?.question ?: t.reason?.let { reasonText(it) }
+        val more = (asks?.question ?: t.reason?.let { reasonText(it) })?.let { asks.line(it) }
         more?.let { Text(it, maxLines = 4, overflow = TextOverflow.Ellipsis) }
         if (part == RingPart.You) {
             // Some can only be answered at the computer; what then is to be done stands on the task's page.

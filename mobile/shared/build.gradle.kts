@@ -40,6 +40,8 @@ kotlin {
         }
         jvmTest.dependencies {
             implementation(libs.kotlin.test)
+            // Time that does not depend on how busy the computer is.
+            implementation(libs.kotlinx.coroutines.test)
         }
         androidMain.dependencies {
             implementation(libs.ktor.client.okhttp)

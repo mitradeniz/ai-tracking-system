@@ -91,6 +91,19 @@ class MarksTest {
         assertEquals(p(Span("after")), t[1])
     }
 
+    @Test
+    fun onOneLineOnlyTheWordsAreLeft() {
+        for ((written, line) in listOf(
+            "Red **or** `blue.css`?" to "Red or blue.css?",
+            "## Now\n- **T-1** needs `npm ci`\n  first\n1. yes\n> [here](https://a.b)" to "Now T-1 needs npm ci first yes here",
+            "| Task | State |\n|---|---|\n| **A** | done |\n\n---\n```sh\nnpm  test\n```" to "Task State A done npm test",
+            "Cut in **the for…" to "Cut in the for…",
+            "2 * 3 * 4 and a_b_c" to "2 * 3 * 4 and a_b_c",
+            " Plain\r\nwords " to "Plain words",
+            "***" to "***", "" to "",
+        )) assertEquals(line, plainLine(written), written)
+    }
+
     /** Whatever comes, it ends, soon, and no word is lost. */
     @Test
     fun anyTextEnds() {

@@ -78,6 +78,36 @@ class TaskWordsTest {
         assertFalse(screen(t = task.copy(reason = "Waiting for your reply.")).texts().any { "**" in it })
     }
 
+    /** Its two ways on: beside each other, or one below the other where both do not fit. Neither gives up its room to the other. */
+    private fun card(width: Int, below: (Look, Boolean) -> Boolean, most: Int) {
+        val (back, open) = "Yöneticiye bırak" to "Göreve git"
+        val t = task.copy(can = setOf("task.handBack"))
+        val w = Waiting("w", "T-1", WaitingKind.Decision, "a", 0, "Kırmızı mı?")
+        val view = ProjectView("site", "Landing page", BoardDoc(tasks = listOf(t), waiting = listOf(w)), on = true)
+        val state = UiState(UiState.Stage.Ready, projects = listOf(view), link = Link.Live)
+        val desk = Desk(noPhone(), mutableStateMapOf(), MainScope(), {}, { _, _ -> }, {})
+        for (look in Look.entries) for (large in listOf(false, true)) {
+            val shown = @androidx.compose.runtime.Composable { Scrolling { WaitingCard(view, w, state, desk) } }
+            val s = Screen(look) { if (large) Large(shown) else shown() }
+            val (a, b) = s.button(back).boundsInRoot to s.button(open).boundsInRoot
+            assertTrue(if (below(look, large)) b.top >= a.bottom else b.top == a.top && b.left >= a.right, "$look, large: $large: $a $b")
+            assertEquals(listOf(1), s.lines(open), "$look, large: $large")
+            assertTrue(s.lines(back).single() <= if (large) most else 1, "$look, large: $large: ${s.lines(back)}")
+            s.fits(width)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "tr-w411dp-h2400dp-mdpi")
+    fun theCardsTwoButtonsStandBelowEachOtherInLargeType() = card(411, { _, large -> large }, most = 1)
+
+    /** Holo's letters are wide: there it is so in normal type too. The longer one alone may take two lines, one for each word. */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "tr-w320dp-h2400dp-mdpi")
+    fun norAreTheyBrokenOnTheNarrowestPhone() = card(320, { _, _ -> true }, most = 2)
+
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Config(qualifiers = "en-w320dp-h4000dp-mdpi")

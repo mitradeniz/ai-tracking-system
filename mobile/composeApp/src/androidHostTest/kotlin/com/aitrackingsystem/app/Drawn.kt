@@ -85,6 +85,10 @@ internal class Screen(look: Look, content: @Composable () -> Unit) {
         settle()
     }
 
+    /** In how many lines each text with these words stands. Only with GraphicsMode.NATIVE as on a phone. */
+    fun lines(text: String): List<Int> = nodes().filter { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text } }
+        .map { n -> mutableListOf<TextLayoutResult>().also { n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(it) }.single().lineCount }
+
     /** No text goes over the edge, or is wider than its place. Only with GraphicsMode.NATIVE are the letters as wide as they are. */
     fun fits(width: Int) {
         for (n in nodes()) {
