@@ -183,7 +183,8 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
             when (here) {
                 Place.Home -> HomeScreen(state, desk) { given.alerts?.let { a -> AskAlerts(a, settings) { go(Place.Settings) } } }
                 Place.Projects -> ProjectsScreen(state, desk)
-                Place.Project -> if (project != null) page(project) else ProjectsScreen(state, desk)
+                // One that was opened and is gone does not leave its place to another project.
+                Place.Project -> if (project != null && (state.selected == null || project.id == state.selected)) page(project) else ProjectsScreen(state, desk)
                 // A task that is no longer on the board leaves its place to the board.
                 Place.Task -> project?.board?.tasks?.find { it.id == task }.let { t ->
                     if (project == null) ProjectsScreen(state, desk) else if (t == null) page(project) else key(t.id) { TaskScreen(project, t, state, desk) }
@@ -291,6 +292,7 @@ private fun askedText(action: String) = when (action) {
     "manager.stop" -> Res.string.asked_stop_look
     "device.find", "device.in" -> Res.string.device_add
     "device.out" -> Res.string.asked_device_out
+    "project.out" -> Res.string.project_remove
     "key.make" -> Res.string.strong_make
     "key.off" -> Res.string.strong_turn_off
     else -> Res.string.asked_other
@@ -349,6 +351,9 @@ private fun noticeText(say: Say) = when (say) {
     Say.NoSuchDevice -> Res.string.say_no_such_device
     Say.DeviceIn -> Res.string.say_device_in
     Say.DeviceOut -> Res.string.say_device_out
+    Say.ProjectOut -> Res.string.say_project_out
+    Say.ProjectShared -> Res.string.say_project_shared
+    Say.HubOld -> Res.string.say_hub_old
     Say.Invalid -> Res.string.say_invalid
     Say.Failed -> Res.string.say_failed
 }

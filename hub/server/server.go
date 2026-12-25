@@ -321,6 +321,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/devices/revoke", s.authed(s.revoke))
 	mux.HandleFunc("GET /v1/projects", s.authed(s.listProjects))
 	mux.HandleFunc("PUT /v1/projects/{project}", s.authed(s.putProject))
+	mux.HandleFunc("POST /v1/projects/remove", s.authed(s.removeProject))
 	mux.HandleFunc("POST /v1/projects/{project}/events", s.authed(s.postEvents))
 	mux.HandleFunc("GET /v1/projects/{project}/events", s.authed(s.getEvents))
 	mux.HandleFunc("GET /v1/projects/{project}/docs/{name}", s.authed(s.getDoc))
@@ -899,7 +900,7 @@ func (s *Server) mayChange(w http.ResponseWriter, r *http.Request, kid, what str
 		return true
 	}
 	s.auditOften(r, kid, what+" refused: not a computer, and its key does not ask for the person", nil)
-	fail(w, http.StatusForbidden, "only a computer, or a key that asks for the person (Face ID, fingerprint), can approve or revoke other devices")
+	fail(w, http.StatusForbidden, "only a computer, or a key that asks for the person (Face ID, fingerprint), can approve or revoke other devices, or remove a project")
 	return false
 }
 
@@ -1118,6 +1119,80 @@ func (s *Server) putProject(w http.ResponseWriter, r *http.Request, kid string) 
 		s.audit(r, kid, "created a project", map[string]any{"project": id})
 	}
 	send(w, status, map[string]any{"project": p})
+}
+
+// removeProject deletes a project that no computer shares any more. As with taking a device out, a session is not
+// enough: it is signed for this alone, by a computer or a key that asks for the person, and for this hub.
+func (s *Server) removeProject(w http.ResponseWriter, r *http.Request, kid string) {
+	var req struct {
+		Envelope envelope.Envelope `json:"envelope"`
+	}
+	if !s.readBody(w, r, maxBody, &req) {
+		return
+	}
+	if req.Envelope.Kid != kid {
+		fail(w, http.StatusForbidden, "sign with this device's own key")
+		return
+	}
+	if !s.mayChange(w, r, kid, "removal of a project") {
+		return
+	}
+	p, err := envelope.Verify(req.Envelope, s.store.ActiveKey, envelope.Options{Aud: s.cfg.HubID, Types: []string{envelope.TypeRemove}, Now: s.now(), Seen: s.cmdSeen})
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var body struct {
+		Project string `json:"project"`
+	}
+	if err := json.Unmarshal(p.Body, &body); err != nil {
+		fail(w, http.StatusBadRequest, "malformed removal")
+		return
+	}
+	id := body.Project
+	shared := func(by []string) {
+		s.auditOften(r, kid, "removal of a project refused: it is still shared", map[string]any{"project": id})
+		send(w, http.StatusConflict, map[string]any{"error": "a computer still shares this project", "computers": by})
+	}
+	if by := s.managerOf(id); by != "" && by != kid {
+		shared([]string{by})
+		return
+	}
+	by, left, err := s.store.RemoveProject(id, kid)
+	switch {
+	case errors.Is(err, errShared):
+		shared(by)
+		return
+	case errors.Is(err, errNotFound):
+		fail(w, http.StatusNotFound, "unknown project")
+		return
+	case errors.Is(err, errInactive):
+		fail(w, http.StatusUnauthorized, err.Error())
+		return
+	case err != nil:
+		fail(w, http.StatusInternalServerError, "could not save")
+		return
+	}
+	if left != nil {
+		s.log.Printf("project %s is removed, but not all of its files could be deleted: %v", id, left)
+	}
+	s.audit(r, kid, "removed a project", map[string]any{"project": id})
+	s.broadcast("", event{name: "project", data: map[string]any{"project": id, "state": "removed"}})
+	send(w, http.StatusOK, map[string]any{"project": id, "state": "removed"})
+}
+
+// managerOf: the device that is in and holds a project's lead lease now; "" when nobody does.
+func (s *Server) managerOf(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.leases[id+"/lead"]
+	if l == nil || l.Holder == "" || l.Until < s.now().UnixMilli() {
+		return ""
+	}
+	if _, in := s.store.ActiveKey(l.Holder); !in {
+		return ""
+	}
+	return l.Holder
 }
 
 func (s *Server) postEvents(w http.ResponseWriter, r *http.Request, kid string) {

@@ -821,6 +821,8 @@ export const api = {
   /** The projects on the hub that are not on this computer. */
   hubProjects: () => request<{ projects: HubProject[] }>("GET", "/api/cloud/projects").then((r) => r.projects),
   openHubProject: (id: string, folder: string) => request<ProjectSummary>("POST", "/api/cloud/projects/open", { id, folder }),
+  /** Deletes one of them on the hub, for all devices. */
+  removeHubProject: (id: string) => request<{ ok: true }>("POST", "/api/cloud/projects/remove", { id }),
   cloudSettings: (patch: { enabled?: boolean; lead?: LeadRole; access?: AccessLevel; main?: boolean }) => request<CloudView>("POST", "/api/cloud/settings", patch),
   // The manager: a CLI that answers waiting chats and keeps the plan up to date while the person is away.
   saveManager: (key: string, patch: Partial<ManagerSettings>) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager`, patch),

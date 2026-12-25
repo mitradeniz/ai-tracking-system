@@ -256,6 +256,9 @@ export function localError(message: string, t: T): string {
   if (message.startsWith("This computer is not connected to the hub now")) return t("hub_offline");
   if (message.startsWith("This computer's policy.json cannot be read")) return t("hub_noPolicy");
   if (message.startsWith("This project cannot be opened here now") || message === "This project is on this computer already.") return t("hub_changed");
+  if (message.startsWith("The hub cannot remove projects yet")) return t("hub_tooOld");
+  const sharer = /^A computer still shares this project: ([\s\S]+)$/.exec(message);
+  if (sharer) return sharer[1] === "one that is not trusted here" ? t("hub_sharedUnknown") : t("hub_shared", { names: sharer[1]! });
   if (message.startsWith("Choose the project's code folder")) return t("hub_noFolder");
   const taken = /^(The project's file is in this folder already|Another file has this name already): ([\s\S]+)$/.exec(message);
   if (taken) return t(taken[1]!.startsWith("Another") ? "hub_nameTaken" : "hub_fileThere", { path: taken[2]! });

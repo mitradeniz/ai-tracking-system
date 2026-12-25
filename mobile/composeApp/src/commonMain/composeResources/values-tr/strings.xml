@@ -142,6 +142,12 @@
     <string name="project_no_board">Pano henüz gelmedi</string>
     <string name="project_talk">Yöneticiye yaz</string>
     <string name="project_stop_all">Bütün çalışanları durdur</string>
+    <string name="project_left">Bu projeyi artık hiçbir bilgisayar paylaşmıyor. Hub'da son kopyası durduğu için listede.</string>
+    <string name="project_hub_id">Hub'daki adı: %1$s.</string>
+    <string name="project_remove">Hub'dan kaldır</string>
+    <string name="project_remove_text">Hub'da bu proje için duran her şey silinir; bilgisayarlarının ve telefonlarının listesinden de kalkar: panosu, planı, geçmişi ve bekleyen görselleri. Bu geri alınamaz. Bilgisayarlarındaki proje dosyaları ve kod olduğu gibi kalır; proje dosyası artık hiçbir bilgisayarda yoksa plan da kaybolur.</string>
+    <string name="project_remove_yes">Evet, kalıcı olarak sil</string>
+    <string name="project_remove_computer">Bilgisayarından kaldırılır: Ayarlar → Bulut → Öteki bilgisayarlardaki projeler. Parmak izi anahtarıyla buradan da yapabilirsin.</string>
     <string name="info_title">Proje bilgileri</string>
     <string name="info_updated">Son güncelleme: %1$s</string>
     <string name="info_updated_by">Son güncelleme: %1$s, %2$s</string>
@@ -550,6 +556,8 @@
     <string name="finger_take_out_computer">Bilgisayarı kaldır</string>
     <string name="finger_take_out_unknown">Bilinmeyen cihazı kaldır</string>
     <string name="finger_unknown">Bu telefon onun yalnız kodunu biliyor.</string>
+    <string name="finger_remove_project">Projeyi hub'dan sil</string>
+    <string name="finger_remove_project_text">Bütün cihazlar için. Geri alınamaz.</string>
     <string name="finger_read">Tamamını az önceki sayfada okudun.</string>
     <string name="finger_turn_off">Parmak izi anahtarını kapat</string>
     <string name="finger_message">Yöneticiye mesaj</string>
@@ -567,4 +575,7 @@
     <string name="say_no_such_device">Bu kodla bekleyen bir cihaz yok. Kaydının süresi on dakika sonra dolmuş olabilir. Bekleyen bilgisayarda Yeniden kaydol'a bas; bekleyen telefonda bekleme ekranını aç ve bir dakika bekle. Sonra kodu yeniden karşılaştır. Orada da aynıysa ve yine bulunamıyorsa hiçbir şeyi onaylama: hub onun yerine başka bir cihaz gösteriyor.</string>
     <string name="say_device_in">Onaylandı.</string>
     <string name="say_device_out">Kaldırıldı.</string>
+    <string name="say_project_out">Hub'dan kaldırıldı.</string>
+    <string name="say_project_shared">Hiçbir şey kaldırılmadı: hub'ın kabul ettiği bir bilgisayarda bu proje hâlâ var. Projeyi o bilgisayarda listeden çıkarıp hub'dan oradan kaldır ya da önce o bilgisayarı kaldır.</string>
+    <string name="say_hub_old">Hiçbir şey kaldırılmadı: hub'ın sürümü eski, bunu henüz yapamıyor. Hub'ı güncelle, sonra yeniden dene.</string>
 </resources>

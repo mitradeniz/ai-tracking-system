@@ -52,6 +52,7 @@ import com.aitrackingsystem.shared.accessKey
 import com.aitrackingsystem.shared.busyKey
 import com.aitrackingsystem.shared.called
 import com.aitrackingsystem.shared.confirm
+import com.aitrackingsystem.shared.confirmRemoval
 import com.aitrackingsystem.shared.epochMs
 import com.aitrackingsystem.shared.nowMillis
 import com.aitrackingsystem.shared.readBoard
@@ -283,6 +284,8 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
     override suspend fun findDevice(code: String): Newcomer? = Newcomer("c", "MacBook", if (code.startsWith("1") || code.startsWith("2")) "node" else "app", code.startsWith("2") || code.startsWith("3"), Jwk(x = "", y = ""), "9DQS-V2JK-7MXA-T8WE").also { play(STRONG_KEY, null) }
     override suspend fun letIn(device: Newcomer) = confirmed(device.confirm()) && play(STRONG_KEY, Say.DeviceIn, Earlier("device.in", device.name, null, nowMillis())) { it.copy(devices = it.devices + DeviceView(device.kid, device.name, device.code, device.computer, device.strong)) }
     override suspend fun takeOut(device: DeviceView) = confirmed(device.confirm()) && play(STRONG_KEY, Say.DeviceOut, Earlier("device.out", device.name, null, nowMillis())) { it.copy(devices = it.devices - device - device.along.toSet()) }
+
+    override suspend fun removeProject(project: String) = confirmed(state.value.projects.first { it.id == project }.confirmRemoval()) && play(STRONG_KEY, Say.ProjectOut, of("project.out", project)) { s -> s.copy(projects = s.projects.filter { it.id != project }) }
 
     override suspend fun leave(hereOnly: Boolean) = false
     override fun register(url: String, name: String, computerCode: String) = Unit

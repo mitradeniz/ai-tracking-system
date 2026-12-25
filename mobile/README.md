@@ -44,7 +44,7 @@ What it does now:
   and starts again with a new code. When the hub cannot be told nothing is removed, unless you choose to delete
   on the phone only; the computer then still lists it. A phone that was removed on the computer does the same.
 - **The fingerprint key** (Settings, Android): a second key for giving a chat a right, for changing its access, for approving and removing
-  devices, and for a message to the manager when you choose so. It asks for a fingerprint each time; the dialog says what
+  devices, for removing a project from the hub that no computer shares any more (on the project's page), and for a message to the manager when you choose so. It asks for a fingerprint each time; the dialog says what
   is confirmed. It is approved on the computer with a code of its own and the box "asks for Face ID or a fingerprint". A phone
   without a safe enough sensor says what
   cannot be done there. The dialog names the project, the chat, the sort of right and the answer, or the device and what

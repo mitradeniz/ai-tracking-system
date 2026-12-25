@@ -6,7 +6,7 @@
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
-import { ACCESS_LEVELS, deviceCode, encKeyOf, parseDeviceCode, type AccessLevel, type DeviceKind } from "@aitrack/core";
+import { ACCESS_LEVELS, deviceCode, encKeyOf, parseDeviceCode, PROJECT_ID, type AccessLevel, type DeviceKind } from "@aitrack/core";
 import { HttpError } from "../manager.ts";
 import { readHere } from "./here.ts";
 import { lastRole, LEAD_ROLES, type LeadRole } from "./lead.ts";
@@ -137,6 +137,30 @@ export class CloudAdmin {
   /** Opens one of them in a code folder ("add": puts its file in the list). */
   async openHere<T>(id: string, folder: string, add: (file: string) => Promise<T>): Promise<T> {
     return openElsewhere(this.running(), id, folder, add);
+  }
+
+  /**
+   * Deletes a project on the hub that no computer shares any more, for all devices. Not one that is open here; whether
+   * another computer still has it is the hub's to say, and it is named by its name in the list here.
+   */
+  async removeElsewhere(id: string): Promise<void> {
+    if (!PROJECT_ID.test(id)) throw new HttpError(400, "That is not a project's id.");
+    if ((await this.running().here()).includes(id)) throw new HttpError(409, "This project is on this computer already.");
+    const c = await this.client();
+    await this.hub(async () => {
+      try {
+        await c.removeProject(id);
+      } catch (e) {
+        if (!(e instanceof HubError)) throw e;
+        // Another device was first: it is gone, as the person wants it.
+        if (e.status === 404 && e.message === "unknown project") return;
+        if (e.status === 404 || e.status === 405) throw new HttpError(409, "The hub cannot remove projects yet: it has to be updated.");
+        if (e.status !== 409) throw e;
+        const trust = await this.trust();
+        const names = e.computers.flatMap((kid) => trust.get(String(kid))?.name ?? []);
+        throw new HttpError(409, `A computer still shares this project: ${names.join(", ") || "one that is not trusted here"}`);
+      }
+    });
   }
 
   private running(): Elsewhere {

@@ -71,6 +71,9 @@ interface Phone {
     suspend fun letIn(device: Newcomer): Boolean
     suspend fun takeOut(device: DeviceView): Boolean
 
+    /** Deletes on the hub a project that no computer shares any more (UiState.left), for all devices: signed by the person. */
+    suspend fun removeProject(project: String): Boolean
+
     /** Stops everything in these projects. One that did not stop is named, whatever the others answered. */
     suspend fun stopAll(projects: List<String>): Boolean
 }

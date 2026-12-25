@@ -376,6 +376,8 @@ export class HubError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The ids of the computers it names in its answer. */
+    readonly computers: unknown[] = [],
   ) {
     super(message);
   }
@@ -504,13 +506,13 @@ export class HubClient {
         redirect: "error",
         signal,
       });
-      const json = (await heeding(signal, res.json()).catch(() => ({}))) as T & { error?: string };
+      const json = (await heeding(signal, res.json()).catch(() => ({}))) as T & { error?: string; computers?: unknown };
       if (res.status === 401 && auth && attempt === 0) {
         // Another request may have renewed it meanwhile: that session stays.
         if (this.token === token) this.token = null;
         continue;
       }
-      if (!res.ok) throw new HubError(res.status, json.error ?? `HTTP ${res.status}`);
+      if (!res.ok) throw new HubError(res.status, json.error ?? `HTTP ${res.status}`, Array.isArray(json.computers) ? json.computers : []);
       return json;
     }
     throw new HubError(401, "could not sign in");
@@ -558,6 +560,12 @@ export class HubClient {
     const envelope = await signEnvelope(this.key.sign, this.key.kid, newPayload("device.revoke", "*", { kid }, 60_000));
     // "revoked": all that went, those it had let in too.
     return this.call<{ revoked?: string[] }>("POST", "v1/devices/revoke", { envelope });
+  }
+
+  /** Deletes a project that no other computer shares, with all the hub has of it. Signed for this hub alone; the hub decides whether one still shares it. */
+  async removeProject(project: string) {
+    const envelope = await signEnvelope(this.key.sign, this.key.kid, newPayload("project.remove", this.config.hubId, { project }, 60_000));
+    return this.call("POST", "v1/projects/remove", { envelope });
   }
 
   /** The devices on the hub, each under the id its own key gives. */
@@ -896,6 +904,8 @@ interface Sent {
   of?: string[];
   /** How often all of them went again. */
   round?: number;
+  /** When the project they went to was made on the hub: one that is made again there has none of them. */
+  made?: number;
 }
 
 interface PushState {
@@ -916,9 +926,9 @@ export class EventPusher {
 
   /**
    * Sends what is new in one project's events file; returns how many the hub took. "readers": the other computers
-   * trusted here, and the id of the content key they were given.
+   * trusted here, and the id of the content key they were given. "made": when the project was made on the hub.
    */
-  async push(key: string, hubId: string, readers?: { of: string[]; key: string }): Promise<number> {
+  async push(key: string, hubId: string, readers?: { of: string[]; key: string }, made?: number): Promise<number> {
     const file = path.join(this.eventsDir, `${key}.jsonl`);
     if (!existsSync(file)) return 0;
     const state = await readJson<PushState>(this.files.state, {});
@@ -932,6 +942,8 @@ export class EventPusher {
     // A computer that is trusted since cannot open what was closed with an earlier key. It needs all of it, or it takes
     // what is done here for work to do: all goes again, under other ids, as the hub keeps what it has.
     const of = readers?.of ?? [];
+    // It was removed from the hub and is there again: nothing of what was sent before is.
+    if (made !== undefined && sent.made !== undefined && sent.made !== made) offset = 0;
     if (of.some((kid) => !sent.of?.includes(kid)) && offset > 0 && sent.key !== readers!.key) {
       offset = 0;
       sent.round = (sent.round ?? 0) + 1;
@@ -940,8 +952,9 @@ export class EventPusher {
       offsets[key] = lineOf[key] = sent.prev = 0;
       delete sent.key;
     }
-    if (of.join() !== (sent.of ?? []).join()) {
+    if (of.join() !== (sent.of ?? []).join() || (made !== undefined && sent.made !== made)) {
       sent.of = of;
+      if (made !== undefined) sent.made = made;
       await writeSecretJson(this.files.state, state);
     }
     if (size === offset) return 0;
@@ -1161,6 +1174,8 @@ export class CloudNode {
   private policyBroken = false;
   /** Projects the hub knows (it is told once per start). */
   private told = new Set<string>();
+  /** When each was made on the hub, as it said then. */
+  private readonly made = new Map<string, number>();
   /** What was published last per project and document: its revision and a hash of its body. */
   private published = new Map<string, { rev: number; hash: string }>();
   private lastSeq = 0;
@@ -1476,7 +1491,11 @@ export class CloudNode {
    */
   private async tell(hubId: string): Promise<void> {
     if (this.told.has(hubId)) return;
-    await this.client.call("PUT", `v1/projects/${hubId}`, { name: hubId });
+    const { project } = await this.client.call<{ project?: { createdAt?: unknown } }>("PUT", `v1/projects/${hubId}`, { name: hubId });
+    const made = Number.isSafeInteger(project?.createdAt) ? (project!.createdAt as number) : undefined;
+    // Another one than before: what was published in that one is not in this one.
+    if (this.made.get(hubId) !== made) for (const place of [...this.published.keys()]) if (place.startsWith(`${hubId}/`)) this.published.delete(place);
+    if (made !== undefined) this.made.set(hubId, made);
     await this.checkGiven(hubId);
     this.told.add(hubId);
   }
@@ -1984,7 +2003,7 @@ export class CloudNode {
           await this.attempt(`${p.hubId}/events`, async () => {
             await this.tell(p.hubId);
             // Another computer gets the key with the first look, not with the next event: it knows by then what it lacks.
-            await this.pusher.push(p.key, p.hubId, of.length ? { of, key: (await this.contentKey(p.hubId)).id } : undefined);
+            await this.pusher.push(p.key, p.hubId, of.length ? { of, key: (await this.contentKey(p.hubId)).id } : undefined, this.made.get(p.hubId));
           });
           // The plan only when there is another computer that has it too.
           if (!of.length || !this.plans) continue;
@@ -2212,6 +2231,13 @@ export class CloudNode {
       const holder = typeof value.holder === "string" && value.holder ? value.holder : undefined;
       this.lead.noted(String(value.project), holder);
       if (!holder) void this.leadTick();
+      return;
+    }
+    if (name === "project") {
+      // Removed from the hub: told anew when it is opened here again. One that is open here goes there again at once.
+      const id = String(value.project);
+      this.told.delete(id);
+      if (this.projects().own.some((p) => p.hubId === id)) void this.pushAll().then(() => this.publishAll());
       return;
     }
     if (name === "result") return this.answered(String(value.jti), value.record);

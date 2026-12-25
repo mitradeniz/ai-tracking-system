@@ -68,7 +68,7 @@ fun StrongPanel(key: StrongView, state: UiState, model: Phone) = Panel {
 
 /** A step that is asked once more where it stands. "text" is made only then: who goes with a device can be a long list, for each of many. */
 @Composable
-private fun Sure(name: String, text: @Composable () -> String, yes: String, free: Boolean, work: suspend () -> Boolean) {
+internal fun Sure(name: String, text: @Composable () -> String, yes: String, free: Boolean, work: suspend () -> Boolean) {
     var asking by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val bad = Look.current.colors.bad

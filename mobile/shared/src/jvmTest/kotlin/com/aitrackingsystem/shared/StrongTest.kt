@@ -129,6 +129,10 @@ class StrongTest {
         val done = CopyOnWriteArrayList<JsonObject>()
         val signedAt = CopyOnWriteArrayList<Long>()
         val lasts = CopyOnWriteArrayList<Long>()
+        /** What it lists, the ones a computer still has something in, and for which hub each removal was signed. */
+        val projects = CopyOnWriteArrayList(listOf("landing-page"))
+        val shared = CopyOnWriteArrayList(listOf("landing-page"))
+        val removals = CopyOnWriteArrayList<String>()
         /** It says that a device is out, and keeps the signature to itself. */
         @Volatile var forgetsRevocations = false
         /** It keeps commands to itself, and says the last one's id for them. */
@@ -266,6 +270,15 @@ class StrongTest {
                         for (k in taken) devices.getValue(k).state = "revoked"
                         return ok(buildJsonObject { put("kid", kid); put("revoked", buildJsonArray { for (k in taken) add(k) }) })
                     }
+                    "POST projects/remove" -> {
+                        removals += text(p, "aud")
+                        if (!changes) return no(403, "needs a computer or a strong key")
+                        if (text(p, "typ") != "project.remove") return no(400, "wrong type")
+                        val id = text(b, "project")
+                        if (id !in projects) return no(404, "unknown project")
+                        if (id in shared) return no(409, "a computer still shares this project")
+                        projects -= id
+                    }
                     else -> return no(404, path)
                 }
                 return ok(buildJsonObject { put("ok", true) })
@@ -286,7 +299,8 @@ class StrongTest {
                         })
                     })
                 })
-                path == "GET projects" -> ok(Json.parseToJsonElement("""{"projects":[{"id":"landing-page","name":"x"}]}""").jsonObject)
+                path == "GET projects" -> ok(buildJsonObject { put("projects", buildJsonArray { for (id in projects) add(buildJsonObject { put("id", id); put("name", "x") }) }) })
+                path.startsWith("GET projects/") && path.endsWith("/leases/lead") && "landing-page" !in path -> ok(buildJsonObject { put("holder", "") })
                 path == "GET projects/landing-page/keys" -> ok(buildJsonObject { put("grants", buildJsonArray { add(grant()) }) })
                 path == "GET projects/landing-page/docs/board" -> ok(buildJsonObject { put("rev", 1); put("body", board()) })
                 path == "GET projects/landing-page/leases/lead" -> ok(buildJsonObject { put("holder", macSigner.kid) })
@@ -640,6 +654,75 @@ class StrongTest {
         finger.answer = { throw NoticeException(Say.NotConfirmed) }
         assertFalse(again.takeOut(again.state.value.devices.single { it.name == "Mac mini" }))
         assertEquals(listOf("Mac mini"), again.state.value.computers.map { it.name })
+    }
+
+    /** Its computer was taken out: the project stays on the hub, without a name, until the person deletes it with the fingerprint key. */
+    @Test
+    fun aProjectThatNoComputerSharesIsDeletedOnTheHub() = runBlocking<Unit> {
+        hub.projects += listOf("left-page", "other-left")
+        val app = withKey()
+        fun left(id: String) = app.state.value.let { s -> s.left(s.projects.single { it.id == id }) }
+        app.wait("nobody manages it") { s -> s.projects.filter { it.id != "landing-page" }.let { l -> l.size == 2 && l.all { it.on == false } } }
+        assertEquals(listOf(false, true, true), listOf("landing-page", "left-page", "other-left").map(::left))
+
+        // Not confirmed: nothing went to the hub.
+        finger.answer = { if (it is Confirm.RemoveProject) throw NoticeException(Say.NotConfirmed) }
+        assertFalse(app.removeProject("left-page"))
+        assertEquals(listOf(Say.NotConfirmed to 0), listOf(app.state.value.notice?.say to hub.removals.size))
+        finger.answer = {}
+        // The hub knows better than this phone whether a computer still has it.
+        hub.shared += "left-page"
+        assertFalse(app.removeProject("left-page"))
+        assertEquals(Say.ProjectShared, app.state.value.notice?.say)
+        assertEquals(3, app.state.value.projects.size)
+        hub.shared -= "left-page"
+        // An older hub has no such request.
+        hub.lies = { if (it == "POST projects/remove") HttpAnswer(405, "") else null }
+        hub.shared += "other-left"
+        assertFalse(app.removeProject("other-left"))
+        assertEquals(Say.HubOld, app.state.value.notice?.say)
+        hub.shared -= "other-left"
+        hub.lies = { null }
+
+        assertTrue(app.removeProject("left-page"))
+        assertEquals(Confirm.RemoveProject(null, "left-page"), finger.asked.last())
+        assertEquals(setOf("hub.test"), hub.removals.toSet(), "signed for this hub only")
+        assertEquals(Say.ProjectOut, app.state.value.notice?.say)
+        assertEquals(listOf("landing-page", "other-left"), app.state.value.projects.map { it.id })
+
+        // The hub did it, and its answer was lost.
+        hub.lies = { if (it == "POST projects/remove") HttpAnswer(500, "") else null }
+        assertTrue(app.removeProject("other-left"))
+        assertEquals(listOf("landing-page"), app.state.value.projects.map { it.id })
+        app.close()
+        val again = app()
+        again.wait("live") { it.link == Link.Live }
+        assertEquals(listOf("landing-page"), again.state.value.projects.map { it.id })
+    }
+
+    /** Removed on another device: the hub's stream says so. And without the fingerprint key nothing is signed. */
+    @Test
+    fun aProjectThatWasRemovedElsewhereLeavesTheList() = runBlocking<Unit> {
+        hub.projects += "left-page"
+        val app = paired()
+        app.wait("both") { it.projects.size == 2 }
+        assertFalse(app.removeProject("left-page"))
+        assertEquals(Say.NoFingerKey, app.state.value.notice?.say)
+        assertEquals(emptyList(), hub.removals)
+        // Its word that one is gone counts only when its list says so too.
+        hub.stream.trySend(HubEvent("project", """{"project":"left-page","state":"removed"}"""))
+        delay(300)
+        assertEquals(2, app.state.value.projects.size)
+        hub.projects -= "left-page"
+        hub.stream.trySend(HubEvent("project", """{"project":"left-page","state":"removed"}"""))
+        app.wait("gone") { s -> s.projects.map { it.id } == listOf("landing-page") }
+    }
+
+    @Test
+    fun aProjectsIdIsRepeatedOnlyWhenItHoldsNoCode() {
+        assertEquals("left-page", ProjectView("left-page").shownId())
+        assertNull(ProjectView("7k2m-q9tx-4hwd-r3vn").shownId())
+        assertEquals(Confirm.RemoveProject("Left", "left-page"), ProjectView("left-page", "Left").confirmRemoval())
     }
 
     /** The same for the key that asks for the person: an old answer is none to what they confirm now. */

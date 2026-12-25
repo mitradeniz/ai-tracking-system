@@ -174,6 +174,24 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
     suspend fun projects(): List<String> =
         call("GET", "v1/projects").jsonObject.getValue("projects").jsonArray.mapNotNull { text(it, "id")?.takeIf(::isProjectId) }.distinct().take(MAX_PROJECTS)
 
+    /**
+     * Deletes a project with all the hub has of it. The hub takes it only from a computer or a key that asks for the person, and not
+     * while a computer it lets in still has something there. One that it does not know is gone already.
+     */
+    suspend fun removeProject(id: String, what: Confirm) {
+        val signed = signer.envelope("project.remove", hubId, buildJsonObject { put("project", id) }, nowMillis(), what)
+        try {
+            call("POST", "v1/projects/remove", wrapped("envelope", signed))
+        } catch (e: HubException) {
+            when (e.status) {
+                404 -> {}
+                405 -> throw NoticeException(Say.HubOld)
+                409 -> throw NoticeException(Say.ProjectShared)
+                else -> throw e
+            }
+        }
+    }
+
     /** A device that cannot be read is left out: the others still count. */
     suspend fun devices(): List<HubDevice> =
         call("GET", "v1/devices").jsonObject.getValue("devices").jsonArray.mapNotNull { runCatching { json.decodeFromJsonElement<HubDevice>(it) }.getOrNull() }
