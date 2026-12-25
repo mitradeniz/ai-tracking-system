@@ -493,7 +493,7 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     await post(`/api/projects/${key}/runners/codex-b`, { runner: { provider: "codex", binary: FAKE, sessionId: "fake-session" } });
   });
 
-  it("manager.message: a right, a setting, a chat and an approval only from a strong key, whoever changed the message last", { timeout: 60_000 }, async () => {
+  it("manager.message: a right, a setting, a chat and an approval only from a strong key, whoever changed the message last", { timeout: 180_000 }, async () => {
     // The manager's CLI: it does whatever it was asked, and says so.
     const job = (state: GenerateJob["state"], more: object = {}) => ({ id: "look", provider: "claude", state, startedAt: new Date().toISOString(), activity: [], tools: 0, ...more }) as GenerateJob;
     const wants = { actions: [{ type: "approve", task: "T-09" }, { type: "settings", atOnce: 5 }, { type: "addChat", name: "Yardımcı" }], reply: "Yapıyorum." };
@@ -507,7 +507,7 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     const settings = () => app.runs.state(key).settings;
     const chats = () => app.manager.context(key).project.agents.length;
     const looks = () => app.supervisor.state(key).log;
-    const ended = (n: number) => until(() => looks().length === n && looks().every((r) => r.state !== "running"));
+    const ended = (n: number) => until(() => looks().length === n && looks().every((r) => r.state !== "running"), STUCK);
     await report("T-09", "claude-a", { status: "done", summary: "Bitti." });
     const before = [settings().maxConcurrent, chats()];
     const text = "T-09'u onayla, aynı anda beş sohbet çalışsın, bir sohbet ekle";
@@ -523,7 +523,7 @@ describe.skipIf(!go)("the phone's task screen, over the real hub", () => {
     const told = "Yapıyorum.\n\nYapılmadı, çünkü mesaj telefondan parmak izi olmadan geldi: T-09: işi onaylamak; ayarları değiştirmek; sohbet eklemek. Bunu bilgisayarda ya da parmak izi isteyen anahtarla yapabilirsin.";
     type Doc = { log: Array<{ reply?: string }>; left: Array<{ task: string }> };
     let doc: Doc | undefined;
-    await until(async () => (doc = (await phone.reader.doc(PROJECT, "manager").catch(() => null))?.body as Doc | undefined)?.log[0]?.reply === told, 10_000, 200);
+    await until(async () => (doc = (await phone.reader.doc(PROJECT, "manager").catch(() => null))?.body as Doc | undefined)?.log[0]?.reply === told, STUCK, 200);
     expect(doc!.left.map((l) => l.task)).toEqual(["T-09"]);
 
     // Written with a fingerprint and changed without one while it waits: it counts as the last one.

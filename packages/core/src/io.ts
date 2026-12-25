@@ -295,7 +295,8 @@ export function looseReport(block: string): Record<string, unknown> | null {
     if (k === "waitingFor" || k === "facts") {
       out[k] = s
         .replace(/^\[|\]$/g, "")
-        .split(k === "waitingFor" ? /\s*,\s*/ : /\n/)
+        // Only at the comma: a pattern with the spaces around it takes seconds for a line with many of them. unquote trims.
+        .split(k === "waitingFor" ? "," : "\n")
         .map((x) => unquote(x))
         .filter(Boolean);
       continue;

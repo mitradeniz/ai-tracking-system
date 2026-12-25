@@ -187,6 +187,8 @@ SHOWN_MAX = 262144
 # Terminal took nothing for this long: the chat no longer waits for it; and for this long: the tracker is told.
 STALL_S = 2
 STUCK_S = 10
+# So long a chat may take to draw its screen anew.
+DRAWN_S = 10
 # How often an ended window that could not be closed is looked at again.
 LEFT_S = 30
 
@@ -448,9 +450,10 @@ def main():
     back = []
 
     def redraw():
-        # One row higher for a moment: Claude Code draws its whole screen anew.
+        # One row higher until the chat shows something: Claude Code then draws its whole screen anew. On a busy
+        # computer that takes a while, and a size that is back before it looked is no change to it.
         resize(more=1)
-        back[:] = [time.monotonic() + 0.4]
+        back[:] = [time.monotonic(), False]
 
     def hangup(*_):
         try:
@@ -487,7 +490,7 @@ def main():
             if shown.fd in writable and shown.wait:
                 shown.draw()
             shown.tell()
-            if back and time.monotonic() >= back[0]:
+            if back and time.monotonic() - back[0] >= (0.4 if back[1] else DRAWN_S):
                 back.clear()
                 resize()
             if master in ready:
@@ -506,6 +509,8 @@ def main():
                     screen.truncate(0)
                     screen.seek(0)
                 screen.write(data)
+                if back:
+                    back[1] = True
                 shown.add(data)
             if 0 in ready:
                 data = os.read(0, 4096)
