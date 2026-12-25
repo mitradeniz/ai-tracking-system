@@ -382,8 +382,21 @@ Found:
 | low | A task's page and the chat can be photographed, and stand in the list of recent apps | open, as said [above](#the-phones-two-keys): only the page before the fingerprint is kept from pictures |
 | low | A hub can keep the phone busy with events without an end, which costs battery | open: whoever runs the hub can do that; taking the hub out of the phone ends it |
 
-Only a real phone can show: keys in secure hardware (the emulator has none), a real fingerprint reader, a maker's own way of moving
-apps to a new phone, its own lock screen and list of recent apps, and what a phone with root gives away.
+**What was left for a real phone, looked at once more** (later that day; the release build of `f1d82be` on an Android 15 emulator with a pretend
+finger, a trial hub and a trial computer). The person decided that their own phone is not used for this. So what only a device can show stands here as not
+tried, with the reason, and not as passed.
+
+| point | on the emulator | on a real phone |
+|-------|-----------------|-----------------|
+| Keys in secure hardware | The emulator has none, and the app says so: *In software, not in secure hardware*, with what that means | **not tried**: only a phone with such hardware can show it. The settings name the place of each key ([line 2](last-tries.md)) |
+| Giving a right with the finger | A finger that the phone does not know, *Cancel*, too many wrong ones, the list of recent apps opened or the phone locked while the dialog stood there: the computer got nothing each time, and the app said so. A right finger put on the lock screen meanwhile did not count as a yes. With the right one the answer was taken once | **not tried with this build**: the reader is pretended here. The debug build was tried with a real one on 24 December 2026, giving a right and *Cancel* ([notes](PROGRESS.md)); a wrong finger never |
+| The lock screen while a question waits | *Something waits for you*, and no word of the task, the chat or the question; also with the list opened, the notification unfolded or tapped, and in the first picture after locking. After the PIN the details are there | **not tried**: a maker's own lock screen may arrange it differently ([line 8](last-tries.md)) |
+| The list of recent apps | The page before the fingerprint is black there and in a picture of the screen; the dialog's own text is not in the list. **Other pages can be read there**, as said above | **not tried**: a maker's own list may differ |
+| What was copied | Android's short notice shows dots in place of a chat's words; its keyboard offered nothing of them | **not tried**: a maker's own keyboard or clipboard may keep it. Android 12 and older do not know the mark |
+| A maker's way from phone to phone | Not there. Android's own way was refused above, and the app forbids both (`allowBackup`, `stays_here.xml`) | **not tried**: needs a second phone and the maker's tool, which may not keep to Android's rules. Even so, keys in the Keystore cannot be taken out; on Android 12 [the one for reading](#android-12-the-encryption-key-is-in-the-app) is in the app's folder |
+
+In the system's log the app wrote none of the trial's words. Nothing new of high or medium weight was found. What a phone with root gives away
+was not tried either: no phone in use is changed for that.
 
 ## Changing a chat's access from the phone
 
