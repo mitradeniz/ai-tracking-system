@@ -5,6 +5,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -137,6 +138,12 @@ class AppModelTest {
             }, nowMillis()))
         }
 
+        /** What it says of itself, closed for the phone ("to": what the record says it is for). */
+        fun status(body: String, at: Long = nowMillis(), to: String = text(phone, "kid")): JsonElement {
+            val box = sealer.box("status", text(phone, "kid"), Json.decodeFromJsonElement(Jwk.serializer(), phone.getValue("enc")), Json.parseToJsonElement(body))
+            return Json.encodeToJsonElement(Envelope.serializer(), signer.record("status", buildJsonObject { put("to", to); put("box", Json.encodeToJsonElement(Box.serializer(), box)) }, at))
+        }
+
         fun approves(d: JsonObject, name: String, kind: String, strong: Boolean = false, at: Long = nowMillis()) = signer.sign("device.trust", "*", buildJsonObject {
             put("device", buildJsonObject { put("kid", d.getValue("kid")); put("name", name); put("kind", kind); put("jwk", d.getValue("jwk")); put("strong", strong) })
         }, at)
@@ -175,6 +182,10 @@ class AppModelTest {
         @Volatile var info: JsonElement? = null
         /** What the computer says to a command; null: nothing. */
         @Volatile var answers: (JsonObject) -> JsonObject? = { null }
+        /** What it says of whether the Mac is connected, as it stands in the list; empty: an older hub. */
+        @Volatile var presence = ""
+        /** What the computers said of how they are doing; null: a hub from before that. */
+        @Volatile var statuses: List<JsonElement>? = null
         /** The devices next to the Mac, as this hub lists them: each one as a computer, whatever it is. */
         val others: MutableMap<String, JsonObject> = java.util.Collections.synchronizedMap(LinkedHashMap())
         val grants = java.util.concurrent.CopyOnWriteArrayList<JsonElement>()
@@ -287,10 +298,11 @@ class AppModelTest {
                 path == "GET devices" && busy.getAndUpdate { maxOf(0, it - 1) } > 0 -> HttpAnswer(429, """{"error":"too many requests"}""")
                 path == "GET devices" -> ok(buildJsonObject {
                     put("devices", buildJsonArray {
-                        add(buildJsonObject { put("name", called); put("kind", "node"); put("state", "active"); put("jwk", mac.getValue("jwk")); put("enc", v.getValue("record")) })
+                        add(buildJsonObject { put("name", called); put("kind", "node"); put("state", "active"); put("jwk", mac.getValue("jwk")); put("enc", v.getValue("record")); put("kid", mac.getValue("kid")); Json.parseToJsonElement("{$presence}").jsonObject.forEach { (k, x) -> put(k, x) } })
                         synchronized(others) { others.values.toList() }.forEach { add(it) }
                     })
                 })
+                path == "GET status" && statuses != null -> ok(buildJsonObject { putJsonArray("records") { statuses!!.forEach { add(it) } } })
                 path == "GET projects" -> ok(buildJsonObject { putJsonArray("projects") { projects.forEach { add(buildJsonObject { put("id", it); put("name", "x") }) } } })
                 path == "GET projects/landing-page/docs/board" -> ok(buildJsonObject { put("rev", 1); put("body", board) })
                 path == "GET projects/landing-page/docs/info" -> ok(info?.let { buildJsonObject { put("rev", 1); put("body", it) } } ?: buildJsonObject { put("rev", 0); put("at", 0); put("by", ""); put("body", JsonNull) })
@@ -423,6 +435,107 @@ class AppModelTest {
         assertNull(ready.notice)
         assertEquals(listOf(ComputerView("Mac mini", macCode)), ready.computers)
         assertNull(ready.away)
+    }
+
+    @Test
+    fun saysWhoIsConnectedOnlyAsTheHubSaysIt() = timed {
+        val app = paired()
+        val mac = app.state.value.devices.single().kid
+        fun seen(after: Long = 0) = app.state.value.present(mac, app.state.value.presenceAt!! + after)
+        fun asked() = hub.calls.count { it == "GET devices" }
+        /** What the app says once it has asked again. */
+        fun then(presence: String): Presence? {
+            hub.presence = presence
+            val n = asked()
+            testScheduler.advanceTimeBy(30_000)
+            testScheduler.runCurrent()
+            assertEquals(n + 1, asked(), "every half a minute")
+            return seen()
+        }
+        val before = asked()
+        testScheduler.advanceTimeBy(300_000)
+        assertEquals(before, asked(), "nobody looks at the devices")
+        assertNull(app.state.value.present(mac, nowMillis()))
+
+        val looks = launch { app.watchPresence() }
+        app.wait("asked at once") { it.presenceAt != null }
+        assertNull(seen(), "an older hub says nothing, and so does the app")
+        assertEquals(Presence(true), then(""""online":true"""))
+        assertEquals(Presence(false, app.state.value.presenceAt), seen(PRESENCE_HOLDS), "an old answer says only how it was")
+        assertEquals(Presence(false, 1_700_000_000_000), then(""""online":false,"seenAt":1700000000000"""))
+        assertEquals(Presence(false), then(""""online":false"""), "the hub does not know")
+        for (odd in listOf("0", "-5", "\"soon\"", "{}", "null", "1e400")) assertEquals(Presence(false), then(""""online":false,"seenAt":$odd"""), odd)
+        for (odd in listOf("null", "\"true\"", "1", "{}")) assertNull(then(""""online":$odd,"seenAt":1700000000000"""), odd)
+        assertEquals(1, app.state.value.devices.size, "the device itself stays, whatever is said of it")
+
+        // The list cannot be read again: who was connected was so then.
+        then(""""online":true""")
+        val at = app.state.value.presenceAt
+        hub.busy.set(1)
+        assertEquals(Presence(false, at), then(""""online":true"""))
+        assertEquals(Presence(true), then(""""online":true"""), "and again when it can")
+
+        // Without a connection nobody is called connected, and nobody is asked for while the app is not looked at.
+        app.network(null)
+        app.wait("no network") { it.link == Link.Lost }
+        assertEquals(false, seen()?.on)
+        app.network("wifi")
+        app.wait("live again") { it.link == Link.Live && it.present(mac, nowMillis())?.on == true }
+        app.foreground(false)
+        testScheduler.runCurrent()
+        val hidden = asked()
+        testScheduler.advanceTimeBy(120_000)
+        assertEquals(hidden, asked())
+        looks.cancel()
+    }
+
+    @Test
+    fun saysHowAComputerIsDoingAndSinceWhen() = timed {
+        val app = paired()
+        val mac = app.state.value.devices.single().kid
+        val start = nowMillis()
+        fun doing(after: Long = 0) = app.state.value.doing(mac, nowMillis() + after)
+        /** What the app says once it has asked again. */
+        fun then(presence: String, vararg records: JsonElement): Doing {
+            hub.presence = presence
+            hub.statuses = records.toList()
+            testScheduler.advanceTimeBy(30_000)
+            testScheduler.runCurrent()
+            return doing()
+        }
+        fun chats(n: Int) = """{"v":1,"chats":$n}"""
+        val on = """"online":true"""
+        val off = """"online":false,"seenAt":1700000000000"""
+        testScheduler.advanceTimeBy(300_000)
+        assertEquals(0, hub.calls.count { it == "GET status" }, "nobody looks at it")
+        assertEquals(Doing(null, false, Unsaid.Asking), doing())
+
+        val looks = launch { app.watchVitals() }
+        testScheduler.runCurrent()
+        app.wait("asked at once") { it.untold != Unsaid.Asking }
+        assertEquals(Unsaid.HubOld, doing().why, "a hub from before this")
+        assertEquals(Doing(null, false, Unsaid.Silent), then(on), "a computer from before this")
+        assertEquals(Doing(null, false, Unsaid.Off), then(off))
+
+        val said = then(on, computer.status(chats(3), start))
+        assertEquals(Doing(SaidVitals(start, Vitals(chats = 3)), true, null), said)
+        assertEquals(false, doing(VITALS_OLD).now, "not now any more, whoever is connected")
+        assertEquals(false, then(off, computer.status(chats(3), start)).now, "it is off: that was then")
+        assertEquals(3, then(on).told?.vitals?.chats, "a hub that began anew does not make it unknown")
+
+        // Only what the computer itself said to this phone, and never an older one after a newer.
+        val stranger = Computer(device())
+        val wrong = listOf(computer.status(chats(9), start - 1), stranger.status(chats(9), start + 2), computer.status(chats(9), start + 2, to = "d_somebodyelse000000000"), computer.status("""{"v":2,"chats":9}""", start + 2), JsonPrimitive("x"))
+        assertEquals(3, then(on, *wrong.toTypedArray()).told?.vitals?.chats)
+        assertEquals(5, then(on, computer.status(chats(5), start + 2), computer.status(chats(4), start + 1)).told?.vitals?.chats, "the newest, in whatever order")
+
+        // What cannot be asked leaves what is known, with its time.
+        hub.fails["GET status"] = listOf(500)
+        assertEquals(start + 2, then(on).told?.at)
+        app.network(null)
+        app.wait("no network") { it.link == Link.Lost }
+        assertEquals(false, doing().now)
+        looks.cancel()
     }
 
     @Test

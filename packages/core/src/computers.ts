@@ -41,8 +41,10 @@ export function parseTakeCommand(args: unknown): TakeArgs | null {
  * - main: the task needs the person's sign-ins, and that computer is not the main one
  * - apart: the task is not ready there: it does not have the same plan or the same news yet
  * - failed: the chat could not be started; that computer says why
+ * - load: that computer is at its limit now (cowork.ts)
+ * - paths: a task that it may not run beside is in its way, by what that computer knows (cowork.ts)
  */
-export const NOT_TAKEN = ["setup", "auto", "busy", "full", "limit", "access", "main", "apart", "failed"] as const;
+export const NOT_TAKEN = ["setup", "auto", "busy", "full", "limit", "access", "main", "apart", "failed", "load", "paths"] as const;
 export type NotTaken = (typeof NOT_TAKEN)[number];
 
 const TakenSchema = z.object({ event: z.string().min(1).max(128) });

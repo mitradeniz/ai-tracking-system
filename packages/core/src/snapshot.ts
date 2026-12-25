@@ -40,6 +40,8 @@ export interface AgentSnapshot {
   dispatchable: string[];
   /** The other computer this chat works on, or worked on last (its device id). */
   computer?: string;
+  /** The tasks it holds on other computers, by computer, while the computers work together. */
+  there?: Record<string, string[]>;
 }
 
 export interface BoardSnapshot {
@@ -90,6 +92,7 @@ export function serializeBoard(board: Board): BoardSnapshot {
       hasRoom: a.hasRoom,
       dispatchable: a.dispatchable,
       ...(a.computer !== undefined && { computer: a.computer }),
+      ...(a.there && { there: a.there }),
     })),
     counts: board.counts,
     order: board.graph.order,

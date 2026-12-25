@@ -1,10 +1,11 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { uptime } from "node:os";
 import path from "node:path";
 
 /**
  * In-app updates for an app built from a git clone (the macOS installer). Checking runs `git fetch`
- * in that clone and compares with the branch it follows; updating runs `update-macos.command`
+ * in that clone and compares what is installed with the branch it follows; updating runs `update-macos.command`
  * unattended, which pulls, rebuilds, replaces the app in Applications and opens the new version.
  */
 
@@ -32,7 +33,7 @@ export interface UpdateInfo {
   branch?: string;
   upstream?: string;
   current?: Commit;
-  /** Commits on GitHub that this copy does not have yet. */
+  /** Commits on GitHub that the installed app does not have yet. */
   behind: number;
   /** Local commits that are not on GitHub. */
   ahead: number;
@@ -84,6 +85,16 @@ export function findRepo(dataDir: string, devRepo?: string): string | null {
   return null;
 }
 
+/** The commit the installed app was built from, as the installer recorded it. */
+export function installedCommit(dataDir: string): string | undefined {
+  try {
+    const { commit } = JSON.parse(readFileSync(path.join(dataDir, "install.json"), "utf8")) as { commit?: unknown };
+    return typeof commit === "string" && /^[0-9a-f]{7,40}$/.test(commit) ? commit : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function parseCommits(text: string): Commit[] {
   return text
     .split("\n")
@@ -101,18 +112,35 @@ export function blockingChanges(porcelain: string): string[] {
   return lines;
 }
 
-export async function checkForUpdates(options: { repo: string | null; platform: string; packaged: boolean }): Promise<UpdateInfo> {
-  const base = { behind: 0, ahead: 0, commits: [] as Commit[], checkedAt: new Date().toISOString() };
+/**
+ * `installed` is the commit of the installed app. The clone can be ahead of it: an update that fetched the code and
+ * stopped before it was installed is still an update to install.
+ */
+export async function checkForUpdates(options: {
+  repo: string | null;
+  platform: string;
+  packaged: boolean;
+  installed?: string;
+}): Promise<UpdateInfo> {
+  const none = { behind: 0, ahead: 0, commits: [] as Commit[], checkedAt: new Date().toISOString() };
   const { repo } = options;
-  if (!repo) return { ...base, state: "unsupported", reason: "no-repo" };
+  if (!repo) return { ...none, state: "unsupported", reason: "no-repo" };
   try {
     await git(repo, ["--version"], 5000);
   } catch {
-    return { ...base, repo, state: "unsupported", reason: "git-missing" };
+    return { ...none, repo, state: "unsupported", reason: "git-missing" };
   }
-  const [head] = parseCommits(await git(repo, ["log", "-1", "--format=%h%x09%cI%x09%s"]));
+  // Only an installed commit that the clone's history goes on from: after a switch to another branch the clone counts.
+  const fetched = options.installed
+    ? await git(repo, ["merge-base", "--is-ancestor", options.installed, "HEAD"]).then(
+        () => true,
+        () => false,
+      )
+    : false;
+  const from = fetched ? options.installed! : "HEAD";
+  const [head] = parseCommits(await git(repo, ["log", "-1", "--format=%h%x09%cI%x09%s", from]));
   const branch = await git(repo, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "");
-  const info = { ...base, repo, branch, current: head };
+  const info = { ...none, repo, branch, current: head };
   let upstream: string;
   try {
     upstream = await git(repo, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
@@ -126,8 +154,11 @@ export async function checkForUpdates(options: { repo: string | null; platform: 
   }
   const [aheadText = "0", behindText = "0"] = (await git(repo, ["rev-list", "--left-right", "--count", "HEAD...@{u}"])).split(/\s+/);
   const ahead = Number(aheadText) || 0;
-  const behind = Number(behindText) || 0;
-  const commits = behind ? parseCommits(await git(repo, ["log", "--format=%h%x09%cI%x09%s", "-n", "20", "HEAD..@{u}"])) : [];
+  const toPull = Number(behindText) || 0;
+  // Local commits that are not on GitHub are the person's own: the installer brings those, not an update.
+  const base = toPull === 0 && ahead > 0 ? "HEAD" : from;
+  const behind = Number(await git(repo, ["rev-list", "--count", `${base}..@{u}`])) || 0;
+  const commits = behind ? parseCommits(await git(repo, ["log", "--format=%h%x09%cI%x09%s", "-n", "20", `${base}..@{u}`])) : [];
   const result = { ...info, upstream, ahead, behind, commits };
   if (behind === 0) return { ...result, state: "current" };
   if (ahead > 0) return { ...result, state: "blocked", reason: "diverged" };
@@ -136,6 +167,14 @@ export async function checkForUpdates(options: { repo: string | null; platform: 
   if (options.platform !== "darwin") return { ...result, state: "unsupported", reason: "not-mac" };
   if (!options.packaged) return { ...result, state: "unsupported", reason: "dev" };
   return { ...result, state: "available" };
+}
+
+const statusFile = (dataDir: string) => path.join(dataDir, "update-status.json");
+
+function writeStatus(dataDir: string, status: { state: "running" | "failed"; message: string; pid?: number }): void {
+  const file = statusFile(dataDir);
+  writeFileSync(`${file}.app`, `${JSON.stringify({ ...status, at: new Date().toISOString().replace(/\.\d+Z$/, "Z") })}\n`, { mode: 0o600 });
+  renameSync(`${file}.app`, file);
 }
 
 /** Starts the updater in the background. It keeps running after the app quits. */
@@ -148,15 +187,36 @@ export function startUpdate(repo: string, dataDir: string): void {
     stdio: ["ignore", log, log],
     env: { ...env(), AITRACK_UNATTENDED: "1", HOME: process.env.HOME ?? "" },
   });
+  closeSync(log);
+  child.on("error", (e) => writeStatus(dataDir, { state: "failed", message: e.message }));
+  // Until the script writes its own first line, the result of the update before must not pass for this one's.
+  if (child.pid) writeStatus(dataDir, { state: "running", message: "", pid: child.pid });
   child.unref();
 }
 
-export function readProgress(dataDir: string): UpdateProgress {
-  let status: Partial<UpdateProgress> = {};
+/** Whether the updater that wrote this is still there. Its installer has the same process id. */
+function alive(status: { pid?: unknown; at?: unknown }): boolean {
+  // Written before the computer started: the process id may belong to something else by now.
+  if (Date.parse(String(status.at)) < Date.now() - uptime() * 1000) return false;
+  if (typeof status.pid !== "number") return true; // an older updater, which did not say
   try {
-    status = JSON.parse(readFileSync(path.join(dataDir, "update-status.json"), "utf8")) as Partial<UpdateProgress>;
+    process.kill(status.pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+export function readProgress(dataDir: string): UpdateProgress {
+  let status: Partial<UpdateProgress> & { pid?: unknown } = {};
+  try {
+    status = JSON.parse(readFileSync(statusFile(dataDir), "utf8")) as typeof status;
   } catch {
     status = {};
+  }
+  // Killed, or the computer went off: such an updater could not write that it failed.
+  if (status.state === "running" && !alive(status)) {
+    status = { ...status, state: "failed", message: "The update stopped before it was done." };
   }
   let log: string[] = [];
   try {

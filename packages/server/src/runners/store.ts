@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { PLACE_WHY, type PlaceWhy } from "@aitrack/core";
 import { writePrivateAtomic } from "../store.ts";
 import { isSessionId } from "./hooks.ts";
 import { DEFAULT_RUNNER, PROVIDERS, readLocks, type Access, type ChatRunner, type SessionMode } from "./providers.ts";
@@ -124,6 +125,8 @@ export interface ProjectRunners {
    * them alone until the person hands them back.
    */
   withPerson?: Record<string, WithPerson>;
+  /** While the computers work together: why the tasks that are not done are where they are, by task (core/cowork.ts). */
+  placed?: Record<string, PlacedThere>;
   /** Tasks whose newest words from the person came from a phone without their fingerprint, and when (ISO time). */
   phoneWords?: Record<string, string>;
   /**
@@ -172,6 +175,12 @@ export interface WithPerson {
   since: string;
 }
 
+/** Why a task is on a computer (left out: this one). */
+export interface PlacedThere {
+  why: PlaceWhy;
+  computer?: string;
+}
+
 /** The same fact in other words: letters and digits only, lower case. */
 const factKey = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
@@ -186,7 +195,13 @@ interface RunnerFile {
   projects: Record<string, ProjectRunners>;
   /** How new chats start in every project without a template of its own. */
   newChat?: ChatRunner;
+  /** At most this many chats at work on this computer, over all projects. Left out: only each project's own number counts. */
+  atOnce?: number;
 }
+
+/** The most the person can set for a computer. */
+export const MAX_AT_ONCE = 30;
+const atOnceOf = (v: unknown): number | undefined => (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= MAX_AT_ONCE ? (v as number) : undefined);
 
 /**
  * A template for new chats: run settings as a chat has them, without what belongs to one chat — its
@@ -407,6 +422,14 @@ function normalizeProject(input: unknown): ProjectRunners {
       return Object.keys(withPerson).length ? { withPerson } : {};
     })(),
     ...(() => {
+      const placed: Record<string, PlacedThere> = {};
+      for (const [task, v] of Object.entries(o.placed && typeof o.placed === "object" ? (o.placed as Record<string, unknown>) : {})) {
+        const e = (v && typeof v === "object" ? v : {}) as Partial<PlacedThere>;
+        if (e.why && PLACE_WHY.includes(e.why)) placed[task] = { why: e.why, ...(typeof e.computer === "string" && { computer: e.computer }) };
+      }
+      return Object.keys(placed).length ? { placed } : {};
+    })(),
+    ...(() => {
       const all = o.phoneWords && typeof o.phoneWords === "object" ? Object.entries(o.phoneWords as Record<string, unknown>) : [];
       // One whose time cannot be read still came from a phone.
       return all.length ? { phoneWords: Object.fromEntries(all.map(([task, at]) => [task, typeof at === "string" ? at : ""])) } : {};
@@ -432,7 +455,7 @@ export class RunnerStore {
 
   async load(): Promise<void> {
     try {
-      const raw = JSON.parse(await readFile(this.file, "utf8")) as { projects?: Record<string, unknown>; newChat?: unknown };
+      const raw = JSON.parse(await readFile(this.file, "utf8")) as { projects?: Record<string, unknown>; newChat?: unknown; atOnce?: unknown };
       const projects: Record<string, ProjectRunners> = {};
       for (const [key, value] of Object.entries(raw.projects ?? {})) projects[key] = normalizeProject(value);
       let newChat: ChatRunner | undefined;
@@ -441,7 +464,8 @@ export class RunnerStore {
       } catch {
         newChat = undefined;
       }
-      this.data = { version: 1, projects, ...(newChat && { newChat }) };
+      const atOnce = atOnceOf(raw.atOnce);
+      this.data = { version: 1, projects, ...(newChat && { newChat }), ...(atOnce && { atOnce }) };
     } catch {
       this.data = { version: 1, projects: {} };
     }
@@ -490,6 +514,26 @@ export class RunnerStore {
     }
     await this.save();
     return this.project(key);
+  }
+
+  /** Why a task is where it is; "open": the tasks of which that is still worth knowing. */
+  async setPlaced(key: string, task: string, placed: PlacedThere, open: (task: string) => boolean): Promise<void> {
+    const p = this.entry(key);
+    p.placed = { ...Object.fromEntries(Object.entries(p.placed ?? {}).filter(([id]) => open(id))), [task]: placed };
+    await this.save();
+  }
+
+  /** How many chats may work on this computer at once, over all projects; undefined: as many as the projects say. */
+  get atOnce(): number | undefined {
+    return this.data.atOnce;
+  }
+
+  async setAtOnce(n: number | null): Promise<void> {
+    const atOnce = atOnceOf(n);
+    if (n !== null && atOnce === undefined) throw new Error(`"atOnce" is a whole number from 1 to ${MAX_AT_ONCE}, or null.`);
+    if (atOnce) this.data.atOnce = atOnce;
+    else delete this.data.atOnce;
+    await this.save();
   }
 
   /** The person's templates for new chats: this project's, and the one for all projects. */

@@ -37,14 +37,20 @@ import com.aitrackingsystem.shared.PersonKey
 import com.aitrackingsystem.shared.PersonMessage
 import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.Prefs
+import com.aitrackingsystem.shared.Presence
 import com.aitrackingsystem.shared.ProjectInfo
 import com.aitrackingsystem.shared.ProjectView
 import com.aitrackingsystem.shared.REFRESH
 import com.aitrackingsystem.shared.Reader
 import com.aitrackingsystem.shared.STRONG_KEY
+import com.aitrackingsystem.shared.SaidVitals
 import com.aitrackingsystem.shared.Say
+import com.aitrackingsystem.shared.Space
 import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.UiState
+import com.aitrackingsystem.shared.Unsaid
+import com.aitrackingsystem.shared.VitalLimit
+import com.aitrackingsystem.shared.Vitals
 import com.aitrackingsystem.shared.Waiting
 import com.aitrackingsystem.shared.WaitingKind
 import com.aitrackingsystem.shared.Writing
@@ -85,7 +91,7 @@ class ExampleActivity : ComponentActivity() {
         val reader = Reader()
         // The system's real dialog, with a key of the example's own that nobody trusts.
         val finger = KeystorePersonKey(this, reader, { wasRead(settings) }, "aitrack-example-person") { personWords(it, settings) }
-        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"), asked("long") != null, asked("access") != "off", finger, asked("info") ?: "doc", asked("refresh"), asked("projects") != null)
+        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"), asked("long") != null, asked("access") != "off", finger, asked("info") ?: "doc", asked("refresh"), asked("projects") != null, asked("hub") == "old")
         val drafts = Drafts()
         // --es alerts all|missing: with the notifications' part, everything in place or not.
         val alerts = asked("alerts")?.let { ExampleAlerts(settings, it == "all") }
@@ -112,9 +118,10 @@ private class ExampleAlerts(private val settings: Settings, all: Boolean) : Aler
  * "strong": none|notsetup|off|waiting|on|doubt|gone, the key that asks for a fingerprint. "clock": ahead|behind, the phone's is wrong.
  * "info": doc|empty|newer|broken|none, what came about what the project is made of. "refresh": why collecting it again fails (a name of Say).
  * "many": projects of every sort beside it: a large one, one without a task, one where all is done, one whose board has not come.
+ * "oldHub" (--es hub old): the hub does not say which devices are connected.
  * "access" false: the computer takes no change of a chat's access. "long": the permission is for a command, and the devices have names, that the system's dialog has no room for.
  */
-private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?, private val long: Boolean, access: Boolean, private val finger: PersonKey, info: String, private val refresh: String?, many: Boolean) : Phone {
+private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?, private val long: Boolean, access: Boolean, private val finger: PersonKey, info: String, private val refresh: String?, many: Boolean, private val oldHub: Boolean) : Phone {
     override val state: MutableStateFlow<UiState>
 
     init {
@@ -271,7 +278,7 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
     }
 
     /** The computer let all the others in, this phone too. */
-    private val others get() = guests.let { listOf(DeviceView("a", "Mac mini", "7K2M-Q9TX-4HWD-R3VN", computer = true, strong = false, along = it + DeviceView("p", "Pixel", "", computer = false, strong = false, own = true), stranded = !long)) + it }
+    private val others get() = guests.let { listOf(DeviceView("a", "Mac mini", "7K2M-Q9TX-4HWD-R3VN", computer = true, strong = false, along = it + DeviceView("p", "Pixel", "", computer = false, strong = false, own = true), stranded = !long), DeviceView("e", "MacBook Air", "9TRC-05XN-W3ZE-H6PA", computer = true, strong = false), DeviceView("f", "iMac", "2BQF-7GMY-K8SD-41VJ", computer = true, strong = false)) + it }
     private val guests get() = listOf(DeviceView("b", if (long) "Tablet of the meeting room on the second floor" else "Tablet", "M4XE-81ZP-C6QF-2YKB", computer = false, strong = false), DeviceView("d", "", "PX5T-0VJ2-N8GA-KE4W", computer = false, strong = false, known = false))
 
     private fun strongOf(name: String) = StrongView(
@@ -286,6 +293,24 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
     override suspend fun findDevice(code: String): Newcomer? = Newcomer("c", "MacBook", if (code.startsWith("1") || code.startsWith("2")) "node" else "app", code.startsWith("2") || code.startsWith("3"), Jwk(x = "", y = ""), "9DQS-V2JK-7MXA-T8WE").also { play(STRONG_KEY, null) }
     override suspend fun letIn(device: Newcomer) = confirmed(device.confirm()) && play(STRONG_KEY, Say.DeviceIn, Earlier("device.in", device.name, null, nowMillis())) { it.copy(devices = it.devices + DeviceView(device.kid, device.name, device.code, device.computer, device.strong)) }
     override suspend fun takeOut(device: DeviceView) = confirmed(device.confirm()) && play(STRONG_KEY, Say.DeviceOut, Earlier("device.out", device.name, null, nowMillis())) { it.copy(devices = it.devices - device - device.along.toSet()) }
+
+    override suspend fun watchPresence() {
+        if (!oldHub) state.update { it.copy(presence = mapOf("a" to Presence(true), "b" to Presence(false, nowMillis() - 3 * 3_600_000), "d" to Presence(false), "e" to Presence(false, nowMillis() - 2 * 3_600_000), "f" to Presence(true)), presenceAt = nowMillis()) }
+        // As a hub would, so that it does not grow old.
+        while (true) {
+            delay(30_000)
+            state.update { it.copy(presenceAt = nowMillis()) }
+        }
+    }
+
+    /** One that works, one that is off, and one with an app that says nothing. */
+    override suspend fun watchVitals() {
+        val gb = 1024L * 1024 * 1024
+        val busy = Vitals("0.4.0", 37, Space(2_800_000_000, 16 * gb), Space(14_000_000_000, 494_384_795_648), 3, listOf(VitalLimit("Claude Code", nowMillis() + 5_400_000, true)))
+        val off = Vitals("0.3.0", 4, Space(5 * gb, 8 * gb), Space(120_000_000_000, 245_107_195_904), 0, emptyList())
+        state.update { if (oldHub) it.copy(untold = Unsaid.HubOld) else it.copy(told = mapOf("a" to SaidVitals(nowMillis(), busy), "e" to SaidVitals(nowMillis() - 2 * 3_600_000 - 90_000, off)), untold = null) }
+        watchPresence()
+    }
 
     override suspend fun removeProject(project: String) = confirmed(state.value.projects.first { it.id == project }.confirmRemoval()) && play(STRONG_KEY, Say.ProjectOut, of("project.out", project)) { s -> s.copy(projects = s.projects.filter { it.id != project }) }
 

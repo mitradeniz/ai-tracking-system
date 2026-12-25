@@ -72,6 +72,7 @@ When a file is opened (and by `npm run validate`), these are **errors**: duplica
 
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
+| `cowork` | boolean | `false` | When true, the ready tasks are shared out over all computers that have the project (cloud version). `docs/cloud/protocol.md`, "Working together". |
 | `requireApproval` | boolean | `false` | When true, a task reported `done` goes to **In review** and only counts as done (unblocking dependents) after you approve it. |
 | `inboxDir` | string | `.aitrack/inbox` | Directory, relative to a repository root and inside it, where agents can drop report files. One that leads out of it, or through a link, is not read; in a home folder only the default is. Add it to `.gitignore`. |
 | `repoPath` | string | — | Path of the code repository, relative to this file, when the file lives elsewhere (for example in a planning repo). The inbox of that repository and of all its `git worktree`s is scanned. |

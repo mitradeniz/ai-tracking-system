@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
@@ -51,6 +52,12 @@ internal fun hasMoreParts(text: String, most: Int): Boolean {
     }
     return false
 }
+
+/**
+ * Whether a device is connected, and when it is not, when the hub saw it last ("at"; null: the hub does not know). It is the hub's
+ * word and for showing only: nothing is trusted, sent or decided by it, so it is kept apart from the devices themselves.
+ */
+data class Presence(val on: Boolean, val at: Long? = null)
 
 @Serializable
 data class Registered(val kid: String, val state: String, val pairUntil: Long? = null)
@@ -195,6 +202,23 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
     /** A device that cannot be read is left out: the others still count. */
     suspend fun devices(): List<HubDevice> =
         call("GET", "v1/devices").jsonObject.getValue("devices").jsonArray.mapNotNull { runCatching { json.decodeFromJsonElement<HubDevice>(it) }.getOrNull() }
+
+    /** Of each device by its id, whether it is connected. A device of which the hub says nothing is left out; an older hub says it of none. */
+    suspend fun presence(): Map<String, Presence> =
+        call("GET", "v1/devices").jsonObject.getValue("devices").jsonArray.mapNotNull { d ->
+            runCatching {
+                val o = d.jsonObject
+                val on = o.getValue("online").jsonPrimitive.let { if (it.isString) null else it.booleanOrNull }!!
+                o.getValue("kid").jsonPrimitive.content to Presence(on, if (on) null else (o["seenAt"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 })
+            }.getOrNull()
+        }.toMap()
+
+    /** What the computers said last to this phone of how they are doing; null: the hub is from before this. */
+    suspend fun statuses(): List<Envelope>? = try {
+        call("GET", "v1/status").jsonObject.getValue("records").jsonArray.mapNotNull { runCatching { json.decodeFromJsonElement<Envelope>(it) }.getOrNull() }
+    } catch (e: HubException) {
+        if (e.status == 404 || e.status == 405) null else throw e
+    }
 
     suspend fun doc(project: String, name: String): DocRev = json.decodeFromJsonElement(call("GET", "v1/projects/$project/docs/$name"))
 

@@ -2,17 +2,23 @@ package com.aitrackingsystem.app
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
@@ -21,6 +27,7 @@ import com.aitrackingsystem.shared.DeviceView
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.Newcomer
 import com.aitrackingsystem.shared.Phone
+import com.aitrackingsystem.shared.Presence
 import com.aitrackingsystem.shared.STRONG_KEY
 import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.UiState
@@ -103,24 +110,44 @@ private fun lines(vararg texts: String) = texts.filter { it.isNotEmpty() }.joinT
 fun DevicesPanel(state: UiState, model: Phone) = Panel {
     if (state.strong?.on != true) return@Panel Small(stringResource(Res.string.devices_computer))
     val free = state.link == Link.Live && STRONG_KEY !in state.busy
+    LaunchedEffect(model) { model.watchPresence() }
     val others = state.devices.filter { !it.own }
-    for (d in others) {
-        Device(d, free, model)
-        HorizontalDivider(color = Look.current.colors.line)
+    // What a device is that nobody vouched for is only its own word: it stands with neither.
+    for ((title, group) in listOf(
+        Res.string.devices_computers to others.filter { it.known && it.computer },
+        Res.string.devices_phones to others.filter { it.known && !it.computer },
+        Res.string.devices_others to others.filter { !it.known },
+    )) {
+        if (group.isEmpty()) continue
+        Text(stringResource(title), Modifier.semantics { heading() }, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        for (d in group) {
+            Device(d, state.present(d.kid, LocalNow.current), free, model)
+            HorizontalDivider(color = Look.current.colors.line)
+        }
     }
     LetIn(free, model)
 }
 
 @Composable
-private fun Device(d: DeviceView, free: Boolean, model: Phone) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun Device(d: DeviceView, present: Presence?, free: Boolean, model: Phone) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     val name = if (d.known) d.name else stringResource(Res.string.device_unknown)
     Text(name, color = Look.current.colors.strong)
+    if (present != null) PresenceLine(present)
     Small(stringResource(if (!d.known) Res.string.device_unknown_text else if (d.computer) Res.string.device_computer else if (d.strong) Res.string.device_strong else Res.string.device_phone))
     Code(d.code, 15.sp)
     Sure(
         stringResource(Res.string.device_take_out), { lines(stringResource(if (d.computer) Res.string.device_take_out_computer else Res.string.device_take_out_text, name), alongText(d.along, d.stranded)) },
         stringResource(Res.string.device_take_out_yes), free,
     ) { model.takeOut(d) }
+}
+
+/** Not by the dot's colour alone: the words say it too. */
+@Composable
+internal fun PresenceLine(p: Presence) = Row(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+    if (p.on) Dot(Look.current.colors.ringDone)
+    val at = p.at
+    if (p.on) Small(stringResource(Res.string.device_on), color = Look.current.colors.strong)
+    else Small(stringResource(Res.string.device_seen, if (at == null) stringResource(Res.string.device_seen_unknown) else ago(at)))
 }
 
 @Composable

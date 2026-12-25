@@ -333,7 +333,8 @@ async function modelsOf(id: ProviderId, file: string, envPath: string): Promise<
 export function detectProviders(force = false): Promise<DetectedProvider[]> {
   if (!force && detectCache && Date.now() - detectCache.at < 60_000) return detectCache.value;
   const value = (async () => {
-    const envPath = await agentPath();
+    // The tests look for none (vitest.config.ts): what is installed here would decide how they go, and it is asked for its models.
+    const envPath = process.env.AITRACK_NO_PROVIDERS ? "" : await agentPath();
     return Promise.all(
       PROVIDERS.filter((id) => PROVIDER_INFO[id].bin).map(async (id) => {
         const info = PROVIDER_INFO[id];

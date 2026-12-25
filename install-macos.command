@@ -18,14 +18,18 @@ cd "$(dirname "$0")"
 APP_NAME="AI Tracking System"
 DATA_DIR="$HOME/.aitrack"
 STATUS_FILE="$DATA_DIR/update-status.json"
+ended="" # set once the result is written
 
-# Progress for the app: {"state","message","at","from","to"}.
+# Progress for the app: {"state","message","at","from","to","pid"}.
 status() {
   (umask 077 && mkdir -p "$DATA_DIR")
   local msg="${2//\\/\\\\}"
   msg="${msg//\"/\\\"}"
-  (umask 077 && printf '{"state":"%s","message":"%s","at":"%s","from":"%s","to":"%s"}\n' \
-    "$1" "$msg" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${AITRACK_FROM:-}" "${AITRACK_TO:-}" >"$STATUS_FILE")
+  # In one step, so that the app never reads half a file. By the process id it sees an updater that was killed.
+  (umask 077 && printf '{"state":"%s","message":"%s","at":"%s","from":"%s","to":"%s","pid":%s}\n' \
+    "$1" "$msg" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${AITRACK_FROM:-}" "${AITRACK_TO:-}" "$$" >"$STATUS_FILE.new" &&
+    mv -f "$STATUS_FILE.new" "$STATUS_FILE")
+  [ "$1" = running ] || ended=1
 }
 bold() {
   printf '\n\033[1m%s\033[0m\n' "$1"
@@ -41,6 +45,21 @@ fail() {
   finish ""
   exit 1
 }
+
+# However it stops, the app is told: a step that failed, a variable that is not set, a closed window.
+stopped() {
+  local code=$?
+  [ -z "$ended" ] || return 0
+  printf '\n\033[31m%s\033[0m\n' "The installation stopped before it was done." >&2 || true
+  status failed "The installation stopped before it was done." || true
+  finish "" || true
+  [ "$code" -ne 0 ] || code=1 # the bash of macOS ends with 0 after a variable that is not set
+  exit "$code"
+}
+trap stopped EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 trap 'fail "Installation stopped because a step failed (see the messages above)."' ERR
 
 [ "$(uname -s)" = "Darwin" ] || fail "This installer is for macOS. Elsewhere run: npm install && npm run dist"

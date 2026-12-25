@@ -247,6 +247,7 @@ computer: when what it waited for is done, only that computer is asked to go on 
   | `main` | the task needs the person's sign-ins, and that is not the main computer |
   | `apart` | it does not have the same plan or the same news, or the task is not ready there |
   | `failed` | the chat could not be started; why stands in the app there |
+  | `load`, `paths` | only while the computers [work together](#working-together): it is at its limit; a task at work is in the way |
 
 **One task, one computer.** Three things see to it:
 
@@ -270,8 +271,11 @@ these fails, the task is let go again, and is ready as before.
 
 - **While the hub cannot be reached, a new task waits** in the plan. The card and the task say why, and it goes on by itself when the connection is back and this computer still manages
   the project. This has no end by time: a computer that was off for days may take the project over in just that moment.
-- **Another computer could take it over** when one is trusted here and one has wanted the project's lease before or has done something in it. Without one, tasks begin without the
-  hub too, as ever; also when `policy.json` keeps the project off the hub. Not known is a computer that opens the project for the first time while this one has no connection.
+- **Another computer could take it over** when one is trusted here and one has wanted the project's lease before or has done something in it, or the plan says that they [work together](#working-together).
+- **One is trusted here, and none is known to want the project**: it may have opened it a moment ago, which this computer hears only with its next look at the lease, some seconds later. So the hub is told first here
+  too, and says with its answer whether another one wants the lease. But nothing waits for that: without a connection a task begins as ever, and when the hub does not take it or does not answer within
+  15 seconds it begins all the same. Not known stays a computer that opens the project for the first time while this one has no connection.
+- **No other computer is trusted here, or `policy.json` keeps the project off the hub**: nothing is told first, and tasks begin with the hub or without, as ever.
 - **What goes on is not stopped**: chats at work work on, and a task that a chat here has already (it waited for another task, or for a usage limit) is continued without the hub.
 - **What the person starts at this computer begins at once**, with the hub or without: they see that there is no connection, and may know that the other computer is off. The task
   says that another computer may begin it too, as it cannot be told. Its event goes to the hub with the next connection.
@@ -298,6 +302,79 @@ and not the main computer.
 | `task.run`, `task.reply` and the others from the phone | as before: the chat works with the access it has. The person who set the chat up decided about that |
 
 Together: the phone can change a chat's access up to the limit, and from then on tasks that other computers send run with that. The limit is what holds for both, and only the person at that computer changes it.
+
+### Working together
+
+Without this mode another computer gets a task only when no chat of the managing one can have it. With it, the ready tasks of a project are shared
+out over all its computers at the same time. The person turns it on for one project. **Off, everything is as described above**, to the letter.
+
+**The switch** is `settings.cowork: true` in the [plan](#the-plan), and is left out when it is off. So all computers of the project have the same, it is changed like any other field of the plan, and an
+older app keeps it without knowing it. It gives no computer and no chat a right: which chats run on a computer, with which access, whether they get tasks by themselves and how many at once is set
+there, as before. No command changes it, so a phone cannot. While no other computer is trusted here, or the cloud is off, it changes nothing.
+
+**Who gives out.** Only the computer that manages the project, as ever, for its own chats and for the others. *One task, one computer* holds as it stands: what is sent is
+written down first (`sent.json`), what begins is on the hub before its chat starts, and nothing is sent twice. The mode only changes **which** task goes **where**. *Stop everything* does what it did: on the managing computer nothing is
+given out any more, on another one nothing begins there.
+
+**Which computer.** The ready tasks are gone through in the order of the board (those put first come first). For each one the computers are looked at that can take it now:
+
+1. The chat has room there and is set up; the computer is on; it has not just said no to it.
+2. The task may go there: one with `needs-sign-in` to the main computer only, one that was begun only to the computer that has it.
+3. The computer is **not at its limit**: its processor is less than 90 % busy, and at least 10 % of its memory is free. That also holds for the managing computer itself.
+4. No other task is **in its way** (next).
+
+Of those the **freest** one gets it: with the fewest chats at work, in all projects; then the one with the less busy processor, in steps of 20 points; then where the chat worked last; then the managing computer. What was given out a moment ago
+counts already. What the others say comes from their [`status`](#how-a-computer-is-doing) and counts only while it is how they are *now*. A computer of which that is not known (an older app, an older hub) comes last, and is asked only when no
+other can take the task.
+
+The computer that is asked looks at itself again and may say no, with two more words for [`why`](#a-task-for-another-computer): `load` (it is at its limit) and `paths` (a task there is in the way). So what the hub
+holds back or brings late can make a task wait or go to the less free computer. It cannot make one begin where it must not.
+
+**Tasks in each other's way.** Two tasks that change the same files do not run at the same time, on whichever computers they are. A task says what it changes in `allowedPaths`:
+
+- **Both name their paths**: they are in each other's way when a path of one is the same as a path of the other, or a folder above it. Upper and lower case are the same. A path counts up to its
+  first `*`, `?`, `[` or `{`, back to the folder that stands in (`src/*.ts` is `src`). One that leads out of the repository (`..`), leaves something out (`!`) or is `/` counts as everything.
+- **One of them names none**: it may touch anything. It does not run while a task of the project is at work on **another** computer. On the same computer it runs beside others, as without the mode. So the mode never puts such
+  a task beside work that it would not have been beside before, and a plan without any paths is worked on by one computer at a time. The switch says how many tasks that is.
+
+A task is in the way from when it is given out until it is done: also while it waits for the person or for their approval, as its change is not in yet. One that names no paths only while its chat is at work on it, and not on a computer that is off: else one open question would stop every other computer. Two exceptions, so that nothing waits in a circle:
+
+- A task that its chat stopped until others are done is not in the way of those, nor of what they wait for.
+- When it goes on, it waits only for tasks at work, not for others that wait too.
+
+**Nobody waits forever.** When a task could begin but for others that are at work, those behind it in the order that would be in its way wait too, until it has had its turn. Not when what it waits for waits for the person.
+
+These rules are for what begins by itself: automatic dispatch, the manager, a task from another computer. **What the person starts begins**, as before, also beside a task in its way or on a computer at its limit.
+
+**A chat on two computers.** The rule *one task at a time for a chat* (`maxParallel` in the plan) counts for each computer by itself: a chat that is set up on two may have a task on each. Without the mode it counts for all of them together, as before. They are two
+conversations that know nothing of each other: the session, the working folder and the access of a chat are settings of its computer and never leave it, so each works in the clone or worktree that is set there. What one has to know of the
+other's work is in the plan and in the repository, where every task has a branch of its own. A chat that the person stopped on the managing computer gets nothing anywhere until they write to it, as before; one they talk with there gets nothing *there*.
+
+**What the person sees.** With the mode on a card says on which computer the task is and why it is there: *freest*, *the only one that can take it*, *your sign-in*, *it was begun there*, *you started it*. The managing computer knows the reason and keeps it for itself (events have no words
+in them), so another one shows the computer and, for its own chats, that the managing one gave the task. A ready task says what it waits for: the task in its way and the path they share, or which computers are at their limit. On the phone the
+tasks in the way are in `waitsFor` of the [board](#board).
+
+**What a hub, or a device that is not trusted, can do with it**: nothing new. The switch comes with a plan that a trusted computer signed. How a computer is doing comes signed and closed, and decides only between computers that may both take the task. Only a trusted computer's events say that a task is
+done, so nobody else gets one out of the way. When events are missing nothing is given out, as before.
+
+**Older versions.** An older app that manages the project gives tasks out as without the mode. One that is asked takes a task by the older rules: it counts a chat for all computers together and says `busy` when the chat works elsewhere. To an older app that asks, `load` and `paths` are a no that it does not know, and it shows
+that the computer takes nothing from it now.
+
+#### How many at once on a computer
+
+Beside each project's own number there is one for the computer, over all its projects, with the mode or without (`packages/server/src/runners`: `store.ts`, `runs.ts`). It is a run setting of that computer (`atOnce` in
+`runners.json`), is not set at first (then nothing changes), and only the person at that computer sets it, under *Computers*: no command does, and the manager does not.
+
+- **What begins by itself waits** while so many chats are at work: automatic dispatch, a task the manager sends, one from another computer (it hears `full`), one whose usage limit is over. A place that gets free goes to the project
+  with the fewest chats at work.
+- **What the person starts begins at once, and counts.** So does what a chat that has its task already goes on with: an answer, a message of the manager, a Terminal window that stands open.
+
+#### The steps
+
+1. How many at once on a computer, over all its projects: done.
+2. The rules (`packages/core/src/cowork.ts`): whose way a task is in, which computer is freest, room for each computer: done.
+3. The managing computer shares out by them, and the one that is asked looks at them again (`runs.ts`, `cloud/offers.ts`, `cloud/node.ts`): done.
+4. The switch (the project's settings), and what the cards say: done.
 
 ### A message to the manager
 
@@ -750,7 +827,7 @@ A task:
 | `can?` | the commands that do something for this task now, of the ones this computer's policy lets through. The phone shows buttons for these and no others; the computer checks again when one comes |
 
 In `away`, `why` is one of `AWAY_WHY` (`packages/core/src/computers.ts`): what the other computer [answered](#a-task-for-another-computer) (`setup`, `auto`,
-`busy`, `full`, `limit`, `access`, `main`, `apart`, `failed`), or what the one that manages the project knows itself:
+`busy`, `full`, `limit`, `access`, `main`, `apart`, `failed`, `load`, `paths`), or what the one that manages the project knows itself:
 
 | why | |
 |-----|---|

@@ -74,6 +74,7 @@ import {
   type TaskCommandArgs,
   type TrackEvent,
   type Vitals,
+  VITALS_OLD_MS,
 } from "@aitrack/core";
 import { createHash } from "node:crypto";
 import { Asks, CHATS, chatsName, filled } from "./asks.ts";
@@ -92,6 +93,7 @@ import { Handover } from "./handover.ts";
 import { Lanes } from "./lanes.ts";
 import { lastRole, Lead, LEAD_ROLES, RENEW_MS, type LeadRole, type LeadState } from "./lead.ts";
 import { NotTakenError, Refusal, type TaskActions } from "./tasks.ts";
+import type { ComputersOf } from "../runners/together.ts";
 import { isComputer, plainName, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 import { words } from "./words.ts";
 
@@ -186,6 +188,12 @@ const covers = (policy: Policy, project: string) => !policy.projects?.length || 
 export interface NodeActions {
   /** How this computer is doing, for the devices it trusts; without it nobody is told. */
   vitals?: () => Promise<Vitals>;
+  /** The same, looked at before a task is given out: its processor since the last such look. */
+  load?: () => Promise<Vitals>;
+  /** Whether the computers of a project work together now (cowork.ts). */
+  together?: (key: string) => boolean;
+  /** Whether the plan says that they do, also before anything is known of the others. */
+  cowork?: (key: string) => boolean;
   /** Local projects: their key and their hub id. */
   projects(): Array<{ key: string; hubId: string; name: string }>;
   run(key: string, task: string): Promise<string>;
@@ -1202,6 +1210,8 @@ const ANSWER_MS = 60_000;
 const ANSWERED_MS = 45_000;
 /** How long another computer may take the wish to have a project from it. */
 const HANDOVER_MS = 20_000;
+/** How long a look at how busy this computer is counts, when tasks are given out. */
+const BUSY_MS = 15_000;
 
 /** What became of a command, until the hub has it. */
 interface Answer {
@@ -1523,6 +1533,43 @@ export class CloudNode {
     return this.fleet?.of(kid);
   }
 
+  private busy?: { at: number; vitals: Vitals };
+
+  /** Looks how busy this computer is, when that was not done just now. */
+  private async lookHere(): Promise<void> {
+    if (this.busy && performance.now() - this.busy.at < BUSY_MS) return;
+    const vitals = await this.actions.load?.();
+    if (vitals) this.busy = { at: performance.now(), vitals };
+  }
+
+  /**
+   * The computers that may share a project's tasks: this one first, then those that are not known to be off, each with
+   * how it is now. Nothing while there is no other one.
+   */
+  together(key: string): ComputersOf | undefined {
+    const p = this.projects().own.find((x) => x.key === key);
+    const kids = this.others?.computers() ?? [];
+    if (!p || !this.offers || !kids.length) return undefined;
+    const offers = this.offers;
+    const now = Date.now();
+    const off = (kid: string) => this.on.get(kid) === false;
+    return {
+      places: [
+        { ...(this.busy && { vitals: { cpu: this.busy.vitals.cpu, memory: this.busy.vitals.memory } }), chats: 0 },
+        ...(this.connected ? kids.filter((kid) => !off(kid)) : []).map((computer) => {
+          const told = this.vitalsOf(computer);
+          // Only what it said not long ago is how it is now: the hub can hold it back, or bring an old one.
+          const fresh = told && now - told.at < VITALS_OLD_MS;
+          return { computer, ...(fresh && { vitals: told.vitals }), chats: 0 };
+        }),
+      ],
+      under: offers.under(p.hubId),
+      off,
+      may: (w, kid) => offers.may(p.hubId, w, kid),
+      look: () => this.lookHere(),
+    };
+  }
+
   /** The hub does not pass on how computers are doing: it is older than that. */
   get hubWithoutVitals(): boolean {
     return this.fleet?.hubOld === true;
@@ -1582,31 +1629,57 @@ export class CloudNode {
   }
 
   /**
-   * What a task that begins here by itself has to wait for. Where another computer could take the project over, that one
-   * has to know of it, or it begins the task too: so the hub is told first, and asked whether this computer still
-   * manages the project ("tell"); while that cannot be done, the task waits ("wait"). Undefined where nobody else can take
-   * it: no other computer is trusted, none ever had the project, or nothing of it goes to the hub. And where another one
-   * manages it: nothing begins here by itself then, only what the person asks the manager here for.
+   * What a task that begins here by itself has to do first. Another computer that takes the project over has to know of
+   * it, or it begins the task too: so the hub is told, and asked whether this computer still manages the project ("tell").
+   * Where one is known to want the project, the task waits while that cannot be done ("wait"). Where none is known to, one
+   * may have opened it a moment ago, which is heard only with the next look at the lease: the hub is told as well when it
+   * is there, but no task waits for it. Undefined where nobody else can take it: no other computer is trusted, or nothing
+   * of the project goes to the hub; and where another one manages it: nothing begins here by itself then, only what the
+   * person asks the manager here for.
    */
   tellsFirst(key: string): "wait" | { tell: () => Promise<void> } | undefined {
     const p = this.projects().own.find((x) => x.key === key);
     // A list that cannot be read may name one.
-    if (!p || !(this.trust.broken !== undefined || this.trust.list().some(isComputer)) || !(this.lead.shared(p.hubId) || this.others?.seen(p.hubId).length) || this.out.get(p.hubId) === false) return undefined;
+    if (!p || !(this.trust.broken !== undefined || this.trust.list().some(isComputer)) || this.out.get(p.hubId) === false) return undefined;
     const { hubId } = p;
     const { here, holder } = this.leadState(hubId);
     if (holder) return undefined;
+    const wanted = () => this.lead.shared(hubId) || Boolean(this.others?.seen(hubId).length) || this.actions.cowork?.(key) === true;
+    if (!wanted()) {
+      if (!this.connected || this.stopped || this.held.has(`${hubId}/events`)) return undefined;
+      return {
+        tell: async () => {
+          let timer: NodeJS.Timeout | undefined;
+          const late = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error("the hub does not answer")), TOLD_MS)));
+          try {
+            await Promise.race([this.knownToHub(hubId), late]);
+          } catch (e) {
+            // As without a connection. Not when it was heard meanwhile that another one wants it, nor when the app closes.
+            if (!wanted() && !this.stopped) return;
+            if (!this.stopped) this.notTold(hubId);
+            throw e;
+          } finally {
+            clearTimeout(timer);
+          }
+        },
+      };
+    }
     if (!this.connected || this.stopped || !here || !this.lead.holds(hubId) || this.held.has(`${hubId}/events`) || this.untold.has(hubId)) return "wait";
     return {
       tell: async () => {
         try {
           await this.knownToHub(hubId);
         } catch (e) {
-          this.untold.add(hubId);
-          this.lookWhatWaits();
+          this.notTold(hubId);
           throw e;
         }
       },
     };
+  }
+
+  private notTold(hubId: string): void {
+    this.untold.add(hubId);
+    this.lookWhatWaits();
   }
 
   /** The hub has all that happened here, what the others did is here, and by the hub's word this computer manages the project. */
@@ -2065,13 +2138,24 @@ export class CloudNode {
 
   /** Looks what of the projects managed here another computer can begin. */
   private async offerAll(): Promise<void> {
-    if (this.offers && !this.stopped) await Promise.all(this.projects().own.map((p) => this.offers!.look(p.key, p.hubId)));
+    if (this.offers && !this.stopped) await Promise.all(this.projects().own.map((p) => this.lookToOffer(p)));
+  }
+
+  /** How busy a computer is may have changed: tasks that waited for that may go now. */
+  private shareAgain(): void {
+    for (const p of this.projects().own) if (this.actions.together?.(p.key) && this.leadState(p.hubId).here) this.onMayBegin(p.key);
   }
 
   /** Tasks may have become ready, or chats free, in a project. */
   offer(key: string): void {
     const p = this.projects().own.find((x) => x.key === key);
-    if (p && this.offers && this.connected && this.others?.computers().length) void this.offers.look(key, p.hubId);
+    if (p && this.offers && this.connected && this.others?.computers().length) void this.lookToOffer(p);
+  }
+
+  /** While the computers work together, whom a task is for depends on how busy this one is now too. */
+  private async lookToOffer({ key, hubId }: { key: string; hubId: string }): Promise<void> {
+    if (this.actions.together?.(key)) await this.lookHere();
+    await this.offers!.look(key, hubId);
   }
 
   /** The person sends a task to a chat on another computer. Who took it, and why the others did not. */
@@ -2129,6 +2213,7 @@ export class CloudNode {
     this.plans?.stale(hubId);
     if (!(await this.upToDate(hubId)) || this.plan(key)?.trouble) throw new NotTakenError("apart");
     this.here = await readHere(this.files.here);
+    if (this.actions.together?.(key)) await this.lookHere();
     still();
     return this.actions.take!(key, args, this.here, async () => {
       if (!(await this.hubHas(hubId))) throw new Error("the hub could not be told that the task began here");
@@ -2481,7 +2566,19 @@ export class CloudNode {
       return;
     }
     if (name === "status") {
-      void this.fleet?.take(value.record);
+      void this.fleet?.take(value.record).then((news) => {
+        // Whatever else the hub sent in its place says nothing.
+        if (!news) return;
+        const from = (value.record as { kid: string }).kid;
+        const at = this.vitalsOf(from)?.at ?? 0;
+        // It said so just now, so it is there: not only from the next look on, up to a minute later.
+        if (Date.now() - at < LOOK_ON_MS && this.on.get(from) !== true) {
+          this.on.set(from, true);
+          this.onComputers();
+        }
+        // One that had too much to do may take tasks again.
+        this.shareAgain();
+      });
       return;
     }
     if (name === "doc" && String(value.name).startsWith(CHATS)) {

@@ -804,6 +804,10 @@ a {
   white-space: nowrap;
 }
 
+.card .note.place.off {
+  color: var(--text);
+}
+
 .card.dispatchable {
   border-color: var(--ready-line);
   background-color: var(--ready-bg);

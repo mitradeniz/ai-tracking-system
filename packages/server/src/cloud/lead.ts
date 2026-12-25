@@ -212,7 +212,10 @@ export class Lead {
 
   /** Whether another computer manages a project, as the hub says at this moment. */
   async isWith(project: string, kid: string): Promise<boolean> {
-    return (await this.client.call<Lease>("GET", `v1/projects/${project}/leases/lead`)).holder === kid;
+    const l = await this.client.call<Lease>("GET", `v1/projects/${project}/leases/lead`);
+    // Another one that has it or wants it is known from here on, not only with the next look.
+    if ((l.holder && l.holder !== this.me) || l.seekers?.some((k) => k !== this.me)) await this.sawRival(project);
+    return l.holder === kid;
   }
 
   /** The hub says a lease changed: another device took it, or it is free. */

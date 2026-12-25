@@ -303,6 +303,10 @@
     <string name="elsewhere_apart_short">%1$s: not up to date yet</string>
     <string name="elsewhere_failed">%1$s: the chat could not be started. The app there says why.</string>
     <string name="elsewhere_failed_short">%1$s: the chat did not start</string>
+    <string name="elsewhere_load">%1$s: it is at its limit now, its processor or its memory.</string>
+    <string name="elsewhere_load_short">%1$s: processor or memory full</string>
+    <string name="elsewhere_paths">%1$s: a task there changes the same paths.</string>
+    <string name="elsewhere_paths_short">%1$s: a task there changes the same paths</string>
     <string name="elsewhere_asked">%1$s: the task was sent there, and no answer has come yet. Until then nobody else gets it.</string>
     <string name="elsewhere_asked_short">%1$s: no answer yet</string>
     <string name="elsewhere_sent">%1$s: it took the task. The board follows in a moment.</string>
@@ -531,6 +535,12 @@
     <string name="read_first">Read this before your fingerprint is asked for</string>
     <string name="read_go_on">I have read it, go on</string>
     <string name="devices_computer">Devices are approved and removed on your computer: Settings → Cloud. With a fingerprint key you can do it here too.</string>
+    <string name="devices_computers">Computers</string>
+    <string name="devices_phones">Phones</string>
+    <string name="devices_others">Others</string>
+    <string name="device_on">Connected</string>
+    <string name="device_seen">Last seen: %1$s</string>
+    <string name="device_seen_unknown">not known yet</string>
     <string name="device_computer">Computer</string>
     <string name="device_phone">Phone</string>
     <string name="device_strong">Phone, asks for a fingerprint</string>
@@ -592,4 +602,35 @@
     <string name="say_project_out">Removed from the hub.</string>
     <string name="say_project_shared">Nothing was removed: a computer that the hub lets in still has this project. Take the project off the list there and remove it from the hub on that computer, or remove that computer first.</string>
     <string name="say_hub_old">Nothing was removed: the hub is an older version that cannot do this yet. Update the hub, then try again.</string>
+    <!-- How the computers are doing. -->
+    <string name="comp_open">How your computers are doing</string>
+    <string name="comp_title">Your computers</string>
+    <string name="comp_none">This phone trusts no computer yet.</string>
+    <string name="comp_chats">Chats</string>
+    <string name="comp_chats_none">none at work</string>
+    <plurals name="comp_chats_n">
+        <item quantity="one">%1$d at work</item>
+        <item quantity="other">%1$d at work</item>
+    </plurals>
+    <string name="comp_cpu">Processor</string>
+    <string name="comp_busy">%1$d% busy</string>
+    <string name="comp_memory">Memory</string>
+    <string name="comp_disk">Disk</string>
+    <string name="comp_free">%1$s GB free of %2$s</string>
+    <string name="comp_point">.</string>
+    <string name="comp_not_known">not known</string>
+    <string name="comp_version">Version %1$s</string>
+    <string name="comp_no_version">Version not known</string>
+    <string name="comp_limit">%1$s waits for its usage limit until %2$s</string>
+    <string name="comp_limit_about">%1$s waits for its usage limit, until about %2$s</string>
+    <string name="comp_limit_over">%1$s waited for its usage limit until %2$s</string>
+    <string name="comp_old">Not from now: this is how it was %1$s.</string>
+    <string name="comp_says">%1$s: %2$s</string>
+    <string name="comp_says_then">%1$s, then: %2$s</string>
+    <string name="comp_why_asking">Asking how it is doing…</string>
+    <string name="comp_why_no_hub">Not known: this phone is not connected to the hub.</string>
+    <string name="comp_why_later">Not known: the hub could not say it just now. It is asked again by itself.</string>
+    <string name="comp_why_hub_old">Not known: the hub's version does not pass that on yet. Update the hub.</string>
+    <string name="comp_why_off">Not known: it is not connected.</string>
+    <string name="comp_why_silent">Not known: it has not said it yet. If this stays for some minutes, its app is too old: update it there.</string>
 </resources>

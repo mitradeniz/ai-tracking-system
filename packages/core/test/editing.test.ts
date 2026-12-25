@@ -142,6 +142,11 @@ describe("editing prompts", () => {
   });
 
   it("sets and removes the code folder", () => {
+    // Whether its computers work together: in the file only when they do.
+    const together = updateProjectInfoInFile(base(), { cowork: true });
+    expect(parse(together).settings.cowork).toBe(true);
+    expect(updateProjectInfoInFile(together, { name: "Shop 3" })).toContain('"cowork": true');
+    expect(updateProjectInfoInFile(together, { cowork: false })).not.toContain("cowork");
     const set = updateProjectInfoInFile(base(), { repoPath: " ../platform " });
     expect(parse(set).settings.repoPath).toBe("../platform");
     expect(parse(set).project.name).toBe(parse(base()).project.name);

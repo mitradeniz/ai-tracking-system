@@ -63,6 +63,21 @@ class SealTest {
     private val project = text(v, "project")
 
     @Test
+    fun opensHowAComputerIsDoing() {
+        val record: Envelope = read(v.getValue("status"))
+        val from = TrustedDevice(mac.kid, mac.jwk, mac.enc, "Mac", "typed", 0, computer = true)
+        val told = assertNotNull(phone.sealer.openStatus(record, from, now))
+        assertEquals(text(v, "statusAt").toLong(), told.at)
+        val limit = VitalLimit("Claude Code", epochMs("2025-12-25T03:00:00.000Z")!!, true)
+        assertEquals(Vitals("0.3.0", 37, Space(2_800_000_000, 17_179_869_184), Space(14_000_000_000, 494_384_795_648), 3, listOf(limit)), told.vitals)
+        assertNull(phone.sealer.openStatus(record, from.copy(jwk = phone.jwk), now), "signed by somebody else")
+        assertNull(phone.sealer.openStatus(record.copy(sig = record.sig.reversed()), from, now))
+        assertNull(mac.sealer.openStatus(record, from, now), "for another device")
+        assertNull(phone.sealer.openStatus(read(v.getValue("record")), from, now), "another kind of record")
+        assertNull(phone.sealer.openStatus(record, from, told.at - 3_600_000), "from the future")
+    }
+
+    @Test
     fun opensWhatTypeScriptClosed() {
         assertEquals(mac.enc, phone.sealer.encKeyOf(read(v.getValue("record")), mac.jwk, now))
         val key = assertNotNull(phone.sealer.openGrant(read(v.getValue("grant")), mac.jwk, now))

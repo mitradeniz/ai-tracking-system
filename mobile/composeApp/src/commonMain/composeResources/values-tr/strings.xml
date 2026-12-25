@@ -295,6 +295,10 @@
     <string name="elsewhere_apart_short">%1$s: henüz güncel değil</string>
     <string name="elsewhere_failed">%1$s: sohbet başlatılamadı. Nedeni oradaki uygulamada yazıyor.</string>
     <string name="elsewhere_failed_short">%1$s: sohbet başlatılamadı</string>
+    <string name="elsewhere_load">%1$s: şu an sınırında, işlemcisi ya da belleği dolu.</string>
+    <string name="elsewhere_load_short">%1$s: işlemci ya da bellek dolu</string>
+    <string name="elsewhere_paths">%1$s: orada aynı yolları değiştiren bir görev var.</string>
+    <string name="elsewhere_paths_short">%1$s: aynı yolları değiştiren görev var</string>
     <string name="elsewhere_asked">%1$s: görev oraya gönderildi, cevap henüz gelmedi. O zamana kadar başka kimseye verilmez.</string>
     <string name="elsewhere_asked_short">%1$s: cevabı bekleniyor</string>
     <string name="elsewhere_sent">%1$s: görevi aldı. Pano birazdan güncellenir.</string>
@@ -519,6 +523,12 @@
     <string name="read_first">Parmak izin istenmeden önce bunu oku</string>
     <string name="read_go_on">Okudum, devam et</string>
     <string name="devices_computer">Cihazlar bilgisayarında onaylanır ve kaldırılır: Ayarlar → Bulut. Parmak izi anahtarıyla buradan da yapabilirsin.</string>
+    <string name="devices_computers">Bilgisayarlar</string>
+    <string name="devices_phones">Telefonlar</string>
+    <string name="devices_others">Diğerleri</string>
+    <string name="device_on">Bağlı</string>
+    <string name="device_seen">Son görülme: %1$s</string>
+    <string name="device_seen_unknown">henüz bilinmiyor</string>
     <string name="device_computer">Bilgisayar</string>
     <string name="device_phone">Telefon</string>
     <string name="device_strong">Telefon, parmak izi istiyor</string>
@@ -580,4 +590,35 @@
     <string name="say_project_out">Hub'dan kaldırıldı.</string>
     <string name="say_project_shared">Hiçbir şey kaldırılmadı: hub'ın kabul ettiği bir bilgisayarda bu proje hâlâ var. Projeyi o bilgisayarda listeden çıkarıp hub'dan oradan kaldır ya da önce o bilgisayarı kaldır.</string>
     <string name="say_hub_old">Hiçbir şey kaldırılmadı: hub'ın sürümü eski, bunu henüz yapamıyor. Hub'ı güncelle, sonra yeniden dene.</string>
+    <!-- How the computers are doing. -->
+    <string name="comp_open">Bilgisayarlarının durumu</string>
+    <string name="comp_title">Bilgisayarların</string>
+    <string name="comp_none">Bu telefon henüz hiçbir bilgisayara güvenmiyor.</string>
+    <string name="comp_chats">Sohbetler</string>
+    <string name="comp_chats_none">çalışan yok</string>
+    <plurals name="comp_chats_n">
+        <item quantity="one">%1$d çalışıyor</item>
+        <item quantity="other">%1$d çalışıyor</item>
+    </plurals>
+    <string name="comp_cpu">İşlemci</string>
+    <string name="comp_busy">%%1$d meşgul</string>
+    <string name="comp_memory">Bellek</string>
+    <string name="comp_disk">Disk</string>
+    <string name="comp_free">%1$s GB boş, toplam %2$s</string>
+    <string name="comp_point">,</string>
+    <string name="comp_not_known">bilinmiyor</string>
+    <string name="comp_version">Sürüm %1$s</string>
+    <string name="comp_no_version">Sürümü bilinmiyor</string>
+    <string name="comp_limit">%1$s kullanım sınırında, %2$s zamanına kadar bekliyor</string>
+    <string name="comp_limit_about">%1$s kullanım sınırında, yaklaşık %2$s zamanına kadar bekliyor</string>
+    <string name="comp_limit_over">%1$s, %2$s zamanına kadar kullanım sınırında bekledi</string>
+    <string name="comp_old">Şu anki durumu değil, son bildirdiği: %1$s.</string>
+    <string name="comp_says">%1$s: %2$s</string>
+    <string name="comp_says_then">%1$s, o zaman: %2$s</string>
+    <string name="comp_why_asking">Durumu soruluyor…</string>
+    <string name="comp_why_no_hub">Bilinmiyor: bu telefon hub'a bağlı değil.</string>
+    <string name="comp_why_later">Bilinmiyor: hub şu an söyleyemedi. Kendiliğinden yeniden sorulur.</string>
+    <string name="comp_why_hub_old">Bilinmiyor: hub'ın sürümü bunu henüz iletmiyor. Hub'ı güncelle.</string>
+    <string name="comp_why_off">Bilinmiyor: bağlı değil.</string>
+    <string name="comp_why_silent">Bilinmiyor: henüz bildirmedi. Birkaç dakika böyle kalırsa oradaki uygulama eski demektir; o bilgisayarda güncelle.</string>
 </resources>
