@@ -32,6 +32,7 @@ import kotlin.test.assertTrue
 class UnpicturedTest {
     @Test
     fun onlyThePageBeforeTheFingerprintIsKeptFromPictures() {
+        wakeCompose()
         val context: Application = RuntimeEnvironment.getApplication()
         shadowOf(context.packageManager).addActivityIfNotPresent(ComponentName(context, ComponentActivity::class.java))
         val state = MutableStateFlow(UiState(stage = UiState.Stage.Ready))
