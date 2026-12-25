@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { extractProjectJson } from "../src/authoring.ts";
 import { jsonObjectsIn, looseReport, parseReports, reportBlocks, withoutReports } from "../src/io.ts";
 import { neededPermission } from "../src/permissions.ts";
+import { waitsForPerson } from "../src/person.ts";
 import { permissionVerdict } from "../src/steps.ts";
-import { fencedBlocks, withoutTrailing } from "../src/text.ts";
+import { fencedBlocks, partsAtMarks, withoutTrailing } from "../src/text.ts";
 
 // Texts that chats write: read as before, and in a time that grows with their length and no faster.
 
@@ -19,7 +20,17 @@ describe("reads a text as the plain expression does", () => {
     for (const t of texts(["/", "//", "a", ".", " ", "\n"], 5000)) {
       expect(withoutTrailing(t, "/")).toBe(t.replace(/\/+$/, ""));
       expect(withoutTrailing(t, ".")).toBe(t.replace(/[.]+$/, ""));
+      expect(withoutTrailing(t, /[/\s]/)).toBe(t.replace(/[/\s]+$/, ""));
     }
+  });
+
+  it("parted at its marks", () => {
+    const said = (parts: string[]) => parts.map((p) => p.trim()).filter(Boolean);
+    for (const t of texts([".", "..", ",", ":", ";", "!", "?", "\n", "\n\n", " ", "\t", "\u2028", "\u00a0", "a", "b c", "1.2"], 20_000)) expect(said(partsAtMarks(t)), JSON.stringify(t)).toEqual(said(t.split(/[.;!?\n,:]+(?=\s|$)|\n+/)));
+    expect(said(partsAtMarks("Version 1.2 is at 3:45, see a.b/c?d. Done...\nWhat now?!"))).toEqual(["Version 1.2 is at 3:45", "see a.b/c?d", "Done", "What now"]);
+    // Marks that a word follows at once part nothing, but for a new line among them.
+    expect(said(partsAtMarks("a...b"))).toEqual(["a...b"]);
+    expect(said(partsAtMarks("a..\n..b"))).toEqual(["a", "..b"]);
   });
 
   it("fenced blocks", () => {
@@ -154,6 +165,8 @@ describe("a long text takes no longer than its length asks for", () => {
     "a value": () => parseReports(block(`status:${" ".repeat(N)}x\u2028x\n\`\`\``)),
     "an entry of a list": () => parseReports(block(`facts: a\n-${" ".repeat(N)}x\u2028x\n\`\`\``)),
     "the tasks it waits for": () => ["", "\u2028", ","].map((x) => looseReport(`status: blocked\nwaitingFor: T1${" ".repeat(N)}${x}T2`)),
+    "a row of marks": () => [".", "?", ".\n", ". ", ",x"].map((m) => [partsAtMarks(`a${m.repeat(N / m.length)}x`), waitsForPerson(`Done ${m.repeat(N / m.length)}x`)]),
+    "one long word": () => ["a", "şman", "x.", "denemeni"].map((w) => waitsForPerson(`senin ${w.repeat(N / w.length)} bekledim`)),
     "a line of spaces": () => ["\u2028", "\u2028x", "x"].map((x) => looseReport(`status:${" ".repeat(N)}${x}\n${" ".repeat(N)}${x}\nfacts:\n-${" ".repeat(N)}${x}\n${" ".repeat(N)}-${x}`)),
     "a list": () => parseReports(block(`status: done\nfacts:\n${"- a\n".repeat(N / 4)}\n\`\`\``)),
     "braces": () => parseReports("{".repeat(N / 2) + "}".repeat(N / 2)),
