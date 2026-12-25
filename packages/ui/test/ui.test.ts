@@ -10,7 +10,7 @@ import { asksWhileWatching, computeBoard, lastQuestion, PHONE_REPLY, ProjectFile
 import { waitingNow, type BoardState } from "../../server/src/cloud/board.ts";
 import { ApiError, type CloudDevice, type CloudView, type RunSummary } from "../src/api.ts";
 import { I18nContext, translator, type Lang } from "../src/i18n.ts";
-import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model, windowNotes } from "../src/model.ts";
+import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model, waitNote, windowNotes } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy, windowPick } from "../src/problemActions.ts";
 import { managerAnswersThere, needsYou, needsYouNote, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner } from "../src/api.ts";
@@ -250,6 +250,50 @@ describe("this computer's key on the cloud screen", () => {
     const html = show({ ...base, code: "7Z9C-R8J2-4KQM-X0TB", keys: "keychain", error: "This computer's key is not in the Keychain: make a new one" }, "en");
     expect(html).toContain("7Z9C-R8J2-4KQM-X0TB");
     expect(html).not.toContain("as a new device");
+  });
+});
+
+describe("a computer that waits for approval", () => {
+  const MIN = 60_000;
+  const view = (left?: number, more: Partial<CloudView> = {}): CloudView => ({ configured: true, enabled: true, name: "Mac mini", hub: "https://hub.example.com", code: "7Z9C-R8J2-4KQM-X0TB", keys: "file", status: { connected: false, error: "not an active device", problem: "waiting" }, problem: "waiting", error: "The hub: not an active device", ...(left !== undefined && { waitsUntil: Date.now() + left }), ...more });
+  const show = (v: CloudView, lang: Lang) =>
+    renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(Connected, { view: v, busy: false, act: async () => true }))).replaceAll("&#x27;", "'");
+
+  it("sees how long its registration still counts", () => {
+    expect(show(view(7 * MIN + 42_400), "en")).toMatch(/Waits for approval\. Time left: 7:4\d<.*type the code below there.*7Z9C-R8J2/);
+    expect(show(view(7 * MIN + 42_400), "tr")).toMatch(/Onay bekliyor\. Kalan süre: 7:4\d<.*aşağıdaki kodu oraya yaz.*7Z9C-R8J2/);
+    for (const lang of ["en", "tr"] as const) {
+      const t = translator(lang);
+      expect(show(view(MIN), lang)).not.toContain(t("cloud_wait_over"));
+      // Said once.
+      expect(show(view(MIN), lang)).not.toContain(t("cloud_problem_waiting"));
+    }
+  });
+
+  it("is told to register again once it ran out, beside the button that does it", () => {
+    expect(show(view(-1), "en")).toMatch(/role="alert".*registration has run out.*Press Register again, then compare the code there anew.*<button class="btn primary"[^>]*>Register again<.*7Z9C-R8J2/);
+    expect(show(view(-1), "tr")).toMatch(/role="alert".*kaydının süresi doldu.*Yeniden kaydol'a bas, sonra orada kodu yeniden karşılaştırıp onayla.*<button class="btn primary"[^>]*>Yeniden kaydol<.*7Z9C-R8J2/);
+    for (const lang of ["en", "tr"] as const) expect(show(view(-1), lang).split(`>${translator(lang)("cloud_again")}</button>`)).toHaveLength(2);
+    const t = translator("en");
+    const now = Date.now();
+    expect([1, 0].map((left) => waitNote(view(0, { waitsUntil: now + left }), t, now)?.over)).toEqual([false, true]);
+  });
+
+  it("hears of the limit when its end is not known, and nothing of it when it is connected or off", () => {
+    expect(show(view(), "en")).toMatch(/keeps one for 10 minutes.*press Register again.*<button[^>]*>Register again</);
+    expect(show(view(), "tr")).toMatch(/10 dakika tutar.*Yeniden kaydol'a bas.*<button[^>]*>Yeniden kaydol</);
+    const t = translator("en");
+    for (const more of [{ enabled: false }, { status: { connected: true } }]) expect(waitNote(view(-1, more), t, Date.now())).toBeNull();
+  });
+
+  it("is not found by its code: that says why and what to do first, and keeps the warning of another device", () => {
+    for (const said of ["No device that waits for approval has a key with that code. Its registration…", "No active device has a key with that code. Check…"]) {
+      expect(localError(said, translator("en"))).toMatch(/^No device matches this code\. Its registration may have run out.*10 minutes.*press Register again.*compare the code anew.*registered again, the codes are the same.*do not approve anything: the hub shows another device/);
+      expect(localError(said, translator("tr"))).toMatch(/^Bu kodla eşleşen cihaz yok\. Kaydının süresi dolmuş olabilir.*10 dakika.*Yeniden kaydol'a bas.*kodu yeniden karşılaştır.*Kayıt yenilendiği ve kodlar aynı olduğu hâlde.*hiçbir şeyi onaylama: hub onun yerine başka bir cihaz/);
+    }
+    // The hub has it in its list yet, and refuses it.
+    expect(localError("The hub: its pairing expired: register it again", translator("tr"))).toMatch(/kaydının süresi dolmuş.*Yeniden kaydol'a bas/);
+    expect(localError("The hub: its pairing expired: register it again", translator("en"))).toMatch(/registration of that device has run out.*press Register again/);
   });
 });
 

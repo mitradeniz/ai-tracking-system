@@ -13,7 +13,7 @@
  * - manages a project only while it holds the project's lead lease (lead.ts).
  */
 
-import { appendFile, open, readFile, stat, writeFile } from "node:fs/promises";
+import { appendFile, open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import {
@@ -333,6 +333,10 @@ export class NodeFiles {
   get here() {
     return path.join(this.dir, "computer.json");
   }
+  /** Until when this computer's registration may be approved; gone once it is (admin.ts). */
+  get wait() {
+    return path.join(this.dir, "wait.json");
+  }
   /** Tasks sent to other computers of which it is not known yet what became of them (offers.ts). */
   get sent() {
     return path.join(this.dir, "sent.json");
@@ -464,6 +468,11 @@ export class HubClient {
    */
   get wrongClock(): number | undefined {
     return Math.abs(this.off) > CLOCK_SKEW_MS ? this.off : undefined;
+  }
+
+  /** A time of the hub's clock as this computer's clock will show it. */
+  hereAt(hubTime: number): number {
+    return hubTime + this.off;
   }
 
   private async ask(p: string, init: RequestInit): Promise<Response> {
@@ -2110,6 +2119,8 @@ export class CloudNode {
         this.plans?.stale();
         this.askedOn.clear();
         this.connected = true;
+        // Approved: were it taken out later, its registration would not be what ran out.
+        void rm(this.files.wait, { force: true }).catch(() => undefined);
         this.handover.connected();
         this.lastError = this.lastProblem = undefined;
         this.held.clear();

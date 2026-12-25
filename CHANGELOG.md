@@ -39,6 +39,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Cloud: **a computer that waits for approval shows how long its registration still counts**, and once it has run out it says so and what to do: press *Register again*. The computer where you type the code says first that the registration may have run out, in place of only warning you of another device; it still tells you to approve nothing when a new registration with the same code is not found either. The phone says the same when it lets a device in.
 - **The field for writing to the manager is two lines high again when it is empty.** In the eye it stayed as tall as it was measured while the window was still opening, about seven lines.
 - Phone: **when the connection breaks right after your computer's hub took what you sent, the app no longer says that it was refused.** It asks the hub, waits for your computer's answer and tells you that one. Until now you could be told to look and try again, though it was done.
 - Phone: **on a phone turned on its side you see what you write to the manager.** The keyboard covered the field and the send button.

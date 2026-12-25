@@ -536,7 +536,7 @@
     <string name="say_key_gone">The fingerprints on this phone changed, so the key does not work any more. Nothing was sent. Make a new one in the settings.</string>
     <string name="say_key_failed">The phone's key store did not answer, so nothing was sent. Try again.</string>
     <string name="say_key_taken_out">The fingerprint key was removed on another device. You can set up a new one in the settings.</string>
-    <string name="say_no_such_device">No device with that code is waiting. A new device waits for ten minutes; open its screen and try again.</string>
+    <string name="say_no_such_device">No device with that code is waiting. Its registration may have run out after ten minutes. On a computer that waits, press Register again; on a phone, open the screen that waits and give it a minute. Then compare the code again. If it is the same there and still not found, do not approve anything: the hub shows another device in its place.</string>
     <string name="say_device_in">Approved.</string>
     <string name="say_device_out">Removed.</string>
 </resources>

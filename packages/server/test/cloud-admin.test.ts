@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -246,6 +247,71 @@ describe.skipIf(!go)("Settings → Cloud", () => {
     expect(v.devices?.find((d) => d.me)).toMatchObject({ name: "Laptop", state: "active" });
   });
 
+  it("says until when a registration waits, by the hub's own limit, and forgets it once the computer was let in", async () => {
+    const MIN = 60_000;
+    const until = (v: CloudView) => (v.waitsUntil ?? NaN) - Date.now();
+    const at = path.join(dir, "late", "cloud", "wait.json");
+    const admin = alone("late");
+    const again = () => admin.connect({ hub: between.url, name: "Late", hubId: "hub.test" });
+    /** The hub's answer to a registration, with another end of the wait. */
+    const ends = (pairUntil: unknown) => (between.state.change = (what, json) => (what === "POST /v1/devices" ? { ...json, pairUntil } : json));
+    try {
+      const { code } = await again();
+      const first = await admin.view();
+      expect(first.problem).toBe("waiting");
+      expect(until(first)).toBeGreaterThan(9 * MIN);
+      expect(until(first)).toBeLessThan(10 * MIN + 5000);
+      // After a restart too; and registered again meanwhile it is the same registration, no longer one.
+      expect((await alone("late").view()).waitsUntil).toBe(first.waitsUntil);
+      await again();
+      expect(Math.abs((await admin.view()).waitsUntil! - first.waitsUntil!)).toBeLessThan(5000);
+      // Not of another hub.
+      const config = await readFile(admin.files.config, "utf8");
+      await writeFile(admin.files.config, JSON.stringify({ ...JSON.parse(config), hub: "http://127.0.0.1:9/" }));
+      expect((await admin.view()).waitsUntil).toBeUndefined();
+      await writeFile(admin.files.config, config);
+      // It ran out: still told, so the screen can say what to do.
+      ends(Date.now() - MIN);
+      await again();
+      const late = await admin.view();
+      expect(late).toMatchObject({ problem: "waiting", code });
+      expect(until(late)).toBeLessThan(-MIN + 5000);
+      // Nothing that could be a time: nothing is told.
+      for (const odd of [undefined, "soon", 1e300, null]) {
+        ends(odd);
+        await again();
+        const v = await admin.view();
+        expect(v.problem, String(odd)).toBe("waiting");
+        expect(v.waitsUntil, String(odd)).toBeUndefined();
+      }
+      between.state.change = undefined;
+      await again();
+      expect((await admin.view()).waitsUntil).toBeDefined();
+      const mac = new CloudAdmin(path.join(dir, "mac"));
+      await mac.approve(code, false, true);
+      waited(admin);
+      expect((await admin.view()).waitsUntil).toBeUndefined();
+      expect(existsSync(at)).toBe(false);
+      // Taken out later, it did not run out.
+      await mac.revoke((await admin.view()).kid!);
+      await expect.poll(async () => (await admin.view()).problem).toBe("waiting");
+      expect((await admin.view()).waitsUntil).toBeUndefined();
+    } finally {
+      between.state.change = undefined;
+    }
+  });
+
+  it("says that a registration may have run out when no device has the code, and still not to approve another one", async () => {
+    const phone = await hub.phone("Dropped");
+    const mac = new CloudAdmin(path.join(dir, "mac"));
+    await expect(mac.approve(phone.code)).rejects.toMatchObject({ status: 404, message: expect.stringMatching(/may have run out.*10 minutes.*Register it again.*do not approve anything/) });
+    // A device that waits under another code is not taken for it.
+    await phone.client.register(undefined, "app");
+    const other = await hub.phone("Other");
+    await expect(mac.approve(other.code)).rejects.toMatchObject({ status: 404 });
+    expect((await mac.view()).devices?.find((d) => d.kid === phone.key.kid)).toMatchObject({ state: "pending" });
+  });
+
   it("lets a computer whose key is gone in as a new device, as its screen says", { timeout: 60_000 }, async () => {
     // The folder of another Mac: the key it names is not here, on any system.
     const data = path.join(dir, "copied");
@@ -273,7 +339,10 @@ describe.skipIf(!go)("Settings → Cloud", () => {
       expect(fresh).toMatchObject({ problem: "waiting", keys: "file", code: expect.stringMatching(/^\w{4}(-\w{4}){3}$/) });
       // 2. Register again. 3. Approve its code on a computer that is connected.
       expect(await call("POST", "/api/cloud/connect", { hub: fresh.hub, name: fresh.name })).toMatchObject({ state: "pending", code: fresh.code });
+      expect((await call("GET", "/api/cloud")).waitsUntil).toBeGreaterThan(Date.now());
       await ask("POST", "/api/cloud/approve", { code: fresh.code, computer: true });
+      // The node itself forgets the wait, whether the screen is open or not.
+      await until(() => !existsSync(path.join(at, "wait.json")), 30_000);
       await until(async () => (await call("GET", "/api/cloud")).status?.connected === true, 30_000);
       // It works now: a request that comes late changes nothing.
       expect((await send("POST", "/api/cloud/new-key", {})).status).toBe(409);
@@ -302,6 +371,16 @@ describe.skipIf(!go)("Settings → Cloud", () => {
 });
 
 describe("why the hub gave nothing", () => {
+  it("knows the hub's times by this computer's clock, also when that one is wrong", async () => {
+    const MIN = 60_000;
+    for (const off of [0, 7 * MIN, -7 * MIN]) {
+      const client = new HubClient({ hub: "http://hub.test", hubId: "hub.test", name: "x" }, {} as never, (async () => new Response("{}", { headers: { date: new Date(Date.now() - off).toUTCString() } })) as unknown as typeof fetch);
+      await client.call("GET", "v1/health", undefined, false);
+      const hubNow = Date.now() - off;
+      expect(Math.abs(client.hereAt(hubNow + 10 * MIN) - (Date.now() + 10 * MIN)), String(off)).toBeLessThan(2500);
+    }
+  });
+
   it("has a word for what the screen explains, and none for the rest", () => {
     expect([429, 500, 502, 403, 401, 409].map((s) => hubProblem(new HubError(s, "x")))).toEqual(["busy", "unreachable", "unreachable", undefined, undefined, undefined]);
     expect(hubProblem(new HubError(403, "not an active device"))).toBe("waiting");
