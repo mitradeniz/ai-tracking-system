@@ -41,6 +41,10 @@ import com.aitrackingsystem.app.res.eye_half
 import com.aitrackingsystem.app.res.eye_looking
 import com.aitrackingsystem.app.res.eye_nothing
 import com.aitrackingsystem.app.res.eye_you
+import com.aitrackingsystem.app.res.progress_none
+import com.aitrackingsystem.app.res.progress_says
+import com.aitrackingsystem.app.res.project_no_board
+import com.aitrackingsystem.shared.Progress
 import com.aitrackingsystem.shared.RingArc
 import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.ringArcs
@@ -75,14 +79,34 @@ enum class EyeGaze(internal val x: Float, internal val y: Float) {
  */
 @Composable
 fun Eye(ring: List<RingPart>, mood: EyeMood, size: Dp, modifier: Modifier = Modifier, gaze: EyeGaze = EyeGaze.Ahead, spoken: Boolean = true) {
-    val look = Look.current
     val arcs = remember(ring) { ringArcs(ring) }
+    Eye(mood, size, modifier, gaze, if (spoken) eyeWords(ring, mood) else null, runs = RingPart.Run in ring) { c, m -> ring(c, arcs, m) }
+}
+
+/** The eye of one project: the ring is a bar of how far it is. A screen reader hears that; null: no board has come yet. */
+@Composable
+fun ProjectEye(progress: Progress?, mood: EyeMood, size: Dp, modifier: Modifier = Modifier, gaze: EyeGaze = EyeGaze.Ahead) {
+    val arcs = remember(progress) { progress?.arcs().orEmpty() }
+    Eye(mood, size, modifier, gaze, progressWords(progress), runs = false) { c, _ -> bar(c, arcs) }
+}
+
+/** "85% done", or that there is nothing to do or to know. */
+@Composable
+fun progressWords(progress: Progress?): String = when {
+    progress == null -> stringResource(Res.string.project_no_board)
+    progress.total == 0 -> stringResource(Res.string.progress_none)
+    else -> stringResource(Res.string.progress_says, progress.percent)
+}
+
+/** "runs": something in the ring moves, also around a closed eye. */
+@Composable
+private fun Eye(mood: EyeMood, size: Dp, modifier: Modifier, gaze: EyeGaze, words: String?, runs: Boolean, ring: DrawScope.(LookColors, EyeMotion) -> Unit) {
+    val look = Look.current
     val open = mood == EyeMood.Watching || mood == EyeMood.Busy
     val motion = remember { EyeMotion() }
     // The closed eye of Ra has nothing that moves, unless a task runs.
-    Moving(motion, on = open || look != Look.Ra || RingPart.Run in ring, busy = mood == EyeMood.Busy)
+    Moving(motion, on = open || look != Look.Ra || runs, busy = mood == EyeMood.Busy)
     val to by animateOffsetAsState(Offset(gaze.x, gaze.y), tween(350, easing = Ease))
-    val words = if (spoken) eyeWords(ring, mood) else null
     Canvas(
         modifier.size(size).then(
             if (words == null) Modifier else Modifier.semantics {
@@ -97,7 +121,7 @@ fun Eye(ring: List<RingPart>, mood: EyeMood, size: Dp, modifier: Modifier = Modi
         }) {
             val c = look.colors
             if (look == Look.Ra) disc(c) else ticks(c, motion)
-            ring(c, arcs, motion)
+            ring(c, motion)
             when {
                 mood == EyeMood.Half -> halfEye(c)
                 mood == EyeMood.Closed -> closedEye(c)
@@ -242,6 +266,12 @@ private fun DrawScope.ring(c: LookColors, arcs: List<RingArc>, m: EyeMotion) {
             )
         }
     }
+}
+
+private fun DrawScope.bar(c: LookColors, arcs: List<RingArc>) {
+    val stroke = Stroke(7f)
+    drawCircle(c.barLeft, 55f, Middle, style = stroke)
+    for (a in arcs) drawArc(if (a.part == RingPart.Done) c.barDone else c.barRun, a.start - 90f, a.sweep, useCenter = false, topLeft = Offset(5f, 5f), size = Size(110f, 110f), style = stroke)
 }
 
 private fun DrawScope.openEye(c: LookColors, m: EyeMotion, gaze: Offset, busy: Boolean) = scale(1f, m.lids, Middle) {
