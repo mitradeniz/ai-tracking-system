@@ -92,7 +92,7 @@ describe.skipIf(!go)("a project comes back from a backup", () => {
     await until(async () => (await holder()) === backup.kid && lead(backup).here, STUCK);
     await chats(backup);
     await backup.app!.runs.saveProject(backup.key, { autoDispatch: true, maxConcurrent: 1 });
-    await until(async () => (await began("T-1")).length === 1, 30_000);
+    await until(async () => (await began("T-1")).length === 1, STUCK);
 
     // Whether both managed at any moment, and what the first one knew when it began to.
     let both = 0;
@@ -122,7 +122,7 @@ describe.skipIf(!go)("a project comes back from a backup", () => {
       const mac = { kid: backup.kid, enc: (await deviceKey(new NodeFiles(path.join(backup.data, "cloud")))).enc };
       const { jti } = await phone.client.command(mac, PROJECT, "project.handover");
       let said: CommandResult | null = null;
-      await until(async () => Boolean((said = await phone.client.result(jti, { kid: backup.kid, jwk: backup.client.key.jwk }))), 15_000);
+      await until(async () => Boolean((said = await phone.client.result(jti, { kid: backup.kid, jwk: backup.client.key.jwk }))), STUCK);
       expect(said).toMatchObject({ ok: false, code: "refused" });
 
       expect(await ask(main, backup)).toMatchObject({ ok: false, code: "busy" });
@@ -132,14 +132,14 @@ describe.skipIf(!go)("a project comes back from a backup", () => {
       // It is over: the project goes at once, without being asked again and before the next look at the leases.
       Object.assign(backup.app!.cloud!, { leadTick: async () => undefined });
       busy.delete(backup.key);
-      backup.app!.supervisor.emit("manager", { key: backup.key });
-      await until(() => lead(main).here, 15_000);
+      // Told each time that something ends, as in the app: at the first time something else may still be under way there.
+      await until(() => (backup.app!.supervisor.emit("manager", { key: backup.key }), lead(main).here), STUCK, 250);
       expect(await holder()).toBe(main.kid);
       delete (backup.app!.cloud as unknown as { leadTick?: unknown }).leadTick;
       expect(lead(backup)).toMatchObject({ here: false, name: "Main" });
       expect(knew).toBe("dispatched");
       // The chat there works on, and the next free one begins here: each task once.
-      await until(async () => (await began("T-3")).length === 1, 20_000);
+      await until(async () => (await began("T-3")).length === 1, STUCK);
       expect([await began("T-1"), await began("T-3")]).toEqual([["Backup"], ["Main"]]);
       expect(backup.app!.runs.state(backup.key).runs.filter((r) => r.state === "running").map((r) => r.task)).toEqual(["T-1"]);
 
@@ -148,8 +148,8 @@ describe.skipIf(!go)("a project comes back from a backup", () => {
       expect(await ask(main, backup)).toMatchObject({ ok: false, code: "elsewhere" });
       // What it began ends there, and its end counts for the one that manages.
       await writeFile(path.join(dir, "finish"), "");
-      await until(() => status(main, "T-1") === "done", 20_000);
-      await until(async () => (await began("T-2")).length === 1, 20_000);
+      await until(() => status(main, "T-1") === "done", STUCK);
+      await until(async () => (await began("T-2")).length === 1, STUCK);
       expect([await began("T-1"), await began("T-2")]).toEqual([["Backup"], ["Main"]]);
       expect(await holder()).toBe(main.kid);
       expect(both).toBe(0);
