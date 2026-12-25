@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
@@ -26,6 +27,7 @@ import java.time.Duration
 import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.assertTrue
 
 /** A phone that is only looked at: whatever is asked of it is an error. */
@@ -38,12 +40,24 @@ internal fun drawn(look: Look, content: @Composable () -> Unit): List<SemanticsN
 
 internal fun drawnTexts(look: Look, content: @Composable () -> Unit): List<String> = Screen(look, content).texts()
 
+/**
+ * For the start of a test that waits for a screen to change. Compose has one dispatcher for all tests and notes that its work is posted.
+ * When a test ends, Robolectric throws away what is posted; Compose would go on waiting for it, and no screen would change any more.
+ */
+internal fun wakeCompose() {
+    val dispatcher = AndroidUiDispatcher.Main[ContinuationInterceptor]!!
+    for (posted in listOf("scheduledTrampolineDispatch", "scheduledFrameDispatch")) {
+        dispatcher.javaClass.getDeclaredField(posted).apply { isAccessible = true }.setBoolean(dispatcher, false)
+    }
+}
+
 /** What is drawn, for tests that also touch it. */
 internal class Screen(look: Look, content: @Composable () -> Unit) {
     /** Windows of screens that the same test drew before. */
     private val before = WindowInspector.getGlobalWindowViews().toSet()
 
     init {
+        wakeCompose()
         val context: Application = RuntimeEnvironment.getApplication()
         // The eyes never stop moving, and the test would wait for that.
         Global.putFloat(context.contentResolver, Global.ANIMATOR_DURATION_SCALE, 0f)

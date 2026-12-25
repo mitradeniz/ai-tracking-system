@@ -22,8 +22,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -97,6 +101,10 @@ private val LOCAL = Regex("http://(localhost|127\\.0\\.0\\.1|10\\.0\\.2\\.2)(:[0
 
 internal fun isLocal(url: String) = LOCAL.matches(url)
 
+/** How often the hub is asked who is connected while the person looks at it, and how long its answer holds (ms). */
+private const val PRESENCE_CHECK = 30_000L
+internal const val PRESENCE_HOLDS = 90_000L
+
 /** The way to the hub. */
 enum class Link { Connecting, Live, Lost, /** The hub does not know this phone (any more). */ Refused }
 
@@ -138,6 +146,9 @@ data class UiState(
     val strong: StrongView? = null,
     /** The devices the hub lets in now, this phone's own too. */
     val devices: List<DeviceView> = emptyList(),
+    /** Which of them are connected, by their ids, and when the hub said so (epoch ms): see present. */
+    val presence: Map<String, Presence> = emptyMap(),
+    val presenceAt: Long? = null,
 ) {
     enum class Stage { Setup, Waiting, Ready }
 
@@ -158,6 +169,16 @@ data class UiState(
      */
     fun left(project: ProjectView): Boolean = link == Link.Live && project.on == false && devices.none { it.kid == project.computer && it.computer }
 
+    /**
+     * Whether a device is connected now, or when it was seen last. Null: the hub does not say. Who was connected when the hub was
+     * asked last is called so only for a short time, and not without a connection: after that it was seen then.
+     */
+    fun present(kid: String, now: Long): Presence? {
+        val said = presence[kid] ?: return null
+        val asked = presenceAt ?: return null
+        return if (!said.on || link == Link.Live && now - asked < PRESENCE_HOLDS) said else Presence(false, asked)
+    }
+
     /** What is written now for this project goes to its computer. */
     fun reaches(project: String): Boolean = link == Link.Live && projects.find { it.id == project }?.on != false
 }
@@ -173,7 +194,7 @@ data class UiState(
  * "dispatcher": where its work runs, and by whose time it waits; "clock": by which it asks again for what could not be read.
  * A test has both of its own.
  */
-class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null, private val patience: Long = 90_000, private val opening: Long = 20_000, private val silence: Long = 60_000, private val kept: Long = 6 * 60_000, person: PersonKey? = null, dispatcher: CoroutineDispatcher = Dispatchers.Default, clock: TimeSource.WithComparableMarks = TimeSource.Monotonic, awake: Awake = Awake {}) : Phone {
+class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null, private val patience: Long = 90_000, private val opening: Long = 20_000, private val silence: Long = 60_000, private val kept: Long = 6 * 60_000, person: PersonKey? = null, private val dispatcher: CoroutineDispatcher = Dispatchers.Default, clock: TimeSource.WithComparableMarks = TimeSource.Monotonic, awake: Awake = Awake {}) : Phone {
     private val awake = WakeBudget(awake)
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val json = Json { ignoreUnknownKeys = true }
@@ -653,6 +674,22 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             d.copy(along = along, stranded = along.any { it.own } && shown.none { it.kid !in out && it.kid != by && (it.computer || it.strong) })
         }
         _state.update { it.copy(devices = all).withKey() }
+    }
+
+    override suspend fun watchPresence() = withContext(dispatcher) {
+        combine(foreground, _state.map { it.link == Link.Live }) { here, live -> here && live }.distinctUntilChanged().collectLatest { on ->
+            while (on) {
+                try {
+                    hub?.presence()?.let { all -> _state.update { s -> s.copy(presence = all.filterKeys { k -> s.devices.any { it.kid == k } }, presenceAt = nowMillis()) } }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Nobody is called connected by a list that could not be read again.
+                    _state.update { s -> s.copy(presence = s.presence.mapValues { (_, p) -> if (p.on) Presence(false, s.presenceAt) else p }) }
+                }
+                delay(PRESENCE_CHECK)
+            }
+        }
     }
 
     /** While a computer has not let the second key in: it stays registered, and the hub's list is looked at now and then. */
