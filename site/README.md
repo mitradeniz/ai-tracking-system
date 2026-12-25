@@ -36,6 +36,20 @@ has to be told to use for an address that is not there. The build with `--publis
 The languages beside English and Turkish were translated by an AI and not read by a native speaker yet. The apps and the guides are in English and Turkish only, and those pages say so.
 Arabic runs from right to left, and the page is mirrored for it. A visitor picks the language in the menu; the page does not guess one.
 
+## Publishing
+
+The site is on Cloudflare Pages, in the project `aitrackingsystem`, uploaded by hand; no push publishes it. The hub is on another machine and has no part in it, and DNS needs no change.
+Publish only when the person asked for it.
+
+1. On an up-to-date `cloud`: `npx vitest run packages/server/test/site.test.ts`, then `node site/build.mjs --publish`. Note the commit.
+2. Zip what is **in** `site/dist`, so that `index.html` is at the top: `cd site/dist && zip -qrX ../../site.zip . -x '.*'` (do not commit the zip).
+3. In the Cloudflare dashboard, signed in by the person: Workers & Pages → `aitrackingsystem` → Create deployment → Production → the zip → Save and deploy.
+4. Wait a minute or two until it is everywhere, then compare every file at https://aitrackingsystem.com with `site/dist`, ask for an address that is not there (404), and open the pages in a browser with nothing cached.
+
+**Back to the version before:** in the same project, under All deployments, the menu of the older one → Rollback to this deployment. Do not delete old deployments. The commit of each is in [PROGRESS.md](../docs/cloud/PROGRESS.md); building that commit gives the same files again.
+
+**Cached files:** Cloudflare lets browsers keep the style, the script and the pictures for four hours, but not the pages. After a change, whoever was there shortly before gets the new page with the old style until then, or until a reload without the cache.
+
 No prices, no payment, no contact address, and nothing the product does not do yet. `packages/server/test/site.test.ts` holds these rules.
 
 ![The page on a computer, in English](docs/desktop-en.jpg)
