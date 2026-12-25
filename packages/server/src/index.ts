@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import { ownCallers, type CallerCheck } from "./callers.ts";
 import { chatKeyFile, ensureAppKey, ensureChatKey, newRun } from "./control.ts";
-import { createHttpServer } from "./http.ts";
+import { createHttpServer, VERSION } from "./http.ts";
 import { ProjectManager } from "./manager.ts";
 import { closeDataFolder } from "./private.ts";
 import type { DetectedProvider } from "./runners/env.ts";
@@ -21,6 +21,8 @@ import { askedThere } from "./cloud/asks.ts";
 import { boardDoc, chatsDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type BoardState, type NodeActions } from "./cloud/node.ts";
 import { taskActions } from "./cloud/tasks.ts";
 import type { TrustStore } from "./cloud/trust.ts";
+import type { Vitals } from "@aitrack/core";
+import { Meter } from "./vitals.ts";
 
 export { createHttpServer, VERSION } from "./http.ts";
 export { HttpError, ProjectManager } from "./manager.ts";
@@ -129,7 +131,10 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const cloudFiles = new NodeFiles(path.join(dataDir, "cloud"), options.keychain);
   const cloudAdmin = options.cloud === false ? undefined : new CloudAdmin(dataDir, { node: () => admin.node(), restart: () => admin.restart() }, cloudFiles);
   const infos = new ProjectInfos(manager, dataDir, options.projectInfo);
-  const server = createHttpServer(manager, { uiDir: options.uiDir, runs, infos, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin, plans: () => admin.plans(), away: () => admin.node() });
+  const vitalsHere = async (meter: Meter): Promise<Vitals> => ({ v: 1, app: VERSION, ...(await meter.look()), chats: runs.activeTotal(), limits: runs.waitingAccounts() });
+  // The screen looks every few seconds, the other computers are told of a minute: each has a meter of its own.
+  const shown = new Meter(dataDir);
+  const server = createHttpServer(manager, { vitals: () => vitalsHere(shown), uiDir: options.uiDir, runs, infos, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cloud: cloudAdmin, plans: () => admin.plans(), away: () => admin.node() });
   const preferred = options.port ?? 4317;
   let port = -1;
   let lastError: unknown;
@@ -152,7 +157,9 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     const { project, board } = manager.context(key);
     return { project, board, runners: runs.state(key), manager: supervisor.state(key), windowAsks: (agent) => runs.terminals.of(key, agent)?.question, glancing: (task) => runs.glancing(key).has(task) };
   };
+  const meter = new Meter(dataDir);
   const actions: NodeActions = {
+    vitals: () => vitalsHere(meter),
     projects: () => hubProjects(manager.list().map((p) => ({ key: p.key, id: p.id ?? undefined, name: p.name }))),
     run: async (key, task) => {
       const r = await runs.start(key, task);

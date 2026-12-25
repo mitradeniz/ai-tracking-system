@@ -96,6 +96,7 @@ envelope's shape, its signature covers `aitrack-rec-v1.` + `payload`, and its pa
 | `device.enc` | `{enc}`: the signer's encryption key |
 | `key.grant` | `{project, key, to, box}`: the signer's content key of a project, for device `to` |
 | `result` | `{cmd, box}`: how the command with id `cmd` went |
+| `status` | `{to, box}`: [how the signing computer was doing](#how-a-computer-is-doing) at `iat`, for device `to` |
 
 ## Boxes: for one device
 
@@ -111,6 +112,7 @@ receiver's encryption key, with this `info`, which is also the additional data:
 |------|---------|---------|
 | a command's content | `aitrack-box-v1` | `command` |
 | a result `{ok, detail, code?}` | `aitrack-box-v1` | `result:<command jti>` |
+| [how a computer is doing](#how-a-computer-is-doing) | `aitrack-box-v1` | `status` |
 | a content key (32 bytes) | `aitrack-grant-v1` | `<project>\n<key id>` |
 
 A box taken out of one message opens in no other: who sent it, to whom and what for are part of its key.
@@ -900,6 +902,8 @@ device taken out meanwhile gets none.
 | `POST /commands` | session | `{envelope}` signed by the session's device for an active device; queued until it expires; `429` when 200 to that device, or 16 MB in all, wait |
 | `GET /commands/{jti}` | sender or target | `waiting`, `delivered`, `done` with its result |
 | `POST /commands/{jti}/result` | target | `{record}`: a `result` record, once |
+| `PUT /status` | session, of a computer | `{records}` (≤ 200): `status` records signed by the session's device, one for each device it trusts, each closed and at most 8 KB. They take the place of all it said before; one for a device that is not active is left out |
+| `GET /status` | session | `{records}`: what each computer said last to this device |
 | `GET /stream?projects=a,b&after=a:12,b:40` | session | server-sent events (below) |
 
 ### Who is connected
@@ -920,6 +924,47 @@ device taken out meanwhile gets none.
 - The hub has the times in memory and writes them to `seen.json` in its data folder at most every 10 minutes, and when it
   stops. After a hub that broke off they may be up to 10 minutes too early. Of a device that was taken out none is kept.
 
+### How a computer is doing
+
+Each computer tells the devices it trusts how busy it is (`packages/core/src/vitals.ts`, `packages/server/src/cloud/computers.ts`,
+`hub/server/status.go`). It is about the computer and not about a project, so it is no document of one. Whether a computer is connected
+is not in it: that is [`online` and `seenAt`](#who-is-connected).
+
+A `status` record per device, its box closed for that device alone, with
+
+`{v: 1, app?, cpu?, cores?, memory?: {free, total}, disk?: {free, total}, chats?, limits?: [{cli, until, known}], fill}`
+
+| field | |
+|-------|--|
+| `app` | the app's version |
+| `cpu`, `cores` | how busy the processor was since the last look (a minute), all cores together, in whole percent; how many cores |
+| `memory` | in bytes. `free` is what programs can still get, also what the system only uses to be faster |
+| `disk` | in bytes, of the disk the app keeps its data on |
+| `chats` | how many chats are at work, in all projects of that computer, also those this device does not know |
+| `limits` | the accounts that wait for their usage limit, at most 6, the ones that go on first: the program's name, until when, and whether the program said so itself (`known`) or it is worked out. An empty list: none waits |
+| `fill` | makes the content 2048 bytes long, whatever it says |
+
+- **What is missing is not known**, and is shown as that. A reader checks each field for itself: one that is wrong is not known
+  either, and the rest counts. A `v` it does not know says nothing.
+- **Nothing personal is in it**: not whose account waits nor what the program wrote about it, no name of a project, task or folder. What a
+  computer's chats work on is in the board (`computer`). None of it is written into a log.
+- **When**: a computer looks at itself once a minute, and says something only when there is news: a chat more or less, another limit, the
+  processor by 20 points, free memory by 10 points of the whole, free disk by a tenth and at least 1 GB. Without news every 5 minutes. Also
+  when it connects, and when the devices it trusts change. So it is one request a minute at most, and none while no device is trusted.
+- **Who hears of it**: the stream tells computers (`status`). It does not tell apps, so that a phone is not woken up for it: an app asks
+  `GET /status` when its screen for it opens, and again while that is open.
+- **How old it is** is the record's `iat`, by the clock of the computer that says it. A reader takes only a record of a computer it trusts, for
+  itself, and none that is older than the one it has. It is how the computer is **now** only while the hub calls that computer
+  connected and the record is less than 11 minutes old. Else it is how it was then, and is shown with its time. **The same holds for
+  whoever decides something by it**: the hub can hold a record back or bring an old one, but not change its time. Nothing is started, allowed
+  or trusted by it alone.
+- **An older computer** says nothing: it is not known how it is doing, and that is no error. **An older hub** answers `404`; the computer
+  does not ask again before its next connection.
+- **The hub** has the last record of each computer for each device in memory only. After it was started anew it has none until the computers
+  connect again; of one that is off then, only `seenAt` is left. Of a device that is taken out it forgets all at once.
+
+The test vector is `status` in `protocol/vectors/seal.json`.
+
 A device that nobody approved in time stays in the list as `pending` with a `pairUntil` that is past, until the hub clears it
 away. The apps show it as run out, not as waiting: it has to register again.
 
@@ -935,6 +980,7 @@ Copies, up to a limit: the computers have the events, and write the documents an
 | documents of a project | 16, with 32 MB of revisions; past that the older revisions go, never the last one of a document. Of all but `plan`, 10 to 100 revisions in any case |
 | all projects together | 1 GB and 400,000 events; the project that takes the most gives first |
 | files that wait to be taken | a day; 50 and 64 MB of one device, 200 and 256 MB in all. Nothing makes room for a new one: the answer is `507` until some are taken |
+| how computers are doing | the last `status` record of each computer for each device, 200 of one computer; in memory only |
 | a device at a time | 8 streams (the oldest ends for a new one), 64 MB of memory for its streams and the requests being answered (`429`; one request alone always passes), 16 MB of commands, 4,000 keys given. What is sent or read counts four times, which is about what the hub needs to check and save it; a stream counts 512 KB, and what waits for it |
 
 Of a device that was taken out the list keeps its id, key, name, times and its revocation; not its `enc`, and its approval only
@@ -968,6 +1014,7 @@ hands it on to nobody.
 | `key` | `{project, from, key}`: a content key was given to this device |
 | `device` | `{kid, state, envelope}` approvals and revocations, for computers to check against their own trust |
 | `lease` | `{project, name, holder, until, epoch}` |
+| `status` | `{record}`: [how another computer is doing](#how-a-computer-is-doing), closed for this one. Only to computers |
 | `project` | `{project, state: "removed"}`: it is not on the hub any more. A phone reads the list again; a computer that still has it open makes it anew |
 
 A slow client misses nothing. Events and commands do not wait in the hub's memory: a stream knows how far it is, and

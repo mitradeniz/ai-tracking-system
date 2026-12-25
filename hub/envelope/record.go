@@ -23,6 +23,7 @@ const (
 	RecordEnc    = "device.enc"
 	RecordGrant  = "key.grant"
 	RecordResult = "result"
+	RecordStatus = "status"
 )
 
 // VerifyRecord returns the body of a record of this type signed by this key.

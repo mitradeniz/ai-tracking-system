@@ -5,8 +5,9 @@
 
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
+import { hostname } from "node:os";
 import path from "node:path";
-import { ACCESS_LEVELS, deviceCode, encKeyOf, parseDeviceCode, PROJECT_ID, type AccessLevel, type DeviceKind } from "@aitrack/core";
+import { ACCESS_LEVELS, deviceCode, encKeyOf, parseDeviceCode, PROJECT_ID, VITALS_OLD_MS, type AccessLevel, type DeviceKind, type Vitals } from "@aitrack/core";
 import { HttpError } from "../manager.ts";
 import { readHere } from "./here.ts";
 import { lastRole, LEAD_ROLES, type LeadRole } from "./lead.ts";
@@ -92,6 +93,34 @@ export interface CloudView {
   trustBroken?: true;
   /** It was set up, but its settings cannot be read ("configured" is false): it has to be set up again. */
   configBroken?: true;
+}
+
+/** A computer of the person, as the screen of all of them shows it. */
+export interface ComputerView {
+  kid?: string;
+  name: string;
+  /** This computer itself: "vitals" are of this moment. */
+  me?: true;
+  /** As in DeviceView: by the hub's word, when its list was read. */
+  online?: boolean;
+  seenAt?: number;
+  /** What it said of itself last, and when, in milliseconds. Missing: it said nothing (an older version does not). */
+  vitals?: Vitals;
+  at?: number;
+  /** "vitals" are how it is now: it is connected, and said so not long ago. Else they are how it was then. */
+  now: boolean;
+}
+
+export interface ComputersView {
+  /** This computer first. */
+  computers: ComputerView[];
+  /** Set up for the hub, and turned on. Without it there is only this computer. */
+  cloud: boolean;
+  /** Connected to the hub now, and its list was read: else what is said of the others is from before. */
+  connected: boolean;
+  listedAt?: string;
+  /** The hub is older than this: it passes on nothing of how computers are doing. */
+  hubOld?: true;
 }
 
 /** What is kept of a registration that waits for approval: whose, where, and until when (by this computer's clock). */
@@ -356,6 +385,36 @@ export class CloudAdmin {
       if (goes.length) d.with = goes;
     }
     return view;
+  }
+
+  /** The person's computers and how they are doing; "mine": how this one is. */
+  async computers(mine: Vitals): Promise<ComputersView> {
+    const view = await this.view();
+    const node = this.app?.node();
+    const connected = view.status?.connected === true && !view.error;
+    const now = Date.now();
+    const others = (view.devices ?? []).flatMap((d): ComputerView[] => {
+      // Of those that are out nothing is shown, nor of one the person did not say is a computer.
+      if (d.me || !d.trusted?.computer || d.state !== "active") return [];
+      const told = node?.vitalsOf(d.kid);
+      return [
+        {
+          kid: d.kid,
+          name: d.trusted.name,
+          ...(d.online !== undefined && { online: d.online }),
+          ...(d.seenAt !== undefined && { seenAt: d.seenAt }),
+          ...(told && { vitals: told.vitals, at: told.at }),
+          now: connected && d.online === true && told !== undefined && now - told.at < VITALS_OLD_MS,
+        },
+      ];
+    });
+    return {
+      computers: [{ ...(view.kid && { kid: view.kid }), name: view.name ?? plainName(hostname().replace(/\.local$/, "")), me: true, vitals: mine, at: now, now: true }, ...others.sort((a, b) => a.name.localeCompare(b.name))],
+      cloud: view.configured && view.enabled === true,
+      connected,
+      ...(view.listedAt && { listedAt: view.listedAt }),
+      ...(node?.hubWithoutVitals && { hubOld: true as const }),
+    };
   }
 
   /** The device whose own key gives the code the person typed from its screen. */

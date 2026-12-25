@@ -172,6 +172,11 @@ own key is a file of the same user. With a Developer ID certificate this is wort
   and others. Only the content of one signed record, 64 KB at most, can take about 2 MB for the moment it is read.
   The keys it gave, 4,000 with up to 4 KB each, stay in memory as long as the hub keeps them.
   That is for each device: whoever may let others in can bring more of them.
+- **How busy your computers are is closed to the hub** ([the rule](protocol.md#how-a-computer-is-doing)). Each says it in a record
+  per device it trusts, all of one length. The hub sees which computer said something to which devices, and when: as there is a
+  record when a chat begins or ends, it can guess from the times that something changed, but not what. It writes none of them to
+  the disk. It can hold one back or bring an old one, which then has its old time and is not shown as now; it cannot make one up.
+  Whose account waits for a limit is said to nobody, only the program's name.
 - **Only a computer manages a project and writes its documents.** A phone does not get the lead, nor does its asking
   count as another computer that waits. Which device is a computer is what the one that let it in signed.
 

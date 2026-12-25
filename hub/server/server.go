@@ -258,7 +258,8 @@ type Server struct {
 	opened     int64            // streams so far
 	seen       map[string]int64 // when each device was there last, in milliseconds (seen.go)
 	seenSaved  time.Time
-	posted     int64 // commands so far
+	statuses   map[string]map[string]envelope.Envelope // how each computer is doing, by it and by whom it is for (status.go)
+	posted     int64                                   // commands so far
 	stall      time.Duration
 	limits     *limiter
 	unsaid     map[string]int // entries left out of the log, by device and action
@@ -285,7 +286,7 @@ func New(cfg Config) (*Server, error) {
 		sessions:    map[string]session{}, requests: map[*request]struct{}{}, challenges: map[string]challenge{},
 		authSeen: envelope.NewNonceCache(100_000), cmdSeen: envelope.NewNonceCache(100_000),
 		commands: map[string]*command{}, leases: map[string]*Lease{}, streams: map[string]map[*subscriber]struct{}{},
-		seen:   map[string]int64{},
+		seen: map[string]int64{}, statuses: map[string]map[string]envelope.Envelope{},
 		limits: newLimiter(), unsaid: map[string]int{}, stall: streamStall,
 	}
 	store.SweepFiles(s.now())
@@ -344,6 +345,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/commands", s.authed(s.postCommand))
 	mux.HandleFunc("GET /v1/commands/{jti}", s.authed(s.getCommand))
 	mux.HandleFunc("POST /v1/commands/{jti}/result", s.authed(s.postResult))
+	mux.HandleFunc("PUT /v1/status", s.authed(s.putStatus))
+	mux.HandleFunc("GET /v1/status", s.authed(s.getStatus))
 	mux.HandleFunc("GET /v1/stream", s.authed(s.stream))
 	return s.headers(mux)
 }
@@ -1050,6 +1053,7 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, kid string) {
 	}
 	s.endRequests(requestOf(r), func(q *request) bool { return gone[q.kid] })
 	s.dropCommandsOf(gone)
+	s.dropStatusesOf(gone)
 	s.mu.Unlock()
 	// The others hear of it before anything else is written.
 	for k := range gone {
