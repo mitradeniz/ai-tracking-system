@@ -14,6 +14,7 @@ import { useEyeOverview } from "./eyeOverview.ts";
 import { ProposalsDialog, ProposalsStrip } from "./components/Proposals.tsx";
 import { CloudDialog, LeadNote } from "./components/Cloud.tsx";
 import { ComputersDialog } from "./components/Computers.tsx";
+import { FileIssues } from "./components/FileIssues.tsx";
 import { HubProjects } from "./components/HubProjects.tsx";
 import { ProjectInfoDialog } from "./components/ProjectInfo.tsx";
 import { PlanChanges, PlanNote } from "./components/PlanChanges.tsx";
@@ -215,8 +216,6 @@ export function App() {
   // What only the person can move on: marked "Needs you" on the board, counted in the header.
   const forYou = useMemo(() => (model ? needsYou(model, t) : new Map<string, string>()), [model, t]);
   const readyCount = detail?.board?.tasks.filter((x) => x.dispatchable).length ?? 0;
-  const errors = detail?.issues.filter((i) => i.level === "error") ?? [];
-  const warnings = detail?.issues.filter((i) => i.level === "warning") ?? [];
   const editAgent = (agentId?: string) => {
     setAgentToEdit(agentId);
     setDialog("agent");
@@ -573,18 +572,7 @@ export function App() {
                     </span>
                   </div>
                 </div>
-                {(errors.length > 0 || warnings.length > 0) && (
-                  <div className="issues">
-                    <strong>{t("issues")}</strong>
-                    <ul>
-                      {[...errors, ...warnings].slice(0, 8).map((i, n) => (
-                        <li key={n}>
-                          {i.level === "error" ? "⛔" : "⚠"} {i.message} {i.path && <span className="mono muted">({i.path})</span>}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
+                <FileIssues detail={detail} />
               </header>
               <div className="content" data-tour="board">
                 {model && (

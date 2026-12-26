@@ -167,6 +167,16 @@ const PLAN_FIELDS: Record<string, Key> = {
   estimateDays: "te_estimate",
   tags: "te_tags",
   scope: "te_scope",
+  tool: "agentTool",
+  maxParallel: "agentParallel",
+  cowork: "ps_cowork",
+  capabilities: "plan_field_capabilities",
+  quickPrompts: "plan_field_quickPrompts",
+  color: "plan_field_color",
+  date: "plan_field_date",
+  links: "plan_field_links",
+  dispatch: "plan_field_dispatch",
+  report: "plan_field_report",
 };
 
 /** A change to the shared plan that waits for the person, in words: what it is about, why it waits, and what each side has. */

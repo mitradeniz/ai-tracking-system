@@ -38,6 +38,10 @@ export function EyeApp() {
   const projectLang = detail?.project?.settings.language;
   const lang: Lang = chosenLang() ?? projectLang ?? initialLang();
   const t = useMemo(() => translator(lang), [lang]);
+  // The style sheet's capitals follow it: "BEKLİYOR", not "BEKLIYOR".
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
   const fresh = useMemo(() => (detail && runners && detail.key === key ? buildModel(detail, runners) : null), [detail, runners, key]);
   // While another project picked in a tab loads, the eye keeps showing the one it showed: hiding
   // its window for that moment would close the projection, and macOS would bring the app's main
