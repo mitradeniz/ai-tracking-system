@@ -13,7 +13,7 @@ import {
   type PlanSuggestion,
 } from "../api.ts";
 import { useI18n, type Lang } from "../i18n.ts";
-import { agentIdFromName, formatDuration, modelOption, type Model } from "../model.ts";
+import { agentIdFromName, formatDuration, localError, modelOption, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip, useNow } from "./Info.tsx";
 import { ArchitectureDiagram } from "./ArchitectureDiagram.tsx";
@@ -1019,7 +1019,7 @@ export function PlanWithAIDialog({ model, onClose, onDone }: { model: Model; onC
       onDone(t("np_planned", { n: result.summary?.tasks.length ?? 0 }));
       onClose();
     } catch (e) {
-      setError((e as Error).message);
+      setError(localError((e as Error).message, t));
     } finally {
       setBusy(false);
     }

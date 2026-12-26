@@ -73,6 +73,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Cloud: **what you change right after opening a project of another computer stays.** Made in the first seconds, a change went back to what the hub had, and waited under the plan changes as if both computers had made something new with the same id, although nobody else had changed it. Now it is a change like every other: it goes to your other computers at once, and you are asked only when another one changed the same thing.
+- **When an edit is refused because the project would break, the window says why in the app's language.** The windows for tasks, chats, prompts and the project showed the tracker's English sentence.
 - **The eye's window in Turkish**: its state at the top was cut off, and headings had *I* where Turkish has *İ*. In both languages, a chat's long name no longer cuts off the number of its task.
 - Cloud: in *Plan changes to decide*, every field of the plan has its name in your language; ten were shown as they stand in the file. In *Set up cowork*, the boxes to tick stand in line with their tasks.
 - **Nothing leaves a narrow window any more.** At the smallest size of the window the buttons at the top right went past its edge; now they take a second line. The list's last column was cut off, and the *!* of a task in the overview stood outside its row.

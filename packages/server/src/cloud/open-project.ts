@@ -48,8 +48,8 @@ export interface Elsewhere {
   /** The newest plan, opened only when a computer that is trusted here wrote it, or this one. */
   read(project: string): Promise<Revision | null>;
   trusted(kid: string): TrustedKey | undefined;
-  /** A new copy of the project comes: what is known of one that was here before says nothing about it. */
-  anew(project: string): Promise<void>;
+  /** This file is a new copy of the project, made of this revision: what is known of one that was here before says nothing about it. */
+  anew(project: string, file: string, from: Revision): Promise<void>;
   /** Done when nothing this computer began to send about the project is on its way any more. */
   over(project: string): Promise<void>;
   /** The project is open now: what the others did is taken, and this computer takes part. */
@@ -59,7 +59,7 @@ export interface Elsewhere {
 const NO_POLICY = "This computer's policy.json cannot be read, so no project is taken from the hub.";
 
 /** What can be said about one of them, and its plan as this computer's file has it, when it can be opened. */
-async function look(hub: Elsewhere, id: string): Promise<{ project: HubProject; plan?: PlanJson }> {
+async function look(hub: Elsewhere, id: string): Promise<{ project: HubProject; plan?: PlanJson; from?: Revision }> {
   const out = await hub.goesOut(id);
   if (out === undefined) throw new HttpError(409, NO_POLICY);
   // Not even asked for.
@@ -78,7 +78,7 @@ async function look(hub: Elsewhere, id: string): Promise<{ project: HubProject; 
   const wrong = errorsIn(plan);
   if (wrong) return { project: { ...project, why: "errors", detail: wrong.replace(/[\p{Cc}\p{Cf}]/gu, " ").slice(0, 500) } };
   const { name } = plan.project as { name: string };
-  return { project: { ...project, name, tasks: Array.isArray(plan.tasks) ? plan.tasks.length : 0 }, plan };
+  return { project: { ...project, name, tasks: Array.isArray(plan.tasks) ? plan.tasks.length : 0 }, plan, from: top };
 }
 
 /** The projects on the hub that are not on this computer. */
@@ -119,8 +119,8 @@ export async function openElsewhere<T>(hub: Elsewhere, id: string, folder: strin
   opening.add(id);
   try {
     if ((await hub.here()).includes(id)) throw new HttpError(409, "This project is on this computer already.");
-    const { project, plan } = await look(hub, id);
-    if (!plan) throw new HttpError(409, `This project cannot be opened here now: ${project.why}.`);
+    const { project, plan, from } = await look(hub, id);
+    if (!plan || !from) throw new HttpError(409, `This project cannot be opened here now: ${project.why}.`);
     const same = await fileOf(folder, id);
     if (same) throw new HttpError(409, `The project's file is in this folder already: ${same}`);
     try {
@@ -133,7 +133,14 @@ export async function openElsewhere<T>(hub: Elsewhere, id: string, folder: strin
       if (code === "ENOSPC" || code === "EIO" || code === "EDQUOT") await unlink(file).catch(() => undefined);
       throw new HttpError(500, `The project file could not be written: ${(e as Error).message}`);
     }
-    await hub.anew(id);
+    // Before it is in the list, where it can be changed.
+    try {
+      await hub.anew(id, file, from);
+    } catch (e) {
+      // It was made here a moment ago, and nobody has seen it: the next try makes it again.
+      await unlink(file).catch(() => undefined);
+      throw new HttpError(500, `The project could not be opened: ${(e as Error).message}`);
+    }
     const added = await add(file);
     // Not waited for: it may take the hub a while, and what fails there goes again by itself.
     void hub.opened().catch(() => undefined);
