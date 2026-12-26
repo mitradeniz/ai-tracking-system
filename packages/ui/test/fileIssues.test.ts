@@ -3,10 +3,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { parseProjectFile } from "@aitrack/core";
-import type { PlanQuestion } from "../src/api.ts";
+import type { HubProject, PlanQuestion } from "../src/api.ts";
 import { FileIssues, unreadable } from "../src/components/FileIssues.tsx";
+import { whyNot } from "../src/components/HubProjects.tsx";
 import { I18nContext, translator, type Lang } from "../src/i18n.ts";
-import { planChangeText } from "../src/model.ts";
+import { localError, localProblems, planChangeText } from "../src/model.ts";
 
 type Detail = Parameters<typeof FileIssues>[0]["detail"];
 const example = async () => JSON.parse(await readFile(new URL("../../../examples/landing-page.aitrack", import.meta.url), "utf8"));
@@ -42,16 +43,89 @@ describe("a project file that cannot be read", () => {
     }
   });
 
-  it("lists the problems of a file that can be read as before, and nothing without any", async () => {
+  it("has nothing to say about a file without problems", async () => {
+    expect(shown(parseProjectFile(JSON.stringify(await example())), "tr")).toBe("");
+  });
+});
+
+describe("the problems of a project that can be read", () => {
+  /** The example with every problem that validateProject knows. */
+  const wrong = async () => {
     const plan = await example();
-    const wrong = parseProjectFile(JSON.stringify({ ...plan, tasks: plan.tasks.map((x: object, i: number) => (i ? x : { ...x, dependsOn: ["T-99"] })) }));
-    expect(wrong.project).not.toBeNull();
-    expect(unreadable(wrong)).toBeNull();
-    const html = shown(wrong, "tr");
-    expect(html).toContain(translator("tr")("issues"));
-    expect(html).toContain('depends on unknown task "T-99"');
-    expect(html).not.toContain("<details");
-    expect(shown(parseProjectFile(JSON.stringify(plan)), "tr")).toBe("");
+    const [one, two, three, four, ...rest] = plan.tasks;
+    const parsed = parseProjectFile(
+      JSON.stringify({
+        ...plan,
+        agents: [{ ...plan.agents[0], quickPrompts: ["no-prompt"] }, ...plan.agents.slice(1), { id: plan.agents[0].id, name: "Again" }],
+        tasks: [
+          { ...one, dependsOn: ["T-99"], milestone: "M-99", prompts: ["lost"] },
+          { ...two, agent: "nobody", alsoAgents: ["no-one"], dependsOn: [two.id] },
+          { ...three, id: "A.1", dependsOn: ["B.2"] },
+          { ...four, id: "B.2", dependsOn: ["A.1"] },
+          { id: "E-1", title: "Empty", agent: one.agent },
+          { id: "E-1", title: "Twice", agent: one.agent, instructions: "Go" },
+          ...rest,
+        ],
+      }),
+    );
+    expect(parsed.project).not.toBeNull();
+    return { ...parsed, one: one.id as string, two: two.id as string, agent: plan.agents[0].id as string };
+  };
+
+  it("are said in the interface's language, each with the task or chat it is about", async () => {
+    const { one, two, agent, ...detail } = await wrong();
+    const said = (lang: Lang) => detail.issues.map((i) => localProblems(i.message, translator(lang)));
+    const tr = said("tr").join("\n");
+    const en = said("en").join("\n");
+    // An unknown chat, an unknown task, tasks that wait for each other.
+    expect(tr).toContain(`${two} görevi projede olmayan bir sohbete verilmiş: “nobody”.`);
+    expect(en).toContain(`Task ${two} belongs to a chat that is not in the project: “nobody”.`);
+    expect(tr).toContain(`${one} görevi projede olmayan bir görevi bekliyor: “T-99”.`);
+    expect(en).toContain(`Task ${one} waits for a task that is not in the project: “T-99”.`);
+    expect(tr).toContain(`${two} görevi kendisini bekliyor`);
+    expect(tr).toContain(`İki sohbetin kimliği aynı: ${agent}.`);
+    // None is left as the check wrote it, in either language.
+    detail.issues.forEach((i, n) => {
+      for (const lang of ["tr", "en"] as Lang[]) expect(said(lang)[n], i.message).not.toBe(i.message);
+      expect(said("tr")[n]).not.toMatch(/\b(Task|Agent|Duplicate|unknown|Dependency)\b/);
+    });
+    // And each kind of problem that the check knows is among them: a new one needs its sentence too.
+    const check = await readFile(new URL("../../core/src/graph.ts", import.meta.url), "utf8");
+    const kinds = new Set(detail.issues.map((i) => i.message.replace(/"[^"]*"/g, "…").replace(/cycle: .*/, "cycle")));
+    expect(kinds.size).toBe([...check.matchAll(/\b(?:err|warn)\((?!path)/g)].length);
+  });
+
+  it("name the whole circle of tasks that wait for each other", () => {
+    const text = "Dependency cycle: A.1 -> B.2 -> A.1.";
+    expect(localProblems(text, translator("tr"))).toBe("Bu görevler birbirini bekliyor, bu yüzden hiçbiri başlayamaz: A.1 -> B.2 -> A.1.");
+    expect(localProblems(text, translator("en"))).toBe("These tasks wait for each other, so none of them can start: A.1 -> B.2 -> A.1.");
+  });
+
+  it("read the same on the project's page, in the plan changes and in the projects of other computers", () => {
+    const known = 'Task "T-1" is assigned to unknown agent "x". Task "T-2" depends on unknown task "T-9". Dependency cycle: T-3 -> T-4 -> T-3.';
+    // One that nobody translated, and one cut off at the end: both stay to be read.
+    const other = 'Something new about "T-5". Task "T-6" is assig';
+    const want = {
+      tr: ["T-1 görevi projede olmayan bir sohbete verilmiş: “x”.", "T-2 görevi projede olmayan bir görevi bekliyor: “T-9”.", "Bu görevler birbirini bekliyor, bu yüzden hiçbiri başlayamaz: T-3 -> T-4 -> T-3."],
+      en: ["Task T-1 belongs to a chat that is not in the project: “x”.", "Task T-2 waits for a task that is not in the project: “T-9”.", "These tasks wait for each other, so none of them can start: T-3 -> T-4 -> T-3."],
+    };
+    for (const lang of ["tr", "en"] as const) {
+      const t = translator(lang);
+      const all = `${want[lang].join(" ")} ${other}`;
+      const detail = `${known} ${other}`;
+      const change = { id: "1", since: "", why: "rules", at: { part: "tasks", id: "T-1", field: "agent" }, now: "x", there: "a", detail, choices: [] } as unknown as PlanQuestion;
+      expect(planChangeText(change, null, t).why).toContain(all);
+      expect(localError(`The plan does not allow it now: ${detail}`, t)).toContain(all);
+      expect(whyNot({ id: "p", why: "errors", by: "Studio", detail } as HubProject, t)).toContain(all);
+      const html = shown({ project: {} as Detail["project"], issues: [...known.split(/(?<=\.) (?=Task|Dep)/), other].map((message) => ({ level: "error" as const, path: "tasks[0]", message })) }, lang).replace(/&gt;/g, ">");
+      for (const line of [...want[lang], other, "(tasks[0])"]) expect(html).toContain(line);
+      expect(html).not.toContain("unknown agent");
+    }
+  });
+
+  it("leave a name as it is, also one that looks like a problem or a place to fill in", () => {
+    const text = 'Agent "a" refers to unknown prompt "{agent} $& Dependency cycle: X -> Y.". Duplicate task id "T-1".';
+    expect(localProblems(text, translator("en"))).toBe("Chat a uses a prompt that is not in the project: “{agent} $& Dependency cycle: X -> Y.”. Two tasks have the same id: T-1.");
   });
 });
 
