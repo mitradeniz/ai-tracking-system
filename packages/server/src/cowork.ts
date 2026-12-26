@@ -65,15 +65,20 @@ export class CoworkSetup {
     private readonly others: () => Others | null,
   ) {}
 
-  /** Looks at this computer, and then asks all others at the same time: they are told which repository it is about. */
+  /** What the person sees before they approve: this one counts for turning the mode on. */
   async check(key: string): Promise<CheckedComputers> {
+    const checked = await this.look(key);
+    this.checks.set(key, { until: performance.now() + CHECK_COUNTS_MS, check: checked });
+    return checked;
+  }
+
+  /** Looks at this computer, and then asks all others at the same time: they are told which repository it is about. */
+  async look(key: string): Promise<CheckedComputers> {
     const look = await this.readiness.look(key);
     const repos = marksOf(look);
     const there = (await this.others()?.readyThere(key, repos)) ?? { others: [], offline: true as const };
     const check: ReadyCheck = { at: new Date().toISOString(), here: readyFor(look, repos), ...there };
-    const checked = { ...check, blocks: coworkBlocks(check) };
-    this.checks.set(key, { until: performance.now() + CHECK_COUNTS_MS, check: checked });
-    return checked;
+    return { ...check, blocks: coworkBlocks(check) };
   }
 
   /** What of the manager's answer fits the plan. Changes nothing. */
