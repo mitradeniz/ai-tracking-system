@@ -808,7 +808,8 @@ what to do:
 The person shows the code folder, and the file `<id>.aitrack` is written into it, with this folder as `settings.repoPath` and
 the id on the hub as `project.id`; nothing else in it is from a computer. All of the above is looked at again in that
 moment. A file is only ever made: when that name is taken, or a file in the folder is this project already, nothing is
-written and the app says which file it is. From then on it is a copy like every other. The code does not come with it.
+written and the app says which file it is. Before the project is in the list, the revision the file was made of is noted as
+the common one, so what is changed here at once goes on top of it, and only what both changed is asked. From then on it is a copy like every other. The code does not come with it.
 
 A hub that keeps the newest plan back can have an older one opened, as this computer has nothing to compare it with. It
 is replaced once the hub shows the newer one, and nothing goes out in between unless something is changed here.

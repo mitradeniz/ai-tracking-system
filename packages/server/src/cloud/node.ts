@@ -98,6 +98,7 @@ import { Lanes } from "./lanes.ts";
 import { lastRole, Lead, LEAD_ROLES, RENEW_MS, type LeadRole, type LeadState } from "./lead.ts";
 import { NotTakenError, Refusal, type TaskActions } from "./tasks.ts";
 import type { ComputersOf } from "../runners/together.ts";
+import { projectKey } from "../store.ts";
 import { isComputer, plainName, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 import { words } from "./words.ts";
 
@@ -2350,10 +2351,10 @@ export class CloudNode {
       goesOut: (p) => this.goesOut(p),
       read: (p) => reader.plan(p),
       trusted: (kid) => this.trust.get(kid),
-      anew: async (p) => {
+      anew: async (p, file, from) => {
         // It does not manage it by what it knew then.
         this.caught.delete(p);
-        await this.plans?.anew(p);
+        await this.plans?.anew(p, projectKey(file), from);
       },
       over: (p) => this.outgoing.over(p),
       opened: async () => {
