@@ -10,7 +10,7 @@ import { deviceKey, HubClient, NodeFiles } from "../src/cloud/node.ts";
 import { HIDDEN } from "../src/cloud/words.ts";
 import { startServer, type RunningServer } from "../src/index.ts";
 import { GLANCE_MS } from "../src/runners/runs.ts";
-import { go, readable, repo, startCounter, startHub, until, wordsIn, type TestHub } from "./hub.ts";
+import { go, readable, repo, startCounter, startHub, until, wholeLines, wordsIn, type TestHub } from "./hub.ts";
 
 const NOW = Date.parse("2026-01-15T12:00:00.000Z");
 const at = (minute: number) => new Date(NOW - 3_600_000 + minute * 60_000).toISOString();
@@ -342,7 +342,7 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     return r!;
   };
   /** What chats were told, with the folder they work in. */
-  const spoken = async () => (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean).map((l) => JSON.parse(l) as { stdin: string; cwd: string }).map((l) => `${path.basename(l.cwd)}: ${l.stdin}`);
+  const spoken = async () => (await wholeLines(log)).map((l) => JSON.parse(l) as { stdin: string; cwd: string }).map((l) => `${path.basename(l.cwd)}: ${l.stdin}`);
   const told = async () => (await spoken()).filter((l) => !l.includes("You are the manager of the project"));
   const prompts = async () => (await spoken()).filter((l) => l.includes("You are the manager of the project"));
   /** What the chat on the second computer was told. */

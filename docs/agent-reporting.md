@@ -105,11 +105,24 @@ Response:
 
 `next` lists the tasks this chat could take next, most urgent first. The status code is `201`. Errors: `400` invalid report, `401` no key (below), `404` no open project has the task, `409` the task id exists in several projects (add `project`).
 
-`tell` makes sure that it talks to your tracker before it says anything: both show that they have the key in `~/.aitrack/chat-key`, and the key itself is never sent ([how](../SECURITY.md#threat-model)). The key opens nothing but reports and hooks. If another program has the port, or the tracker is closed, nothing is sent: use one of the ways below.
+`tell` makes sure that it talks to your tracker before it says anything: both show that they have the key in `~/.aitrack/chat-key`, and the key itself is never sent ([how](../SECURITY.md#threat-model)). The key opens nothing but reports, hooks and [the look at the app](#looking-at-the-app). If another program has the port, or the tracker is closed, nothing is sent: use one of the ways below.
 
 A `POST` of your own (`curl`, a script) is still taken, as long as the system (macOS, Linux) says that this very connection (address and port of both ends) comes from a program of the user the tracker runs as; from anybody else it is refused. But it does not check who listens, so prefer `tell`.
 
 The tracker only accepts requests addressed to a loopback host with `Content-Type: application/json`, and refuses cross-origin browser requests. See [SECURITY.md](../SECURITY.md).
+
+#### Looking at the app
+
+The same program tells a chat how the app itself is set up, so that it can find out why something does not work before it asks you:
+
+```bash
+~/.aitrack/tell look                          # version, hub, devices, open projects, and those on the hub that are not open here
+~/.aitrack/tell look --project <id>           # one project: folders, chats, manager, cowork, tasks that are stuck
+~/.aitrack/tell look --project <id> --check   # and whether your computers are ready to work together on it (up to a minute)
+ssh other-mac '~/.aitrack/tell look'          # another of your computers, if you set up ssh to it yourself
+```
+
+It answers in JSON and **changes nothing**. `--check` asks your computers what *Set up cowork* asks them; it does not count for your approval there. The answer names files and folders on your computer, projects, chats, devices and why tasks are stuck, so it does not belong in a public place. It never has keys, codes, accounts, conversations or a chat's own command and arguments; of those it says only that there are some. The chats' instructions name the command.
 
 ### 2. The `aitrack-report` CLI
 

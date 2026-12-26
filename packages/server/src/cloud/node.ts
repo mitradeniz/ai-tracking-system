@@ -602,10 +602,12 @@ export class HubClient {
     const out: HubDevice[] = [];
     for (const d of devices ?? []) {
       if (!validJwk(d?.jwk)) continue;
-      const { online, seenAt, pairUntil, ...rest } = d;
+      const { online, seenAt, pairUntil, approvedAt, revokedAt, ...rest } = d;
       // Never later than now: the hub's clock is told in whole seconds.
-      const at = Number.isSafeInteger(seenAt) && seenAt! > 0 ? Math.min(this.hereAt(seenAt!), Date.now()) : undefined;
-      out.push({ ...rest, kid: await deviceId(d.jwk), ...(Number.isSafeInteger(pairUntil) && pairUntil! > 0 && { pairUntil: this.hereAt(pairUntil!) }), ...(typeof online === "boolean" && { online, ...(!online && at !== undefined && { seenAt: at }) }) });
+      const past = (t: number | undefined) => (Number.isSafeInteger(t) && t! > 0 ? Math.min(this.hereAt(t!), Date.now()) : undefined);
+      const at = past(seenAt);
+      const [approved, revoked] = [past(approvedAt), past(revokedAt)];
+      out.push({ ...rest, kid: await deviceId(d.jwk), ...(Number.isSafeInteger(pairUntil) && pairUntil! > 0 && { pairUntil: this.hereAt(pairUntil!) }), ...(typeof online === "boolean" && { online, ...(!online && at !== undefined && { seenAt: at }) }), ...(approved !== undefined && { approvedAt: approved }), ...(revoked !== undefined && { revokedAt: revoked }) });
     }
     return out;
   }

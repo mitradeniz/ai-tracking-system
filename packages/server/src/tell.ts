@@ -120,7 +120,8 @@ const [what, ...argv] = process.argv.slice(2);
 const given = {};
 let text;
 for (let i = 0; i < argv.length; i += 1) {
-  if (argv[i].startsWith("--")) given[argv[i].slice(2)] = argv[(i += 1)];
+  if (argv[i] === "--check") given.check = true;
+  else if (argv[i].startsWith("--")) given[argv[i].slice(2)] = argv[(i += 1)];
   else text = argv[i];
 }
 const env = process.env;
@@ -135,6 +136,23 @@ if (what === "report") {
     if (answer.status >= 400) process.exitCode = 1;
   } catch (e) {
     process.stderr.write("Not reported: " + (e.message || e.code) + "\n");
+    process.exitCode = 1;
+  }
+} else if (what === "look") {
+  // What the app knows about itself. It changes nothing.
+  try {
+    const answer = await tellTracker({
+      server: server || "http://127.0.0.1:4317",
+      keyFile,
+      at: "/api/look",
+      text: JSON.stringify({ project: given.project, check: given.check }),
+      wait: given.check ? 75_000 : 30_000,
+    });
+    const said = JSON.parse(answer.text);
+    if (answer.status >= 400) throw new Error(said.error);
+    process.stdout.write(JSON.stringify(said, null, 2) + "\n");
+  } catch (e) {
+    process.stderr.write("Not seen: " + (e.code === "ECONNREFUSED" ? "the app is not running on this computer" : e.message || e.code) + "\n");
     process.exitCode = 1;
   }
 } else if (what === "hook" || what === "permission") {
@@ -154,7 +172,7 @@ if (what === "report") {
     // The tracker is closed, or somebody else is at its port.
   }
 } else {
-  process.stderr.write("Usage: tell report|hook|permission [--server <url>] [--tool <name>] [--key-file <file>] [json]\n");
+  process.stderr.write("Usage: tell report|hook|permission [--server <url>] [--tool <name>] [--key-file <file>] [json]\n       tell look [--project <id> [--check]] [--server <url>]\n");
   process.exitCode = 2;
 }
 `;

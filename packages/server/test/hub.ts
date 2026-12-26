@@ -71,6 +71,8 @@ export function readable(text: string, deep = 2): string {
  * The words that are in a text. A short one counts only when it stands on its own: four letters in a row
  * come up by chance in a signature or in closed content ("renk" in "…-frenkGS0…").
  */
+/** The whole lines of a file that programs still write to: what follows the last line's end is one that is only half there. */
+export const wholeLines = async (file: string) => (await readFile(file, "utf8").catch(() => "")).split("\n").slice(0, -1).filter(Boolean);
 export const wordsIn = (text: string, words: string[]) =>
   words.filter((w) => (w.length >= 8 ? text.includes(w) : new RegExp(`(?<![\\w-])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(text)));
 
