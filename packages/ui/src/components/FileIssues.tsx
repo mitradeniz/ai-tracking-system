@@ -1,6 +1,7 @@
 import type { Issue } from "@aitrack/core";
 import type { ProjectDetail } from "../api.ts";
 import { useI18n } from "../i18n.ts";
+import { localProblems } from "../model.ts";
 
 /** Why a project's file cannot be used at all: it does not open, it is not JSON, or something in it is not as the format asks. */
 export function unreadable({ project, issues }: Pick<ProjectDetail, "project" | "issues">): "closed" | "json" | "format" | null {
@@ -21,7 +22,7 @@ export function FileIssues({ detail }: { detail: Pick<ProjectDetail, "project" |
     <ul>
       {list.map((i, n) => (
         <li key={n}>
-          {i.level === "error" ? "⛔" : "⚠"} {i.message} {i.path && <span className="mono muted">({i.path})</span>}
+          {i.level === "error" ? "⛔" : "⚠"} {localProblems(i.message, t)} {i.path && <span className="mono muted">({i.path})</span>}
         </li>
       ))}
     </ul>

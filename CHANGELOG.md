@@ -50,6 +50,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - **A project file that cannot be read says so in plain words, in the language of the app**: whether it cannot be opened, is damaged, or has something in it that the app does not know, and what to do. The technical text is under *Technical details*.
+- **Problems in a project file that can be read are said in the language of the app too**: a chat or task that is not in the project, tasks that wait for each other, and the rest. The same in *Plan changes to decide* and in *Projects on your other computers*. A problem the app has no sentence for is shown as it was written.
 - Phone: **the project list says how far each project is.** The ring around its eye fills up like a bar, and below the name stand the percentage, the tasks done of all, and how many are left: the same numbers as on your computer. `mobile/README.md`
 - Phone: **a project's page is short now.** The percentage and a bar come first, then what waits for you. Done tasks are one line that opens the last five, and older ones with a button; of the next tasks two are shown. *Project info*, what each chat may do and *Stop all runs* moved behind the three dots.
 - Phone: **choose whose manager you write to.** The project's name on the manager's screen is a button that lists your projects, and above the field stands which one your message goes to. What you had half written, or an image, stays with its project.

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type PlanChoice, type PlanQuestion } from "../api.ts";
 import { useI18n, type Key, type T } from "../i18n.ts";
-import { localError, planChangeText, type Model, type PlanLine } from "../model.ts";
+import { localError, localProblems, planChangeText, type Model, type PlanLine } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 
 /** In the header: changes to the shared plan that wait for the person, or that it is not in step with the other computers. */
@@ -16,7 +16,7 @@ export function PlanNote({ model, onOpen }: { model: Model; onOpen: () => void }
   );
 }
 
-const troubleText = ({ why, name, detail }: { why: string; name?: string; detail?: string }, t: T) => t(`plan_apart_${why}` as Key, { name: name ?? t("computer_other"), detail: detail ?? "" }).trim();
+const troubleText = ({ why, name, detail }: { why: string; name?: string; detail?: string }, t: T) => t(`plan_apart_${why}` as Key, { name: name ?? t("computer_other"), detail: localProblems(detail ?? "", t) }).trim();
 
 /** The changes made here that did not go together with another computer's: both versions, and what the person can do. */
 export function PlanChanges({ model, onClose, onInfo }: { model: Model; onClose: () => void; onInfo: (message: string) => void }) {

@@ -211,7 +211,7 @@ export function planChangeText(change: PlanQuestion, project: ProjectDetail["pro
   } else if (at.field === "order") what = t(`plan_what_order_${part}` as Key);
   else what = `${t(`plan_what_${part}` as Key)}${at.field ? ` · ${field(at.field)}` : ""}`;
   const reason = why === "both" && whole && now === undefined ? "removed" : why;
-  return { what, why: t(`plan_why_${reason}` as Key, { id: (why === "sameId" ? at.id : needs?.[0]?.id) ?? "", detail: detail ?? "" }), mine: lines(now, there ?? was, there === undefined), theirs: lines(there, now ?? was, now === undefined) };
+  return { what, why: t(`plan_why_${reason}` as Key, { id: (why === "sameId" ? at.id : needs?.[0]?.id) ?? "", detail: localProblems(detail ?? "", t) }), mine: lines(now, there ?? was, there === undefined), theirs: lines(there, now ?? was, now === undefined) };
 }
 
 /** When a CLI's usage limit resets, as a short local time: "15:00", or "Mon 09:00" on another day. */
@@ -258,6 +258,30 @@ export const INSTALL: Record<string, { install: string; login: string }> = {
   deepseek: { install: "npm install -g @deepseek-ai/dsh", login: "mkdir -p ~/.dsh && echo 'DEEPSEEK_API_KEY=<your key>' >> ~/.dsh/.env" },
 };
 
+/** What validateProject (packages/core/src/graph.ts) finds in a project that can be read. The groups are what the text names. */
+const PROJECT_PROBLEMS: Array<[Key, RegExp]> = [
+  ["problem_agentTwice", /Duplicate agent id "(?<agent>[^"]*)"\./g],
+  ["problem_agentPrompt", /Agent "(?<agent>[^"]*)" refers to unknown prompt "(?<prompt>[^"]*)"\./g],
+  ["problem_taskTwice", /Duplicate task id "(?<task>[^"]*)"\./g],
+  ["problem_agent", /Task "(?<task>[^"]*)" is assigned to unknown agent "(?<agent>[^"]*)"\./g],
+  ["problem_alsoAgent", /Task "(?<task>[^"]*)" lists unknown agent "(?<agent>[^"]*)"\./g],
+  ["problem_taskPrompt", /Task "(?<task>[^"]*)" refers to unknown prompt "(?<prompt>[^"]*)"\./g],
+  ["problem_empty", /Task "(?<task>[^"]*)" has no prompts and no instructions; the copied prompt will be almost empty\./g],
+  ["problem_milestone", /Task "(?<task>[^"]*)" refers to unknown milestone "(?<milestone>[^"]*)"\./g],
+  ["problem_itself", /Task "(?<task>[^"]*)" depends on itself\./g],
+  ["problem_dependsOn", /Task "(?<task>[^"]*)" depends on unknown task "(?<other>[^"]*)"\./g],
+  ["problem_cycle", /Dependency cycle: (?<cycle>[^\s"]+(?: -> [^\s"]+)+)\.(?=\s|$)/g],
+];
+
+/** The problems of a project in the UI language, one or several in a row. What is not known here stays as it was written. */
+export function localProblems(text: string, t: T): string {
+  const said: string[] = [];
+  // Each sentence is kept aside, so that no other one is looked for in the names it holds.
+  for (const [key, form] of PROJECT_PROBLEMS)
+    text = text.replace(form, (...m) => `\u0000${said.push(t(key, m.at(-1) as Record<string, string>)) - 1}\u0000`);
+  return text.replace(/\u0000(\d+)\u0000/g, (as, n: string) => said[Number(n)] ?? as);
+}
+
 /** Errors the tracker explains in English, shown in the UI language. */
 /** DeepSeek's one-shot mode reads its key from the environment or ~/.dsh/.env only, not from its web app. */
 const DEEPSEEK_NO_KEY = /MISSING_CREDENTIAL[\s\S]*deepseek|no API key for provider route "deepseek/i;
@@ -294,7 +318,7 @@ export function localError(message: string, t: T): string {
   if (message.startsWith("The plan changed meanwhile, so nothing was written")) return t("err_coworkStale");
   if (message === "This was decided already.") return t("err_planDecided");
   const breaks = /^The plan does not allow it now: ([\s\S]+)$/.exec(message);
-  if (breaks) return t("err_planRules", { why: breaks[1]! });
+  if (breaks) return t("err_planRules", { why: localProblems(breaks[1]!, t) });
   if (/ has a key with that code\./.test(message)) return t("err_cloudCode");
   // The hub still lists it, and lets nobody approve it any more.
   if (/^(The hub: )?its pairing expired/.test(message)) return t("err_cloudExpired");
