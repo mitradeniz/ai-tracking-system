@@ -407,8 +407,11 @@ a {
 
 .header-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
-  flex-wrap: nowrap;
+  /* A narrow window gives them a second line; they do not leave it. */
+  flex-wrap: wrap;
+  min-width: 0;
   margin-left: auto;
 }
 
@@ -771,6 +774,7 @@ a {
 
 .card .title {
   font-size: 13px;
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -1012,6 +1016,10 @@ textarea.input {
   font-size: 12px;
 }
 
+/* More columns than the window has room for: the table goes sideways by itself, none of it is cut off. */
+.list-wide {
+  overflow-x: auto;
+}
 table.list {
   width: 100%;
   border-collapse: collapse;
@@ -1024,6 +1032,12 @@ table.list td {
   padding: 8px;
   text-align: left;
   vertical-align: top;
+}
+
+/* The title and the chat's words under it: a long one breaks before it pushes the last columns out. */
+table.list td:nth-child(2) {
+  min-width: 180px;
+  overflow-wrap: anywhere;
 }
 
 table.list th {
@@ -1382,6 +1396,10 @@ pre.prompt {
 .check input {
   accent-color: var(--text);
   margin: 0;
+}
+/* A task's number stays whole; the title beside it gives way. */
+.check > .mono {
+  flex: none;
 }
 
 .danger-zone {
@@ -1862,8 +1880,12 @@ pre.prompt {
   font-size: 12px;
   white-space: nowrap;
 }
+/* With a mark between the number and the title there is a column more. */
+.task-row-main:has(> .bang) {
+  grid-template-columns: auto auto minmax(0, 1fr);
+}
 .task-row-main .small {
-  grid-column: 2;
+  grid-column: -2 / -1;
 }
 .task-row.sendable {
   border-color: var(--ready-line);
@@ -2064,6 +2086,13 @@ pre.prompt {
   background: none;
   padding: 2px 4px;
 }
+/* With an explanation below its words, the box stands at the first line. */
+.check.plain:has(.small) {
+  align-items: flex-start;
+}
+.check.plain:has(.small) > input {
+  margin-top: 3px;
+}
 .check.grow {
   flex: 1;
 }
@@ -2115,9 +2144,12 @@ pre.prompt {
   height: 18px;
 }
 .mini-head select {
-  max-width: 180px;
+  flex: 0 1 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 .mini-head .dot {
+  flex: none;
   margin-right: 2px;
 }
 .no-drag,
@@ -2717,6 +2749,7 @@ pre.runlog {
 
 .switch .knob {
   position: relative;
+  flex: none;
   width: 30px;
   height: 18px;
   border-radius: 999px;
@@ -4659,6 +4692,14 @@ details.advanced[open] {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+/* The chat's own words: a long option goes on in the next line. */
+.problem-choices .btn {
+  display: inline-block;
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
 }
 
 .choice-rec {
@@ -7303,21 +7344,91 @@ details.advanced[open] {
   margin: 4px 0 0;
   overflow-wrap: anywhere;
 }
+/* A card for each device that is in, about as high as it is wide. */
 .cloud-devices {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr));
+  gap: 12px;
+}
+.device-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 220px;
+  padding: 14px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--glass);
+  overflow-wrap: anywhere;
+}
+.device-card.on {
+  border-color: var(--ready-line);
+  background: var(--glass-2);
+}
+/* The question takes the whole width: the names in it may be many. */
+.device-card.asks {
+  grid-column: 1 / -1;
+  min-height: 0;
+}
+.device-icon {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  color: var(--muted);
+}
+.device-card.on .device-icon {
+  color: var(--ready);
+}
+.device-name {
+  display: block;
+  font-size: 16px;
+  margin-bottom: 2px;
+}
+.device-card .muted.block {
+  margin-top: 4px;
+}
+.device-acts {
+  flex-wrap: wrap;
+}
+.device-events {
   list-style: none;
   margin: 0;
   padding: 0;
 }
-.cloud-devices li {
+.device-events li {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
-  padding: 8px 0;
+  padding: 6px 0;
   border-bottom: 1px solid var(--edge);
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
-/* The question has a line of its own: the names in it may be many. */
-.cloud-devices li:has(.cloud-sure) {
-  flex-wrap: wrap;
+.device-events li:last-child {
+  border-bottom: 0;
+}
+.device-events .grow {
+  flex: 1;
+  min-width: 0;
+}
+.device-events li > .small {
+  flex: none;
+}
+.device-event-mark {
+  width: 14px;
+  flex: none;
+  text-align: center;
+  color: var(--muted);
+}
+.device-events .approved .device-event-mark {
+  color: var(--ready);
+}
+.device-events .revoked .device-event-mark {
+  color: var(--blocked);
 }
 .cloud-sure {
   display: flex;
@@ -7334,10 +7445,7 @@ details.advanced[open] {
 .cloud-sure .grow > .block {
   margin-top: 4px;
 }
-.cloud-devices li:last-child {
-  border-bottom: 0;
-}
-.cloud-devices .grow {
+.device-card > .grow {
   flex: 1;
   min-width: 0;
 }
@@ -7410,7 +7518,6 @@ details.advanced[open] {
   color: var(--ready);
 }
 .cloud-approved {
-  margin-left: 6px;
   color: var(--ready);
   border-color: var(--ready-line);
 }

@@ -55,6 +55,9 @@ export interface HubDevice {
   seenAt?: number;
   /** While it waits: until when the hub lets it be approved, by this computer's clock too. */
   pairUntil?: number;
+  /** When it was let in and taken out, by this computer's clock too. The hub's word, only for showing. */
+  approvedAt?: number;
+  revokedAt?: number;
 }
 
 /**

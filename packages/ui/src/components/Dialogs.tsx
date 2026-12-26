@@ -28,6 +28,7 @@ export function Dialog({
   onClose: () => void;
   wide?: boolean;
 }) {
+  const { t } = useI18n();
   useEscape(onClose);
   return (
     <div className="dialog-backdrop" onClick={onClose}>
@@ -35,7 +36,7 @@ export function Dialog({
         <div className="row">
           <h2>{title}</h2>
           <span className="spacer" />
-          <button className="icon-btn" onClick={onClose} aria-label="close">
+          <button className="icon-btn" onClick={onClose} aria-label={t("close")}>
             ✕
           </button>
         </div>

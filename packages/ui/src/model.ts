@@ -364,6 +364,33 @@ export function seenNote(d: Pick<CloudDevice, "state" | "online" | "seenAt">, t:
   return { on: false, text: t("cloud_seen_at", { time: at === undefined ? t("cloud_seen_unknown") : agoText(at, t, lang, now) }) };
 }
 
+/** A device that is out for good here: it has no card of its own any more, only its lines in the activity. */
+export const isOut = (d: CloudDevice, now: number): boolean => !d.trusted && (d.state === "revoked" || ranOut(d, now));
+
+/** One thing that happened to a device on the hub; without a time when the hub does not say it. */
+export interface DeviceEvent {
+  kid: string;
+  name: string;
+  what: "approved" | "revoked" | "ranOut" | "seen";
+  at?: number;
+}
+
+/** What happened to the person's other devices, the newest first: let in, taken out, not approved in time, and connected last. */
+export function deviceEvents(devices: CloudDevice[], now: number): DeviceEvent[] {
+  return devices
+    .filter((d) => !d.me)
+    .flatMap((d): DeviceEvent[] => {
+      const one = (what: DeviceEvent["what"], at?: number): DeviceEvent => ({ kid: d.kid, name: d.trusted?.name ?? d.name, what, ...(at !== undefined && { at }) });
+      return [
+        ...(d.state === "revoked" ? [one("revoked", d.revokedAt)] : []),
+        ...(ranOut(d, now) ? [one("ranOut", d.pairUntil)] : []),
+        ...(d.state === "active" && !d.online && d.seenAt !== undefined ? [one("seen", d.seenAt)] : []),
+        ...(d.approvedAt !== undefined ? [one("approved", d.approvedAt)] : []),
+      ];
+    })
+    .sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+}
+
 /** "just now", "12 minutes ago", and from an hour on the day and the time. */
 export function agoText(at: number, t: T, lang: string, now: number): string {
   const minutes = Math.floor((now - at) / 60_000);

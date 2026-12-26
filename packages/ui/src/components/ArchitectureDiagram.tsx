@@ -677,7 +677,7 @@ export function ArchitectureDiagram({ architecture, marks }: { architecture: Arc
               <div className="row">
                 <h3>{t("np_architecture")}</h3>
                 <span className="spacer" />
-                <button className="icon-btn" onClick={() => setBig(false)} aria-label="close">
+                <button className="icon-btn" onClick={() => setBig(false)} aria-label={t("close")}>
                   ✕
                 </button>
               </div>
