@@ -341,6 +341,8 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     await until(async () => Boolean((r = await from.client.result(jti, { kid: to.kid, jwk }))), 15_000, 200);
     return r!;
   };
+  /** It did what was sent. If not, the message has the code and the words it was refused with. */
+  const taken = (r: CommandResult) => expect(r, `refused with "${r.code}": ${r.detail}`).toMatchObject({ ok: true });
   /** What chats were told, with the folder they work in. */
   const spoken = async () => (await wholeLines(log)).map((l) => JSON.parse(l) as { stdin: string; cwd: string }).map((l) => `${path.basename(l.cwd)}: ${l.stdin}`);
   const told = async () => (await spoken()).filter((l) => !l.includes("You are the manager of the project"));
@@ -415,7 +417,7 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     expect(b.tasks.find((t) => t.id === "A-1")).toMatchObject({ shown: "needs_you", computer: two.kid, can: ["task.answer"] });
     // From the phone, to the computer the board names. The one that shows it cannot answer it.
     expect(await send(phone, one, "task.answer", { task: "A-1", id: w.id, choice: 1 })).toMatchObject({ ok: false, code: "gone" });
-    expect(await send(phone, two, "task.answer", { task: "A-1", id: w.id, choice: 1 })).toMatchObject({ ok: true });
+    taken(await send(phone, two, "task.answer", { task: "A-1", id: w.id, choice: 1 }));
     await until(async () => (await told()).length === 1, 15_000);
     expect((await told())[0]).toMatch(/^Mini-plan: [\s\S]*Red or orange\?[\s\S]*Orange[\s\S]*REPLY-TEXT/);
     await until(() => status(one, "A-1") === "done", 15_000);
@@ -519,7 +521,7 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     await leads(two);
     await until(async () => (await board(strong))?.waiting?.some((x) => x.id === w.id && x.choices?.length === 2) === true, 20_000, 200);
     expect(await send(phone, two, "task.answer", { task: "A-1", id: w.id, choice: 0 })).toMatchObject({ ok: false, code: "strong" });
-    expect(await send(strong, two, "task.answer", { task: "A-1", id: w.id, choice: 0 })).toMatchObject({ ok: true });
+    taken(await send(strong, two, "task.answer", { task: "A-1", id: w.id, choice: 0 }));
     await until(async () => (await told()).length === 1, 15_000);
   });
 
@@ -647,8 +649,10 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     await until(async () => (await there()).length === 1, 20_000);
     expect((await there())[0]).toContain("Yes, do it.");
     expect(status(two, "A-1")).toBe("blocked");
-    // The person answers what waited for them.
-    expect(await send(phone, two, "task.answer", { task: "A-1", id, choice: 1 })).toMatchObject({ ok: true });
+    // The person answers what waited for them, once the chat is free: while it still works on the other task it takes no
+    // answer ("busy"), and it was told of that task a moment before it is done with it.
+    await until(() => !two.app!.runs.isBusy(two.key, "there"), 20_000);
+    taken(await send(phone, two, "task.answer", { task: "A-1", id, choice: 1 }));
   });
 
   it("no manager answers but the one of the computer that manages the project", { timeout: 90_000 }, async () => {
@@ -698,7 +702,7 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     // On the phone, while the manager's answer is on its way.
     const really = one.app!.runs.answerThere;
     one.app!.runs.answerThere = async (...a) => {
-      expect(await send(phone, two, "task.answer", { task: "A-1", id, choice: 0 })).toMatchObject({ ok: true });
+      taken(await send(phone, two, "task.answer", { task: "A-1", id, choice: 0 }));
       return really(...a);
     };
     await managerOn(one);
