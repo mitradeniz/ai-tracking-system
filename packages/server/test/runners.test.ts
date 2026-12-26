@@ -122,6 +122,25 @@ async function waitFor(task: string, status: string, timeout = 8000): Promise<vo
   throw new Error(`${task} stayed ${last}, expected ${status}`);
 }
 
+async function until(check: () => Promise<boolean> | boolean, ms = 6000): Promise<void> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await check()) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`Timed out after ${ms} ms, waiting for: ${check}`);
+}
+
+/**
+ * What a start changes in the settings. A chat may be done before that: it is taken off the lists (first up, held
+ * back) once its start is written down, and its program does not wait for the disk.
+ */
+const settingsOnce = async (check: (settings: any) => boolean): Promise<any> => {
+  let settings: any;
+  await until(async () => check((settings = (await call("GET", `/api/projects/${key}/runners`)).json.settings)));
+  return settings;
+};
+
 async function invocations(): Promise<{ args: string[]; stdin: string; run?: string; chat?: string; cwd: string; bashMax?: string }[]> {
   try {
     const text = await readFile(fakeLog, "utf8");
@@ -1392,7 +1411,7 @@ describe("agent runners", () => {
     const state = (await call("GET", `/api/projects/${key}/runners`)).json;
     // Runs are listed newest first: T4 went before T1, which the board would give first.
     expect(state.runs.map((r: { task: string }) => r.task).reverse()[0]).toBe("T4");
-    expect(state.settings.firstUp).toEqual([]);
+    await settingsOnce((s) => s.firstUp.length === 0);
   });
 
   it("holds a task back until a time: automatic dispatch leaves it alone, then gives it first", { timeout: 25000 }, async () => {
@@ -1413,7 +1432,7 @@ describe("agent runners", () => {
     expect(await statusOf("T1")).toBe("ready");
     // At its time it goes, and leaves the list.
     await waitFor("T1", "done", 9000);
-    expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.later).toBeUndefined();
+    await settingsOnce((s) => s.later === undefined);
     // Let go before its time: it goes at once.
     await call("POST", `/api/projects/${key}/later`, { task: "T2", at: new Date(Date.now() + 3_600_000).toISOString() });
     await new Promise((r) => setTimeout(r, 700));
@@ -2774,14 +2793,6 @@ describe("Terminal runs (computer use)", () => {
     };
   }
   const dialogs = JSON.parse(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "claude-dialogs.json"), "utf8")) as Record<string, string>;
-  const until = async (check: () => Promise<boolean> | boolean, ms = 6000) => {
-    const end = Date.now() + ms;
-    while (Date.now() < end) {
-      if (await check()) return;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    throw new Error(`Timed out after ${ms} ms, waiting for: ${check}`);
-  };
 
   it("tells which model answers in a window, and what the chat opens next", { timeout: 40000 }, async () => {
     const opened = catchTerminal();
@@ -3556,6 +3567,24 @@ describe("Terminal runs (computer use)", () => {
     expect(told).toEqual([true, false, true, false, true]);
   });
 
+  /**
+   * Claude Code's spinner turns in the window until the tracker takes it for work. That takes some seconds, and longer
+   * on a busy computer, whose looks come later: so it turns as long as needed, and not for a time of its own.
+   */
+  const spins = async (relay: Awaited<ReturnType<typeof fakeRelay>>, task: string) => {
+    for (let i = 0; i < 60 && (await statusOf(task)) !== "in_progress"; i += 1) {
+      await relay.show(`\r\x1b[2K${"✢✳✶✻✽"[i % 5]}\x1b[2C${i % 2 ? "Orbiting…" : "Zesting…"}`);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    await waitFor(task, "in_progress", 4000);
+  };
+  /** The tracker has read all that the chat's window drew. */
+  const hasRead = () => {
+    const { terminals } = running.runs;
+    const w = terminals.of(key, "b")!;
+    return until(() => w.offset === terminals.screenSize(w));
+  };
+
   it("puts a task back in progress when its window goes on after the person answered there", { timeout: 25000 }, async () => {
     const opened = catchTerminal();
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
@@ -3574,14 +3603,26 @@ describe("Terminal runs (computer use)", () => {
     // on the screen: Claude Code's spinner turning for a few seconds.
     await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Which one?" });
     await waitFor("T3", "blocked");
-    for (let i = 0; i < 26; i += 1) {
-      await relay.show(`\r\x1b[2K${"✢✳✶✻✽"[i % 5]}\x1b[2C${i % 2 ? "Orbiting…" : "Zesting…"}`);
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    await waitFor("T3", "in_progress", 4000);
+    await spins(relay, "T3");
     const events = (await call("GET", `/api/projects/${key}`)).json.events.filter((e: { task: string; message?: string }) => e.task === "T3" && e.message === "It goes on in its Terminal window.");
     expect(events).toHaveLength(1);
-    // It went on indeed: its turn ends with a question again.
+    // It went on indeed: its turn ends with a question again, and what its spinner drew last does not put it back to work.
+    await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Which one, A or B?" });
+    await waitFor("T3", "blocked");
+    await hasRead();
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await statusOf("T3")).toBe("blocked");
+    expect(running.runs.isBusy(key, "b")).toBe(false);
+  });
+
+  it("leaves a task waiting while the person only types in its window, and lets it wait again when no turn went on there", { timeout: 25000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    const session = res.json.sessionId as string;
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await waitFor("T3", "in_progress");
     await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Which one, A or B?" });
     await waitFor("T3", "blocked");
     // The person types at its prompt: Claude Code draws the finished turn's line again with each key. No turn goes on.
@@ -3590,18 +3631,15 @@ describe("Terminal runs (computer use)", () => {
       await relay.show(`\r\x1b[3A\x1b[2K\x1b[38;5;174m✻\x1b[39m Cooked for 8s · done 2:46 AM\r\n\x1b[2m────\x1b[22m\r\n\x1b[2K❯ ${typed.slice(0, Math.ceil(i / 2))}`);
       await new Promise((r) => setTimeout(r, 200));
     }
+    await hasRead();
     expect(await statusOf("T3")).toBe("blocked");
     expect(running.runs.isBusy(key, "b")).toBe(false);
     // A spinner that turned without a turn going on (no hook came, and it stopped): the task waits again.
-    for (let i = 0; i < 26; i += 1) {
-      await relay.show(`\r\x1b[2K${"✢✳✶✻✽"[i % 5]}\x1b[2C${i % 2 ? "Orbiting…" : "Zesting…"}`);
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    await waitFor("T3", "in_progress", 4000);
+    await spins(relay, "T3");
     const w = running.runs.terminals.of(key, "b")!;
     expect(w.wentOn).toBeDefined();
-    // (Its last frames read, a minute and more ago.)
-    await new Promise((r) => setTimeout(r, 1500));
+    // Its last frames read, a minute and more ago. (One read after this would say that it turned just now.)
+    await hasRead();
     w.wentOn!.at -= 120_000;
     w.spunAt = Date.now() - 120_000;
     await waitFor("T3", "blocked", 4000);
