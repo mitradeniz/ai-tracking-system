@@ -413,7 +413,7 @@ export function MiniApp() {
 
         {showSettings && (
           <div className="mini-settings">
-            <div className="segmented" role="radiogroup" aria-label="view">
+            <div className="segmented" role="radiogroup" aria-label={t("mini_view")}>
               {(["overview", "compact", "lanes"] as MiniView[]).map((v) => (
                 <button key={v} role="radio" aria-checked={settings.view === v} onClick={() => save({ view: v })}>
                   {t(`mini_${v}`)}

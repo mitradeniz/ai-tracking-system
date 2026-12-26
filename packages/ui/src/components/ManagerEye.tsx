@@ -435,9 +435,9 @@ export function ManagerEye({
           <section className={`eye-holo ${mood}`} aria-label={t("mgr_title")}>
             <header className="holo-head" style={line()}>
               <span className="holo-title">{t("eye_title")}</span>
-              <span className={`holo-status ${mood}`}>
+              <span className={`holo-status ${mood}`} title={status}>
                 <span className="dot" />
-                {status}
+                <span className="ellipsis">{status}</span>
               </span>
               <span className="spacer" />
               <span className="holo-cli">{CLI_NAME[state.settings.provider] ?? state.settings.provider}</span>
@@ -648,8 +648,8 @@ export function ManagerEye({
                     <>
                       <span className={active(w) ? "holo-pulse" : `holo-dot ${w.state}`} aria-hidden="true" />
                       <span className="holo-who">
-                        {agentName(model, w.agent)}
-                        <small>
+                        <span className="ellipsis">{agentName(model, w.agent)}</span>
+                        <small className="ellipsis">
                           {w.state === "running" ? PROVIDER_LABEL[w.provider!] ?? w.provider : `${w.inWindow ? "⧉ " : ""}${workLabel(w)}`}
                           {w.model ? ` · ${modelName(w.model)}` : ""}
                         </small>

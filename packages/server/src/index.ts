@@ -151,7 +151,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const vitalsHere = async (meter: Meter): Promise<Vitals> => ({ v: 1, app: VERSION, ...(await meter.look()), chats: runs.activeTotal(), limits: runs.waitingAccounts() });
   // The screen looks every few seconds, the other computers are told of a minute: each has a meter of its own.
   const shown = new Meter(dataDir);
-  const server = createHttpServer(manager, { vitals: () => vitalsHere(shown), uiDir: options.uiDir, runs, infos, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cowork: new CoworkSetup(manager, readiness, () => admin.node()), cloud: cloudAdmin, plans: () => admin.plans(), away: () => admin.node() });
+  const server = createHttpServer(manager, { dataDir, vitals: () => vitalsHere(shown), uiDir: options.uiDir, runs, infos, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cowork: new CoworkSetup(manager, readiness, () => admin.node()), cloud: cloudAdmin, plans: () => admin.plans(), away: () => admin.node() });
   const preferred = options.port ?? 4317;
   let port = -1;
   let lastError: unknown;

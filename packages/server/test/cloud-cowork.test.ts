@@ -8,7 +8,7 @@ import { cloudCommand } from "../src/cloud/cli.ts";
 import { deviceKey, HubClient, NodeFiles } from "../src/cloud/node.ts";
 import type { Offers } from "../src/cloud/offers.ts";
 import { startServer, type RunningServer } from "../src/index.ts";
-import { go, repo, startCounter, startHub, until, type TestHub } from "./hub.ts";
+import { go, repo, startCounter, startHub, until, wholeLines, type TestHub } from "./hub.ts";
 
 const FAKE = path.join(repo, "packages/server/test/fixtures/fake-agent.mjs");
 const GB = 1024 ** 3;
@@ -94,9 +94,7 @@ describe.skipIf(!go)("two computers work together on a project", () => {
   };
   /** Every start of a chat's program: which task, and on which computer. */
   const began = async () =>
-    (await readFile(log, "utf8").catch(() => ""))
-      .split("\n")
-      .filter(Boolean)
+    (await wholeLines(log))
       .map((l) => JSON.parse(l) as { stdin: string; cwd: string; args: string[] })
       .flatMap((l) => {
         const task = /TASK (\S+) —/.exec(l.stdin)?.[1];

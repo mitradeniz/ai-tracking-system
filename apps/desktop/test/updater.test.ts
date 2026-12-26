@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -285,6 +285,140 @@ printf '{"state":"done","message":"Installed %s","at":"2026-01-01T00:00:00Z","fr
       expect(s.run("update-macos.command", { BASH_ENV: functions }).status, how).not.toBe(0);
       expect(s.status(), how).toMatchObject({ state: "failed", message });
     }
+  });
+
+  describe("the installer's last step", () => {
+    const NAME = "AI Tracking System.app";
+    const NEW = `.${NAME.replace(".app", ".new.app")}`;
+    const OLD = `.${NAME.replace(".app", ".old.app")}`;
+
+    /** An app that can be started: it says which one it is, if all of it is there. */
+    function makeApp(at: string, says: string) {
+      mkdirSync(path.join(at, "Contents/MacOS"), { recursive: true });
+      mkdirSync(path.join(at, "Contents/Resources"));
+      writeFileSync(path.join(at, "Contents/Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>CFBundleExecutable</key><string>app</string><key>CFBundleIdentifier</key><string>test.aitrack</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>
+`);
+      writeFileSync(path.join(at, "Contents/MacOS/app"), '#!/bin/bash\ncat "$(dirname "$0")/../Resources/says"\n', { mode: 0o755 });
+      writeFileSync(path.join(at, "Contents/Resources/says"), says);
+    }
+
+    /** The real installer in a folder of its own that stands for Applications. Nothing it runs reaches this computer's own. */
+    function installer() {
+      const s = scripts();
+      const applications = path.join(s.root, "Applications");
+      mkdirSync(applications);
+      const real = readFileSync(path.join(source, "install-macos.command"), "utf8");
+      const text = real.replace('\ndest_dir="/Applications"\n', `\ndest_dir="${applications}"\n`).replace(/^.*\/lsregister -f .*$/m, "");
+      const left = text.split("\n").filter((l) => !l.trim().startsWith("#") && /\/Applications|lsregister/.test(l) && !l.includes(applications));
+      // What is left of it: the folder in the home folder, which is the test's own, and the disk image.
+      expect(left.filter((l) => !/HOME\/Applications|stage|warning: ad hoc|"\/Applications\/\$APP_NAME.app" "\$commit"/i.test(l))).toEqual([]);
+      writeFileSync(path.join(s.dev, "install-macos.command"), text);
+      s.publish("installer");
+      const functions = path.join(s.root, "functions.sh");
+      const log = path.join(s.root, "log");
+      const go = (more = "", script = "install-macos.command") => {
+        rmSync(path.join(s.app, "apps"), { recursive: true, force: true });
+        mkdirSync(path.join(s.app, "apps/desktop"), { recursive: true });
+        makeApp(path.join(s.root, "built.app"), "new");
+        writeFileSync(log, "");
+        writeFileSync(functions, `
+uname() { echo Darwin; }
+node() { echo 22.12.0; }
+npm() { :; }
+npx() { mkdir -p release/mac && mv "${path.join(s.root, "built.app")}" "release/mac/${NAME}"; }
+ditto() { cp -R "$1" "$2"; }
+xattr() { :; }
+codesign() { :; }
+pgrep() { return 0; }
+osascript() { echo quit >>"${log}"; }
+sleep() { :; }
+open() { echo "open $1" >>"${log}"; }
+${more}`);
+        writeFileSync(path.join(s.data, "update-status.json"), "{}");
+        const r = s.run(script, { BASH_ENV: functions });
+        rmSync(path.join(s.root, "built.app"), { recursive: true, force: true });
+        return r;
+      };
+      const target = path.join(applications, NAME);
+      const start = () => execFileSync(path.join(target, "Contents/MacOS/app"), { encoding: "utf8" });
+      return { ...s, applications, target, go, start, there: () => readdirSync(applications).sort(), log: () => readFileSync(log, "utf8").trim().split("\n").filter(Boolean) };
+    }
+
+    it("leaves only the new app, also through the updater and the first time", WITH_GIT, () => {
+      const s = installer();
+      git(s.app, "pull", "-q", "--ff-only");
+      const first = s.go();
+      expect(first.status, first.stderr).toBe(0);
+      expect([s.there(), s.start()]).toEqual([[NAME], "new"]);
+
+      writeFileSync(path.join(s.target, "Contents/Resources/says"), "old");
+      writeFileSync(path.join(s.target, "Contents/Resources/only-in-the-old-one"), "");
+      s.install("0123456");
+      const r = s.go("", "update-macos.command");
+      expect(r.status, r.stderr).toBe(0);
+      expect([s.there(), s.start()]).toEqual([[NAME], "new"]);
+      expect(existsSync(path.join(s.target, "Contents/Resources/only-in-the-old-one"))).toBe(false);
+      expect(s.log()).toEqual(["quit", `open ${s.target}`]);
+      expect(s.status()).toMatchObject({ state: "done" });
+      expect(installedCommit(s.data)).toBe(s.head());
+    });
+
+    it("keeps the old app when a step fails or is interrupted", WITH_GIT, () => {
+      const s = installer();
+      git(s.app, "pull", "-q", "--ff-only");
+      makeApp(s.target, "old");
+      const half = 'mkdir -p "$2/Contents" && echo half >"$2/Contents/Info.plist"';
+      // Each one: how it stops, whether the app that runs was asked to quit, and the message.
+      const stops: [string, boolean, RegExp][] = [
+        [`ditto() { ${half}; echo "No space left on device" >&2; return 1; }`, false, /could not be copied/],
+        [`ditto() { ${half}; kill -TERM $$; }`, false, /stopped before it was done/],
+        [`ditto() { ${half}; kill -HUP $$; }`, false, /stopped before it was done/],
+        ["codesign() { echo refused >&2; return 1; }", false, /could not be signed/],
+        ["codesign() { kill -TERM $$; }", false, /stopped before it was done/],
+        ["sleep() { kill -INT $$; }", true, /stopped before it was done/],
+        // The old one is aside already, and the new one does not get into its place.
+        [`mv() { case "$1" in *.new.app) return 1 ;; esac; command mv "$@"; }`, true, /a step failed/],
+        [`mv() { command mv "$@"; case "$2" in *.old.app) kill -TERM $$ ;; esac; }`, true, /stopped before it was done/],
+      ];
+      for (const [how, quit, message] of stops) {
+        const r = s.go(how);
+        expect(r.status, how).not.toBe(0);
+        expect([s.there(), s.start()], how).toEqual([[NAME], "old"]);
+        expect(s.log(), how).toEqual(quit ? ["quit"] : []);
+        expect(s.status(), how).toMatchObject({ state: "failed", message: expect.stringMatching(message) });
+      }
+    });
+
+    it("clears up after an installer that was killed", WITH_GIT, () => {
+      const s = installer();
+      git(s.app, "pull", "-q", "--ff-only");
+      makeApp(s.target, "old");
+      // While it copied: the old app is not touched.
+      s.go('ditto() { mkdir -p "$2/Contents"; kill -KILL $$; }');
+      expect([s.there(), s.start()]).toEqual([[NEW, NAME].sort(), "old"]);
+      // Between the two renames, the only moment without an app: the next run puts it back before anything else.
+      s.go(`mv() { command mv "$@"; case "$2" in *.old.app) kill -KILL $$ ;; esac; }`);
+      expect(s.there()).toEqual([NEW, OLD].sort());
+      expect(s.go("ditto() { return 1; }").status).not.toBe(0);
+      expect([s.there(), s.start()]).toEqual([[NAME], "old"]);
+      // And one that succeeds leaves nothing of it.
+      renameSync(s.target, path.join(s.applications, OLD));
+      expect(s.go().status).toBe(0);
+      expect([s.there(), s.start()]).toEqual([[NAME], "new"]);
+    });
+
+    it.skipIf(process.platform !== "darwin")("is signed under the hidden name and stays valid under its own, with the tools of macOS", WITH_GIT, () => {
+      const s = installer();
+      git(s.app, "pull", "-q", "--ff-only");
+      makeApp(s.target, "old");
+      // A note of Finder on a file, with which codesign refuses it.
+      const note = `ditto() { command ditto "$1" "$2" && command xattr -wx com.apple.FinderInfo ${"41".repeat(32)} "$2/Contents/MacOS/app"; }`;
+      const r = s.go(`unset -f xattr codesign\n${note}`);
+      expect(r.status, r.stderr).toBe(0);
+      expect([s.there(), s.start()]).toEqual([[NAME], "new"]);
+      execFileSync("codesign", ["--verify", "--deep", "--strict", s.target], { stdio: "pipe" });
+    });
   });
 
   it("is started by the app and followed to its end", WITH_GIT, async () => {

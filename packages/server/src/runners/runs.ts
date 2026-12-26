@@ -1,3 +1,4 @@
+import { tellFile } from "../tell.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream, existsSync, readFileSync, realpathSync, statSync, type WriteStream } from "node:fs";
@@ -15,7 +16,7 @@ import { HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, codexHasProfiles, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
 import { NotAllowed, type ControlNote, type TerminalControl } from "./control.ts";
-import { asMessage, asRemoteMessage, openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, terminalAppName, terminalScript, ttyOfProcess, type ShownWindow, type WindowQuestion } from "./terminal.ts";
+import { asMessage, asRemoteMessage, openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, shq, terminalAppName, terminalScript, ttyOfProcess, type ShownWindow, type WindowQuestion } from "./terminal.ts";
 import { TerminalWindows, type LeftWindow, type LiveWindow } from "./windows.ts";
 import { NotNow, type ComputersOf, type TogetherState } from "./together.ts";
 import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
@@ -508,13 +509,13 @@ export const SESSION_PROMPT_CHANGED =
   "THIS CHAT'S SESSION PROMPT HAS CHANGED since this conversation started (or the tracker has no record of the version you read). This is the current version: where it differs from what you read before, follow this one.";
 
 /** Short note added to every prompt the tracker sends on its own. */
-export function runnerPreamble(taskId: string, runner: ChatRunner, language = "English"): string {
+export function runnerPreamble(taskId: string, runner: ChatRunner, language = "English", tell?: string): string {
   const lines = [
     runner.provider === "claude" && runner.terminal
       ? `You were started by AI Tracking System for task ${taskId}, in a Terminal window: the person can watch this session and answer you here, and the tracker reads your final message. Computer use may be available in this session: use it for what needs the screen (native apps, simulators, GUI-only tools), and the shell, MCP servers or the browser for the rest.`
       : `You were started by AI Tracking System for task ${taskId}. Nobody watches this session live: a person reads your final message in the tracker and can reply to it.`,
     `- Reporting: skip the report command and the report files described below. Just end your final message with the aitrack-report block; the tracker reads it from your output.`,
-    `- Solve what you can yourself before asking. Find missing facts with read-only commands (the folders, git, this computer, running services). When a choice is low-risk and easy to undo, take the sensible option, say so in the summary and carry on.`,
+    `- Solve what you can yourself before asking. Find missing facts with read-only commands (the folders, git, this computer, running services). When a choice is low-risk and easy to undo, take the sensible option, say so in the summary and carry on.${tell ? ` How this app itself is set up, here or on another computer you reach over ssh (hub, open projects, chats): ${shq(tell)} look.` : ""}`,
     `- When you wait for something you started that runs by itself (a CI gate, a build, a deploy, a long test run), do not stop to ask whether to wait: wait for it with a monitor or a background command that tells you when it ends, and go on then. If your turn ends while it still runs, end with an aitrack-report of status "progress" whose summary starts with "Watching:" and says what you wait for: the task stays in progress instead of waiting for a reply.`,
     `- If, while you watch something like that, you also need an approval or a decision now (a green pull request to merge, a choice between options), do not wait for the watch to end to ask: keep the "progress" report whose summary starts with "Watching:", and add the question as one "needs-you" issue with "choices", your recommendation first. Whoever answers writes into this session, and the watch goes on.`,
     `- Do not stop for something another chat will provide (images, a reference pack, an API that is not merged) or a check that cannot run here: use a placeholder or a mock, finish the task, and list the rest under "followUps" with the task it needs in "after". They become proposed tasks.`,
@@ -1390,7 +1391,7 @@ export class RunManager extends EventEmitter {
         sessionPrompt = promptHash;
       }
     }
-    parts.push(runnerPreamble(taskId, runner, project.settings.language === "tr" ? "Turkish" : "English"));
+    parts.push(runnerPreamble(taskId, runner, project.settings.language === "tr" ? "Turkish" : "English", tellFile(this.dataDir)));
     // Saving mode: what other chats already checked, so this one does not check it again.
     const facts = settings.saving === true ? this.store.facts(key) : [];
     if (facts.length) parts.push(factsBlock(facts));

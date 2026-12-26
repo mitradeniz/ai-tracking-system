@@ -8,6 +8,7 @@ import { pipeline } from "node:stream/promises";
 import { authoringPrompt, EditError, parsePlan, parseSplit, parseTaskCommand, readGeneratedProject, ReportSchema, worksTogether, type AccessLevel, type Answered, type AuthoringInput, type IntegrationPlan, type SplitChange, type Vitals } from "@aitrack/core";
 import type { CallerCheck } from "./callers.ts";
 import { chatTalk, NONCE, tokenMatches, type TrackerRun } from "./control.ts";
+import { lookAtApp } from "./look.ts";
 import { HttpError, type ProjectManager } from "./manager.ts";
 import { detectProviders } from "./runners/env.ts";
 import { normalizeHook, readPermissionAsk } from "./runners/hooks.ts";
@@ -68,7 +69,7 @@ export interface HttpOptions {
   controlToken?: string;
   /** Shows that this tracker has the app's key, before the app gives it a token. */
   prove?: TrackerRun["prove"];
-  /** The chats' key: who shows it can report and send hooks, and nothing else. It is never sent. */
+  /** The chats' key: who shows it can report, send hooks and look at the app's state (look.ts), and nothing else. It is never sent. */
   chatKey?: string;
   /** Whether a connection without a key comes from a program of this user (reports and hooks from before the key). */
   ownCaller?: CallerCheck;
@@ -82,6 +83,8 @@ export interface HttpOptions {
   away?: () => Pick<CloudNode, "sendAway" | "answerThere"> | null;
   /** Setting up that the person's computers work together on a project. */
   cowork?: CoworkSetup;
+  /** Where the app keeps its data: which version was installed is read there (`tell look`). */
+  dataDir?: string;
   /** How this computer is doing now. */
   vitals?: () => Promise<Vitals>;
 }
@@ -307,9 +310,9 @@ type Handler = (ctx: Ctx, params: string[]) => Promise<void> | void;
 
 /**
  * Who may call an endpoint, to read as much as to change. "app": who has the control token. "chat":
- * reports and hooks, also with the report key. "anyone": whoever reaches the port.
+ * reports and hooks, also with the report key. "key": only who shows the chats' key. "anyone": whoever reaches the port.
  */
-type Who = "app" | "chat" | "anyone";
+type Who = "app" | "chat" | "key" | "anyone";
 
 export function createHttpServer(manager: ProjectManager, options: HttpOptions = {}): Server {
   const routes: { method: string; pattern: RegExp; handler: Handler; who: Who }[] = [];
@@ -615,6 +618,11 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     if (!opens(ctx, options.controlToken)) {
       throw new HttpError(401, "The tracker answers only to the app's control token. Open the tracker from the desktop app or from the link printed by `aitrack serve` (a new one each time it starts).");
     }
+  };
+  /** Looking at the app: without the key nothing is told, not even to a program of this user (reports from before the key are only taken). */
+  const keyed = async (ctx: Ctx): Promise<void> => {
+    if (!chats || typeof ctx.req.headers["x-aitrack-proof"] !== "string") throw new HttpError(401, "This has to show the chats' key: ask with the program \"tell\" in the tracker's data folder.");
+    await chat(ctx);
   };
   /** Reports and hooks: who shows the chats' key, the control token, or a program of this user from before there was a key. */
   const chat = async (ctx: Ctx): Promise<void> => {
@@ -1178,6 +1186,21 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     send(ctx.res, 200, ask && options.runs ? await options.runs.permission(ask) : {});
   }, "chat");
 
+  // A chat looks at the app itself, to find out why something does not work. It changes nothing.
+  route("POST", "/api/look", async (ctx) => {
+    const body = await readJson(ctx.req);
+    const project = typeof body.project === "string" && body.project.trim() ? body.project.trim() : undefined;
+    const { runs, cloud, cowork } = options;
+    send(
+      ctx.res,
+      200,
+      await lookAtApp(
+        { manager, version: VERSION, dataDir: options.dataDir, ...(runs && { runners: (key) => runs.store.project(key) }), ...(cloud && { cloud }), ...(cowork && { ready: (key) => cowork.look(key) }) },
+        { project, check: body.check === true },
+      ),
+    );
+  }, "key");
+
   // Everybody on this computer can connect, and nobody may take all the room. When it is full, the oldest
   // connection that never showed a key goes, not the new one: the app's pages, their live updates and the
   // chats' hooks go on however many others hold on to theirs.
@@ -1219,6 +1242,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
             if (m) {
               if (r.who === "app") control(ctx);
               else if (r.who === "chat") await chat(ctx);
+              else if (r.who === "key") await keyed(ctx);
               if (r.who !== "anyone" && connections.has(req.socket)) connections.set(req.socket, true);
               await r.handler(ctx, m.slice(1));
               return;

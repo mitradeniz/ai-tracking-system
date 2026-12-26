@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { deviceCode } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
@@ -46,6 +48,10 @@ describe.skipIf(!go)("opening a project of another computer", () => {
   const ask = async <T = object>(c: Computer, method: string, at: string, body?: object) => {
     const r = await fetch(`${c.app!.url}/api/cloud/projects${at}`, { method, headers: { "x-aitrack-token": token, "content-type": "application/json" }, ...(body && { body: JSON.stringify(body) }) });
     return { status: r.status, body: (await r.json()) as T & { error?: string } };
+  };
+  const look = async (c: Computer) => {
+    const { stdout } = await promisify(execFile)(path.join(c.data, "tell"), ["look", "--server", c.app!.url]);
+    return JSON.parse(stdout) as { hub: { devices: object[] } };
   };
   const list = async (c: Computer) => (await ask<{ projects: HubProject[] }>(c, "GET", "")).body.projects;
   const openIt = (c: Computer, id: string, folder: string) => ask<{ key: string; filePath: string; name: string }>(c, "POST", "/open", { id, folder });
@@ -118,6 +124,11 @@ describe.skipIf(!go)("opening a project of another computer", () => {
 
     await aitrack(two, "trust", one.code, "--computer");
     expect(await list(two)).toEqual([{ id: "first-page", name: "Page first-page", tasks: (await example()).tasks.length, by: "Studio" }]);
+    // A chat there finds out as well why the project is not to be seen.
+    const seen = await look(two);
+    expect(seen).toMatchObject({ computer: "Mini", projects: [], hub: { connected: true }, onHubButNotOpenHere: [{ id: "first-page", name: "Page first-page", planFrom: "Studio" }] });
+    expect(seen.hub.devices).toEqual(expect.arrayContaining([expect.objectContaining({ name: "Mini", kind: "computer", me: true, trusted: true }), expect.objectContaining({ name: "Studio", kind: "computer", trusted: true, online: true })]));
+    for (const secret of [one.code, two.code, one.client.key.kid, two.client.key.kid, token]) expect(JSON.stringify(seen)).not.toContain(secret);
     const opened = await openIt(two, "first-page", code);
     const here = path.join(code, "first-page.aitrack");
     expect(opened).toMatchObject({ status: 201, body: { filePath: here, name: "Page first-page" } });

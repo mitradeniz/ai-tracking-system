@@ -240,7 +240,7 @@ There is no download server: the app updates the git clone it was installed from
 
 1. **Check.** `git fetch` in the clone; your branch is compared with the one it follows (usually `origin/main`). Nothing changes.
 2. **Update.** `update-macos.command` runs in the background: `git pull --ff-only`, then `install-macos.command`.
-3. **Rebuild and swap.** Locked dependencies, build, package, quit the app, replace it, open the new version. If it stops before that, the app says so, and the next update installs what was already fetched.
+3. **Rebuild and swap.** Locked dependencies, build, package, copy and sign beside the installed app, quit the app, swap the two, open the new version. If it stops before that, the installed app stays as it was and says so, and the next update installs what was already fetched.
 4. **Report back.** Progress in `~/.aitrack/update-status.json`, output in `~/.aitrack/update.log`.
 
 Only **fast-forward** updates: nothing is merged, rebased or overwritten, and local changes stop it (except a rewritten `package-lock.json`, which is restored). Running chats stop when the app restarts, so it asks first; interrupted runs go on with **Reply** or **Send**.

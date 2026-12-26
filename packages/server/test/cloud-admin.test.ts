@@ -106,9 +106,10 @@ describe.skipIf(!go)("Settings → Cloud", () => {
       await until(async () => (await screen()).status?.connected === true);
       const v = await screen();
       expect(v.problem).toBeUndefined();
-      // Whether it is connected only the hub can say.
-      const { online: _, ...known } = device(v, kid)!;
-      const { online: __, ...said } = device(refused, kid)!;
+      // Whether it is connected, and when it was let in or taken out, only the hub can say.
+      const { online: _, approvedAt, revokedAt, ...known } = device(v, kid)!;
+      if (what === "approve" || what === "revoke") expect(Math.abs((what === "approve" ? approvedAt! : revokedAt!) - Date.now())).toBeLessThan(60_000);
+      const { online: __, approvedAt: ___, revokedAt: ____, ...said } = device(refused, kid)!;
       expect(known).toEqual(said);
       return device(v, kid);
     };

@@ -417,12 +417,34 @@ describe("who is connected, in the list of devices", () => {
     const [late, early, unsaid] = [wait("Late", { pairUntil: now - 1000 }), wait("Early", { pairUntil: now + 5 * 60_000 }), wait("Unsaid")];
     const tr = page([late, early, unsaid]);
     expect(tr).toContain("2 bekliyor");
-    expect(list(tr)).toMatch(/Late.*Süresi doldu.*O cihazda yeniden bağlan.*Early.*Onay bekliyor.*Unsaid.*Onay bekliyor/);
-    expect(tr.split("Süresi doldu")).toHaveLength(2);
-    expect(list(page([late], "en"))).toMatch(/Ran out.*Connect again on that device/);
+    // Out for good: it has no card, only its line with what to do.
+    expect(tr).toMatch(/device-card.*Early.*Onay bekliyor.*Unsaid.*Onay bekliyor.*Sistem hareketleri.*Late: süresi doldu.*O cihazda yeniden bağlan/);
+    expect(tr.split("Late")).toHaveLength(2);
+    expect(page([late], "en")).toMatch(/System activity.*Late: ran out.*Connect again on that device/);
     expect(page([late])).not.toContain("bekliyor");
     // Once it is in, that time says nothing any more.
-    expect(page([active("d_p", "Pixel", "app", { pairUntil: now - 1000 })])).not.toContain("Süresi doldu");
+    expect(page([active("d_p", "Pixel", "app", { pairUntil: now - 1000 })])).not.toContain("süresi doldu");
+  });
+
+  it("gives a card to the devices that are in, the connected ones first, and a line in the activity to what happened", () => {
+    const H = 3_600_000;
+    const out = (n: number): CloudDevice => ({ kid: `d_o${n}`, name: `Old ${n}`, kind: "node", state: "revoked", approvedAt: now - 50 * H - n, revokedAt: now - 40 * H - n });
+    const strong = active("d_f", "Finger", "app", { online: false, seenAt: now - 2 * 60_000, approvedAt: now - 30 * H, trusted: { name: "Finger", by: "you", strong: true } });
+    const html = page([out(1), strong, active("d_p", "Pixel", "app", { online: true, approvedAt: now - 31 * H }), out(2)]);
+    const cards = html.split('<li class="device-card').slice(1);
+    expect(cards.map((c) => /device-name">([^<]*)/.exec(c)![1])).toEqual(["Pixel", "Finger"]);
+    expect(cards.map((c) => c.startsWith(" on "))).toEqual([true, false]);
+    // Not "Face ID" alone: an Android phone has none.
+    expect(cards[1]).toContain("parmak izi ya da Face ID ister");
+    // The newest first, five of them until all are asked for.
+    const lines = [...html.matchAll(/<li class="(approved|revoked|ranOut|seen)">.*?class="grow">([^<]*)/g)].map((m) => m[2]);
+    expect(lines).toEqual(["Finger: son bağlantı", "Finger onaylandı", "Pixel onaylandı", "Old 1 iptal edildi", "Old 2 iptal edildi"]);
+    expect(html).toContain("Hepsini göster (7)");
+    // This computer has none, and a hub that says no times leaves the line without one.
+    expect(page([active("d_me", "Mac", "node", { me: true, approvedAt: now })])).not.toContain("Sistem hareketleri");
+    expect(page([{ kid: "d_x", name: "Gone", kind: "app", state: "revoked" }], "en")).toMatch(/Gone was revoked<\/span><\/li>/);
+    // Still trusted here: it keeps its card, to end that.
+    expect(page([{ kid: "d_x", name: "Gone", kind: "app", state: "revoked", trusted: { name: "Gone", by: "you" } }])).toMatch(/device-card.*Gone.*Güveni kaldır/);
   });
 
   it("does not call a device connected by a list that is old", () => {
@@ -1236,7 +1258,7 @@ describe("a project that an untrusted computer manages", () => {
     expect(tr).toContain("yanındaki İptal et&#x27;e bas");
     expect(tr).toContain("ekranındaki kodu buraya yaz");
     // Two of one name: only the one that manages says so.
-    const rows = tr.split("<li>").slice(1);
+    const rows = tr.split('<li class="device-card').slice(1);
     expect(rows.map((r) => r.includes("Şu an yönettiği: Landing page, Shop"))).toEqual([false, true]);
     expect(screen("en", {})).toContain("“Old Mac” is not trusted by this computer, but manages: Landing page, Shop");
     expect(show("en", createElement(StrangerNote, { view: view({ strangers: [{ kid: ID, projects: ["Shop"] }] }) }))).toContain("An untrusted computer manages: Shop");

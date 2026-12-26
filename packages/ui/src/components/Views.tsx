@@ -401,42 +401,44 @@ export function ListView({ model, onOpen, agents }: Omit<ViewProps, "onError">) 
           ))}
         </select>
       </div>
-      <table className="list">
-        <thead>
-          <tr>
-            <th>{t("task")}</th>
-            <th>{t("title")}</th>
-            <th>{t("chat")}</th>
-            <th>{t("status")}</th>
-            <th>{t("dependsOn")}</th>
-            <th>{t("milestone")}</th>
-            <th>{t("updated")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((s) => {
-            const task = model.task.get(s.id)!;
-            return (
-              <tr key={s.id} className={s.dispatchable ? "dispatchable" : ""} onClick={() => onOpen(s.id)}>
-                <td className="mono">{s.id}</td>
-                <td>
-                  {task.title}
-                  <div className="small muted">{cardNote(model, s, t)}</div>
-                </td>
-                <td>{agentName(model, s.agent ?? task.agent)}</td>
-                <td>
-                  <span className={`pill ${s.dispatchable ? "sendable" : statusClass(s, shownStatus(s))}`}>
-                    {s.dispatchable ? t("sendable") : statusLabel(s, shownStatus(s), t)}
-                  </span>
-                </td>
-                <td className="mono small">{task.dependsOn.join(", ")}</td>
-                <td className="small">{task.milestone ?? ""}</td>
-                <td className="small muted">{formatTime(s.updatedAt, lang)}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <div className="list-wide">
+        <table className="list">
+          <thead>
+            <tr>
+              <th>{t("task")}</th>
+              <th>{t("title")}</th>
+              <th>{t("chat")}</th>
+              <th>{t("status")}</th>
+              <th>{t("dependsOn")}</th>
+              <th>{t("milestone")}</th>
+              <th>{t("updated")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((s) => {
+              const task = model.task.get(s.id)!;
+              return (
+                <tr key={s.id} className={s.dispatchable ? "dispatchable" : ""} onClick={() => onOpen(s.id)}>
+                  <td className="mono">{s.id}</td>
+                  <td>
+                    {task.title}
+                    <div className="small muted">{cardNote(model, s, t)}</div>
+                  </td>
+                  <td>{agentName(model, s.agent ?? task.agent)}</td>
+                  <td>
+                    <span className={`pill ${s.dispatchable ? "sendable" : statusClass(s, shownStatus(s))}`}>
+                      {s.dispatchable ? t("sendable") : statusLabel(s, shownStatus(s), t)}
+                    </span>
+                  </td>
+                  <td className="mono small">{task.dependsOn.join(", ")}</td>
+                  <td className="small">{task.milestone ?? ""}</td>
+                  <td className="small muted">{formatTime(s.updatedAt, lang)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

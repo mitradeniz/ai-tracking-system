@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ACCESS_LEVELS, type AccessLevel } from "@aitrack/core";
 import { api, ApiError, type CloudDevice, type CloudView, type DeviceSays, type LeadRole } from "../api.ts";
 import { useI18n, type Key, type T } from "../i18n.ts";
-import { clockNote, cloudNotes, computerOf, keyNote, localError, ranOut, seenNote, waitNote, type Model } from "../model.ts";
+import { clockNote, cloudNotes, agoText, computerOf, deviceEvents, isOut, keyNote, localError, ranOut, seenNote, waitNote, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip, useNow } from "./Info.tsx";
 import { Segmented } from "./Settings.tsx";
@@ -229,6 +229,7 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
     </button>
   );
   const others = (view.devices ?? []).filter((d) => !d.me);
+  const here = others.filter((d) => !isOut(d, Date.now()));
   const waiting = others.filter((d) => d.state === "pending" && !ranOut(d, Date.now())).length;
   // Approving and revoking are signed with this computer's key; to stop trusting a device needs none.
   const signs = !keyNote(view, t);
@@ -344,22 +345,24 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
           {notes.list}
         </p>
       )}
-      {others.length === 0 && (!view.error || view.listedAt) && <p className="small muted">{t("cloud_noDevices")}</p>}
+      {here.length === 0 && (!view.error || view.listedAt) && <p className="small muted">{t("cloud_noDevices")}</p>}
       {KINDS.map(([title, is]) => {
-        const group = others.filter(is);
+        // Who is connected first; the others in the order they came.
+        const group = here.filter(is).sort((a, b) => Number(b.online === true) - Number(a.online === true));
         return (
           group.length > 0 && (
             <section key={title} className="cloud-group">
               <h4>{t(title)}</h4>
               <ul className="cloud-devices">
                 {group.map((d) => (
-                  <DeviceRow key={d.kid} device={d} others={others} seen={seenNote(d, t, lang, Date.now(), view.error ? view.listedAt : undefined)} manages={strangersOf(view).find((s) => s.kid === d.kid)?.projects} listed={Boolean(view.listedAt)} signs={signs} busy={busy} act={act} />
+                  <DeviceCard key={d.kid} device={d} others={others} seen={seenNote(d, t, lang, Date.now(), view.error ? view.listedAt : undefined)} manages={strangersOf(view).find((s) => s.kid === d.kid)?.projects} listed={Boolean(view.listedAt)} signs={signs} busy={busy} act={act} />
                 ))}
               </ul>
             </section>
           )
         );
       })}
+      <DeviceActivity devices={others} />
 
       <h3 className="settings-h">
         {t("cloud_lead")} <InfoTip text={t("cloud_leadHint")} />
@@ -482,8 +485,68 @@ const KINDS: Array<[Key, (d: CloudDevice) => boolean]> = [
   ["cloud_browsers", (d) => d.kind === "browser"],
 ];
 
+/** How many lines of the activity are shown until the person asks for all. */
+const LINES = 5;
+const EVENT_MARK = { approved: "✓", revoked: "✕", ranOut: "⏱", seen: "○" } as const;
+
+/** What happened to the devices: also of those that are out, which have no card above. */
+function DeviceActivity({ devices }: { devices: CloudDevice[] }) {
+  const { t, lang } = useI18n();
+  const [all, setAll] = useState(false);
+  const now = Date.now();
+  const events = deviceEvents(devices, now);
+  if (events.length === 0) return null;
+  return (
+    <section>
+      <h3 className="settings-h">{t("cloud_activity")}</h3>
+      <ul className="device-events">
+        {(all ? events : events.slice(0, LINES)).map((e) => (
+          <li key={`${e.kid} ${e.what}`} className={e.what}>
+            <span className="device-event-mark" aria-hidden="true">
+              {EVENT_MARK[e.what]}
+            </span>
+            <span className="grow">
+              {t(`cloud_event_${e.what}`, { name: e.name })}
+              {e.what === "ranOut" && <span className="small muted block">{t("cloud_ranOut_how")}</span>}
+            </span>
+            {e.at !== undefined && <span className="small muted">{agoText(e.at, t, lang, now)}</span>}
+          </li>
+        ))}
+      </ul>
+      {events.length > LINES && (
+        <button className="btn tiny ghost" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? t("cloud_eventsLess") : t("cloud_eventsAll", { n: events.length })}
+        </button>
+      )}
+    </section>
+  );
+}
+
+function DeviceIcon({ kind }: { kind: CloudDevice["kind"] }) {
+  return (
+    <svg className="device-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {kind === "node" ? (
+        <>
+          <rect x="4" y="4.5" width="16" height="11" rx="1.8" />
+          <path d="M2 19h20" />
+        </>
+      ) : kind === "browser" ? (
+        <>
+          <rect x="3" y="4.5" width="18" height="15" rx="2" />
+          <path d="M3 9h18" />
+        </>
+      ) : (
+        <>
+          <rect x="7" y="2.5" width="10" height="19" rx="2.2" />
+          <path d="M11 18.5h2" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 /** "seen": whether it is connected. "manages": the projects that it manages now, although it is not trusted here. "listed": the hub's list was read. */
-function DeviceRow({ device: d, others, seen, manages, listed, signs, busy, act }: { device: CloudDevice; others: CloudDevice[]; seen: ReturnType<typeof seenNote>; manages?: string[]; listed: boolean; signs: boolean; busy: boolean; act: Act }) {
+function DeviceCard({ device: d, others, seen, manages, listed, signs, busy, act }: { device: CloudDevice; others: CloudDevice[]; seen: ReturnType<typeof seenNote>; manages?: string[]; listed: boolean; signs: boolean; busy: boolean; act: Act }) {
   const { t } = useI18n();
   // Taking a device out asks once more, in place.
   const [sure, setSure] = useState<"untrust" | "revoke" | null>(null);
@@ -492,12 +555,16 @@ function DeviceRow({ device: d, others, seen, manages, listed, signs, busy, act 
   const over = ranOut(d, Date.now());
   const state = d.state === "revoked" ? t("cloud_state_revoked") : over ? t("cloud_state_ranOut") : d.state === "pending" ? t("cloud_state_pending") : d.trusted ? t("cloud_state_trusted") : t("cloud_state_untrusted");
   return (
-    <li>
-      <span className="grow">
-        <b>{name}</b>
+    <li className={`device-card ${seen?.on ? "on" : ""} ${sure ? "asks" : ""}`}>
+      <span className="row device-top">
+        <DeviceIcon kind={d.kind} />
+        <span className="spacer" />
         {d.state === "active" && d.trusted && <span className="pill cloud-approved">✓ {t("cloud_state_approved")}</span>}
+      </span>
+      <span className="grow">
+        <b className="device-name">{name}</b>
         {seen && (
-          <span className={`small block ${seen.on ? "cloud-online" : "muted"}`}>
+          <span className={`block ${seen.on ? "cloud-online" : "small muted"}`}>
             {seen.on && <span className="dot" aria-hidden="true" />}
             {seen.text}
           </span>
@@ -505,7 +572,7 @@ function DeviceRow({ device: d, others, seen, manages, listed, signs, busy, act 
         <span className="small muted block">
           {state}
           {d.trusted?.by && d.trusted.by !== "you" ? ` · ${t("cloud_by", { name: d.trusted.by })}` : ""}
-          {d.trusted?.strong ? " · Face ID" : ""}
+          {d.trusted?.strong ? ` · ${t("cloud_strongKey")}` : ""}
         </span>
         {over && <span className="small muted block">{t("cloud_ranOut_how")}</span>}
         {d.trusted?.unconfirmed && d.state === "active" && <span className="small muted block">{t("cloud_unconfirmed")}</span>}
@@ -529,7 +596,7 @@ function DeviceRow({ device: d, others, seen, manages, listed, signs, busy, act 
           }
         />
       ) : (
-        <>
+        <span className="row device-acts">
           {d.trusted && (
             <button className="btn tiny" disabled={busy} onClick={() => setSure("untrust")}>
               {t("cloud_untrust")}
@@ -540,7 +607,7 @@ function DeviceRow({ device: d, others, seen, manages, listed, signs, busy, act 
               {t("cloud_revoke")}
             </button>
           )}
-        </>
+        </span>
       )}
     </li>
   );

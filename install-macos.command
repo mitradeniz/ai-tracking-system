@@ -19,6 +19,7 @@ APP_NAME="AI Tracking System"
 DATA_DIR="$HOME/.aitrack"
 STATUS_FILE="$DATA_DIR/update-status.json"
 ended="" # set once the result is written
+target="" # the installed app, once step 4 begins; `new` and `old` are beside it
 
 # Progress for the app: {"state","message","at","from","to","pid"}.
 status() {
@@ -46,9 +47,20 @@ fail() {
   exit 1
 }
 
+# Leaves one app, whole, wherever step 4 stopped: the old one goes back unless the new one is in its place, and the
+# copies beside it go away.
+tidy() {
+  [ -n "$target" ] || return 0
+  if [ ! -e "$target" ] && [ -d "$old" ]; then
+    mv "$old" "$target" || return 1
+  fi
+  rm -rf "$new" "$old"
+}
+
 # However it stops, the app is told: a step that failed, a variable that is not set, a closed window.
 stopped() {
   local code=$?
+  tidy || printf '\nWarning: a copy of the app was left in %s (%s or %s).\n' "$dest_dir" "${new##*/}" "${old##*/}" >&2 || true
   [ -z "$ended" ] || return 0
   printf '\n\033[31m%s\033[0m\n' "The installation stopped before it was done." >&2 || true
   status failed "The installation stopped before it was done." || true
@@ -134,19 +146,28 @@ if [ ! -w "$dest_dir" ]; then
   dest_dir="$HOME/Applications"
   mkdir -p "$dest_dir"
 fi
+# The new app is made ready beside the old one, under a hidden name in the same folder: from there it takes its place by
+# renaming, which needs no space and no time. Until then nothing happens to the app that is installed, nor to one that runs.
+new="$dest_dir/.$APP_NAME.new.app"
+old="$dest_dir/.$APP_NAME.old.app"
 target="$dest_dir/$APP_NAME.app"
+tidy # after an installation that was killed, or a power cut
+ditto "$built_app" "$new" || fail "The new app could not be copied to $dest_dir, so it was not installed. Is the disk full?"
+# Before signing: what Finder or iCloud notes on files makes codesign refuse them, and quarantine asks at the first start.
+xattr -cr "$new" >/dev/null 2>&1 || true
+if ! signing="$(codesign --force --deep --sign - "$new" 2>&1)"; then
+  printf '\n%s\n' "$signing" >&2
+  fail "The new app could not be signed, so it was not installed."
+fi
 if pgrep -f "$APP_NAME.app/Contents/MacOS/" >/dev/null 2>&1; then
   osascript -e "tell application \"$APP_NAME\" to quit" >/dev/null 2>&1 || true
   sleep 2
 fi
-if [ -d "$target" ]; then
-  rm -rf "$target"
+if [ -e "$target" ]; then
+  mv "$target" "$old"
 fi
-ditto "$built_app" "$target"
-if ! codesign --force --deep --sign - "$target" >/dev/null 2>&1; then
-  printf '\nWarning: ad hoc signing failed; if the app does not start, run: codesign --force --deep --sign - "%s"\n' "$target"
-fi
-xattr -dr com.apple.quarantine "$target" >/dev/null 2>&1 || true
+mv "$new" "$target"
+rm -rf "$old" || printf '\nWarning: the app from before could not be removed: %s\n' "$old" >&2
 # Register the app so .aitrack files open with it on double-click.
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$target" >/dev/null 2>&1 || true
 rm -rf apps/desktop/release
