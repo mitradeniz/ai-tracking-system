@@ -356,6 +356,9 @@ export interface CloudDevice {
   seenAt?: number;
   /** While it waits for approval: until when that is possible (milliseconds). Missing when the hub does not say it. */
   pairUntil?: number;
+  /** When it was approved and revoked on the hub (milliseconds). */
+  approvedAt?: number;
+  revokedAt?: number;
 }
 
 /** A computer of the person and how it is doing. */

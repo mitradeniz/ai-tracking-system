@@ -2064,6 +2064,13 @@ pre.prompt {
   background: none;
   padding: 2px 4px;
 }
+/* With an explanation below its words, the box stands at the first line. */
+.check.plain:has(.small) {
+  align-items: flex-start;
+}
+.check.plain:has(.small) > input {
+  margin-top: 3px;
+}
 .check.grow {
   flex: 1;
 }
@@ -7303,21 +7310,91 @@ details.advanced[open] {
   margin: 4px 0 0;
   overflow-wrap: anywhere;
 }
+/* A card for each device that is in, about as high as it is wide. */
 .cloud-devices {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr));
+  gap: 12px;
+}
+.device-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 220px;
+  padding: 14px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--glass);
+  overflow-wrap: anywhere;
+}
+.device-card.on {
+  border-color: var(--ready-line);
+  background: var(--glass-2);
+}
+/* The question takes the whole width: the names in it may be many. */
+.device-card.asks {
+  grid-column: 1 / -1;
+  min-height: 0;
+}
+.device-icon {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  color: var(--muted);
+}
+.device-card.on .device-icon {
+  color: var(--ready);
+}
+.device-name {
+  display: block;
+  font-size: 16px;
+  margin-bottom: 2px;
+}
+.device-card .muted.block {
+  margin-top: 4px;
+}
+.device-acts {
+  flex-wrap: wrap;
+}
+.device-events {
   list-style: none;
   margin: 0;
   padding: 0;
 }
-.cloud-devices li {
+.device-events li {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
-  padding: 8px 0;
+  padding: 6px 0;
   border-bottom: 1px solid var(--edge);
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
-/* The question has a line of its own: the names in it may be many. */
-.cloud-devices li:has(.cloud-sure) {
-  flex-wrap: wrap;
+.device-events li:last-child {
+  border-bottom: 0;
+}
+.device-events .grow {
+  flex: 1;
+  min-width: 0;
+}
+.device-events li > .small {
+  flex: none;
+}
+.device-event-mark {
+  width: 14px;
+  flex: none;
+  text-align: center;
+  color: var(--muted);
+}
+.device-events .approved .device-event-mark {
+  color: var(--ready);
+}
+.device-events .revoked .device-event-mark {
+  color: var(--blocked);
 }
 .cloud-sure {
   display: flex;
@@ -7334,10 +7411,7 @@ details.advanced[open] {
 .cloud-sure .grow > .block {
   margin-top: 4px;
 }
-.cloud-devices li:last-child {
-  border-bottom: 0;
-}
-.cloud-devices .grow {
+.device-card > .grow {
   flex: 1;
   min-width: 0;
 }
@@ -7410,7 +7484,6 @@ details.advanced[open] {
   color: var(--ready);
 }
 .cloud-approved {
-  margin-left: 6px;
   color: var(--ready);
   border-color: var(--ready-line);
 }
