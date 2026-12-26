@@ -180,6 +180,8 @@ describe.skipIf(!go)("two computers work together on a project", () => {
     expect((await began()).sort()).toEqual(["X Studio", "Y Mini"]);
     await until(() => status(one, "Y") === "in_progress" || status(one, "Y") === "dispatched", SOON);
     expect([view(one, "X").runtime.computer, view(one, "Y").runtime.computer]).toEqual([undefined, two.kid]);
+    // Why is written down once a start is on the disk; the chats' programs do not wait for that.
+    await until(() => ["X", "Y"].every((id) => state(one).together?.places[id] !== undefined), SOON);
     expect(state(one).together).toEqual({ places: { X: { why: "freest" }, Y: { why: "freest", computer: two.kid } }, waits: {} });
     // The other one knows who gave it.
     await until(() => state(two).together?.places.Y !== undefined, SOON);
