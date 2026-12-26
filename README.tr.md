@@ -240,7 +240,7 @@ Ayrı bir indirme sunucusu yok: uygulama, kurulduğu git klonunu senin de çift 
 
 1. **Denetle.** Klonda `git fetch`; dalın, izlediği dalla (genellikle `origin/main`) karşılaştırılır. Hiçbir şey değişmez.
 2. **Güncelle.** `update-macos.command` arka planda çalışır: `git pull --ff-only`, sonra `install-macos.command`.
-3. **Derle ve değiştir.** Kilitli bağımlılıklar, derleme, paketleme, uygulamadan çıkış, değiştirme, yeni sürümü açma. Bundan önce durursa uygulama bunu söyler ve sonraki güncelleme, indirilmiş olanı kurar.
+3. **Derle ve değiştir.** Kilitli bağımlılıklar, derleme, paketleme, kurulu uygulamanın yanına kopyalama ve imzalama, uygulamadan çıkış, ikisini yer değiştirme, yeni sürümü açma. Bundan önce durursa kurulu uygulama olduğu gibi kalır ve bunu söyler ve sonraki güncelleme, indirilmiş olanı kurar.
 4. **Geri bildir.** İlerleme `~/.aitrack/update-status.json`'da, çıktı `~/.aitrack/update.log`'da.
 
 Yalnızca **fast-forward** güncellemeler: hiçbir şey birleştirilmez, yeniden yazılmaz ya da üzerine yazılmaz; yerel değişiklikler güncellemeyi durdurur (yeniden yazılmış bir `package-lock.json` dışında, o geri alınır). Uygulama yeniden başlayınca çalışan sohbetler durur, bu yüzden önce sorar; yarıda kalanlar **Yanıtla** ya da **Gönder** ile devam eder.
