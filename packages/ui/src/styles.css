@@ -547,6 +547,12 @@ a {
   margin: 4px 0 0;
   padding-left: 18px;
 }
+.issues p {
+  margin: 4px 0 6px;
+}
+.issues li {
+  overflow-wrap: anywhere;
+}
 
 /* Ready strip */
 .ready-strip {
@@ -4811,6 +4817,13 @@ details.advanced[open] {
   gap: 4px;
   font-size: 13px;
 }
+/* A box to tick stands for the bullet, which would sit below its line. */
+.plan-list li:has(> .check) {
+  list-style: none;
+}
+.plan-list + details {
+  margin-top: 8px;
+}
 
 .clamp-2 {
   display: -webkit-box;
@@ -5263,6 +5276,7 @@ details.advanced[open] {
 }
 
 .holo-status .dot {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -5361,6 +5375,8 @@ details.advanced[open] {
   display: flex;
   flex-direction: column;
   min-width: 92px;
+  /* A long name leaves room for the task's number beside it. */
+  max-width: 62%;
   color: var(--holo-strong);
 }
 

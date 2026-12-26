@@ -47,6 +47,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- **A project file that cannot be read says so in plain words, in the language of the app**: whether it cannot be opened, is damaged, or has something in it that the app does not know, and what to do. The technical text is under *Technical details*.
 - Phone: **the project list says how far each project is.** The ring around its eye fills up like a bar, and below the name stand the percentage, the tasks done of all, and how many are left: the same numbers as on your computer. `mobile/README.md`
 - Phone: **a project's page is short now.** The percentage and a bar come first, then what waits for you. Done tasks are one line that opens the last five, and older ones with a button; of the next tasks two are shown. *Project info*, what each chat may do and *Stop all runs* moved behind the three dots.
 - Phone: **choose whose manager you write to.** The project's name on the manager's screen is a button that lists your projects, and above the field stands which one your message goes to. What you had half written, or an image, stays with its project.
@@ -69,6 +70,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **The eye's window in Turkish**: its state at the top was cut off, and headings had *I* where Turkish has *İ*. In both languages, a chat's long name no longer cuts off the number of its task.
+- Cloud: in *Plan changes to decide*, every field of the plan has its name in your language; ten were shown as they stand in the file. In *Set up cowork*, the boxes to tick stand in line with their tasks.
 - **Nothing leaves a narrow window any more.** At the smallest size of the window the buttons at the top right went past its edge; now they take a second line. The list's last column was cut off, and the *!* of a task in the overview stood outside its row.
 - **Long words stay in their place**: a long option that a chat offers goes on in the next line instead of leaving the drawer, a long word in a card's title is shortened with "…", and a task's number is not split in *Waits for*. The small window's project list uses the room there is.
 - The close button of the windows has its name in Turkish too, for screen readers.
