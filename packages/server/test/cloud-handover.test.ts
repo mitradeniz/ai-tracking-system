@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -6,7 +6,7 @@ import { deviceCode, type CommandAction, type CommandResult } from "@aitrack/cor
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { deviceKey, HubClient, NodeFiles, type CommandOutcome } from "../src/cloud/node.ts";
 import { startServer, type RunningServer } from "../src/index.ts";
-import { go, repo, startHub, STUCK, until, type TestHub } from "./hub.ts";
+import { go, repo, startHub, STUCK, until, wholeLines, type TestHub } from "./hub.ts";
 
 const FAKE = path.join(repo, "packages/server/test/fixtures/fake-agent.mjs");
 const PROJECT = "back-page";
@@ -59,7 +59,7 @@ describe.skipIf(!go)("a project comes back from a backup", () => {
   const status = (c: Computer, id: string) => c.app!.manager.context(c.key).board.byId.get(id)!.status;
   const chats = (c: Computer) => Promise.all(["a", "b"].map((id) => c.app!.runs.saveChat(c.key, id, { provider: "codex", binary: FAKE, access: "edit", workdir: path.dirname(c.plan) })));
   const began = async (id: string) =>
-    (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean).map((l) => JSON.parse(l) as { stdin: string; cwd: string }).filter((l) => l.stdin.includes(`TASK ${id} —`)).map((l) => path.basename(l.cwd).replace("-plan", ""));
+    (await wholeLines(log)).map((l) => JSON.parse(l) as { stdin: string; cwd: string }).filter((l) => l.stdin.includes(`TASK ${id} —`)).map((l) => path.basename(l.cwd).replace("-plan", ""));
   /** What one computer answers when another asks it by hand. */
   const ask = (from: Computer, to: Computer, args?: object) =>
     (from.app!.cloud as unknown as { ask(to: string, p: string, a: CommandAction, args: object | undefined, life: number): Promise<CommandOutcome | null> }).ask(to.kid, PROJECT, "project.handover", args, 20_000);
