@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { parseProjectFile } from "@aitrack/core";
+import { parseProjectFile, removeTaskFromFile, upsertTaskInFile } from "@aitrack/core";
 import type { HubProject, PlanQuestion } from "../src/api.ts";
 import { FileIssues, unreadable } from "../src/components/FileIssues.tsx";
 import { whyNot } from "../src/components/HubProjects.tsx";
@@ -147,5 +147,49 @@ describe("a plan change that waits for the person", () => {
       }
     }
     expect(seen).toBeGreaterThan(25);
+  });
+});
+
+describe("an edit that is refused", () => {
+  /** What the tracker answers, in its own words. */
+  const refusal = (edit: () => unknown): string => {
+    try {
+      edit();
+    } catch (e) {
+      return (e as Error).message;
+    }
+    throw new Error("it was not refused");
+  };
+
+  it("says why in the interface's language, when the project would break or is broken", async () => {
+    const plan = await example();
+    const [one, two] = plan.tasks;
+    const pair = JSON.stringify({ ...plan, tasks: [{ ...one, dependsOn: [] }, { ...two, dependsOn: [one.id] }] });
+    const breaks = refusal(() => upsertTaskInFile(pair, { id: one.id, title: one.title, agent: one.agent, dependsOn: [two.id] }, "update"));
+    expect(breaks).toContain("would make the file invalid");
+    const circle = `${one.id} -> ${two.id} -> ${one.id}`;
+    expect(localError(breaks, translator("tr"))).toBe(`Kaydedilmedi, çünkü proje bozulurdu: Bu görevler birbirini bekliyor, bu yüzden hiçbiri başlayamaz: ${circle}.`);
+    expect(localError(breaks, translator("en"))).toBe(`Not saved, because the project would no longer be right: These tasks wait for each other, so none of them can start: ${circle}.`);
+
+    // Broken before, in two ways: each is a sentence of its own.
+    const broken = JSON.stringify({ ...plan, tasks: [{ ...one, agent: "nobody" }, { ...two, dependsOn: ["T-99"] }] });
+    const before = refusal(() => removeTaskFromFile(broken, one.id));
+    expect(localError(before, translator("tr"))).toBe(`Kaydedilmedi. Önce projedeki şu sorunun düzeltilmesi gerekiyor: ${one.id} görevi projede olmayan bir sohbete verilmiş: “nobody”. ${two.id} görevi projede olmayan bir görevi bekliyor: “T-99”.`);
+    expect(localError(before, translator("en"))).toBe(`Not saved. The project has a problem that has to be put right first: Task ${one.id} belongs to a chat that is not in the project: “nobody”. Task ${two.id} waits for a task that is not in the project: “T-99”.`);
+    // What nobody translated stays to be read, and so does what stands between.
+    expect(localError("The change would make the file invalid: Something new; and more", translator("tr"))).toBe("Kaydedilmedi, çünkü proje bozulurdu: Something new; and more");
+  });
+
+  it("is said that way in every window that edits the plan", async () => {
+    for (const [file, calls] of [["Dialogs", ["saveAgent", "removeAgent"]], ["TaskEditor", ["saveTask", "savePrompt", "removeTask"]], ["Projects", ["saveInfo(model"]], ["NewProject", ["replacePlan"]]] as const) {
+      const text = await readFile(new URL(`../src/components/${file}.tsx`, import.meta.url), "utf8");
+      for (const call of calls) {
+        const at = text.indexOf(`api.${call}`);
+        expect(at, call).toBeGreaterThan(0);
+        // What the window does with an error, or the helper that runs the edit.
+        const shows = file === "Dialogs" ? text.slice(text.lastIndexOf("const run = async", at), at) : text.slice(at, text.indexOf("finally", at));
+        expect(shows, `${file}: ${call}`).toContain("setError(localError((e as Error).message, t))");
+      }
+    }
   });
 });

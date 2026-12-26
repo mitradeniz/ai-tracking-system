@@ -279,7 +279,8 @@ export function localProblems(text: string, t: T): string {
   // Each sentence is kept aside, so that no other one is looked for in the names it holds.
   for (const [key, form] of PROJECT_PROBLEMS)
     text = text.replace(form, (...m) => `\u0000${said.push(t(key, m.at(-1) as Record<string, string>)) - 1}\u0000`);
-  return text.replace(/\u0000(\d+)\u0000/g, (as, n: string) => said[Number(n)] ?? as);
+  // They come with a space between them, or with "; " (packages/core/src/edit.ts): each is a sentence with an end of its own.
+  return text.replace(/\u0000(\d+)\u0000(; (?=\S))?/g, (as, n: string, next?: string) => (said[Number(n)] === undefined ? as : said[Number(n)]! + (next ? " " : "")));
 }
 
 /** Errors the tracker explains in English, shown in the UI language. */
@@ -319,6 +320,8 @@ export function localError(message: string, t: T): string {
   if (message === "This was decided already.") return t("err_planDecided");
   const breaks = /^The plan does not allow it now: ([\s\S]+)$/.exec(message);
   if (breaks) return t("err_planRules", { why: localProblems(breaks[1]!, t) });
+  const refused = /^The (change would make the file invalid|project file has errors; fix them before editing): ([\s\S]*)$/.exec(message);
+  if (refused) return t(refused[1]!.startsWith("change") ? "err_editBreaks" : "err_editBroken", { why: localProblems(refused[2]!, t) }).trim();
   if (/ has a key with that code\./.test(message)) return t("err_cloudCode");
   // The hub still lists it, and lets nobody approve it any more.
   if (/^(The hub: )?its pairing expired/.test(message)) return t("err_cloudExpired");
