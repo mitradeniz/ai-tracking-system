@@ -8,7 +8,7 @@ import { deviceKey, HubClient, NodeFiles, type CommandOutcome } from "../src/clo
 import type { Offers } from "../src/cloud/offers.ts";
 import { NotTakenError } from "../src/cloud/tasks.ts";
 import { startServer, type RunningServer } from "../src/index.ts";
-import { go, repo, startCounter, startHub, STUCK, until, type TestHub } from "./hub.ts";
+import { go, repo, startCounter, startHub, STUCK, until, wholeLines, type TestHub } from "./hub.ts";
 
 const FAKE = path.join(repo, "packages/server/test/fixtures/fake-agent.mjs");
 
@@ -78,9 +78,7 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
   const chat = (c: Computer, id: string, runner: object = {}) => c.app!.runs.saveChat(c.key, id, { provider: "codex", binary: FAKE, access: "edit", workdir: path.dirname(c.plan), ...runner });
   /** Which chats' programs were started for a task, by the folder they work in: one line each, whatever came of it. */
   const began = async (id: string) =>
-    (await readFile(log, "utf8").catch(() => ""))
-      .split("\n")
-      .filter(Boolean)
+    (await wholeLines(log))
       .map((l) => JSON.parse(l) as { stdin: string; cwd: string })
       .filter((l) => l.stdin.includes(`TASK ${id} —`))
       .map((l) => path.basename(l.cwd).replace("-plan", ""));
