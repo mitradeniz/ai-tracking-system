@@ -309,32 +309,90 @@ const EDIT_REFUSALS: Array<[Key, RegExp]> = [
   ["err_planBoth", /^Only two new tasks can both stay\.$/],
 ];
 
+/**
+ * Why a project was not made, opened or planned: manager.ts and runners/generate.ts in the server, and what
+ * readGeneratedProject in the core says of an AI's answer. newProject.test.ts reads those files.
+ */
+const NEW_REFUSALS: Array<[Key, RegExp]> = [
+  ["err_newNoFile", /^File not found: (?<path>[\s\S]+)$/],
+  ["err_newFileThere", /^File already exists: (?<path>[\s\S]+)$/],
+  ["err_newNoFolder", /^Folder not found: (?<path>[\s\S]+)$/],
+  ["err_newNotFolder", /^Not a folder: (?<path>[\s\S]+)$/],
+  ["err_newHasTasks", /^This project already has tasks; add new ones one by one instead\.$/],
+  ["err_newProjectId", /^The project id must stay "(?<id>[^"]*)"\.$/],
+  ["err_newNoPlan", /^Describe the plan first\.$/],
+  ["err_newPlanLong", /^The plan is too long; shorten it or split it into milestones\.$/],
+  ["err_newNoCli", /^(?<name>.+) was not found\. Install it and sign in once in a terminal, or choose "Use another AI"\.$/],
+  ["err_newClosing", /^The app is closing\.$/],
+  ["err_newStopped", /^Stopped after (?<n>\d+) minutes\.$/],
+  ["err_newExited", /^(?<name>.+) exited with code (?<code>\d+|null)$/],
+  ["err_newNoJob", /^Unknown job "[^"]*"$/],
+  ["err_newNoJson", /^The answer (?:does not contain a JSON document|is not a JSON object)\.$/],
+  ["err_newTooLarge", /^Request body is too large\.$/],
+  ["file_json", /^Not valid JSON: [\s\S]*$/],
+  ["err_internal", /^Internal error$/],
+];
+
 /** What the schema (zod) says about one field: "name: Too small: expected string to have >=1 characters". The first that fits counts. */
 const FIELD_REFUSALS: Array<[Key, RegExp]> = [
   ["err_fieldEmpty", /^Too small: expected string to have >=1 characters$/],
   ["err_fieldLong", /^Too big: expected string to have <=(?<n>\d+) characters$/],
   ["err_fieldLeast", /^Too small: expected number to be >=(?<n>[\d.]+)$/],
   ["err_fieldMost", /^Too big: expected number to be <=(?<n>[\d.]+)$/],
+  ["err_fieldAbove", /^Too small: expected number to be >(?<n>[\d.]+)$/],
+  ["err_fieldMissing", /^Invalid input: expected .+, received undefined$/],
+  ["err_editId", /^\w+ id may contain letters, digits, "\.", "_" and "-" and must start with a letter or digit$/],
+  ["err_fieldDate", /^Use YYYY-MM-DD$/],
   ["err_fieldWhole", /^Invalid input: expected int, received number$/],
   ["err_fieldWrong", /^(?:Too small|Too big|Invalid (?:input|string|option|key|element))(?:: .*)?$/],
 ];
 
-function editRefusal(message: string, t: T): string | undefined {
-  for (const [key, form] of EDIT_REFUSALS) {
-    const m = form.exec(message);
+/** The first of these sentences that the text is, in the UI language. */
+function said(text: string, forms: Array<[Key, RegExp]>, t: T): string | undefined {
+  for (const [key, form] of forms) {
+    const m = form.exec(text);
     if (m) return t(key, m.groups);
   }
+  return undefined;
+}
+
+/** What a field is called on the screen; undefined for one that has no name there. */
+const fieldName = (name: string, t: T): string | undefined => (name === "id" ? t("te_id") : Object.hasOwn(PLAN_FIELDS, name) ? t(PLAN_FIELDS[name]!) : undefined);
+
+function editRefusal(message: string, t: T): string | undefined {
+  const whole = said(message, EDIT_REFUSALS, t) ?? said(message, NEW_REFUSALS, t);
+  if (whole !== undefined) return whole;
   // Several fields come with "; " between them. One that is not known here leaves the whole message as it was written.
   const fields = message.split("; ").map((one) => {
-    const [, name, why] = /^(?:(\w+)(?:\.\w+)*: )?((?:Too|Invalid) .*)$/.exec(one) ?? [];
-    const label = name === undefined ? undefined : name === "id" ? t("te_id") : Object.hasOwn(PLAN_FIELDS, name) ? t(PLAN_FIELDS[name]!) : name;
-    for (const [key, form] of FIELD_REFUSALS) {
-      const m = why === undefined ? null : form.exec(why);
-      if (m) return (label === undefined ? "" : `${label}: `) + t(key, m.groups);
-    }
-    return undefined;
+    const [, name, why = one] = /^(\w+)(?:\.\w+)*: ((?:Too|Invalid) .*)$/.exec(one) ?? [];
+    const text = said(why, FIELD_REFUSALS, t);
+    return text === undefined || name === undefined ? text : `${fieldName(name, t) ?? name}: ${text}`;
   });
   return fields.every((f) => f !== undefined) ? fields.join(" ") : undefined;
+}
+
+/**
+ * One line of what the check of a plan found, in the UI language: "tasks.0.title: Too small: …" or
+ * "tasks[1].id: Duplicate task id …". The place comes last. What is not known here stays as it was written.
+ */
+export function planProblem(line: string, t: T): string {
+  const [, at, what = line] = /^([\w$-]+(?:[.[][^:]*)?): ([\s\S]+)$/.exec(line) ?? [];
+  const field = said(what, FIELD_REFUSALS, t);
+  const text = field ?? said(what, NEW_REFUSALS, t) ?? localProblems(what, t);
+  if (text === what) return line;
+  // The sentences about the plan name their task; those of the schema are about the last field of the place.
+  const name = field !== undefined && at !== undefined ? fieldName(at.split(".").filter((x) => !/^\d+$/.test(x)).at(-1) ?? "", t) : undefined;
+  return `${name === undefined ? "" : `${name}: `}${text}${at === undefined ? "" : ` (${at})`}`;
+}
+
+/** What a new project was refused for: the schema's own list, as zod writes it into the message of its error. */
+function schemaList(text: string, t: T): string {
+  try {
+    const list = JSON.parse(text) as Array<{ path: Array<string | number>; message: string }>;
+    return list.map((i) => planProblem(i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message, t)).join(" ");
+  } catch {
+    return text;
+  }
 }
 
 /** Errors the tracker explains in English, shown in the UI language. */
@@ -376,6 +434,10 @@ export function localError(message: string, t: T): string {
   if (breaks) return t("err_planRules", { why: localProblems(breaks[1]!, t) });
   const refused = /^The (change would make the file invalid|project file has errors; fix them before editing): ([\s\S]*)$/.exec(message);
   if (refused) return t(refused[1]!.startsWith("change") ? "err_editBreaks" : "err_editBroken", { why: localProblems(refused[2]!, t) }).trim();
+  const plan = /^The project file has errors: ([\s\S]+)$/.exec(message);
+  if (plan) return t("err_planBroken", { why: editRefusal(plan[1]!, t) ?? localProblems(plan[1]!, t) });
+  const made = /^Invalid project: ([\s\S]+)$/.exec(message);
+  if (made) return t("err_newInvalid", { why: schemaList(made[1]!, t) });
   const edit = editRefusal(message, t);
   if (edit !== undefined) return edit;
   if (/ has a key with that code\./.test(message)) return t("err_cloudCode");
@@ -420,7 +482,8 @@ export function localError(message: string, t: T): string {
     const how = INSTALL[m[2]!];
     return how ? t("err_cliMissingHow", { name: m[1]!, install: how.install, login: how.login }) : t("err_cliMissing", { name: m[1]! });
   }
-  return message;
+  // A new project may be refused with nothing but what is wrong in it.
+  return localProblems(message, t);
 }
 
 /**
