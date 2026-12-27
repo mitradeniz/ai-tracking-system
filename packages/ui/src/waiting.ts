@@ -26,6 +26,18 @@ export const askText = (w: Waiting, t: T): string => w.question ?? t(`asks_${w.k
 /** The manager, when it looks at this project here: while another computer manages it, it does nothing for the chats on this one. */
 const managerHere = (model: Model, manager: PersonView["manager"]): PersonView["manager"] => (model.runners?.lead?.here === false ? undefined : manager);
 
+/**
+ * The manager as it counts for the tasks of this computer: also while another computer manages the project for the moment,
+ * as it comes back here by itself then. When it does not, nobody here looks at them but the person.
+ */
+const managerOfOurs = (model: Model, manager: PersonView["manager"]): PersonView["manager"] => (model.runners?.lead?.returns ? manager : managerHere(model, manager));
+
+/** Finished work waits for the person's review; and why, when the manager would do it but another computer manages the project. */
+const reviewText = (model: Model, t: T): string => {
+  const { lead, manager } = model.runners ?? {};
+  return lead?.here === false && !lead.returns && lead.name && manager?.settings.enabled ? t("needs_reviewLead", { name: lead.name }) : t("needs_review");
+};
+
 /** Whether the manager here answers what a chat on another computer asks about this task. */
 export function managerAnswersThere(model: Model, id: string): boolean {
   const asked = model.runners?.asks?.[id];
@@ -59,16 +71,17 @@ export function waitingForYou(
   log: ManagerRun[],
   settings: Partial<ManagerSettings> | undefined,
   t: T,
-  left: Array<{ task: string; message: string }> = [],
+  left?: Array<{ task: string; message: string }>,
 ): WaitingItem[] {
   const view = viewOf(model);
-  const manager = managerHere(model, { settings: { ...settings, enabled: true }, log, left });
-  const needs = needsPerson({ ...view, tasks: [...model.snap.values()], manager });
+  const state = { settings: { ...settings, enabled: true }, log, left };
+  const manager = managerHere(model, state);
+  const needs = needsPerson({ ...view, tasks: [...model.snap.values()], manager: managerOfOurs(model, state) });
   const sign = (parts: string[]) => fingerprint(parts.join("\u0000"));
   // The full access warning is on the board and in its window; the eye does not list it.
   const items = [...needs.values()].filter((need) => need.why !== "warning").map((need) => {
     const review = model.snap.get(need.task)!.status === "review";
-    const message = need.why === "talking" ? t(review ? "withYou_review" : "withYou_wait") : need.why === "review" ? t("needs_review") : need.message;
+    const message = need.why === "talking" ? t(review ? "withYou_review" : "withYou_wait") : need.why === "review" ? reviewText(model, t) : need.message;
     const problems = cards(model, need, t);
     const what = message === undefined && !problems.length ? whyText(model, need, t) : undefined;
     return { id: sign([need.task, message ?? what ?? "", ...problems.map((p) => p.title)]), task: need.task, message, problems, ...(what && { what }) };
@@ -90,7 +103,7 @@ export function needsYou(model: Model, t: T): Map<string, string> {
   const cached = forYouCache.get(model);
   if (cached) return cached;
   const out = new Map<string, string>();
-  for (const need of needsPerson({ ...viewOf(model), tasks: [...model.snap.values()], manager: managerHere(model, model.runners?.manager) }).values()) out.set(need.task, whyText(model, need, t));
+  for (const need of needsPerson({ ...viewOf(model), tasks: [...model.snap.values()], manager: managerOfOurs(model, model.runners?.manager) }).values()) out.set(need.task, whyText(model, need, t));
   for (const { task, asks, message } of askedElsewhere(model)) out.set(task, message ?? askText(asks[0]!, t));
   forYouCache.set(model, out);
   return out;
@@ -104,7 +117,7 @@ function whyText(model: Model, need: PersonNeed, t: T): string {
     case "talking":
       return t(s.status === "review" ? "withYou_review" : "withYou_wait");
     case "review":
-      return t("needs_review");
+      return reviewText(model, t);
     case "rights":
       return cards(model, need, t)[0]?.title ?? "";
     case "warning":
@@ -123,7 +136,7 @@ export function needsYouNote(model: Model, id: string, status: string, t: T): st
   if (!forYou.has(id)) return null;
   const why = forYou.get(id);
   if (withPerson(model, id) && why) return why;
-  if (status === "review") return t("needs_review");
+  if (status === "review") return reviewText(model, t);
   // Of a chat on another computer only this says what it asks.
   return (model.runners?.manager?.settings.enabled || model.runners?.asks?.[id]) && why ? why : null;
 }

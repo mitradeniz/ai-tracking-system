@@ -179,6 +179,8 @@ export interface ManagerState {
   left: Array<{ task: string; message: string }>;
   /** The look going on now. */
   live?: ManagerLive;
+  /** It waits before it looks again: until when, and why ("limit": its CLI's usage limit; "hour": it looked as often as it may in an hour). */
+  next?: { at: string; why: "failed" | "limit" | "hour"; error?: string };
   /** Messages it has not read yet, oldest first. */
   queued?: PersonMessage[];
 }
@@ -403,6 +405,8 @@ export class Supervisor extends EventEmitter {
   /** Failed runs in a row, and no automatic run before this time. */
   private failures = new Map<string, number>();
   private retryAt = new Map<string, number>();
+  /** Why the next look waits, while one is planned. */
+  private waitsFor = new Map<string, Omit<NonNullable<ManagerState["next"]>, "at">>();
   private logs = new Map<string, ManagerRun[]>();
   private approved = new Map<string, ManagerApproval[]>();
   private kept = new Map<string, ManagerNote[]>();
@@ -489,6 +493,8 @@ export class Supervisor extends EventEmitter {
 
   state(key: string): ManagerState {
     const approvals = this.approvals(key);
+    const waits = this.waitsFor.get(key);
+    const planned = this.timers.get(key);
     return {
       settings: this.settings(key),
       running: this.busy.has(key),
@@ -498,6 +504,7 @@ export class Supervisor extends EventEmitter {
       notes: [...this.notes(key)],
       changes: [...this.settingsChanges(key)].reverse(),
       left: this.leftForPerson(key),
+      ...(waits && planned && !this.busy.has(key) && { next: { at: new Date(planned.at).toISOString(), ...waits } }),
       ...(this.pending.get(key)?.length && { queued: this.pending.get(key)!.map(shownMessage) }),
       ...(this.live.has(key) && { live: { ...this.live.get(key)!, about: [...this.live.get(key)!.about] } }),
     };
@@ -584,6 +591,7 @@ export class Supervisor extends EventEmitter {
       this.handled.delete(key);
       this.failures.delete(key);
       this.retryAt.delete(key);
+      this.waitsFor.delete(key);
       this.schedule(key, Math.min(1000, this.delayMs));
     } else if (settings.enabled) {
       // What it may do changed: look again with the new settings.
@@ -592,6 +600,8 @@ export class Supervisor extends EventEmitter {
     }
     // What it left for the person may be its to do now.
     if (settings.enabled) for (const k of [...this.leftFor.keys()]) if (k.startsWith(`${key}\u0000`)) this.leftFor.delete(k);
+    // Finished work the person did with a chat may be its to review now.
+    void this.runs.returnFinished(key).catch((e) => this.emit("warning", e));
     this.changed(key);
     return this.state(key);
   }
@@ -819,12 +829,15 @@ export class Supervisor extends EventEmitter {
       if (recent.length >= SAFETY_RUNS_PER_HOUR) {
         // Wake up once when the oldest of them is an hour old.
         const oldest = Math.min(...recent.map((r) => Date.parse(r.startedAt)));
+        this.waitsFor.set(key, { why: "hour" });
         this.schedule(key, oldest + 3_600_000 - Date.now() + 1000);
+        this.changed(key);
         return null;
       }
     }
 
     this.busy.add(key);
+    this.waitsFor.delete(key);
     if (until < 0) this.pending.delete(key);
     else this.pending.set(key, queue.slice(until));
     this.reading.set(key, pending);
@@ -933,6 +946,7 @@ export class Supervisor extends EventEmitter {
       if (!everyday) this.handled.set(key, fingerprint);
       this.failures.delete(key);
       this.retryAt.delete(key);
+      this.waitsFor.delete(key);
       this.lastLook.delete(key);
       this.stalls.delete(key);
     } catch (e) {
@@ -982,6 +996,7 @@ export class Supervisor extends EventEmitter {
         const n = this.failures.get(key) ?? 0;
         this.failures.set(key, n + 1);
         this.retryAt.set(key, limit?.known ? limit.until : Date.now() + Math.max(limit ? limit.until - Date.now() : 0, this.retryMs[Math.min(n, this.retryMs.length - 1)]!));
+        this.waitsFor.set(key, { why: limit ? "limit" : "failed", ...(run.error && { error: run.error }) });
         this.dirty.add(key);
         giveBack();
       }
@@ -1005,6 +1020,8 @@ export class Supervisor extends EventEmitter {
       this.dirty.delete(key);
       void this.run(key, trigger).catch((e) => this.emit("warning", e));
     } else if (this.dirty.delete(key)) this.schedule(key);
+    // The screens learn when it looks again.
+    if (this.waitsFor.has(key)) this.changed(key);
     return run;
   }
 

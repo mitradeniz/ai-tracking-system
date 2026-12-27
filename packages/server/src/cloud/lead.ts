@@ -74,6 +74,8 @@ export class Lead {
   private held = new Map<string, Held>();
   private holder = new Map<string, string>();
   private freeSince = new Map<string, number>();
+  /** Let go for another computer that asked, and nobody has it yet. */
+  private readonly gave = new Set<string>();
   /** When another computer was last seen wanting a project. */
   private rivals = new Map<string, number>();
   private asked = new Set<string>();
@@ -89,6 +91,8 @@ export class Lead {
     private readonly role: () => LeadRole,
     private readonly changed: (project: string) => void,
     private readonly clock: Clock = { wall: () => Date.now(), steady: () => performance.now() },
+    /** Whether it lets a project go when another computer asks for it. */
+    private readonly gives: (project: string) => boolean = () => role() === "backup",
   ) {
     this.began = clock.steady();
   }
@@ -163,7 +167,9 @@ export class Lead {
   }
 
   private async look(project: string): Promise<void> {
-    const role = this.role();
+    const set = this.role();
+    // What it let go for another computer it takes back like a backup: not before that one had its time.
+    const role = set === "first" && this.gave.has(project) ? "backup" : set;
     const url = `v1/projects/${project}/leases/lead`;
     if (role === "never" || (role === "backup" && !this.held.has(project))) {
       // "seek": the one that has it learns that another computer would take over.
@@ -174,6 +180,7 @@ export class Lead {
       if (l.holder && l.holder !== this.me) {
         this.holder.set(project, l.holder);
         this.freeSince.delete(project);
+        this.gave.delete(project);
         await this.sawRival(project);
         return;
       }
@@ -197,6 +204,7 @@ export class Lead {
       this.held.set(project, { wall: wall + LEASE_MS - MARGIN_MS, steady: steady + LEASE_MS - MARGIN_MS });
       this.holder.delete(project);
       this.freeSince.delete(project);
+      this.gave.delete(project);
       if (l.seekers?.some((k) => k !== this.me)) await this.sawRival(project);
     } catch (e) {
       const status = (e as { status?: unknown }).status;
@@ -230,15 +238,17 @@ export class Lead {
   }
 
   /**
-   * A backup lets one project go, for a computer that manages first (handover.ts). It waits then like for any free one:
-   * when nobody takes it, it has it again. False when it is not its to give, or the hub did not hear of it.
+   * A backup lets one project go, for a computer that manages first (handover.ts), and so does a computer that does
+   * nothing with it ("gives"). It waits then like for any free one: when nobody takes it, it has it again. False when it
+   * is not its to give, or the hub did not hear of it.
    */
   give(project: string): Promise<boolean> {
     return this.inTurn(async () => {
-      if (this.role() !== "backup" || !this.holds(project)) return false;
+      if (!this.gives(project) || !this.holds(project)) return false;
       // Another one is there: without the lease this computer does not go on by itself.
       await this.sawRival(project);
       this.held.delete(project);
+      this.gave.add(project);
       this.freeSince.set(project, this.clock.steady());
       this.tell(project);
       return this.client.call("DELETE", `v1/projects/${project}/leases/lead`).then(() => true, () => false);

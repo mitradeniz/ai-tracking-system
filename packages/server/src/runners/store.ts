@@ -173,6 +173,8 @@ export interface WithPerson {
   agent: string;
   /** ISO time. */
   since: string;
+  /** They said so themselves (the switch), not only by writing to the chat: its report waits for them too. */
+  kept?: true;
 }
 
 /** Why a task is on a computer (left out: this one). */
@@ -417,7 +419,7 @@ function normalizeProject(input: unknown): ProjectRunners {
       for (const [task, v] of Object.entries(o.withPerson && typeof o.withPerson === "object" ? (o.withPerson as Record<string, unknown>) : {})) {
         const e = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
         if (typeof e.agent !== "string" || !e.agent || typeof e.since !== "string" || Number.isNaN(Date.parse(e.since))) continue;
-        withPerson[task] = { agent: e.agent, since: e.since };
+        withPerson[task] = { agent: e.agent, since: e.since, ...(e.kept === true && { kept: true as const }) };
       }
       return Object.keys(withPerson).length ? { withPerson } : {};
     })(),
@@ -658,7 +660,7 @@ export class RunnerStore {
     const p = this.entry(key);
     const all = { ...(p.withPerson ?? {}) };
     if (value) {
-      if (all[task]?.agent === value.agent) return false;
+      if (all[task]?.agent === value.agent && (all[task].kept || !value.kept)) return false;
       all[task] = value;
     } else if (task in all) delete all[task];
     else return false;

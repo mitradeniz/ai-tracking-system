@@ -1,5 +1,5 @@
 import type { Agent, AwayWait, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
-import { modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
+import { managerReviews, modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
 import type { ChatRunner, CloudDevice, CloudView, ComputersView, ComputerView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, PlanQuestion, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
@@ -110,6 +110,50 @@ export function awayLines(model: Model, waits: AwayWait[] | undefined, t: T): Ar
     const { name } = computerOf(model, w.computer ?? "", t)!;
     return { why: w.why, name, text: w.why === "limit" ? t(w.until ? "away_limit" : "away_limitOpen", { name, time: w.until ? untilText(Date.parse(w.until)) : "" }) : t(`away_${w.why}`, { name }) };
   });
+}
+
+/** Why a ready task does not begin by itself although its chat has nothing to do; null when it does, or says so elsewhere. */
+export function startLine(model: Model, s: TaskSnapshot, t: T): string | null {
+  const wait = s.status === "ready" ? model.runners?.waits?.[s.id] : undefined;
+  if (!wait) return null;
+  const lead = model.runners?.lead;
+  switch (wait.why) {
+    case "lead":
+      return lead?.name ? t(lead.returns ? "start_leadBack" : "start_lead", { name: lead.name }) : t(lead?.untrusted ? "cloud_leadStrangerUnknown" : "start_leadUnknown");
+    case "person":
+      return t("start_person", { task: wait.task });
+    case "limit":
+      return t("start_limit", { time: untilText(Date.parse(wait.until)) });
+    case "full":
+      return t(wait.all ? "start_fullAll" : "start_full", { n: wait.n });
+    case "failed":
+      return t("start_failed", { why: localError(wait.detail, t) });
+    case "window":
+      if (/waits for an answer/.test(wait.detail)) return t("start_windowAsks");
+      if (/Python 3 was not found/.test(wait.detail)) return t("start_windowPython");
+      if (/its relay did not start|could not take the last message/.test(wait.detail)) return t("start_windowDeaf");
+      if (/goes on by itself/.test(wait.detail)) return t("start_windowLimit");
+      return t("start_window");
+    default:
+      return t(`start_${wait.why}`);
+  }
+}
+
+/** When the manager looks again, and why it waits; null when it does not wait. */
+export function nextLook(model: Model, t: T): string | null {
+  const next = model.runners?.manager?.settings.enabled ? model.runners.manager.next : undefined;
+  return next ? t(`next_${next.why}`, { time: untilText(Date.parse(next.at)) }) : null;
+}
+
+/** What the manager does about finished work that it reviews: it looks now, soon, or why it does not yet. */
+export function reviewLine(model: Model, s: TaskSnapshot, t: T): string | null {
+  const { manager, lead } = model.runners ?? {};
+  if (s.status !== "review" || s.elsewhere || !manager?.settings.enabled || !managerReviews(manager.settings)) return null;
+  if (manager.live?.about.includes(s.id)) return t("review_now");
+  const yours = withPerson(model, s.id);
+  if (yours) return yours.kept ? null : t("review_talk");
+  if (lead?.here === false) return !lead.returns ? null : lead.name ? t("review_lead", { name: lead.name }) : t("review_hub");
+  return nextLook(model, t) ?? t("review_soon");
 }
 
 /** On which computer a task is and why, while the computers work together; null otherwise, and for one that is nowhere. "off": that one is not there. */
@@ -570,8 +614,8 @@ export function localMessage(message: string, t: T): string {
   if (message.startsWith("You asked its chat how it goes: the manager leaves this task alone")) return t("msg_askedStatus");
   if (message.startsWith("It did not go on in its Terminal window after all")) return t("msg_didNotGoOn");
   if (message.startsWith("Its session ended by itself while it was at work, and its window was still there: the tracker opened")) return t("msg_openedAgain");
-  m = /^Handed back to the manager(?: \((you said so to its chat|you asked the manager)\))?\.$/.exec(message);
-  if (m) return t(m[1] === "you said so to its chat" ? "msg_handedBack_chat" : m[1] ? "msg_handedBack_manager" : "msg_handedBack");
+  m = /^Handed back to the manager(?: \((you said so to its chat|you asked the manager|it is finished, and nobody wrote to its chat any more)\))?\.$/.exec(message);
+  if (m) return t(m[1] === "you said so to its chat" ? "msg_handedBack_chat" : m[1]?.startsWith("it is finished") ? "msg_handedBack_finished" : m[1] ? "msg_handedBack_manager" : "msg_handedBack");
   m = /^Manager: moved to (\S+)(?: — ([\s\S]*))?$/.exec(message);
   if (m) return t("msg_manager_moved", { to: m[1]!, text: m[2] ?? "" });
   m = /^Manager: (replied|left for you|allowed|sent it again|approved|sent back|asked to merge|granted)(?: — )?([\s\S]*)$/.exec(message);
@@ -739,6 +783,8 @@ export function cardNote(model: Model, s: TaskSnapshot, t: T): string {
   if (together) return `⏳ ${together}`;
   const away = s.status === "ready" ? awayLines(model, model.runners?.away?.[s.id], t)[0] : undefined;
   if (away) return `🖥 ${away.text}`;
+  const start = startLine(model, s, t);
+  if (start) return `⏳ ${start}`;
   if (s.resumes?.length) return t("card_resumes", { tasks: s.resumes.join(", ") });
   // A chat on another computer: its reason stays there, and what it asks comes here.
   const theirs = s.elsewhere ? model.runners?.asks?.[s.id]?.waiting[0]?.question : undefined;
@@ -757,6 +803,8 @@ export function cardNote(model: Model, s: TaskSnapshot, t: T): string {
     if (run?.lastActivity) return run.lastActivity;
     return s.lastMessage ? localMessage(s.lastMessage, t) : "";
   }
+  const review = reviewLine(model, s, t);
+  if (review) return `🧭 ${review}${s.summary ? ` · ${s.summary}` : ""}`;
   if (s.status === "done" || s.status === "review") return s.summary ?? "";
   return "";
 }
@@ -1067,7 +1115,7 @@ export function windowOf(model: Model, taskId: string): { agent: string; task: s
 }
 
 /** The chat the person talks with about a task themselves, while the task is not done (the manager leaves it to them). */
-export function withPerson(model: Model, taskId: string): { agent: string; since: string } | undefined {
+export function withPerson(model: Model, taskId: string): { agent: string; since: string; kept?: true } | undefined {
   const s = model.snap.get(taskId);
   return s && talksWithChat(viewOf(model), s);
 }
