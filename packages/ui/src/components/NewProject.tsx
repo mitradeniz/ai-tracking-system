@@ -13,7 +13,7 @@ import {
   type PlanSuggestion,
 } from "../api.ts";
 import { useI18n, type Lang } from "../i18n.ts";
-import { agentIdFromName, formatDuration, localError, modelOption, type Model } from "../model.ts";
+import { agentIdFromName, formatDuration, localError, modelOption, planProblem, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip, useNow } from "./Info.tsx";
 import { ArchitectureDiagram } from "./ArchitectureDiagram.tsx";
@@ -205,7 +205,7 @@ export function NewProjectWizard({
       onCreated(res.key, t("np_opened", { name: res.name }));
       onClose();
     } catch (e) {
-      setError((e as Error).message);
+      setError(localError((e as Error).message, t));
     } finally {
       setBusy(false);
     }
@@ -231,7 +231,7 @@ export function NewProjectWizard({
       onCreated(res.key, source === "empty" ? t("np_createdEmpty", { name: res.name }) : t("np_created", { name: res.name, n: result?.summary?.tasks.length ?? 0 }));
       onClose();
     } catch (e) {
-      setError((e as Error).message);
+      setError(localError((e as Error).message, t));
     } finally {
       setBusy(false);
     }
@@ -622,14 +622,14 @@ export function PlanSource({
     try {
       const res = await api.checkAnswer(withSuggestions(check.text, check.suggestions ?? [], next), full());
       if (res.errors.length || !res.text) {
-        setError(t("np_suggestionFailed", { errors: res.errors.slice(0, 3).join("; ") }));
+        setError(t("np_suggestionFailed", { errors: res.errors.slice(0, 3).map((x) => planProblem(x, t)).join(" ") }));
         return;
       }
       setChosen(next);
       setMerged(res);
       onResult(res);
     } catch (e) {
-      setError((e as Error).message);
+      setError(localError((e as Error).message, t));
     } finally {
       setMerging(false);
     }
@@ -649,9 +649,9 @@ export function PlanSource({
         setJob(current);
       }
       if (current.state === "done" && current.answer) await accept(current.answer);
-      else if (current.state === "failed") setError(current.error ?? t("np_aiFailed"));
+      else if (current.state === "failed") setError(current.error ? localError(current.error, t) : t("np_aiFailed"));
     } catch (e) {
-      setError((e as Error).message);
+      setError(localError((e as Error).message, t));
     }
   };
 
@@ -661,7 +661,7 @@ export function PlanSource({
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch (e) {
-      setError((e as Error).message);
+      setError(localError((e as Error).message, t));
     }
   };
 
@@ -767,7 +767,7 @@ export function PlanSource({
             />
           </div>
           <div className="row">
-            <button className="btn primary" disabled={!answer.trim()} onClick={() => void accept(answer).catch((e) => setError((e as Error).message))}>
+            <button className="btn primary" disabled={!answer.trim()} onClick={() => void accept(answer).catch((e) => setError(localError((e as Error).message, t)))}>
               {t("np_check")}
             </button>
           </div>
@@ -780,7 +780,7 @@ export function PlanSource({
           <strong>{t("np_errors", { n: errors.length })}</strong>
           <ul className="plain-list">
             {errors.slice(0, 8).map((e, i) => (
-              <li key={i}>{e}</li>
+              <li key={i}>{planProblem(e, t)}</li>
             ))}
           </ul>
           <div className="row">
@@ -979,7 +979,7 @@ export function PlanPreview({
           <summary>{t("np_warnings", { n: check.warnings.length })}</summary>
           <ul className="plain-list small muted">
             {check.warnings.slice(0, 20).map((w, i) => (
-              <li key={i}>{w}</li>
+              <li key={i}>{planProblem(w, t)}</li>
             ))}
           </ul>
         </details>
