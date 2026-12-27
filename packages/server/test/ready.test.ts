@@ -255,8 +255,13 @@ describe.skipIf(!go)("two computers say to each other whether they are ready", (
     await cloudCommand(["trust", one.code, "--computer", "--data-dir", two.data]);
     open.push(() => hub.stop(), () => way.stop(), () => one.app?.close(), () => two.app?.close());
     await start(one);
+    // It has read what the hub kept, so what the other one says of itself reaches it as news.
+    await until(() => way.asked.includes("PUT /v1/status"), STUCK);
     await start(two);
     await until(() => one.app!.runs.lead(one.key).here, STUCK);
+    // The first one looked for the other before that was there, and says "off" of it until it hears from it. Only the
+    // word is waited for, not what the first one makes of it: were it still "off" then, the tests say so.
+    await until(() => one.app!.cloud!.vitalsOf(two.kid) !== undefined, STUCK);
   }, 120_000);
   afterEach(async () => {
     for (const close of open.splice(0).reverse()) await close();
