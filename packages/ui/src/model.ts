@@ -283,6 +283,60 @@ export function localProblems(text: string, t: T): string {
   return text.replace(/\u0000(\d+)\u0000(; (?=\S))?/g, (as, n: string, next?: string) => (said[Number(n)] === undefined ? as : said[Number(n)]! + (next ? " " : "")));
 }
 
+/**
+ * Why an edit was refused: the sentences of packages/core/src/edit.ts, and of the ones that decide about a plan change
+ * (plans.ts in the server, plan-merge.ts and split.ts in the core). The whole message is one of them, the groups are
+ * what it names. fileIssues.test.ts reads those files: a new sentence there needs a line here.
+ */
+const EDIT_REFUSALS: Array<[Key, RegExp]> = [
+  ["err_editId", /^The (?:task |prompt )?id may contain letters, digits, "\.", "_" and "-" and must start with a letter or digit\.$/],
+  ["err_editNoPrompt", /^Unknown prompt "(?<id>[^"]*)"\.?$/],
+  ["err_editNoChat", /^Unknown chat "(?<id>[^"]*)"\.?$/],
+  ["err_editNoTask", /^Unknown task "(?<id>[^"]*)"\.?$/],
+  ["err_editChatHasTasks", /^(?<n>\d+) task\(s\) belong to this chat; choose a chat to move them to\.$/],
+  ["err_editTaskTitle", /^Give the task a title\.$/],
+  ["err_editTaskThere", /^A task with the id "(?<id>[^"]*)" already exists\.$/],
+  ["err_editTaskChat", /^Choose the chat that takes this task\.$/],
+  ["err_editTaskItself", /^A task cannot depend on itself\.$/],
+  ["err_editEstimate", /^The estimate must be between 0 and 365 days\.$/],
+  ["err_editPromptEmpty", /^The prompt text is empty\.$/],
+  ["err_editPromptThere", /^A prompt with the id "(?<id>[^"]*)" already exists\.$/],
+  ["err_editProjectName", /^Give the project a name\.$/],
+  ["err_editFolder", /^That is not a folder path\.$/],
+  ["err_editRepair", /^The project file (?:has errors; repair them first|cannot be read)\.$/],
+  ["err_planChoice", /^This cannot be chosen here\.$/],
+  ["err_planGone", /^(?<id>\S+) is not in the plan any more\.$/],
+  ["err_planBoth", /^Only two new tasks can both stay\.$/],
+];
+
+/** What the schema (zod) says about one field: "name: Too small: expected string to have >=1 characters". The first that fits counts. */
+const FIELD_REFUSALS: Array<[Key, RegExp]> = [
+  ["err_fieldEmpty", /^Too small: expected string to have >=1 characters$/],
+  ["err_fieldLong", /^Too big: expected string to have <=(?<n>\d+) characters$/],
+  ["err_fieldLeast", /^Too small: expected number to be >=(?<n>[\d.]+)$/],
+  ["err_fieldMost", /^Too big: expected number to be <=(?<n>[\d.]+)$/],
+  ["err_fieldWhole", /^Invalid input: expected int, received number$/],
+  ["err_fieldWrong", /^(?:Too small|Too big|Invalid (?:input|string|option|key|element))(?:: .*)?$/],
+];
+
+function editRefusal(message: string, t: T): string | undefined {
+  for (const [key, form] of EDIT_REFUSALS) {
+    const m = form.exec(message);
+    if (m) return t(key, m.groups);
+  }
+  // Several fields come with "; " between them. One that is not known here leaves the whole message as it was written.
+  const fields = message.split("; ").map((one) => {
+    const [, name, why] = /^(?:(\w+)(?:\.\w+)*: )?((?:Too|Invalid) .*)$/.exec(one) ?? [];
+    const label = name === undefined ? undefined : name === "id" ? t("te_id") : Object.hasOwn(PLAN_FIELDS, name) ? t(PLAN_FIELDS[name]!) : name;
+    for (const [key, form] of FIELD_REFUSALS) {
+      const m = why === undefined ? null : form.exec(why);
+      if (m) return (label === undefined ? "" : `${label}: `) + t(key, m.groups);
+    }
+    return undefined;
+  });
+  return fields.every((f) => f !== undefined) ? fields.join(" ") : undefined;
+}
+
 /** Errors the tracker explains in English, shown in the UI language. */
 /** DeepSeek's one-shot mode reads its key from the environment or ~/.dsh/.env only, not from its web app. */
 const DEEPSEEK_NO_KEY = /MISSING_CREDENTIAL[\s\S]*deepseek|no API key for provider route "deepseek/i;
@@ -322,6 +376,8 @@ export function localError(message: string, t: T): string {
   if (breaks) return t("err_planRules", { why: localProblems(breaks[1]!, t) });
   const refused = /^The (change would make the file invalid|project file has errors; fix them before editing): ([\s\S]*)$/.exec(message);
   if (refused) return t(refused[1]!.startsWith("change") ? "err_editBreaks" : "err_editBroken", { why: localProblems(refused[2]!, t) }).trim();
+  const edit = editRefusal(message, t);
+  if (edit !== undefined) return edit;
   if (/ has a key with that code\./.test(message)) return t("err_cloudCode");
   // The hub still lists it, and lets nobody approve it any more.
   if (/^(The hub: )?its pairing expired/.test(message)) return t("err_cloudExpired");
