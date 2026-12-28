@@ -175,6 +175,7 @@ The envelope's `body` is `{"box": …}`; in the box:
 | `manager.unsend` | `id`: takes back a message it has not read | low |
 | `manager.image` | `id`: puts an image of the conversation on the hub for the asker; the result's `detail` is `{"file", "key"}` | low |
 | `access.set` | `chat`, `access`: sets how much this chat may do, `readonly`, `edit` or `full` ([below](#a-chats-access)) | **high**: only from a *strong* key (one that asks for Face ID or a fingerprint each time it signs), and only where `policy.json` names it |
+| `request.decide` | `approve`, `shown`, and nothing else: approves or declines [what a chat prepared](#what-a-chat-prepared), as it was shown | **high**: only from a *strong* key, also to decline. In the default policy |
 | `project.refresh` | none: any argument is refused. Collects [what the project is made of](#info) again | low |
 | `task.take` | `task`, `chat`, and nothing else: a chat on this computer begins a ready task ([below](#a-task-for-another-computer)) | low; only from the **computer** that manages the project |
 | `task.decide` | as `task.answer`: the manager of the project answers a plain question of a chat on this computer ([below](#the-managers-answer)) | low; only from the **computer** that manages the project |
@@ -191,7 +192,7 @@ message already had.
 
 A computer runs a command only if it is signed by a key **it** trusts (`~/.aitrack/cloud/trust.json`),
 is for it, is valid, was not seen before, and its own policy allows it (`~/.aitrack/cloud/policy.json`,
-default, without that file: every low action). A file that leaves `allow` out, because it only names
+default, without that file: every low action, and `request.decide`). A file that leaves `allow` out, because it only names
 `projects`, stands for the commands there were before the task screen: whoever wrote one narrowed what this
 computer takes, so newer commands are taken only when the file names them. A file that has any field but `allow` and
 `projects`, or cannot be read, allows nothing but `ping`. `projects` also says [what the devices are told
@@ -225,6 +226,51 @@ about](#which-projects-go-out). The outcome goes back to the sender and into the
 - The change stands with those the person made in the app, marked as made from the phone, and the manager is told of it at its next looks.
 
 - **Not above the computer's own limit** ([below](#the-limit-of-a-computer)): more than that is `refused`, whatever the key is.
+
+### What a chat prepared
+
+Some things a chat may [only prepare](../agent-reporting.md#doing-things-in-the-app): opening a project, its code folder, cowork, automatic dispatch,
+taking a project off the list. They wait on the computer until the person clicks *Approve*, and a phone can say it too. The contract is
+`packages/core/src/phone-requests.ts`, the example both sides test `requests` in `protocol/vectors/phone.json`.
+
+**The document.** Each computer writes what waits on it into `req-` and the first 32 hex digits of the SHA-256 of its device id, one document in each
+project that has a request, closed as [`board`](#board) is, for the devices this computer trusts. It does so whether it manages the project or not. A reader takes it only
+from the computer the name belongs to. It is filled up to steps of a fixed size; the hub sees that it changes, and so about when something is asked or decided.
+
+| Field of a request | |
+| --- | --- |
+| `id`, `at` | 16 hex digits; when the chat asked. Asked again, it is another request |
+| `action` | `open`, `folder`, `cowork`, `dispatch`, `remove` |
+| `by` | `chat`, `name`, `project`, and `computer?` when the chat is on another computer than the one where it waits |
+| `project?` | the project, as this computer calls it |
+| `hub?` | `open`: its id on the hub, in place of `project` |
+| `folder?` | `open`, `folder`: the whole folder, `~` for the home folder |
+| `auto?` | `dispatch`: `on` or `off` |
+| `changes?` | `cowork`: what tasks of the plan get, each `id`, `allowedPaths?`, `dependsOn?`, `mainOnly?` |
+| `why?` | the chat's own words. A reader marks them as such: they are not what is approved |
+| `cut?` | `true`: something was left out, because it is too long, was taken out as a secret, or has characters nobody sees |
+| `can?` | `["request.decide"]` when this computer takes the decision from a phone. Never with `cut` |
+
+**The decision.** `request.decide` goes to the computer that wrote the document, in the project of the document, with `shown`: the request as it was shown, all of
+it but `can`. A phone offers it only when it knows and shows every field; so one that a newer computer wrote with more in it is decided at the computer.
+The computer looks at the signature, the strength of the key, whether the device is still trusted, the time and the id of the command, as with every command, and then at the request:
+
+- `strong`: the key is not one that asks for its person. This goes for declining too: a chat may not ask for the same again for an hour then.
+- `gone`: nothing waits with this id, it belongs to another project, or **what waits is not, field by field, what was shown**. So a changed request is never approved by a
+  signature for the one before.
+- `refused`: it is `cut`, or `policy.json` does not name the command.
+- `invalid`: other arguments than these two.
+
+It is done once: what is decided no longer waits, wherever that was, and the document says so before the answer goes. Then the same is done as after a click at the computer, by the
+rules that hold at that moment; when it fails, the answer has the reason. A request from a computer that was taken out can no longer be approved.
+
+**A project that is not open there.** A computer [writes nothing](#removing-a-project-that-nobody-shares) about one. A request to open one stands in the project of the chat that asks,
+or, when that is not open there either, in the first one that is. A computer without any project on the hub does not tell the phones: there it waits for the click only.
+
+**After *remove*.** The project is not open there any more, and its document would go on saying that something waits. An empty one in its place is the one thing a computer writes
+about a project it has closed, also after a restart (`requests.json`). It cannot bring back a project that was removed from the hub: the hub takes documents and keys only for one it has.
+
+**A folder is shown whole**, unlike [everywhere else](#board): who approves it has to see which it is. Only the devices this computer trusts can read it.
 
 ### A task for another computer
 
@@ -856,7 +902,7 @@ for it only when the project is not open on it. So when two computers had a proj
 taken out before the other can delete it: the hub cannot see that a file was closed.
 
 The hub makes a project for whoever names it (`PUT /projects/{id}`), so a request that comes after the removal would bring it back.
-A computer therefore writes nothing about a project that is not open on it, also in a round of sending that began before it was closed,
+A computer therefore writes nothing about a project that is not open on it ([but for one empty document](#what-a-chat-prepared), which cannot bring it back), also in a round of sending that began before it was closed,
 and asks for the removal only once what it had sent about the project is answered or given up. When it hears that a project was removed,
 what it was just told about that project no longer counts: opened again, it is made anew.
 
@@ -949,7 +995,7 @@ once a path is cut are left out too, also when nothing is `strong`.
 
 **What never goes in**, here (what a phone can open), in the texts of `manager` and `info` and in the `detail` of a command's result: prompts, the plan's texts (a task's description, instructions, acceptance), the `fix` of
 a problem, what an option tells the chat (`reply`), environment variables and keys. A path on the computer in
-somebody's words is cut to its last part, and `•••` stands where a value or a key was. They are found by how they
+somebody's words is cut to its last part (but for the folder of [what a chat prepared](#what-a-chat-prepared)), and `•••` stands where a value or a key was. They are found by how they
 look (`packages/server/src/cloud/words.ts`), before the text is cut to its length: a second line behind the
 encryption, not a promise that every secret is known as one. Only what the person wrote to the manager stays as it is
 (`message`, `messages`, `queued`): the phone changes a message, or sends it again, from what stands there.

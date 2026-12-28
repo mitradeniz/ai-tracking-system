@@ -9,15 +9,18 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.aitrackingsystem.shared.APPROVE
 import com.aitrackingsystem.shared.Access
 import com.aitrackingsystem.shared.Attached
 import com.aitrackingsystem.shared.Biometry
 import com.aitrackingsystem.shared.BoardChat
 import com.aitrackingsystem.shared.BoardDoc
 import com.aitrackingsystem.shared.BoardTask
+import com.aitrackingsystem.shared.ChatRequest
 import com.aitrackingsystem.shared.Choice
 import com.aitrackingsystem.shared.Clock
 import com.aitrackingsystem.shared.Confirm
+import com.aitrackingsystem.shared.DECLINE
 import com.aitrackingsystem.shared.DeviceView
 import com.aitrackingsystem.shared.Earlier
 import com.aitrackingsystem.shared.InfoDoc
@@ -54,6 +57,7 @@ import com.aitrackingsystem.shared.Vitals
 import com.aitrackingsystem.shared.Waiting
 import com.aitrackingsystem.shared.WaitingKind
 import com.aitrackingsystem.shared.Writing
+import com.aitrackingsystem.shared.about
 import com.aitrackingsystem.shared.accessKey
 import com.aitrackingsystem.shared.busyKey
 import com.aitrackingsystem.shared.called
@@ -63,6 +67,7 @@ import com.aitrackingsystem.shared.epochMs
 import com.aitrackingsystem.shared.nowMillis
 import com.aitrackingsystem.shared.readBoard
 import com.aitrackingsystem.shared.readInfo
+import com.aitrackingsystem.shared.readRequests
 import com.aitrackingsystem.shared.refreshKey
 import com.aitrackingsystem.shared.seenText
 import com.aitrackingsystem.shared.stopKey
@@ -91,7 +96,7 @@ class ExampleActivity : ComponentActivity() {
         val reader = Reader()
         // The system's real dialog, with a key of the example's own that nobody trusts.
         val finger = KeystorePersonKey(this, reader, { wasRead(settings) }, "aitrack-example-person") { personWords(it, settings) }
-        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"), asked("long") != null, asked("access") != "off", finger, asked("info") ?: "doc", asked("refresh"), asked("projects") != null, asked("hub") == "old")
+        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"), asked("long") != null, asked("access") != "off", finger, asked("info") ?: "doc", asked("refresh"), asked("projects") != null, asked("hub") == "old", asked("requests"))
         val drafts = Drafts()
         // --es alerts all|missing: with the notifications' part, everything in place or not.
         val alerts = asked("alerts")?.let { ExampleAlerts(settings, it == "all") }
@@ -119,9 +124,10 @@ private class ExampleAlerts(private val settings: Settings, all: Boolean) : Aler
  * "info": doc|empty|newer|broken|none, what came about what the project is made of. "refresh": why collecting it again fails (a name of Say).
  * "many": projects of every sort beside it: a large one, one without a task, one where all is done, one whose board has not come.
  * "oldHub" (--es hub old): the hub does not say which devices are connected.
+ * "requests": on|off|newer, what chats prepared: one of each sort, none (as without it), or one of a later app.
  * "access" false: the computer takes no change of a chat's access. "long": the permission is for a command, and the devices have names, that the system's dialog has no room for.
  */
-private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?, private val long: Boolean, access: Boolean, private val finger: PersonKey, info: String, private val refresh: String?, many: Boolean, private val oldHub: Boolean) : Phone {
+private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?, private val long: Boolean, access: Boolean, private val finger: PersonKey, info: String, private val refresh: String?, many: Boolean, private val oldHub: Boolean, requests: String?) : Phone {
     override val state: MutableStateFlow<UiState>
 
     init {
@@ -142,8 +148,10 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
         }
         fun view(id: String, name: String, board: BoardDoc, busy: Boolean, computer: String) =
             ProjectView(id, name, board, if (id == "landing-page") talks(now) else ManagerDoc(enabled = true, running = busy), id, computer, now - if (away == null) 60_000 else 3 * 3_600_000, on = away != "computer", info = if (id == "landing-page") made else InfoDoc(), infoFrom = if (id == "landing-page") "Mac mini" else null)
+        val prepared = if (requests == null || requests == "off") emptyList() else readRequests(Json.parseToJsonElement(vectors).jsonObject.getValue("requests").jsonObject.getValue(if (requests == "newer") "newer" else "doc"), "a", "Mac mini")
+            .mapIndexed { i, r -> r.copy(since = now - (i + 2) * 60_000) }
         val calm = readBoard(Json.parseToJsonElement("""{"v":1,"waiting":[],"tasks":[{"id":"N-01","title":"Taslak","status":"done"},{"id":"N-02","title":"Kapak","status":"in_progress","agent":"claude-a","can":[]},{"id":"N-03","title":"Baskı","status":"waiting","can":[]}]}"""))!!
-        val projects = listOf(view("landing-page", board.project?.name ?: "Landing page", board, false, "Mac mini"), view("notes", "Notlar", calm, true, "MacBook"))
+        val projects = listOf(view("landing-page", board.project?.name ?: "Landing page", board, false, "Mac mini").copy(requests = prepared), view("notes", "Notlar", calm, true, "MacBook"))
         state = MutableStateFlow(
             UiState(UiState.Stage.Ready, "https://hub.example", "Pixel", "", if (which != "board") projects.take(1) else if (many) projects + sorts(now) else projects, link = if (away == "hub") Link.Lost else Link.Live, clock = Clock.entries.find { it.name.equals(clock, ignoreCase = true) } ?: Clock.Right, seen = now - if (away == null) 0 else 7_200_000, strong = strong?.let(::strongOf), devices = others),
         )
@@ -205,6 +213,14 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
         if (!confirmed(view.confirm(now, now.access!!, access))) return false
         return play(accessKey(project, chat), Say.AccessSet, of("access.set", project, now.called())) { s ->
             s.copy(projects = s.projects.map { p -> if (p.id != project) p else p.copy(board = p.board!!.copy(chats = p.board!!.chats.map { if (it.id == chat) it.copy(access = access) else it })) })
+        }
+    }
+    override suspend fun decide(project: String, request: ChatRequest, approve: Boolean): Boolean {
+        val view = state.value.projects.first { it.id == project }
+        val about = state.value.about(view, request)
+        if (!confirmed(Confirm.Request(about, request, approve))) return false
+        return play(request.id, if (approve) Say.RequestApproved else Say.RequestDeclined, Earlier(if (approve) APPROVE else DECLINE, about, null, nowMillis())) { s ->
+            s.copy(projects = s.projects.map { p -> p.copy(requests = p.requests.filter { it.id != request.id }) })
         }
     }
     override suspend fun refreshInfo(project: String): Boolean {

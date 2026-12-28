@@ -7,7 +7,7 @@ package com.aitrackingsystem.shared
  */
 data class Notice(val say: Say, val detail: String? = null, val of: Earlier? = null, val late: Boolean = false) {
     /** It went as the person wanted. */
-    val good: Boolean get() = say == Say.Done || say == Say.InfoDone || say == Say.AccessSet || say == Say.Sent || say == Say.Shown || say == Say.DeviceIn || say == Say.DeviceOut || say == Say.ProjectOut
+    val good: Boolean get() = say == Say.Done || say == Say.InfoDone || say == Say.AccessSet || say == Say.RequestApproved || say == Say.RequestDeclined || say == Say.Sent || say == Say.Shown || say == Say.DeviceIn || say == Say.DeviceOut || say == Say.ProjectOut
 }
 
 /** What the person asked for, where ("project" as it is shown; empty: it has no name yet; for a device its name), and when. */
@@ -147,6 +147,15 @@ enum class Say {
     /** The chat has the access that was picked, from its next run on. */
     AccessSet,
 
+    /** What the chat prepared was approved, and the computer did it. */
+    RequestApproved,
+
+    /** It was declined, and nothing was done. */
+    RequestDeclined,
+
+    /** It was decided at another place, or is something else than what was shown: nothing was done. */
+    RequestGone,
+
     /** There is no such chat any more, so its access was not changed. */
     ChatGone,
 
@@ -173,11 +182,20 @@ enum class Say {
 }
 
 /** What to say when the computer did it. */
-internal fun doneSay(action: String): Say = if (action == REFRESH) Say.InfoDone else Say.Done
+internal fun doneSay(action: String): Say = when (action) {
+    REFRESH -> Say.InfoDone
+    APPROVE -> Say.RequestApproved
+    DECLINE -> Say.RequestDeclined
+    else -> Say.Done
+}
+
+/** The two answers to a request, as the notices name them; both go as "request.decide". */
+const val APPROVE = "request.approve"
+const val DECLINE = "request.decline"
 
 /** Why a command was not done: in the phone's language when the computer named a reason this version knows, else in its words. */
 fun refusal(r: CommandResult, action: String? = null): Notice = (if (action == REFRESH) infoRefusal(codeOf(r)) else null)?.let { Notice(it) } ?: when (codeOf(r)) {
-    "gone" -> Notice(Say.Gone)
+    "gone" -> Notice(if (action == APPROVE || action == DECLINE) Say.RequestGone else Say.Gone)
     "busy" -> Notice(Say.Busy)
     "elsewhere" -> Notice(Say.Elsewhere)
     // The computer has no code of its own for it (packages/server/src/cloud/node.ts).

@@ -476,7 +476,7 @@
     <string name="say_expired">Your computer saw it too late and did not do it. You can send it again.</string>
     <string name="say_strong">This gives a right, and your computer does not take it from this phone's key. Do it on your computer, or approve the fingerprint key there with its box ticked.</string>
     <string name="say_invalid">The computer does not know this command. Its app may be older than the phone's.</string>
-    <string name="say_mac_asks">The window did not come to the front yet: macOS is asking for permission on the computer\'s screen. At the computer, let AI Tracking System control the terminal app, then try again.</string>
+    <string name="say_mac_asks">The window did not come to the front yet: macOS is asking for permission on the computer's screen. At the computer, let AI Tracking System control the terminal app, then try again.</string>
     <string name="say_mac_refused">The window cannot come to the front: macOS does not let AI Tracking System control the terminal app. On the computer, open System Settings → Privacy &amp; Security → Automation, turn it on under AI Tracking System, then try again.</string>
     <string name="say_failed">The computer did not do it.</string>
     <string name="say_close">Close</string>
@@ -514,13 +514,13 @@
     <string name="set_devices">Devices on the hub</string>
     <string name="set_remove_strong">Your fingerprint is asked for as well, to remove the fingerprint key. If you do not confirm, that key is still deleted here, and stays in the list on your computer: remove it there.</string>
     <string name="strong_name">%1$s (fingerprint)</string>
-    <string name="strong_text">A second key for what is risky: giving a chat a right, changing its access, and approving or removing devices. It asks for your fingerprint every time. Answers, messages and stopping work without it, as before; a message to the manager can have it when you want.</string>
+    <string name="strong_text">A second key for what is risky: giving a chat a right, changing its access, deciding what chats prepared, and approving or removing devices. It asks for your fingerprint every time. Answers, messages and stopping work without it, as before; a message to the manager can have it when you want.</string>
     <string name="strong_make">Set up the fingerprint key</string>
     <string name="strong_again">Make a new one</string>
     <string name="strong_gone">The fingerprints on this phone changed, so the old key signs nothing any more. Make a new one, and remove the old one on your computer: Settings → Cloud.</string>
     <string name="strong_not_set_up">No fingerprint is set up on this phone. Add one in the phone's settings, then come back.</string>
     <string name="strong_none">This phone has no fingerprint reader that Android counts as safe enough to guard a key. Face unlock on most phones is not.</string>
-    <string name="strong_without">Without it, these cannot be done from this phone: giving a chat a right, changing its access, approving a device, removing a device. Do them on your computer. Everything else works.</string>
+    <string name="strong_without">Without it, these cannot be done from this phone: giving a chat a right, changing its access, deciding what chats prepared, approving a device, removing a device. Do them on your computer. Everything else works.</string>
     <string name="strong_waiting">Now approve this key on your computer</string>
     <string name="strong_waiting_text">On your computer, open Settings → Cloud and type this code. It says that this device asks for a fingerprint each time: tick that box and approve again. It is not the code of the phone itself.</string>
     <string name="strong_on">On</string>
@@ -633,4 +633,36 @@
     <string name="comp_why_hub_old">Not known: the hub's version does not pass that on yet. Update the hub.</string>
     <string name="comp_why_off">Not known: it is not connected.</string>
     <string name="comp_why_silent">Not known: it has not said it yet. If this stays for some minutes, its app is too old: update it there.</string>
+    <!-- What a chat prepared -->
+    <plurals name="eye_requests">
+        <item quantity="one">%1$d request waits for you</item>
+        <item quantity="other">%1$d requests wait for you</item>
+    </plurals>
+    <string name="home_requests">A chat prepared it; it happens only when you approve.</string>
+    <string name="request_approve">Approve a chat's request</string>
+    <string name="request_decline">Reject a chat's request</string>
+    <string name="request_from">From %1$s (%2$s)</string>
+    <string name="request_from_there">From %1$s (%2$s, on %3$s)</string>
+    <string name="request_open">Open this project on %1$s, in the folder %2$s</string>
+    <string name="request_folder">On %1$s, make %2$s the code folder. The project's chats then work there.</string>
+    <string name="request_cowork">Let your computers work together on this project. It is turned on from %1$s.</string>
+    <string name="request_cowork_with">Let your computers work together on this project, and add this to the plan. It is turned on from %1$s.</string>
+    <string name="request_dispatch_on">Turn automatic dispatch on, on %1$s: ready tasks go to their chats by themselves.</string>
+    <string name="request_dispatch_off">Turn automatic dispatch off, on %1$s: tasks wait until you send them.</string>
+    <string name="request_remove">Take the project off the list on %1$s. Its file and code stay.</string>
+    <string name="request_change_paths">works in %1$s</string>
+    <string name="request_change_waits">waits for %1$s</string>
+    <string name="request_change_main">only on the main computer</string>
+    <string name="request_why">The chat says:</string>
+    <string name="request_reject">Reject</string>
+    <string name="request_finger">Your fingerprint is asked for, for both.</string>
+    <string name="request_cut">Not all of this request can be shown here. Look at it and decide on %1$s.</string>
+    <string name="request_computer">%1$s does not take this decision from the phone. Decide there.</string>
+    <string name="request_key">Deciding here needs the fingerprint key. Set it up under Settings → Fingerprint key, or decide on %1$s.</string>
+    <string name="request_key_waits">Your fingerprint key still waits to be approved on your computer. Until then, decide on %1$s.</string>
+    <string name="request_none">This phone cannot ask for a fingerprint to sign this. Decide on %1$s.</string>
+    <string name="finger_request_not">Will not be done: %1$s</string>
+    <string name="say_request_approved">Approved, and your computer did it.</string>
+    <string name="say_request_declined">Rejected. Chats cannot ask for the same again for an hour.</string>
+    <string name="say_request_gone">This request is not open any more, or it has changed. Nothing was done now.</string>
 </resources>

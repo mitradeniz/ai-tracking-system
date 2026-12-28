@@ -71,6 +71,9 @@ What it does now:
 - **What each chat may do**, from the project's menu (the three dots): read only, edit files or full access, as the computer's board says. *Change* is there only
   when the computer's `policy.json` names `access.set` ([how](../docs/cloud/protocol.md#a-chats-access)) and this phone has its fingerprint key; a chat run by hand or
   with a command of its own has no such setting. What the chat does now goes on with the old access.
+- **What a chat prepared for you** (opening a project, its code folder, cowork, automatic dispatch, taking it off the list) stands under the eye and on the project's page: who asks, what happens on which
+  computer, and what changes in the plan. *Approve* and *Reject* both ask for your fingerprint, and the page before it says the same once more. Without the fingerprint key, or when not all of it can be shown,
+  the card says where to decide. There is no notification for these yet. ([How](../docs/cloud/protocol.md#what-a-chat-prepared))
 - **Project info**, from the same menu: technologies and versions, main folders, workflows with the last results on GitHub, and the test, build and check
   commands, to read only. The date and the computer that collected it stand first. *Update* has the computer that manages the project
   collect it again; no fingerprint is needed. If that does not work the app says why, and the old information stays with its date. No button, and why, when there is
@@ -208,7 +211,7 @@ from before, from after), `--es away hub|computer`, `--es clock ahead|behind`, `
 `--es alerts all|missing` (the notifications' part, with the phone's permissions in place or not),
 `--es keys hardware|software|unknown|phone` (where the keys are; two with a comma: the one that signs, the one that opens; `phone`: where the app's own are),
 `--es projects many` (four more projects: a large one, one without a task, one that is done, one whose board has not come),
-`--es access off` (the computer takes no change of a chat's access),
+`--es access off` (the computer takes no change of a chat's access), `--es requests on|newer` (what chats prepared: one of each sort, or one of a later app),
 `--es info doc|empty|newer|broken|none` (what came of the project info) and `--es refresh InfoSlow` (why *Update* fails, a name of `Say`; without it, it works),
 `--es strong none|notsetup|off|waiting|on|doubt|gone` (the fingerprint key; `on` opens the system's real dialog, with a key of the
 example's own) and `--es long yes` (words that the dialog has no room for).

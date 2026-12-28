@@ -111,11 +111,20 @@ class StrongTest {
     @Volatile private var chats = """[{"id":"claude-a","name":"Claude A","access":"edit","can":["access.set"]},{"id":"codex-a","name":"Codex A","access":"full"},{"id":"codex-b","name":"Codex B","runs":"manual"},{"id":"claude-b","name":"Claude B","runs":"elsewhere"}]"""
 
     /** The Mac's board: closed and signed by it. */
-    private fun board(): JsonObject {
-        val body = Json.parseToJsonElement("""{"v":1,"waiting":[],"tasks":[{"id":"T-05","title":"x","status":"blocked","can":["task.answer","task.reply"]}],"chats":$chats}""")
+    private fun board(): JsonObject = closed("board", 1, Json.parseToJsonElement("""{"v":1,"waiting":[],"tasks":[{"id":"T-05","title":"x","status":"blocked","can":["task.answer","task.reply"]}],"chats":$chats}"""))
+
+    /** A request that waits on the Mac, and how often its document was written; null: it never was. */
+    private fun prepared(more: String = "", id: String = "0123456789abcdef") = """[{"id":"$id","at":"2026-01-15T08:20:00.000Z","action":"dispatch","by":{"chat":"claude-a","name":"Claude A","project":"Landing page"},"project":"Landing page","auto":"on"$more}]"""
+    @Volatile private var requests: Pair<Long, String>? = null
+    private fun puts(seq: Long, list: String, by: String = macSigner.kid) {
+        requests = seq to list
+        hub.stream.trySend(HubEvent("doc", """{"project":"landing-page","name":"${requestsName(by)}"}"""))
+    }
+
+    private fun closed(name: String, seq: Long, body: JsonElement): JsonObject {
         val n = Base64Url.encode(mac.random(12))
-        val header = listOf("aitrack-seal-v1", "landing-page", "doc:board", macSigner.kid, contentId, n).joinToString("\n")
-        val plain = buildJsonObject { put("at", nowMillis()); put("seq", 1); put("body", body) }.toString().encodeToByteArray()
+        val header = listOf("aitrack-seal-v1", "landing-page", "doc:$name", macSigner.kid, contentId, n).joinToString("\n")
+        val plain = buildJsonObject { put("at", nowMillis()); put("seq", seq); put("body", body) }.toString().encodeToByteArray()
         val c = Base64Url.encode(mac.aesGcmSeal(contentKey, Base64Url.decode(n), header.encodeToByteArray(), plain))
         return buildJsonObject { put("v", 1); put("kid", macSigner.kid); put("key", contentId); put("n", n); put("c", c); put("sig", signatureText(mac.sign("$header\n$c".encodeToByteArray()))) }
     }
@@ -195,6 +204,12 @@ class StrongTest {
             if (text(command, "action") == "access.set") {
                 if (from !in notedStrong) return buildJsonObject { put("ok", false); put("code", "strong"); put("detail", "x") }
                 afterAll?.let { return it }
+            }
+            if (text(command, "action") == DECIDE) {
+                if (from !in notedStrong) return buildJsonObject { put("ok", false); put("code", "strong"); put("detail", "x") }
+                afterAll?.let { return it }
+                // Gone from the document before the answer goes.
+                puts(requests!!.first + 1, "[]")
             }
             val answersARight = text(command, "action") == "task.answer" && command.getValue("args").jsonObject["choice"] != null
             if (answersARight && from !in notedStrong) return buildJsonObject { put("ok", false); put("code", "strong"); put("detail", "this gives the chat a right") }
@@ -303,6 +318,9 @@ class StrongTest {
                 path.startsWith("GET projects/") && path.endsWith("/leases/lead") && "landing-page" !in path -> ok(buildJsonObject { put("holder", "") })
                 path == "GET projects/landing-page/keys" -> ok(buildJsonObject { put("grants", buildJsonArray { add(grant()) }) })
                 path == "GET projects/landing-page/docs/board" -> ok(buildJsonObject { put("rev", 1); put("body", board()) })
+                path.startsWith("GET projects/landing-page/docs/$REQUESTS") -> requests?.takeIf { path.endsWith(requestsName(macSigner.kid)) }?.let { (seq, list) ->
+                    ok(buildJsonObject { put("rev", seq); put("body", closed(requestsName(macSigner.kid), seq, Json.parseToJsonElement("""{"v":1,"requests":$list,"fill":"--"}"""))) })
+                } ?: ok(buildJsonObject { put("rev", 0) })
                 path == "GET projects/landing-page/leases/lead" -> ok(buildJsonObject { put("holder", macSigner.kid) })
                 path.startsWith("GET commands/") && denies -> no(404, "unknown command")
                 path.startsWith("GET commands/") -> ok(buildJsonObject { results[path.substringAfterLast('/')]?.let { put("result", it) } })
@@ -504,6 +522,83 @@ class StrongTest {
         hub.afterAll = buildJsonObject { put("ok", false); put("code", "gone"); put("detail", "x") }
         assertFalse(set("claude-a", Access.ReadOnly))
         assertEquals(Say.ChatGone, app.state.value.notice!!.say)
+    }
+
+    private fun AppModel.one(what: String) = wait(what) { it.projects.singleOrNull()?.requests?.size == 1 }.projects.single().requests.single()
+
+    @Test
+    fun aRequestIsDecidedWithTheFingerOnly() = runBlocking {
+        requests = 1L to prepared(""","can":["request.decide"]""")
+        val app = withKey()
+        val r = app.one("the request")
+        assertEquals(listOf(RequestAction.Dispatch, macSigner.kid, "Mac mini", null), listOf(r.action, r.from, r.computer, r.not))
+        suspend fun decide(x: ChatRequest, yes: Boolean) = app.also { it.dismissNotice() }.decide("landing-page", x, yes)
+        // Not confirmed: nothing leaves the phone, and it goes on waiting.
+        finger.answer = { if (it is Confirm.Request) throw NoticeException(Say.NotConfirmed) }
+        assertFalse(decide(r, true))
+        assertEquals(Say.NotConfirmed, app.state.value.notice!!.say)
+        assertTrue(hub.commands.isEmpty())
+        finger.answer = {}
+        finger.asked.clear()
+        finger.shown.clear()
+        assertTrue(decide(r, true))
+        val said = Confirm.Request("Landing page", r, approve = true)
+        assertEquals(listOf<Confirm>(said), finger.asked.toList())
+        assertEquals(listOf<Confirm>(said), finger.shown.toList(), "it is there to be read before the finger")
+        val (by, command) = hub.commands.single()
+        assertEquals(deviceId(PersonSigner(finger, phone).jwk), by)
+        assertEquals(DECIDE, command.getValue("action").jsonPrimitive.content)
+        assertEquals(Json.parseToJsonElement("""{"approve":true,"shown":${prepared().removeSurrounding("[", "]")}}"""), command.getValue("args"), "what was shown, and nothing of what may be done with it")
+        assertEquals(listOf(Say.RequestApproved, APPROVE, "Landing page"), app.state.value.notice!!.let { listOf(it.say, it.of!!.action, it.of!!.project) })
+        app.wait("it is gone") { it.projects.single().requests.isEmpty() && it.answered.isEmpty() && it.busy.isEmpty() }
+        // Once more from a screen that is behind: nobody is asked.
+        assertFalse(decide(r, true))
+        assertEquals(Say.RequestGone, app.state.value.notice!!.say)
+        assertEquals(1, finger.asked.size)
+
+        puts(10, prepared(""","can":["request.decide"]""", "1123456789abcdef"))
+        assertTrue(decide(app.one("another"), false))
+        assertEquals(Say.RequestDeclined, app.state.value.notice!!.say)
+        assertEquals("false", hub.commands.last().second.getValue("args").jsonObject.getValue("approve").jsonPrimitive.content)
+        app.wait("it is gone too") { it.projects.single().requests.isEmpty() }
+        // Decided at the computer while the person had their finger on it.
+        puts(20, prepared(""","can":["request.decide"]""", "2123456789abcdef"))
+        hub.afterAll = buildJsonObject { put("ok", false); put("code", "gone"); put("detail", "x") }
+        assertFalse(decide(app.one("a third"), true))
+        assertEquals(Say.RequestGone, app.state.value.notice!!.say)
+    }
+
+    @Test
+    fun aRequestThatIsNotOfferedHereIsNotSent() = runBlocking {
+        requests = 5L to prepared()
+        val app = withKey()
+        val r = app.one("a request that the computer keeps to itself")
+        assertEquals(Undecided.Computer, r.not)
+        assertFalse(app.decide("landing-page", r, true))
+        assertEquals(Say.Refused, app.state.value.notice!!.say)
+        // What the phone was shown is what counts, not what a screen made of it.
+        assertFalse(app.decide("landing-page", r.copy(not = null), true))
+        assertEquals(Say.RequestGone, app.state.value.notice!!.say)
+        assertTrue(finger.asked.isEmpty() && hub.commands.isEmpty())
+        // The hub puts an old document back: what is known stays.
+        puts(6, "[]")
+        app.wait("decided at the computer") { it.projects.single().requests.isEmpty() }
+        puts(5, prepared(""","can":["request.decide"]"""))
+        puts(7, prepared(""","can":["request.decide"]""", "3123456789abcdef"))
+        assertEquals("3123456789abcdef", app.one("the next one").id)
+    }
+
+    @Test
+    fun withoutTheFingerKeyNothingIsDecided() = runBlocking {
+        requests = 1L to prepared(""","can":["request.decide"]""")
+        val app = paired()
+        val r = app.one("the request")
+        for (yes in listOf(true, false)) {
+            assertFalse(app.decide("landing-page", r, yes))
+            assertEquals(Say.NoFingerKey, app.state.value.notice!!.say)
+        }
+        assertTrue(hub.commands.isEmpty(), "not with the everyday key either")
+        assertTrue(prefs.map.none { "dispatch" in it.value }, "what waits is not kept on the phone")
     }
 
     @Test

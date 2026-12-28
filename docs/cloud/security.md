@@ -17,6 +17,7 @@ The design keeps the hub, the one part on the internet, from being able to do th
 | Somebody has the unlocked phone, or its key | They can do what the phone can: read, answer, write, stop. They cannot let a device of their own in, nor take the person's computers out: approving and revoking others takes a computer or a *strong* key. The hub refuses it and writes the try into its audit log; each computer, and each phone for its own list, checks it again, so a hub that was taken over changes nothing about it. The phone can take itself out. |
 | A phone passes for a computer | A device says itself what it is, and the hub could change that. So the person confirms "it is a computer" when they type its code (a box that is never ticked by itself); without that it is not let in. If the hub calls a computer a phone, it is not let in as a computer either. |
 | A high-risk command (changing a chat's access) | Only from a *strong* key: one that asks for Face ID or a fingerprint every time it signs. A key that is not strong cannot approve one that is. And only on a computer whose `policy.json` names it: [why](#changing-a-chats-access-from-the-phone). |
+| The person's word on what a chat prepared | Only from a *strong* key too, and only for exactly what was shown: [how](#deciding-from-the-phone-what-a-chat-prepared). Every computer takes it, unless its `policy.json` leaves it out |
 | An answer from the phone reaches another question than the person read (the hub holds it back, or a chat changes its question meanwhile) | An answer names its question by an id made from what was asked, with which options and when. The computer compares it with what waits now and does nothing when it is gone; of two answers that come at once, the second finds the question closed. |
 | An answer gives a chat more than it has ("yes" to a command it may not run, the full access warning) | Marked `strong` by the computer: only from a *strong* key, like raising a chat's access, and offered only with exactly what it allows. Whether a key is strong is what this computer noted when it was approved, not what the command says. Words from the phone or from a chat never pick an option in a Terminal window: a text with the app's own mark for that is refused, in `task.answer` and in `task.reply`. While a chat asks for a right, it takes words too only from a *strong* key, whichever of its tasks or questions they are about, also when the manager may give that right by itself. |
 | What somebody writes to a chat with the phone's everyday key, or notes when putting a task off, is taken by the manager for the person's full word | The computer keeps with the task which key the words came with, and says so where the manager reads them. In a look nobody asked for, the app then gives no right and approves nothing on that task, whatever the manager answers ([how](#the-phones-two-keys)). |
@@ -189,7 +190,7 @@ An Android phone has one key for every day and, when the person sets it up, a se
 | | everyday key | fingerprint key (*strong*) |
 | --- | --- | --- |
 | Asks for the person | never | at **every** signature, by a fingerprint |
-| Signs | answers in words, ordinary options, messages, stopping, starting, putting off, looking | an option that gives a chat a right, a message to the manager or a change of one when the person chooses *With my fingerprint*, approving a device, removing a device, [a chat's access](#changing-a-chats-access-from-the-phone) |
+| Signs | answers in words, ordinary options, messages, stopping, starting, putting off, looking | an option that gives a chat a right, a message to the manager or a change of one when the person chooses *With my fingerprint*, approving a device, removing a device, [a chat's access](#changing-a-chats-access-from-the-phone), [what a chat prepared](#deciding-from-the-phone-what-a-chat-prepared) |
 | A message to the manager | is read and answered; what gives a chat a right, changes a setting, adds or removes a chat or approves work stays a question for the person | counts like one written at the computer |
 | Words to a chat, a note when putting a task off | reach it, marked for the manager: until the person says something there that counts in full, it gives that task no right and does not approve it by itself | count like those written at the computer |
 | Ends | when the phone is taken out | also when a fingerprint is added to the phone, or all are removed |
@@ -412,6 +413,22 @@ tried, with the reason, and not as passed. One row got more later that day, when
 
 In the system's log the app wrote none of the trial's words. Nothing new of high or medium weight was found. What a phone with root gives away
 was not tried either: no phone in use is changed for that.
+
+## Deciding from the phone what a chat prepared
+
+`request.decide` ([protocol](protocol.md#what-a-chat-prepared)) approves or declines what a chat prepared. Unlike `access.set` it is **on by default**:
+
+- **It only says yes or no.** What is done was written by a chat of this computer (or one of another computer the person trusts), in a project where the person allowed chats to prepare
+  things. The phone cannot change a word of it, nor ask for something itself, and none of it changes devices, the main computer, sign-ins or a chat's access.
+- **What it can do in the wrong hands**: whoever holds the phone, its lock *and* a finger could approve an opened project, a code folder, cowork, automatic dispatch or a project taken off the
+  list. With the same key they can already allow a chat a command, which is more. To turn it off, write a `policy.json` without it.
+- **The hub** cannot read a request, make one up, or approve one. It can keep a document back or put an old one in its place on a phone that starts anew: what is approved then is not what waits, and the computer
+  refuses. The phone keeps no request over a restart.
+- **A phone that was taken over** may show one thing and have another one signed. The computer notices only a request that does not wait. That is the limit of every signature on the phone, [as with access](#changing-a-chats-access-from-the-phone).
+- **A chat's reason is a chat's word.** The card says so, and the page before the fingerprint leaves it out: there stands what will happen, on which computer, and who asks.
+- **A folder's whole path** goes to the trusted devices with it, closed for the hub.
+
+Each refusal has a test (`packages/server/test/phone-requests.test.ts`): the everyday key, a changed request, one that ran out, the same command twice, a phone that was taken out.
 
 ## Changing a chat's access from the phone
 

@@ -10,9 +10,13 @@ import {
   MAX_ANSWER_CHARS,
   parseAccessCommand,
   parseCommand,
+  parseDecideCommand,
   parseTaskCommand,
   PHONE_LIMITS,
   readPhoneBoard,
+  readPhoneRequests,
+  REQUEST_ACTIONS,
+  shownRequest,
   TASK_COMMAND_ARGS,
   WAITING_KINDS,
   type PhoneBoard,
@@ -161,6 +165,23 @@ describe("the commands of the task screen", () => {
     expect((vectors.access.commands as Array<{ body: { args: { access: string } } }>).map((c) => c.body.args.access)).toEqual([...ACCESS_LEVELS]);
     for (const c of vectors.access.invalid) expect(parseAccessCommand(c.body.args), c.name).toBeNull();
     for (const args of [undefined, null, [], "full"]) expect(parseAccessCommand(args)).toBeNull();
+  });
+
+  it("reads what the chats prepared, and takes the person's word only with what they were shown", () => {
+    const { doc, empty, newer, commands, invalid } = vectors.requests;
+    expect(readPhoneRequests(doc)).toEqual(doc);
+    expect(doc.requests.map((r: { action: string }) => r.action).sort()).toEqual([...REQUEST_ACTIONS].sort());
+    expect(readPhoneRequests(empty)).toEqual({ v: 1, requests: [] });
+    expect(readPhoneRequests(newer)!.requests.map((r) => r.id)).toEqual([newer.requests[0].id]);
+    for (const wrong of [null, [], {}, { v: 1 }, { requests: [] }]) expect(readPhoneRequests(wrong)).toBeNull();
+    for (const c of commands) {
+      const cmd = parseCommand(c.body)!;
+      expect(COMMAND_ACTIONS[cmd.action]).toBe("high");
+      expect(parseDecideCommand(cmd.args), c.name).toEqual({ approve: c.name === "approves", shown: shownRequest(doc.requests[0]) });
+    }
+    for (const c of invalid) expect(parseDecideCommand(c.body.args), c.name).toBeNull();
+    // What this version does not know stays, so that it can be seen to be something else than what waits here.
+    expect(parseDecideCommand({ approve: true, shown: { ...doc.requests[0], sudo: true } })?.shown).toHaveProperty("sudo", true);
   });
 
   it("a name every object has is not a command", () => {
