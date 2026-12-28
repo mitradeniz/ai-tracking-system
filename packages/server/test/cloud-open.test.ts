@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { deviceCode } from "@aitrack/core";
+import type { ActionsView } from "../src/chat-actions.ts";
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { deviceKey, HubClient, HubError, NodeFiles } from "../src/cloud/node.ts";
 import { openElsewhere, projectsElsewhere, type Elsewhere, type HubProject } from "../src/cloud/open-project.ts";
@@ -197,6 +198,38 @@ describe.skipIf(!go)("opening a project of another computer", () => {
     const [x, y] = await Promise.all([a, b].map(async (f) => JSON.parse(await readFile(f, "utf8")) as Record<string, unknown>));
     return JSON.stringify([x!.agents, x!.tasks]) === JSON.stringify([y!.agents, y!.tasks]);
   };
+
+  it("is opened by a chat when the person allowed this project, in its own folder at once and elsewhere on their click", { timeout: 60_000 }, async () => {
+    for (const id of ["by-chat", "by-click", "not-allowed"]) await project(id);
+    const two = await second("Chatty");
+    const own = path.join(await folder("chatty-own"), "own.aitrack");
+    await mkdir(path.join(dir, "chatty-own", ".git"));
+    await mkdir(path.join(await folder("chatty-other"), ".git"));
+    await writeFile(own, JSON.stringify({ format: "aitrack", version: 1, project: { id: "own", name: "Own" }, agents: [{ id: "a", name: "A" }], tasks: [] }));
+    await start(two, [own]);
+    const app = two.app!;
+    await until(async () => (await list(two)).filter((p) => !p.why && p.id.startsWith("by-")).length === 2, 20_000);
+    const key = app.manager.list()[0]!.key;
+    app.runs.foldersOf = () => [path.join(dir, "chatty-own")];
+    const post = async <T>(at: string, body: object) => (await (await fetch(`${app.url}/api/chat-actions/${at}`, { method: "POST", headers: { "x-aitrack-token": token, "content-type": "application/json" }, body: JSON.stringify(body) })).json()) as T;
+    const chat = (id: string, to: string) =>
+      promisify(execFile)(path.join(two.data, "tell"), ["do", "open", "--project", id, "--folder", path.join(dir, to), "--server", app.url], { env: { ...process.env, AITRACK_CHAT: "a", AITRACK_CHAT_TOKEN: `${key}.${app.manager.chats!.token!(key, "a")}` } }).then((r) => JSON.parse(r.stdout) as object);
+    const ids = () => app.manager.list().map((p) => p.id);
+
+    await expect(chat("not-allowed", "chatty-own")).rejects.toThrow("not allowed");
+    for (const hub of ["by-chat", "by-click"]) await post("allow", { hub, allow: true });
+    expect(await chat("by-chat", "chatty-own")).toMatchObject({ done: true, project: "by-chat" });
+    expect(ids()).toEqual(["own", "by-chat"]);
+    expect(await chat("by-click", "chatty-other")).toMatchObject({ done: false, waitsForThePerson: true });
+    expect(await readdir(path.join(dir, "chatty-other"))).toEqual([".git"]);
+    const seen = await post<ActionsView>("allow", { hub: "by-click", allow: true });
+    expect(seen.requests).toMatchObject([{ action: "open", target: { hub: "by-click" } }]);
+    const after = await post<ActionsView>(`requests/${seen.requests[0]!.id}`, { approve: true });
+    expect(ids()).toEqual(["own", "by-chat", "by-click"]);
+    // What was allowed for them on the hub goes on here, and nothing is left of it there.
+    expect(after).toMatchObject({ requests: [], allowed: { hub: [], projects: app.manager.list().slice(1).map((p) => p.key) } });
+    expect(after.log.slice(0, 3).map((e) => e.outcome)).toEqual(["approved", "asked", "done"]);
+  });
 
   it("keeps what is changed right after it was opened, and what the other computer changed in that moment", { timeout: 60_000 }, async () => {
     const { file, key } = await project("at-once");

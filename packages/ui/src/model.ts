@@ -484,6 +484,10 @@ export function localError(message: string, t: T): string {
   if (made) return t("err_newInvalid", { why: schemaList(made[1]!, t) });
   const edit = editRefusal(message, t);
   if (edit !== undefined) return edit;
+  if (message === "This request is not open any more.") return t("ca_err_gone");
+  if (message === "The folder is another one now.") return t("ca_err_folder");
+  if (message.startsWith("Some changes do not fit the plan now")) return t("ca_err_plan");
+  if (message.startsWith("The computers cannot work together yet")) return t("ca_err_cowork");
   if (/ has a key with that code\./.test(message)) return t("err_cloudCode");
   // The hub still lists it, and lets nobody approve it any more.
   if (/^(The hub: )?its pairing expired/.test(message)) return t("err_cloudExpired");

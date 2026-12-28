@@ -39,6 +39,7 @@ export function SettingsDialog({
   focusUpdates,
   onTour,
   onCloud,
+  onChatActions,
 }: {
   appearance: Appearance;
   onAppearance: (a: Appearance) => void;
@@ -53,6 +54,8 @@ export function SettingsDialog({
   onTour?: () => void;
   /** The cloud hub: this computer and the devices it trusts. */
   onCloud?: () => void;
+  /** What chats may do in the app, and what they did. */
+  onChatActions?: () => void;
 }) {
   const { t } = useI18n();
   const set = <K extends keyof Appearance>(key: K, value: Appearance[K]) => onAppearance({ ...appearance, [key]: value });
@@ -152,6 +155,17 @@ export function SettingsDialog({
               <span className="small muted grow">{t("cloud_settingsHint")}</span>
               <button className="btn small" onClick={onCloud}>
                 {t("cloud_open")}
+              </button>
+            </div>
+          </section>
+        )}
+        {onChatActions && (
+          <section className="updates">
+            <h3 className="settings-h">{t("ca_title")}</h3>
+            <div className="row">
+              <span className="small muted grow">{t("ca_settingsHint")}</span>
+              <button className="btn small" onClick={onChatActions}>
+                {t("ca_open")}
               </button>
             </div>
           </section>

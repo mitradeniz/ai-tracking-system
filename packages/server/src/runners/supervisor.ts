@@ -306,7 +306,7 @@ export const INSPECT_TOOLS = [
 const MAX_STOPS = 5;
 /** Chats added or taken out in one look, and the most a project has. */
 const MAX_CHAT_CHANGES = 2;
-const MAX_CHATS = 12;
+export const MAX_CHATS = 12;
 
 /** Whether a merge names PRs (#123) that no earlier merge of the task named. */
 export function newPrs(which: string, earlier: string[]): boolean {
@@ -1834,6 +1834,11 @@ export class Supervisor extends EventEmitter {
     });
     if (settled.length) await this.manager.setIssueStates(key, view.task.id, settled.map(({ i, index }) => ({ index, title: i.title })), "resolved");
     return grant.how === "full" ? "full access" : grant.how === "none" ? `${grant.shown} (it had it already)` : grant.shown;
+  }
+
+  /** The same for a chat that sets up another one (chat-actions.ts): what the manager may, and no more. */
+  async setUpChat(key: string, chat: string, a: { model?: string; effort?: string; session?: string }): Promise<string> {
+    return this.tune(key, chat, { model: a.model, effort: a.effort, session: a.session }, await this.providers().catch(() => []));
   }
 
   /**

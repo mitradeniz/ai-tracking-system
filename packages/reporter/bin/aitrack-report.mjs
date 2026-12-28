@@ -73,8 +73,8 @@ const KEY_VAR = "AITRACK_CHAT_KEY_FILE";
 const mac = (key, what, parts) => createHmac("sha256", key).update(["aitrack chats: " + what, ...parts].join("\n")).digest("hex");
 const same = (a, b) => typeof b === "string" && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-/** Sends text to the tracker at this address, if it is the one with this key. Gives its answer, or throws. */
-async function tellTracker({ server, keyFile, at, text, wait }) {
+/** Sends text to the tracker at this address, if it is the one with this key. "sign": shows also which chat it is. Gives its answer, or throws. */
+async function tellTracker({ server, keyFile, at, text, wait, sign }) {
   const url = new URL(server);
   if (url.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(url.hostname)) throw new Error("not an address of a tracker on this computer: " + url.origin);
   const port = Number(url.port || 80);
@@ -127,7 +127,7 @@ async function tellTracker({ server, keyFile, at, text, wait }) {
     }
     const body = Buffer.from(text, "utf8");
     const sent = mac(key, "message", [address, from, mine, theirs, "POST", at, createHash("sha256").update(body).digest("hex")]);
-    const answer = await ask("POST", at, { "content-type": "application/json", "content-length": body.length, "x-aitrack-proof": sent }, body, 1024 * 1024);
+    const answer = await ask("POST", at, { "content-type": "application/json", "content-length": body.length, "x-aitrack-proof": sent, ...(sign && { "x-aitrack-chat": sign(sent) }) }, body, 1024 * 1024);
     if (!same(mac(key, "answer", [sent, answer.status, createHash("sha256").update(answer.text).digest("hex")]), answer.proof)) {
       throw new Error("the answer is not your tracker's");
     }

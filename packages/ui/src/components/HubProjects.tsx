@@ -3,6 +3,7 @@ import { api, desktop, type HubProject } from "../api.ts";
 import { useI18n, type Key, type T } from "../i18n.ts";
 import { localError, localProblems } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
+import { InfoTip } from "./Info.tsx";
 
 /** The projects on the hub that are not on this computer: the person picks one and shows its code folder. */
 export function HubProjects({ onClose, onOpened, onCloud }: { onClose: () => void; onOpened: (key: string, message: string) => void; onCloud: () => void }) {
@@ -11,6 +12,17 @@ export function HubProjects({ onClose, onOpened, onCloud }: { onClose: () => voi
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
+
+  const [allowed, setAllowed] = useState<string[]>([]);
+  useEffect(() => void api.chatActions().then((v) => setAllowed(v.allowed.hub), () => undefined), []);
+  const allow = async (p: HubProject, yes: boolean) => {
+    setError(null);
+    try {
+      setAllowed((await api.allowChats({ hub: p.id }, yes)).allowed.hub);
+    } catch (e) {
+      setError(localError((e as Error).message, t));
+    }
+  };
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -76,7 +88,7 @@ export function HubProjects({ onClose, onOpened, onCloud }: { onClose: () => voi
         </p>
       )}
       {!list && busy && <p className="muted">{t("loading")}</p>}
-      {list && <HubList list={list} busy={busy} onOpen={(p, folder) => void open(p, folder)} onRemove={(p) => void remove(p)} />}
+      {list && <HubList list={list} busy={busy} onOpen={(p, folder) => void open(p, folder)} onRemove={(p) => void remove(p)} allowed={allowed} onAllow={(p, yes) => void allow(p, yes)} />}
       <div className="row">
         <button className="btn ghost small" onClick={onCloud}>
           {t("hub_cloud")}
@@ -107,13 +119,16 @@ interface HubListProps {
   busy: boolean;
   onOpen: (p: HubProject, folder: string) => void;
   onRemove?: (p: HubProject) => void;
+  /** Those that chats may open and set up here. */
+  allowed?: string[];
+  onAllow?: (p: HubProject, yes: boolean) => void;
   /** The one whose folder is asked for at first. */
   first?: string;
   /** The one whose removal is asked about at first. */
   sure?: string;
 }
 
-export function HubList({ list, busy, onOpen, onRemove, first, sure }: HubListProps) {
+export function HubList({ list, busy, onOpen, onRemove, allowed, onAllow, first, sure }: HubListProps) {
   const { t } = useI18n();
   const [leaving, setLeaving] = useState(sure ?? null);
   const [picked, setPicked] = useState(first ?? null);
@@ -176,6 +191,13 @@ export function HubList({ list, busy, onOpen, onRemove, first, sure }: HubListPr
             <p className="small hub-why" role="note">
               <b>{t("hub_cannot")}</b> {whyNot(p, t)}
             </p>
+          )}
+          {!p.why && onAllow && (
+            <label className="check wide-check small">
+              <input type="checkbox" checked={allowed?.includes(p.id) === true} onChange={(e) => onAllow(p, e.target.checked)} />
+              {t("ca_hubAllow")}
+              <InfoTip text={t("ca_whereHint")} />
+            </label>
           )}
           {!p.why && picked === p.id && (
             <form

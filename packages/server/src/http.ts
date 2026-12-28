@@ -7,7 +7,8 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { authoringPrompt, EditError, parsePlan, parseSplit, parseTaskCommand, readGeneratedProject, ReportSchema, worksTogether, type AccessLevel, type Answered, type AuthoringInput, type IntegrationPlan, type SplitChange, type Vitals } from "@aitrack/core";
 import type { CallerCheck } from "./callers.ts";
-import { chatTalk, NONCE, tokenMatches, type TrackerRun } from "./control.ts";
+import { chatSigns, chatTalk, NONCE, tokenMatches, type TrackerRun } from "./control.ts";
+import type { ChatActions } from "./chat-actions.ts";
 import { lookAtApp } from "./look.ts";
 import { HttpError, type ProjectManager } from "./manager.ts";
 import { detectProviders } from "./runners/env.ts";
@@ -69,7 +70,10 @@ export interface HttpOptions {
   controlToken?: string;
   /** Shows that this tracker has the app's key, before the app gives it a token. */
   prove?: TrackerRun["prove"];
-  /** The chats' key: who shows it can report, send hooks and look at the app's state (look.ts), and nothing else. It is never sent. */
+  /**
+   * The chats' key: who shows it can report, send hooks and look at the app's state (look.ts), and nothing else. It is never sent.
+   * With what a chat shows that it is itself it also does what the person allowed (chatActions).
+   */
   chatKey?: string;
   /** Whether a connection without a key comes from a program of this user (reports and hooks from before the key). */
   ownCaller?: CallerCheck;
@@ -83,6 +87,8 @@ export interface HttpOptions {
   away?: () => Pick<CloudNode, "sendAway" | "answerThere"> | null;
   /** Setting up that the person's computers work together on a project. */
   cowork?: CoworkSetup;
+  /** What chats may do in the app for the person. */
+  chatActions?: ChatActions;
   /** Where the app keeps its data: which version was installed is read there (`tell look`). */
   dataDir?: string;
   /** How this computer is doing now. */
@@ -275,7 +281,7 @@ async function serveStatic(ctx: Ctx, uiDir: string): Promise<void> {
   });
 }
 
-function stream(ctx: Ctx, manager: ProjectManager, runs?: RunManager, supervisor?: Supervisor): void {
+function stream(ctx: Ctx, manager: ProjectManager, runs?: RunManager, supervisor?: Supervisor, actions?: ChatActions): void {
   ctx.res.writeHead(200, {
     "content-type": "text/event-stream; charset=utf-8",
     "cache-control": "no-store",
@@ -288,6 +294,8 @@ function stream(ctx: Ctx, manager: ProjectManager, runs?: RunManager, supervisor
   const onRun = (payload: unknown) => ctx.res.write(`event: run\ndata: ${JSON.stringify(payload)}\n\n`);
   const onRunLog = (payload: unknown) => ctx.res.write(`event: runlog\ndata: ${JSON.stringify(payload)}\n\n`);
   const onRunners = (payload: unknown) => ctx.res.write(`event: runners\ndata: ${JSON.stringify(payload)}\n\n`);
+  const onActions = () => ctx.res.write(`event: chatactions\ndata: {}\n\n`);
+  actions?.on("changed", onActions);
   manager.on("changed", onChanged);
   manager.on("activity", onActivity);
   runs?.on("run", onRun);
@@ -297,6 +305,7 @@ function stream(ctx: Ctx, manager: ProjectManager, runs?: RunManager, supervisor
   const ping = setInterval(() => ctx.res.write(`: ping\n\n`), 25_000);
   ctx.req.on("close", () => {
     clearInterval(ping);
+    actions?.off("changed", onActions);
     manager.off("changed", onChanged);
     manager.off("activity", onActivity);
     runs?.off("run", onRun);
@@ -603,7 +612,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     }
     send(ctx.res, 201, { ok: true, ...(await manager.recordReport(parsed.data, "http")) });
   }, "chat");
-  route("GET", "/api/stream", (ctx) => stream(ctx, manager, options.runs, options.supervisor));
+  route("GET", "/api/stream", (ctx) => stream(ctx, manager, options.runs, options.supervisor, options.chatActions));
 
   // ---- agent runners ----
   const runs = (): RunManager => {
@@ -1116,12 +1125,17 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     const b = await readJson(ctx.req);
     const folder = inspectFolder(words(b.folder, 4000));
     if (!folder.isDir) throw new HttpError(400, "Choose the project's code folder: a folder that is on this computer.");
-    send(ctx.res, 201, await admin.openHere(words(b.id, 64), folder.path, (file) => manager.addProject(file)));
+    const id = words(b.id, 64);
+    const opened = await admin.openHere(id, folder.path, (file) => manager.addProject(file));
+    await options.chatActions?.opened(id, opened.key);
+    send(ctx.res, 201, opened);
   });
   route("POST", "/api/cloud/projects/remove", async (ctx) => {
     const admin = cloud();
     const b = await readJson(ctx.req);
-    await admin.removeElsewhere(words(b.id, 64));
+    const id = words(b.id, 64);
+    await admin.removeElsewhere(id);
+    await options.chatActions?.allow({ hub: id }, false);
     send(ctx.res, 200, { ok: true });
   });
   route("POST", "/api/cloud/new-key", async (ctx) => send(ctx.res, 200, await cloud().newKey()));
@@ -1199,6 +1213,34 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
         { project, check: body.check === true },
       ),
     );
+  }, "key");
+
+  // What chats may do in the app: the person allows it for a project and decides what a chat prepared.
+  const actions = (): ChatActions => {
+    if (!options.chatActions) throw new HttpError(404, "Not available.");
+    return options.chatActions;
+  };
+  route("GET", "/api/chat-actions", (ctx) => send(ctx.res, 200, actions().view()));
+  route("POST", "/api/chat-actions/allow", async (ctx) => {
+    const { key, hub, allow } = await readJson(ctx.req);
+    if (typeof allow !== "boolean") throw new HttpError(400, '"allow" (true or false) is required.');
+    await actions().allow(typeof key === "string" ? { key } : { hub: words(hub, 64) }, allow);
+    send(ctx.res, 200, actions().view());
+  });
+  route("POST", "/api/chat-actions/requests/:id", async (ctx, [id]) => {
+    const { approve } = await readJson(ctx.req);
+    if (typeof approve !== "boolean") throw new HttpError(400, '"approve" (true or false) is required.');
+    await actions().decide(id!, approve);
+    send(ctx.res, 200, actions().view());
+  });
+  // A chat does something, or prepares it for the person. Which chat it is it has to show, not say.
+  route("POST", "/api/do", async (ctx) => {
+    const body = await readJson(ctx.req);
+    const { key, chat } = (body.chat && typeof body.chat === "object" ? body.chat : {}) as Record<string, unknown>;
+    const token = typeof key === "string" && typeof chat === "string" ? manager.chats?.token?.(key, chat) : undefined;
+    const signed = ctx.req.headers["x-aitrack-chat"];
+    if (!token || !tokenMatches(chatSigns(token, String(ctx.req.headers["x-aitrack-proof"])), typeof signed === "string" ? signed : undefined)) return void (await actions().stranger(body.action));
+    send(ctx.res, 200, await actions().do({ key: key as string, chat: chat as string }, String(body.action ?? ""), (body.args && typeof body.args === "object" ? body.args : {}) as Record<string, unknown>));
   }, "key");
 
   // Everybody on this computer can connect, and nobody may take all the room. When it is full, the oldest
