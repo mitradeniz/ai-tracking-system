@@ -99,7 +99,13 @@ const UI_EVENT_TYPES = new Set(["dispatched", "started", "progress", "blocked", 
 export interface ChatFiles {
   tell: string;
   keyFile: string;
+  /** What a chat the tracker starts shows that it is this one (control.ts). */
+  token?: (project: string, chat: string) => string;
 }
+
+/** The variable with it, for the program of that chat only: the project's key here and the token. */
+export const chatTokenEnv = (chats: ChatFiles | undefined, project: string, chat: string): { AITRACK_CHAT_TOKEN?: string } =>
+  chats?.token ? { AITRACK_CHAT_TOKEN: `${project}.${chats.token(project, chat)}` } : {};
 
 /** A task with this status is with a chat. */
 const isBusy = (status: string | undefined) => status === "dispatched" || status === "in_progress" || status === "blocked" || status === "review";

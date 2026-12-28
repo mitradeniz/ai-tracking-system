@@ -124,6 +124,38 @@ ssh other-mac '~/.aitrack/tell look'          # another of your computers, if yo
 
 It answers in JSON and **changes nothing**. `--check` asks your computers what *Set up cowork* asks them; it does not count for your approval there. The answer names files and folders on your computer, projects, chats, devices and why tasks are stuck, so it does not belong in a public place. It never has keys, codes, accounts, conversations or a chat's own command and arguments; of those it says only that there are some. The chats' instructions name the command.
 
+#### Doing things in the app
+
+A chat that the app started can also set up projects for you, where you allow it (*Settings → What chats do in the app*, or the list of projects on the hub):
+
+```bash
+~/.aitrack/tell do list                                                   # what it may do, and in which projects
+~/.aitrack/tell do open      --project <id on the hub> --folder <path>    # open a project of the hub here
+~/.aitrack/tell do folder    --project <id> --folder <path>               # choose the code folder
+~/.aitrack/tell do add-chat  --project <id> --name <name> [--tool claude] [--role <words>]
+~/.aitrack/tell do set-chat  --project <id> --chat <id> [--tool <program>] [--model <m>] [--effort <e>] [--session keep|perTask]
+~/.aitrack/tell do cowork    --project <id> [--changes '[{"id":"T1","allowedPaths":["src/"]}]']   # you click
+~/.aitrack/tell do dispatch  --project <id> --auto on|off                                         # you click
+~/.aitrack/tell do remove    --project <id>                                                       # off the list; you click
+```
+
+`--why <words>` is shown to you with each of them.
+
+| | |
+| --- | --- |
+| Without asking, in a project you allowed | `open`, `folder`, `add-chat`, `set-chat` |
+| Prepared by the chat, done when you click *Approve* | `cowork`, `dispatch`, `remove`; also `open` and `folder` when the chat itself may not write in that folder |
+| Yours alone: the command does not have it, and the app refuses it | approving, trusting or revoking devices, the main computer, access limits, sign-ins, removing something from the hub, what chats may do |
+
+- **The permission** is for one project, and any chat the app started may use it, also a chat of another project. Only you give it and take it back. It belongs to the project's file, or to its id on the hub while it is not open here, so a chat that gives its own project another id gains nothing. It ends when the project leaves the list or its file moves.
+- **No chat gets more access this way.** A new chat starts as you set new chats to start, but with nothing that the chat which adds it does not have itself. Access, plan approval, network, allowed steps, folders, windows and command lines cannot be set at all, a chat that has a program keeps it, and settings you locked stay.
+- **The code folder** has to be in a git repository, and not your home folder or the app's data. A chat chooses without asking only a folder it may write in itself: one it was started in or that you gave it, or any with full access.
+- **What waits for you** stands above the board. A chat that asks again replaces its request, and a click on the old one does nothing. After a *No* the same is not asked again for an hour.
+- **Everything is written down**, also what was refused: when, which chat, in which project. It is kept in `chat-actions.json` in the app's data folder. All chats together can do or ask for 60 things in an hour.
+- **Which chat it is** the app knows by a token it gives the program it starts. A session you opened by hand, or one from before the update, has none and cannot do this. The token is not sent: the message carries a proof made with it.
+
+What this does not stop: a chat with full access, or one that may run any command without asking, works as you. It could read another chat's token or the app's own key.
+
 ### 2. The `aitrack-report` CLI
 
 A zero-dependency Node.js script in this repository (`packages/reporter/bin/aitrack-report.mjs`, Node 18+). It tells the tracker the way `tell` does and, if that fails, writes the inbox file for you:

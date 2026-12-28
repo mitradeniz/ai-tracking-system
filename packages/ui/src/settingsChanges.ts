@@ -28,7 +28,7 @@ const CHATS: Record<string, Key> = {
   "the manager when the person asks": "mgr_chats_asked",
   "the manager, also on its own when the work needs it": "mgr_chats_auto",
 };
-const ACCESS: Record<string, Key> = { readonly: "run_access_readonly", edit: "chg_access_edit", full: "run_access_full" };
+export const ACCESS: Record<string, Key> = { readonly: "run_access_readonly", edit: "chg_access_edit", full: "run_access_full" };
 const EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
 const LOCKS = new Set(["model", "effort", "access", "steps", "terminal", "session"]);
 
@@ -47,7 +47,8 @@ function ofProject(text: string, t: T): string | undefined {
   return undefined;
 }
 
-function ofChat(text: string, t: T): string | undefined {
+/** One setting of a chat; undefined: not one there are words for. */
+export function chatChange(text: string, t: T): string | undefined {
   if (text === "a new conversation for each task") return `${t("run_session")}: ${t("run_session_perTask")}`;
   if (text === "one conversation for its tasks") return `${t("run_session")}: ${t("run_session_keep")}`;
   if (text === "runs in a Terminal window") return t("chg_inWindow");
@@ -76,5 +77,5 @@ export function shownChange(text: string, t: T): ShownChange {
   const project = ofProject(plain, t);
   if (project) return { what: project, phone };
   const m = /^([A-Za-z0-9][A-Za-z0-9._-]{0,79}): (.+)$/s.exec(plain);
-  return m ? { chat: m[1]!, what: ofChat(m[2]!, t) ?? m[2]!, phone } : { what: plain, phone };
+  return m ? { chat: m[1]!, what: chatChange(m[2]!, t) ?? m[2]!, phone } : { what: plain, phone };
 }

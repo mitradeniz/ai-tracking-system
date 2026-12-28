@@ -4,6 +4,8 @@ import { api, ApiError, type Activity, type ProjectDetail, type ProjectSummary, 
 
 /** Live run output, for components that show a run's log. */
 export const RUNLOG_EVENT = "aitrack:runlog";
+/** A chat did or asked something in the app, or the connection is there again and it may have. */
+export const CHAT_ACTIONS_EVENT = "aitrack:chatactions";
 
 /**
  * Projects and the selected project's detail, kept live through server-sent events with a slow
@@ -112,6 +114,7 @@ export function useTracker(selected: string | null, onActivity?: (a: Activity) =
     };
     const close = openStream(
       (name, data) => {
+        if (name === "hello" || name === "chatactions") window.dispatchEvent(new Event(CHAT_ACTIONS_EVENT));
         if (name === "hello") setLive(true);
         else if (name === "changed") soon();
         else if (name === "run" || name === "runners") runnersSoon();

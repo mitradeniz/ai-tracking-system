@@ -4739,6 +4739,15 @@ details.advanced[open] {
   white-space: nowrap;
 }
 
+.chat-requests {
+  padding: 0;
+  list-style: none;
+}
+.chat-request .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .proposals-icon {
   color: var(--review);
   font-weight: 600;

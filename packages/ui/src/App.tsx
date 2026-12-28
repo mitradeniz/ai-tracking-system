@@ -5,6 +5,7 @@ import { AddProjectDialog, AgentDialog, ExportDialog, PasteDialog } from "./comp
 import { Menu, type MenuItem } from "./components/Menu.tsx";
 import { NewProjectWizard, PlanWithAIDialog } from "./components/NewProject.tsx";
 import { CoworkDialog } from "./components/Cowork.tsx";
+import { ChatActionsDialog, ChatRequestsStrip, useChatActions } from "./components/ChatActions.tsx";
 import { CodeFolderBanner, ProjectList, ProjectSettingsDialog, RemoveProjectDialog } from "./components/Projects.tsx";
 import { AutoDispatch, RunnerDialog } from "./components/Runners.tsx";
 import { ManagerDialog, ManagerSwitch } from "./components/Manager.tsx";
@@ -81,6 +82,7 @@ export function App() {
     | "manager"
     | "planChanges"
     | "hubProjects"
+    | "chatActions"
     | "computers"
     | "cowork"
     | "projectInfo"
@@ -133,6 +135,8 @@ export function App() {
   const { projects, cloud, loaded, locked, detail, live, refresh, runners } = useTracker(selected, onActivity, (m) => toast(localError(m, t), "failed"));
   // Every project a manager runs, for the tabs of the eye on the board (the desktop app's eye window keeps its own).
   const eyeProjects = useEyeOverview(projects, t, !eyeWindow);
+
+  const [chatActions, setChatActions] = useChatActions();
 
   const updates = useUpdates((kind, p) =>
     toast(kind === "done" ? t("upd_done", { to: p.to ?? "" }) : t("upd_failed", { message: p.message ?? "" }), kind === "done" ? "done" : "failed"),
@@ -587,6 +591,7 @@ export function App() {
                     onError={(m) => toast(localError(m, t), "failed")}
                   />
                 )}
+                <ChatRequestsStrip view={chatActions} onOpen={() => setDialog("chatActions")} />
                 {model && <ProposalsStrip model={model} onOpen={() => setDialog("proposals")} />}
                 {model && noTasks && (
                   <div className="empty-plan">
@@ -808,8 +813,10 @@ export function App() {
             setTouring(true);
           }}
           onCloud={() => setDialog("cloud")}
+          onChatActions={() => setDialog("chatActions")}
         />
       )}
+      {dialog === "chatActions" && <ChatActionsDialog view={chatActions} projects={projects} onView={setChatActions} onClose={() => setDialog(null)} onInfo={(m) => toast(m, "done")} />}
       {dialog === "cloud" && <CloudDialog onClose={() => setDialog(null)} onInfo={(m) => toast(m, "done")} onProjects={() => setDialog("hubProjects")} onComputers={() => setDialog("computers")} />}
       {dialog === "computers" && <ComputersDialog onClose={() => setDialog(null)} onCloud={() => setDialog("cloud")} />}
       {dialog === "hubProjects" && (

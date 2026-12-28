@@ -12,7 +12,7 @@ import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, atItsLimit, handsToManager, hel
 import type { Here } from "../cloud/here.ts";
 import type { Wish } from "../cloud/offers.ts";
 import { NotTakenError } from "../cloud/tasks.ts";
-import { HttpError, type ProjectManager } from "../manager.ts";
+import { chatTokenEnv, HttpError, type ProjectManager } from "../manager.ts";
 import { agentPath, claudeHasAutoMode, codexHasProfiles, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
 import { NotAllowed, type ControlNote, type TerminalControl } from "./control.ts";
@@ -538,7 +538,7 @@ export function runnerPreamble(taskId: string, runner: ChatRunner, language = "E
       ? `You were started by AI Tracking System for task ${taskId}, in a Terminal window: the person can watch this session and answer you here, and the tracker reads your final message. Computer use may be available in this session: use it for what needs the screen (native apps, simulators, GUI-only tools), and the shell, MCP servers or the browser for the rest.`
       : `You were started by AI Tracking System for task ${taskId}. Nobody watches this session live: a person reads your final message in the tracker and can reply to it.`,
     `- Reporting: skip the report command and the report files described below. Just end your final message with the aitrack-report block; the tracker reads it from your output.`,
-    `- Solve what you can yourself before asking. Find missing facts with read-only commands (the folders, git, this computer, running services). When a choice is low-risk and easy to undo, take the sensible option, say so in the summary and carry on.${tell ? ` How this app itself is set up, here or on another computer you reach over ssh (hub, open projects, chats): ${shq(tell)} look.` : ""}`,
+    `- Solve what you can yourself before asking. Find missing facts with read-only commands (the folders, git, this computer, running services). When a choice is low-risk and easy to undo, take the sensible option, say so in the summary and carry on.${tell ? ` How this app itself is set up, here or on another computer you reach over ssh (hub, open projects, chats): ${shq(tell)} look. What you may set up in it for the person: ${shq(tell)} do list.` : ""}`,
     `- When you wait for something you started that runs by itself (a CI gate, a build, a deploy, a long test run), do not stop to ask whether to wait: wait for it with a monitor or a background command that tells you when it ends, and go on then. If your turn ends while it still runs, end with an aitrack-report of status "progress" whose summary starts with "Watching:" and says what you wait for: the task stays in progress instead of waiting for a reply.`,
     `- If, while you watch something like that, you also need an approval or a decision now (a green pull request to merge, a choice between options), do not wait for the watch to end to ask: keep the "progress" report whose summary starts with "Watching:", and add the question as one "needs-you" issue with "choices", your recommendation first. Whoever answers writes into this session, and the watch goes on.`,
     `- Do not stop for something another chat will provide (images, a reference pack, an API that is not merged) or a check that cannot run here: use a placeholder or a mock, finish the task, and list the rest under "followUps" with the task it needs in "after". They become proposed tasks.`,
@@ -1240,6 +1240,12 @@ export class RunManager extends EventEmitter {
   // ---- runs -------------------------------------------------------------------------------------
 
   /** Whether a chat has a run going on. */
+  /** The folders a chat works in now: where its program was started, and those the person added for it. None when it does not run. */
+  foldersOf(key: string, agentId: string): string[] {
+    const at = [this.activeFor(key, agentId)?.workdir, this.terminals.of(key, agentId)?.workdir].filter((d) => d !== undefined);
+    return at.length ? [...at, ...splitDirs(this.store.chat(key, agentId).extraDirs), ...splitDirs(this.store.project(key).extraDirs)] : [];
+  }
+
   isBusy(key: string, agentId: string): boolean {
     return Boolean(this.activeFor(key, agentId)) || Boolean(this.terminals.of(key, agentId)?.busy);
   }
@@ -1792,6 +1798,7 @@ export class RunManager extends EventEmitter {
       TERM: process.env.TERM && process.env.TERM !== "dumb" ? process.env.TERM : "xterm-256color",
       AITRACK_SERVER: this.manager.serverUrl,
       ...(this.manager.chats && { AITRACK_CHAT_KEY_FILE: this.manager.chats.keyFile }),
+      ...chatTokenEnv(this.manager.chats, key, agent),
       AITRACK_PROJECT: ctxProject,
       AITRACK_CHAT: agent,
       AITRACK_TASK: task,
@@ -1934,8 +1941,8 @@ export class RunManager extends EventEmitter {
   }
 
   /**
-   * Opens a run in a Terminal window instead of running it here. The launcher holds no secret; the
-   * prompt goes in a file of its own that only this user can read, which the launcher deletes once
+   * Opens a run in a Terminal window instead of running it here. The launcher holds no key, only what
+   * this chat shows that it is itself (chatToken), and deletes itself; the prompt goes in a file of its own that only this user can read, which the launcher deletes once
    * read. From then on the session is the person's: the board follows it through hooks.
    */
   private async handToTerminal(
@@ -1961,7 +1968,7 @@ export class RunManager extends EventEmitter {
           args: invocation.args,
           promptFile,
           path: input.path,
-          env: { AITRACK_SERVER: this.manager.serverUrl, ...(this.manager.chats && { AITRACK_CHAT_KEY_FILE: this.manager.chats.keyFile }), AITRACK_PROJECT: input.project, AITRACK_CHAT: run.agent, AITRACK_TASK: run.task },
+          env: { AITRACK_SERVER: this.manager.serverUrl, ...(this.manager.chats && { AITRACK_CHAT_KEY_FILE: this.manager.chats.keyFile }), ...chatTokenEnv(this.manager.chats, run.key, run.agent), AITRACK_PROJECT: input.project, AITRACK_CHAT: run.agent, AITRACK_TASK: run.task },
           title: `${run.agent} · task ${run.task}`,
           pidFile: run.pidFile,
           relay: { script: relay, ctl: this.terminals.ctl(run.id) },

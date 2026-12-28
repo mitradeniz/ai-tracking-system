@@ -91,6 +91,15 @@ export async function ensureChatKey(dataDir: string): Promise<string> {
   return key;
 }
 
+/**
+ * What a chat shows that it is this chat, for what it does in the app (chat-actions.ts): the chats' key is the same for
+ * all of them. It is made from the app's key, given to the program the tracker starts and to nobody else, and it is not
+ * sent either: a message carries a proof made with it (`chatSigns`), for that message on that connection.
+ */
+export const chatToken = (appKey: string, project: string, chat: string): string => made(appKey, "aitrack chat", project, chat);
+/** "sent": the proof of the chats' key that the message carries. */
+export const chatSigns = (token: string, sent: string): string => made(token, "aitrack chat acts", sent);
+
 const sha = (data: Buffer | string): string => createHash("sha256").update(data).digest("hex");
 const madeForChats = (key: string, what: string, ...from: string[]): string => made(key, `aitrack chats: ${what}`, ...from);
 

@@ -605,6 +605,46 @@ export interface Activity {
   event: TrackEvent;
 }
 
+/** What chats may do in the app for the person (packages/server/src/chat-actions.ts). */
+export interface ActionBy {
+  key: string;
+  chat: string;
+  name: string;
+  project: string;
+}
+export interface ActionTarget {
+  name: string;
+  key?: string;
+  hub?: string;
+  file?: string;
+}
+/** A chat prepared it; it happens when the person approves. */
+export interface ActionRequest {
+  id: string;
+  at: string;
+  by: ActionBy;
+  action: string;
+  target: ActionTarget;
+  args: { folder?: string; auto?: "on" | "off"; changes?: SplitChange[] };
+  why?: string;
+}
+export interface ActionLogEntry {
+  at: string;
+  outcome: "done" | "asked" | "approved" | "declined" | "refused" | "failed" | "allowed" | "withdrawn";
+  action?: string;
+  by?: ActionBy;
+  target?: ActionTarget;
+  detail?: string;
+  why?: string;
+  times?: number;
+}
+export interface ActionsView {
+  /** The projects where the person allows it: by their key here, or by their id on the hub when they are not open here. */
+  allowed: { projects: string[]; hub: string[] };
+  requests: ActionRequest[];
+  log: ActionLogEntry[];
+}
+
 /** A project on the hub that is not on this computer; "why": it cannot be opened here, and for what reason. */
 export interface HubProject {
   id: string;
@@ -886,6 +926,9 @@ export const api = {
   projectInfo: (key: string) => request<ProjectInfoState>("GET", `/api/projects/${enc(key)}/project-info`),
   updateProjectInfo: (key: string) => request<ProjectInfoState>("POST", `/api/projects/${enc(key)}/project-info/update`, {}),
   /** The projects on the hub that are not on this computer. */
+  chatActions: () => request<ActionsView>("GET", "/api/chat-actions"),
+  allowChats: (where: { key: string } | { hub: string }, allow: boolean) => request<ActionsView>("POST", "/api/chat-actions/allow", { ...where, allow }),
+  decideChatRequest: (id: string, approve: boolean) => request<ActionsView>("POST", `/api/chat-actions/requests/${enc(id)}`, { approve }),
   hubProjects: () => request<{ projects: HubProject[] }>("GET", "/api/cloud/projects").then((r) => r.projects),
   openHubProject: (id: string, folder: string) => request<ProjectSummary>("POST", "/api/cloud/projects/open", { id, folder }),
   /** Deletes one of them on the hub, for all devices. */
