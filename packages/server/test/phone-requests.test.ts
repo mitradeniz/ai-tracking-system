@@ -45,10 +45,10 @@ describe("a request on the phone", () => {
       { action: "folder", args: { folder: `${HOME}/a  b` } },
       { action: "folder", args: { folder: `/x/${"a".repeat(REQUEST_LIMITS.folder)}` } },
       { by: { ...REQUEST.by, name: "sk-0123456789abcdefghij" } },
-      { target: { ...REQUEST.target, name: "/Users/x/Shop" } },
+      { target: { ...REQUEST.target, name: `${HOME}/Shop` } },
       { action: "cowork", args: { changes: long(REQUEST_LIMITS.changes + 1) } },
       { action: "cowork", args: { changes: [{ id: "X", allowedPaths: Array.from({ length: REQUEST_LIMITS.lines + 1 }, () => "a") }] } },
-      { action: "cowork", args: { changes: [{ id: "X", allowedPaths: ["/Users/x/secret"] }] } },
+      { action: "cowork", args: { changes: [{ id: "X", allowedPaths: [`${HOME}/secret`] }] } },
       { action: "cowork", args: { changes: [{ id: "X", allowedPaths: Array.from({ length: 90 }, (_, i) => `${i}${"ş".repeat(290)}`) }] } },
     ];
     for (const r of cut) {
