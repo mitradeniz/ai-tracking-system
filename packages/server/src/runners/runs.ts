@@ -1203,6 +1203,7 @@ export class RunManager extends EventEmitter {
    * template it only gets its CLI. Returns its run settings, or null when nothing was set.
    */
   async startNewChat(key: string, agentId: string, tool?: string): Promise<ChatRunner | null> {
+    this.manager.context(key);
     const template = this.store.templateFor(key);
     const patch = template ? fromTemplate(template, tool) : tool && PROVIDER_INFO[tool as ProviderId] ? { provider: tool as ProviderId } : null;
     if (!patch) return null;

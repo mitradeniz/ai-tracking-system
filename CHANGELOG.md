@@ -79,6 +79,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - **What lies in a project's folder can no longer make the app touch files outside it.** The inbox for report files is always inside the project's repository, no link is followed, and files that were read are put away as `<name>.json.txt`. A chat with limited access gets a shared git folder only when that folder names the chat's folder too. **Update before you open a project somebody else made.**
 - Project info: a workflow file of more than 64 KB is named and not read, so that a very long one does not hold up the app.
 - The app's window is refused every permission it does not need, also those that are only looked up.
+- Run settings are kept so that a project, chat or task named like something of JavaScript's own (`__proto__`, `constructor`) is a name like any other. No way to misuse it was found; the file stays as it is. Starting a chat in a project the app does not know is refused, as everything else there is.
 
 ### Fixed
 
