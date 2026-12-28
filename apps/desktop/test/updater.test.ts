@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -273,7 +273,7 @@ printf '{"state":"done","message":"Installed %s","at":"2026-01-01T00:00:00Z","fr
     s.publish("second");
     const functions = path.join(s.root, "functions.sh");
     // Nothing of this may reach the computer the test runs on: every command that builds or installs is a stand-in.
-    const none = "uname() { echo Darwin; }\nnode() { echo 22.12.0; }\n" + ["npx", "ditto", "codesign", "osascript", "pgrep", "open", "xattr", "hdiutil", "find", "rm"].map((c) => `${c}() { exit 99; }\n`).join("");
+    const none = "uname() { echo Darwin; }\nnode() { echo 22.12.0; }\n" + ["npx", "ditto", "codesign", "osascript", "ps", "open", "xattr", "hdiutil", "find", "rm"].map((c) => `${c}() { exit 99; }\n`).join("");
     const stops: [string, string][] = [
       ["return 1", "Installation stopped because a step failed (see the messages above)."],
       ["kill -TERM $$", "The installation stopped before it was done."],
@@ -317,11 +317,17 @@ printf '{"state":"done","message":"Installed %s","at":"2026-01-01T00:00:00Z","fr
       s.publish("installer");
       const functions = path.join(s.root, "functions.sh");
       const log = path.join(s.root, "log");
-      const go = (more = "", script = "install-macos.command") => {
+      const target = path.join(applications, NAME);
+      /** The app that runs, as `ps` tells it: the old one goes on for so many looks after it was asked to quit. */
+      const state = (name: string) => path.join(s.root, name);
+      const go = (more = "", script = "install-macos.command", { looks = 1, prepare = (_app: string) => {} } = {}) => {
         rmSync(path.join(s.app, "apps"), { recursive: true, force: true });
         mkdirSync(path.join(s.app, "apps/desktop"), { recursive: true });
         makeApp(path.join(s.root, "built.app"), "new");
-        writeFileSync(log, "");
+        prepare(path.join(s.root, "built.app"));
+        for (const f of [log, state("slept")]) writeFileSync(f, "");
+        for (const f of ["old-runs", "new-runs", "asked"]) rmSync(state(f), { force: true });
+        if (existsSync(target)) writeFileSync(state("old-runs"), `${looks}\n`);
         writeFileSync(functions, `
 uname() { echo Darwin; }
 node() { echo 22.12.0; }
@@ -330,19 +336,32 @@ npx() { mkdir -p release/mac && mv "${path.join(s.root, "built.app")}" "release/
 ditto() { cp -R "$1" "$2"; }
 xattr() { :; }
 codesign() { :; }
-pgrep() { return 0; }
-osascript() { echo quit >>"${log}"; }
-sleep() { :; }
-open() { echo "open $1" >>"${log}"; }
+ps() {
+  if [ -e "${state("old-runs")}" ]; then
+    local left="$(cat "${state("old-runs")}")"
+    if [ "$left" -gt 0 ]; then
+      echo "${target}/Contents/MacOS/AI Tracking System"
+      if [ -e "${state("asked")}" ]; then echo $((left - 1)) >"${state("old-runs")}"; fi
+    else
+      echo ended >>"${log}"
+      command rm "${state("old-runs")}"
+    fi
+  fi
+  if [ -e "${state("new-runs")}" ]; then echo "${target}/Contents/MacOS/AI Tracking System"; fi
+}
+osascript() { echo quit >>"${log}"; : >"${state("asked")}"; }
+sleep() { echo "$1" >>"${state("slept")}"; command sleep 0.01; }
+# As the app does: a second one ends at once while the first is there.
+open() { echo "open $1" >>"${log}"; [ -e "${state("old-runs")}" ] || : >"${state("new-runs")}"; }
 ${more}`);
         writeFileSync(path.join(s.data, "update-status.json"), "{}");
         const r = s.run(script, { BASH_ENV: functions });
         rmSync(path.join(s.root, "built.app"), { recursive: true, force: true });
         return r;
       };
-      const target = path.join(applications, NAME);
       const start = () => execFileSync(path.join(target, "Contents/MacOS/app"), { encoding: "utf8" });
-      return { ...s, applications, target, go, start, there: () => readdirSync(applications).sort(), log: () => readFileSync(log, "utf8").trim().split("\n").filter(Boolean) };
+      const slept = () => readFileSync(state("slept"), "utf8").split("\n").reduce((sum, n) => sum + Number(n), 0);
+      return { ...s, applications, target, go, start, state, slept, there: () => readdirSync(applications).sort(), log: () => readFileSync(log, "utf8").trim().split("\n").filter(Boolean) };
     }
 
     it("leaves only the new app, also through the updater and the first time", WITH_GIT, () => {
@@ -359,8 +378,8 @@ ${more}`);
       expect(r.status, r.stderr).toBe(0);
       expect([s.there(), s.start()]).toEqual([[NAME], "new"]);
       expect(existsSync(path.join(s.target, "Contents/Resources/only-in-the-old-one"))).toBe(false);
-      expect(s.log()).toEqual(["quit", `open ${s.target}`]);
-      expect(s.status()).toMatchObject({ state: "done" });
+      expect(s.log()).toEqual(["quit", "ended", `open ${s.target}`]);
+      expect(s.status()).toEqual(expect.objectContaining({ state: "done", message: `Installed ${s.head()}` }));
       expect(installedCommit(s.data)).toBe(s.head());
     });
 
@@ -376,7 +395,7 @@ ${more}`);
         [`ditto() { ${half}; kill -HUP $$; }`, false, /stopped before it was done/],
         ["codesign() { echo refused >&2; return 1; }", false, /could not be signed/],
         ["codesign() { kill -TERM $$; }", false, /stopped before it was done/],
-        ["sleep() { kill -INT $$; }", true, /stopped before it was done/],
+        [`sleep() { until [ -e "${s.state("asked")}" ]; do command sleep 0.01; done; kill -INT $$; }`, true, /stopped before it was done/],
         // The old one is aside already, and the new one does not get into its place.
         [`mv() { case "$1" in *.new.app) return 1 ;; esac; command mv "$@"; }`, true, /a step failed/],
         [`mv() { command mv "$@"; case "$2" in *.old.app) kill -TERM $$ ;; esac; }`, true, /stopped before it was done/],
@@ -385,8 +404,113 @@ ${more}`);
         const r = s.go(how);
         expect(r.status, how).not.toBe(0);
         expect([s.there(), s.start()], how).toEqual([[NAME], "old"]);
-        expect(s.log(), how).toEqual(quit ? ["quit"] : []);
+        expect(s.log().filter((l) => l !== "ended"), how).toEqual(quit ? ["quit"] : []);
         expect(s.status(), how).toMatchObject({ state: "failed", message: expect.stringMatching(message) });
+      }
+    });
+
+    /** Notes when the old app is moved away. */
+    const SWAP = (log: string) => `mv() { case "$2" in *.old.app) echo swap >>"${log}" ;; esac; command mv "$@"; }`;
+
+    it("waits for an old app that takes its time to quit, and only then replaces and opens", WITH_GIT, () => {
+      const s = installer();
+      git(s.app, "pull", "-q", "--ff-only");
+      makeApp(s.target, "old");
+      const r = s.go(SWAP(s.state("log")), undefined, { looks: 60 });
+      expect(r.status, r.stderr).toBe(0);
+      // Half a second between two looks: some 30 seconds.
+      expect(s.slept()).toBeGreaterThan(25);
+      expect(s.log()).toEqual(["quit", "ended", "swap", `open ${s.target}`]);
+      expect([s.there(), s.start()]).toEqual([[NAME], "new"]);
+      expect(s.status()).toMatchObject({ state: "done", message: `Installed ${s.head()}` });
+    });
+
+    it("gives up on an app that does not quit: it is not killed, nothing is replaced, and it says so", WITH_GIT, () => {
+      const s = installer();
+      git(s.app, "pull", "-q", "--ff-only");
+      makeApp(s.target, "old");
+      s.install("0123456");
+      const r = s.go('kill() { echo "kill $*" >>"$HOME/kills"; }', undefined, { looks: 1_000_000 });
+      expect(r.status).toBe(1);
+      expect(s.slept()).toBe(60);
+      expect(s.log()).toEqual(["quit"]);
+      expect(existsSync(path.join(s.home, "kills"))).toBe(false);
+      expect([s.there(), s.start()]).toEqual([[NAME], "old"]);
+      expect(s.status()).toMatchObject({ state: "failed", message: expect.stringMatching(/did not quit within 60 seconds, so the new version was not installed\. Quit it yourself/) });
+      // The next update offers it again.
+      expect(installedCommit(s.data)).toBe("0123456");
+    });
+
+    it("opens again when the app did not start or ended at once, three times at most", WITH_GIT, () => {
+      const s = installer();
+      git(s.app, "pull", "-q", "--ff-only");
+      makeApp(s.target, "old");
+      const nth = (n: number, other: string) => `open() { echo "open $1" >>"${s.state("log")}"; if [ "$(grep -c open "${s.state("log")}")" -ge ${n} ]; then : >"${s.state("new-runs")}"; else ${other}; fi; }`;
+      const opens = () => s.log().filter((l) => l === `open ${s.target}`).length;
+      // Nothing came of it, or macOS refused it.
+      for (const other of [":", "return 1"]) {
+        const r = s.go(nth(2, other));
+        expect([r.status, opens()], r.stderr).toEqual([0, 2]);
+        expect(s.status()).toMatchObject({ state: "done", message: `Installed ${s.head()}` });
+      }
+      // It was there, and gone a moment later.
+      const gone = `sleep() { echo "$1" >>"${s.state("slept")}"; if [ "$1" = 5 ] && [ "$(grep -c open "${s.state("log")}")" -lt 3 ]; then command rm "${s.state("new-runs")}"; fi; }`;
+      expect([s.go(gone).status, opens()]).toEqual([0, 3]);
+      expect(s.status()).toMatchObject({ state: "done", message: `Installed ${s.head()}` });
+      // Never: it is installed, and has to be opened by hand.
+      const never = s.go(nth(99, ":"));
+      expect([never.status, opens()]).toEqual([0, 3]);
+      expect(s.slept()).toBeLessThan(60);
+      expect([s.there(), s.start()]).toEqual([[NAME], "new"]);
+      expect(installedCommit(s.data)).toBe(s.head());
+      expect(s.status()).toMatchObject({ state: "done", message: `Installed ${s.head()}. The app did not open by itself: open it from ${s.applications}.` });
+      expect(never.stdout).toContain("it did not open by itself. Open it from there");
+      expect(never.stdout).not.toContain("Done.");
+    });
+
+    it.skipIf(process.platform !== "darwin")("waits for the installed app only, with real processes: not for another copy, nor for a command that names it", WITH_GIT, () => {
+      const s = installer();
+      git(s.app, "pull", "-q", "--ff-only");
+      // A program that runs for a while, under the app's own name.
+      const program = (app: string) => path.join(app, "Contents/MacOS/AI Tracking System");
+      const runs = (app: string) => symlinkSync("/bin/sleep", program(app));
+      const started: number[] = [];
+      const background = (command: string, ...args: string[]) => {
+        const pid = Number(execFileSync("/bin/bash", ["-c", '"$@" >/dev/null 2>&1 & echo $!', "x", command, ...args], { encoding: "utf8" }));
+        started.push(pid);
+        return pid;
+      };
+      const alive = (pid: number) => {
+        try {
+          return process.kill(pid, 0);
+        } catch {
+          return false;
+        }
+      };
+      const other = path.join(s.root, "elsewhere", NAME);
+      for (const app of [s.target, other]) {
+        makeApp(app, "old");
+        runs(app);
+      }
+      try {
+        const [old, copy, words] = [background(program(s.target), "60"), background(program(other), "60"), background("/bin/bash", "-c", "sleep 60; :", program(s.target))];
+        // The old one needs three seconds to end; the new one starts as the app does, only when no other is there.
+        const r = s.go(`unset -f ps sleep
+osascript() { echo quit >>"${s.state("log")}"; sleep 3; kill ${old}; echo ended >>"${s.state("log")}"; }
+${SWAP(s.state("log"))}
+open() { echo "open $1" >>"${s.state("log")}"; if kill -0 ${old} 2>/dev/null; then return 0; fi; "$1/Contents/MacOS/AI Tracking System" 60 >/dev/null 2>&1 & echo $! >"${s.state("pid")}"; }`, undefined, { prepare: runs });
+        started.push(Number(readFileSync(s.state("pid"), "utf8")));
+        expect(r.status, r.stderr).toBe(0);
+        expect(s.log()).toEqual(["quit", "ended", "swap", `open ${s.target}`]);
+        expect(s.status()).toMatchObject({ state: "done", message: `Installed ${s.head()}` });
+        expect([old, copy, words, started[3]!].map(alive)).toEqual([false, true, true, true]);
+        // The other copy alone is no reason to ask anybody to quit.
+        process.kill(started[3]!);
+        rmSync(s.target, { recursive: true });
+        expect(s.go("unset -f ps").status).toBe(0);
+        expect(s.log().filter((l) => l === "quit")).toEqual([]);
+      } finally {
+        for (const pid of started) if (alive(pid)) process.kill(pid);
       }
     });
 
