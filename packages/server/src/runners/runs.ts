@@ -1,7 +1,7 @@
 import { tellFile } from "../tell.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { createWriteStream, existsSync, readFileSync, realpathSync, statSync, type WriteStream } from "node:fs";
+import { appendFileSync, createWriteStream, existsSync, readFileSync, realpathSync, statSync, type WriteStream } from "node:fs";
 import { mkdir, open as openFile, readdir, readFile, writeFile } from "node:fs/promises";
 import { EventEmitter } from "node:events";
 import { homedir } from "node:os";
@@ -24,7 +24,7 @@ import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
 import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ModelChoice, type ProviderId, type RunUsage } from "./providers.ts";
 import { gitCommonDir, gitRoot, gitWrites, withoutGit } from "../repo.ts";
 import { writePrivateAtomic } from "../store.ts";
-import { approves, fromTemplate, normalizeRunner, splitDirs, type Fact, type Later, type ProjectPatch, type ProjectRunners, type RunnerStore, type SessionUsage, type WithPerson } from "./store.ts";
+import { approves, fromTemplate, normalizeRunner, splitDirs, type Fact, type Later, type ProjectPatch, type ProjectRunners, type RunnerStore, type SessionUsage, type Unheard, type WithPerson } from "./store.ts";
 
 /** "terminal": handed to a Terminal window (an interactive Claude Code session the board follows through hooks). */
 export type RunState = "running" | "waiting" | "finished" | "failed" | "stopped" | "terminal";
@@ -299,8 +299,19 @@ const WINDOW_GONE = "Reply to go on (a new window continues the same conversatio
 export const OPENED_AGAIN = "Its session ended by itself while it was at work, and its window was still there: the tracker opened a new window on the same conversation";
 /** A chat's window is opened again by itself once in this time; the next time its task waits. */
 const OPEN_AGAIN_MS = 3600_000;
-const GO_ON_AGAIN =
-  "The session in your Terminal window ended by itself while you were at work on this task, and this is a new window on the same conversation. Go on where you stopped. What ran in that session, also in the background, has ended with it: look at what is done before you repeat a step. Report with the aitrack-report block when you are done or need something.";
+/** A task by its id and title, as a chat is told which one it is at work on: its conversation holds earlier ones too. */
+const named = (id: string, title: string) => `task ${id} (“${title}”)`;
+const goOnAgain = (task: string) =>
+  `The session in your Terminal window ended by itself while you were at work on ${task}, and this is a new window on the same conversation. Go on where you stopped. What ran in that session, also in the background, has ended with it: look at what is done before you repeat a step. Report on that task with the aitrack-report block when you are done or need something.`;
+/** Said before the text that a window ended before: what the chat did last is another task then. */
+const notReached = (task: string) =>
+  `This is a new Terminal window. The one before it ended by itself before the text below reached you, so nothing of it was done there. It is about ${task}, which you are at work on now, not about anything you finished before.`;
+/** Said on the task then. */
+const NOT_REACHED = "What it was sent had not reached the chat: its next window gets all of it again.";
+/** The note on a task whose chat reported on another one: the start of it tells one from another note. */
+const OTHER_REPORT = "Its last message reports on ";
+/** How long after that turn the chat is told: Claude Code has its input line back by then. */
+const REMIND_MS = 1_500;
 /** A window that ends sooner than this after it opened tells what it showed last. */
 const EARLY_END_MS = 120_000;
 /** How long after a window ended the next one opens, while Terminal closes the ended one. */
@@ -1439,7 +1450,11 @@ export class RunManager extends EventEmitter {
     // Saving mode (or a chat set to a session per task): the task's own conversation, or a new one.
     // Otherwise the chat's one conversation, where it remembers every earlier task.
     const ownSession = settings.saving === true || runner.session === "perTask";
-    const resume = ownSession ? this.store.taskSession(key, agent, taskId) : runner.session === "keep" ? runner.sessionId : undefined;
+    const lost = this.notHeard(key, taskId, agent);
+    const known = ownSession ? this.store.taskSession(key, agent, taskId) : runner.session === "keep" ? runner.sessionId : undefined;
+    const resume = lost?.fresh && lost.fresh === known ? undefined : known;
+    // Work on it began, unless all that was sent of it never got there.
+    const began = lost ? lost.began === true : (view.status === "blocked" || view.status === "failed") && view.runtime.agent === agent;
     const parts: string[] = [];
     // The chat's session prompt (shared context, protocol): given when a conversation starts, and
     // again to a conversation that goes on when it changed since (or the tracker has no record).
@@ -1475,7 +1490,7 @@ export class RunManager extends EventEmitter {
       );
     }
     // Sent again after it was stopped, failed or hit a limit: go on from where it got to.
-    else if ((view.status === "blocked" || view.status === "failed") && view.runtime.agent === agent) {
+    else if (began) {
       parts.push(
         resume
           ? `YOU ALREADY WORKED ON TASK ${taskId} IN THIS CONVERSATION and were interrupted. Continue where you stopped; do not redo the steps you finished.`
@@ -1488,7 +1503,7 @@ export class RunManager extends EventEmitter {
     await this.releaseTask(key, taskId, agent);
     const prompt = parts.join("\n\n---\n\n");
     const started = await this.spoken(key, taskId, extra ? options.person : undefined, extra ?? "", () =>
-      this.launch({ key, task: taskId, agent, runner, prompt, resume, kind: "task", auto: options.auto === true, sessionPrompt, retried: options.retried, extra, stops, told, room }),
+      this.launch({ key, task: taskId, agent, runner, prompt, resume, kind: "task", auto: options.auto === true, sessionPrompt, began, retried: options.retried, extra, stops, told, room }),
     );
     await this.began(key, taskId);
     return started;
@@ -1571,7 +1586,7 @@ export class RunManager extends EventEmitter {
    * "person": the words are the person's, and what the key they came with says of them. "option": the person
    * only picked one the chat gave, so the words are the chat's.
    */
-  async reply(key: string, agentId: string, message: string, taskId?: string, options: { extraTools?: string[]; auto?: boolean; person?: PersonKey; option?: boolean; room?: boolean } = {}): Promise<RunSummary> {
+  async reply(key: string, agentId: string, message: string, taskId?: string, options: { extraTools?: string[]; auto?: boolean; person?: PersonKey; option?: boolean; room?: boolean; reopens?: boolean } = {}): Promise<RunSummary> {
     // The person's own words, or the manager's: those are no command of the chat's CLI, in the background too.
     const text = options.person ? message.trim() : asRemoteMessage(message);
     if (!asMessage(text)) throw new HttpError(400, "The reply is empty.");
@@ -1588,14 +1603,20 @@ export class RunManager extends EventEmitter {
     const sameTask = last?.task === task && last.sessionId ? last.sessionId : undefined;
     // Saving mode: the task's own conversation; otherwise the chat's one conversation.
     const ownSession = this.store.project(key).saving === true || runner.session === "perTask";
-    const resume = (ownSession ? (this.store.taskSession(key, agentId, task) ?? sameTask) : sameTask) ?? runner.sessionId;
-    if (!resume) throw new HttpError(409, "There is no session to continue yet. Send the task first.");
+    const lost = this.notHeard(key, task, agentId);
+    const known = (ownSession ? (this.store.taskSession(key, agentId, task) ?? sameTask) : sameTask) ?? runner.sessionId;
+    // A conversation whose first text never got there does not exist: a new one begins.
+    const resume = lost?.fresh && lost.fresh === known ? undefined : known;
+    if (!resume && !lost) throw new HttpError(409, "There is no session to continue yet. Send the task first.");
     // Steps allowed for this one run (Claude Code rules), on top of the chat's own.
     const extra = runner.provider === "claude" ? (options.extraTools ?? []) : [];
     const forRun = extra.length ? { ...runner, allowedTools: [runner.allowedTools ?? "", ...extra].filter(Boolean).join("\n") } : runner;
     const stops = this.stops.get(key);
+    // What a window ended before goes along, whoever writes: the chat knows nothing of it yet.
+    const prompt = !lost ? text : options.reopens ? `${text}\n\n---\n\n${lost.text}` : `${lost.text}\n\n---\n\n${text}`;
+    const given = lost && options.reopens ? lost.text : prompt;
     const sent = await this.spoken(key, task, options.option && options.person === "everyday" ? undefined : options.person, text, () =>
-      this.launch({ key, task, agent: agentId, runner: forRun, prompt: text, resume, kind: "reply", auto: options.auto === true, person: options.person, extra: text, stops, room: options.room }),
+      this.launch({ key, task, agent: agentId, runner: forRun, prompt, given, lost, resume, kind: "reply", auto: options.auto === true, person: options.person, extra: text, stops, room: options.room }),
     );
     // The person wrote to the chat from the app: the task is theirs until they hand it back (which
     // they may do in the same words, "yöneticiye raporla").
@@ -1605,6 +1626,31 @@ export class RunManager extends EventEmitter {
       else await this.personTakes(key, task, agentId, "app");
     }
     return sent;
+  }
+
+  /**
+   * What a chat was sent for a task and never took: its window ended before, or the text could not be written into it.
+   * Nothing while the window that carries it is open: it gets there yet.
+   */
+  private notHeard(key: string, task: string, agent: string): Unheard | undefined {
+    const kept = this.store.unheard(key)[task];
+    if (kept?.agent !== agent) return undefined;
+    return this.terminals.of(key, agent)?.current === kept.run ? undefined : kept;
+  }
+
+  /** A turn goes on in a window: its chat has what was written there last. A text the person typed, or Claude Code's own, does not say that. */
+  private async heard(signal: HookSignal): Promise<void> {
+    if (!signal.sessionId || (signal.event !== "prompt" && signal.event !== "tool" && signal.event !== "stop")) return;
+    const w = this.terminals.list().find((x) => x.sessionId === signal.sessionId);
+    if (!w) return;
+    const said = signal.event === "prompt" ? (signal.message?.trim() ?? "") : "";
+    if (/^[/<]/.test(said) || (said && w.typed && !this.trackerTyped(w, said))) return;
+    const run = w.typed?.run ?? w.current;
+    for (const [task, kept] of Object.entries(this.store.unheard(w.key))) {
+      if (kept.agent !== w.agent || kept.run !== run) continue;
+      if (kept.prompt) await this.store.setSessionPrompt(w.key, w.agent, signal.sessionId, kept.prompt);
+      await this.store.setUnheard(w.key, task, null);
+    }
   }
 
   private async launch(input: {
@@ -1619,6 +1665,12 @@ export class RunManager extends EventEmitter {
     person?: PersonKey;
     /** Hash of the session prompt this run gives the conversation, to record once its session is known. */
     sessionPrompt?: string;
+    /** What of the prompt is given again when its window ends before the chat took it (all of it, unless said). */
+    given?: string;
+    /** What is in the prompt from a window that ended before. */
+    lost?: Unheard;
+    /** The chat had worked on the task before. */
+    began?: boolean;
     /** It starts over after the conversation it was to continue turned out to be gone. */
     retried?: boolean;
     /** The person's own words in it (their reply, or what they added to the task): given again if it starts over. */
@@ -1631,9 +1683,9 @@ export class RunManager extends EventEmitter {
   }): Promise<RunSummary> {
     const { key, task, agent, runner, prompt, resume, kind, auto, sessionPrompt } = input;
     // Once the session is known: the prompt it read, and the conversation this task has.
-    const readPrompt = (session: string | undefined) => {
+    const readPrompt = (session: string | undefined, hears = false) => {
       if (!session) return;
-      if (sessionPrompt) void this.store.setSessionPrompt(key, agent, session, sessionPrompt).catch(() => undefined);
+      if (sessionPrompt && !hears) void this.store.setSessionPrompt(key, agent, session, sessionPrompt).catch(() => undefined);
       void this.store.setTaskSession(key, agent, task, session).catch(() => undefined);
     };
     const ctx = this.manager.context(key);
@@ -1775,7 +1827,7 @@ export class RunManager extends EventEmitter {
       if (kind === "task") {
         await this.manager.addEvent(key, { type: "dispatched", task, agent, message: `${auto ? "Auto-sent" : "Sent"} to ${name} (${id}).` }, "runner");
       } else {
-        await this.manager.addEvent(key, { type: "started", task, agent, message: `${input.person === "everyday" ? PHONE_REPLY : REPLY_SENT}${clip(prompt, 300)}` }, "runner");
+        await this.manager.addEvent(key, { type: "started", task, agent, message: `${input.person === "everyday" ? PHONE_REPLY : REPLY_SENT}${clip(input.extra ?? prompt, 300)}` }, "runner");
       }
     } catch (e) {
       this.runs.delete(id);
@@ -1787,7 +1839,15 @@ export class RunManager extends EventEmitter {
     if (runner.session === "keep" && invocation.sessionId && invocation.sessionId !== runner.sessionId) {
       await this.store.setSession(key, agent, invocation.sessionId);
     }
-    readPrompt(run.sessionId);
+    // In a Terminal window its hooks say when the chat took the text. Until then it is kept: the window may end before.
+    const hears = invocation.interactive === true && this.manager.chats !== undefined;
+    readPrompt(run.sessionId, hears);
+    if (hears) {
+      const { lost } = input;
+      const hash = sessionPrompt ?? lost?.prompt;
+      const fresh = resume ? undefined : invocation.sessionId;
+      await this.store.setUnheard(key, task, { agent, run: id, text: input.given ?? prompt, ...(fresh && { fresh }), ...(hash && { prompt: hash }), ...((input.began ?? lost?.began) && { began: true }) });
+    } else await this.store.setUnheard(key, task, null);
 
     const ctxProject = ctx.project.project.id;
     const env: NodeJS.ProcessEnv = {
@@ -1977,7 +2037,7 @@ export class RunManager extends EventEmitter {
       );
       // Known before it opens: a message that comes while Terminal starts it goes to this window.
       opened = this.terminals.add({ run: run.id, key: run.key, agent: run.agent, task: run.task, sessionId: run.sessionId, workdir: run.workdir, dirs: input.dirs, openedAt: now(), app: input.app, ...(input.model && { asked: input.model }) });
-      opened.typed = { text: asMessage(input.prompt), at: Date.now() };
+      opened.typed = { text: asMessage(input.prompt), at: Date.now(), run: run.id };
       // Not while Terminal still closes the window that ended a moment ago.
       const wait = this.windowGap();
       if (wait > 0) {
@@ -2064,7 +2124,7 @@ export class RunManager extends EventEmitter {
   /** Writes a message (a reply, or the next task) into the chat's open Terminal window. */
   private async writeToWindow(run: Run, w: LiveWindow, prompt: string): Promise<void> {
     const typedBefore = w.typed;
-    w.typed = { text: asMessage(prompt), at: Date.now() };
+    w.typed = { text: asMessage(prompt), at: Date.now(), run: run.id };
     try {
       await this.terminals.paste(w, prompt);
     } catch (e) {
@@ -2381,6 +2441,7 @@ export class RunManager extends EventEmitter {
     let status: string | undefined;
     let asked = false;
     let again: "yes" | "no" | "twice" = "no";
+    let lost = false;
     try {
       const { board } = this.manager.context(w.key);
       const view = board.byId.get(w.task);
@@ -2390,6 +2451,7 @@ export class RunManager extends EventEmitter {
       // Meanwhile a message opened its next window, or its task went to another chat.
       if (w.endedAt !== undefined && (this.terminals.of(w.key, w.agent) || this.activeFor(w.key, w.agent) || !onIt)) return;
       const byItself = ended.stands && ended.code !== undefined && ended.code !== 0 && !w.endAsked && !this.held.has(`${w.key}:${w.agent}`);
+      lost = this.notHeard(w.key, w.task, w.agent) !== undefined;
       if (byItself && onIt && opensInTerminal(this.store.chat(w.key, w.agent))) {
         const since = Date.now() - OPEN_AGAIN_MS;
         const before = board.tasks.some((t) => t.runtime.history.some((e) => e.type === "note" && e.source === "runner" && e.agent === w.agent && e.message?.startsWith(OPENED_AGAIN) && Date.parse(e.ts) > since));
@@ -2407,6 +2469,7 @@ export class RunManager extends EventEmitter {
         : ended.stands
           ? `The session in its Terminal window ended while it was at work on it${ended.code !== undefined ? ` (Claude Code ended with code ${ended.code})` : ""}, before it reported.`
           : `Its Terminal window closed while it was at work on it, before it reported.`;
+    if (lost) how = `${NOT_REACHED} ${how}`;
     try {
       if (status === "dispatched" || status === "in_progress") {
         if (again === "yes") {
@@ -2432,7 +2495,8 @@ export class RunManager extends EventEmitter {
     // Stopped in this very moment: that has its say on the task.
     if (w.endAsked || w.closing || this.held.has(`${w.key}:${w.agent}`)) return;
     try {
-      await this.reply(w.key, w.agent, GO_ON_AGAIN, w.task, { auto: true });
+      const task = named(w.task, this.manager.context(w.key).board.byId.get(w.task)?.task.title ?? w.task);
+      await this.reply(w.key, w.agent, this.notHeard(w.key, w.task, w.agent) ? notReached(task) : goOnAgain(task), w.task, { auto: true, reopens: true });
     } catch (e) {
       // A message came first: it opened the window.
       if (this.closed || this.terminals.of(w.key, w.agent) || this.activeFor(w.key, w.agent)) return;
@@ -2637,6 +2701,14 @@ export class RunManager extends EventEmitter {
     const run = this.runs.get(w.current);
     if (!run) return;
     this.append(run, line);
+    // Its file is closed since the window has the session: written there too, to be read once the window is gone.
+    if (!run.file) {
+      try {
+        appendFileSync(path.join(this.runsDir, `${run.id}.log`), `${run.log.at(-1)!}\n`, { mode: 0o600 });
+      } catch {
+        // Known in memory until the app quits.
+      }
+    }
     this.flushLines();
   }
 
@@ -2982,6 +3054,7 @@ export class RunManager extends EventEmitter {
     // The conversation it was to continue is gone (another CLI's, or deleted) and nothing was done:
     // it starts again in a new conversation, once, instead of failing.
     let again = false;
+    let remind: (() => void) | undefined;
     try {
       if (!run.stopRequested && !outcome.ok && !run.fresh && !run.retried && !run.tools && !run.usage?.output && SESSION_GONE.test(outcome.error ?? "")) {
         run.state = "failed";
@@ -3035,11 +3108,15 @@ export class RunManager extends EventEmitter {
           await this.manager.recordReport({ ...report, agent: report.agent ?? agent, project: undefined, issues }, "runner", key);
         } else if (status === "dispatched" || status === "in_progress") {
           const unread = this.unreadReport(outcome.final ?? "");
-          await this.manager.addEvent(
-            key,
-            { type: "blocked", task, agent, reason: unread ? `${UNREAD_REPORT}${unread}` : "Waiting for your reply.", message: clip(outcome.final || "(no message)", 4000), issues: withDenied(undefined) },
-            "runner",
-          );
+          const about = unread || denied.length ? null : await this.otherReport(key, task, agent, outcome.final ?? "", "runner", this.withPerson(key).get(task)?.agent === agent);
+          remind = about?.remind;
+          if (!about) {
+            await this.manager.addEvent(
+              key,
+              { type: "blocked", task, agent, reason: unread ? `${UNREAD_REPORT}${unread}` : "Waiting for your reply.", message: clip(outcome.final || "(no message)", 4000), issues: withDenied(undefined) },
+              "runner",
+            );
+          }
         }
         const after = this.manager.context(key).board.byId.get(task)?.status;
         run.state = after === "blocked" ? "waiting" : "finished";
@@ -3054,6 +3131,7 @@ export class RunManager extends EventEmitter {
     run.file = null;
     await this.persistActive();
     this.emit("run", { key, run: this.summary(run) });
+    remind?.();
     if (again) {
       try {
         await this.start(key, task, agent, { auto: run.auto, extra: run.extra, retried: true });
@@ -3097,6 +3175,54 @@ export class RunManager extends EventEmitter {
     const { reports } = parseReports(text, { task });
     const mine = reports.filter((r) => r.task === task && r.summary !== "..." && r.summary !== "<what changed>");
     return mine[mine.length - 1] ?? null;
+  }
+
+  /**
+   * A turn that ends with a report on another task only (one the chat did before, that its conversation still holds).
+   * It is recorded where the chat still has that task; one that is finished stays as it is. The task the chat is at
+   * work on does not wait for an answer to that: the chat is told once which one it is, with all of it, and the next
+   * time the task waits and says why. Null when the turn says nothing of another task.
+   */
+  private async otherReport(key: string, task: string, agent: string, text: string, source: "hook" | "runner", yours: boolean): Promise<{ remind?: () => void } | null> {
+    if (!text.includes("aitrack-report")) return null;
+    const { board } = this.manager.context(key);
+    const view = board.byId.get(task);
+    const others = parseReports(text).reports.filter((r) => r.task !== task && board.byId.has(r.task));
+    if (!view || !others.length) return null;
+    for (const report of others) {
+      const { runtime, status } = board.byId.get(report.task)!;
+      if (runtime.agent !== agent || heldElsewhere(runtime) || !HOLDING.has(status)) continue;
+      await this.manager.recordReport({ ...report, agent, project: undefined }, source, key);
+    }
+    const names = [...new Set(others.map((r) => r.task))].join(", ");
+    const history = view.runtime.history;
+    const told = history.findLastIndex((e) => e.type === "note" && e.source === "runner" && e.message?.startsWith(OTHER_REPORT)) > history.findLastIndex((e) => e.type === "dispatched");
+    const wait = (why: string) => this.manager.addEvent(key, { type: "blocked", task, agent, reason: `${OTHER_REPORT}${names}, not on this task${why}`, message: clip(text, 4000) }, "runner");
+    // A conversation the person holds with the chat is theirs: nothing is written into it.
+    if (told || yours) {
+      await wait(told ? ", also after it was told which one it is at work on. Reply to it, or send the task again." : ". Reply to it, or send the task again.");
+      return {};
+    }
+    await this.manager.addEvent(key, { type: "note", task, agent, message: `${OTHER_REPORT}${names}, not on this task: the tracker tells it once more what it is at work on.` }, "runner");
+    const { project } = this.manager.context(key);
+    const words =
+      `Your last message reports on task ${names}. That is not what you were sent: what you are at work on is ${task} (“${view.task.title}”), and nothing was reported on it yet. ` +
+      `If you have done it already, report on it now; if you have begun, go on where you stopped; otherwise do it now. This is the whole task:\n\n---\n\n` +
+      [
+        runnerPreamble(task, this.store.chat(key, agent), project.settings.language === "tr" ? "Turkish" : "English", tellFile(this.dataDir)),
+        renderTaskPrompt(project, task, { serverUrl: this.manager.serverUrl, reportCommand: this.manager.reportCommand, agentId: agent }),
+      ].join("\n\n---\n\n");
+    const remind = async () => {
+      const now = () => this.manager.context(key).board.byId.get(task);
+      const still = () => now()?.runtime.agent === agent && (now()!.status === "dispatched" || now()!.status === "in_progress") && !this.activeFor(key, agent);
+      if (this.closed || !still()) return;
+      try {
+        await this.reply(key, agent, words, task, { auto: true });
+      } catch (e) {
+        if (!this.closed && still()) await wait(`, and it could not be told so: ${clip((e as Error).message, 300)} Reply to it, or send the task again.`);
+      }
+    };
+    return { remind: () => void setTimeout(() => void remind().catch((e) => this.emit("warning", e)), this.remindMs) };
   }
 
   /**
@@ -3703,8 +3829,10 @@ export class RunManager extends EventEmitter {
       if (this.recentHooks.has(id)) return { handled: false, detail: "Already taken." };
       this.recentHooks.set(id, seenAt);
     }
-    const result = await this.handleHook(signal);
+    await this.heard(signal).catch((e) => this.emit("warning", e));
+    const { remind, ...result } = await this.handleHook(signal);
     this.followTerminal(signal);
+    remind?.();
     return result;
   }
 
@@ -3716,6 +3844,7 @@ export class RunManager extends EventEmitter {
   private returnTimers = new Map<string, NodeJS.Timeout>();
   /** Replaced in tests. */
   reviewAfterMs = REVIEW_AFTER_MS;
+  remindMs = REMIND_MS;
   private permissionNotes = new Map<string, number>();
 
   /**
@@ -3817,7 +3946,7 @@ export class RunManager extends EventEmitter {
     }
   }
 
-  private async handleHook(signal: HookSignal): Promise<{ handled: boolean; detail: string; task?: string }> {
+  private async handleHook(signal: HookSignal): Promise<{ handled: boolean; detail: string; task?: string; remind?: () => void }> {
     if (signal.runId && this.runs.get(signal.runId)?.state === "running") return { handled: false, detail: "Run managed by the tracker." };
     if (signal.sessionId && [...this.runs.values()].some((r) => r.state === "running" && r.sessionId === signal.sessionId)) {
       return { handled: false, detail: "Run managed by the tracker." };
@@ -3944,6 +4073,11 @@ export class RunManager extends EventEmitter {
         // "Watching: …" in a progress report: it waits for what it started.
         if (report.status === "progress") this.watching(signal.sessionId, key, watch && watch.until > Date.now() ? watch : { what: clip((report.summary ?? "").replace(/^watching:\s*/i, "") || "what it started", 200), until: Date.now() + 60 * 60_000 });
         return { handled: true, detail: `report ${report.status}`, task };
+      }
+      // It speaks of another task: this one does not wait for an answer to that.
+      if (status === "dispatched" || status === "in_progress") {
+        const about = await this.otherReport(key, task, agent, signal.message ?? "", "hook", yours);
+        if (about) return { handled: true, detail: "report on another task", task, remind: about.remind };
       }
       // It ended its turn while something it started still runs (a gate, a monitor), and it asks the
       // person nothing: it watches, it does not wait for a reply. Not when it answers the person, or

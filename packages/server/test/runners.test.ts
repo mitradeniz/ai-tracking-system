@@ -3766,6 +3766,39 @@ describe("Terminal runs (computer use)", () => {
     expect(t3.issues.some((i: { title: string }) => i.title.startsWith(WINDOW_ASKS))).toBe(true);
   });
 
+  it("does not end the session when a key typed before comes late and moves the cursor on", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    // A busy Claude Code: it draws its menu again, takes the first key only seconds later, and the next one after that.
+    const relay = await fakeRelay(opened[0]!.file, { deaf: true });
+    let [seen, at, ended] = [0, 0, ""];
+    const waiting: string[] = [];
+    const menu = () => writeFileSync(`${relay.ctl}.screen`, `${readFileSync(`${relay.ctl}.screen`, "utf8")}\r\n${["No, exit", "Yes, I trust this folder"].map((o, i) => `${i === at ? "\u276f" : " "} ${o}`).join("\r\n")}\r\n`);
+    echoes.push(
+      setInterval(() => {
+        const keys = readFileSync(`${relay.ctl}.in`, "utf8");
+        const fresh = keys.slice(seen);
+        seen = keys.length;
+        const first = !waiting.length && !at && fresh.includes("\x1b[B");
+        waiting.push(...(fresh.match(/\x1b\[B|\r/g) ?? []));
+        if (first && keys.match(/\x1b\[B/g)!.length === 1) menu();
+      }, 30),
+      setInterval(() => {
+        // Nothing is taken until the second one is there.
+        if (ended || (readFileSync(`${relay.ctl}.in`, "utf8").match(/\x1b\[B/g)?.length ?? 0) < 2 || !waiting.length) return;
+        if (waiting.shift() === "\r") ended = at === 0 ? "No, exit" : "Yes";
+        else {
+          at = (at + 1) % 2;
+          menu();
+        }
+      }, 500),
+    );
+    await relay.show(dialogs.trust!.replace("{{DIR}}", dir));
+    await until(() => ended !== "", 16_000);
+    expect(ended).toBe("Yes");
+  });
+
   it("puts a task whose window ended outside the tracker back to waiting, with what the window showed last", { timeout: 20000 }, async () => {
     const opened = catchTerminal();
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
@@ -3815,7 +3848,7 @@ describe("Terminal runs (computer use)", () => {
     // A new window on the same conversation, told what happened; nobody was asked.
     await until(() => opened.length === 2, 8000);
     expect(opened[1]!.script).toContain(`'--resume' '${session}'`);
-    expect(await readFile(opened[1]!.file.replace(/command$/, "prompt"), "utf8")).toMatch(/ended by itself while you were at work on this task[^]*Go on where you stopped/);
+    expect(await readFile(opened[1]!.file.replace(/command$/, "prompt"), "utf8")).toMatch(/ended by itself while you were at work on task T3 \(“Three”\)[^]*Go on where you stopped/);
     expect(["dispatched", "in_progress"]).toContain(await statusOf("T3"));
     const events = (await call("GET", `/api/projects/${key}`)).json.events as { task: string; type: string; message?: string }[];
     expect(events.filter((e) => e.task === "T3" && e.message?.startsWith(OPENED_AGAIN))).toHaveLength(1);
@@ -3836,6 +3869,151 @@ describe("Terminal runs (computer use)", () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  /** The text a window was opened with. */
+  const givenTo = (opened: { file: string }) => readFile(opened.file.replace(/command$/, "prompt"), "utf8");
+  /** A chat's window whose session ends at Claude Code's first question: the text it was opened with never got there. */
+  async function endsBeforeWork(at: { file: string }): Promise<void> {
+    const relay = await fakeRelay(at.file, { deaf: true });
+    await writeFile(`${relay.ctl}.window`, "id 4711");
+    await until(() => running.runs.terminals.of(key, "b")?.relay === true);
+    await relay.show("\r\n\u276f No, exit\r\n  Yes, add it\r\n\r\nTo go on, start again with the same flags but without --add-dir /w/memory.\r\n");
+    await writeFile(`${relay.ctl}.exit`, "1");
+    process.kill(relay.pid, "SIGKILL");
+    await until(() => running.runs.terminals.justEnded(key, "b") !== undefined);
+    await writeFile(`${relay.ctl}.window`, "open");
+  }
+  /** Chat b has finished T4 in its conversation, and is at rest. Returns the conversation. */
+  async function afterAnotherTask(opened: { file: string; script: string }[]): Promise<string> {
+    const { project: plan } = (await call("GET", `/api/projects/${key}`)).json;
+    expect(plan.tasks.some((t: { id: string }) => t.id === "T4")).toBe(false);
+    expect((await call("POST", `/api/projects/${key}/tasks`, { task: { id: "T4", title: "Four", agent: "b", prompts: ["p"] } })).status).toBeLessThan(300);
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const session = (await call("POST", `/api/projects/${key}/tasks/T4/run`, {})).json.sessionId as string;
+    const relay = await fakeRelay(opened[0]!.file);
+    await until(() => running.runs.terminals.of(key, "b")?.relay === true);
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: 'Done.\n```aitrack-report\n{"task":"T4","status":"done","summary":"Built four."}\n```' });
+    await waitFor("T4", "done");
+    process.kill(relay.pid, "SIGKILL");
+    await writeFile(`${relay.ctl}.exit`, "0");
+    await until(() => running.runs.terminals.list().length === 0);
+    return session;
+  }
+
+  it("gives the whole task again when a window ended before its text reached the chat, not the last thing the chat did", { timeout: 30000 }, async () => {
+    const opened = catchTerminal();
+    const session = await afterAnotherTask(opened);
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, { text: "Use the blue one." });
+    const first = await givenTo(opened[1]!);
+    expect(first).toContain("Do it.");
+    await endsBeforeWork(opened[1]!);
+    await until(() => opened.length === 3, 8000);
+    // The same conversation, which knows of T4 only: it gets all of T3, and is told that this is not about T4.
+    expect(opened[2]!.script).toContain(`'--resume' '${session}'`);
+    const second = await givenTo(opened[2]!);
+    expect(second).toContain(first);
+    expect(second.slice(0, second.indexOf(first))).toMatch(/before the text below reached you[^]*task T3 \(“Three”\)/);
+    expect(second).not.toContain("Go on where you stopped");
+    const events = (await call("GET", `/api/projects/${key}`)).json.events as { task: string; type: string; message?: string }[];
+    expect(events.filter((e) => e.task === "T3" && e.message?.startsWith(OPENED_AGAIN)).map((e) => e.message)).toEqual([expect.stringContaining("had not reached the chat")]);
+    // It ended like that again: the task waits, and whoever writes to the chat sends the task along.
+    await endsBeforeWork(opened[2]!);
+    await waitFor("T3", "blocked", 8000);
+    await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "go on", task: "T3" });
+    await until(() => opened.length === 4, 8000);
+    const third = await givenTo(opened[3]!);
+    expect(third).toContain(first);
+    expect(third.trimEnd().endsWith("go on")).toBe(true);
+    // Now it has it: from here on a message is only itself.
+    const relay = await fakeRelay(opened[3]!.file);
+    await until(() => running.runs.terminals.of(key, "b")?.relay === true);
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: third });
+    process.kill(relay.pid, "SIGKILL");
+    await writeFile(`${relay.ctl}.exit`, "0");
+    await waitFor("T3", "blocked", 8000);
+    await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "and now?", task: "T3" });
+    await until(() => opened.length === 5, 8000);
+    expect(await givenTo(opened[4]!)).toBe("and now?");
+  });
+
+  it("starts the conversation anew when its first window ended before the task reached it", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const never = (await call("POST", `/api/projects/${key}/tasks/T3/run`, {})).json.sessionId as string;
+    const first = await givenTo(opened[0]!);
+    await endsBeforeWork(opened[0]!);
+    await until(() => opened.length === 2, 8000);
+    // Claude Code has no such conversation: nothing was ever said in it.
+    expect(opened[1]!.script).not.toContain(never);
+    expect(opened[1]!.script).toMatch(/'--session-id' '[^']+'/);
+    expect(await givenTo(opened[1]!)).toContain(first);
+  });
+
+  it("gives a message again that a window ended before", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    await endsAtWork(opened, { window: "closed", code: 129 });
+    await waitFor("T3", "blocked", 8000);
+    await call("POST", `/api/projects/${key}/agents/b/reply`, { text: "take the second way", task: "T3" });
+    await until(() => opened.length === 2, 8000);
+    await endsBeforeWork(opened[1]!);
+    await until(() => opened.length === 3, 8000);
+    const again = await givenTo(opened[2]!);
+    expect(again).toMatch(/task T3 \(“Three”\)[^]*take the second way$/);
+    // The chat has the task already: that is not said once more.
+    expect(again).not.toContain("Do it.");
+  });
+
+  it("tells a chat once what it is at work on when it reports on another task, and then its task waits with why", { timeout: 30000 }, async () => {
+    const opened = catchTerminal();
+    const session = await afterAnotherTask(opened);
+    running.runs.remindMs = 50;
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[1]!.file);
+    await until(() => running.runs.terminals.of(key, "b")?.relay === true);
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await waitFor("T3", "in_progress");
+    const old = { hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: 'Nothing is left of it.\n```aitrack-report\n{"task":"T4","status":"done","summary":"Built four, as I said."}\n```' };
+    await hook(old);
+    await until(() => relay.line.sent.length === 1, 8000);
+    expect(relay.line.sent[0]).toMatch(/reports on task T4[^]*at work on is T3 \(“Three”\)[^]*Do it\./);
+    // All of it, as the first time: with the rules of a run that nobody watches.
+    expect(relay.line.sent[0]).toContain(await givenTo(opened[1]!));
+    expect(["dispatched", "in_progress"]).toContain(await statusOf("T3"));
+    // T4 was finished already: what was said of it once more changes nothing there.
+    const events = async () => (await call("GET", `/api/projects/${key}`)).json.events as { task: string; type: string; message?: string; summary?: string }[];
+    expect((await events()).filter((e) => e.task === "T4" && e.type === "done")).toHaveLength(1);
+    // Once more the wrong one: nobody goes round in circles, the task waits and says why.
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: relay.line.sent[0] });
+    // It is written there: from now on its hooks speak for the chat.
+    await until(async () => (await call("GET", `/api/projects/${key}/runners`)).json.runs.every((r: { state: string }) => r.state !== "running"));
+    await hook({ ...old, last_assistant_message: `Again: ${old.last_assistant_message}` });
+    await waitFor("T3", "blocked");
+    expect((await task3()).reason).toMatch(/^Its last message reports on T4, not on this task, also after it was told/);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(relay.line.sent).toHaveLength(1);
+  });
+
+  it("records what a chat says of another task it still holds, and the task it is at work on goes on", { timeout: 30000 }, async () => {
+    const opened = catchTerminal();
+    const session = await afterAnotherTask(opened);
+    running.runs.remindMs = 50;
+    // T5 is with this chat too, and waits.
+    await call("POST", `/api/projects/${key}/tasks`, { task: { id: "T5", title: "Five", agent: "b", prompts: ["p"] } });
+    await call("POST", `/api/projects/${key}/events`, { task: "T5", type: "started", agent: "b" });
+    await call("POST", `/api/projects/${key}/events`, { task: "T5", type: "blocked", agent: "b", reason: "Which one?" });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[1]!.file);
+    await until(() => running.runs.terminals.of(key, "b")?.relay === true);
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: 'It was there.\n```aitrack-report\n{"task":"T5","status":"done","summary":"Found it."}\n```' });
+    await waitFor("T5", "done");
+    await until(() => relay.line.sent.length === 1, 8000);
+    expect(relay.line.sent[0]).toMatch(/T3 \(“Three”\)/);
+    expect(["dispatched", "in_progress"]).toContain(await statusOf("T3"));
   });
 
   it.each([
@@ -5054,7 +5232,8 @@ describe("Terminal runs (computer use)", () => {
     await new Promise((r) => setTimeout(r, 3500));
     expect(await relay.typed()).toBe("");
     await relay.show(dialogs.addDirCursor357!);
-    await until(async () => (await relay.typed()).includes("\r"), 10_000);
+    // The second time the cursor has to stay there for a moment: the first key could still come.
+    await until(async () => (await relay.typed()).includes("\r"), 14_000);
     expect(await relay.typed()).toBe("\x1b[B\x1b[B\r");
     expect(await statusOf("T3")).not.toBe("blocked");
   });
