@@ -16,6 +16,7 @@ import {
   EventSchema,
   FILE_EXTENSION,
   heldElsewhere,
+  inOrder,
   newEventId,
   nextTasksFor,
   parseProjectFile,
@@ -99,7 +100,13 @@ const UI_EVENT_TYPES = new Set(["dispatched", "started", "progress", "blocked", 
 export interface ChatFiles {
   tell: string;
   keyFile: string;
+  /** What a chat the tracker starts shows that it is this one (control.ts). */
+  token?: (project: string, chat: string) => string;
 }
+
+/** The variable with it, for the program of that chat only: the project's key here and the token. */
+export const chatTokenEnv = (chats: ChatFiles | undefined, project: string, chat: string): { AITRACK_CHAT_TOKEN?: string } =>
+  chats?.token ? { AITRACK_CHAT_TOKEN: `${project}.${chats.token(project, chat)}` } : {};
 
 /** A task with this status is with a chat. */
 const isBusy = (status: string | undefined) => status === "dispatched" || status === "in_progress" || status === "blocked" || status === "review";
@@ -269,18 +276,63 @@ export class ProjectManager extends EventEmitter {
   }
 
   private summary(h: ProjectHandle): ProjectSummary {
-    const board = h.project ? computeBoard(h.project, allEvents(h)) : null;
+    const board = h.project ? this.boardOf(h, h.project) : null;
     return {
-      key: h.key,
+      ...this.named(h),
       filePath: h.filePath,
       addedAt: h.addedAt,
       pinned: Boolean(h.pinned),
-      id: h.project?.project.id ?? null,
-      name: h.project?.project.name ?? path.basename(h.filePath),
       ok: Boolean(h.project) && !h.issues.some((i) => i.level === "error"),
       errors: h.issues.filter((i) => i.level === "error").length,
       counts: board ? board.counts : null,
     };
+  }
+
+  /** What happened to each project, oldest first, and the board made of it. */
+  private readonly made = new Map<string, { of: Pick<ProjectHandle, "events" | "others">; events: number; others: number; all: TrackEvent[]; project?: ProjectFile; board?: Board }>();
+
+  /**
+   * All that happened to a project's tasks, wherever it did, oldest first. Events are only ever added to the two lists,
+   * mostly one that is newer than all before it: that goes to the end, and a long log is not put in order again.
+   */
+  private happenedOf(h: ProjectHandle) {
+    const [events, others] = [h.events.length, h.others.length];
+    let m = this.made.get(h.key);
+    if (m && m.of.events === h.events && m.of.others === h.others) {
+      if (m.events === events && m.others === others) return m;
+      const fresh = [...h.events.slice(m.events), ...h.others.slice(m.others)];
+      let last = m.all.at(-1)?.ts ?? "";
+      if (fresh.every((e) => e.ts > last && ((last = e.ts), true))) {
+        m.all.push(...fresh);
+        m.events = events;
+        m.others = others;
+        m.board = undefined;
+        return m;
+      }
+    }
+    m = { of: { events: h.events, others: h.others }, events, others, all: [...inOrder(allEvents(h))] };
+    this.made.set(h.key, m);
+    return m;
+  }
+
+  /**
+   * The board of a project as it is now. It is asked for many times a second (a hook of a chat, a screen, what goes to
+   * the phone), and with a long log it takes tens of milliseconds, in which the window does not move: so it is made
+   * only when something changed. Nobody has to say that it did: a plan that was read again is another object, and an
+   * event that came is one more. All who ask get the same board: it is not to be changed.
+   */
+  private boardOf(h: ProjectHandle, project: ProjectFile): Board {
+    const m = this.happenedOf(h);
+    if (!m.board || m.project !== project) {
+      m.board = this.compute(project, m.all);
+      m.project = project;
+    }
+    return m.board;
+  }
+
+  /** Apart, so that a test can count how often it is done. */
+  protected compute(project: ProjectFile, events: TrackEvent[]): Board {
+    return computeBoard(project, events);
   }
 
   private get(key: string): ProjectHandle {
@@ -294,6 +346,21 @@ export class ProjectManager extends EventEmitter {
     return h.project;
   }
 
+  /** The open projects as the list shows them, without how far they are: that takes their boards. */
+  names(): Array<{ key: string; id: string | null; name: string }> {
+    return this.ordered().map((h) => this.named(h));
+  }
+
+  private named(h: ProjectHandle): { key: string; id: string | null; name: string } {
+    return { key: h.key, id: h.project?.project.id ?? null, name: h.project?.project.name ?? path.basename(h.filePath) };
+  }
+
+  /** Where a project's plan is, and the plan; null while it cannot be read. */
+  plan(key: string): { filePath: string; project: ProjectFile | null } {
+    const { filePath, project } = this.get(key);
+    return { filePath, project };
+  }
+
   /** Keys of the open projects. */
   keys(): string[] {
     return [...this.handles.keys()];
@@ -303,12 +370,12 @@ export class ProjectManager extends EventEmitter {
   context(key: string): { key: string; filePath: string; project: ProjectFile; board: Board } {
     const h = this.get(key);
     const project = this.requireProject(h);
-    return { key, filePath: h.filePath, project, board: computeBoard(project, allEvents(h)) };
+    return { key, filePath: h.filePath, project, board: this.boardOf(h, project) };
   }
 
   detail(key: string): ProjectDetail {
     const h = this.get(key);
-    const board = h.project ? computeBoard(h.project, allEvents(h)) : null;
+    const board = h.project ? this.boardOf(h, h.project) : null;
     let project: Omit<ProjectFile, "state"> | null = null;
     if (h.project) {
       const { state: _state, ...rest } = h.project;
@@ -319,7 +386,7 @@ export class ProjectManager extends EventEmitter {
       project,
       issues: h.issues,
       board: board ? serializeBoard(board) : null,
-      events: [...allEvents(h)].sort((a, b) => (a.ts < b.ts ? -1 : 1)).slice(-2000),
+      events: this.happenedOf(h).all.slice(-2000),
       inboxDirs: h.inboxes.map((i) => i.dir),
       serverUrl: this.serverUrl,
     };
@@ -383,6 +450,7 @@ export class ProjectManager extends EventEmitter {
   async removeProject(key: string): Promise<void> {
     this.get(key);
     this.handles.delete(key);
+    this.made.delete(key);
     await this.persistRegistry();
     this.changed(key);
   }
@@ -414,7 +482,7 @@ export class ProjectManager extends EventEmitter {
   async removeAgent(key: string, agentId: string, reassignTo?: string): Promise<ProjectSummary> {
     const h = this.get(key);
     const project = this.requireProject(h);
-    const board = computeBoard(project, allEvents(h));
+    const board = this.boardOf(h, project);
     const holding = board.agents.find((a) => a.agent.id === agentId)?.holding ?? [];
     if (holding.length > 0) {
       throw new HttpError(409, `This chat is still working on ${holding.join(", ")}. Mark those tasks done, failed or reopened first.`);
@@ -433,7 +501,7 @@ export class ProjectManager extends EventEmitter {
   async removeTask(key: string, taskId: string): Promise<ProjectSummary> {
     const h = this.get(key);
     const project = this.requireProject(h);
-    const status = computeBoard(project, allEvents(h)).byId.get(taskId)?.status;
+    const status = this.boardOf(h, project).byId.get(taskId)?.status;
     if (isBusy(status)) {
       throw new HttpError(409, `${taskId} is with a chat right now. Mark it done, failed or reopen it before removing it.`);
     }
@@ -538,7 +606,7 @@ export class ProjectManager extends EventEmitter {
   /** The tasks that are with a chat: they are not taken out of the plan. */
   busyTasks(key: string): Set<string> {
     const h = this.get(key);
-    return new Set(h.project ? computeBoard(h.project, allEvents(h)).tasks.filter((v) => isBusy(v.status)).map((v) => v.task.id) : []);
+    return new Set(h.project ? this.boardOf(h, h.project).tasks.filter((v) => isBusy(v.status)).map((v) => v.task.id) : []);
   }
 
   private async edited(key: string, edit: (text: string) => string): Promise<void> {
@@ -748,7 +816,7 @@ export class ProjectManager extends EventEmitter {
     }
 
     const project = target.project as ProjectFile;
-    const board = computeBoard(project, allEvents(target));
+    const board = this.boardOf(target, project);
     const agent = report.agent ?? board.byId.get(report.task)?.runtime.agent ?? project.tasks.find((t) => t.id === report.task)?.agent;
     const next = agent ? nextTasksFor(board, agent).map((v) => ({ id: v.task.id, title: v.task.title })) : [];
     return { key: target.key, task: report.task, status: board.byId.get(report.task)?.status ?? "unknown", next };
@@ -847,7 +915,7 @@ export class ProjectManager extends EventEmitter {
 
   next(key: string, agentId: string): { tasks: { id: string; title: string }[]; prompt: string | null } {
     const project = this.requireProject(this.get(key));
-    const board = computeBoard(project, allEvents(this.get(key)));
+    const board = this.boardOf(this.get(key), project);
     const tasks = nextTasksFor(board, agentId).map((v) => ({ id: v.task.id, title: v.task.title }));
     const first = tasks[0];
     return { tasks, prompt: first ? this.taskPrompt(key, first.id, agentId) : null };

@@ -29,8 +29,8 @@ const KEY_VAR = "AITRACK_CHAT_KEY_FILE";
 const mac = (key, what, parts) => createHmac("sha256", key).update(["aitrack chats: " + what, ...parts].join("\n")).digest("hex");
 const same = (a, b) => typeof b === "string" && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-/** Sends text to the tracker at this address, if it is the one with this key. Gives its answer, or throws. */
-async function tellTracker({ server, keyFile, at, text, wait }) {
+/** Sends text to the tracker at this address, if it is the one with this key. "sign": shows also which chat it is. Gives its answer, or throws. */
+async function tellTracker({ server, keyFile, at, text, wait, sign }) {
   const url = new URL(server);
   if (url.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(url.hostname)) throw new Error("not an address of a tracker on this computer: " + url.origin);
   const port = Number(url.port || 80);
@@ -83,7 +83,7 @@ async function tellTracker({ server, keyFile, at, text, wait }) {
     }
     const body = Buffer.from(text, "utf8");
     const sent = mac(key, "message", [address, from, mine, theirs, "POST", at, createHash("sha256").update(body).digest("hex")]);
-    const answer = await ask("POST", at, { "content-type": "application/json", "content-length": body.length, "x-aitrack-proof": sent }, body, 1024 * 1024);
+    const answer = await ask("POST", at, { "content-type": "application/json", "content-length": body.length, "x-aitrack-proof": sent, ...(sign && { "x-aitrack-chat": sign(sent) }) }, body, 1024 * 1024);
     if (!same(mac(key, "answer", [sent, answer.status, createHash("sha256").update(answer.text).digest("hex")]), answer.proof)) {
       throw new Error("the answer is not your tracker's");
     }
@@ -155,6 +155,28 @@ if (what === "report") {
     process.stderr.write("Not seen: " + (e.code === "ECONNREFUSED" ? "the app is not running on this computer" : e.message || e.code) + "\n");
     process.exitCode = 1;
   }
+} else if (what === "do") {
+  // What a chat may do in the app for the person. The app knows the chat by what it gave this session.
+  try {
+    const [project, token] = (env.AITRACK_CHAT_TOKEN || "").split(".");
+    if (!token) throw new Error("only a chat that the app started can do this, and this session is none");
+    const { server: _s, "key-file": _k, ...args } = given;
+    if (args.folder) args.folder = path.resolve(args.folder);
+    const answer = await tellTracker({
+      server: server || "http://127.0.0.1:4317",
+      keyFile,
+      at: "/api/do",
+      text: JSON.stringify({ chat: { key: project, chat: env.AITRACK_CHAT }, action: text, args }),
+      wait: 75_000,
+      sign: (sent) => createHmac("sha256", token).update("aitrack chat acts\n" + sent).digest("hex"),
+    });
+    const said = JSON.parse(answer.text);
+    if (answer.status >= 400) throw new Error(said.error);
+    process.stdout.write(JSON.stringify(said, null, 2) + "\n");
+  } catch (e) {
+    process.stderr.write("Not done: " + (e.code === "ECONNREFUSED" ? "the app is not running on this computer" : e.message || e.code) + "\n");
+    process.exitCode = 1;
+  }
 } else if (what === "hook" || what === "permission") {
   // A hook never gets in the way of the chat: whatever happens, it ends well and says nothing.
   const permission = what === "permission";
@@ -172,7 +194,7 @@ if (what === "report") {
     // The tracker is closed, or somebody else is at its port.
   }
 } else {
-  process.stderr.write("Usage: tell report|hook|permission [--server <url>] [--tool <name>] [--key-file <file>] [json]\n       tell look [--project <id> [--check]] [--server <url>]\n");
+  process.stderr.write("Usage: tell report|hook|permission [--server <url>] [--tool <name>] [--key-file <file>] [json]\n       tell look [--project <id> [--check]] [--server <url>]\n       tell do list | open|folder|add-chat|set-chat|cowork|dispatch|remove --project <id> [...] [--why <words>]\n");
   process.exitCode = 2;
 }
 `;

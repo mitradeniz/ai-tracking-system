@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import { ownCallers, type CallerCheck } from "./callers.ts";
-import { chatKeyFile, ensureAppKey, ensureChatKey, newRun } from "./control.ts";
+import { chatKeyFile, chatToken, ensureAppKey, ensureChatKey, newRun } from "./control.ts";
 import { createHttpServer, VERSION } from "./http.ts";
 import { ProjectManager } from "./manager.ts";
 import { closeDataFolder } from "./private.ts";
@@ -23,6 +23,7 @@ import { boardDoc, chatsDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type
 import { taskActions } from "./cloud/tasks.ts";
 import type { TrustStore } from "./cloud/trust.ts";
 import type { Vitals } from "@aitrack/core";
+import { ChatActions } from "./chat-actions.ts";
 import { CoworkSetup } from "./cowork.ts";
 import { Readiness, readyFor, type ReadinessOptions } from "./ready.ts";
 import { Meter } from "./vitals.ts";
@@ -121,10 +122,11 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const manager = new ProjectManager(new Store(dataDir));
   await manager.init();
   for (const p of options.projects ?? []) await manager.addProject(p);
-  const run = options.controlToken ? undefined : newRun(await ensureAppKey(dataDir));
+  const appKey = await ensureAppKey(dataDir);
+  const run = options.controlToken ? undefined : newRun(appKey);
   const controlToken = options.controlToken ?? run!.token;
   const chatKey = await ensureChatKey(dataDir);
-  manager.chats = { tell: await writeTell(dataDir), keyFile: chatKeyFile(dataDir) };
+  manager.chats = { tell: await writeTell(dataDir), keyFile: chatKeyFile(dataDir), token: (project, chat) => chatToken(appKey, project, chat) };
   const runs = new RunManager(manager, new RunnerStore(dataDir), dataDir);
 
   if (options.asksMac && process.platform === "darwin") {
@@ -151,7 +153,9 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const vitalsHere = async (meter: Meter): Promise<Vitals> => ({ v: 1, app: VERSION, ...(await meter.look()), chats: runs.activeTotal(), limits: runs.waitingAccounts() });
   // The screen looks every few seconds, the other computers are told of a minute: each has a meter of its own.
   const shown = new Meter(dataDir);
-  const server = createHttpServer(manager, { dataDir, vitals: () => vitalsHere(shown), uiDir: options.uiDir, runs, infos, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cowork: new CoworkSetup(manager, readiness, () => admin.node()), cloud: cloudAdmin, plans: () => admin.plans(), away: () => admin.node() });
+  const cowork = new CoworkSetup(manager, readiness, () => admin.node());
+  const chatActions = await new ChatActions({ manager, runs, dataDir, supervisor, cowork, cloud: cloudAdmin }).load();
+  const server = createHttpServer(manager, { chatActions, dataDir, vitals: () => vitalsHere(shown), uiDir: options.uiDir, runs, infos, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cowork, cloud: cloudAdmin, plans: () => admin.plans(), away: () => admin.node() });
   const preferred = options.port ?? 4317;
   let port = -1;
   let lastError: unknown;
@@ -181,7 +185,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     load: () => vitalsHere(busy),
     together: (key) => runs.together(key) !== undefined,
     cowork: (key) => runs.cowork(key),
-    projects: () => hubProjects(manager.list().map((p) => ({ key: p.key, id: p.id ?? undefined, name: p.name }))),
+    projects: () => hubProjects(manager.names().map((p) => ({ key: p.key, id: p.id ?? undefined, name: p.name }))),
     run: async (key, task) => {
       const r = await runs.start(key, task);
       return `started ${task} (${r.id})`;
@@ -329,7 +333,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       stateTimer = null;
       void cloud?.publishAll();
       // Nothing says when the person has read how a chat gets on: from then on a manager elsewhere may answer it again.
-      const read = manager.list().flatMap((p) => [...runs.glancing(p.key).values()].map((g) => g.until));
+      const read = manager.keys().flatMap((key) => [...runs.glancing(key).values()].map((g) => g.until));
       clearTimeout(readTimer);
       if (read.length) readTimer = setTimeout(stateChanged, Math.max(0, Math.min(...read) - Date.now()) + 500).unref();
     }, 3000);
