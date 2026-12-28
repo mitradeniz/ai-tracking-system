@@ -15,6 +15,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - On a Mac, this update is still made by the old updater, which stops without a word when more than 20 changes come at once. If the app has not restarted after a few minutes, double-click `update-macos.command` in your clone once: by then it is the new one, and it installs what was fetched. A Mac that already runs `73252d7` or newer has the new updater.
 - The installer that leaves your app in place when it is interrupted works from this update on: it is fetched before anything is installed. While it runs, the disk holds the app twice.
 - The device cards, the look of the windows and what chats can look at need nothing new on the hub or the phone.
+- Finished work that waited because another computer held the project: the fix works once **all** your computers have this version, as an older one still refuses to give a project back. It needs nothing new on the hub or the phone, and was not yet tried on two real Macs.
 - *Set up cowork* needs nothing new on the hub or the phone. It was tried on one Mac with two data folders and a hub of its own, **not yet on two real Macs**: try it on a small project first.
 
 ### Added
