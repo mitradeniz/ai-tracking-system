@@ -97,7 +97,13 @@ export async function startCounter(hub: string) {
     if (state.mode === "down" || state.lose?.(at)) return void req.socket.destroy();
     if (state.mode === "busy") return void res.writeHead(429, { "content-type": "application/json" }).end('{"error":"too many requests"}');
     const held = state.hold?.(at);
-    if (held) await held;
+    if (held) {
+      // Its content waits with it: what is read meanwhile would be missing when it goes on.
+      req.pause();
+      await held;
+      // Whoever sent it has given up, and its content went with that: a request without it is not what was held back.
+      if (res.destroyed) return;
+    }
     const on = request(new URL(req.url ?? "/", hub), { method: req.method, headers: req.headers }, (r) => {
       const { change } = state;
       if (change && !at.endsWith("/stream")) {

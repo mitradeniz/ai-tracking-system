@@ -401,7 +401,14 @@ describe.skipIf(!go)("opening a project of another computer", () => {
     let release = (): void => undefined;
     const door = new Promise<void>((r) => (release = r));
     let held = false;
-    between.state.hold = (asked) => (asked === `${method} /v1/projects/${id}${at}` && !held ? ((held = true), door) : undefined);
+    const way = `${method} /v1/projects/${id}${at}`;
+    between.state.hold = (asked) => (asked === way && !held ? ((held = true), door) : undefined);
+    // Late, but it does get there: the hub answers it before it is asked to remove the project.
+    let late: string | undefined;
+    between.state.change = (asked, json) => {
+      if (asked === way) late ??= between.count("POST /v1/projects/remove") ? "after the removal" : "before the removal";
+      return json;
+    };
     // With a new connection the hub is told of each project anew.
     if (at === "") between.cut();
     else await manager.addEvent(key, { type: "done", task: "T-01" }, "ui");
@@ -418,7 +425,7 @@ describe.skipIf(!go)("opening a project of another computer", () => {
     await two.app!.cloud!.pushAll();
     await two.app!.cloud!.publishAll();
     await new Promise((r) => setTimeout(r, 1500));
-    expect({ early, again: between.count(put), there: (await onHub()).includes(id) }).toEqual({ early: 0, again: 0, there: false });
+    expect({ early, late, again: between.count(put), there: (await onHub()).includes(id) }).toEqual({ early: 0, late: "before the removal", again: 0, there: false });
 
     // Shared again on purpose.
     await manager.addProject(file);
