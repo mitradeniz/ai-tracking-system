@@ -2,6 +2,7 @@ package com.aitrackingsystem.app
 
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import com.aitrackingsystem.shared.Access
+import com.aitrackingsystem.shared.ChatRequest
 import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.Waiting
 import com.aitrackingsystem.shared.busyKey
@@ -38,6 +39,10 @@ class Desk(
 
     fun access(project: String, chat: String, access: Access) {
         scope.launch { phone.setAccess(project, chat, access) }
+    }
+
+    fun decide(project: String, request: ChatRequest, approve: Boolean) {
+        scope.launch { phone.decide(project, request, approve) }
     }
 
     fun refresh(project: String) {

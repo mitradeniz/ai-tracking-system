@@ -94,6 +94,10 @@ data class ProjectView(
     val info: InfoDoc? = null,
     /** The computer that collected it, by its signature: not always the one that manages the project now. */
     val infoFrom: String? = null,
+    /** What chats prepared for the person, of every computer that has the project open, oldest first. */
+    val requests: List<ChatRequest> = emptyList(),
+    /** The computers whose own word on that was read since the app started: only then it is known that something waits no more. */
+    val requestsRead: Set<String> = emptySet(),
 )
 
 /** A hub on this computer, or on the one the emulator runs on: the only ones that need no https. By the whole name, as "localhost.example.com" is somebody else's. */
@@ -114,8 +118,8 @@ enum class Away { Hub, Computer, Refused, /** The hub does not let the phone in,
 /** This phone's clock against the hub's. More than a minute apart, neither takes what the other signs. */
 enum class Clock { Right, Ahead, Behind }
 
-/** A computer this phone believes, and the code that its screen shows. */
-data class ComputerView(val name: String, val code: String)
+/** A computer this phone believes, the code that its screen shows, and its id. */
+data class ComputerView(val name: String, val code: String, val kid: String = "")
 
 /** A message on its way: its new images go to the hub first ("sent" of "images"), then the computer is asked to take it. "confirming": the person is asked first, and nothing is on its way yet. */
 data class Writing(val sent: Int, val images: Int, val asked: Boolean = false, val confirming: Boolean = false)
@@ -272,7 +276,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     private fun hubIdOf(url: String) = url.substringAfter("://").substringBefore("/").substringBefore(":")
 
-    private fun computers() = trust.list().map { ComputerView(it.name, deviceCode(it.jwk)) }
+    private fun computers() = trust.list().map { ComputerView(it.name, deviceCode(it.jwk), it.kid) }
 
     private fun say(notice: Notice, of: Earlier? = null) = _state.update { it.copy(notices = it.notices.with(notice.copy(of = of))) }
 
@@ -584,11 +588,11 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     }
 
     /** Reads a project's documents and shows them; under the lock. */
-    private suspend fun show(h: Hub, project: String, names: List<String> = DOCS) {
+    private suspend fun show(h: Hub, project: String, names: List<String> = ALL) {
         val known = _state.value.projects.any { it.id == project }
         if (!known && (!isProjectId(project) || _state.value.projects.size >= MAX_PROJECTS)) return
         if (!known) _state.update { it.copy(projects = it.projects + ProjectView(project)) }
-        val fresh = load(Live(h), _state.value.projects.first { it.id == project }, if (known) names else DOCS)
+        val fresh = load(Live(h), _state.value.projects.first { it.id == project }, if (known) names else ALL)
         // Whether its computer is on may have changed meanwhile, outside the lock.
         _state.update { s -> s.copy(projects = s.projects.map { if (it.id == project) fresh.copy(on = it.on) else it }).settled() }
     }
@@ -759,7 +763,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     /** The last board, until there is a newer one. */
     private suspend fun openCached() = lock.withLock {
         val known = _state.value.projects.map { it.id }.toSet()
-        val projects = (cachedProjects() - known).map { load(Cached(), ProjectView(it)) }
+        val projects = (cachedProjects() - known).map { load(Cached(), ProjectView(it), DOCS) }
         if (projects.isNotEmpty()) _state.update { it.copy(projects = it.projects + projects) }
     }
 
@@ -789,7 +793,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             cache?.set("grants/$project", json.encodeToString(grants))
         }
         override fun opened(project: String, name: String, body: JsonElement) {
-            cache?.set("doc/$project/$name", body.toString())
+            // What waited when the app was used last may be decided by now: it is shown only as it is.
+            if (name in DOCS) cache?.set("doc/$project/$name", body.toString())
         }
         override fun asked(project: String, name: String, problem: Exception?) {
             val place = Unread.Place(project, name)
@@ -847,11 +852,22 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             null
         }
 
-    private suspend fun load(from: Source, view: ProjectView, names: List<String> = DOCS): ProjectView {
+    private suspend fun load(from: Source, view: ProjectView, names: List<String> = ALL): ProjectView {
         val board = if ("board" in names) tryRead(from, view.id, "board") else null
         val manager = if ("manager" in names) tryRead(from, view.id, "manager") else null
         val info = if ("info" in names) tryRead(from, view.id, "info") else null
         val doc = board?.let { readBoard(it.body) }
+        val computers = trust.list()
+        var requests = view.requests.filter { r -> computers.any { it.kid == r.from } }
+        val heard = view.requestsRead.toMutableSet()
+        for (c in computers) {
+            val name = requestsName(c.kid)
+            if (REQUESTS !in names && name !in names) continue
+            // Each speaks for itself only.
+            val said = tryRead(from, view.id, name)?.takeIf { it.by == c.kid } ?: continue
+            requests = requests.filter { it.from != c.kid } + readRequests(said.body, c.kid, c.name)
+            heard += c.kid
+        }
         return view.copy(
             // What a computer closed for this project says the id too.
             name = if (doc == null) view.name else doc.project?.name?.ifBlank { null } ?: view.id,
@@ -863,12 +879,14 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             computer = board?.by ?: view.computer,
             computerName = board?.let { trust.get(it.by)?.name } ?: view.computerName,
             at = board?.at ?: view.at,
+            requests = requests.sortedBy { it.since },
+            requestsRead = heard,
         )
     }
 
     /** Without the answers that the boards show as done. */
     private fun UiState.settled(): UiState =
-        if (answered.isEmpty()) this else copy(answered = answered intersect projects.flatMap { it.board?.waiting.orEmpty() }.mapTo(mutableSetOf()) { it.id })
+        if (answered.isEmpty()) this else copy(answered = answered intersect projects.flatMap { p -> p.board?.waiting.orEmpty().map { it.id } + p.requests.map { it.id } }.toSet())
 
     private fun text(o: JsonObject, name: String): String? = (o[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
@@ -879,7 +897,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             "device", "project" -> refresh(h)
             // The information changes only when somebody asks for it: not read again with each new board.
             "doc", "key" -> lock.withLock {
-                show(h, text(data, "project") ?: return, if (e.name == "doc" && text(data, "name") in DOCS - "info") DOCS - "info" else DOCS)
+                val name = text(data, "name").takeIf { e.name == "doc" }
+                show(h, text(data, "project") ?: return, if (e.name == "key") ALL else if (name in DOCS - "info") DOCS - "info" else if (name?.startsWith(REQUESTS) == true) listOf(name) else DOCS)
             }
             // The first word of each stream.
             "hello" -> if (lock.withLock { waiting().isNotEmpty() }) scope.launch { missedResults(h) }
@@ -1071,6 +1090,24 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         }
     }
 
+    override suspend fun decide(project: String, request: ChatRequest, approve: Boolean): Boolean {
+        val state = _state.value
+        val name = state.projects.find { it.id == project }?.let { state.about(it, request) }
+        val what = asks(if (approve) APPROVE else DECLINE, project).let { it.copy(project = name ?: it.project) }
+        // The computer it waits on may be another one than the one that manages the project.
+        val done = { of: Earlier ->
+            _state.update { it.copy(answered = it.answered + request.id).settled() }
+            say(doneSay(of.action), of)
+        }
+        return once(project, request.id, what, done, { _state.value.link == Link.Live }) {
+            val s = strong?.takeIf { it.view.value.on } ?: throw NoticeException(Say.NoFingerKey)
+            // As it waits there now: what the person signs is what they saw.
+            val view = _state.value.projects.find { it.id == project }?.takeIf { request in it.requests } ?: throw NoticeException(Say.RequestGone)
+            if (request.not != null) throw NoticeException(Say.Refused)
+            s.ask(trust.get(request.from) ?: throw NoticeException(Say.NoComputer), project, DECIDE, decideArgs(request, approve), Confirm.Request(_state.value.about(view, request), request, approve))
+        }
+    }
+
     private suspend fun act(project: String, task: String, action: String, args: JsonObject, then: Say = Say.Done) =
         command(project, task, action, args, busyKey(project, task, action)) { say(then, it) }
 
@@ -1217,12 +1254,12 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     }
 
     /** Runs to its end also when the screen that asked for it is left: what comes back is told all the same. */
-    private suspend fun once(project: String, key: String, what: Earlier, done: (Earlier) -> Unit, work: suspend (Earlier) -> CommandResult?): Boolean {
+    private suspend fun once(project: String, key: String, what: Earlier, done: (Earlier) -> Unit, reaches: () -> Boolean = { _state.value.reaches(project) }, work: suspend (Earlier) -> CommandResult?): Boolean {
         if (key in _state.getAndUpdate { it.copy(busy = it.busy + key) }.busy) return false
         begin()
         return scope.async {
             try {
-                if (!_state.value.reaches(project)) throw NoticeException(Say.NotSent)
+                if (!reaches()) throw NoticeException(Say.NotSent)
                 val r = work(what)
                 if (r == null) say(if (what.action == REFRESH) Say.InfoNoAnswer else Say.NoAnswer, what) else if (r.ok) done(what) else say(refusal(r, what.action), what)
                 r?.ok == true
@@ -1321,6 +1358,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     private companion object {
         val DOCS = listOf("board", "manager", "info")
+        /** With what the chats prepared, of each computer. */
+        val ALL = DOCS + REQUESTS
         const val FIRST_WAIT = 1_000L
         const val POLL = 5_000L
         /** A registration that waits is renewed after so many tries. */

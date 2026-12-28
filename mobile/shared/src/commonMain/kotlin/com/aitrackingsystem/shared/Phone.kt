@@ -52,6 +52,12 @@ interface Phone {
      */
     suspend fun setAccess(project: String, chat: String, access: Access): Boolean
 
+    /**
+     * Approves what a chat prepared, or declines it, signed by the person. Only what they were shown: when it is not the one
+     * that waits any more, nothing is sent. True when the computer did it; until it says so the request is in UiState.answered.
+     */
+    suspend fun decide(project: String, request: ChatRequest, approve: Boolean): Boolean
+
     /** Has the computer collect again what the project is made of. True when it did; the new information comes by itself. */
     suspend fun refreshInfo(project: String): Boolean
 

@@ -56,7 +56,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
+import com.aitrackingsystem.shared.APPROVE
 import com.aitrackingsystem.shared.Clock
+import com.aitrackingsystem.shared.DECLINE
 import com.aitrackingsystem.shared.Notice
 import com.aitrackingsystem.shared.KeyPlaces
 import com.aitrackingsystem.shared.Phone
@@ -136,7 +138,10 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
     /** The way here; the eye is always at its start. */
     var way by rememberSaveable(stateSaver = listSaver({ l -> l.map { it.name } }, { l -> l.map { Place.valueOf(it) } })) { mutableStateOf(listOf(Place.Home)) }
     val here = way.last()
+    /** The request that a notification was tapped for: its page goes to it when it is there. Whoever went elsewhere is not taken to it later. */
+    var sought by rememberSaveable { mutableStateOf<String?>(null) }
     fun go(to: Place) {
+        sought = null
         way = when (to) {
             Place.Home -> listOf(Place.Home)
             Place.Projects -> listOf(Place.Home, Place.Projects)
@@ -147,14 +152,16 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
         }
     }
     fun back() {
+        sought = null
         way = way.dropLast(1).ifEmpty { listOf(Place.Home) }
     }
     var task by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(given.opening) {
         given.opening?.let {
             model.select(it.project)
-            task = it.task
-            way = listOf(Place.Home, Place.Task)
+            sought = it.request
+            task = it.task.orEmpty()
+            way = if (it.task != null) listOf(Place.Home, Place.Task) else listOf(Place.Home, Place.Project)
             given.opened()
         }
     }
@@ -176,7 +183,7 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
     val pages = rememberSaveableStateHolder()
     LaunchedEffect(Place.Project in way) { if (Place.Project !in way) state.projects.forEach { pages.removeState(it.id) } }
     @Composable
-    fun page(p: ProjectView) = pages.SaveableStateProvider(p.id) { ProjectScreen(p, state, desk) }
+    fun page(p: ProjectView) = pages.SaveableStateProvider(p.id) { ProjectScreen(p, state, desk, sought) { sought = null } }
     Column(Modifier.fillMaxSize()) {
         if (state.away != null && here != Place.Home) AwayLine(state)
         Box(Modifier.weight(1f)) {
@@ -287,6 +294,8 @@ private fun askedText(action: String) = when (action) {
     "task.answer" -> Res.string.asked_answer
     "task.reply" -> Res.string.asked_reply
     "access.set" -> Res.string.access_title
+    APPROVE -> Res.string.request_approve
+    DECLINE -> Res.string.request_decline
     REFRESH -> Res.string.asked_refresh
     "manager.message", "manager.edit" -> Res.string.asked_message
     "manager.unsend" -> Res.string.asked_unsend
@@ -337,6 +346,9 @@ private fun noticeText(say: Say) = when (say) {
     Say.InfoNoAnswer -> Res.string.say_info_no_answer
     Say.AccessSet -> Res.string.say_access_set
     Say.ChatGone -> Res.string.say_chat_gone
+    Say.RequestApproved -> Res.string.say_request_approved
+    Say.RequestDeclined -> Res.string.say_request_declined
+    Say.RequestGone -> Res.string.say_request_gone
     Say.Gone -> Res.string.say_gone
     Say.Busy -> Res.string.say_busy
     Say.Elsewhere -> Res.string.say_elsewhere

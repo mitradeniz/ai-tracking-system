@@ -17,6 +17,7 @@ import { appendFile, open, readFile, rm, stat, writeFile } from "node:fs/promise
 import { existsSync } from "node:fs";
 import path from "node:path";
 import {
+  appAnswer,
   boxJson,
   CLOCK_SKEW_MS,
   closeFile,
@@ -39,7 +40,10 @@ import {
   NonceCache,
   openFile,
   parseAccessCommand,
+  parseAppDo,
+  parseAppLook,
   parseCommand,
+  parseDecideCommand,
   parseEnvelope,
   parseFileRef,
   parseReadyCommand,
@@ -47,6 +51,9 @@ import {
   parseTaskCommand,
   peekPayload,
   PHONE_LIMITS,
+  PROJECT_ID,
+  readAppAnswer,
+  readAppFile,
   readReady,
   sealContent,
   signEnvelope,
@@ -56,6 +63,8 @@ import {
   verifyEnvelope,
   verifyRecord,
   WRONG_TIME,
+  type AppDo,
+  type AppLook,
   type CommandAction,
   type CommandBody,
   type ContentKey,
@@ -65,6 +74,7 @@ import {
   type FileRef,
   type PhoneBoard,
   type PhoneInfo,
+  type PhoneRequests,
   type PublicJwk,
   type Ready,
   type ReadyThere,
@@ -90,6 +100,7 @@ import { Offers, takenUntil, wait as soon, type Shop } from "./offers.ts";
 import type { Elsewhere } from "./open-project.ts";
 import { Others } from "./others.ts";
 import { Outgoing, writesTo } from "./outgoing.ts";
+import { requestsName, type RequestsHere } from "./requests.ts";
 import { Plans, type PlanChoice, type PlanFiles, type PlanQuestion, type PlanTrouble } from "./plans.ts";
 import { deviceKey, moveKeys, type DeviceKey } from "./device-key.ts";
 import { openKeychain, type SecretStore } from "./keychain.ts";
@@ -97,6 +108,7 @@ import { Handover } from "./handover.ts";
 import { Lanes } from "./lanes.ts";
 import { lastRole, Lead, LEAD_ROLES, RENEW_MS, type LeadRole, type LeadState } from "./lead.ts";
 import { NotTakenError, Refusal, type TaskActions } from "./tasks.ts";
+import type { CallerThere } from "../chat-actions.ts";
 import type { ComputersOf } from "../runners/together.ts";
 import { projectKey } from "../store.ts";
 import { isComputer, plainName, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
@@ -154,9 +166,12 @@ export interface Policy {
  */
 const FIRST_ACTIONS: CommandAction[] = ["ping", "task.run", "task.reply", "task.handBack", "run.stop", "manager.stop", "manager.message", "manager.edit", "manager.unsend", "manager.image", "stop.all"];
 
-/** Without a policy file: every low action. "access.set" only for who names it in the file. */
+/**
+ * Without a policy file: every low action, and "request.decide", which asks for a strong key and can only say yes or no to
+ * what a chat prepared in a project where the person lets chats prepare something. "access.set" only for who names it in the file.
+ */
 export const DEFAULT_POLICY: Policy = {
-  allow: [...FIRST_ACTIONS, "task.answer", "task.show", "task.later", "task.stop", "task.take", "task.decide", "project.refresh", "project.handover", "cowork.check"],
+  allow: [...FIRST_ACTIONS, "task.answer", "task.show", "task.later", "task.stop", "task.take", "task.decide", "project.refresh", "project.handover", "cowork.check", "app.look", "app.do", "request.decide"],
 };
 
 /**
@@ -248,6 +263,12 @@ export interface NodeActions {
   shop?: Shop;
   /** Whether this computer is ready to work together with others on a project; "repos": marks of the repositories they work in (ready.ts). Left out: it does not say. */
   ready?(key: string, repos: string[]): Promise<Ready>;
+  /** How this app is set up, for a chat on another computer of the person (look.ts); without a key: all of it, but for projects that are not covered. Left out: it does not say. */
+  look?(asked: { key?: string; check?: boolean }, covers: (hub: string) => boolean): Promise<Record<string, unknown>>;
+  /** What the chats prepared here for the person, for their phones (requests.ts). Left out: they are not told. */
+  requests?: RequestsHere;
+  /** What a chat on another computer asks for, by the rules of this one (chat-actions.ts). Left out: nothing is done. */
+  doFor?(from: CallerThere, action: string, args: Record<string, unknown>): Promise<Record<string, unknown>>;
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -364,6 +385,10 @@ export class NodeFiles {
   /** Tasks sent to other computers of which it is not known yet what became of them (offers.ts). */
   get sent() {
     return path.join(this.dir, "sent.json");
+  }
+  /** The projects where the hub has something of this computer that waits for the person (publishRequests). */
+  get requests() {
+    return path.join(this.dir, "requests.json");
   }
   /** How far this computer is with the events of the others (others.ts). */
   get others() {
@@ -522,6 +547,14 @@ export class HubClient {
   call<T = Record<string, unknown>>(method: string, p: string, body?: unknown, auth = true): Promise<T> {
     const project = this.outgoing && writesTo(method, p);
     return project === undefined ? this.request(method, p, body, auth) : this.outgoing!.send(project, () => this.request(method, p, body, auth));
+  }
+
+  /**
+   * The same about a project that is not open here any more. Only for what cannot bring one back that was removed from the hub:
+   * documents and keys, which it takes only for a project that it has.
+   */
+  takeBack<T = Record<string, unknown>>(method: "PUT" | "POST", p: string, body: unknown): Promise<T> {
+    return this.request(method, p, body, true);
   }
 
   private async request<T>(method: string, p: string, body: unknown, auth: boolean): Promise<T> {
@@ -915,6 +948,8 @@ export class CommandRunner {
     if (!policy.allow.includes(cmd.action)) return { ...base, ok: false, code: "refused", detail: `refused: ${cmd.action} is not allowed on this computer` };
     if (policy.projects?.length && !policy.projects.includes(cmd.project)) return { ...base, ok: false, code: "refused", detail: "refused: this computer does not take commands for that project" };
     if (cmd.action === "ping") return { ...base, ok: true, detail: "pong" };
+    if (cmd.action === "app.look" || cmd.action === "app.do") return this.forChat(cmd, kid, base, policy);
+    if (cmd.action === "request.decide") return this.decided(cmd, base, policy);
     const [local, ...others] = this.actions.projects().filter((p) => p.hubId === cmd.project);
     if (others.length) return { ...base, ok: false, code: "refused", detail: "refused: this computer has more than one project with that id" };
     if (!local) return { ...base, ok: false, code: "elsewhere", detail: "this computer does not have that project" };
@@ -1039,6 +1074,68 @@ export class CommandRunner {
     } catch (e) {
       return failed(e);
     }
+  }
+
+  /**
+   * The person says yes or no on their phone to what a chat prepared here. Not waited for: other computers may be asked, and
+   * the hub.
+   */
+  private decided(cmd: CommandBody, base: Checked["base"], policy: Policy): CommandRun {
+    const no = (code: ResultCode, detail: string): CommandRun => ({ ...base, ok: false, code, detail });
+    const args = parseDecideCommand(cmd.args);
+    if (!args) return no("invalid", "request.decide takes a request as it was shown, and whether it is approved");
+    if (!this.actions.requests) return no("refused", "refused: nothing is decided here from a phone");
+    if (this.actions.projects().filter((p) => p.hubId === cmd.project).length > 1) return no("refused", "refused: this computer has more than one project with that id");
+    const later = this.actions.requests.decide(cmd.project, args, (project) => covers(policy, project)).then(
+      (detail): CommandRun => ({ ...base, ok: true, detail }),
+      (e: Error): CommandRun => ({ ...base, ok: false, ...(e instanceof Refusal && { code: e.code }), detail: e.message.slice(0, 1000) }),
+    );
+    return { ...base, ok: true, detail: "it is being done", later };
+  }
+
+  /**
+   * A chat on another computer asks about this app, or for something in it. Not waited for: programs may be asked, and
+   * the person's other computers. What comes of it is for the one that asked alone: it is not in this computer's log.
+   */
+  private forChat(cmd: CommandBody, kid: string, base: Checked["base"], policy: Policy): CommandRun {
+    const from = this.trust.get(kid);
+    const no = (code: ResultCode, detail: string): CommandRun => ({ ...base, ok: false, code, detail });
+    if (!from || !isComputer(from)) return no("refused", "refused: only a chat on another computer of the person can ask this");
+    const covered = (hub: string) => covers(policy, hub);
+    const found = this.actions.projects().filter((p) => p.hubId === cmd.project);
+    /** The project the command is about, as it is called here. */
+    const local = (): string => {
+      if (found.length > 1) throw new Refusal("refused", "this computer has more than one project with that id");
+      if (!found.length) throw new Refusal("elsewhere", "that project is not open on this computer");
+      return found[0]!.key;
+    };
+    let work: Promise<Record<string, unknown>>;
+    try {
+      if (cmd.action === "app.look") {
+        const args = parseAppLook(cmd.args);
+        if (!args) return no("invalid", "app.look was not given what it takes");
+        if (!this.actions.look) return no("refused", "refused: this computer does not say how its app is set up");
+        work = this.actions.look(args.all ? {} : { key: local(), check: args.check === true }, covered);
+      } else {
+        const args = parseAppDo(cmd.args);
+        if (!args) return no("invalid", "app.do was not given what it takes");
+        if (!this.actions.doFor) return no("refused", "refused: chats on other computers do nothing here");
+        // These two are not about a project that is open here.
+        const about = args.action === "list" ? {} : { project: args.action === "open" ? cmd.project : local() };
+        work = this.actions.doFor({ computer: { id: kid, name: from.name }, asker: args.by, covers: covered }, args.action, { ...args.args, ...about });
+      }
+    } catch (e) {
+      return no(e instanceof Refusal ? e.code : "refused", (e as Error).message);
+    }
+    const later = work
+      .then(async (said): Promise<CommandRun> => {
+        const answer = appAnswer(said);
+        if ("text" in answer) return { ...base, ok: true, detail: answer.text, secret: true };
+        if (!this.files) throw new Error("the answer is too long to send");
+        return { ...base, ok: true, detail: JSON.stringify(await this.files.putFile(cmd.project, answer.bytes)), secret: true };
+      })
+      .catch((e: Error): CommandRun => ({ ...base, ok: false, detail: e.message.slice(0, 1000) }));
+    return { ...base, ok: true, detail: "it is being done", later };
   }
 }
 
@@ -1227,6 +1324,7 @@ const ANSWERS = "the answer to a command";
 const OTHERS = "events of other computers";
 const NEW_PLAN = "the plan of other computers";
 const ASKS = "what the chats on other computers ask";
+const WAITING = "what chats prepared";
 /** An answer to a chat on another computer: how long that one has to say that it is there, how long it may take the answer, and how long the person waits. */
 const PONG_MS = 8_000;
 const ANSWER_MS = 60_000;
@@ -1274,6 +1372,7 @@ const PACE: Pace = {
 /** What takes the place of the documents of a project that the policy leaves out: a phone would go on showing the last ones. */
 const emptyBoard = (id: string): PhoneBoard => ({ v: 1, project: { id, name: id }, counts: {}, tasks: [], waiting: [] });
 const EMPTY_CHATS: ChatsDoc = { v: 1, tasks: [], waiting: [] };
+const EMPTY_REQUESTS: PhoneRequests = { v: 1, requests: [] };
 const EMPTY_MANAGER = { v: 1, enabled: false, running: false, log: [], left: [] };
 
 /** The node: signs in, sends events, runs commands; reconnects until stopped. */
@@ -1392,6 +1491,10 @@ export class CloudNode {
         return !here && holder && isComputer(this.trust.get(holder)) ? holder : undefined;
       },
       ready: (p) => this.knowsAll(p),
+      seen: (kid) => {
+        const { app, since } = this.vitalsOf(kid)?.vitals ?? {};
+        return { app, since };
+      },
       ask: (to, p) => this.ask(to, p, "project.handover", undefined, HANDOVER_MS),
       look: () => this.leadTick(),
       holds: (p) => this.connected && this.leadState(p).here && this.lead.holds(p),
@@ -1861,7 +1964,7 @@ export class CloudNode {
   private async attempt(what: string, work: () => Promise<unknown>): Promise<void> {
     if (this.stopped || this.held.has(what)) return;
     // Closed since the round began: nothing more goes out for it, and nothing goes again later.
-    const closed = () => what.includes("/") && !this.openHere(what.slice(0, what.indexOf("/")));
+    const closed = () => what.includes("/") && !what.endsWith(`/${WAITING}`) && !this.openHere(what.slice(0, what.indexOf("/")));
     if (closed()) return;
     try {
       await work();
@@ -1939,8 +2042,8 @@ export class CloudNode {
     return next;
   }
 
-  /** This computer's key for a project, given to every device it trusts; "plan": the one for the plan, which only the computers among them get. */
-  private contentKey(hubId: string, plan = false): Promise<ContentKey> {
+  /** This computer's key for a project, given to every device it trusts; "plan": the one for the plan, which only the computers among them get. "back": see publish. */
+  private contentKey(hubId: string, plan = false, back = false): Promise<ContentKey> {
     const place = plan ? planKey(hubId) : hubId;
     return this.inTurn(hubId, async () => {
       // Once more after each sending: the hub can take its time, and a device may be taken out meanwhile.
@@ -1957,7 +2060,7 @@ export class CloudNode {
         // Before they go: a hub that takes them can say it did not, or nothing at all.
         await this.keys.giving(place, key.id, to);
         try {
-          await this.client.call("POST", `v1/projects/${hubId}/keys`, { grants });
+          await this.client[back ? "takeBack" : "call"]("POST", `v1/projects/${hubId}/keys`, { grants });
           await this.keys.kept(place, key.id, to, false);
         } catch (e) {
           // One of them was revoked meanwhile, or the hub is busy: the content is closed for them all the
@@ -2230,6 +2333,60 @@ export class CloudNode {
     return { others, ...(offline && { offline: true as const }) };
   }
 
+  /** A project's id on the hub: of one that is open here by its key, id or name, of any other one only by that id itself. */
+  private hubIdOf(project: string | undefined): string {
+    const { own } = this.projects();
+    if (project === undefined) {
+      if (own[0]) return own[0].hubId;
+      throw new HttpError(409, "No project of this computer is on the hub.");
+    }
+    const byId = own.find((p) => p.key === project || p.hubId === project);
+    const byName = own.filter((p) => p.name === project);
+    const one = byId ?? (byName.length === 1 ? byName[0] : undefined);
+    if (one) return one.hubId;
+    if (PROJECT_ID.test(project)) return project;
+    // The id in a plan may have other letters than the hub takes.
+    const same = own.find((p) => p.hubId === hubProjectId(project));
+    if (same && !byName.length) return same.hubId;
+    throw new HttpError(404, `"${clip(project, 80)}" is not a project's id on the hub.`);
+  }
+
+  /**
+   * A chat here asks another computer how its app is set up, or for something a chat may do there. That computer decides
+   * by its own rules and signs what it says. "project": as the chat calls it; without one the command names a project of
+   * this computer, as every command has to name one. What did not come about is said in words, for the chat.
+   */
+  async askApp(computer: string, project: string | undefined, action: "app.look" | "app.do", args: AppLook | AppDo): Promise<Record<string, unknown>> {
+    const kids = this.others?.computers() ?? [];
+    const named = kids.map((id) => ({ id, name: this.trust.get(id)?.name ?? "" }));
+    const alike = named.filter((c) => c.name.toLowerCase() === computer.toLowerCase());
+    if (alike.length !== 1) throw new HttpError(alike.length ? 409 : 404, `${alike.length ? "Several of your computers are" : "None of your other computers is"} called "${clip(computer, 80)}". There are: ${named.map((c) => c.name).join(", ") || "none that this one works with"}.`);
+    const { id, name } = alike[0]!;
+    const about = this.hubIdOf(project);
+    if (!this.connected) throw new HttpError(409, "This computer is not connected to the hub now.");
+    const off = new HttpError(409, `"${name}" is off or not connected to the hub: it was not asked.`);
+    if (this.on.get(id) === false) throw off;
+    // Whatever it says to this, it is there.
+    if (!(await soon(this.ask(id, about, "ping", undefined, PONG_MS).catch(() => null), PONG_MS))) throw off;
+    let got: CommandOutcome | null;
+    try {
+      got = await this.ask(id, about, action, { ...args }, ANSWER_MS);
+    } catch (e) {
+      throw new HttpError(409, `It was not sent to "${name}": ${(e as Error).message}`);
+    }
+    if (!got) throw new HttpError(504, `"${name}" did not answer in time.${action === "app.do" ? " It is not known whether it was done: look at that computer before you ask again." : ""}`);
+    if (!got.ok) {
+      const app = this.vitalsOf(id)?.vitals.app;
+      if (got.code === "invalid") throw new HttpError(409, `The app on "${name}"${app ? ` (version ${clip(app, 40)})` : ""} does not know this yet: it has to be updated there.`);
+      throw new HttpError(409, `"${name}" did not do it: ${clip(got.detail, 1000)}`);
+    }
+    const answer = readAppAnswer(got.detail);
+    const said = answer && "ref" in answer ? await this.client.takeFile(about, answer.ref).then(readAppFile, () => null) : answer?.said;
+    if (!said) throw new HttpError(502, `The answer of "${name}" could not be read.${action === "app.do" ? " It was done there." : ""}`);
+    // The name it has here, whatever it calls itself.
+    return { ...said, onComputer: name };
+  }
+
   /** The computer a task was sent to that has not answered yet, by its name; "" when it is not trusted here any more. */
   sentTo(key: string, task: string): string | undefined {
     if (!this.offers?.any) return undefined;
@@ -2457,9 +2614,54 @@ export class CloudNode {
             await this.publish(p.hubId, "info", out ? await this.actions.info!(p.key) : EMPTY_INFO, !out);
           });
         }
+        await this.publishRequests();
       } while (this.publishAgain && !this.stopped);
     } finally {
       this.publishing = false;
+    }
+  }
+
+  /** The projects where the hub has requests of this computer: written down, as one may leave this app before they are taken back. */
+  private asked: Set<string> | undefined;
+
+  /**
+   * What the chats prepared here, for the phones: also when another computer manages the project. An empty one takes the
+   * place of what was decided, and that is the one thing this computer writes about a project that is not open here any more.
+   */
+  private async publishRequests(): Promise<void> {
+    const { requests } = this.actions;
+    const policy = requests && (await policyIn(this.files.policy));
+    if (!requests || !policy) return;
+    const list = await readJson<unknown>(this.files.requests, []);
+    const asked = (this.asked ??= new Set(Array.isArray(list) ? list.filter((p): p is string => typeof p === "string" && PROJECT_ID.test(p)) : []));
+    const keep = () => writeSecretJson(this.files.requests, [...asked]);
+    const told = (project: string) => covers(policy, project);
+    const own = this.projects().own.map((p) => p.hubId);
+    const docs = requests.docs(own.filter(told), policy.allow, told);
+    const name = requestsName(this.client.key.kid);
+    for (const project of new Set([...docs.keys(), ...asked])) {
+      const here = this.openHere(project);
+      // Two here have this id: neither goes to the hub.
+      if (here && !own.includes(project)) continue;
+      await this.attempt(`${project}/${WAITING}`, async () => {
+        const doc = docs.get(project);
+        if (here) await this.tell(project);
+        // Before it goes: it has to be taken back, whatever happens to this app then.
+        if (doc && !asked.has(project)) {
+          asked.add(project);
+          await keep();
+        }
+        try {
+          await this.publish(project, name, filled(doc ?? EMPTY_REQUESTS), !doc, false, !here);
+        } catch (e) {
+          // Gone from the hub, and this went with it.
+          if (here || !(e instanceof HubError) || e.status !== 404) throw e;
+        }
+        if (!doc) {
+          asked.delete(project);
+          await keep();
+        }
+      });
     }
   }
 
@@ -2482,11 +2684,14 @@ export class CloudNode {
     return covers(policy, project) ? policy.allow : [];
   }
 
-  /** "over": only in the place of one that is there. "computers": closed with the key that only computers get, the one of the plan. */
-  private async publish(project: string, name: string, body: unknown, over = false, computers = false): Promise<void> {
+  /**
+   * "over": only in the place of one that is there. "computers": closed with the key that only computers get, the one of the plan.
+   * "back": something of this computer is taken back in a project that is not open here any more.
+   */
+  private async publish(project: string, name: string, body: unknown, over = false, computers = false, back = false): Promise<void> {
     if (body === undefined || body === null) return;
     // A new key counts as a change: what is there was closed for a device that is not trusted any more.
-    const key = await this.contentKey(project, computers);
+    const key = await this.contentKey(project, computers, back);
     const { id } = key;
     if (!computers && this.warm.get(project)?.key.id !== id) this.warm.delete(project);
     const hash = createHash("sha256").update(id).update(JSON.stringify(body)).digest("hex");
@@ -2502,9 +2707,9 @@ export class CloudNode {
       // Grows over restarts too, so a reader can tell an older one put back in its place.
       this.lastSeq = Math.max(this.lastSeq + 1, Date.now());
       const { key: me } = this.client;
-      const sealed = computers ? await sealContent(me.sign, me.kid, key, project, `doc:${name}`, { at: Date.now(), seq: this.lastSeq, body }) : await this.seal(project, `doc:${name}`, this.lastSeq, body);
+      const sealed = computers || back ? await sealContent(me.sign, me.kid, key, project, `doc:${name}`, { at: Date.now(), seq: this.lastSeq, body }) : await this.seal(project, `doc:${name}`, this.lastSeq, body);
       try {
-        const r = await this.client.call<{ rev: number }>("PUT", `v1/projects/${project}/docs/${name}`, { base: last.rev, body: sealed });
+        const r = await this.client[back ? "takeBack" : "call"]<{ rev: number }>("PUT", `v1/projects/${project}/docs/${name}`, { base: last.rev, body: sealed });
         this.published.set(place, { rev: r.rev, hash });
         return;
       } catch (e) {
@@ -2681,7 +2886,7 @@ export class CloudNode {
     if (!outcome.later) return this.finished(outcome);
     void outcome.later.then(async (then) => {
       // Before the answer, so that whoever asked mostly finds it there.
-      if (then.ok && then.action !== "cowork.check") await this.publishAll();
+      if (then.ok && then.action !== "cowork.check" && then.action !== "app.look") await this.publishAll();
       await this.finished(then);
     });
   }
@@ -2695,7 +2900,7 @@ export class CloudNode {
     const asks = outcome.action === "ping" || ((outcome.action === "task.take" || outcome.action === "project.handover") && outcome.code === "busy");
     if (!asks || !this.others?.computers().includes(outcome.from ?? "")) await appendFile(this.files.log, JSON.stringify({ at: new Date().toISOString(), ...said }) + "\n", { mode: 0o600 }).catch(() => undefined);
     // The one who asked sees what became of it at once, not with the next change.
-    if (outcome.ok && /^(?:manager|task|access)\./.test(outcome.action ?? "") && !secret) void this.publishAll();
+    if (outcome.ok && /^(?:manager|task|access|request)\./.test(outcome.action ?? "") && !secret) void this.publishAll();
     // The hub sends commands again that it has no answer to, after each new connection. What such a one did is on
     // its way or waits to go; a refusal now would be taken for it, as it would for one the hub made up.
     if (!final || !outcome.jti || !outcome.from || this.answers.has(outcome.jti)) return;

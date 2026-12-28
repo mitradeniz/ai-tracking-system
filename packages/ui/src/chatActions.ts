@@ -1,4 +1,4 @@
-import type { ActionLogEntry, ActionRequest } from "./api.ts";
+import type { ActionBy, ActionLogEntry, ActionRequest } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 import { ACCESS, chatChange } from "./settingsChanges.ts";
 
@@ -6,6 +6,9 @@ const ACTIONS = ["open", "folder", "add-chat", "set-chat", "cowork", "dispatch",
 
 /** What an action is called; a chat can ask for anything, and what there is not is shown as it asked. */
 export const actionName = (action: string, t: T): string => (ACTIONS.includes(action) ? t(`ca_do_${action}` as Key) : `“${action}”`);
+
+/** The chat's project, and the computer it is on when that is another one. */
+export const whereBy = ({ project, computer }: Pick<ActionBy, "project" | "computer">, t: T): string => (computer ? t("ca_on", { project, computer: computer.name }) : project);
 
 /** What happens when the person approves it. */
 export function requestText({ action, args }: Pick<ActionRequest, "action" | "args">, t: T): string {
@@ -18,6 +21,7 @@ export function requestText({ action, args }: Pick<ActionRequest, "action" | "ar
 const REFUSALS: Array<[RegExp, Key]> = [
   [/is not something a chat can do/, "ca_no_action"],
   [/^The person has not allowed chats/, "ca_no_project"],
+  [/^The computer that asked for this/, "ca_no_computer"],
   [/^A chat cannot set/, "ca_no_setting"],
   [/^It did not show which chat it is/, "ca_no_chat"],
   [/^The person said no to this/, "ca_no_again"],

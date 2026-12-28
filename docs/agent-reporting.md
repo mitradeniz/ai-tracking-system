@@ -119,7 +119,7 @@ The same program tells a chat how the app itself is set up, so that it can find 
 ~/.aitrack/tell look                          # version, hub, devices, open projects, and those on the hub that are not open here
 ~/.aitrack/tell look --project <id>           # one project: folders, chats, manager, cowork, tasks that are stuck
 ~/.aitrack/tell look --project <id> --check   # and whether your computers are ready to work together on it (up to a minute)
-ssh other-mac '~/.aitrack/tell look'          # another of your computers, if you set up ssh to it yourself
+~/.aitrack/tell look --computer <name> [...]  # another of your computers, over the hub (below)
 ```
 
 It answers in JSON and **changes nothing**. `--check` asks your computers what *Set up cowork* asks them; it does not count for your approval there. The answer names files and folders on your computer, projects, chats, devices and why tasks are stuck, so it does not belong in a public place. It never has keys, codes, accounts, conversations or a chat's own command and arguments; of those it says only that there are some. The chats' instructions name the command.
@@ -150,9 +150,26 @@ A chat that the app started can also set up projects for you, where you allow it
 - **The permission** is for one project, and any chat the app started may use it, also a chat of another project. Only you give it and take it back. It belongs to the project's file, or to its id on the hub while it is not open here, so a chat that gives its own project another id gains nothing. It ends when the project leaves the list or its file moves.
 - **No chat gets more access this way.** A new chat starts as you set new chats to start, but with nothing that the chat which adds it does not have itself. Access, plan approval, network, allowed steps, folders, windows and command lines cannot be set at all, a chat that has a program keeps it, and settings you locked stay.
 - **The code folder** has to be in a git repository, and not your home folder or the app's data. A chat chooses without asking only a folder it may write in itself: one it was started in or that you gave it, or any with full access.
-- **What waits for you** stands above the board. A chat that asks again replaces its request, and a click on the old one does nothing. After a *No* the same is not asked again for an hour.
+- **What waits for you** stands above the board, and on your phone when the project is on the hub. There *Approve* and *Reject* ask for your fingerprint, and the computer does only exactly what the phone showed. A chat that asks again replaces its request, and a click on the old one does nothing. After a *No* the same is not asked again for an hour.
 - **Everything is written down**, also what was refused: when, which chat, in which project. It is kept in `chat-actions.json` in the app's data folder. All chats together can do or ask for 60 things in an hour.
 - **Which chat it is** the app knows by a token it gives the program it starts. A session you opened by hand, or one from before the update, has none and cannot do this. The token is not sent: the message carries a proof made with it.
+
+#### On another of your computers
+
+With `--computer <name>` (its name in *Settings → Cloud*) both commands ask another of your computers, over the hub and without ssh:
+
+```bash
+~/.aitrack/tell look --computer Mini --project <id>
+~/.aitrack/tell do add-chat --computer Mini --project <id> --name <name> --tool claude
+```
+
+- **The hub only carries it.** What is asked and what is answered is signed by the one computer and closed for the other ([how](cloud/protocol.md#what-a-chat-asks-of-another-computer)). Only a computer that you approved as one of yours is answered; a phone is not.
+- **The other computer goes by its own settings.** What you allowed on the computer the chat runs on does not count there: allow the project there too, on that computer. A chat counts there as the chat with its id that you set up *there*, never with more than it has on its own computer or than you let other computers have a chat there do. One you did not set up there can add chats, but only with read access; raising that is yours.
+- **What waits for a click waits on that computer**, in its *What chats do in the app*, with the name of the computer that asked. No chat and no other computer can approve it; your phone can, with your fingerprint. If you take that computer out meanwhile, its request can no longer be approved.
+- **A folder** is a full path on the other computer (`~` would be yours here).
+- **When it does not work it says why**: the computer is off, its app is too old and has to be updated, the project is not open there, or its rules do not allow it. If no answer comes to a `do`, it says that nobody knows whether it was done: look first, then ask again.
+
+A computer with a `~/.aitrack/cloud/policy.json` takes this only when `allow` names `app.look` and `app.do`.
 
 What this does not stop: a chat with full access, or one that may run any command without asking, works as you. It could read another chat's token or the app's own key.
 

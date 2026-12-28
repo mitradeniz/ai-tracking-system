@@ -124,7 +124,14 @@ for (let i = 0; i < argv.length; i += 1) {
   else if (argv[i].startsWith("--")) given[argv[i].slice(2)] = argv[(i += 1)];
   else text = argv[i];
 }
+// Else this computer would be asked, and do it.
+if ("computer" in given && (!given.computer || given.computer.startsWith("--"))) {
+  process.stderr.write("Name the computer: --computer <name>\n");
+  process.exit(2);
+}
 const env = process.env;
+// Another computer of the person is asked over the hub: it may look at its programs first.
+const THERE = 140_000;
 const server = given.server || env.AITRACK_SERVER || "";
 // The key of the tracker that is meant: of the one that opened this session, or of the one that wrote this file.
 const keyFile = given["key-file"] || (env[KEY_VAR] && server === env.AITRACK_SERVER ? env[KEY_VAR] : path.join(import.meta.dirname, "chat-key"));
@@ -145,8 +152,8 @@ if (what === "report") {
       server: server || "http://127.0.0.1:4317",
       keyFile,
       at: "/api/look",
-      text: JSON.stringify({ project: given.project, check: given.check }),
-      wait: given.check ? 75_000 : 30_000,
+      text: JSON.stringify({ project: given.project, check: given.check, computer: given.computer }),
+      wait: given.computer ? THERE : given.check ? 75_000 : 30_000,
     });
     const said = JSON.parse(answer.text);
     if (answer.status >= 400) throw new Error(said.error);
@@ -160,14 +167,15 @@ if (what === "report") {
   try {
     const [project, token] = (env.AITRACK_CHAT_TOKEN || "").split(".");
     if (!token) throw new Error("only a chat that the app started can do this, and this session is none");
-    const { server: _s, "key-file": _k, ...args } = given;
-    if (args.folder) args.folder = path.resolve(args.folder);
+    const { server: _s, "key-file": _k, computer, ...args } = given;
+    // A folder on another computer is not where this one would look for it.
+    if (args.folder && !computer) args.folder = path.resolve(args.folder);
     const answer = await tellTracker({
       server: server || "http://127.0.0.1:4317",
       keyFile,
       at: "/api/do",
-      text: JSON.stringify({ chat: { key: project, chat: env.AITRACK_CHAT }, action: text, args }),
-      wait: 75_000,
+      text: JSON.stringify({ chat: { key: project, chat: env.AITRACK_CHAT }, action: text, args, computer }),
+      wait: computer ? THERE : 75_000,
       sign: (sent) => createHmac("sha256", token).update("aitrack chat acts\n" + sent).digest("hex"),
     });
     const said = JSON.parse(answer.text);
@@ -194,7 +202,7 @@ if (what === "report") {
     // The tracker is closed, or somebody else is at its port.
   }
 } else {
-  process.stderr.write("Usage: tell report|hook|permission [--server <url>] [--tool <name>] [--key-file <file>] [json]\n       tell look [--project <id> [--check]] [--server <url>]\n       tell do list | open|folder|add-chat|set-chat|cowork|dispatch|remove --project <id> [...] [--why <words>]\n");
+  process.stderr.write("Usage: tell report|hook|permission [--server <url>] [--tool <name>] [--key-file <file>] [json]\n       tell look [--computer <name>] [--project <id> [--check]] [--server <url>]\n       tell do list | open|folder|add-chat|set-chat|cowork|dispatch|remove [--computer <name>] --project <id> [...] [--why <words>]\n");
   process.exitCode = 2;
 }
 `;

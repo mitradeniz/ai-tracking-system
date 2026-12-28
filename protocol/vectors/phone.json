@@ -395,6 +395,96 @@
       {"name": "a path for a chat", "body": {"project": "landing-page", "action": "access.set", "args": {"chat": "../../etc", "access": "full"}}}
     ]
   },
+  "requests": {
+    "note": "The hub document \"req-…\": what the chats prepared on the computer that wrote it and the person decides. \"name\" is the document's name for \"computer\" above. \"doc\" has one of each; \"empty\" stands in the place of what was decided. \"newer\" comes from a later app: its first request has something this version does not know, so it can be read and not approved, and the second is of a sort nobody can show. \"commands\" give back the first request of \"doc\" as it was shown.",
+    "name": "req-79d904bf9302fd50d14ba60bfa4826c7",
+    "doc": {
+      "v": 1,
+      "requests": [
+        {
+          "id": "0123456789abcdef",
+          "at": "2026-01-15T08:20:00.000Z",
+          "action": "cowork",
+          "by": {"chat": "claude-a", "name": "Claude A", "project": "Example: SaaS landing page"},
+          "project": "Example: SaaS landing page",
+          "changes": [
+            {"id": "T-06", "allowedPaths": ["web/signup/", "web/shared/form.css"], "dependsOn": ["T-04"]},
+            {"id": "T-12", "mainOnly": true}
+          ],
+          "why": "The form and the price table do not touch the same files.",
+          "can": ["request.decide"]
+        },
+        {
+          "id": "1123456789abcdef",
+          "at": "2026-01-15T08:21:00.000Z",
+          "action": "open",
+          "by": {"chat": "codex-a", "name": "Codex A", "project": "Example: SaaS landing page", "computer": "Mac mini"},
+          "hub": "price-list",
+          "folder": "~/code/price-list",
+          "can": ["request.decide"]
+        },
+        {
+          "id": "2123456789abcdef",
+          "at": "2026-01-15T08:22:00.000Z",
+          "action": "folder",
+          "by": {"chat": "claude-a", "name": "Claude A", "project": "Example: SaaS landing page"},
+          "project": "Example: SaaS landing page",
+          "folder": "/Volumes/Work/landing-page",
+          "can": ["request.decide"]
+        },
+        {
+          "id": "3123456789abcdef",
+          "at": "2026-01-15T08:23:00.000Z",
+          "action": "dispatch",
+          "by": {"chat": "claude-a", "name": "Claude A", "project": "Example: SaaS landing page"},
+          "project": "Example: SaaS landing page",
+          "auto": "on"
+        },
+        {
+          "id": "4123456789abcdef",
+          "at": "2026-01-15T08:24:00.000Z",
+          "action": "remove",
+          "by": {"chat": "claude-a", "name": "Claude •••", "project": "Example: SaaS landing page"},
+          "project": "Example: SaaS landing page",
+          "cut": true
+        }
+      ]
+    },
+    "empty": {"v": 1, "requests": [], "fill": "----"},
+    "newer": {
+      "v": 1,
+      "requests": [
+        {
+          "id": "5123456789abcdef",
+          "at": "2026-01-15T08:25:00.000Z",
+          "action": "dispatch",
+          "by": {"chat": "claude-a", "name": "Claude A", "project": "Example: SaaS landing page"},
+          "project": "Example: SaaS landing page",
+          "auto": "on",
+          "without": ["review"],
+          "can": ["request.decide"]
+        },
+        {
+          "id": "6123456789abcdef",
+          "at": "2026-01-15T08:26:00.000Z",
+          "action": "rename",
+          "by": {"chat": "claude-a", "name": "Claude A", "project": "Example: SaaS landing page"},
+          "can": ["request.decide"]
+        }
+      ]
+    },
+    "commands": [
+      {"name": "approves", "body": {"project": "landing-page", "action": "request.decide", "args": {"approve": true, "shown": {"id": "0123456789abcdef", "at": "2026-01-15T08:20:00.000Z", "action": "cowork", "by": {"chat": "claude-a", "name": "Claude A", "project": "Example: SaaS landing page"}, "project": "Example: SaaS landing page", "changes": [{"id": "T-06", "allowedPaths": ["web/signup/", "web/shared/form.css"], "dependsOn": ["T-04"]}, {"id": "T-12", "mainOnly": true}], "why": "The form and the price table do not touch the same files."}}}},
+      {"name": "declines", "body": {"project": "landing-page", "action": "request.decide", "args": {"approve": false, "shown": {"id": "0123456789abcdef", "at": "2026-01-15T08:20:00.000Z", "action": "cowork", "by": {"chat": "claude-a", "name": "Claude A", "project": "Example: SaaS landing page"}, "project": "Example: SaaS landing page", "changes": [{"id": "T-06", "allowedPaths": ["web/signup/", "web/shared/form.css"], "dependsOn": ["T-04"]}, {"id": "T-12", "mainOnly": true}], "why": "The form and the price table do not touch the same files."}}}}
+    ],
+    "invalid": [
+      {"name": "nothing that was shown", "body": {"project": "landing-page", "action": "request.decide", "args": {"approve": true}}},
+      {"name": "only its id", "body": {"project": "landing-page", "action": "request.decide", "args": {"approve": true, "id": "0123456789abcdef"}}},
+      {"name": "neither yes nor no", "body": {"project": "landing-page", "action": "request.decide", "args": {"shown": {"id": "0123456789abcdef", "at": "2026-01-15T08:20:00.000Z", "action": "cowork", "by": {"chat": "claude-a", "name": "Claude A", "project": "Example: SaaS landing page"}, "project": "Example: SaaS landing page", "changes": [{"id": "T-06", "allowedPaths": ["web/signup/", "web/shared/form.css"], "dependsOn": ["T-04"]}, {"id": "T-12", "mainOnly": true}], "why": "The form and the price table do not touch the same files."}}}},
+      {"name": "yes in a word", "body": {"project": "landing-page", "action": "request.decide", "args": {"approve": "true", "shown": {"id": "0123456789abcdef", "at": "2026-01-15T08:20:00.000Z", "action": "cowork", "by": {"chat": "claude-a", "name": "Claude A", "project": "Example: SaaS landing page"}, "project": "Example: SaaS landing page", "changes": [{"id": "T-06", "allowedPaths": ["web/signup/", "web/shared/form.css"], "dependsOn": ["T-04"]}, {"id": "T-12", "mainOnly": true}], "why": "The form and the price table do not touch the same files."}}}},
+      {"name": "more than it takes", "body": {"project": "landing-page", "action": "request.decide", "args": {"approve": true, "always": true, "shown": {"id": "0123456789abcdef", "at": "2026-01-15T08:20:00.000Z", "action": "cowork", "by": {"chat": "claude-a", "name": "Claude A", "project": "Example: SaaS landing page"}, "project": "Example: SaaS landing page", "changes": [{"id": "T-06", "allowedPaths": ["web/signup/", "web/shared/form.css"], "dependsOn": ["T-04"]}, {"id": "T-12", "mainOnly": true}], "why": "The form and the price table do not touch the same files."}}}}
+    ]
+  },
   "info": {
     "note": "The hub document \"info\": what the project is made of. \"doc\" has every field; \"empty\" stands in the place of one that is not told about any more, and is read as none; \"newer\" comes from a later app, and \"newerRead\" is what is left of it. \"commands\" go to the computer that manages the project, and only when \"can\" of the board's project names project.refresh; \"results\" are answers to it.",
     "doc": {

@@ -8,7 +8,7 @@ import { boxJson, deviceCode, deviceId, encKeyRecord, exportPublicJwk, generateD
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { startServer } from "../src/index.ts";
 import { CloudAdmin } from "../src/cloud/admin.ts";
-import { Handover } from "../src/cloud/handover.ts";
+import { Handover, type Seen } from "../src/cloud/handover.ts";
 import { Lead } from "../src/cloud/lead.ts";
 import { CloudNode, CommandRunner, DEFAULT_POLICY, deviceKey, HubError, NodeFiles, readPolicy, TrustStore, type HubDevice, type NodeActions } from "../src/cloud/node.ts";
 import { Refusal } from "../src/cloud/tasks.ts";
@@ -804,6 +804,7 @@ describe("which computer manages a project", () => {
           role: () => role,
           holder: (p) => (mine.state(p).here ? undefined : mine.state(p).holder),
           ready: () => c.knows,
+          seen: () => ({}),
           ask: async (to, p) => {
             if (hub.down.has(me) || hub.down.has(to)) return null;
             return all[to]!.hand.wanted(p).then((detail) => ({ ok: true, detail }), (e: Refusal) => ({ ok: false, detail: e.message, code: e.code }));
@@ -919,7 +920,7 @@ describe("which computer manages a project", () => {
     const works = lead(hub, "works");
     let quiet = false;
     const hand = new Handover(
-      { role: () => (idle ? "backup" : "first"), holder: () => undefined, ready: () => true, ask: async () => null, look: async () => undefined, holds: (p) => mine.holds(p), quiet: () => quiet, give: (p) => mine.give(p) },
+      { role: () => (idle ? "backup" : "first"), holder: () => undefined, ready: () => true, seen: () => ({}), ask: async () => null, look: async () => undefined, holds: (p) => mine.holds(p), quiet: () => quiet, give: (p) => mine.give(p) },
       () => hub.now,
     );
     // Free: it does not wait like a backup, so what the person starts there begins at once as before.
@@ -948,7 +949,7 @@ describe("which computer manages a project", () => {
     const asked: string[] = [];
     let holder = "old";
     const hand = new Handover(
-      { role: () => "first", holder: () => holder, ready: () => true, ask: async (to) => (asked.push(to), { ok: false, detail: "not a command this app knows", code: "invalid" }), look: async () => undefined, holds: () => false, quiet: () => true, give: async () => false },
+      { role: () => "first", holder: () => holder, ready: () => true, seen: () => ({}), ask: async (to) => (asked.push(to), { ok: false, detail: "not a command this app knows", code: "invalid" }), look: async () => undefined, holds: () => false, quiet: () => true, give: async () => false },
       () => now.at,
     );
     for (let i = 0; i < 180; i += 1) {
@@ -959,6 +960,105 @@ describe("which computer manages a project", () => {
     holder = "other";
     await hand.want(["p"]);
     expect(asked).toEqual(["old", "other"]);
+  });
+
+  /** A computer that asks another one, which answers "says" and is there as "seen" says; how many minutes after the start it asked. */
+  const asker = () => {
+    const s = { at: 0, holder: "old" as string | undefined, seen: { app: "1", since: 1 } as Seen, says: "refused" as "refused" | "busy" | "ok" | null, asked: [] as number[] };
+    const hand = new Handover(
+      {
+        role: () => "first",
+        holder: () => s.holder,
+        ready: () => true,
+        seen: () => ({ ...s.seen }),
+        ask: async () => {
+          s.asked.push(s.at / 60_000);
+          return s.says && (s.says === "ok" ? { ok: true, detail: "given" } : { ok: false, detail: "no", code: s.says });
+        },
+        look: async () => void (s.holder = undefined),
+        holds: () => false,
+        quiet: () => true,
+        give: async () => false,
+      },
+      () => s.at,
+    );
+    /** Time goes by, and "each" is called before each look. */
+    const go = async (minutes: number, each: () => void = () => undefined) => {
+      for (const end = s.at + minutes * 60_000; s.at < end; ) {
+        s.at += 10_000;
+        each();
+        await hand.want(["p"]);
+      }
+    };
+    return { s, hand, go };
+  };
+
+  it("asks one that said no again soon after it is there anew, and has the project back within two minutes", async () => {
+    for (const anew of [{ app: "1", since: 2 }, { app: "2", since: 1 }, { app: "2", since: 2 }]) {
+      const { s, hand, go } = asker();
+      await go(12);
+      expect([s.asked, hand.keeps("p")]).toEqual([[0.5], true]);
+      // Updated: from now on it gives the project back.
+      s.seen = anew;
+      s.says = "ok";
+      await go(2);
+      expect([s.asked.length, s.holder], JSON.stringify(anew)).toEqual([2, undefined]);
+    }
+    // Right after it said no: a minute later, not at once.
+    const { s, go } = asker();
+    await go(1);
+    s.seen.since = 2;
+    await go(30);
+    expect(s.asked).toEqual([0.5, 1.5]);
+  });
+
+  it("does not ask one again and again that goes on saying no, however often it connects", async () => {
+    // There anew once, and then it stays: once more, then every hour.
+    const once = asker();
+    await once.go(10);
+    once.s.seen.since = 2;
+    await once.go(130);
+    expect(once.s.asked.map(Math.round)).toEqual([1, 10, 70, 130]);
+
+    // New at each look, for eight hours; with the project free in between, or not.
+    for (const free of [false, true]) {
+      const { s, go } = asker();
+      let n = 0;
+      await go(8 * 60, () => {
+        n += 1;
+        s.seen.since = n;
+        s.holder = free && n % 2 ? undefined : "old";
+      });
+      const gaps = s.asked.slice(1).map((at, i) => Math.round((at - s.asked[i]!) * 6) / 6);
+      expect(s.asked.length).toBeLessThanOrEqual(14);
+      gaps.forEach((gap, i) => expect(gap, `${free} ${gaps.join()}`).toBeGreaterThanOrEqual(Math.min(60, 2 ** i)));
+      // It connects no more: then it counts anew from the next time on.
+      const before = s.asked.length;
+      s.holder = "old";
+      await go(121);
+      expect(s.asked.length - before).toBeLessThanOrEqual(3);
+      s.seen.since = -1;
+      s.says = "ok";
+      await go(2);
+      expect(s.holder).toBeUndefined();
+    }
+  });
+
+  it("does not take no answer for a new beginning", async () => {
+    const { s, go } = asker();
+    let n = 0;
+    // It connects all the time, and every other question is lost on the way.
+    await go(8 * 60, () => {
+      s.seen.since = n += 1;
+      s.says = s.asked.length % 2 ? null : "refused";
+    });
+    // As often as without that, and each lost one once more.
+    expect(s.asked.length).toBeLessThanOrEqual(2 * 14);
+    // One that is only busy is asked as before, connected anew or not.
+    const busy = asker();
+    busy.s.says = "busy";
+    await busy.go(5);
+    expect(busy.s.asked).toEqual([0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5]);
   });
 
   it("has it again when nobody takes it, and when the hub did not hear that it was let go", async () => {

@@ -1,6 +1,6 @@
 /**
  * What a chat may know about the app itself (`tell look`, docs/agent-reporting.md): enough to see why something does
- * not work, on this computer or, over ssh, on another one. It changes nothing.
+ * not work, on this computer or on another one of the person (node.ts, "app.look"). It changes nothing.
  *
  * Every field is written down here one by one. What is kept beside them can hold secrets or is nobody's business in a
  * chat (keys, accounts, conversations, a device's code, a program's own arguments): new fields stay out until somebody
@@ -10,7 +10,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { worksTogether, type CoworkBlock, type ReadyCheck } from "@aitrack/core";
+import { hubProjectId, worksTogether, type CoworkBlock, type ReadyCheck } from "@aitrack/core";
 import type { CloudAdmin, CloudView } from "./cloud/admin.ts";
 import { HttpError, type ProjectManager } from "./manager.ts";
 import { defaultWorkdir } from "./runners/runs.ts";
@@ -25,6 +25,8 @@ export interface LookOptions {
   cloud?: Pick<CloudAdmin, "view" | "elsewhere">;
   /** Whether the computers are ready to work together on a project. */
   ready?: (key: string) => Promise<ReadyCheck & { blocks: CoworkBlock[] }>;
+  /** Another computer asks: the projects, by their id on the hub, that this one tells it about. */
+  covers?: (hub: string) => boolean;
 }
 
 /** The hub may be slow or gone: the rest is said without it. */
@@ -156,9 +158,10 @@ export async function lookAtApp(o: LookOptions, asked: { project?: string; check
     };
     return { app, ...computer, hub, project, ready };
   }
-  const projects = o.manager.list().map((p) => ({ id: p.id, name: p.name, file: p.filePath, readable: p.ok, ...(p.counts && { tasks: p.counts }) }));
+  const told = o.covers ?? (() => true);
+  const projects = o.manager.list().filter((p) => told(hubProjectId(p.id ?? ""))).map((p) => ({ id: p.id, name: p.name, file: p.filePath, readable: p.ok, ...(p.counts && { tasks: p.counts }) }));
   // On the hub and not open here: the person opens each one once on every computer.
   const connected = cloud && view && !(view instanceof Error) && view.status?.connected === true;
-  const notHere = connected ? await inTime(cloud.elsewhere()).then((l) => l.map((p) => ({ id: p.id, ...(p.name && { name: p.name }), ...(p.by && { planFrom: p.by }), ...(p.why && { cannotOpen: p.why }) })), said) : undefined;
+  const notHere = connected ? await inTime(cloud.elsewhere()).then((l) => l.filter((p) => told(p.id)).map((p) => ({ id: p.id, ...(p.name && { name: p.name }), ...(p.by && { planFrom: p.by }), ...(p.why && { cannotOpen: p.why }) })), said) : undefined;
   return { app, ...computer, hub, projects, ...(notHere && { onHubButNotOpenHere: notHere }) };
 }

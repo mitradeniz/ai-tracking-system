@@ -49,7 +49,8 @@ fun UiState.mood(): EyeMood = when {
 @Composable
 fun HomeScreen(state: UiState, desk: Desk, ask: @Composable () -> Unit = {}) {
     val asks = state.projects.flatMap { p -> p.board?.waiting.orEmpty().map { p to it } }.sortedBy { it.second.since }
-    Scrolling(gap = 14, center = asks.isEmpty()) {
+    val requests = state.projects.flatMap { p -> p.requests.map { p to it } }.sortedBy { it.second.since }
+    Scrolling(gap = 14, center = asks.isEmpty() && requests.isEmpty()) {
         val stop = @Composable { m: Modifier -> StopPill(m) { desk.stop(state.projects.map { it.id }) } }
         val stops = state.projects.any { state.reaches(it.id) }
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
@@ -66,7 +67,7 @@ fun HomeScreen(state: UiState, desk: Desk, ask: @Composable () -> Unit = {}) {
         }
         val ring = state.ring()
         val you = ring.count { it == RingPart.You }
-        val (title, line) = headline(state, ring, you)
+        val (title, line) = headline(state, ring, you, requests.size)
         // It says the headline and not the ring's own words: those would say that nothing waits when that is not known.
         Box(Modifier.fillMaxWidth(), Alignment.Center) {
             Eye(
@@ -84,6 +85,7 @@ fun HomeScreen(state: UiState, desk: Desk, ask: @Composable () -> Unit = {}) {
         state.away?.let { AwayPanel(it, state, desk) }
         ask()
         for (p in state.projects) if (p.stale(state) || p.board?.newer == true) BoardAge(p, state)
+        for ((p, r) in requests) key(p.id, r.from, r.id) { RequestCard(p, r, state, desk) }
         for ((p, w) in asks) key(p.id, w.id) { WaitingCard(p, w, state, desk) }
     }
 }
@@ -103,7 +105,7 @@ private fun StopPill(modifier: Modifier, onClick: () -> Unit) {
 }
 
 @Composable
-private fun headline(state: UiState, ring: List<RingPart>, you: Int): Pair<String, String> {
+private fun headline(state: UiState, ring: List<RingPart>, you: Int, requests: Int): Pair<String, String> {
     val running = ring.count { it == RingPart.Run }
     val known = state.projects.any { it.board?.needsPerson != null }
     val watched = state.projects.any { it.manager?.enabled == true }
@@ -116,7 +118,12 @@ private fun headline(state: UiState, ring: List<RingPart>, you: Int): Pair<Strin
         state.link == Link.Connecting -> stringResource(Res.string.home_connecting) to stringResource(Res.string.home_connecting_hint)
         state.projects.isEmpty() -> stringResource(Res.string.home_no_projects) to stringResource(Res.string.home_no_projects_hint)
         state.projects.all { it.board == null } -> stringResource(Res.string.home_no_board) to stringResource(Res.string.home_no_board_hint)
-        you > 0 -> pluralStringResource(Res.plurals.eye_you, you, you) to if (watched) stringResource(Res.string.home_rest) else manager
+        you > 0 -> pluralStringResource(Res.plurals.eye_you, you, you) to when {
+            requests > 0 -> pluralStringResource(Res.plurals.eye_requests, requests, requests)
+            watched -> stringResource(Res.string.home_rest)
+            else -> manager
+        }
+        requests > 0 -> pluralStringResource(Res.plurals.eye_requests, requests, requests) to stringResource(Res.string.home_requests)
         known -> stringResource(Res.string.eye_nothing) to manager
         else -> (if (running > 0) pluralStringResource(Res.plurals.home_running, running, running) else stringResource(Res.string.home_none_running)) to stringResource(Res.string.home_unknown)
     }

@@ -808,6 +808,15 @@ describe("refused steps and decisions", () => {
     expect(localMessage("Its session ended by itself while it was at work, and its window was still there: the tracker opened a new window on the same conversation. The session in its Terminal window ended while it was at work on it (Claude Code ended with code 129), before it reported.", tr)).toBe(tr("msg_openedAgain"));
     expect(localReason(`The session in its Terminal window ended while it was at work on it (Claude Code ended with code 143), before it reported. It was opened again by itself less than an hour ago, so not once more. ${gone}`, tr)).toBe(tr("run_reason_windowTwice"));
     expect(localReason(`Its Terminal window closed while it was at work on it, before it reported. ${gone}`, tr)).toBe(tr("run_reason_windowClosed"));
+    // The text had not reached the chat, or it spoke of another task.
+    const lost = "What it was sent had not reached the chat: its next window gets all of it again.";
+    expect(localMessage(`Its session ended by itself while it was at work, and its window was still there: the tracker opened a new window on the same conversation. ${lost} Its Terminal window ended 9 s after it opened (Claude Code ended with code 1), before it reported.`, tr)).toBe(tr("msg_openedAgainAll"));
+    expect(localReason(`${lost} Its Terminal window ended 9 s after it opened (Claude Code ended with code 1), before it reported. ${gone}`, tr)).toBe(tr("run_reason_notReached"));
+    const other = "Its last message reports on T1, T-02, not on this task";
+    expect(localMessage(`${other}: the tracker tells it once more what it is at work on.`, tr)).toBe(tr("msg_otherReport", { tasks: "T1, T-02" }));
+    expect(localReason(`${other}. Reply to it, or send the task again.`, tr)).toBe(tr("run_reason_otherReport", { tasks: "T1, T-02" }));
+    expect(localReason(`${other}, also after it was told which one it is at work on. Reply to it, or send the task again.`, tr)).toBe(tr("run_reason_otherReportTwice", { tasks: "T1, T-02" }));
+    expect(localReason(`${other}, and it could not be told so: This chat is still working. Reply to it, or send the task again.`, tr)).toBe(`${tr("run_reason_otherReport", { tasks: "T1, T-02" })} (This chat is still working.)`);
     // What it showed last is worth reading, and a chat's own words stay as they are.
     for (const own of [`Its Terminal window ended 5 s after it opened (Claude Code ended with code 1), before it reported. It showed last: No conversation found ${gone}`, "Its Terminal window closed while it was at work on it, before it reported. What now?"]) expect(localReason(own, tr)).toBe(own);
     expect(localReason("Its report could not be read, so the tracker did not take it: pr: Invalid input", tr)).toBe(tr("run_reason_unreadReport", { why: "pr: Invalid input" }));

@@ -72,6 +72,8 @@ export interface LiveWindow extends WindowMeta {
   sinceAnswer?: string;
   /** How big its screen file was when keys were typed that Claude Code has drawn nothing for: it takes them once it goes on. */
   keysAt?: number;
+  /** Arrow keys were typed for a menu whose cursor did not follow: Claude Code may take them later than the next ones. */
+  keysOwed?: boolean;
   /** The end of what it showed, and how far the screen file was read. */
   tail: string;
   offset: number;
@@ -112,7 +114,7 @@ export interface LiveWindow extends WindowMeta {
   /** How much of a limit Claude Code says is used ("94% of the 5-hour limit, resets 3:30am"). */
   usage?: string;
   /** What the tracker last wrote into it (its first prompt, a message), and when: a prompt it did not write is the person's. */
-  typed?: { text: string; at: number };
+  typed?: { text: string; at: number; run?: string };
   /** A text somebody left in its input line, and since when it stands there unchanged. */
   draft?: { text: string; since: number };
   /** Why its input line could not take a message, since when, and how much the window had drawn: it is tried again once that changed. */
@@ -124,6 +126,9 @@ const TAIL = 30_000;
 export const QUIET_MS = 1_200;
 /** How long a menu has to show its cursor, and then to move it to the option picked, before that is confirmed. */
 const CURSOR_MS = 4_000;
+/** How long the cursor stays on the option before Enter; and when keys typed before may still come and move it on. */
+const STAYS_MS = 150;
+const STAYS_OWED_MS = 1_500;
 /** How long writing into a window may wait for its relay to take what it was given. */
 export const TYPE_WAIT_MS = 20_000;
 /**
@@ -808,22 +813,30 @@ export class TerminalWindows {
     // Those typed before still wait: more of them would move the cursor too far.
     if (w.keysAt !== undefined && w.keysAt === this.screenSize(w)) throw failed("Claude Code is busy and takes no keys now");
     w.keysAt = undefined;
-    const move = menuKeys(cursor() ?? q.selected, option);
-    if (move) {
-      // Enter only once the cursor is on the option: Enter on the first one ("No, exit") would end the
-      // session. The keys are typed once: a busy Claude Code takes them later, and a second time would
-      // move the cursor on, from the last option back to the first.
-      const size = this.screenSize(w);
-      await this.type(w, move);
-      const there = () => cursor() === option;
-      const moved = await holds(there, CURSOR_MS);
-      if (moved) await sleep(150);
-      if (this.screenSize(w) === size) w.keysAt = size;
-      if (!moved || !there()) throw failed(`the cursor did not move to "${q.options[option]!}" in its window, so it was not confirmed`);
+    // Enter only once the cursor is on the option: Enter on the first one ("No, exit") would end the
+    // session. The keys are typed once: a busy Claude Code takes them later, and a second time would
+    // move the cursor on, from the last option back to the first.
+    const there = () => cursor() === option;
+    const owed = w.keysOwed === true;
+    for (let again = false; ; again = true) {
+      const move = menuKeys(cursor() ?? q.selected, option);
+      let moved = true;
+      if (move) {
+        const size = this.screenSize(w);
+        w.keysOwed = true;
+        await this.type(w, move);
+        moved = await holds(there, CURSOR_MS);
+        if (moved) await sleep(owed ? STAYS_OWED_MS : STAYS_MS);
+        if (this.screenSize(w) === size) w.keysAt = size;
+      } else if (owed) await sleep(STAYS_OWED_MS);
+      if (there()) break;
+      // Those of the try before came after all and moved it on: once more, from where it is now.
+      if (!moved || !owed || again || cursor() === undefined) throw failed(`the cursor did not move to "${q.options[option]!}" in its window, so it was not confirmed`);
     }
     await this.type(w, "\r");
     w.answered.set(q.signature, (w.answered.get(q.signature) ?? 0) + 1);
     w.sinceAnswer = "";
+    w.keysOwed = undefined;
     w.question = undefined;
     w.carded = false;
     // What it shows next is read fresh.

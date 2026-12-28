@@ -175,11 +175,14 @@ The envelope's `body` is `{"box": …}`; in the box:
 | `manager.unsend` | `id`: takes back a message it has not read | low |
 | `manager.image` | `id`: puts an image of the conversation on the hub for the asker; the result's `detail` is `{"file", "key"}` | low |
 | `access.set` | `chat`, `access`: sets how much this chat may do, `readonly`, `edit` or `full` ([below](#a-chats-access)) | **high**: only from a *strong* key (one that asks for Face ID or a fingerprint each time it signs), and only where `policy.json` names it |
+| `request.decide` | `approve`, `shown`, and nothing else: approves or declines [what a chat prepared](#what-a-chat-prepared), as it was shown | **high**: only from a *strong* key, also to decline. In the default policy |
 | `project.refresh` | none: any argument is refused. Collects [what the project is made of](#info) again | low |
 | `task.take` | `task`, `chat`, and nothing else: a chat on this computer begins a ready task ([below](#a-task-for-another-computer)) | low; only from the **computer** that manages the project |
 | `task.decide` | as `task.answer`: the manager of the project answers a plain question of a chat on this computer ([below](#the-managers-answer)) | low; only from the **computer** that manages the project |
 | `project.handover` | none: any argument is refused. A backup lets the project go, for the sender to manage it ([below](#back-from-a-backup)) | low; only from a **computer**, and only a backup that manages the project does it |
 | `cowork.check` | `repos?`: marks of repositories, and nothing else. Whether this computer is [ready to work together](#before-they-work-together) | low; only from a **computer** |
+| `app.look` | `all?`, `check?`: how the app is set up, for a chat on the other computer; with `all` the whole app, without it the project ([below](#what-a-chat-asks-of-another-computer)) | low; only from a **computer** |
+| `app.do` | `by`, `action`, `args`: one of the simple things a chat may do in the app, by the rules of the computer that is asked | low; only from a **computer** |
 
 `images` is a list of at most 6: `{"file", "key"}` for a new image (see *Files*), `{"id"}` for one the
 message already had.
@@ -189,7 +192,7 @@ message already had.
 
 A computer runs a command only if it is signed by a key **it** trusts (`~/.aitrack/cloud/trust.json`),
 is for it, is valid, was not seen before, and its own policy allows it (`~/.aitrack/cloud/policy.json`,
-default, without that file: every low action). A file that leaves `allow` out, because it only names
+default, without that file: every low action, and `request.decide`). A file that leaves `allow` out, because it only names
 `projects`, stands for the commands there were before the task screen: whoever wrote one narrowed what this
 computer takes, so newer commands are taken only when the file names them. A file that has any field but `allow` and
 `projects`, or cannot be read, allows nothing but `ping`. `projects` also says [what the devices are told
@@ -208,7 +211,7 @@ about](#which-projects-go-out). The outcome goes back to the sender and into the
 
   ```json
   {"allow": ["ping", "task.run", "task.reply", "task.handBack", "task.answer", "task.show", "task.later", "task.stop", "run.stop", "stop.all",
-    "manager.message", "manager.edit", "manager.unsend", "manager.image", "manager.stop", "task.take", "task.decide", "project.refresh", "project.handover", "cowork.check", "access.set"]}
+    "manager.message", "manager.edit", "manager.unsend", "manager.image", "manager.stop", "task.take", "task.decide", "project.refresh", "project.handover", "cowork.check", "app.look", "app.do", "access.set"]}
   ```
 
 - Without a *strong* key the answer is `strong`, also for less access than the chat has. A level that is none of the three, or no
@@ -223,6 +226,51 @@ about](#which-projects-go-out). The outcome goes back to the sender and into the
 - The change stands with those the person made in the app, marked as made from the phone, and the manager is told of it at its next looks.
 
 - **Not above the computer's own limit** ([below](#the-limit-of-a-computer)): more than that is `refused`, whatever the key is.
+
+### What a chat prepared
+
+Some things a chat may [only prepare](../agent-reporting.md#doing-things-in-the-app): opening a project, its code folder, cowork, automatic dispatch,
+taking a project off the list. They wait on the computer until the person clicks *Approve*, and a phone can say it too. The contract is
+`packages/core/src/phone-requests.ts`, the example both sides test `requests` in `protocol/vectors/phone.json`.
+
+**The document.** Each computer writes what waits on it into `req-` and the first 32 hex digits of the SHA-256 of its device id, one document in each
+project that has a request, closed as [`board`](#board) is, for the devices this computer trusts. It does so whether it manages the project or not. A reader takes it only
+from the computer the name belongs to. It is filled up to steps of a fixed size; the hub sees that it changes, and so about when something is asked or decided.
+
+| Field of a request | |
+| --- | --- |
+| `id`, `at` | 16 hex digits; when the chat asked. Asked again, it is another request |
+| `action` | `open`, `folder`, `cowork`, `dispatch`, `remove` |
+| `by` | `chat`, `name`, `project`, and `computer?` when the chat is on another computer than the one where it waits |
+| `project?` | the project, as this computer calls it |
+| `hub?` | `open`: its id on the hub, in place of `project` |
+| `folder?` | `open`, `folder`: the whole folder, `~` for the home folder |
+| `auto?` | `dispatch`: `on` or `off` |
+| `changes?` | `cowork`: what tasks of the plan get, each `id`, `allowedPaths?`, `dependsOn?`, `mainOnly?` |
+| `why?` | the chat's own words. A reader marks them as such: they are not what is approved |
+| `cut?` | `true`: something was left out, because it is too long, was taken out as a secret, or has characters nobody sees |
+| `can?` | `["request.decide"]` when this computer takes the decision from a phone. Never with `cut` |
+
+**The decision.** `request.decide` goes to the computer that wrote the document, in the project of the document, with `shown`: the request as it was shown, all of
+it but `can`. A phone offers it only when it knows and shows every field; so one that a newer computer wrote with more in it is decided at the computer.
+The computer looks at the signature, the strength of the key, whether the device is still trusted, the time and the id of the command, as with every command, and then at the request:
+
+- `strong`: the key is not one that asks for its person. This goes for declining too: a chat may not ask for the same again for an hour then.
+- `gone`: nothing waits with this id, it belongs to another project, or **what waits is not, field by field, what was shown**. So a changed request is never approved by a
+  signature for the one before.
+- `refused`: it is `cut`, or `policy.json` does not name the command.
+- `invalid`: other arguments than these two.
+
+It is done once: what is decided no longer waits, wherever that was, and the document says so before the answer goes. Then the same is done as after a click at the computer, by the
+rules that hold at that moment; when it fails, the answer has the reason. A request from a computer that was taken out can no longer be approved.
+
+**A project that is not open there.** A computer [writes nothing](#removing-a-project-that-nobody-shares) about one. A request to open one stands in the project of the chat that asks,
+or, when that is not open there either, in the first one that is. A computer without any project on the hub does not tell the phones: there it waits for the click only.
+
+**After *remove*.** The project is not open there any more, and its document would go on saying that something waits. An empty one in its place is the one thing a computer writes
+about a project it has closed, also after a restart (`requests.json`). It cannot bring back a project that was removed from the hub: the hub takes documents and keys only for one it has.
+
+**A folder is shown whole**, unlike [everywhere else](#board): who approves it has to see which it is. Only the devices this computer trusts can read it.
 
 ### A task for another computer
 
@@ -360,6 +408,24 @@ done, so nobody else gets one out of the way. When events are missing nothing is
 
 **Older versions.** An older app that manages the project gives tasks out as without the mode. One that is asked takes a task by the older rules: it counts a chat for all computers together and says `busy` when the chat works elsewhere. To an older app that asks, `load` and `paths` are a no that it does not know, and it shows
 that the computer takes nothing from it now.
+
+#### What a chat asks of another computer
+
+A chat can ask how the app on another computer of the person is set up, and for the simple things a chat may do in an app ([what they are](../agent-reporting.md#on-another-of-your-computers);
+`packages/core/src/there.ts`, `packages/server/src/cloud/node.ts`: `askApp`, `forChat`; `packages/server/src`: `look.ts`, `chat-actions.ts`). Both are commands as all others: signed by the computer the chat runs on, in a box for the one that is asked.
+
+`app.look`: `{all: true}`, `{check: true}` or nothing. `app.do`: `{by, action, args}`. `args` holds texts by their names and never a project: that is the command's own. For what is about no project (`all`, the action `list`) the command names one of the asking computer, as every command names one.
+
+`by` says which chat asks: `{project, chat, access, unattended, network, workCommands, autoPermissions}`, the project by its id on the hub. **It is the word of the asking computer and only ever takes something away.** The computer that is asked:
+
+1. answers only a trusted computer (`refused` for any other device), and only what its `policy.json` allows, for the projects that file covers; of others it does not speak, in `all` and `list` neither;
+2. does something only in projects the person allowed **on it**;
+3. takes the rights of the chat from its own settings: those of the chat with that id in that project, if the person set it up there, cut to what `by` says and to the access others may have a chat there use. Else the chat has none to hand on: what it adds can only read;
+4. keeps what needs a click for the person at it. No command approves, gives a permission, trusts a device, sets access or the main computer. When the person approves, it looks again whether the computer that asked is still trusted.
+
+The answer's `detail` is `{"said": {…}}`, or, when that is longer than 3500 characters, `{"file", "key"}` of a [file](#files-an-image-that-goes-with-a-command) with the JSON object, under the command's project. What is said is in no log of commands; what was done or refused is in the list of what chats did, on the computer where it was asked.
+
+The asking computer first sends a `ping`: without an answer nothing is sent, and the chat is told that the computer is off. `invalid` means that the app there does not know the command and has to be updated. When a command was sent and no answer came, it says that it is not known what became of it, and does not send it again.
 
 #### Before they work together
 
@@ -633,6 +699,13 @@ seconds. The project does not go to and fro: a backup never asks, one that manag
 it for 10 minutes if it gets it again. One that answers `refused` or `invalid` (an app from before this command, or a `policy.json` that does not
 name it) is asked again after an hour and keeps the project until it stops, as before.
 
+**When that one is there anew it is not left for the rest of the hour**: it may have been updated, or set up differently. The one that asks compares what the other
+said of itself before it was asked ([`app` and `since`](#how-a-computer-is-doing)) with what it says now. When one of them is different, or nobody had the project in
+between, it asks as soon as a minute has passed since the last time. When the answer is no again, two minutes have to pass until the next such time, then 4, 8 and so
+on up to the hour, so a computer that comes and goes is not asked over and over. The wait starts from a minute again with another `app`, after an hour in which it stayed
+connected, or with any other answer. A computer whose app does not say `since` yet is asked after an hour, as before. What both say is signed, and closed for the hub; a hub that
+holds it back only makes the wait as long as it was.
+
 **A computer that does nothing with a project gives it like a backup**, whatever its setting: where both the manager and automatic
 dispatch are off, it gives the project back to a trusted computer that asks, and asks for none itself. A free project it takes as its setting says, and
 one it gave only when nobody has taken it for 20 seconds. A project that was only opened on a second
@@ -836,7 +909,7 @@ for it only when the project is not open on it. So when two computers had a proj
 taken out before the other can delete it: the hub cannot see that a file was closed.
 
 The hub makes a project for whoever names it (`PUT /projects/{id}`), so a request that comes after the removal would bring it back.
-A computer therefore writes nothing about a project that is not open on it, also in a round of sending that began before it was closed,
+A computer therefore writes nothing about a project that is not open on it ([but for one empty document](#what-a-chat-prepared), which cannot bring it back), also in a round of sending that began before it was closed,
 and asks for the removal only once what it had sent about the project is answered or given up. When it hears that a project was removed,
 what it was just told about that project no longer counts: opened again, it is made anew.
 
@@ -929,7 +1002,7 @@ once a path is cut are left out too, also when nothing is `strong`.
 
 **What never goes in**, here (what a phone can open), in the texts of `manager` and `info` and in the `detail` of a command's result: prompts, the plan's texts (a task's description, instructions, acceptance), the `fix` of
 a problem, what an option tells the chat (`reply`), environment variables and keys. A path on the computer in
-somebody's words is cut to its last part, and `•••` stands where a value or a key was. They are found by how they
+somebody's words is cut to its last part (but for the folder of [what a chat prepared](#what-a-chat-prepared)), and `•••` stands where a value or a key was. They are found by how they
 look (`packages/server/src/cloud/words.ts`), before the text is cut to its length: a second line behind the
 encryption, not a promise that every secret is known as one. Only what the person wrote to the manager stays as it is
 (`message`, `messages`, `queued`): the phone changes a message, or sends it again, from what stands there.
@@ -1071,11 +1144,12 @@ is not in it: that is [`online` and `seenAt`](#who-is-connected).
 
 A `status` record per device, its box closed for that device alone, with
 
-`{v: 1, app?, cpu?, cores?, memory?: {free, total}, disk?: {free, total}, chats?, limits?: [{cli, until, known}], fill}`
+`{v: 1, app?, since?, cpu?, cores?, memory?: {free, total}, disk?: {free, total}, chats?, limits?: [{cli, until, known}], fill}`
 
 | field | |
 |-------|--|
 | `app` | the app's version |
+| `since` | when its connection to the hub began, in milliseconds by its own clock. Another one than before: it connected again, maybe after an update that did not change `app`. For [asking it for a project](#back-from-a-backup); no screen shows it |
 | `cpu`, `cores` | how busy the processor was since the last look (a minute), all cores together, in whole percent; how many cores |
 | `memory` | in bytes. `free` is what programs can still get, also what the system only uses to be faster |
 | `disk` | in bytes, of the disk the app keeps its data on |
