@@ -308,13 +308,23 @@ const MAX_STOPS = 5;
 const MAX_CHAT_CHANGES = 2;
 export const MAX_CHATS = 12;
 
-/** Whether a merge names PRs (#123) that no earlier merge of the task named. */
+/** The note on a task whose chat was asked to merge: which PRs, and then the problems that this answers. */
+const ASKED_TO_MERGE = "Manager: asked to merge";
+const ANSWERS = " (answers: ";
+
+/** The PRs a text names, as #123 or by their address. */
+const prsIn = (text: string): string[] => [...text.matchAll(/(?:#|\/pull\/)(\d{1,7})\b/g)].map((m) => m[1]!);
+
+/** The PRs that earlier merges asked for, by their notes. One that only an answered problem names was not asked for. */
+const askedPrs = (notes: string[]): Set<string> => new Set(notes.flatMap((text) => prsIn(text.split(ANSWERS)[0]!)));
+
+/** The notes on the merges a task's chat was asked for. */
+const mergeNotes = (v: TaskView): string[] => v.runtime.history.filter((e) => e.type === "note" && e.message?.startsWith(ASKED_TO_MERGE)).map((e) => e.message!);
+
+/** Whether a merge names a PR that no earlier merge of the task asked for. It may name others beside it. */
 export function newPrs(which: string, earlier: string[]): boolean {
-  const prs = (text: string) => new Set([...text.matchAll(/#(\d{1,7})\b/g)].map((m) => m[1]!));
-  const now = prs(which);
-  if (!now.size) return false;
-  const before = new Set(earlier.flatMap((text) => [...prs(text)]));
-  return [...now].every((n) => !before.has(n));
+  const before = askedPrs(earlier);
+  return prsIn(which).some((n) => !before.has(n));
 }
 
 /** What a chat asked to merge its PRs may run for that one reply (Claude Code). */
@@ -1627,9 +1637,11 @@ export class Supervisor extends EventEmitter {
             if (!mergesGreen(settings) || (view.status !== "review" && !settings.fullAuthority)) throw new Error("Merging is not turned on.");
             const which = typeof a.note === "string" ? a.note.trim() : "";
             if (view.status !== "review" && !which) throw new Error("Name the PRs to merge.");
-            // Once per task; a task that waits may come back for other PRs later (the next ones of its work).
-            const asked = view.runtime.history.filter((e) => e.type === "note" && e.message?.startsWith("Manager: asked to merge")).map((e) => e.message ?? "");
-            if (asked.length && (view.status === "review" || !newPrs(which, asked))) {
+            // Without a name these are the PRs of its report. The same ones are asked for once, so it never goes
+            // round in circles; a PR that was not asked for yet is new work.
+            const prs = which || (view.runtime.pr ?? "");
+            const asked = mergeNotes(view);
+            if (asked.length && !newPrs(prs, asked)) {
               throw new Error("Its chat was asked to merge these once already; approve it, or it is left for the person.");
             }
             // The problems this merge answers (its request for the go-ahead, the bug its PRs fix) do not
@@ -1641,14 +1653,14 @@ export class Supervisor extends EventEmitter {
               throw new Error(`Open problems hold it back: ${holding.map(({ i, index }) => `[${index}] ${clip(i.title, 120)}`).join("; ")}. Put the ones this merge answers in "answers", or leave it for the person.`);
             }
             if (!item.canReply) throw new Error("Its chat has no session to continue; left for the person.");
-            await this.runs.reply(key, item.agent, mergeText(task, which || view.runtime.pr || "", settings.fullAuthority), task, { extraTools: MERGE_TOOLS, auto: true });
+            await this.runs.reply(key, item.agent, mergeText(task, prs, settings.fullAuthority), task, { extraTools: MERGE_TOOLS, auto: true });
             // The chat has the go-ahead now: its request for it is answered. The rest (the bug its PRs
             // fix, say) stays open until the chat reports again.
             const answered = open.filter(({ index }) => answers.has(index));
             const goAhead = answered.filter(({ i }) => i.kind === "needs-you");
             if (goAhead.length) await this.manager.setIssueStates(key, task, goAhead.map(({ i, index }) => ({ index, title: i.title })), "resolved").catch(() => undefined);
-            const about = answered.length ? ` (answers: ${answered.map(({ i }) => clip(i.title, 80)).join("; ")})` : "";
-            await note(task, `asked to merge${which ? ` — ${which}` : ""}${about}`);
+            const about = answered.length ? `${ANSWERS}${answered.map(({ i }) => clip(i.title, 80)).join("; ")})` : "";
+            await note(task, `asked to merge${prs ? ` — ${prs}` : ""}${about}`);
             done(type, task, true, `${which || "asked its chat to merge its PRs"}${about}`);
             break;
           }
@@ -2895,9 +2907,10 @@ function attentionText(a: Attention, settings: ManagerSettings): string {
   if (a.there) return askedText(v, a.agent, a.there);
   if (v.status === "review") {
     const back = v.runtime.history.filter((e) => e.type === "note" && e.message?.startsWith("Manager: sent back")).length;
-    const merging = v.runtime.history.some((e) => e.type === "note" && e.message?.startsWith("Manager: asked to merge"));
+    const merges = mergeNotes(v);
+    const prs = [...askedPrs(merges)].map((n) => ` #${n}`).join(",");
     const lines = [
-      `### ${v.task.id} · ${clip(v.task.title, 100)} · chat ${a.agent} (${a.canReply ? `${a.provider}, can be sent back` : `${a.provider}, no session`}) · IN REVIEW (finished, waits for approval)${back ? ` · sent back ${back} time(s)` : ""}${merging ? " · its chat was already asked to merge" : ""}`,
+      `### ${v.task.id} · ${clip(v.task.title, 100)} · chat ${a.agent} (${a.canReply ? `${a.provider}, can be sent back` : `${a.provider}, no session`}) · IN REVIEW (finished, waits for approval)${back ? ` · sent back ${back} time(s)` : ""}${merges.length ? ` · its chat was already asked to merge${prs}` : ""}`,
     ];
     if (v.task.instructions) lines.push(`Task: ${clip(v.task.instructions, 800)}`);
     if (v.task.acceptance) lines.push(`Acceptance: ${clip(v.task.acceptance, 800)}`);
@@ -2981,16 +2994,18 @@ function reviewActions(s: ManagerSettings): string {
   }
   if (mergeAllowed(s) && s.fullAuthority) {
     lines.push(
-      "- merge: have a task's chat merge green PRs into main (\"note\": which PRs, in what order, as #numbers). For a task IN REVIEW that is good to approve: its own PRs. For a task that waits because its PRs, or PRs of other tasks, are not in main yet: those PRs (name them). The chat merges only with green checks and reports again. Once per task and PRs. " + MERGE_ANSWERS,
+      "- merge: have a task's chat merge green PRs into main (\"note\": which PRs, in what order, as #numbers). For a task IN REVIEW that is good to approve: its own PRs. For a task that waits because its PRs, or PRs of other tasks, are not in main yet: those PRs (name them). The chat merges only with green checks and reports again. " + MERGE_AGAIN + MERGE_ANSWERS,
     );
   } else if (mergeAllowed(s)) {
     lines.push(
-      "- merge: when a task IN REVIEW is good to approve but its own PRs are not merged into main yet, have its chat merge them (\"note\": which PRs, in what order). The chat merges only with green checks, then reports again and you approve it then. Once per task; do not use it for work that is not done, or whose PRs belong to other tasks or are already merged. " + MERGE_ANSWERS,
+      "- merge: when a task IN REVIEW is good to approve but its own PRs are not merged into main yet, have its chat merge them (\"note\": which PRs, in what order, as #numbers). The chat merges only with green checks, then reports again and you approve it then. " + MERGE_AGAIN + "Do not use it for work that is not done, or whose PRs belong to other tasks or are already merged. " + MERGE_ANSWERS,
     );
   }
   return `\n${lines.join("\n")}`;
 }
 
+/** When a merge is asked for again (newPrs). */
+const MERGE_AGAIN = 'Ask again only for a PR it was not asked to merge yet, by its number in "note" (others may stand beside it): the same PRs are asked for once. ';
 /** How the manager says which open problems a merge answers. */
 const MERGE_ANSWERS =
   'Open problems hold a merge back unless it answers them: put their numbers in "answers" (the chat asking for the go-ahead to merge, the bug its PRs fix). The request for the go-ahead is closed once the chat has your message; the rest stay open until the chat reports again. Never close a problem as resolved just to merge.';
