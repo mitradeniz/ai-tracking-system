@@ -1723,6 +1723,10 @@ describe("agent runners", () => {
         list = await log();
       }
       expect(list).toHaveLength(1);
+      // Why it waits, and when it looks again, for the board.
+      const { next } = (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+      expect(next).toMatchObject({ why: "failed", error: list[0]!.error });
+      expect(Math.abs(Date.parse(next.at) - Date.now())).toBeLessThan(700);
       // A change right after the failure waits for the retry.
       await call("POST", "/api/report", { project: "demo", task: "T1", agent: "a", status: "progress", summary: "Working." });
       await new Promise((r) => setTimeout(r, 250));
@@ -4209,6 +4213,112 @@ describe("Terminal runs (computer use)", () => {
     } finally {
       delete process.env.FAKE_MANAGER_ANSWER;
     }
+  });
+
+  it("reviews what the person did with a chat once it is finished and nobody writes any more, and gives the chat its next task", { timeout: 30000 }, async () => {
+    const opened = catchTerminal();
+    process.env.FAKE_FORMAT = "claude";
+    running.runs.reviewAfterMs = 2500;
+    const runners = async () => (await call("GET", `/api/projects/${key}/runners`)).json;
+    process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [{ type: "approve", task: "T3", note: "The report covers the task." }], summary: "looked" });
+    try {
+      expect((await call("POST", `/api/projects/${key}/tasks`, { task: { id: "T4", title: "Four", agent: "b", prompts: ["p"] } })).status).toBeLessThan(300);
+      await setRunner("b", { provider: "claude", access: "full", terminal: true });
+      expect((await call("POST", `/api/projects/${key}/info`, { requireApproval: true })).status).toBe(200);
+      const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      await fakeRelay(opened[0]!.file);
+      const session = res.json.sessionId as string;
+      running.runs.terminals.of(key, "b")!.typed!.at -= 60_000;
+      const prompt = await readFile(opened[0]!.file.replace(/\.command$/, ".prompt"), "utf8");
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt });
+      await waitFor("T3", "in_progress");
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "claude", binary: FAKE, fullAuthority: true });
+      await call("POST", `/api/projects/${key}/runners`, { autoDispatch: true, maxConcurrent: 2 });
+      const report = (summary: string) => `Done.\n\`\`\`aitrack-report\n${JSON.stringify({ task: "T3", status: "done", summary })}\n\`\`\``;
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "Bunu böyle yapma, şöyle dene." });
+      await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: report("Built it.") });
+      await waitFor("T3", "review");
+      // Finished, and still theirs for a while: they may be reading it. Its chat's next task says what it waits for.
+      expect((await runners()).settings.withPerson).toMatchObject({ T3: { agent: "b" } });
+      await until(async () => (await runners()).waits?.T4 !== undefined);
+      expect((await runners()).waits.T4).toEqual({ why: "person", task: "T3" });
+      // They do write once more: the time begins again.
+      await new Promise((r) => setTimeout(r, 1200));
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "Bir de rengi değiştir." });
+      await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: report("Built it, in the new colour.") });
+      const wrote = Date.now();
+      await waitFor("T3", "review");
+      await waitFor("T3", "done", 12000);
+      expect(Date.now() - wrote).toBeGreaterThanOrEqual(2400);
+      // Nobody wrote to the manager: a look of its own approved it.
+      const after = await runners();
+      expect(after.manager.log.every((r: { trigger: string }) => r.trigger === "auto")).toBe(true);
+      expect(after.manager.log.flatMap((r: { actions: { type: string; ok: boolean }[] }) => r.actions).some((a: { type: string; ok: boolean }) => a.type === "approve" && a.ok)).toBe(true);
+      expect(after.settings.withPerson).toBeUndefined();
+      const said = (await call("GET", `/api/projects/${key}`)).json.events.map((e: { message?: string }) => e.message);
+      expect(said).toContain("Handed back to the manager (it is finished, and nobody wrote to its chat any more).");
+      // And its chat takes the next task by itself.
+      await until(async () => (await runners()).runs.some((r: { task: string }) => r.task === "T4"), 12000);
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
+  it("leaves finished work with the person when they kept the task, or review for themselves", { timeout: 20000 }, async () => {
+    process.env.FAKE_FORMAT = "claude";
+    process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [], summary: "looked" });
+    running.runs.reviewAfterMs = 200;
+    const yours = async () => (await call("GET", `/api/projects/${key}/runners`)).json.settings.withPerson;
+    try {
+      expect((await call("POST", `/api/projects/${key}/info`, { requireApproval: true })).status).toBe(200);
+      await call("POST", "/api/report", { project: "demo", task: "T3", agent: "b", status: "started" });
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "claude", binary: FAKE, fullAuthority: true });
+      // The drawer's switch: they said that it is theirs.
+      expect((await call("POST", `/api/projects/${key}/tasks/T3/person`, { yours: true })).json.withPerson).toMatchObject({ T3: { agent: "b", kept: true } });
+      await call("POST", "/api/report", { project: "demo", task: "T3", agent: "b", status: "done", summary: "Built it." });
+      await waitFor("T3", "review");
+      await new Promise((r) => setTimeout(r, 900));
+      expect(await yours()).toMatchObject({ T3: { agent: "b" } });
+      // Only written to, but the person reviews finished work here.
+      await call("POST", `/api/projects/${key}/manager`, { fullAuthority: false, review: false });
+      await running.runs.store.setWithPerson(key, "T3", null);
+      await running.runs.store.setWithPerson(key, "T3", { agent: "b", since: new Date().toISOString() });
+      await running.runs.returnFinished(key);
+      await new Promise((r) => setTimeout(r, 700));
+      expect(await yours()).toMatchObject({ T3: { agent: "b" } });
+      // They let the manager review again: it is its at once.
+      await call("POST", `/api/projects/${key}/manager`, { review: true, fullAuthority: true });
+      await until(async () => (await yours()) === undefined);
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
+  it("says why the ready task of a chat with nothing to do does not begin by itself", { timeout: 20000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    const waits = async () => (await call("GET", `/api/projects/${key}/runners`)).json.waits;
+    await setRunner("a", { provider: "codex" });
+    // The person sends the tasks themselves here: there is nothing to say.
+    expect(await waits()).toBeUndefined();
+    // With the manager on, somebody expects it to begin.
+    await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "codex", binary: FAKE });
+    await call("POST", `/api/projects/${key}/runners`, { autoDispatch: false });
+    // Only of chats that the tracker runs (b has no settings), and not of a task that waits for another (T2).
+    expect(await waits()).toEqual({ T1: { why: "off" } });
+    await call("POST", `/api/projects/${key}/manager`, { enabled: false });
+    // Another computer manages the project.
+    const lead = running.runs.lead;
+    running.runs.lead = () => ({ here: false, name: "Studio" });
+    await call("POST", `/api/projects/${key}/runners`, { autoDispatch: true, maxConcurrent: 1 });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(await statusOf("T1")).toBe("ready");
+    expect(await waits()).toEqual({ T1: { why: "lead" } });
+    // It is back: the task begins by itself, and nothing is left to say.
+    running.runs.lead = lead;
+    await call("POST", `/api/projects/${key}/runners`, { maxConcurrent: 2 });
+    await waitFor("T1", "done");
+    await waitFor("T2", "done");
+    expect(await waits()).toBeUndefined();
   });
 
   it("keeps a task the manager's when the person only asks its chat how it goes, and skips what they took while it looked", { timeout: 30000 }, async () => {

@@ -630,7 +630,7 @@ export function LeadNote({ model, onOpen }: { model: Model; onOpen: () => void }
         </button>
       )}
       {lead && !lead.here && !lead.untrusted && (
-        <span className="count lead-note" title={t("cloud_leadNoteHint")}>
+        <span className="count lead-note" title={`${t("cloud_leadNoteHint")} ${lead.returns ? t("cloud_leadReturns") : lead.name ? t("cloud_leadStays", { name: lead.name }) : ""}`.trim()}>
           ☁ {lead.name ? t("cloud_leadNote", { name: lead.name }) : t("cloud_leadUnknown")}
         </span>
       )}

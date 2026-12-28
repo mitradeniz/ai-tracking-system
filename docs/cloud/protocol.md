@@ -633,6 +633,14 @@ seconds. The project does not go to and fro: a backup never asks, one that manag
 it for 10 minutes if it gets it again. One that answers `refused` or `invalid` (an app from before this command, or a `policy.json` that does not
 name it) is asked again after an hour and keeps the project until it stops, as before.
 
+**A computer that does nothing with a project gives it like a backup**, whatever its setting: where both the manager and automatic
+dispatch are off, it gives the project back to a trusted computer that asks, and asks for none itself. A free project it takes as its setting says, and
+one it gave only when nobody has taken it for 20 seconds. A project that was only opened on a second
+computer would otherwise stay there once the first one slept: nothing is reviewed and nothing begins, on either. The computer decides that by its own
+settings, for each project; nothing of it goes over the wire, and an older computer goes on answering `refused`. As soon as the manager or automatic
+dispatch is turned on there, its own setting counts again. A computer set to *Only as a backup* never asks. When two computers both work on a project and are
+both set to *This one first*, the one that has it keeps it: set one of them to *Only as a backup*.
+
 ## Documents a computer publishes
 
 Closed as above. A computer publishes, when they change:

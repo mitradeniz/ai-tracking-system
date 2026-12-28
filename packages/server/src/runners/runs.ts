@@ -24,7 +24,7 @@ import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
 import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ModelChoice, type ProviderId, type RunUsage } from "./providers.ts";
 import { gitCommonDir, gitRoot, gitWrites, withoutGit } from "../repo.ts";
 import { writePrivateAtomic } from "../store.ts";
-import { fromTemplate, normalizeRunner, splitDirs, type Fact, type Later, type ProjectPatch, type ProjectRunners, type RunnerStore, type SessionUsage, type WithPerson } from "./store.ts";
+import { approves, fromTemplate, normalizeRunner, splitDirs, type Fact, type Later, type ProjectPatch, type ProjectRunners, type RunnerStore, type SessionUsage, type WithPerson } from "./store.ts";
 
 /** "terminal": handed to a Terminal window (an interactive Claude Code session the board follows through hooks). */
 export type RunState = "running" | "waiting" | "finished" | "failed" | "stopped" | "terminal";
@@ -322,6 +322,11 @@ export const ASKED_STATUS = "You asked its chat how it goes: the manager leaves 
 export const GLANCE_MS = 90_000;
 /** The longest it waits for that answer. */
 const GLANCE_MAX_MS = 10 * 60_000;
+/**
+ * A task the person worked on with its chat goes back to the manager this long after it was finished and neither of
+ * them wrote any more: until then the person may still read the report and answer it.
+ */
+export const REVIEW_AFTER_MS = 5 * 60_000;
 /** A chat that does not look at work this soon after the person asked it has answered already. */
 const GLANCE_START_MS = 5_000;
 
@@ -387,6 +392,8 @@ export interface RunnerState {
   control?: Record<string, ControlNote>;
   /** The plan that several computers share: changes that wait for the person, and why it is not brought together now (cloud version). */
   plan?: PlanInfo;
+  /** Ready tasks of chats that have nothing to do, and why they do not begin by themselves. */
+  waits?: Record<string, StartWait>;
   /** Ready tasks that no chat here can take, and why no other computer has them yet (cloud version). */
   away?: Record<string, AwayWait[]>;
   /** The person can send a ready task to a chat on another computer from here (cloud version). */
@@ -424,7 +431,23 @@ export interface LeadInfo {
   name?: string;
   untrusted?: true;
   waiting?: boolean;
+  /** This computer manages it again by itself, once the other one lets it go or the hub is there. */
+  returns?: true;
 }
+
+/**
+ * Why a chat that has nothing to do does not begin its ready task by itself. "off": the manager is on and automatic
+ * dispatch is not. "lead": another computer manages the project, or it is not known yet which one does. "stopped": the
+ * person stopped the chat. "person": they talk with it about a task. "window": its Terminal window cannot take one.
+ * "full": as many chats work as may at once ("all": over all projects). "failed": it was tried, and could not begin.
+ */
+export type StartWait =
+  | { why: "off" | "lead" | "stopped" }
+  | { why: "person"; task: string }
+  | { why: "window"; detail: string }
+  | { why: "limit"; until: string }
+  | { why: "full"; n: number; all?: true }
+  | { why: "failed"; detail: string };
 
 /** How often the model of an open window is looked up, and before it is known. */
 const MODEL_EVERY_MS = 30_000;
@@ -686,6 +709,7 @@ export class RunManager extends EventEmitter {
       // A task approved, settled or marked done while its window waits: that window closes first.
       this.closeFinished(key);
       this.scheduleAuto(key);
+      void this.returnFinished(key).catch((e) => this.emit("warning", e));
     });
     // What a chat checked is kept for the others.
     this.manager.on("facts", ({ key, task, agent, facts }: { key: string; task?: string; agent?: string; facts: string[] }) => {
@@ -697,6 +721,7 @@ export class RunManager extends EventEmitter {
     for (const key of this.manager.keys()) {
       this.scheduleAuto(key);
       this.armLater(key);
+      void this.returnFinished(key).catch((e) => this.emit("warning", e));
     }
   }
 
@@ -708,6 +733,7 @@ export class RunManager extends EventEmitter {
     for (const [k, v] of this.errors) if (k.startsWith(`${key}:`)) errors[k.slice(key.length + 1)] = v;
     const base = defaultWorkdir(ctx.filePath, ctx.project.settings.repoPath);
     const p = this.store.project(key);
+    const together = this.togetherState(key, ctx.board);
     return {
       settings: { ...this.publicSettings(p), firstUp: this.firstUp(key) },
       facts: this.store.facts(key),
@@ -739,8 +765,9 @@ export class RunManager extends EventEmitter {
       ...(this.left.some((l) => l.key === key) && { left: this.left.filter((l) => l.key === key).map((l) => ({ agent: l.agent, task: l.task, ...(l.used && { used: true as const }) })) }),
       hooks: this.manager.chats && hookSnippets(this.manager.serverUrl, this.manager.chats),
       ...(!this.lead(key).here && { lead: this.lead(key) }),
-      ...this.togetherState(key, ctx.board),
+      ...together,
       ...this.elsewhere(key, ctx.board),
+      ...this.startWaits(key, ctx.board, together.together?.waits),
       ...(this.plan(key) && { plan: this.plan(key) }),
       ...this.controlNotes(key),
     };
@@ -956,21 +983,22 @@ export class RunManager extends EventEmitter {
   }
 
   /** The person wrote to a task's chat themselves: the task is theirs until they hand it back. */
-  async personTakes(key: string, task: string, agent: string, where: "window" | "app"): Promise<boolean> {
+  async personTakes(key: string, task: string, agent: string, where: "window" | "app", kept = false): Promise<boolean> {
     this.glances.delete(`${key}\u0000${task}`);
+    this.talked(key, task);
     const view = this.manager.context(key).board.byId.get(task);
     if (!view || view.status === "done") return false;
-    if (!(await this.store.setWithPerson(key, task, { agent, since: now() }))) return false;
+    if (!(await this.store.setWithPerson(key, task, { agent, since: now(), ...(kept && { kept: true as const }) }))) return false;
     await this.manager.addEvent(key, { type: "note", task, agent, message: `${WITH_PERSON} (${where === "window" ? "in its Terminal window" : "from the app"}).` }, "runner").catch(() => undefined);
     this.emit("runners", { key });
     return true;
   }
 
   /** The person hands a task they worked on with its chat back to the manager (in the app, to the manager, or in the chat). */
-  async handBack(key: string, task: string, how: "app" | "manager" | "chat"): Promise<boolean> {
+  async handBack(key: string, task: string, how: "app" | "manager" | "chat" | "finished"): Promise<boolean> {
     this.glances.delete(`${key}\u0000${task}`);
     if (!(await this.store.setWithPerson(key, task, null))) return false;
-    const said = how === "chat" ? " (you said so to its chat)" : how === "manager" ? " (you asked the manager)" : "";
+    const said = how === "chat" ? " (you said so to its chat)" : how === "manager" ? " (you asked the manager)" : how === "finished" ? " (it is finished, and nobody wrote to its chat any more)" : "";
     await this.manager.addEvent(key, { type: "note", task, message: `${HANDED_BACK}${said}.` }, "runner").catch(() => undefined);
     this.emit("runners", { key });
     this.scheduleAuto(key);
@@ -984,9 +1012,42 @@ export class RunManager extends EventEmitter {
     if (yours) {
       this.manager.refuseElsewhere(key, task);
       if (view.status === "done") throw new HttpError(409, `${task} is done.`);
-      await this.personTakes(key, task, view.runtime.agent ?? view.task.agent, "app");
+      await this.personTakes(key, task, view.runtime.agent ?? view.task.agent, "app", true);
     } else await this.handBack(key, task, "app");
     return { ...this.publicSettings(this.store.project(key)), firstUp: this.firstUp(key) };
+  }
+
+  /** The person and the chat of a task that is theirs wrote to each other just now. */
+  private talked(key: string, task: string): void {
+    this.talks.set(`${key}\u0000${task}`, Date.now());
+  }
+
+  /**
+   * Finished work the person did with its chat goes to the manager by itself, when it reviews finished work: else it would
+   * wait for them to say so, and its chat would get nothing else to do. Not while they still write to each other, and not
+   * a task they kept for themselves.
+   */
+  async returnFinished(key: string): Promise<void> {
+    clearTimeout(this.returnTimers.get(key));
+    this.returnTimers.delete(key);
+    const { manager } = this.store.project(key);
+    if (this.closed || !manager.enabled || !approves(manager)) return;
+    const { board } = this.manager.context(key);
+    let next: number | undefined;
+    for (const [task, w] of this.withPerson(key)) {
+      const view = board.byId.get(task)!;
+      if (w.kept || view.status !== "review") continue;
+      if (this.answering(key, w.agent)) this.talked(key, task);
+      const finished = Date.parse(view.runtime.history.findLast((e) => e.type !== "note")?.ts ?? w.since);
+      const at = Math.max(finished, Date.parse(w.since), this.talks.get(`${key}\u0000${task}`) ?? 0) + this.reviewAfterMs;
+      if (at <= Date.now()) await this.handBack(key, task, "finished");
+      else next = Math.min(next ?? at, at);
+    }
+    if (next === undefined || this.closed) return;
+    const timer = setTimeout(() => void this.returnFinished(key).catch((e) => this.emit("warning", e)), Math.max(next - Date.now(), 0) + 50);
+    timer.unref?.();
+    clearTimeout(this.returnTimers.get(key));
+    this.returnTimers.set(key, timer);
   }
 
   /** Whether a prompt a window's session got is what the tracker wrote into it, not something the person typed. */
@@ -3207,6 +3268,58 @@ export class RunManager extends EventEmitter {
     }
   }
 
+  /** Chats the person talks with about a task, and which: no other work goes to them until it is done or handed back. */
+  private talksWith(key: string): Map<string, string> {
+    return new Map([...this.withPerson(key)].map(([task, w]) => [w.agent, task]));
+  }
+
+  /** The tracker runs this chat, and it could begin a task: none runs, and its limit of tasks is not reached. */
+  private hasNothingToDo(key: string, view: AgentView): boolean {
+    return (this.store.project(key).chats[view.agent.id]?.provider ?? "manual") !== "manual" && view.hasRoom && !this.activeFor(key, view.agent.id);
+  }
+
+  /** Why such a chat gets no task by itself now; undefined when it does. */
+  private chatWaits(key: string, agent: string, talks: ReadonlyMap<string, string>): StartWait | undefined {
+    const task = talks.get(agent);
+    if (task !== undefined) return { why: "person", task };
+    if (this.held.has(`${key}:${agent}`)) return { why: "stopped" };
+    // A Terminal chat gets its next task when its window is free (or closed) and the tracker can type in it.
+    const detail = this.terminalBlocker(key, agent);
+    if (detail) return { why: "window", detail };
+    const limit = this.limits.get(limitKeyOf(this.store.chat(key, agent)));
+    return limit && { why: "limit", until: new Date(limit.until).toISOString() };
+  }
+
+  /**
+   * Why the ready tasks of chats with nothing to do do not begin by themselves, for the board: by what automatic dispatch
+   * goes by itself. Nothing of a task that says why already (held back, waits for another computer or for the hub), nor in
+   * a project the person sends tasks in themselves.
+   */
+  private startWaits(key: string, board: Board, shared: Record<string, unknown> = {}): Pick<RunnerState, "waits"> {
+    const settings = this.store.project(key);
+    if (!settings.autoDispatch && !settings.manager.enabled) return {};
+    const talks = this.talksWith(key);
+    const later = this.heldBack(key);
+    const said = { ...this.forHub(key, board), ...this.away(key), ...shared };
+    const here = this.lead(key).here;
+    const waits: Record<string, StartWait> = {};
+    for (const view of board.agents) {
+      const agent = view.agent.id;
+      if (!this.hasNothingToDo(key, view) || this.terminals.of(key, agent)?.busy) continue;
+      const error = this.errors.get(`${key}:${agent}`);
+      const full = this.activeCount(key) >= settings.maxConcurrent;
+      const why: StartWait | undefined = !here
+        ? { why: "lead" }
+        : !settings.autoDispatch
+          ? { why: "off" }
+          : (this.chatWaits(key, agent, talks) ??
+            (full ? { why: "full", n: settings.maxConcurrent } : this.computerFull ? { why: "full", n: this.store.atOnce!, all: true } : error !== undefined ? { why: "failed", detail: error } : undefined));
+      if (!why) continue;
+      for (const id of this.inOrder(key, view)) if (!waits[id] && !said[id] && !later.has(id) && board.byId.get(id)?.status === "ready") waits[id] = why;
+    }
+    return Object.keys(waits).length ? { waits } : {};
+  }
+
   /** Gives each free chat with a runner its most urgent ready task, within the project's limit. */
   async autoDispatch(key: string): Promise<string[]> {
     const settings = this.store.project(key);
@@ -3230,21 +3343,15 @@ export class RunManager extends EventEmitter {
       const held = this.heldBack(key);
       const main = this.mainHere(key);
       const stops = this.stops.get(key);
-      // Chats the person talks with about a task: no other work goes to them until it is done or handed back.
-      const withPerson = new Set([...this.withPerson(key).values()].map((w) => w.agent));
+      const talks = this.talksWith(key);
       for (const view of board.agents) {
-        if (withPerson.has(view.agent.id)) continue;
         // Another computer took the project over meanwhile.
         if (!this.lead(key).here) break;
         // The person stopped everything meanwhile.
         if (this.stops.get(key) !== stops) break;
         if (this.activeCount(key) >= settings.maxConcurrent || this.computerFull) break;
         const agent = view.agent.id;
-        const runner = settings.chats[agent];
-        if (!runner || runner.provider === "manual" || !view.hasRoom || this.activeFor(key, agent) || this.held.has(`${key}:${agent}`)) continue;
-        // A Terminal chat gets its next task when its window is free (or closed) and the tracker can type in it.
-        if (this.terminalBlocker(key, agent)) continue;
-        if (this.limits.has(limitKeyOf(runner))) continue;
+        if (!this.hasNothingToDo(key, view) || this.chatWaits(key, agent, talks)) continue;
         // Asked anew for each: the connection may be lost meanwhile.
         const waits = this.tellsFirst(key) === "wait";
         const next = this.inOrder(key, view).find((id) => {
@@ -3597,6 +3704,11 @@ export class RunManager extends EventEmitter {
   /** When each answer to a permission prompt was last noted on a task (so a repeated one is noted once). */
   /** A timer per project for the next task held back until a time. */
   private laterTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Finished tasks of the person that go back to the manager: when they and the chat last wrote, and the timer of each project. */
+  private talks = new Map<string, number>();
+  private returnTimers = new Map<string, NodeJS.Timeout>();
+  /** Replaced in tests. */
+  reviewAfterMs = REVIEW_AFTER_MS;
   private permissionNotes = new Map<string, number>();
 
   /**
@@ -3808,6 +3920,7 @@ export class RunManager extends EventEmitter {
         : found;
       // A conversation the person holds with the chat: its turn's end answers them.
       const yours = this.withPerson(key).get(task)?.agent === agent;
+      if (yours) this.talked(key, task);
       // What it watches: from its tool calls, or kept with its window (across a restart of the app).
       const kept = this.terminals.list().find((w) => w.sessionId && w.sessionId === signal.sessionId && w.task === task && (w.watchUntil ?? 0) > Date.now());
       const watch = (signal.sessionId ? this.watches.get(signal.sessionId) : undefined) ?? (kept && { key: kept.key, agent: kept.agent, task: kept.task, what: kept.watchWhat ?? "what it started", until: kept.watchUntil! });
@@ -4061,6 +4174,8 @@ export class RunManager extends EventEmitter {
     this.limitTimers.clear();
     for (const t of this.laterTimers.values()) clearTimeout(t);
     this.laterTimers.clear();
+    for (const t of this.returnTimers.values()) clearTimeout(t);
+    this.returnTimers.clear();
     for (const run of this.runs.values()) {
       if (run.state !== "running") continue;
       run.stopRequested = true;

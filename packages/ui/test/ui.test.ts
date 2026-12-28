@@ -13,7 +13,7 @@ import { waitingNow, type BoardState } from "../../server/src/cloud/board.ts";
 import { AUTOMATION_ASKS, AUTOMATION_REFUSED } from "../../server/src/runners/runs.ts";
 import { ApiError, type CloudDevice, type CloudView, type RunSummary } from "../src/api.ts";
 import { I18nContext, translator, type Lang } from "../src/i18n.ts";
-import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, formatTime, localMessage, managerTalks, modelName, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model, waitNote, windowNotes } from "../src/model.ts";
+import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, formatTime, localMessage, managerTalks, modelName, nextLook, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model, waitNote, windowNotes } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy, windowPick } from "../src/problemActions.ts";
 import { managerAnswersThere, needsYou, needsYouNote, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner, ManagerRun } from "../src/api.ts";
@@ -734,7 +734,9 @@ describe("refused steps and decisions", () => {
       ({ ...m, snap: new Map(snaps.map((x) => [x.id, { ...x, agent: "a" }])), runners: { ...m.runners, settings: { withPerson: { T1: { agent: "a", since: "x" }, T2: { agent: "a", since: "x" } } } } }) as unknown as Model;
     const yours = needsYou(withYou(model({ settings, log, approvals: [], notes: [], running: false, unseen: 0 })), tr);
     expect(yours.get("T1")).toBe(tr("withYou_wait"));
-    expect(yours.get("T2")).toBe(tr("withYou_review"));
+    // Its report is the manager's to review once they write no more; not where they review for themselves.
+    expect(yours.has("T2")).toBe(false);
+    expect(needsYou(withYou(model({ settings: { ...settings, review: false }, log, approvals: [], notes: [], running: false, unseen: 0 })), tr).get("T2")).toBe(tr("withYou_review"));
     expect(shownStatus(snaps[0]!, yours)).toBe("needs_you");
   });
 
@@ -917,7 +919,7 @@ describe("refused steps and decisions", () => {
       ["L", "Which one?"],
       ["R", tr("needs_review")],
     ]);
-    const manager = { settings: { enabled: true }, log: [{ forYou: ["L: Karar senin.", "Alan adını satın al."] }], left: [] };
+    const manager = { settings: { enabled: true }, log: [{ forYou: ["L: Karar senin.", "Alan adını satın al."] }], left: [{ task: "L", message: "Karar senin." }] };
     const managed = model(manager);
     expect([...needsYou(managed, tr)]).toEqual([["L", "Karar senin."], ["P", tr("issue_refusedOne")], ["R", tr("needs_review")], ["W", warning]]);
     // The eye lists the same without the warning, and the note about no task. What the person marked as
@@ -985,6 +987,62 @@ describe("refused steps and decisions", () => {
       expect(needsYou(model({ asks: plain, ...more }), tr).get("T1")).toBe("Red or orange?");
       expect(managerAnswersThere(model({ asks: plain, ...more }), "T1")).toBe(false);
     }
+  });
+
+  it("says who reviews finished work and why a ready task does not begin, and does not call the manager's work the person's", () => {
+    const tr = translator("tr");
+    const snaps = [
+      { id: "R", agent: "a", status: "review", reasons: [], issues: [], summary: "Form eklendi" },
+      { id: "G", status: "ready", reasons: [], issues: [], dispatchable: true },
+    ] as unknown as TaskSnapshot[];
+    const settings = { enabled: true, fullAuthority: true };
+    const manager = { settings, log: [], left: [], running: false };
+    const model = (more: object = {}) =>
+      ({ task: new Map(snaps.map((s) => [s.id, { id: s.id, title: s.id, agent: "a" }])), snap: new Map(snaps.map((s) => [s.id, s])), runners: { runs: [], settings: { chats: { a: { provider: "claude" } } }, manager, ...more } }) as unknown as Model;
+    const review = (more?: object) => cardNote(model(more), snaps[0]!, tr);
+    const mine = (more?: object) => needsYou(model(more), tr).has("R");
+    expect([review(), mine()]).toEqual([`🧭 ${tr("review_soon")} · Form eklendi`, false]);
+    expect([review({ manager: { ...manager, live: { about: ["R"] } } }), mine()]).toEqual([`🧭 ${tr("review_now")} · Form eklendi`, false]);
+    // Its last look failed: why, and when it looks again.
+    const at = new Date(Date.now() + 5 * 60_000);
+    const time = at.toLocaleString(undefined, { hour: "2-digit", minute: "2-digit" });
+    const waits = (why: string) => ({ manager: { ...manager, next: { at: at.toISOString(), why } } });
+    if (at.toDateString() === new Date().toDateString()) expect(review(waits("failed"))).toBe(`🧭 Yöneticinin son bakışı başarısız oldu. Yeniden bakacağı zaman: ${time} · Form eklendi`);
+    for (const why of ["failed", "limit", "hour"]) expect([nextLook(model(waits(why)), tr), mine(waits(why))]).toEqual([expect.stringContaining(tr(`next_${why}` as Key).split("{")[0]!), false]);
+    expect(nextLook(model(), tr)).toBeNull();
+    // Another computer manages the project for the moment: the manager here reviews it when it is back. When it does not come back, the person has to.
+    const back = { lead: { here: false, name: "Mac mini", returns: true } };
+    const stays = { lead: { here: false, name: "Mac mini" } };
+    expect([review(back), mine(back)]).toEqual([`🧭 ${tr("review_lead", { name: "Mac mini" })} · Form eklendi`, false]);
+    expect(waitingForYou(model(back), [], settings, tr)).toEqual([]);
+    expect(mine(stays)).toBe(true);
+    expect(needsYouNote(model(stays), "R", "review", tr)).toBe(tr("needs_reviewLead", { name: "Mac mini" }));
+    expect(review({ lead: { here: false, waiting: true, returns: true } })).toContain(tr("review_hub"));
+    // Done with the person in the chat's window: the manager's once they write no more, unless they kept it.
+    const talked = (kept?: true) => ({ settings: { chats: {}, withPerson: { R: { agent: "a", since: "x", ...(kept && { kept }) } } } });
+    expect([review(talked()), mine(talked())]).toEqual([`🧭 ${tr("review_talk")} · Form eklendi`, false]);
+    expect(mine(talked(true))).toBe(true);
+
+    // A free chat's ready task: each reason in the person's language, none in English.
+    const ready = (wait: object, more: object = {}) => cardNote(model({ waits: { G: wait }, ...more }), snaps[1]!, tr);
+    expect(cardNote(model(), snaps[1]!, tr)).toBe("");
+    expect(ready({ why: "lead" }, back)).toBe(`⏳ ${tr("start_leadBack", { name: "Mac mini" })}`);
+    expect(ready({ why: "lead" }, stays)).toBe(`⏳ ${tr("start_lead", { name: "Mac mini" })}`);
+    expect(ready({ why: "lead" }, { lead: { here: false, waiting: true } })).toBe(`⏳ ${tr("start_leadUnknown")}`);
+    expect(ready({ why: "off" })).toBe(`⏳ ${tr("start_off")}`);
+    expect(ready({ why: "stopped" })).toBe(`⏳ ${tr("start_stopped")}`);
+    expect(ready({ why: "person", task: "R" })).toBe(`⏳ ${tr("start_person", { task: "R" })}`);
+    expect(ready({ why: "full", n: 3 })).toBe(`⏳ ${tr("start_full", { n: 3 })}`);
+    expect(ready({ why: "full", n: 3, all: true })).toBe(`⏳ ${tr("start_fullAll", { n: 3 })}`);
+    expect(ready({ why: "limit", until: at.toISOString() })).toContain("kullanım sınırını bekliyor");
+    expect(ready({ why: "failed", detail: "The hub cannot be reached, so G waits: x" })).toBe(`⏳ ${tr("start_failed", { why: tr("away_hub") })}`);
+    for (const [detail, key] of [
+      ["the tracker cannot type in its Terminal window (its relay did not start)", "start_windowDeaf"],
+      ['its Terminal window waits for an answer: "x"', "start_windowAsks"],
+      ["Python 3 was not found on this Mac, so the tracker cannot answer its Terminal window", "start_windowPython"],
+      ["Claude Code goes on by itself in its Terminal window when the usage limit resets", "start_windowLimit"],
+      ["its Terminal window is closing", "start_window"],
+    ] as const) expect(ready({ why: "window", detail })).toBe(`⏳ ${tr(key)}`);
   });
 
   it("lists a task the person talks about with its chat without its problems: the talk is there", () => {

@@ -32,13 +32,13 @@ export interface PersonView {
   /** Runs, newest first. */
   runs?: ReadonlyArray<{ task: string; state: string; provider: string; error?: string; workdir?: string }>;
   chats?: Readonly<Record<string, { provider: string } | undefined>>;
-  /** Tasks the person works on with their chat themselves. */
-  withPerson?: Readonly<Record<string, { agent: string } | undefined>>;
+  /** Tasks the person works on with their chat themselves. "kept": they said so, and do not only write to it. */
+  withPerson?: Readonly<Record<string, { agent: string; kept?: boolean } | undefined>>;
   manager?: {
     settings: ManagerRights;
     /** Its looks, newest first, with what each left for the person ("<task>: …"). */
     log: ReadonlyArray<{ forYou: readonly string[] }>;
-    /** What it left in older looks, while the task waits as it did then. */
+    /** What it left, in whichever look, while the task waits as it did then. Without it every one of the last looks counts. */
     left?: ReadonlyArray<{ task: string; message: string }>;
   };
 }
@@ -233,7 +233,8 @@ export function needsPerson(view: PersonView): Map<string, PersonNeed> {
     for (const look of view.manager!.log.slice(0, 10)) {
       for (const text of look.forYou) {
         const m = FOR_TASK.exec(text);
-        if (m && !left.has(m[1]!)) left.set(m[1]!, m[2]!.trim());
+        // Not what it left before the task went on: a question from then says nothing about the finished work of now.
+        if (m && !left.has(m[1]!) && (view.manager!.left?.some((l) => l.task === m[1]) ?? true)) left.set(m[1]!, m[2]!.trim());
       }
     }
     for (const l of view.manager!.left ?? []) if (!left.has(l.task)) left.set(l.task, l.message);
@@ -247,9 +248,11 @@ export function needsPerson(view: PersonView): Map<string, PersonNeed> {
     if (!waits(s)) continue;
     const add = (why: NeedWhy, asks: PersonAsk[], message?: string) => out.set(s.id, { task: s.id, why, asks, ...(message !== undefined && { message }) });
     const asks = asksOfTask(view, s);
-    // The person talks with its chat themselves: its question or its report waits for them.
-    if (talksWithChat(view, s)) {
-      add("talking", asks);
+    // The person talks with its chat themselves: its question waits for them. Its report too, unless the manager reviews
+    // it once they write no more (they did not keep the task for themselves).
+    const talk = talksWithChat(view, s);
+    if (talk) {
+      if (!(s.status === "review" && on && managerReviews(settings) && !talk.kept)) add("talking", asks);
       continue;
     }
     // Given up on another computer. What the manager here has of it is only that: it cannot tell what to do about it.
