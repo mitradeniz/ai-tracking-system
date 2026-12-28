@@ -1491,6 +1491,10 @@ export class CloudNode {
         return !here && holder && isComputer(this.trust.get(holder)) ? holder : undefined;
       },
       ready: (p) => this.knowsAll(p),
+      seen: (kid) => {
+        const { app, since } = this.vitalsOf(kid)?.vitals ?? {};
+        return { app, since };
+      },
       ask: (to, p) => this.ask(to, p, "project.handover", undefined, HANDOVER_MS),
       look: () => this.leadTick(),
       holds: (p) => this.connected && this.leadState(p).here && this.lead.holds(p),

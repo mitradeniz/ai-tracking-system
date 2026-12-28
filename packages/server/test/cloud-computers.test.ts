@@ -80,6 +80,11 @@ describe("telling the others", () => {
     expect(s.puts).toHaveLength(1);
     expect(await Promise.all([openStatus(s.puts[0]![0], me.jwk, mini.kid, mini.encPrivate, s.now), openStatus(s.puts[0]![1], me.jwk, phone.kid, phone.encPrivate, s.now)])).toMatchObject([{ at: s.now, status: s.is }, { status: s.is }]);
 
+    // And since when it is connected: the same for as long as it is, another time after the next connection.
+    const since = async (i: number) => ((await openStatus(s.puts.at(-1)![i], me.jwk, mini.kid, mini.encPrivate, s.now))!.status as Vitals).since;
+    const began = s.now;
+    expect(await since(0)).toBe(began);
+
     // An hour in which nothing happens but the usual ups and downs: once every five minutes.
     let i = 0;
     for (; i < 60; i += 1) {
@@ -87,6 +92,7 @@ describe("telling the others", () => {
       await minutes(1);
     }
     expect(s.puts).toHaveLength(1 + (60 * VITALS_EVERY_MS) / VITALS_AGAIN_MS);
+    expect(await since(0)).toBe(began);
     // As busy as can be, it is once a minute at most.
     s.puts = [];
     for (; i < 70; i += 1) {
@@ -102,6 +108,8 @@ describe("telling the others", () => {
     s.is = vitals({ chats: 1 });
     await minutes(10);
     expect(s.puts).toHaveLength(11);
+    await c.connected();
+    expect(await since(0)).toBe(s.now);
   });
 
   it("follows the trust list at once, and is silent when nobody is there", async () => {
