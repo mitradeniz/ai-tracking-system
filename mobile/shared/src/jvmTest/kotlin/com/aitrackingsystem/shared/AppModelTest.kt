@@ -433,7 +433,7 @@ class AppModelTest {
         app.register("https://hub.test", "Phone", macCode)
         val ready = app.wait("ready") { it.stage == UiState.Stage.Ready && it.link == Link.Live }
         assertNull(ready.notice)
-        assertEquals(listOf(ComputerView("Mac mini", macCode)), ready.computers)
+        assertEquals(listOf(ComputerView("Mac mini", macCode, ready.computers.single().kid)), ready.computers)
         assertNull(ready.away)
     }
 
@@ -1591,7 +1591,7 @@ class AppModelTest {
         hub.up = true
         hub.state = "active"
         val ready = app.wait("paired") { it.stage == UiState.Stage.Ready && it.link == Link.Live }
-        assertEquals(listOf(ComputerView("Mac mini", macCode)), ready.computers)
+        assertEquals(listOf(ComputerView("Mac mini", macCode, ready.computers.single().kid)), ready.computers)
         assertNull(prefs.get("waitsFor"))
     }
 

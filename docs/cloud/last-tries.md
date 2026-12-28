@@ -39,7 +39,7 @@ penceresinde çalışıyor olsun.
 | 5 | **Gerçek kamera.** Yönetici sohbetinde *Fotoğraf çek*, gönder, resme dokun. | Resim telefonda da bilgisayarda da düz durur ve okunacak kadar nettir. |
 | 6 | **Wi-Fi'dan mobil veriye.** Uygulama açıkken Wi-Fi'ı kapat, bir soruyu cevapla, Wi-Fi'ı yeniden aç. | En çok birkaç saniye bağlantı gider, iki geçişte de yeniden "canlı" yazar. Cevap bir kez işlenir. |
 | 7 | **Evden uzakta.** Yalnız mobil veriyle, uygulama kapalıyken bir sohbet soru sorsun. | Bildirim birkaç saniyede gelir. |
-| 8 | **Üreticinin kilit ekranı.** Telefonu kilitle, bir sohbet soru sorsun. | Yalnız "Bir iş seni bekliyor" yazar; görev ve soru görünmez. Kilidi açınca ayrıntılar gelir. |
+| 8 | **Üreticinin kilit ekranı.** Telefonu kilitle, bir sohbet soru sorsun. | Yalnız "Seni bekleyen bir şey var" yazar; görev ve soru görünmez. Kilidi açınca ayrıntılar gelir. |
 | 9 | **Üreticinin pil sınırları.** Ayarlar → Bildirimler: *Bağlantı açık kalsın*; Xiaomi telefonda ayrıca *Otomatik başlatmayı aç*. Uygulamayı son uygulamalardan at, on dakika bekle, bir sohbet soru sorsun. | Bildirim gelir, sessiz "Bağlı" satırı da yerindedir. |
 | 10 | **Yeniden başlatma.** Telefonu yeniden başlat, kilidini aç, uygulamayı açma, bir dakika bekle. | "Bağlı" satırı gelir, bekleyenler sessizce geri gelir. |
 

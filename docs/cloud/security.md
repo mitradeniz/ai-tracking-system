@@ -423,7 +423,9 @@ was not tried either: no phone in use is changed for that.
 - **What it can do in the wrong hands**: whoever holds the phone, its lock *and* a finger could approve an opened project, a code folder, cowork, automatic dispatch or a project taken off the
   list. With the same key they can already allow a chat a command, which is more. To turn it off, write a `policy.json` without it.
 - **The hub** cannot read a request, make one up, or approve one. It can keep a document back or put an old one in its place on a phone that starts anew: what is approved then is not what waits, and the computer
-  refuses. The phone keeps no request over a restart.
+  refuses. The phone keeps no request over a restart, only the ids of those it has told you of.
+- **A notification tells of a request and decides nothing.** It has no buttons; a tap opens the project's page, where the fingerprint is asked for as always. On the lock screen it says that something waits, and nothing of
+  the project, the chat, the folder or the request ([how](../../mobile/README.md#notifications)). The hub can hold back the news of a request, or of its end, but cannot make one up.
 - **A phone that was taken over** may show one thing and have another one signed. The computer notices only a request that does not wait. That is the limit of every signature on the phone, [as with access](#changing-a-chats-access-from-the-phone).
 - **A chat's reason is a chat's word.** The card says so, and the page before the fingerprint leaves it out: there stands what will happen, on which computer, and who asks.
 - **A folder's whole path** goes to the trusted devices with it, closed for the hub.

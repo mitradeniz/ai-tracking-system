@@ -568,6 +568,31 @@ class StrongTest {
         assertEquals(Say.RequestGone, app.state.value.notice!!.say)
     }
 
+    /** From the hub's word to what is told: a new request once, and it goes when it is decided, here or on the computer. */
+    @Test
+    fun aRequestIsToldUntilItIsDecided() = runBlocking {
+        val app = withKey()
+        app.wait("the Mac's board") { it.projects.singleOrNull()?.board != null }
+        val told = Told(prefs)
+        fun next() = told.next(app.state.value, false)
+        next()
+        fun key(id: String) = "landing-page/req/${macSigner.kid}/$id"
+        puts(1, prepared(""","can":["request.decide"]"""))
+        val r = app.one("the request")
+        assertEquals(listOf(key(r.id)), next().new.map { it.key })
+        assertEquals(emptyList(), next().new)
+        assertTrue(app.decide("landing-page", r, true))
+        assertEquals(setOf(key(r.id)), next().settled)
+        app.wait("it is gone") { it.projects.single().requests.isEmpty() && it.answered.isEmpty() }
+        assertEquals(emptyList<Asked>() to emptySet(), next().let { it.new to it.settled })
+
+        puts(10, prepared(""","can":["request.decide"]""", "1123456789abcdef"))
+        assertEquals(listOf(key(app.one("another").id)), next().new.map { it.key })
+        puts(11, "[]")
+        app.wait("decided at the computer") { it.projects.single().requests.isEmpty() }
+        assertEquals(setOf(key("1123456789abcdef")), next().settled)
+    }
+
     @Test
     fun aRequestThatIsNotOfferedHereIsNotSent() = runBlocking {
         requests = 5L to prepared()

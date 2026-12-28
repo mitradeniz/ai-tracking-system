@@ -506,6 +506,11 @@
     <string name="watch_live">Connected. You are told when something waits for you.</string>
     <string name="watch_lost">No connection to the hub. It is tried again.</string>
     <string name="notice_hidden">Something waits for you</string>
+    <plurals name="notice_several">
+        <item quantity="one">%1$d thing waits for you</item>
+        <item quantity="other">%1$d things wait for you</item>
+    </plurals>
+    <string name="notice_request">%1$s asks for your approval</string>
     <string name="choice_finger">This gives the chat a right: your fingerprint is asked for.</string>
     <string name="choice_strong_make">This gives the chat a right, so your computer takes it from this phone only with a fingerprint key. Set one up under Settings → Fingerprint key, or answer on your computer.</string>
     <string name="choice_strong_waiting">This gives the chat a right. Your fingerprint key still waits to be approved on your computer; until then, answer there.</string>

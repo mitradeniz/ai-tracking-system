@@ -493,7 +493,12 @@
     <string name="channel_watch">Bağlantı</string>
     <string name="watch_live">Bağlı. Seni bekleyen bir iş olunca haber verir.</string>
     <string name="watch_lost">Hub'a bağlantı yok. Yeniden deneniyor.</string>
-    <string name="notice_hidden">Bir iş seni bekliyor</string>
+    <string name="notice_hidden">Seni bekleyen bir şey var</string>
+    <plurals name="notice_several">
+        <item quantity="one">Seni bekleyen %1$d şey var</item>
+        <item quantity="other">Seni bekleyen %1$d şey var</item>
+    </plurals>
+    <string name="notice_request">%1$s onayını istiyor</string>
     <string name="choice_finger">Bu, sohbete bir hak verir: parmak izin istenir.</string>
     <string name="choice_strong_make">Bu, sohbete bir hak verir; bilgisayarın bunu telefondan yalnız parmak izi anahtarıyla kabul eder. Ayarlar → Parmak izi anahtarı'ndan kur ya da bilgisayarında cevapla.</string>
     <string name="choice_strong_waiting">Bu, sohbete bir hak verir. Parmak izi anahtarın hâlâ bilgisayarında onay bekliyor; o zamana kadar orada cevapla.</string>
