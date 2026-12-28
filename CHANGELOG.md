@@ -53,6 +53,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- **The desktop app uses much less of the processor while it only shows what goes on.** The manager's eye and the rings of chats at work were drawn anew each time the screen refreshes, 120 times a second on many Macs. The eye now moves 30 times a second, 60 while it is busy or open, and the rings 20 times. What moves, how fast and how it looks is the same. With the eye in sight and no chat at work, graphics and eye window together went from about 39 % of one processor core to about 16 %; with chats at work and the window in front, from about 70 % to 31 %.
 - **A project file that cannot be read says so in plain words, in the language of the app**: whether it cannot be opened, is damaged, or has something in it that the app does not know, and what to do. The technical text is under *Technical details*.
 - **Problems in a project file that can be read are said in the language of the app too**: a chat or task that is not in the project, tasks that wait for each other, and the rest. The same in *Plan changes to decide* and in *Projects on your other computers*. A problem the app has no sentence for is shown as it was written.
 - Phone: **the project list says how far each project is.** The ring around its eye fills up like a bar, and below the name stand the percentage, the tasks done of all, and how many are left: the same numbers as on your computer. `mobile/README.md`

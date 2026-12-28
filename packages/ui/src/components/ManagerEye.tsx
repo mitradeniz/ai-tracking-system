@@ -1,9 +1,10 @@
 import type { TrackEvent } from "@aitrack/core";
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { api, desktop } from "../api.ts";
 import { useI18n, type Key } from "../i18n.ts";
 import { agentName, atWork, formatDuration, formatTime, localMessage, localReason, modelName, problemsOf, PROVIDER_LABEL, untilText, withPerson, type AtWork, type Model } from "../model.ts";
 import type { EyeProject } from "../eyeOverview.ts";
+import { EYE_FPS, paceAnimations } from "../pace.ts";
 import { readJson, usePref, usePrefsTick } from "../prefs.ts";
 import { waitingForYou } from "../waiting.ts";
 import { useNow } from "./Info.tsx";
@@ -97,6 +98,12 @@ function ShowInApp({ label, onClick }: { label: string; onClick: () => void }) {
       <span aria-hidden="true">↗</span> {label}
     </button>
   );
+}
+
+/** Paces the eye in its own window, which is in sight all day and never rests as the one on a board does. */
+function Paced({ dock, fps }: { dock: RefObject<HTMLElement | null>; fps: number }) {
+  useEffect(() => (dock.current ? paceAnimations(dock.current, fps).end : undefined), [dock, fps]);
+  return null;
 }
 
 /** The eye itself: looks around, blinks, spins faster while the manager is looking, turns red on errors. */
@@ -391,6 +398,7 @@ export function ManagerEye({
             : undefined
       }
     >
+      {windowed && <Paced dock={dock} fps={open || mood === "busy" ? EYE_FPS.lively : EYE_FPS.calm} />}
       <div className="eye-wrap">
         <button
           className={`eye-btn ${mood}`}
