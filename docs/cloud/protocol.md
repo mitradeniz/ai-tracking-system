@@ -699,6 +699,13 @@ seconds. The project does not go to and fro: a backup never asks, one that manag
 it for 10 minutes if it gets it again. One that answers `refused` or `invalid` (an app from before this command, or a `policy.json` that does not
 name it) is asked again after an hour and keeps the project until it stops, as before.
 
+**When that one is there anew it is not left for the rest of the hour**: it may have been updated, or set up differently. The one that asks compares what the other
+said of itself before it was asked ([`app` and `since`](#how-a-computer-is-doing)) with what it says now. When one of them is different, or nobody had the project in
+between, it asks as soon as a minute has passed since the last time. When the answer is no again, two minutes have to pass until the next such time, then 4, 8 and so
+on up to the hour, so a computer that comes and goes is not asked over and over. The wait starts from a minute again with another `app`, after an hour in which it stayed
+connected, or with any other answer. A computer whose app does not say `since` yet is asked after an hour, as before. What both say is signed, and closed for the hub; a hub that
+holds it back only makes the wait as long as it was.
+
 **A computer that does nothing with a project gives it like a backup**, whatever its setting: where both the manager and automatic
 dispatch are off, it gives the project back to a trusted computer that asks, and asks for none itself. A free project it takes as its setting says, and
 one it gave only when nobody has taken it for 20 seconds. A project that was only opened on a second
@@ -1137,11 +1144,12 @@ is not in it: that is [`online` and `seenAt`](#who-is-connected).
 
 A `status` record per device, its box closed for that device alone, with
 
-`{v: 1, app?, cpu?, cores?, memory?: {free, total}, disk?: {free, total}, chats?, limits?: [{cli, until, known}], fill}`
+`{v: 1, app?, since?, cpu?, cores?, memory?: {free, total}, disk?: {free, total}, chats?, limits?: [{cli, until, known}], fill}`
 
 | field | |
 |-------|--|
 | `app` | the app's version |
+| `since` | when its connection to the hub began, in milliseconds by its own clock. Another one than before: it connected again, maybe after an update that did not change `app`. For [asking it for a project](#back-from-a-backup); no screen shows it |
 | `cpu`, `cores` | how busy the processor was since the last look (a minute), all cores together, in whole percent; how many cores |
 | `memory` | in bytes. `free` is what programs can still get, also what the system only uses to be faster |
 | `disk` | in bytes, of the disk the app keeps its data on |

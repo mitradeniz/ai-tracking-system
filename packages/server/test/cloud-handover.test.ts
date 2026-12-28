@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { deviceCode, type CommandAction, type CommandResult } from "@aitrack/core";
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { deviceKey, HubClient, NodeFiles, type CommandOutcome } from "../src/cloud/node.ts";
+import { Refusal } from "../src/cloud/tasks.ts";
 import { startServer, type RunningServer } from "../src/index.ts";
 import { go, repo, startHub, STUCK, until, wholeLines, type TestHub } from "./hub.ts";
 
@@ -186,5 +187,33 @@ describe.skipIf(!go)("a project comes back from a backup", () => {
     await until(() => lead(main).here, 30_000);
     expect(await holder()).toBe(main.kid);
     expect(lead(backup).here).toBe(false);
+  });
+
+  it("soon after the one that said no is updated, not an hour after it said so", { timeout: 180_000 }, async () => {
+    await main.app!.close();
+    main.app = undefined;
+    await until(() => lead(backup).here, 60_000);
+    // An app from before this.
+    let asked = 0;
+    backup.app!.cloud!.handover.wanted = async () => {
+      asked += 1;
+      throw new Refusal("invalid", "not a command this app knows");
+    };
+    await start(main);
+    const { handover } = main.app!.cloud!;
+    Object.assign(handover.times, { steady: 200, anew: 1000 });
+    await until(() => handover.keeps(PROJECT), STUCK);
+    // It does not ask again while the other one just goes on.
+    await new Promise((r) => setTimeout(r, 12_000));
+    expect([asked, await holder()]).toEqual([1, backup.kid]);
+    // Ended for the update without a word to the hub, and there again before its lease is over: the project is still with it.
+    const { lead: leases } = backup.app!.cloud as unknown as { lead: { leave(): Promise<void> } };
+    leases.leave = async () => undefined;
+    await backup.app!.close();
+    expect(await holder()).toBe(backup.kid);
+    await start(backup);
+    await until(() => lead(main).here, 60_000);
+    expect(await holder()).toBe(main.kid);
+    expect(backup.app!.cloud!.handover).toMatchObject({ given: new Map([[PROJECT, expect.any(Number)]]) });
   });
 });

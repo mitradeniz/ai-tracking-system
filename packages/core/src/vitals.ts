@@ -33,6 +33,8 @@ export interface Vitals {
   v: 1;
   /** The app's version. */
   app?: string;
+  /** When its connection to the hub began, in milliseconds by its own clock: another one means that it connected again. */
+  since?: number;
   /** How busy the processor was since the last look, all cores together, in percent. */
   cpu?: number;
   cores?: number;
@@ -55,6 +57,7 @@ const LimitSchema = z.object({ cli: line(60), until: z.iso.datetime(), known: z.
 const VitalsSchema = z.object({
   v: z.literal(1),
   app: line(40).optional().catch(undefined),
+  since: count.optional().catch(undefined),
   cpu: z.number().int().min(0).max(100).optional().catch(undefined),
   cores: count.min(1).max(4096).optional().catch(undefined),
   memory: RoomSchema.optional().catch(undefined),
