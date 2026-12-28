@@ -5,11 +5,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Socket } from "node:net";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { authoringPrompt, EditError, parsePlan, parseSplit, parseTaskCommand, readGeneratedProject, ReportSchema, worksTogether, type AccessLevel, type Answered, type AuthoringInput, type IntegrationPlan, type SplitChange, type Vitals } from "@aitrack/core";
+import { authoringPrompt, EditError, parseAppDo, parsePlan, parseSplit, parseTaskCommand, readGeneratedProject, ReportSchema, worksTogether, type AccessLevel, type Answered, type AuthoringInput, type IntegrationPlan, type SplitChange, type Vitals } from "@aitrack/core";
 import type { CallerCheck } from "./callers.ts";
 import { chatSigns, chatTalk, NONCE, tokenMatches, type TrackerRun } from "./control.ts";
 import type { ChatActions } from "./chat-actions.ts";
-import { lookAtApp } from "./look.ts";
 import { HttpError, type ProjectManager } from "./manager.ts";
 import { detectProviders } from "./runners/env.ts";
 import { normalizeHook, readPermissionAsk } from "./runners/hooks.ts";
@@ -84,13 +83,13 @@ export interface HttpOptions {
   /** The plan that several computers share: what waits for the person. Null when there is no cloud version here. */
   plans?: () => Pick<CloudNode, "planQuestions" | "planDecide" | "planJoin"> | null;
   /** Sends a task to a chat on another computer. Null while the cloud is off. */
-  away?: () => Pick<CloudNode, "sendAway" | "answerThere"> | null;
+  away?: () => Pick<CloudNode, "sendAway" | "answerThere" | "askApp"> | null;
   /** Setting up that the person's computers work together on a project. */
   cowork?: CoworkSetup;
   /** What chats may do in the app for the person. */
   chatActions?: ChatActions;
-  /** Where the app keeps its data: which version was installed is read there (`tell look`). */
-  dataDir?: string;
+  /** How this app is set up, for a chat (look.ts). */
+  look?: (asked: { project?: string; check?: boolean }) => Promise<Record<string, unknown>>;
   /** How this computer is doing now. */
   vitals?: () => Promise<Vitals>;
 }
@@ -1204,16 +1203,18 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   route("POST", "/api/look", async (ctx) => {
     const body = await readJson(ctx.req);
     const project = typeof body.project === "string" && body.project.trim() ? body.project.trim() : undefined;
-    const { runs, cloud, cowork } = options;
-    send(
-      ctx.res,
-      200,
-      await lookAtApp(
-        { manager, version: VERSION, dataDir: options.dataDir, ...(runs && { runners: (key) => runs.store.project(key) }), ...(cloud && { cloud }), ...(cowork && { ready: (key) => cowork.look(key) }) },
-        { project, check: body.check === true },
-      ),
-    );
+    const check = body.check === true;
+    if (!options.look) throw new HttpError(404, "Not available.");
+    if (body.computer === undefined) return send(ctx.res, 200, await options.look({ project, check }));
+    if (check && !project) throw new HttpError(400, "Name the project to check: --project <id>.");
+    send(ctx.res, 200, await there().askApp(words(body.computer, 200), project, "app.look", project ? { ...(check && { check }) } : { all: true }));
   }, "key");
+  /** The person's other computers, over the hub. */
+  const there = () => {
+    const node = options.away?.();
+    if (!node) throw new HttpError(409, "This computer is not connected to a hub, and reaches the others only over it.");
+    return node;
+  };
 
   // What chats may do in the app: the person allows it for a project and decides what a chat prepared.
   const actions = (): ChatActions => {
@@ -1240,7 +1241,16 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     const token = typeof key === "string" && typeof chat === "string" ? manager.chats?.token?.(key, chat) : undefined;
     const signed = ctx.req.headers["x-aitrack-chat"];
     if (!token || !tokenMatches(chatSigns(token, String(ctx.req.headers["x-aitrack-proof"])), typeof signed === "string" ? signed : undefined)) return void (await actions().stranger(body.action));
-    send(ctx.res, 200, await actions().do({ key: key as string, chat: chat as string }, String(body.action ?? ""), (body.args && typeof body.args === "object" ? body.args : {}) as Record<string, unknown>));
+    const [caller, action] = [{ key: key as string, chat: chat as string }, String(body.action ?? "")];
+    const args = (body.args && typeof body.args === "object" ? body.args : {}) as Record<string, unknown>;
+    if (body.computer === undefined) return send(ctx.res, 200, await actions().do(caller, action, args));
+    // Another computer decides by its own rules: what the person allowed here is neither asked nor told.
+    const { project, ...rest } = args;
+    const by = actions().asker(caller);
+    if (project === undefined && action !== "list") throw new HttpError(400, "Name the project: --project <id>.");
+    const asked = parseAppDo({ by, action, args: rest });
+    if (!asked) throw new HttpError(400, "This cannot be asked of another computer.");
+    send(ctx.res, 200, await there().askApp(words(body.computer, 200), project === undefined ? by.project : words(project, 200), "app.do", asked));
   }, "key");
 
   // Everybody on this computer can connect, and nobody may take all the room. When it is full, the oldest

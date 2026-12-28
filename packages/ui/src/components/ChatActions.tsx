@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type ActionsView, type ProjectSummary } from "../api.ts";
-import { actionName, logDetail, requestText } from "../chatActions.ts";
+import { actionName, logDetail, requestText, whereBy } from "../chatActions.ts";
 import { CHAT_ACTIONS_EVENT } from "../hooks.ts";
 import { useI18n } from "../i18n.ts";
 import { formatTime, localError } from "../model.ts";
@@ -121,7 +121,7 @@ export function ChatActionsView({ view, projects, busy, onDecide, onAllow }: Vie
                     </div>
                   ))}
                   <div className="small muted">
-                    {t("ca_from", { chat: r.by.name, project: r.by.project })} · {formatTime(r.at, lang)}
+                    {t("ca_from", { chat: r.by.name, project: whereBy(r.by, t) })} · {formatTime(r.at, lang)}
                   </div>
                   {r.why && (
                     <div className="small">
@@ -176,7 +176,7 @@ export function ChatActionsView({ view, projects, busy, onDecide, onAllow }: Vie
                     {formatTime(e.at, lang)}
                   </time>
                   <span className="grow">
-                    <b>{e.by ? `${e.by.name} (${e.by.project})` : e.outcome === "allowed" || e.outcome === "withdrawn" ? t("ca_you") : t("ca_unknown")}</b>
+                    <b>{e.by ? `${e.by.name} (${whereBy(e.by, t)})` : e.outcome === "allowed" || e.outcome === "withdrawn" ? t("ca_you") : t("ca_unknown")}</b>
                     {" · "}
                     {e.action ? `${actionName(e.action, t)}${e.target ? ` · ${e.target.name}` : ""}` : (e.target?.name ?? "")}
                     {detail && <span className="small muted"> · {detail}</span>}

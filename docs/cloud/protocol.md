@@ -180,6 +180,8 @@ The envelope's `body` is `{"box": …}`; in the box:
 | `task.decide` | as `task.answer`: the manager of the project answers a plain question of a chat on this computer ([below](#the-managers-answer)) | low; only from the **computer** that manages the project |
 | `project.handover` | none: any argument is refused. A backup lets the project go, for the sender to manage it ([below](#back-from-a-backup)) | low; only from a **computer**, and only a backup that manages the project does it |
 | `cowork.check` | `repos?`: marks of repositories, and nothing else. Whether this computer is [ready to work together](#before-they-work-together) | low; only from a **computer** |
+| `app.look` | `all?`, `check?`: how the app is set up, for a chat on the other computer; with `all` the whole app, without it the project ([below](#what-a-chat-asks-of-another-computer)) | low; only from a **computer** |
+| `app.do` | `by`, `action`, `args`: one of the simple things a chat may do in the app, by the rules of the computer that is asked | low; only from a **computer** |
 
 `images` is a list of at most 6: `{"file", "key"}` for a new image (see *Files*), `{"id"}` for one the
 message already had.
@@ -208,7 +210,7 @@ about](#which-projects-go-out). The outcome goes back to the sender and into the
 
   ```json
   {"allow": ["ping", "task.run", "task.reply", "task.handBack", "task.answer", "task.show", "task.later", "task.stop", "run.stop", "stop.all",
-    "manager.message", "manager.edit", "manager.unsend", "manager.image", "manager.stop", "task.take", "task.decide", "project.refresh", "project.handover", "cowork.check", "access.set"]}
+    "manager.message", "manager.edit", "manager.unsend", "manager.image", "manager.stop", "task.take", "task.decide", "project.refresh", "project.handover", "cowork.check", "app.look", "app.do", "access.set"]}
   ```
 
 - Without a *strong* key the answer is `strong`, also for less access than the chat has. A level that is none of the three, or no
@@ -360,6 +362,24 @@ done, so nobody else gets one out of the way. When events are missing nothing is
 
 **Older versions.** An older app that manages the project gives tasks out as without the mode. One that is asked takes a task by the older rules: it counts a chat for all computers together and says `busy` when the chat works elsewhere. To an older app that asks, `load` and `paths` are a no that it does not know, and it shows
 that the computer takes nothing from it now.
+
+#### What a chat asks of another computer
+
+A chat can ask how the app on another computer of the person is set up, and for the simple things a chat may do in an app ([what they are](../agent-reporting.md#on-another-of-your-computers);
+`packages/core/src/there.ts`, `packages/server/src/cloud/node.ts`: `askApp`, `forChat`; `packages/server/src`: `look.ts`, `chat-actions.ts`). Both are commands as all others: signed by the computer the chat runs on, in a box for the one that is asked.
+
+`app.look`: `{all: true}`, `{check: true}` or nothing. `app.do`: `{by, action, args}`. `args` holds texts by their names and never a project: that is the command's own. For what is about no project (`all`, the action `list`) the command names one of the asking computer, as every command names one.
+
+`by` says which chat asks: `{project, chat, access, unattended, network, workCommands, autoPermissions}`, the project by its id on the hub. **It is the word of the asking computer and only ever takes something away.** The computer that is asked:
+
+1. answers only a trusted computer (`refused` for any other device), and only what its `policy.json` allows, for the projects that file covers; of others it does not speak, in `all` and `list` neither;
+2. does something only in projects the person allowed **on it**;
+3. takes the rights of the chat from its own settings: those of the chat with that id in that project, if the person set it up there, cut to what `by` says and to the access others may have a chat there use. Else the chat has none to hand on: what it adds can only read;
+4. keeps what needs a click for the person at it. No command approves, gives a permission, trusts a device, sets access or the main computer. When the person approves, it looks again whether the computer that asked is still trusted.
+
+The answer's `detail` is `{"said": {…}}`, or, when that is longer than 3500 characters, `{"file", "key"}` of a [file](#files-an-image-that-goes-with-a-command) with the JSON object, under the command's project. What is said is in no log of commands; what was done or refused is in the list of what chats did, on the computer where it was asked.
+
+The asking computer first sends a `ping`: without an answer nothing is sent, and the chat is told that the computer is off. `invalid` means that the app there does not know the command and has to be updated. When a command was sent and no answer came, it says that it is not known what became of it, and does not send it again.
 
 #### Before they work together
 

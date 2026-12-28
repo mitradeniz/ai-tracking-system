@@ -21,10 +21,11 @@ import { infoActions } from "./cloud/info.ts";
 import { askedThere } from "./cloud/asks.ts";
 import { boardDoc, chatsDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type BoardState, type NodeActions } from "./cloud/node.ts";
 import { taskActions } from "./cloud/tasks.ts";
-import type { TrustStore } from "./cloud/trust.ts";
+import { isComputer, TrustStore } from "./cloud/trust.ts";
 import type { Vitals } from "@aitrack/core";
 import { ChatActions } from "./chat-actions.ts";
 import { CoworkSetup } from "./cowork.ts";
+import { lookAtApp } from "./look.ts";
 import { Readiness, readyFor, type ReadinessOptions } from "./ready.ts";
 import { Meter } from "./vitals.ts";
 
@@ -154,8 +155,9 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   // The screen looks every few seconds, the other computers are told of a minute: each has a meter of its own.
   const shown = new Meter(dataDir);
   const cowork = new CoworkSetup(manager, readiness, () => admin.node());
-  const chatActions = await new ChatActions({ manager, runs, dataDir, supervisor, cowork, cloud: cloudAdmin }).load();
-  const server = createHttpServer(manager, { chatActions, dataDir, vitals: () => vitalsHere(shown), uiDir: options.uiDir, runs, infos, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cowork, cloud: cloudAdmin, plans: () => admin.plans(), away: () => admin.node() });
+  const chatActions = await new ChatActions({ manager, runs, dataDir, supervisor, cowork, cloud: cloudAdmin, limit: async () => (await readHere(cloudFiles.here)).access, trusts: async (kid) => isComputer((await new TrustStore(cloudFiles.trust).load()).get(kid)) }).load();
+  const look = (asked: { project?: string; check?: boolean }, covers?: (hub: string) => boolean) => lookAtApp({ manager, version: VERSION, dataDir, runners: (key) => runs.store.project(key), cloud: cloudAdmin, ready: (key) => cowork.look(key), covers }, asked);
+  const server = createHttpServer(manager, { chatActions, look, vitals: () => vitalsHere(shown), uiDir: options.uiDir, runs, infos, generator, controlToken, prove: run?.prove, chatKey, ownCaller: options.ownCaller ?? ownCallers(), supervisor, cowork, cloud: cloudAdmin, plans: () => admin.plans(), away: () => admin.node() });
   const preferred = options.port ?? 4317;
   let port = -1;
   let lastError: unknown;
@@ -234,6 +236,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     },
     ...infoActions(infos),
     ready: async (key, repos) => readyFor(await readiness.look(key), repos),
+    look: ({ key, check }, covers) => look({ project: key, check }, covers),
+    doFor: (from, action, args) => chatActions.do(from, action, args),
     others: (key, events) => manager.addOthers(key, events),
     plans: { read: (key) => manager.planText(key), edit: (key, work) => manager.editPlan(key, work), busy: (key) => manager.busyTasks(key) },
     take: (key, args, here, told) => runs.take(key, args, here, told),

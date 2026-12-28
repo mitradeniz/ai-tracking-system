@@ -49,6 +49,17 @@ describe("what chats do in the app, for the person", () => {
     expect(localError("This request is not open any more.", t)).toBe(t("ca_err_gone"));
   });
 
+  it("names the other computer a chat asked from", () => {
+    const away = { ...by, computer: { id: "d_1", name: "Mini" } };
+    const from = { ...view, requests: [{ ...view.requests[0]!, by: away }], log: [{ at, outcome: "done", action: "folder", by: away, target, detail: "/code" }] } as ActionsView;
+    const html = page("tr", from);
+    expect(html).toContain("Mimar sohbetinden (Sayfa, Mini bilgisayarında)");
+    expect(html).toContain("Mimar (Sayfa, Mini bilgisayarında)");
+    expect(page("en", from)).toContain("From Mimar (Sayfa, on Mini)");
+    const t = translator("tr");
+    expect(localError("The computer that asked for this is not one of yours any more.", t)).toBe(t("ca_err_computer"));
+  });
+
   it("says above the board only that something waits", () => {
     const strip = (v: ActionsView | null) => show("en", ChatRequestsStrip, { view: v, onOpen: () => undefined });
     expect(strip(view)).toContain("Chats prepared 2 things");
