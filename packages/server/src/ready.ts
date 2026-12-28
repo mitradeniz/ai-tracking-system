@@ -166,7 +166,7 @@ export class Readiness {
   }
 
   private async now(key: string): Promise<Look> {
-    const { filePath, project } = this.manager.detail(key);
+    const { filePath, project } = this.manager.plan(key);
     if (!project) throw new Error("the project's file cannot be read");
     const base = defaultWorkdir(filePath, project.settings.repoPath);
     const known = new Set(project.agents.map((a) => a.id));

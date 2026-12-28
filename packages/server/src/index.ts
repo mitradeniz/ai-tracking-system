@@ -185,7 +185,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     load: () => vitalsHere(busy),
     together: (key) => runs.together(key) !== undefined,
     cowork: (key) => runs.cowork(key),
-    projects: () => hubProjects(manager.list().map((p) => ({ key: p.key, id: p.id ?? undefined, name: p.name }))),
+    projects: () => hubProjects(manager.names().map((p) => ({ key: p.key, id: p.id ?? undefined, name: p.name }))),
     run: async (key, task) => {
       const r = await runs.start(key, task);
       return `started ${task} (${r.id})`;
@@ -333,7 +333,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       stateTimer = null;
       void cloud?.publishAll();
       // Nothing says when the person has read how a chat gets on: from then on a manager elsewhere may answer it again.
-      const read = manager.list().flatMap((p) => [...runs.glancing(p.key).values()].map((g) => g.until));
+      const read = manager.keys().flatMap((key) => [...runs.glancing(key).values()].map((g) => g.until));
       clearTimeout(readTimer);
       if (read.length) readTimer = setTimeout(stateChanged, Math.max(0, Math.min(...read) - Date.now()) + 500).unref();
     }, 3000);

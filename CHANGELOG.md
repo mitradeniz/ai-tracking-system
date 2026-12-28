@@ -15,6 +15,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - On a Mac, this update is still made by the old updater, which stops without a word when more than 20 changes come at once. If the app has not restarted after a few minutes, double-click `update-macos.command` in your clone once: by then it is the new one, and it installs what was fetched. A Mac that already runs `73252d7` or newer has the new updater.
 - The installer that leaves your app in place when it is interrupted works from this update on: it is fetched before anything is installed. While it runs, the disk holds the app twice.
 - The device cards, the look of the windows and what chats can look at need nothing new on the hub or the phone.
+- Finished work that waited because another computer held the project: the fix works once **all** your computers have this version, as an older one still refuses to give a project back. It needs nothing new on the hub or the phone, and was not yet tried on two real Macs.
 - *Set up cowork* needs nothing new on the hub or the phone. It was tried on one Mac with two data folders and a hub of its own, **not yet on two real Macs**: try it on a small project first.
 
 ### Added
@@ -74,6 +75,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **The window no longer stutters in big projects, least of all with the cloud on.** With a long log the app worked out how far every project is again and again, also when it only wanted to know which projects are open or which computer manages one, and the window stood still meanwhile. With the cloud on, that kept one processor core busy all the time. Now it is worked out once for each change.
 - Cloud: **finished work is reviewed and ready tasks begin again after your Mac slept.** Another Mac took the project over meanwhile and kept it, also when it was only opened there, with the manager and automatic dispatch off: nothing was reviewed and nothing began by itself, on either. A computer that does nothing with a project now gives it back to one that does. **Update all your computers**; until then, choose *Only as a backup* in Settings → Cloud on the one that should not manage. `docs/cloud/protocol.md`
 - **Work you did with a chat yourself is reviewed when it is finished.** It stayed *With you* for good, and its chat got no other task, until you handed it back. Now the manager takes it over when neither of you has written for five minutes, if it reviews finished work. What you keep with *I'll go on with it* stays yours.
 - **"Needs you" no longer counts what the manager will review.** Finished work was marked as yours while another computer had the project for a moment, and when the manager had once left a question of that task to you. Its card now says that the manager reviews it, now or next.
