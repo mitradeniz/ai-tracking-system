@@ -129,11 +129,31 @@ export interface ProjectRunners {
   placed?: Record<string, PlacedThere>;
   /** Tasks whose newest words from the person came from a phone without their fingerprint, and when (ISO time). */
   phoneWords?: Record<string, string>;
+  /** What a Terminal window was opened with or got for a task, and its chat has not taken yet, by task. */
+  unheard?: Record<string, Unheard>;
   /**
    * When a task that runs in a Terminal window is finished (in review or done) and the window's turn
    * is over, the tracker ends the window's session, so the chat's next task opens a window of its own.
    */
   closeDone?: boolean;
+}
+
+/**
+ * A text for a chat in a Terminal window that no hook has said it took. The window may end before that (at a question
+ * Claude Code asks first, say): then the next window gets the text again.
+ */
+export interface Unheard {
+  agent: string;
+  /** The run that carries it. */
+  run: string;
+  /** All of it: the task as it was given, a message, or both. */
+  text: string;
+  /** The conversation it began, which does not exist until the chat has taken the text. */
+  fresh?: string;
+  /** The hash of the session prompt in it, which the conversation has read once it took the text. */
+  prompt?: string;
+  /** The chat had worked on the task before this text. */
+  began?: boolean;
 }
 
 /** Counters a CLI reports for a whole conversation, not for one run. */
@@ -437,6 +457,15 @@ function normalizeProject(input: unknown): ProjectRunners {
       return all.length ? { phoneWords: Object.fromEntries(all.map(([task, at]) => [task, typeof at === "string" ? at : ""])) } : {};
     })(),
     ...(() => {
+      const unheard: Record<string, Unheard> = {};
+      for (const [task, v] of Object.entries(o.unheard && typeof o.unheard === "object" ? (o.unheard as Record<string, unknown>) : {})) {
+        const e = (v && typeof v === "object" ? v : {}) as Partial<Unheard>;
+        if (typeof e.agent !== "string" || typeof e.run !== "string" || typeof e.text !== "string") continue;
+        unheard[task] = { agent: e.agent, run: e.run, text: e.text, ...(typeof e.fresh === "string" && { fresh: e.fresh }), ...(typeof e.prompt === "string" && { prompt: e.prompt }), ...(e.began === true && { began: true }) };
+      }
+      return Object.keys(unheard).length ? { unheard } : {};
+    })(),
+    ...(() => {
       try {
         return o.newChat && typeof o.newChat === "object" ? { newChat: normalizeNewChat(o.newChat) } : {};
       } catch {
@@ -686,6 +715,23 @@ export class RunnerStore {
     }
     if (Object.keys(all).length) p.phoneWords = all;
     else delete p.phoneWords;
+    await this.save();
+  }
+
+  /** What chats in Terminal windows were given and have not taken yet, by task. */
+  unheard(key: string): Record<string, Unheard> {
+    return { ...(this.data.projects[key]?.unheard ?? {}) };
+  }
+
+  /** Notes what a chat is given for a task, or (null) that it has taken it. */
+  async setUnheard(key: string, task: string, value: Unheard | null): Promise<void> {
+    const p = this.entry(key);
+    const all = { ...(p.unheard ?? {}) };
+    if (value) all[task] = value;
+    else if (task in all) delete all[task];
+    else return;
+    if (Object.keys(all).length) p.unheard = all;
+    else delete p.unheard;
     await this.save();
   }
 
