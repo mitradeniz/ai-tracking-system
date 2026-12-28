@@ -62,7 +62,7 @@ export class ProjectInfos extends EventEmitter<{ collected: [key: string] }> {
   }
 
   async state(key: string): Promise<ProjectInfoState> {
-    this.manager.detail(key);
+    this.manager.plan(key);
     // Both before the file is read: when it ends meanwhile, whoever asks is told to ask again, and never that older information is the new one.
     const [updating, failed] = [this.running.has(key), this.failed.get(key)];
     return { info: await this.kept(key), updating, ...(failed && { failed }) };
@@ -78,7 +78,7 @@ export class ProjectInfos extends EventEmitter<{ collected: [key: string] }> {
 
   /** Begins to collect. While one goes on for this project, no second one begins. */
   async update(key: string): Promise<ProjectInfoState> {
-    this.manager.detail(key);
+    this.manager.plan(key);
     if (!this.running.has(key) && !this.closing.signal.aborted) {
       const work = this.collect(key).finally(() => this.running.delete(key));
       this.running.set(key, work);
@@ -96,7 +96,7 @@ export class ProjectInfos extends EventEmitter<{ collected: [key: string] }> {
   }
 
   private async collect(key: string): Promise<void> {
-    const { filePath, project } = this.manager.detail(key);
+    const { filePath, project } = this.manager.plan(key);
     const folder = defaultWorkdir(filePath, project?.settings.repoPath);
     const late = AbortSignal.timeout(this.options.mostMs ?? MOST_MS);
     try {

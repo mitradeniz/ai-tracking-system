@@ -77,9 +77,27 @@ function clip(s: string, max: number): string {
   return `${s.slice(0, max - 1).replace(/[\ud800-\udbff]$/, "").trimEnd()}…`;
 }
 
+/** What was looked at before, by length and text: a board has the same words in it each time but for a few. */
+const known = new Map<number, Map<string, Words>>();
+/** So many texts of one length are kept: more than the boards of several big projects have in them. */
+const KEPT = 10_000;
+
 /** The words as they may go into a document, at most "max" characters of them. */
 export function words(value: string | null | undefined, max: number): Words {
-  const raw = (value ?? "").replace(/\r\n?/g, "\n").trim();
+  if (!value) return { text: "", whole: true };
+  let seen = known.get(max);
+  if (!seen) known.set(max, (seen = new Map()));
+  let out = seen.get(value);
+  if (!out) {
+    out = clean(value, max);
+    if (seen.size >= KEPT) seen.clear();
+    seen.set(value, out);
+  }
+  return { ...out };
+}
+
+function clean(value: string, max: number): Words {
+  const raw = value.replace(/\r\n?/g, "\n").trim();
   // Before anything is cut: where a report ends shows only in the whole of it.
   let text = withoutReports(raw);
   // Only the beginning is looked at, and up to the end of a word: half a key would not be known as one.
