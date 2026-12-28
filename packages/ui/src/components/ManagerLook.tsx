@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, type ManagerLive, type ManagerRun, type ManagerState } from "../api.ts";
 import { useI18n } from "../i18n.ts";
-import { localError } from "../model.ts";
+import { localError, nextLook, type Model } from "../model.ts";
 import { useNow } from "./Info.tsx";
 
 /** After this long, writing to the manager offers to stop its look and answer first. */
@@ -92,6 +92,19 @@ export function ManagerLook({
         </>
       )}
     </div>
+  );
+}
+
+/** In the header: the manager waits before it looks again, until when and why. */
+export function NextLook({ model }: { model: Model }) {
+  const { t } = useI18n();
+  const text = nextLook(model, t);
+  if (!text) return null;
+  const run = model.runners!.manager!.log[0];
+  return (
+    <span className="count lead-note" role="status" title={(run?.state === "failed" && runErrorText(run, t)) || text}>
+      ⏳ {text}
+    </span>
   );
 }
 

@@ -911,6 +911,38 @@ describe("which computer manages a project", () => {
     for (let i = 1; i < gave.length; i += 1) expect(Number(gave[i]) - Number(gave[i - 1])).toBeGreaterThanOrEqual(600_000);
   });
 
+  it("a computer that does nothing with a project takes it when it is free, and gives it to one that asks", async () => {
+    const hub = new FakeHub();
+    let idle = true;
+    const clock = { wall: () => hub.now, steady: () => hub.now };
+    const mine = new Lead(hub.client("idle"), "idle", path.join(dir, "lead-idle.json"), () => "first", () => undefined, clock, () => idle);
+    const works = lead(hub, "works");
+    let quiet = false;
+    const hand = new Handover(
+      { role: () => (idle ? "backup" : "first"), holder: () => undefined, ready: () => true, ask: async () => null, look: async () => undefined, holds: (p) => mine.holds(p), quiet: () => quiet, give: (p) => mine.give(p) },
+      () => hub.now,
+    );
+    // Free: it does not wait like a backup, so what the person starts there begins at once as before.
+    await mine.tick(["p"]);
+    expect(mine.leads("p")).toBe(true);
+    // Asked in the middle of something, it remembers the wish; turned on meanwhile, it keeps the project.
+    await expect(hand.wanted("p")).rejects.toMatchObject({ code: "busy" });
+    [idle, quiet] = [false, true];
+    expect([await hand.settle("p"), mine.leads("p")]).toEqual([false, true]);
+    await expect(hand.wanted("p")).rejects.toMatchObject({ code: "refused" });
+    // It does nothing with it again: it lets it go, and does not take it back before the other one had its time.
+    idle = true;
+    expect(await hand.wanted("p")).toBe("given");
+    await pass(hub, 10_000, mine);
+    expect([mine.leads("p"), hub.lease.holder]).toEqual([false, ""]);
+    await works.tick(["p"]);
+    await pass(hub, 40_000, works, mine);
+    expect([works.leads("p"), mine.leads("p")]).toEqual([true, false]);
+    // That one is gone: the project is not without a computer.
+    await pass(hub, 40_000, mine);
+    expect(mine.leads("p")).toBe(true);
+  });
+
   it("asks one that does not do this only once an hour, and another one at once", async () => {
     const now = { at: 1_000_000 };
     const asked: string[] = [];

@@ -507,7 +507,7 @@ describe.skipIf(!go)("a task for a chat on another computer", () => {
     await quit(one);
     await until(async () => (await node.leadTick(), node.lead.holds(PROJECT)), STUCK, 200);
     // The hub gave it the project. By what it knows the task is still free.
-    expect([two.app!.cloud!.status().connected, status(two, "A-1"), two.app!.runs.lead(two.key)]).toEqual([false, "ready", { here: false, waiting: true }]);
+    expect([two.app!.cloud!.status().connected, status(two, "A-1"), two.app!.runs.lead(two.key)]).toEqual([false, "ready", { here: false, waiting: true, returns: true }]);
     expect(await two.app!.runs.autoDispatch(two.key)).toEqual([]);
     between.state.lose = undefined;
     await until(() => two.app!.runs.lead(two.key).here, STUCK);

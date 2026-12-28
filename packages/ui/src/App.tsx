@@ -9,6 +9,7 @@ import { CodeFolderBanner, ProjectList, ProjectSettingsDialog, RemoveProjectDial
 import { AutoDispatch, RunnerDialog } from "./components/Runners.tsx";
 import { ManagerDialog, ManagerSwitch } from "./components/Manager.tsx";
 import { ManagerEye } from "./components/ManagerEye.tsx";
+import { NextLook } from "./components/ManagerLook.tsx";
 import { HandBackAll, tasksWithPerson } from "./components/PersonControl.tsx";
 import { useEyeOverview } from "./eyeOverview.ts";
 import { ProposalsDialog, ProposalsStrip } from "./components/Proposals.tsx";
@@ -442,6 +443,7 @@ export function App() {
                           {counts.done}/{counts.total}
                         </b>
                       </span>
+                      {model && <NextLook model={model} />}
                       {model && <LeadNote model={model} onOpen={() => setDialog("cloud")} />}
                       {model && <PlanNote model={model} onOpen={() => setDialog("planChanges")} />}
                     </div>

@@ -87,7 +87,7 @@ Three skins: green hologram, the Eye of Ra in black glass, white liquid glass.
 <img src="docs/images/eye.gif" alt="The Manager switch shows what the manager may do; Hand over to the manager is clicked and a green eye pops up over the board. Clicking it opens a cone of light and a hologram panel: 11% of the project done, three models at work with their tasks and timers, and the latest news" width="100%">
 
 > [!IMPORTANT]
-> **You speak, Ra goes quiet.** Write to a chat yourself — in its Terminal window or from the app — and its task is **With you**: Ra does not answer it, approve it, move it or stop it, and its report waits for you. Only asking how it goes (*"ne durumda?"*, *"status?"*) leaves it with Ra. Hand it back with **Hand to the manager** under its card, by telling the chat *"report to the manager"*, or by telling Ra; **👤 With you** in the header hands them all back at once.
+> **You speak, Ra goes quiet.** Write to a chat yourself — in its Terminal window or from the app — and its task is **With you**: Ra does not answer it, approve it, move it or stop it. Once the work is finished and nobody has written for five minutes, Ra reviews it, if it reviews finished work. Only asking how it goes (*"ne durumda?"*, *"status?"*) leaves it with Ra. Hand it back with **Hand to the manager** under its card, by telling the chat *"report to the manager"*, or by telling Ra; **👤 With you** in the header hands them all back at once.
 >
 > **Some keys never leave your hand:** payments, accounts, legal terms, publishing, deleting. **Autonomy for the work. Sovereignty for the human.**
 
@@ -602,7 +602,7 @@ No. **New project** writes the file, and tasks, prompts and chats are edited in 
 <details>
 <summary><b>Will Ra answer a chat I am talking to?</b></summary>
 
-No. Once you write to a chat yourself, its task is **With you** until you hand it back — with **Hand to the manager** under its card, by telling the chat *"report to the manager"* or *"continue with the manager"*, or by telling Ra. Just asking *"status?"* or *"ne durumda?"* does not take it: Ra waits until the chat has answered you, then goes on.
+No. Once you write to a chat yourself, its task is **With you** until you hand it back — with **Hand to the manager** under its card, by telling the chat *"report to the manager"* or *"continue with the manager"*, or by telling Ra — or until its work is finished and nobody has written for five minutes: then Ra reviews it, if it reviews finished work. **I'll go on with it** in the task's drawer keeps it for you. Just asking *"status?"* or *"ne durumda?"* does not take it: Ra waits until the chat has answered you, then goes on.
 
 </details>
 
