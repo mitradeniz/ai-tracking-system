@@ -781,7 +781,7 @@ what else it writes stays on the computer it was written on.
 Each computer writes one document per project for the person's other computers (`packages/core/src/asks.ts`,
 `packages/server/src/cloud/asks.ts`):
 
-`{v: 1, tasks: [{id, status, agent?, at?, answer?, manager?, last?}], waiting: […], fill}`
+`{v: 1, tasks: [{id, status, agent?, at?, answer?, manager?, last?, watching?}], waiting: […], marks?, fill}`
 
 - **Name**: `chats-` and the first 32 hex digits of the SHA-256 of its device id. It counts only when that device signed it
   and is a computer trusted by the reader.
@@ -790,9 +790,13 @@ Each computer writes one document per project for the person's other computers (
 - `tasks`: the tasks its own chats have (`dispatched`, `in_progress`, `blocked`, `review`, `failed`). `answer`: this computer
   takes `task.answer` for it now, by its state and its `policy.json`. `manager`: it takes `task.decide` too
   ([which questions](#the-managers-answer)); only then `last` has what the chat wrote last, cleaned, as the question may be about that.
+- `watching`: `{what, until?}`: the chat of a task in progress waits for something it started (CI, a deploy, a command) and goes on by itself.
+  `until` is when its computer looks again at the latest, known only of a chat in a Terminal window. A reader shows it by the rule below and only until
+  then: the task looks like one that watches here, and its manager is told that it is not stuck. Nobody but its own computer moves it on.
+- `marks`: [what was said about the tasks](#what-was-said-about-the-tasks).
 - `waiting`: entries as in [`board`](#board), by the same rule and cleaned in the same way. **What is `strong` comes without
   `choices`, always**: it is seen everywhere and answered on the computer the chat runs on.
-- **When**: as the board, about 3 seconds after something changed. `at` is in it, so it changes with all that its chats do and not only
+- **When**: as the board, about 3 seconds after something changed; at once when something was said about a task. `at` is in it, so it changes with all that its chats do and not only
   when one asks; `fill` makes it as long as the next 4 KB. Nothing is written while no other computer is trusted. For a project that
   `policy.json` leaves out, an empty one takes the place of what was there.
 - **Who reads it**: the other computers, with each connection, when the stream says that it changed, and when a `key` comes.
@@ -810,6 +814,55 @@ sends a `ping` first and nothing more when no answer comes within 8 seconds: not
 When it does not hear what became of an answer it says so; sent again, the same answer is still taken once.
 On a computer that does not manage the project no key counts as *strong* for a question or a message: what the person read there
 came from another computer's board.
+
+#### What was said about the tasks
+
+What the person or the manager said about a task and is neither an event nor in the plan: it is kept in `runners.json` of each computer, and the
+computers tell each other in `marks` of the document above (`packages/core/src/marks.ts`, `packages/server/src/cloud/marks.ts`):
+
+`{later: […], withPerson: […], phoneWords: […], firstUp: […]}`, each entry `{task, n, v}`
+
+| Kind | `v` | Is about |
+| --- | --- | --- |
+| `later` | `{at, by: person\|manager, note?, everyday?}` | held back until a time. `everyday`: said on a phone without the fingerprint |
+| `withPerson` | `{agent, since, kept?}` | the person works on it with its chat themselves: the manager leaves it alone |
+| `phoneWords` | a time | the newest words of the person about it came from a phone without the fingerprint: no reason for a right or an approval |
+| `firstUp` | its place, from 0 | put first |
+
+- **Every computer writes all it knows**, also what it heard from another one. So a third computer learns of it while the first is off.
+- **Which one counts**: the one with the higher `n`. `n` is the time of the change in milliseconds, or one more than the `n` known of that mark, whichever is
+  higher. So a change by somebody who had seen the other one always counts, also with a clock that is behind; of two that did not know of each
+  other (at the same moment, or without a connection) the later one by the clocks. With the same `n` all pick the same: one that says something before
+  one that was taken away, then the greater of the two when compared as text.
+- **Taken away** is `v: null` with its own `n`, so an older record never brings a mark back. The newest 300 of each kind are kept. What was
+  there before this version counts as `n: 1`.
+- **A task that has begun is not held back**: when a mark `later` comes for one that a chat here has begun, this computer takes it away again, and says so.
+- `withPerson` ends for all when the task is done or goes on with another chat after `since`. A computer that does not know the task, or has it with
+  another chat, does not show the mark and does not take it away either: it may be behind.
+- **In which order**: a computer writes this document before the events and the plan that go out after it, and the reader reads it before it takes in events
+  (other than `progress` and `note`) or a new plan. Else a task that was let go for tomorrow would be free there before that is known. A computer
+  that begins to manage a project reads it first, and one that gives a project away has written it.
+- **Limits of a reader**: the first 1000 entries of each kind; one with an unknown shape, a task id that is none, a time more than 367 days ahead or an `n` above
+  2^52 is left out. Notes are cleaned like all words, going out and coming in. An older version ignores `marks` and `watching`; what it says itself stays on it.
+
+**What is told and what is not** (looked through on 2026-12-29):
+
+| State | | Why |
+| --- | --- | --- |
+| Held back until a time, who, why | told | else the computer that takes over sends it early |
+| With the person or the manager | told | else the manager there answers and moves on what the person kept |
+| What a chat watches, until when | told | else it looks like one that stopped |
+| Put first | told | the order is the project's |
+| Last words from a phone without the fingerprint | told | else the manager there takes them for a reason to give a right |
+| Waits for other tasks; status, problems | was told | in the events |
+| What a chat asks, whether the manager may answer | was told | this document |
+| Order, chats, who works on what, cowork | was told | [the plan](#the-plan) |
+| The manager's standing notes, what it left for the person, its last looks | not yet | free text that a manager with other rights would go by: needs a rule of its own. A task it left waits, and the manager there looks at it anew |
+| What chats checked (`facts`) | stays | mostly about that computer: what is installed, what works there |
+| Stopped chats, a chat just asked how it goes, usage limits | stay | about a run, a window or an account there; the limits are in [`status`](#how-a-computer-is-doing) for sharing out |
+| Why a task is where it is (`placed`) | stays | said by the one that gave it out, for its screen |
+| Access and run settings, automatic dispatch, how many at once, saving, folders, templates for new chats | stay | each computer's own, set by the person there |
+| Conversations, session prompts and usage, texts a window has not taken yet, locks, keys | stay | mean nothing elsewhere, or must not leave |
 
 #### The manager's answer
 
@@ -947,6 +1000,8 @@ A task:
 | `last?` | what its chat wrote last (1000 characters; 300 when it is done or was not started); not what was written to it |
 | `at?` | when something last happened to it |
 | `later?` | `{at, by: person\|manager, note?}`: held back until then |
+| `withPerson?` | `{agent, since, kept?}`: the person works on it with its chat themselves, and the manager leaves it alone. `kept`: they said so, and did not only write to it |
+| `watching?` | `{what, until?}`: its chat waits for something it started and goes on by itself; `until`: at the latest then its computer looks. Also of a chat on another computer |
 | `computer?` | the device id of the computer its chat is on, when it is not the writer |
 | `away?` | why it is `ready` and waits for a chat on another computer: `[{why?, name?, until?}]`, one for each computer (at most 10), the one its chat worked on last first. More below |
 | `can?` | the commands that do something for this task now, of the ones this computer's policy lets through. The phone shows buttons for these and no others; the computer checks again when one comes |

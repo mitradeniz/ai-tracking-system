@@ -18,7 +18,8 @@ import { writeTell } from "./tell.ts";
 import { CloudAdmin } from "./cloud/admin.ts";
 import { readHere } from "./cloud/here.ts";
 import { infoActions } from "./cloud/info.ts";
-import { askedThere } from "./cloud/asks.ts";
+import { askedThere, watchedThere } from "./cloud/asks.ts";
+import { marksDoc } from "./cloud/marks.ts";
 import { boardDoc, chatsDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type BoardState, type NodeActions } from "./cloud/node.ts";
 import { requestsHere } from "./cloud/requests.ts";
 import { taskActions } from "./cloud/tasks.ts";
@@ -223,10 +224,15 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     },
     chats: (key, allow) => {
       try {
-        return chatsDoc({ ...boardState(key), allow });
+        const marks = marksDoc(runs.store.marks(key));
+        return chatsDoc({ ...boardState(key), allow, ...(marks && { marks }) });
       } catch {
         return null;
       }
+    },
+    marks: async (key, marks) => {
+      // One that was put off or the person's is not for the manager here any more, or is again.
+      if (await runs.takeMarks(key, marks)) supervisor.schedule(key);
     },
     manager: (key) => {
       try {
@@ -307,6 +313,10 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   runs.mainHere = () => (cloud ?? failed)?.mainHere() ?? true;
   runs.away = (key) => latest?.away(key) ?? {};
   runs.asks = (key, board) => (cloud ? askedThere(board, cloud.theirChats(key)) : {});
+  runs.watchedThere = (key, board) => (cloud ? watchedThere(board, cloud.theirChats(key)) : {});
+  // Also while the cloud is off: they are told once it is on again.
+  runs.tellsOthers = () => (latest?.trust ?? trusted)?.list().some(isComputer) === true;
+  runs.store.onSaid = (key) => cloud?.saidHere(key);
   runs.answerThere = async (key, computer, args) => (cloud ? cloud.answerThere(key, computer, args, "manager") : "hub");
   runs.others = (key) => cloud?.canSend(key) === true;
   runs.onSpare = (key) => cloud?.offer(key);

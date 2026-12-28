@@ -55,6 +55,16 @@ export function watchKind(message: string | null | undefined): WatchKind {
 }
 
 /**
+ * A task that watches what it started on another computer, as it would look here: the words of its chat do not come with
+ * its events. Not once the time is over: then nobody here knows whether it still does.
+ */
+export function withWatch<T extends { status: string; elsewhere?: true; lastMessage: string | null }>(s: T, watch: { what: string; until?: string } | undefined, now = Date.now()): T {
+  if (!watch || !s.elsewhere || s.status !== "in_progress" || !stillWatches(watch, now)) return s;
+  return { ...s, lastMessage: `Watching: ${watch.what}${watch.until ? ` (until ${new Date(watch.until).toTimeString().slice(0, 5)})` : ""}.` };
+}
+export const stillWatches = (watch: { until?: string }, now = Date.now()): boolean => watch.until === undefined || Date.parse(watch.until) > now;
+
+/**
  * What a task asks while it goes on: an approval or a decision its chat needs now (a green pull
  * request to merge, a choice), reported as an open "needs-you" problem while it watches something
  * it started. Whoever answers writes into its session; the watch goes on.

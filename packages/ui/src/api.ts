@@ -1,4 +1,4 @@
-import type { AccessLevel, Answered, Architecture, AskedThere, AwayWait, BoardSnapshot, CoworkBlock, HeldChange, IntegrationPlan, Issue, PlaceWhy, ProjectFile, ProjectInfoState, ReadyCheck, SplitChange, SplitDropped, Suggestion, TogetherWait, TrackEvent, Vitals } from "@aitrack/core";
+import type { AccessLevel, Answered, Architecture, AskedThere, AwayWait, BoardSnapshot, CoworkBlock, HeldChange, IntegrationPlan, Issue, PlaceWhy, ProjectFile, ProjectInfoState, ReadyCheck, SplitChange, SplitDropped, Suggestion, TogetherWait, TrackEvent, Vitals, WatchedThere } from "@aitrack/core";
 
 export type PlanChoice = "mine" | "theirs" | "both";
 /** A change to the shared plan made here that did not go together with another computer's: "now" is this one's, "there" what is in the plan. */
@@ -315,6 +315,8 @@ export interface RunnerState {
   computers?: Array<{ id: string; name?: string; on?: boolean; missing?: boolean }>;
   /** What chats on other computers ask, by task. */
   asks?: Record<string, AskedThere>;
+  /** What chats on other computers watch (CI, a deploy), by task: they go on by themselves. */
+  watches?: Record<string, WatchedThere>;
   /** Ready tasks of chats that have nothing to do, and why they do not begin by themselves. */
   waits?: Record<string, StartWait>;
   /** Ready tasks that no chat here can take, and why no other computer has them yet. */

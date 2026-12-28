@@ -735,8 +735,10 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     expect(await asManager(one, two, { task: "A-1", id: w.id, text: "Red." })).toMatchObject({ ok: false, code: "refused" });
     // Handed back, but they just asked its chat how it goes: it is left alone while they read the answer.
     const { glances } = two.app!.runs as unknown as { glances: Map<string, { agent: string; at: number; answered?: number }> };
-    await two.app!.runs.setWithPerson(two.key, "A-1", false);
+    // In one moment: that it was handed back, the other one hears at once.
+    const back = two.app!.runs.setWithPerson(two.key, "A-1", false);
     glances.set(`${two.key}\u0000A-1`, { agent: "there", at: Date.now(), answered: Date.now() });
+    await back;
     expect(await asManager(one, two, { task: "A-1", id: w.id, text: "Red." })).toMatchObject({ ok: false, code: "refused", detail: expect.stringContaining("how it goes") });
     expect(await there()).toEqual([]);
     expect(await prompts()).toEqual([]);

@@ -4,9 +4,13 @@
  */
 
 import { z } from "zod";
+import { readMarks, type Marks } from "./marks.ts";
 import { onlyPersonGives } from "./person.ts";
 import { PHONE_LIMITS, WaitingSchema, type Waiting } from "./phone.ts";
 import { ID_PATTERN } from "./schema.ts";
+
+/** How long "what it watches" may be. */
+export const MOST_WATCHED = 200;
 
 const ThereSchema = z.object({
   id: z.string().max(80).regex(ID_PATTERN),
@@ -22,6 +26,8 @@ const ThereSchema = z.object({
   manager: z.boolean().optional(),
   /** With "manager": what its chat wrote last, which the question may be about. */
   last: z.string().optional(),
+  /** It watches what it started (CI, a deploy, a command) and goes on by itself: what, and until when, if that is known. */
+  watching: z.object({ what: z.string().min(1).max(MOST_WATCHED), until: z.iso.datetime({ offset: true }).optional() }).optional().catch(undefined),
 });
 
 /** A task that a chat on that computer has. */
@@ -32,6 +38,8 @@ export interface ChatsDoc {
   v: 1;
   tasks: TaskThere[];
   waiting: Waiting[];
+  /** What was said about the project's tasks, wherever it was said, as far as that computer knows it. Left out: nothing, or its app is older. */
+  marks?: Marks;
 }
 
 const MOST_TASKS = 2000;
@@ -54,14 +62,24 @@ export const plainQuestion = (w: Waiting): boolean =>
 
 /** The document as this version understands it; null when it is not one. An entry that cannot be read is left out. */
 export function readChatsDoc(value: unknown): ChatsDoc | null {
-  const d = value as { v?: unknown; tasks?: unknown; waiting?: unknown } | null | undefined;
+  const d = value as { v?: unknown; tasks?: unknown; waiting?: unknown; marks?: unknown } | null | undefined;
   if (d?.v !== 1 || !Array.isArray(d.tasks) || !Array.isArray(d.waiting)) return null;
   const each = <T extends z.ZodType>(all: unknown[], most: number, item: T) =>
     all.slice(0, most).flatMap((x): z.output<T>[] => {
       const r = item.safeParse(x);
       return r.success ? [r.data] : [];
     });
-  return { v: 1, tasks: each(d.tasks, MOST_TASKS, ThereSchema), waiting: each(d.waiting, PHONE_LIMITS.waiting, WaitingSchema) };
+  const marks = readMarks(d.marks);
+  return { v: 1, tasks: each(d.tasks, MOST_TASKS, ThereSchema), waiting: each(d.waiting, PHONE_LIMITS.waiting, WaitingSchema), ...(marks && { marks }) };
+}
+
+/** What the chat of a task watches that is on another computer. */
+export interface WatchedThere {
+  /** That computer's device id. */
+  computer: string;
+  what: string;
+  /** ISO time. Left out: it is not known. */
+  until?: string;
 }
 
 /** What a task asks whose chat is on another computer. */
