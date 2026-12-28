@@ -8,6 +8,10 @@
  *
  * What is not in ACTIONS does not exist for a chat: devices, the main computer, access, sign-ins, removing something
  * from the hub and these permissions are the person's. Nothing here gives a chat more than the one that asks has.
+ *
+ * A chat on another computer of the person can ask too (node.ts, "app.do"). Everything above holds for it as it is set
+ * here: what the person allowed there counts for nothing. It is what the chat with its id is here, and one that nobody
+ * set up here can hand on no rights at all.
  */
 
 import { EventEmitter } from "node:events";
@@ -16,7 +20,7 @@ import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { agentIdFromName, parseSplit, PROJECT_ID, worksTogether, type SplitChange } from "@aitrack/core";
+import { ACCESS_LEVELS, agentIdFromName, hubProjectId, parseSplit, PROJECT_ID, worksTogether, type AccessLevel, type Asker, type SplitChange } from "@aitrack/core";
 import type { CloudAdmin } from "./cloud/admin.ts";
 import type { CoworkSetup } from "./cowork.ts";
 import { HttpError, type ProjectManager } from "./manager.ts";
@@ -46,10 +50,29 @@ export interface Caller {
   chat: string;
 }
 
+/** A chat on another computer: which one that is, is certain; the rest is that computer's word. */
+export interface CallerThere {
+  computer: { id: string; name: string };
+  asker: Asker;
+  /** The projects, by their id on the hub, that this computer tells the others about. */
+  covers: (hub: string) => boolean;
+}
+
 export interface By extends Caller {
   /** As they are called when it happens. */
   name: string;
   project: string;
+  /** The other computer the chat is on. */
+  computer?: { id: string; name: string };
+}
+
+/** Who asks, with what they have here themselves: nothing is given beyond that. */
+interface Who {
+  by: By;
+  own: ChatRunner;
+  /** Where it was started. */
+  folders: () => string[];
+  covers?: (hub: string) => boolean;
 }
 
 export interface Target {
@@ -118,6 +141,10 @@ export interface ActionsOptions {
   supervisor?: Pick<Supervisor, "setUpChat" | "personChanged">;
   cowork?: Pick<CoworkSetup, "look" | "check" | "preview" | "apply">;
   cloud?: Pick<CloudAdmin, "elsewhere" | "openHere">;
+  /** The most the person lets other computers have a chat here do. */
+  limit?: () => Promise<AccessLevel>;
+  /** Whether this is one of the person's computers now. Left out: none is. */
+  trusts?: (computer: string) => Promise<boolean>;
 }
 
 const MOST_WAITING = 20;
@@ -142,6 +169,9 @@ const real = (at: string): string | undefined => {
     return undefined;
   }
 };
+const lower = (a: AccessLevel, b: AccessLevel): AccessLevel => ACCESS_LEVELS[Math.min(ACCESS_LEVELS.indexOf(a), ACCESS_LEVELS.indexOf(b))]!;
+/** What a chat of another computer has here when nobody set it up here. */
+const NO_RIGHTS: ChatRunner = { ...DEFAULT_RUNNER, access: "readonly", workCommands: false, autoPermissions: false };
 const what = (target: Target, action: string) => `${action} ${target.key ?? `hub ${target.hub}`}`;
 
 /** These settings, without every right that the chat which asks does not have itself. */
@@ -244,6 +274,10 @@ export class ChatActions extends EventEmitter {
     this.going.add(id);
     try {
       if (!this.allowed(target)) throw new HttpError(409, NOT_ALLOWED);
+      if (by.computer && !(await this.o.trusts?.(by.computer.id))) {
+        this.drop(id);
+        throw new HttpError(409, "The computer that asked for this is not one of yours any more.");
+      }
       await this.inTurn(() => this.carryOut(r));
     } catch (e) {
       await this.log({ outcome: "failed", by, action, target, detail: line((e as Error).message, 300) });
@@ -263,24 +297,33 @@ export class ChatActions extends EventEmitter {
     throw new HttpError(401, "Only a chat that this app started can do this: this session has not shown that it is one.");
   }
 
-  async do(caller: Caller, action: string, given: Record<string, unknown>): Promise<Record<string, unknown>> {
+  /** What another computer is told of a chat here that asks something of it. */
+  asker(caller: Caller): Asker {
+    this.caller(caller);
+    const own = this.o.runs.store.chat(caller.key, caller.chat);
+    const { project } = this.o.manager.context(caller.key).project;
+    return { project: hubProjectId(project.id), chat: caller.chat, access: own.access, unattended: own.unattended, network: own.network, workCommands: own.workCommands !== false, autoPermissions: own.autoPermissions !== false };
+  }
+
+  async do(caller: Caller | CallerThere, action: string, given: Record<string, unknown>): Promise<Record<string, unknown>> {
     let by: By | undefined;
     let target: Target | undefined;
     try {
-      by = this.caller(caller);
+      const who = "asker" in caller ? await this.there(caller) : this.here(caller);
+      by = who.by;
       const wanted = line(given.project, 200);
       if (wanted) target = { name: wanted };
       if (!Object.hasOwn(ACTIONS, action)) throw new HttpError(403, `"${line(action, 40)}" is not something a chat can do. It can: ${Object.keys(ACTIONS).join(", ")}. Devices, the main computer, access, sign-ins, removing something from the hub and what chats may do are the person's.`);
       const words: readonly string[] = ACTIONS[action as keyof typeof ACTIONS];
       const other = Object.keys(given).filter((k) => !words.includes(k));
       if (other.length) throw new HttpError(403, `A chat cannot set ${other.map((k) => `"${line(k, 40)}"`).join(", ")} with "${action}". It takes: ${words.join(", ") || "nothing"}.`);
-      if (action === "list") return this.list();
+      if (action === "list") return this.list(who.covers);
       if (!wanted) throw new HttpError(400, "Name the project: --project <id>.");
       target = action === "open" ? { name: wanted, hub: wanted } : this.target(this.keyOf(wanted));
       if (!this.allowed(target)) throw new HttpError(403, NOT_ALLOWED);
       const since = Date.now() - HOUR_MS;
       if (this.kept.log.filter((e) => (e.outcome === "done" || e.outcome === "asked") && Date.parse(e.at) > since).length >= AN_HOUR) throw new HttpError(429, "Chats have done much in the app in the last hour: go on later.");
-      return await this.act(by, action as ChatAction, target, given);
+      return await this.act(who, action as ChatAction, target, given);
     } catch (e) {
       const known = e instanceof HttpError;
       await this.log({ outcome: known && e.status < 500 ? "refused" : "failed", ...(by && { by }), action: line(action, 40), ...(target && { target }), detail: line((e as Error).message, 300) });
@@ -288,18 +331,21 @@ export class ChatActions extends EventEmitter {
     }
   }
 
-  private list(): Record<string, unknown> {
+  private list(covers: (hub: string) => boolean = () => true): Record<string, unknown> {
     const { projects, hub, requests } = this.kept;
+    const all = this.o.manager.list();
+    const told = (t: Target) => covers(t.hub ?? hubProjectId(all.find((p) => p.key === t.key)?.id ?? ""));
     return {
       withoutAsking: ["open", "folder", "add-chat", "set-chat"],
       whenThePersonClicks: ["cowork", "dispatch", "remove"],
-      allowedProjects: this.o.manager.list().filter((p) => projects.includes(p.key)).map((p) => ({ id: p.id, name: p.name })),
-      allowedOnTheHub: [...hub],
-      waitingForThePerson: requests.map((r) => ({ action: r.action, project: r.target.name, at: r.at })),
+      allowedProjects: all.filter((p) => projects.includes(p.key) && told({ name: p.name, key: p.key })).map((p) => ({ id: p.id, name: p.name })),
+      allowedOnTheHub: hub.filter((id) => covers(id)),
+      waitingForThePerson: requests.filter((r) => told(r.target)).map((r) => ({ action: r.action, project: r.target.name, at: r.at })),
     };
   }
 
-  private async act(by: By, action: ChatAction, target: Target, given: Record<string, unknown>): Promise<Record<string, unknown>> {
+  private async act(who: Who, action: ChatAction, target: Target, given: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { by } = who;
     const why = line(given.why, 300);
     const ask = (args: ActionArgs) => this.ask({ by, action, target, args, ...(why && { why }) });
     const done = async (detail: string, more: Record<string, unknown> = {}, at = target) => {
@@ -311,7 +357,7 @@ export class ChatActions extends EventEmitter {
     switch (action) {
       case "open": {
         const folder = this.folder(given.folder);
-        if (!this.reaches(by, folder)) {
+        if (!this.reaches(who, folder)) {
           const there = (await this.hub().elsewhere()).find((p) => p.id === target.hub);
           if (!there) throw new HttpError(404, "No such project is on the hub that is not open here.");
           if (there.why) throw new HttpError(409, `This project cannot be opened here now: ${there.why}.`);
@@ -322,7 +368,7 @@ export class ChatActions extends EventEmitter {
       }
       case "folder": {
         const folder = this.folder(given.folder);
-        if (!this.reaches(by, folder)) return ask({ folder });
+        if (!this.reaches(who, folder)) return ask({ folder });
         await this.inTurn(() => manager.saveInfo(key, { repoPath: folder }));
         return done(folder);
       }
@@ -335,7 +381,7 @@ export class ChatActions extends EventEmitter {
           if (project.agents.some((a) => a.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, `A chat named "${name}" is in the project already.`);
           // A chat that was here before may have left its settings under its id, and with them its rights.
           const id = agentIdFromName(name, [...project.agents.map((a) => a.id), ...Object.keys(runs.store.project(key).chats)]);
-          const runner = this.fresh(by, key, this.tool(given.tool));
+          const runner = this.fresh(who, key, this.tool(given.tool));
           const tool = runner.provider === "manual" || runner.provider === "custom" ? undefined : runner.provider;
           const role = line(given.role, 400);
           await manager.saveAgent(key, { agent: { id, name, ...(tool && { tool }), ...(role && { role }) } });
@@ -352,7 +398,7 @@ export class ChatActions extends EventEmitter {
           if (tool) {
             if (now.provider !== "manual") throw new HttpError(409, "This chat has a program already: another one is the person's to choose.");
             if (now.locks?.length) throw new HttpError(409, "The person locked settings of this chat.");
-            const runner = this.fresh(by, key, tool);
+            const runner = this.fresh(who, key, tool);
             // And with no more than it has now.
             await runs.saveChat(key, id, within(runner, { ...now, provider: tool }));
             said.push(`${id}: ${this.about(runs.store.chat(key, id))}`);
@@ -437,6 +483,27 @@ export class ChatActions extends EventEmitter {
     return { key, chat, name: line(agent.name, 80), project: line(p.name, 80) };
   }
 
+  private here(caller: Caller): Who {
+    const { runs } = this.o;
+    return { by: this.caller(caller), own: runs.store.chat(caller.key, caller.chat), folders: () => runs.foldersOf(caller.key, caller.chat) };
+  }
+
+  /**
+   * A chat on another computer. When the person set the chat with its id up here too, it is that one, with no more than
+   * it has there and than others may have a chat here do; else it can hand nothing on.
+   */
+  private async there({ computer, asker, covers }: CallerThere): Promise<Who> {
+    const { manager, runs } = this.o;
+    const [p, another] = manager.list().filter((x) => x.id && hubProjectId(x.id) === asker.project);
+    const agent = p && !another ? manager.context(p.key).project.agents.find((a) => a.id === asker.chat) : undefined;
+    const set = agent && runs.store.chat(p!.key, agent.id);
+    const by: By = { key: p?.key ?? "", chat: asker.chat, name: agent ? line(agent.name, 80) : asker.chat, project: p ? line(p.name, 80) : asker.project, computer: { id: computer.id, name: line(computer.name, 80) } };
+    if (!set || set.provider === "manual") return { by, own: NO_RIGHTS, folders: () => [], covers };
+    const { unattended, network, workCommands, autoPermissions } = asker;
+    const access = lower(asker.access, (await this.o.limit?.()) ?? "readonly");
+    return { by, own: within(set, { ...set, access, unattended, network, workCommands, autoPermissions }), folders: () => runs.foldersOf(p!.key, agent.id), covers };
+  }
+
   private target(key: string): Target {
     const p = this.o.manager.list().find((x) => x.key === key);
     if (!p) throw new HttpError(404, "This project is not open here.");
@@ -465,10 +532,9 @@ export class ChatActions extends EventEmitter {
   }
 
   /** Whether the chat may write in this folder itself: where it was started, not where its plan says it works. */
-  private reaches(by: By, folder: string): boolean {
-    const { access } = this.o.runs.store.chat(by.key, by.chat);
-    if (access === "full") return true;
-    return access === "edit" && this.o.runs.foldersOf(by.key, by.chat).some((f) => inside(folder, real(f) ?? "\0"));
+  private reaches({ own, folders }: Who, folder: string): boolean {
+    if (own.access === "full") return true;
+    return own.access === "edit" && folders().some((f) => inside(folder, real(f) ?? "\0"));
   }
 
   private tool(given: unknown): ProviderId | undefined {
@@ -479,11 +545,11 @@ export class ChatActions extends EventEmitter {
   }
 
   /** How a chat starts that another one adds: as the person set new chats to start, and never with more than that one has. */
-  private fresh(by: By, key: string, tool: ProviderId | undefined): ChatRunner {
+  private fresh(who: Who, key: string, tool: ProviderId | undefined): ChatRunner {
     const { store } = this.o.runs;
     const template = store.templateFor(key);
     const wanted = normalizeRunner(template ? fromTemplate(template, tool) : { provider: tool ?? "manual" }, DEFAULT_RUNNER);
-    return within(wanted, store.chat(by.key, by.chat));
+    return within(wanted, who.own);
   }
 
   private readonly about = (r: ChatRunner) => (r.provider === "manual" ? "run by hand" : `${PROVIDER_INFO[r.provider].name}, access ${r.access}`);
@@ -550,7 +616,7 @@ export class ChatActions extends EventEmitter {
   private async log(entry: Omit<ActionLogEntry, "at">): Promise<void> {
     const at = new Date().toISOString();
     const { log } = this.kept;
-    const like = (e: ActionLogEntry) => e.outcome === entry.outcome && e.action === entry.action && e.detail === entry.detail && e.by?.key === entry.by?.key && e.by?.chat === entry.by?.chat && e.target?.name === entry.target?.name;
+    const like = (e: ActionLogEntry) => e.outcome === entry.outcome && e.action === entry.action && e.detail === entry.detail && e.by?.key === entry.by?.key && e.by?.chat === entry.by?.chat && e.by?.computer?.id === entry.by?.computer?.id && e.target?.name === entry.target?.name;
     const before = nothing(entry) ? log.findLastIndex(like) : -1;
     const times = before < 0 ? undefined : (log[before]!.times ?? 1) + 1;
     if (before >= 0) log.splice(before, 1);

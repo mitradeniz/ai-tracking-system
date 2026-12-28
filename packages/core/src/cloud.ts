@@ -99,6 +99,10 @@ export const COMMAND_ACTIONS = {
   "project.handover": "low",
   // From one computer to another: whether that one is ready to work together on a project (ready.ts). It answers in fixed words.
   "cowork.check": "low",
+  // From one computer to another: a chat there asks how the app here is set up, or for one of the simple things a chat
+  // may do in it (there.ts). What it gets is up to what the person allowed here.
+  "app.look": "low",
+  "app.do": "low",
 } as const;
 export type CommandAction = keyof typeof COMMAND_ACTIONS;
 

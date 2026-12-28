@@ -491,6 +491,7 @@ export function localError(message: string, t: T): string {
   const edit = editRefusal(message, t);
   if (edit !== undefined) return edit;
   if (message === "This request is not open any more.") return t("ca_err_gone");
+  if (message.startsWith("The computer that asked for this")) return t("ca_err_computer");
   if (message === "The folder is another one now.") return t("ca_err_folder");
   if (message.startsWith("Some changes do not fit the plan now")) return t("ca_err_plan");
   if (message.startsWith("The computers cannot work together yet")) return t("ca_err_cowork");

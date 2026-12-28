@@ -611,6 +611,8 @@ export interface ActionBy {
   chat: string;
   name: string;
   project: string;
+  /** The other computer the chat is on; not there: it is on this one. */
+  computer?: { id: string; name: string };
 }
 export interface ActionTarget {
   name: string;
