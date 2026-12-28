@@ -43,10 +43,10 @@ describe("what only the person can move on", () => {
   const marked = (v: PersonView) => [...needsPerson(v).keys()];
   /** Why each task is the person's, what the manager wrote, and how many of its problems need them. */
   const listed = (v: PersonView) => [...needsPerson(v).values()].map((n) => [n.task, n.why, n.message ?? null, n.asks.length]);
-  const manager = (settings: Partial<ManagerRights> = {}, log: string[][] = [], left: Array<{ task: string; message: string }> = []): PersonView["manager"] => ({
+  const manager = (settings: Partial<ManagerRights> = {}, log: string[][] = [], left?: Array<{ task: string; message: string }>): PersonView["manager"] => ({
     settings: { ...rights, ...settings },
     log: log.map((forYou) => ({ forYou })),
-    left,
+    ...(left && { left }),
   });
 
   type Shown = Partial<TaskSnapshot> & { id: string };
@@ -71,7 +71,7 @@ describe("what only the person can move on", () => {
   });
 
   it("with a manager: what it left for the person comes first, in the order it wrote it, with all the task asks", () => {
-    const v = board(all, { runs: signInRun, manager: manager({ fullAuto: true }, [["S: Sign in yourself.", "Buy the domain.", "X9: no such task", "Buy the domain."], ["D: Your colours.", "S: older words", "An older note"]], [{ task: "F", message: "Look at the tests." }, { task: "D", message: "even older" }]) });
+    const v = board(all, { runs: signInRun, manager: manager({ fullAuto: true }, [["S: Sign in yourself.", "Buy the domain.", "X9: no such task", "Buy the domain."], ["D: Your colours.", "S: older words", "An older note"]], [{ task: "F", message: "Look at the tests." }, { task: "D", message: "even older" }, { task: "S", message: "Sign in yourself." }]) });
     expect(marked(v)).toEqual(["S", "D", "F", "P"]);
     expect(listed(v)).toEqual([
       ["S", "left", "Sign in yourself.", 1],
@@ -83,6 +83,13 @@ describe("what only the person can move on", () => {
     expect(notesForPerson(v.manager!.log, v.planned)).toEqual(["Buy the domain.", "X9: no such task"]);
     expect(notesForPerson([{ forYou: ["1", "2", "3", "4"] }], v.planned)).toEqual(["1", "2", "3"]);
     expect(notesForPerson([], v.planned)).toEqual([]);
+  });
+
+  it("forgets what the manager left once the task went on: finished work is its to review, a new question its to answer", () => {
+    const log = [["R: Which colour is yours to say.", "D: Press the button on your phone."]];
+    // The app says what still waits as it was left. Both tasks went on since.
+    expect(marked(board([review, decision], { manager: manager({ fullAuthority: true }, log, []) }))).toEqual([]);
+    expect(listed(board([review, decision], { manager: manager({ fullAuthority: true }, log, [{ task: "R", message: "Which colour…" }]) }))).toEqual([["R", "left", "Which colour is yours to say.", 0]]);
   });
 
   it("leaves out what goes on by itself or is over, and a message about it", () => {
@@ -105,10 +112,15 @@ describe("what only the person can move on", () => {
     expect(marked({ ...v, manager: undefined })).toEqual(["B", "P"]);
   });
 
-  it("gives a task the person talks about with its chat to them, whatever the manager may do", () => {
+  it("gives a task the person talks about with its chat to them, but not what is finished and the manager reviews", () => {
     const v = board([{ ...review }, { ...decision, agent: "b" }], { withPerson: { R: { agent: "a" }, D: { agent: "a" } }, manager: manager({ fullAuthority: true }) });
-    expect(marked(v)).toEqual(["R"]);
-    expect(listed(v)).toEqual([["R", "talking", null, 0]]);
+    // The manager reviews what is finished once they write no more: only a task they kept for themselves waits for them.
+    expect(marked(v)).toEqual([]);
+    const kept = { ...v, withPerson: { R: { agent: "a", kept: true }, D: { agent: "a" } } };
+    expect(listed(kept)).toEqual([["R", "talking", null, 0]]);
+    // So does its question, and its report where they review finished work.
+    expect(listed({ ...v, tasks: [snap({ ...decision, agent: "a" })] })).toEqual([["D", "talking", null, 1]]);
+    for (const m of [manager({ fullAuthority: true, review: false }), manager({ enabled: false }), undefined]) expect(marked({ ...v, manager: m })).toContain("R");
     // Its chat has it now, or the task is over: not theirs any more.
     expect(v.tasks.map((s) => talksWithChat(v, s)?.agent)).toEqual(["a", undefined]);
     expect(talksWithChat(v, snap({ ...review, status: "done" }))).toBeUndefined();

@@ -122,6 +122,25 @@ async function waitFor(task: string, status: string, timeout = 8000): Promise<vo
   throw new Error(`${task} stayed ${last}, expected ${status}`);
 }
 
+async function until(check: () => Promise<boolean> | boolean, ms = 6000): Promise<void> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await check()) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`Timed out after ${ms} ms, waiting for: ${check}`);
+}
+
+/**
+ * What a start changes in the settings. A chat may be done before that: it is taken off the lists (first up, held
+ * back) once its start is written down, and its program does not wait for the disk.
+ */
+const settingsOnce = async (check: (settings: any) => boolean): Promise<any> => {
+  let settings: any;
+  await until(async () => check((settings = (await call("GET", `/api/projects/${key}/runners`)).json.settings)));
+  return settings;
+};
+
 async function invocations(): Promise<{ args: string[]; stdin: string; run?: string; chat?: string; cwd: string; bashMax?: string }[]> {
   try {
     const text = await readFile(fakeLog, "utf8");
@@ -1392,7 +1411,7 @@ describe("agent runners", () => {
     const state = (await call("GET", `/api/projects/${key}/runners`)).json;
     // Runs are listed newest first: T4 went before T1, which the board would give first.
     expect(state.runs.map((r: { task: string }) => r.task).reverse()[0]).toBe("T4");
-    expect(state.settings.firstUp).toEqual([]);
+    await settingsOnce((s) => s.firstUp.length === 0);
   });
 
   it("holds a task back until a time: automatic dispatch leaves it alone, then gives it first", { timeout: 25000 }, async () => {
@@ -1413,7 +1432,7 @@ describe("agent runners", () => {
     expect(await statusOf("T1")).toBe("ready");
     // At its time it goes, and leaves the list.
     await waitFor("T1", "done", 9000);
-    expect((await call("GET", `/api/projects/${key}/runners`)).json.settings.later).toBeUndefined();
+    await settingsOnce((s) => s.later === undefined);
     // Let go before its time: it goes at once.
     await call("POST", `/api/projects/${key}/later`, { task: "T2", at: new Date(Date.now() + 3_600_000).toISOString() });
     await new Promise((r) => setTimeout(r, 700));
@@ -1704,6 +1723,10 @@ describe("agent runners", () => {
         list = await log();
       }
       expect(list).toHaveLength(1);
+      // Why it waits, and when it looks again, for the board.
+      const { next } = (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+      expect(next).toMatchObject({ why: "failed", error: list[0]!.error });
+      expect(Math.abs(Date.parse(next.at) - Date.now())).toBeLessThan(700);
       // A change right after the failure waits for the retry.
       await call("POST", "/api/report", { project: "demo", task: "T1", agent: "a", status: "progress", summary: "Working." });
       await new Promise((r) => setTimeout(r, 250));
@@ -2774,14 +2797,6 @@ describe("Terminal runs (computer use)", () => {
     };
   }
   const dialogs = JSON.parse(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "claude-dialogs.json"), "utf8")) as Record<string, string>;
-  const until = async (check: () => Promise<boolean> | boolean, ms = 6000) => {
-    const end = Date.now() + ms;
-    while (Date.now() < end) {
-      if (await check()) return;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    throw new Error(`Timed out after ${ms} ms, waiting for: ${check}`);
-  };
 
   it("tells which model answers in a window, and what the chat opens next", { timeout: 40000 }, async () => {
     const opened = catchTerminal();
@@ -3556,6 +3571,24 @@ describe("Terminal runs (computer use)", () => {
     expect(told).toEqual([true, false, true, false, true]);
   });
 
+  /**
+   * Claude Code's spinner turns in the window until the tracker takes it for work. That takes some seconds, and longer
+   * on a busy computer, whose looks come later: so it turns as long as needed, and not for a time of its own.
+   */
+  const spins = async (relay: Awaited<ReturnType<typeof fakeRelay>>, task: string) => {
+    for (let i = 0; i < 60 && (await statusOf(task)) !== "in_progress"; i += 1) {
+      await relay.show(`\r\x1b[2K${"✢✳✶✻✽"[i % 5]}\x1b[2C${i % 2 ? "Orbiting…" : "Zesting…"}`);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    await waitFor(task, "in_progress", 4000);
+  };
+  /** The tracker has read all that the chat's window drew. */
+  const hasRead = () => {
+    const { terminals } = running.runs;
+    const w = terminals.of(key, "b")!;
+    return until(() => w.offset === terminals.screenSize(w));
+  };
+
   it("puts a task back in progress when its window goes on after the person answered there", { timeout: 25000 }, async () => {
     const opened = catchTerminal();
     await setRunner("b", { provider: "claude", access: "full", terminal: true });
@@ -3574,14 +3607,26 @@ describe("Terminal runs (computer use)", () => {
     // on the screen: Claude Code's spinner turning for a few seconds.
     await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Which one?" });
     await waitFor("T3", "blocked");
-    for (let i = 0; i < 26; i += 1) {
-      await relay.show(`\r\x1b[2K${"✢✳✶✻✽"[i % 5]}\x1b[2C${i % 2 ? "Orbiting…" : "Zesting…"}`);
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    await waitFor("T3", "in_progress", 4000);
+    await spins(relay, "T3");
     const events = (await call("GET", `/api/projects/${key}`)).json.events.filter((e: { task: string; message?: string }) => e.task === "T3" && e.message === "It goes on in its Terminal window.");
     expect(events).toHaveLength(1);
-    // It went on indeed: its turn ends with a question again.
+    // It went on indeed: its turn ends with a question again, and what its spinner drew last does not put it back to work.
+    await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Which one, A or B?" });
+    await waitFor("T3", "blocked");
+    await hasRead();
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await statusOf("T3")).toBe("blocked");
+    expect(running.runs.isBusy(key, "b")).toBe(false);
+  });
+
+  it("leaves a task waiting while the person only types in its window, and lets it wait again when no turn went on there", { timeout: 25000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file);
+    const session = res.json.sessionId as string;
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await waitFor("T3", "in_progress");
     await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Which one, A or B?" });
     await waitFor("T3", "blocked");
     // The person types at its prompt: Claude Code draws the finished turn's line again with each key. No turn goes on.
@@ -3590,18 +3635,15 @@ describe("Terminal runs (computer use)", () => {
       await relay.show(`\r\x1b[3A\x1b[2K\x1b[38;5;174m✻\x1b[39m Cooked for 8s · done 2:46 AM\r\n\x1b[2m────\x1b[22m\r\n\x1b[2K❯ ${typed.slice(0, Math.ceil(i / 2))}`);
       await new Promise((r) => setTimeout(r, 200));
     }
+    await hasRead();
     expect(await statusOf("T3")).toBe("blocked");
     expect(running.runs.isBusy(key, "b")).toBe(false);
     // A spinner that turned without a turn going on (no hook came, and it stopped): the task waits again.
-    for (let i = 0; i < 26; i += 1) {
-      await relay.show(`\r\x1b[2K${"✢✳✶✻✽"[i % 5]}\x1b[2C${i % 2 ? "Orbiting…" : "Zesting…"}`);
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    await waitFor("T3", "in_progress", 4000);
+    await spins(relay, "T3");
     const w = running.runs.terminals.of(key, "b")!;
     expect(w.wentOn).toBeDefined();
-    // (Its last frames read, a minute and more ago.)
-    await new Promise((r) => setTimeout(r, 1500));
+    // Its last frames read, a minute and more ago. (One read after this would say that it turned just now.)
+    await hasRead();
     w.wentOn!.at -= 120_000;
     w.spunAt = Date.now() - 120_000;
     await waitFor("T3", "blocked", 4000);
@@ -4171,6 +4213,112 @@ describe("Terminal runs (computer use)", () => {
     } finally {
       delete process.env.FAKE_MANAGER_ANSWER;
     }
+  });
+
+  it("reviews what the person did with a chat once it is finished and nobody writes any more, and gives the chat its next task", { timeout: 30000 }, async () => {
+    const opened = catchTerminal();
+    process.env.FAKE_FORMAT = "claude";
+    running.runs.reviewAfterMs = 2500;
+    const runners = async () => (await call("GET", `/api/projects/${key}/runners`)).json;
+    process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [{ type: "approve", task: "T3", note: "The report covers the task." }], summary: "looked" });
+    try {
+      expect((await call("POST", `/api/projects/${key}/tasks`, { task: { id: "T4", title: "Four", agent: "b", prompts: ["p"] } })).status).toBeLessThan(300);
+      await setRunner("b", { provider: "claude", access: "full", terminal: true });
+      expect((await call("POST", `/api/projects/${key}/info`, { requireApproval: true })).status).toBe(200);
+      const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      await fakeRelay(opened[0]!.file);
+      const session = res.json.sessionId as string;
+      running.runs.terminals.of(key, "b")!.typed!.at -= 60_000;
+      const prompt = await readFile(opened[0]!.file.replace(/\.command$/, ".prompt"), "utf8");
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt });
+      await waitFor("T3", "in_progress");
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "claude", binary: FAKE, fullAuthority: true });
+      await call("POST", `/api/projects/${key}/runners`, { autoDispatch: true, maxConcurrent: 2 });
+      const report = (summary: string) => `Done.\n\`\`\`aitrack-report\n${JSON.stringify({ task: "T3", status: "done", summary })}\n\`\`\``;
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "Bunu böyle yapma, şöyle dene." });
+      await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: report("Built it.") });
+      await waitFor("T3", "review");
+      // Finished, and still theirs for a while: they may be reading it. Its chat's next task says what it waits for.
+      expect((await runners()).settings.withPerson).toMatchObject({ T3: { agent: "b" } });
+      await until(async () => (await runners()).waits?.T4 !== undefined);
+      expect((await runners()).waits.T4).toEqual({ why: "person", task: "T3" });
+      // They do write once more: the time begins again.
+      await new Promise((r) => setTimeout(r, 1200));
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "Bir de rengi değiştir." });
+      await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: report("Built it, in the new colour.") });
+      const wrote = Date.now();
+      await waitFor("T3", "review");
+      await waitFor("T3", "done", 12000);
+      expect(Date.now() - wrote).toBeGreaterThanOrEqual(2400);
+      // Nobody wrote to the manager: a look of its own approved it.
+      const after = await runners();
+      expect(after.manager.log.every((r: { trigger: string }) => r.trigger === "auto")).toBe(true);
+      expect(after.manager.log.flatMap((r: { actions: { type: string; ok: boolean }[] }) => r.actions).some((a: { type: string; ok: boolean }) => a.type === "approve" && a.ok)).toBe(true);
+      expect(after.settings.withPerson).toBeUndefined();
+      const said = (await call("GET", `/api/projects/${key}`)).json.events.map((e: { message?: string }) => e.message);
+      expect(said).toContain("Handed back to the manager (it is finished, and nobody wrote to its chat any more).");
+      // And its chat takes the next task by itself.
+      await until(async () => (await runners()).runs.some((r: { task: string }) => r.task === "T4"), 12000);
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
+  it("leaves finished work with the person when they kept the task, or review for themselves", { timeout: 20000 }, async () => {
+    process.env.FAKE_FORMAT = "claude";
+    process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [], summary: "looked" });
+    running.runs.reviewAfterMs = 200;
+    const yours = async () => (await call("GET", `/api/projects/${key}/runners`)).json.settings.withPerson;
+    try {
+      expect((await call("POST", `/api/projects/${key}/info`, { requireApproval: true })).status).toBe(200);
+      await call("POST", "/api/report", { project: "demo", task: "T3", agent: "b", status: "started" });
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "claude", binary: FAKE, fullAuthority: true });
+      // The drawer's switch: they said that it is theirs.
+      expect((await call("POST", `/api/projects/${key}/tasks/T3/person`, { yours: true })).json.withPerson).toMatchObject({ T3: { agent: "b", kept: true } });
+      await call("POST", "/api/report", { project: "demo", task: "T3", agent: "b", status: "done", summary: "Built it." });
+      await waitFor("T3", "review");
+      await new Promise((r) => setTimeout(r, 900));
+      expect(await yours()).toMatchObject({ T3: { agent: "b" } });
+      // Only written to, but the person reviews finished work here.
+      await call("POST", `/api/projects/${key}/manager`, { fullAuthority: false, review: false });
+      await running.runs.store.setWithPerson(key, "T3", null);
+      await running.runs.store.setWithPerson(key, "T3", { agent: "b", since: new Date().toISOString() });
+      await running.runs.returnFinished(key);
+      await new Promise((r) => setTimeout(r, 700));
+      expect(await yours()).toMatchObject({ T3: { agent: "b" } });
+      // They let the manager review again: it is its at once.
+      await call("POST", `/api/projects/${key}/manager`, { review: true, fullAuthority: true });
+      await until(async () => (await yours()) === undefined);
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
+  it("says why the ready task of a chat with nothing to do does not begin by itself", { timeout: 20000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    const waits = async () => (await call("GET", `/api/projects/${key}/runners`)).json.waits;
+    await setRunner("a", { provider: "codex" });
+    // The person sends the tasks themselves here: there is nothing to say.
+    expect(await waits()).toBeUndefined();
+    // With the manager on, somebody expects it to begin.
+    await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "codex", binary: FAKE });
+    await call("POST", `/api/projects/${key}/runners`, { autoDispatch: false });
+    // Only of chats that the tracker runs (b has no settings), and not of a task that waits for another (T2).
+    expect(await waits()).toEqual({ T1: { why: "off" } });
+    await call("POST", `/api/projects/${key}/manager`, { enabled: false });
+    // Another computer manages the project.
+    const lead = running.runs.lead;
+    running.runs.lead = () => ({ here: false, name: "Studio" });
+    await call("POST", `/api/projects/${key}/runners`, { autoDispatch: true, maxConcurrent: 1 });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(await statusOf("T1")).toBe("ready");
+    expect(await waits()).toEqual({ T1: { why: "lead" } });
+    // It is back: the task begins by itself, and nothing is left to say.
+    running.runs.lead = lead;
+    await call("POST", `/api/projects/${key}/runners`, { maxConcurrent: 2 });
+    await waitFor("T1", "done");
+    await waitFor("T2", "done");
+    expect(await waits()).toBeUndefined();
   });
 
   it("keeps a task the manager's when the person only asks its chat how it goes, and skips what they took while it looked", { timeout: 30000 }, async () => {

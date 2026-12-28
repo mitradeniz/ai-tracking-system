@@ -633,6 +633,14 @@ seconds. The project does not go to and fro: a backup never asks, one that manag
 it for 10 minutes if it gets it again. One that answers `refused` or `invalid` (an app from before this command, or a `policy.json` that does not
 name it) is asked again after an hour and keeps the project until it stops, as before.
 
+**A computer that does nothing with a project gives it like a backup**, whatever its setting: where both the manager and automatic
+dispatch are off, it gives the project back to a trusted computer that asks, and asks for none itself. A free project it takes as its setting says, and
+one it gave only when nobody has taken it for 20 seconds. A project that was only opened on a second
+computer would otherwise stay there once the first one slept: nothing is reviewed and nothing begins, on either. The computer decides that by its own
+settings, for each project; nothing of it goes over the wire, and an older computer goes on answering `refused`. As soon as the manager or automatic
+dispatch is turned on there, its own setting counts again. A computer set to *Only as a backup* never asks. When two computers both work on a project and are
+both set to *This one first*, the one that has it keeps it: set one of them to *Only as a backup*.
+
 ## Documents a computer publishes
 
 Closed as above. A computer publishes, when they change:
@@ -808,7 +816,8 @@ what to do:
 The person shows the code folder, and the file `<id>.aitrack` is written into it, with this folder as `settings.repoPath` and
 the id on the hub as `project.id`; nothing else in it is from a computer. All of the above is looked at again in that
 moment. A file is only ever made: when that name is taken, or a file in the folder is this project already, nothing is
-written and the app says which file it is. From then on it is a copy like every other. The code does not come with it.
+written and the app says which file it is. Before the project is in the list, the revision the file was made of is noted as
+the common one, so what is changed here at once goes on top of it, and only what both changed is asked. From then on it is a copy like every other. The code does not come with it.
 
 A hub that keeps the newest plan back can have an older one opened, as this computer has nothing to compare it with. It
 is replaced once the hub shows the newer one, and nothing goes out in between unless something is changed here.

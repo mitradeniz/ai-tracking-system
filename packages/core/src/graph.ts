@@ -115,7 +115,7 @@ export function buildGraph(tasks: Task[]): TaskGraph {
   return { byId, dependents, order, layer, chain, critical, cycle: null };
 }
 
-/** Checks references and structure that the schema alone cannot check. */
+/** Checks references and structure that the schema alone cannot check. The interface says each of these in its own language: PROJECT_PROBLEMS in packages/ui/src/model.ts. */
 export function validateProject(project: ProjectFile): Issue[] {
   const issues: Issue[] = [];
   const err = (path: string, message: string) => issues.push({ level: "error", path, message });

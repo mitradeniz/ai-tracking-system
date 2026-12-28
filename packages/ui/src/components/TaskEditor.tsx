@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { needsSignIn, SIGN_IN_TAG } from "@aitrack/core";
 import { api, type TaskPayload } from "../api.ts";
 import { useI18n } from "../i18n.ts";
-import { dependentsOf, nextTaskId, slugId, type Model } from "../model.ts";
+import { dependentsOf, localError, nextTaskId, slugId, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
 
@@ -102,7 +102,7 @@ export function TaskEditorDialog({
       onDone(t(existing ? "te_saved" : "te_added", { id: payload.id }), existing ? undefined : payload.id);
       onClose();
     } catch (e) {
-      setError((e as Error).message);
+      setError(localError((e as Error).message, t));
     } finally {
       setBusy(false);
     }
@@ -118,7 +118,7 @@ export function TaskEditorDialog({
       setPrompts([...prompts, promptId]);
       setNewPrompt(null);
     } catch (e) {
-      setError((e as Error).message);
+      setError(localError((e as Error).message, t));
     } finally {
       setBusy(false);
     }
@@ -132,7 +132,7 @@ export function TaskEditorDialog({
       onDone(t("te_removed", { id: existing!.id }));
       onClose();
     } catch (e) {
-      setError((e as Error).message);
+      setError(localError((e as Error).message, t));
     } finally {
       setBusy(false);
     }
@@ -493,7 +493,7 @@ export function PromptsDialog({
       setSelected(effectiveId);
       setIdTouched(false);
     } catch (e) {
-      setError((e as Error).message);
+      setError(localError((e as Error).message, t));
     } finally {
       setBusy(false);
     }
@@ -507,7 +507,7 @@ export function PromptsDialog({
       onDone(t("pe_removed", { id: selected! }));
       open(ids.find((x) => x !== selected) ?? null);
     } catch (e) {
-      setError((e as Error).message);
+      setError(localError((e as Error).message, t));
     } finally {
       setBusy(false);
     }

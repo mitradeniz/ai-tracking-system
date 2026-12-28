@@ -245,7 +245,18 @@ export interface ManagerState {
   live?: ManagerLive;
   /** Messages it has not read yet, oldest first. */
   queued?: PersonMessage[];
+  /** It waits before it looks again: until when, and why. */
+  next?: { at: string; why: "failed" | "limit" | "hour"; error?: string };
 }
+
+/** Why a chat that has nothing to do does not begin its ready task by itself. */
+export type StartWait =
+  | { why: "off" | "lead" | "stopped" }
+  | { why: "person"; task: string }
+  | { why: "window"; detail: string }
+  | { why: "limit"; until: string }
+  | { why: "full"; n: number; all?: true }
+  | { why: "failed"; detail: string };
 
 /** What writing a plan changed. */
 export interface ApplyResult {
@@ -276,7 +287,7 @@ export interface RunnerState {
     /** Tasks held back until a time: automatic dispatch and the manager leave them alone until then. */
     later?: Record<string, { at: string; by: "person" | "manager"; note?: string }>;
     /** Tasks the person works on with their chat themselves: the manager leaves them alone until handed back. */
-    withPerson?: Record<string, { agent: string; since: string }>;
+    withPerson?: Record<string, { agent: string; since: string; kept?: true }>;
   };
   /** What chats checked about the environment and the project, newest last. */
   facts?: Array<{ text: string; task?: string; agent?: string; at: string }>;
@@ -298,12 +309,14 @@ export interface RunnerState {
   runs: RunSummary[];
   errors: Record<string, string>;
   hooks: { claude: string; codex: string; generic: string };
-  /** Another computer manages the project now, or it is not known yet which one does (cloud version). "untrusted": one that is not trusted here; its name is the hub's word. */
-  lead?: { here: boolean; name?: string; untrusted?: true; waiting?: boolean };
+  /** Another computer manages the project now, or it is not known yet which one does (cloud version). "untrusted": one that is not trusted here; its name is the hub's word. "returns": this one manages it again by itself. */
+  lead?: { here: boolean; name?: string; untrusted?: true; waiting?: boolean; returns?: true };
   /** Other computers whose chats did something in the project: whether they are on, and whether some of it is missing here. */
   computers?: Array<{ id: string; name?: string; on?: boolean; missing?: boolean }>;
   /** What chats on other computers ask, by task. */
   asks?: Record<string, AskedThere>;
+  /** Ready tasks of chats that have nothing to do, and why they do not begin by themselves. */
+  waits?: Record<string, StartWait>;
   /** Ready tasks that no chat here can take, and why no other computer has them yet. */
   away?: Record<string, AwayWait[]>;
   /** The person can send a ready task to a chat on another computer from here. */

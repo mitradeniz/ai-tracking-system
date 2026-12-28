@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, desktop, type ProjectSummary } from "../api.ts";
 import { useI18n } from "../i18n.ts";
-import { withoutPaths, type Model } from "../model.ts";
+import { localError, withoutPaths, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
 import { Menu, type MenuItem } from "./Menu.tsx";
@@ -351,7 +351,7 @@ export function ProjectSettingsDialog({ model, onClose, onDone, onCowork }: { mo
       onDone(t("ps_saved"));
       onClose();
     } catch (e) {
-      setError((e as Error).message);
+      setError(localError((e as Error).message, t));
     } finally {
       setBusy(false);
     }

@@ -168,6 +168,76 @@ describe.skipIf(!go)("opening a project of another computer", () => {
     expect([await title(file, "T-01"), await title(file, "T-02")]).toEqual(["Later", "By the second"]);
   });
 
+  /** Opens it, and changes both copies before the new one has looked at the hub once more; then it may look. */
+  const openAndChange = async (two: Computer, id: string, key: string, meanwhile: (mine: string) => Promise<unknown>) => {
+    let over = () => undefined as void;
+    const gate = new Promise<void>((done) => (over = done));
+    let reads = 0;
+    // The first one is the opening itself.
+    between.state.hold = (at) => (at.startsWith("GET") && at.includes("/docs/plan") && (reads += 1) > 1 ? gate : undefined);
+    try {
+      const opened = await openIt(two, id, await folder(`code-of-${two.name}`));
+      expect(opened.status).toBe(201);
+      await meanwhile(opened.body.key);
+      await one.app!.cloud!.pushAll();
+      return { key: opened.body.key, file: opened.body.filePath };
+    } finally {
+      over();
+      between.state.hold = undefined;
+    }
+  };
+  /** As a page of the app does it. */
+  const role = async (c: Computer, key: string, id: string, to: string) => {
+    const { name, tool } = c.app!.manager.context(key).project.agents.find((a) => a.id === id)!;
+    const r = await fetch(`${c.app!.url}/api/projects/${key}/agents`, { method: "POST", headers: { "x-aitrack-token": token, "content-type": "application/json" }, body: JSON.stringify({ mode: "update", agent: { id, name, tool, role: to } }) });
+    expect(r.status).toBe(200);
+  };
+  const roleIn = async (file: string, id: string) => (JSON.parse(await readFile(file, "utf8")) as { agents: Array<{ id: string; role?: string }> }).agents.find((a) => a.id === id)?.role;
+  const plansAlike = async (a: string, b: string) => {
+    const [x, y] = await Promise.all([a, b].map(async (f) => JSON.parse(await readFile(f, "utf8")) as Record<string, unknown>));
+    return JSON.stringify([x!.agents, x!.tasks]) === JSON.stringify([y!.agents, y!.tasks]);
+  };
+
+  it("keeps what is changed right after it was opened, and what the other computer changed in that moment", { timeout: 60_000 }, async () => {
+    const { file, key } = await project("at-once");
+    const two = await second("Prompt");
+    await start(two);
+    await until(async () => (await list(two)).some((p) => p.id === "at-once" && !p.why), 15_000);
+    const here = await openAndChange(two, "at-once", key, async (mine) => {
+      await role(two, mine, "codex-a", "Right after opening");
+      await change(two, mine, "T-01", "Mine at once");
+      await change(one, key, "T-02", "Theirs meanwhile");
+    });
+    expect(await roleIn(here.file, "codex-a")).toBe("Right after opening");
+    await until(async () => (await title(here.file, "T-02")) === "Theirs meanwhile", 15_000);
+    await two.app!.cloud!.pushAll();
+    // Nobody is asked: only one side changed each of them.
+    expect([await two.app!.cloud!.planQuestions(here.key), await roleIn(here.file, "codex-a"), await title(here.file, "T-01")]).toEqual([[], "Right after opening", "Mine at once"]);
+    await until(async () => (await roleIn(file, "codex-a")) === "Right after opening", 15_000);
+    expect([await title(file, "T-01"), await title(file, "T-02")]).toEqual(["Mine at once", "Theirs meanwhile"]);
+    expect(await plansAlike(file, here.file)).toBe(true);
+    expect(one.app!.runs.state(key).plan).toBeUndefined();
+  });
+
+  it("asks the person when both changed the same right after it was opened", { timeout: 60_000 }, async () => {
+    const { file, key } = await project("both-at-once");
+    const two = await second("Eager");
+    await start(two);
+    await until(async () => (await list(two)).some((p) => p.id === "both-at-once" && !p.why), 15_000);
+    const here = await openAndChange(two, "both-at-once", key, async (mine) => {
+      await role(two, mine, "codex-a", "Mine");
+      await change(two, mine, "T-01", "Only mine");
+      await role(one, key, "codex-a", "Theirs");
+    });
+    await until(async () => (await two.app!.cloud!.planQuestions(here.key)).length > 0, 15_000);
+    const asked = await two.app!.cloud!.planQuestions(here.key);
+    expect(asked.map((q) => [q.why, q.at, q.now, q.there])).toEqual([["both", { part: "agents", id: "codex-a", field: "role" }, "Mine", "Theirs"]]);
+    await until(async () => (await title(file, "T-01")) === "Only mine", 15_000);
+    await two.app!.cloud!.planDecide(here.key, asked[0]!.id, "mine");
+    await until(async () => (await roleIn(file, "codex-a")) === "Mine", 15_000);
+    expect(await plansAlike(file, here.file)).toBe(true);
+  });
+
   it("never writes over a file, and opens nothing the policy leaves out", { timeout: 60_000 }, async () => {
     await project("second-page");
     const two = await second("Travel");
@@ -331,7 +401,14 @@ describe.skipIf(!go)("opening a project of another computer", () => {
     let release = (): void => undefined;
     const door = new Promise<void>((r) => (release = r));
     let held = false;
-    between.state.hold = (asked) => (asked === `${method} /v1/projects/${id}${at}` && !held ? ((held = true), door) : undefined);
+    const way = `${method} /v1/projects/${id}${at}`;
+    between.state.hold = (asked) => (asked === way && !held ? ((held = true), door) : undefined);
+    // Late, but it does get there: the hub answers it before it is asked to remove the project.
+    let late: string | undefined;
+    between.state.change = (asked, json) => {
+      if (asked === way) late ??= between.count("POST /v1/projects/remove") ? "after the removal" : "before the removal";
+      return json;
+    };
     // With a new connection the hub is told of each project anew.
     if (at === "") between.cut();
     else await manager.addEvent(key, { type: "done", task: "T-01" }, "ui");
@@ -348,7 +425,7 @@ describe.skipIf(!go)("opening a project of another computer", () => {
     await two.app!.cloud!.pushAll();
     await two.app!.cloud!.publishAll();
     await new Promise((r) => setTimeout(r, 1500));
-    expect({ early, again: between.count(put), there: (await onHub()).includes(id) }).toEqual({ early: 0, again: 0, there: false });
+    expect({ early, late, again: between.count(put), there: (await onHub()).includes(id) }).toEqual({ early: 0, late: "before the removal", again: 0, there: false });
 
     // Shared again on purpose.
     await manager.addProject(file);
@@ -453,6 +530,24 @@ describe("what the hub says about projects", () => {
       expect(p!.name).toBeUndefined();
     }
     expect((await projectsElsewhere(hub(doc(broken))))[0]!.detail).toContain("nobody");
+  });
+
+  it("is known by the revision it was made of before it is in the list, and leaves no file when that cannot be kept", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "aitrack-open-"));
+    const file = path.join(dir, "page.aitrack");
+    try {
+      const did: string[] = [];
+      const from = doc(await plan());
+      const add = async () => did.push("in the list");
+      await expect(openElsewhere(hub(from, { anew: async () => Promise.reject(new Error("the disk is full")) }), "page", dir, add)).rejects.toMatchObject({ status: 500, message: expect.stringContaining("the disk is full") as string });
+      expect([did, await readdir(dir)]).toEqual([[], []]);
+      const known = async (id: string, at: string, r: { rev: number; got: { body: unknown } | null }) => void did.push(`${id} ${path.basename(at)} ${r.rev} ${(await readdir(dir)).join()} ${JSON.stringify(r.got?.body) === JSON.stringify(from)}`);
+      await openElsewhere(hub(from, { anew: known }), "page", dir, add);
+      expect(did).toEqual(["page page.aitrack 1 page.aitrack true", "in the list"]);
+      expect(await readdir(dir)).toEqual([path.basename(file)]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("writes the folders of this computer into the file, whatever the plan says", async () => {

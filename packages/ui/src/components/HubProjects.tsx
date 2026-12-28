@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, desktop, type HubProject } from "../api.ts";
 import { useI18n, type Key, type T } from "../i18n.ts";
-import { localError } from "../model.ts";
+import { localError, localProblems } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 
 /** The projects on the hub that are not on this computer: the person picks one and shows its code folder. */
@@ -96,7 +96,7 @@ export function HubProjects({ onClose, onOpened, onCloud }: { onClose: () => voi
 /** Why it cannot be opened here, and what to do. */
 export function whyNot(p: HubProject, t: T): string {
   const key = p.why === "closed" && p.mine ? "closedMine" : p.why;
-  return t(`hub_why_${key}` as Key, { name: p.by ?? t(p.mine ? "hub_thisComputer" : "computer_other"), detail: p.detail ?? "" }).trim();
+  return t(`hub_why_${key}` as Key, { name: p.by ?? t(p.mine ? "hub_thisComputer" : "computer_other"), detail: localProblems(p.detail ?? "", t) }).trim();
 }
 
 /** Whether its removal is offered: not while its plan is from another computer that is trusted here, as that one shares it. The hub looks at it again. */

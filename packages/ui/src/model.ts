@@ -1,5 +1,5 @@
 import type { Agent, AwayWait, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
-import { modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
+import { managerReviews, modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
 import type { ChatRunner, CloudDevice, CloudView, ComputersView, ComputerView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, PlanQuestion, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
@@ -112,6 +112,50 @@ export function awayLines(model: Model, waits: AwayWait[] | undefined, t: T): Ar
   });
 }
 
+/** Why a ready task does not begin by itself although its chat has nothing to do; null when it does, or says so elsewhere. */
+export function startLine(model: Model, s: TaskSnapshot, t: T): string | null {
+  const wait = s.status === "ready" ? model.runners?.waits?.[s.id] : undefined;
+  if (!wait) return null;
+  const lead = model.runners?.lead;
+  switch (wait.why) {
+    case "lead":
+      return lead?.name ? t(lead.returns ? "start_leadBack" : "start_lead", { name: lead.name }) : t(lead?.untrusted ? "cloud_leadStrangerUnknown" : "start_leadUnknown");
+    case "person":
+      return t("start_person", { task: wait.task });
+    case "limit":
+      return t("start_limit", { time: untilText(Date.parse(wait.until)) });
+    case "full":
+      return t(wait.all ? "start_fullAll" : "start_full", { n: wait.n });
+    case "failed":
+      return t("start_failed", { why: localError(wait.detail, t) });
+    case "window":
+      if (/waits for an answer/.test(wait.detail)) return t("start_windowAsks");
+      if (/Python 3 was not found/.test(wait.detail)) return t("start_windowPython");
+      if (/its relay did not start|could not take the last message/.test(wait.detail)) return t("start_windowDeaf");
+      if (/goes on by itself/.test(wait.detail)) return t("start_windowLimit");
+      return t("start_window");
+    default:
+      return t(`start_${wait.why}`);
+  }
+}
+
+/** When the manager looks again, and why it waits; null when it does not wait. */
+export function nextLook(model: Model, t: T): string | null {
+  const next = model.runners?.manager?.settings.enabled ? model.runners.manager.next : undefined;
+  return next ? t(`next_${next.why}`, { time: untilText(Date.parse(next.at)) }) : null;
+}
+
+/** What the manager does about finished work that it reviews: it looks now, soon, or why it does not yet. */
+export function reviewLine(model: Model, s: TaskSnapshot, t: T): string | null {
+  const { manager, lead } = model.runners ?? {};
+  if (s.status !== "review" || s.elsewhere || !manager?.settings.enabled || !managerReviews(manager.settings)) return null;
+  if (manager.live?.about.includes(s.id)) return t("review_now");
+  const yours = withPerson(model, s.id);
+  if (yours) return yours.kept ? null : t("review_talk");
+  if (lead?.here === false) return !lead.returns ? null : lead.name ? t("review_lead", { name: lead.name }) : t("review_hub");
+  return nextLook(model, t) ?? t("review_soon");
+}
+
 /** On which computer a task is and why, while the computers work together; null otherwise, and for one that is nowhere. "off": that one is not there. */
 export function placeLine(model: Model, s: TaskSnapshot, t: T): { name: string; why?: string; off: boolean; text: string } | null {
   const together = model.runners?.together;
@@ -211,7 +255,7 @@ export function planChangeText(change: PlanQuestion, project: ProjectDetail["pro
   } else if (at.field === "order") what = t(`plan_what_order_${part}` as Key);
   else what = `${t(`plan_what_${part}` as Key)}${at.field ? ` · ${field(at.field)}` : ""}`;
   const reason = why === "both" && whole && now === undefined ? "removed" : why;
-  return { what, why: t(`plan_why_${reason}` as Key, { id: (why === "sameId" ? at.id : needs?.[0]?.id) ?? "", detail: detail ?? "" }), mine: lines(now, there ?? was, there === undefined), theirs: lines(there, now ?? was, now === undefined) };
+  return { what, why: t(`plan_why_${reason}` as Key, { id: (why === "sameId" ? at.id : needs?.[0]?.id) ?? "", detail: localProblems(detail ?? "", t) }), mine: lines(now, there ?? was, there === undefined), theirs: lines(there, now ?? was, now === undefined) };
 }
 
 /** When a CLI's usage limit resets, as a short local time: "15:00", or "Mon 09:00" on another day. */
@@ -258,6 +302,143 @@ export const INSTALL: Record<string, { install: string; login: string }> = {
   deepseek: { install: "npm install -g @deepseek-ai/dsh", login: "mkdir -p ~/.dsh && echo 'DEEPSEEK_API_KEY=<your key>' >> ~/.dsh/.env" },
 };
 
+/** What validateProject (packages/core/src/graph.ts) finds in a project that can be read. The groups are what the text names. */
+const PROJECT_PROBLEMS: Array<[Key, RegExp]> = [
+  ["problem_agentTwice", /Duplicate agent id "(?<agent>[^"]*)"\./g],
+  ["problem_agentPrompt", /Agent "(?<agent>[^"]*)" refers to unknown prompt "(?<prompt>[^"]*)"\./g],
+  ["problem_taskTwice", /Duplicate task id "(?<task>[^"]*)"\./g],
+  ["problem_agent", /Task "(?<task>[^"]*)" is assigned to unknown agent "(?<agent>[^"]*)"\./g],
+  ["problem_alsoAgent", /Task "(?<task>[^"]*)" lists unknown agent "(?<agent>[^"]*)"\./g],
+  ["problem_taskPrompt", /Task "(?<task>[^"]*)" refers to unknown prompt "(?<prompt>[^"]*)"\./g],
+  ["problem_empty", /Task "(?<task>[^"]*)" has no prompts and no instructions; the copied prompt will be almost empty\./g],
+  ["problem_milestone", /Task "(?<task>[^"]*)" refers to unknown milestone "(?<milestone>[^"]*)"\./g],
+  ["problem_itself", /Task "(?<task>[^"]*)" depends on itself\./g],
+  ["problem_dependsOn", /Task "(?<task>[^"]*)" depends on unknown task "(?<other>[^"]*)"\./g],
+  ["problem_cycle", /Dependency cycle: (?<cycle>[^\s"]+(?: -> [^\s"]+)+)\.(?=\s|$)/g],
+];
+
+/** The problems of a project in the UI language, one or several in a row. What is not known here stays as it was written. */
+export function localProblems(text: string, t: T): string {
+  const said: string[] = [];
+  // Each sentence is kept aside, so that no other one is looked for in the names it holds.
+  for (const [key, form] of PROJECT_PROBLEMS)
+    text = text.replace(form, (...m) => `\u0000${said.push(t(key, m.at(-1) as Record<string, string>)) - 1}\u0000`);
+  // They come with a space between them, or with "; " (packages/core/src/edit.ts): each is a sentence with an end of its own.
+  return text.replace(/\u0000(\d+)\u0000(; (?=\S))?/g, (as, n: string, next?: string) => (said[Number(n)] === undefined ? as : said[Number(n)]! + (next ? " " : "")));
+}
+
+/**
+ * Why an edit was refused: the sentences of packages/core/src/edit.ts, and of the ones that decide about a plan change
+ * (plans.ts in the server, plan-merge.ts and split.ts in the core). The whole message is one of them, the groups are
+ * what it names. fileIssues.test.ts reads those files: a new sentence there needs a line here.
+ */
+const EDIT_REFUSALS: Array<[Key, RegExp]> = [
+  ["err_editId", /^The (?:task |prompt )?id may contain letters, digits, "\.", "_" and "-" and must start with a letter or digit\.$/],
+  ["err_editNoPrompt", /^Unknown prompt "(?<id>[^"]*)"\.?$/],
+  ["err_editNoChat", /^Unknown chat "(?<id>[^"]*)"\.?$/],
+  ["err_editNoTask", /^Unknown task "(?<id>[^"]*)"\.?$/],
+  ["err_editChatHasTasks", /^(?<n>\d+) task\(s\) belong to this chat; choose a chat to move them to\.$/],
+  ["err_editTaskTitle", /^Give the task a title\.$/],
+  ["err_editTaskThere", /^A task with the id "(?<id>[^"]*)" already exists\.$/],
+  ["err_editTaskChat", /^Choose the chat that takes this task\.$/],
+  ["err_editTaskItself", /^A task cannot depend on itself\.$/],
+  ["err_editEstimate", /^The estimate must be between 0 and 365 days\.$/],
+  ["err_editPromptEmpty", /^The prompt text is empty\.$/],
+  ["err_editPromptThere", /^A prompt with the id "(?<id>[^"]*)" already exists\.$/],
+  ["err_editProjectName", /^Give the project a name\.$/],
+  ["err_editFolder", /^That is not a folder path\.$/],
+  ["err_editRepair", /^The project file (?:has errors; repair them first|cannot be read)\.$/],
+  ["err_planChoice", /^This cannot be chosen here\.$/],
+  ["err_planGone", /^(?<id>\S+) is not in the plan any more\.$/],
+  ["err_planBoth", /^Only two new tasks can both stay\.$/],
+];
+
+/**
+ * Why a project was not made, opened or planned: manager.ts and runners/generate.ts in the server, and what
+ * readGeneratedProject in the core says of an AI's answer. newProject.test.ts reads those files.
+ */
+const NEW_REFUSALS: Array<[Key, RegExp]> = [
+  ["err_newNoFile", /^File not found: (?<path>[\s\S]+)$/],
+  ["err_newFileThere", /^File already exists: (?<path>[\s\S]+)$/],
+  ["err_newNoFolder", /^Folder not found: (?<path>[\s\S]+)$/],
+  ["err_newNotFolder", /^Not a folder: (?<path>[\s\S]+)$/],
+  ["err_newHasTasks", /^This project already has tasks; add new ones one by one instead\.$/],
+  ["err_newProjectId", /^The project id must stay "(?<id>[^"]*)"\.$/],
+  ["err_newNoPlan", /^Describe the plan first\.$/],
+  ["err_newPlanLong", /^The plan is too long; shorten it or split it into milestones\.$/],
+  ["err_newNoCli", /^(?<name>.+) was not found\. Install it and sign in once in a terminal, or choose "Use another AI"\.$/],
+  ["err_newClosing", /^The app is closing\.$/],
+  ["err_newStopped", /^Stopped after (?<n>\d+) minutes\.$/],
+  ["err_newExited", /^(?<name>.+) exited with code (?<code>\d+|null)$/],
+  ["err_newNoJob", /^Unknown job "[^"]*"$/],
+  ["err_newNoJson", /^The answer (?:does not contain a JSON document|is not a JSON object)\.$/],
+  ["err_newTooLarge", /^Request body is too large\.$/],
+  ["file_json", /^Not valid JSON: [\s\S]*$/],
+  ["err_internal", /^Internal error$/],
+];
+
+/** What the schema (zod) says about one field: "name: Too small: expected string to have >=1 characters". The first that fits counts. */
+const FIELD_REFUSALS: Array<[Key, RegExp]> = [
+  ["err_fieldEmpty", /^Too small: expected string to have >=1 characters$/],
+  ["err_fieldLong", /^Too big: expected string to have <=(?<n>\d+) characters$/],
+  ["err_fieldLeast", /^Too small: expected number to be >=(?<n>[\d.]+)$/],
+  ["err_fieldMost", /^Too big: expected number to be <=(?<n>[\d.]+)$/],
+  ["err_fieldAbove", /^Too small: expected number to be >(?<n>[\d.]+)$/],
+  ["err_fieldMissing", /^Invalid input: expected .+, received undefined$/],
+  ["err_editId", /^\w+ id may contain letters, digits, "\.", "_" and "-" and must start with a letter or digit$/],
+  ["err_fieldDate", /^Use YYYY-MM-DD$/],
+  ["err_fieldWhole", /^Invalid input: expected int, received number$/],
+  ["err_fieldWrong", /^(?:Too small|Too big|Invalid (?:input|string|option|key|element))(?:: .*)?$/],
+];
+
+/** The first of these sentences that the text is, in the UI language. */
+function said(text: string, forms: Array<[Key, RegExp]>, t: T): string | undefined {
+  for (const [key, form] of forms) {
+    const m = form.exec(text);
+    if (m) return t(key, m.groups);
+  }
+  return undefined;
+}
+
+/** What a field is called on the screen; undefined for one that has no name there. */
+const fieldName = (name: string, t: T): string | undefined => (name === "id" ? t("te_id") : Object.hasOwn(PLAN_FIELDS, name) ? t(PLAN_FIELDS[name]!) : undefined);
+
+function editRefusal(message: string, t: T): string | undefined {
+  const whole = said(message, EDIT_REFUSALS, t) ?? said(message, NEW_REFUSALS, t);
+  if (whole !== undefined) return whole;
+  // Several fields come with "; " between them. One that is not known here leaves the whole message as it was written.
+  const fields = message.split("; ").map((one) => {
+    const [, name, why = one] = /^(\w+)(?:\.\w+)*: ((?:Too|Invalid) .*)$/.exec(one) ?? [];
+    const text = said(why, FIELD_REFUSALS, t);
+    return text === undefined || name === undefined ? text : `${fieldName(name, t) ?? name}: ${text}`;
+  });
+  return fields.every((f) => f !== undefined) ? fields.join(" ") : undefined;
+}
+
+/**
+ * One line of what the check of a plan found, in the UI language: "tasks.0.title: Too small: …" or
+ * "tasks[1].id: Duplicate task id …". The place comes last. What is not known here stays as it was written.
+ */
+export function planProblem(line: string, t: T): string {
+  const [, at, what = line] = /^([\w$-]+(?:[.[][^:]*)?): ([\s\S]+)$/.exec(line) ?? [];
+  const field = said(what, FIELD_REFUSALS, t);
+  const text = field ?? said(what, NEW_REFUSALS, t) ?? localProblems(what, t);
+  if (text === what) return line;
+  // The sentences about the plan name their task; those of the schema are about the last field of the place.
+  const name = field !== undefined && at !== undefined ? fieldName(at.split(".").filter((x) => !/^\d+$/.test(x)).at(-1) ?? "", t) : undefined;
+  return `${name === undefined ? "" : `${name}: `}${text}${at === undefined ? "" : ` (${at})`}`;
+}
+
+/** What a new project was refused for: the schema's own list, as zod writes it into the message of its error. */
+function schemaList(text: string, t: T): string {
+  try {
+    const list = JSON.parse(text) as Array<{ path: Array<string | number>; message: string }>;
+    return list.map((i) => planProblem(i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message, t)).join(" ");
+  } catch {
+    return text;
+  }
+}
+
 /** Errors the tracker explains in English, shown in the UI language. */
 /** DeepSeek's one-shot mode reads its key from the environment or ~/.dsh/.env only, not from its web app. */
 const DEEPSEEK_NO_KEY = /MISSING_CREDENTIAL[\s\S]*deepseek|no API key for provider route "deepseek/i;
@@ -294,7 +475,15 @@ export function localError(message: string, t: T): string {
   if (message.startsWith("The plan changed meanwhile, so nothing was written")) return t("err_coworkStale");
   if (message === "This was decided already.") return t("err_planDecided");
   const breaks = /^The plan does not allow it now: ([\s\S]+)$/.exec(message);
-  if (breaks) return t("err_planRules", { why: breaks[1]! });
+  if (breaks) return t("err_planRules", { why: localProblems(breaks[1]!, t) });
+  const refused = /^The (change would make the file invalid|project file has errors; fix them before editing): ([\s\S]*)$/.exec(message);
+  if (refused) return t(refused[1]!.startsWith("change") ? "err_editBreaks" : "err_editBroken", { why: localProblems(refused[2]!, t) }).trim();
+  const plan = /^The project file has errors: ([\s\S]+)$/.exec(message);
+  if (plan) return t("err_planBroken", { why: editRefusal(plan[1]!, t) ?? localProblems(plan[1]!, t) });
+  const made = /^Invalid project: ([\s\S]+)$/.exec(message);
+  if (made) return t("err_newInvalid", { why: schemaList(made[1]!, t) });
+  const edit = editRefusal(message, t);
+  if (edit !== undefined) return edit;
   if (/ has a key with that code\./.test(message)) return t("err_cloudCode");
   // The hub still lists it, and lets nobody approve it any more.
   if (/^(The hub: )?its pairing expired/.test(message)) return t("err_cloudExpired");
@@ -337,7 +526,8 @@ export function localError(message: string, t: T): string {
     const how = INSTALL[m[2]!];
     return how ? t("err_cliMissingHow", { name: m[1]!, install: how.install, login: how.login }) : t("err_cliMissing", { name: m[1]! });
   }
-  return message;
+  // A new project may be refused with nothing but what is wrong in it.
+  return localProblems(message, t);
 }
 
 /**
@@ -487,8 +677,8 @@ export function localMessage(message: string, t: T): string {
   if (message.startsWith("You asked its chat how it goes: the manager leaves this task alone")) return t("msg_askedStatus");
   if (message.startsWith("It did not go on in its Terminal window after all")) return t("msg_didNotGoOn");
   if (message.startsWith("Its session ended by itself while it was at work, and its window was still there: the tracker opened")) return t("msg_openedAgain");
-  m = /^Handed back to the manager(?: \((you said so to its chat|you asked the manager)\))?\.$/.exec(message);
-  if (m) return t(m[1] === "you said so to its chat" ? "msg_handedBack_chat" : m[1] ? "msg_handedBack_manager" : "msg_handedBack");
+  m = /^Handed back to the manager(?: \((you said so to its chat|you asked the manager|it is finished, and nobody wrote to its chat any more)\))?\.$/.exec(message);
+  if (m) return t(m[1] === "you said so to its chat" ? "msg_handedBack_chat" : m[1]?.startsWith("it is finished") ? "msg_handedBack_finished" : m[1] ? "msg_handedBack_manager" : "msg_handedBack");
   m = /^Manager: moved to (\S+)(?: — ([\s\S]*))?$/.exec(message);
   if (m) return t("msg_manager_moved", { to: m[1]!, text: m[2] ?? "" });
   m = /^Manager: (replied|left for you|allowed|sent it again|approved|sent back|asked to merge|granted)(?: — )?([\s\S]*)$/.exec(message);
@@ -656,6 +846,8 @@ export function cardNote(model: Model, s: TaskSnapshot, t: T): string {
   if (together) return `⏳ ${together}`;
   const away = s.status === "ready" ? awayLines(model, model.runners?.away?.[s.id], t)[0] : undefined;
   if (away) return `🖥 ${away.text}`;
+  const start = startLine(model, s, t);
+  if (start) return `⏳ ${start}`;
   if (s.resumes?.length) return t("card_resumes", { tasks: s.resumes.join(", ") });
   // A chat on another computer: its reason stays there, and what it asks comes here.
   const theirs = s.elsewhere ? model.runners?.asks?.[s.id]?.waiting[0]?.question : undefined;
@@ -674,6 +866,8 @@ export function cardNote(model: Model, s: TaskSnapshot, t: T): string {
     if (run?.lastActivity) return run.lastActivity;
     return s.lastMessage ? localMessage(s.lastMessage, t) : "";
   }
+  const review = reviewLine(model, s, t);
+  if (review) return `🧭 ${review}${s.summary ? ` · ${s.summary}` : ""}`;
   if (s.status === "done" || s.status === "review") return s.summary ?? "";
   return "";
 }
@@ -984,7 +1178,7 @@ export function windowOf(model: Model, taskId: string): { agent: string; task: s
 }
 
 /** The chat the person talks with about a task themselves, while the task is not done (the manager leaves it to them). */
-export function withPerson(model: Model, taskId: string): { agent: string; since: string } | undefined {
+export function withPerson(model: Model, taskId: string): { agent: string; since: string; kept?: true } | undefined {
   const s = model.snap.get(taskId);
   return s && talksWithChat(viewOf(model), s);
 }

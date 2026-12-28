@@ -234,6 +234,10 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     plans: { read: (key) => manager.planText(key), edit: (key, work) => manager.editPlan(key, work), busy: (key) => manager.busyTasks(key) },
     take: (key, args, here, told) => runs.take(key, args, here, told),
     quiet: (key) => runs.quiet(key) && supervisor.quiet(key),
+    idle: (key) => {
+      const p = runs.store.project(key);
+      return !p.autoDispatch && !p.manager.enabled;
+    },
     shop: {
       wanted: (key, asked) => runs.wanted(key, asked),
       waiting: (key) => runs.waiting(key),

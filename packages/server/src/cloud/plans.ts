@@ -146,6 +146,14 @@ export function docIn(got: Content | null): PlanDoc | null {
   return d as PlanDoc;
 }
 
+/** What is kept of a revision that is in the plan here now; undefined: it cannot be opened, or is not whole. */
+function takenFrom(r: Revision): { common: Common; has: Has } | undefined {
+  const doc = docIn(r.got);
+  if (!doc || !r.got || !r.by || !r.n || !Number.isSafeInteger(r.got.seq)) return undefined;
+  const { seq } = r.got;
+  return { common: { rev: r.rev, by: r.by, n: r.n, seq, to: doc.to, plan: doc.plan }, has: newest(doc.has, { [r.by]: seq }) };
+}
+
 /** Whether two plans can be of one project: one has no tasks yet, or they share one. */
 function related(a: PlanJson, b: PlanJson): boolean {
   const tasks = (p: PlanJson) => (Array.isArray(p.tasks) ? (p.tasks as PlanJson[]) : []);
@@ -232,11 +240,15 @@ export class Plans {
     return out;
   }
 
-  /** A new copy of a project comes from the hub: the one that was here before is not what it is compared with. What waits for the person stays. */
-  anew(project: string): Promise<void> {
+  /**
+   * A new copy of a project comes from the hub, made of this revision: the one that was here before is not what it is
+   * compared with. Known before the copy is in the list, so that what is changed in it at once is a change like every
+   * other, and not one of two plans that nobody knows the older one of. What waits for the person stays.
+   */
+  anew(project: string, key: string, from: Revision): Promise<void> {
     return this.inTurn(project, async () => {
       const s = this.saved.get(project);
-      if (s) await this.save(project, { key: "", has: {}, held: (s.taking ?? s).held });
+      await this.save(project, { key, has: {}, held: (s?.taking ?? s)?.held ?? [], ...takenFrom(from) });
       this.stale(project);
     });
   }
@@ -337,12 +349,8 @@ export class Plans {
       await this.save(project, { ...s, common: { ...sent, rev: r.rev }, has, sending: undefined });
       return "same";
     }
-    const doc = docIn(r.got);
-    if (!doc || !r.got || !r.by || !r.n) return undefined;
-    const { seq } = r.got;
-    if (!Number.isSafeInteger(seq)) return undefined;
-    if (covers(s.has, r.by, seq)) return "old";
-    return { common: { rev: r.rev, by: r.by, n: r.n, seq, to: doc.to, plan: doc.plan }, has: newest(doc.has, { [r.by]: seq }) };
+    const taken = takenFrom(r);
+    return taken && covers(s.has, taken.common.by, taken.common.seq) ? "old" : taken;
   }
 
   /** Puts what changed here on top of a new revision, in the file here. False: it was not taken; undefined: not now. */

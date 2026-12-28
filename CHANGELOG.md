@@ -15,6 +15,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - On a Mac, this update is still made by the old updater, which stops without a word when more than 20 changes come at once. If the app has not restarted after a few minutes, double-click `update-macos.command` in your clone once: by then it is the new one, and it installs what was fetched. A Mac that already runs `73252d7` or newer has the new updater.
 - The installer that leaves your app in place when it is interrupted works from this update on: it is fetched before anything is installed. While it runs, the disk holds the app twice.
 - The device cards, the look of the windows and what chats can look at need nothing new on the hub or the phone.
+- Finished work that waited because another computer held the project: the fix works once **all** your computers have this version, as an older one still refuses to give a project back. It needs nothing new on the hub or the phone, and was not yet tried on two real Macs.
 - *Set up cowork* needs nothing new on the hub or the phone. It was tried on one Mac with two data folders and a hub of its own, **not yet on two real Macs**: try it on a small project first.
 
 ### Added
@@ -50,6 +51,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - **A project file that cannot be read says so in plain words, in the language of the app**: whether it cannot be opened, is damaged, or has something in it that the app does not know, and what to do. The technical text is under *Technical details*.
+- **Problems in a project file that can be read are said in the language of the app too**: a chat or task that is not in the project, tasks that wait for each other, and the rest. The same in *Plan changes to decide* and in *Projects on your other computers*. A problem the app has no sentence for is shown as it was written.
 - Phone: **the project list says how far each project is.** The ring around its eye fills up like a bar, and below the name stand the percentage, the tasks done of all, and how many are left: the same numbers as on your computer. `mobile/README.md`
 - Phone: **a project's page is short now.** The percentage and a bar come first, then what waits for you. Done tasks are one line that opens the last five, and older ones with a button; of the next tasks two are shown. *Project info*, what each chat may do and *Stop all runs* moved behind the three dots.
 - Phone: **choose whose manager you write to.** The project's name on the manager's screen is a button that lists your projects, and above the field stands which one your message goes to. What you had half written, or an image, stays with its project.
@@ -72,6 +74,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Cloud: **finished work is reviewed and ready tasks begin again after your Mac slept.** Another Mac took the project over meanwhile and kept it, also when it was only opened there, with the manager and automatic dispatch off: nothing was reviewed and nothing began by itself, on either. A computer that does nothing with a project now gives it back to one that does. **Update all your computers**; until then, choose *Only as a backup* in Settings → Cloud on the one that should not manage. `docs/cloud/protocol.md`
+- **Work you did with a chat yourself is reviewed when it is finished.** It stayed *With you* for good, and its chat got no other task, until you handed it back. Now the manager takes it over when neither of you has written for five minutes, if it reviews finished work. What you keep with *I'll go on with it* stays yours.
+- **"Needs you" no longer counts what the manager will review.** Finished work was marked as yours while another computer had the project for a moment, and when the manager had once left a question of that task to you. Its card now says that the manager reviews it, now or next.
+- **The board says why nothing happens**: why a chat with nothing to do does not begin its ready task, and, when the manager's last look failed or its limit is reached, when it looks again.
+- Cloud: **what you change right after opening a project of another computer stays.** Made in the first seconds, a change went back to what the hub had, and waited under the plan changes as if both computers had made something new with the same id, although nobody else had changed it. Now it is a change like every other: it goes to your other computers at once, and you are asked only when another one changed the same thing.
+- **When an edit is refused because the project would break, the window says why in the app's language.** The windows for tasks, chats, prompts and the project showed the tracker's English sentence. The other reasons are said that way too, such as an id that is already taken or a prompt without text, and so are those under *Plan changes to decide*.
+- **The window for a new project says in the app's language what is wrong with a plan**, and where in it; also why a project could not be made or opened, and why the AI did not finish. These were the tracker's English sentences. The AI's own words stay as they are.
 - **The eye's window in Turkish**: its state at the top was cut off, and headings had *I* where Turkish has *İ*. In both languages, a chat's long name no longer cuts off the number of its task.
 - Cloud: in *Plan changes to decide*, every field of the plan has its name in your language; ten were shown as they stand in the file. In *Set up cowork*, the boxes to tick stand in line with their tasks.
 - **Nothing leaves a narrow window any more.** At the smallest size of the window the buttons at the top right went past its edge; now they take a second line. The list's last column was cut off, and the *!* of a task in the overview stood outside its row.

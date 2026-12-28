@@ -98,6 +98,7 @@ import { Lanes } from "./lanes.ts";
 import { lastRole, Lead, LEAD_ROLES, RENEW_MS, type LeadRole, type LeadState } from "./lead.ts";
 import { NotTakenError, Refusal, type TaskActions } from "./tasks.ts";
 import type { ComputersOf } from "../runners/together.ts";
+import { projectKey } from "../store.ts";
 import { isComputer, plainName, readJson, TrustStore, writeSecretJson, type HubDevice } from "./trust.ts";
 import { words } from "./words.ts";
 
@@ -241,6 +242,8 @@ export interface NodeActions {
   take?(key: string, args: TakeArgs, here: Here, told: () => Promise<void>): Promise<string>;
   /** Whether nothing is under way in a project that only the computer that manages it does: a look of the manager, giving out tasks. Left out: never anything. */
   quiet?(key: string): boolean;
+  /** Whether nothing would begin here by itself in a project: its manager and automatic dispatch are off on this computer. Left out: never. */
+  idle?(key: string): boolean;
   /** The tasks for chats on other computers. Left out: none are sent. */
   shop?: Shop;
   /** Whether this computer is ready to work together with others on a project; "repos": marks of the repositories they work in (ready.ts). Left out: it does not say. */
@@ -1383,7 +1386,7 @@ export class CloudNode {
     this.pace = { ...PACE, ...pace };
     this.trust = new TrustStore(files.trust);
     this.handover = new Handover({
-      role: () => this.config.lead ?? "first",
+      role: (p) => this.roleIn(p),
       holder: (p) => {
         const { here, holder } = this.leadState(p);
         return !here && holder && isComputer(this.trust.get(holder)) ? holder : undefined;
@@ -1451,7 +1454,7 @@ export class CloudNode {
     this.client.onClockRight = () => this.goOn();
     this.client.outgoing = this.outgoing;
     this.keys = await new ContentKeys(this.files.keys, key).load();
-    this.lead = await new Lead(this.client, key.kid, this.files.lead, () => config.lead ?? "first", (p) => this.leadChanged(p)).load();
+    this.lead = await new Lead(this.client, key.kid, this.files.lead, () => config.lead ?? "first", (p) => this.leadChanged(p), undefined, (p) => this.roleIn(p) === "backup").load();
     this.watchLead();
     const take = this.actions.others?.bind(this.actions);
     const reader = (this.reader = new HubReader(this.client, key, this.trust, this.keys));
@@ -1605,15 +1608,17 @@ export class CloudNode {
   /**
    * The device that manages a project by its local key; a project the hub does not know is this computer's. "untrusted":
    * it is not trusted here, and "name" is only what the hub lists it under. Without a name nobody knows one: its id says
-   * nothing to a person.
+   * nothing to a person. "returns": this computer manages it again by itself, once the other one lets it go or the hub is
+   * there. Not when it does not ask for it, or the other one said that it goes on.
    */
-  leadOf(key: string): LeadState & { name?: string; untrusted?: true } {
+  leadOf(key: string): LeadState & { name?: string; untrusted?: true; returns?: true } {
     const p = this.actions.projects().find((x) => x.key === key);
     if (!p) return { here: true };
     const s = this.leadState(p.hubId);
-    if (!s.holder) return s;
+    const returns = !s.here && Boolean(this.config) && this.roleIn(p.hubId) === "first" && !this.handover.keeps(p.hubId);
+    if (!s.holder) return { ...s, ...(returns && { returns }) };
     const known = this.trust.get(s.holder);
-    if (known) return { ...s, name: known.name };
+    if (known) return { ...s, name: known.name, ...(returns && { returns }) };
     const listed = this.devices.find((d) => d.kid === s.holder)?.name;
     return { ...s, untrusted: true, ...(listed && { name: plainName(listed) }) };
   }
@@ -1630,10 +1635,10 @@ export class CloudNode {
     return [...out.values()];
   }
 
-  /** The screens name whoever manages a project. That it is another one now, or that it is not trusted any more, changes nothing in who manages here (onLead), so they are told of it by this. */
+  /** The screens name whoever manages a project. That it is another one now, that it is not trusted any more, or that it goes on managing the project, changes nothing in who manages here (onLead), so they are told of it by this. */
   private nameLeads(): void {
     const named = this.actions.projects().map((p) => [p.key, this.leadOf(p.key)] as const).filter(([, l]) => l.holder);
-    const now = JSON.stringify(named.map(([key, { name, untrusted }]) => [key, name, untrusted]));
+    const now = JSON.stringify(named.map(([key, { name, untrusted, returns }]) => [key, name, untrusted, returns]));
     if (now === this.leadsNamed) return;
     this.leadsNamed = now;
     this.onComputers();
@@ -1737,6 +1742,19 @@ export class CloudNode {
     const p = this.projects().own.find((x) => x.hubId === hubId);
     const { holder } = this.leadState(hubId);
     return Boolean(p && holder && this.connected && !this.taking && this.caught.has(hubId) && !this.stale.has(hubId)) && !this.others?.missing(hubId).includes(holder!) && !this.plan(p!.key)?.trouble;
+  }
+
+  /**
+   * How this computer takes part in managing a project. Set to manage first, it does so where it has something to do: with
+   * the manager and automatic dispatch off here (as in a project that was only opened) it gives the project to one that
+   * asks, like a backup, and does not ask itself. Else it would keep a project that it got while the other computer slept,
+   * and nothing would be reviewed or sent anywhere. A free project it takes as before (lead.ts).
+   */
+  private roleIn(hubId: string): LeadRole {
+    const role = this.config.lead ?? "first";
+    if (role !== "first" || !this.actions.idle) return role;
+    const here = this.projects().own.filter((p) => p.hubId === hubId);
+    return here.length > 0 && here.every((p) => this.actions.idle!(p.key)) ? "backup" : role;
   }
 
   /** Nothing is under way in a project that only the computer that manages it does. */
@@ -2350,10 +2368,10 @@ export class CloudNode {
       goesOut: (p) => this.goesOut(p),
       read: (p) => reader.plan(p),
       trusted: (kid) => this.trust.get(kid),
-      anew: async (p) => {
+      anew: async (p, file, from) => {
         // It does not manage it by what it knew then.
         this.caught.delete(p);
-        await this.plans?.anew(p);
+        await this.plans?.anew(p, projectKey(file), from);
       },
       over: (p) => this.outgoing.over(p),
       opened: async () => {

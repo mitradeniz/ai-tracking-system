@@ -72,7 +72,7 @@ export function AddProjectDialog({
       onAdded(res.key);
       onClose();
     } catch (e) {
-      setError((e as Error).message);
+      setError(localError((e as Error).message, t));
     } finally {
       setBusy(false);
     }
@@ -199,7 +199,7 @@ export function ExportDialog({
       const res = await api.exportTo(projectKey, path, includeState);
       setDone(res.filePath);
     } catch (e) {
-      setError((e as Error).message);
+      setError(localError((e as Error).message, t));
     }
   };
   const download = async () => {
@@ -308,7 +308,7 @@ export function AgentDialog({
       onDone(message);
       onClose();
     } catch (e) {
-      setError((e as Error).message);
+      setError(localError((e as Error).message, t));
     } finally {
       setBusy(false);
     }
