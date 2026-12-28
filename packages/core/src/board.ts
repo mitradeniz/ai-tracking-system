@@ -22,11 +22,23 @@ export interface Proposal {
 }
 
 /**
+ * The events, oldest first; of two at the same moment the one that came first. The log is written in this order, so
+ * that is mostly only looked at: a long one is not sorted anew for every board. The list that comes back is not to be changed.
+ */
+export function inOrder(events: TrackEvent[]): TrackEvent[] {
+  for (let i = 1; i < events.length; i += 1) {
+    if (events[i]!.ts < events[i - 1]!.ts) return [...events].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+  }
+  return events;
+}
+
+/**
  * The proposed tasks of a project, oldest first: every follow-up chats reported, with what
  * happened to it. A chat that reports the same work again for the same task does not add it twice.
  */
 export function reduceProposals(events: TrackEvent[]): Proposal[] {
-  const sorted = [...events].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+  // Few events say anything of this.
+  const sorted = inOrder(events.filter((e) => e.followUps?.length || e.proposals?.length));
   const list: Proposal[] = [];
   const byId = new Map<string, Proposal>();
   const seen = new Set<string>();
@@ -176,9 +188,8 @@ function counts(r: TaskRuntime, e: TrackEvent): boolean {
 
 export function reduceEvents(tasks: Task[], events: TrackEvent[], requireApproval: boolean): Map<string, TaskRuntime> {
   const runtime = new Map<string, TaskRuntime>(tasks.map((t) => [t.id, { status: "idle", history: [], issues: [] }]));
-  const sorted = [...events].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
 
-  for (const e of sorted) {
+  for (const e of inOrder(events)) {
     const r = runtime.get(e.task);
     if (!r || !counts(r, e)) continue;
     // Whose it is from now on. A note begins nothing, and who approves finished work did not do it.
