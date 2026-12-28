@@ -39,6 +39,9 @@ sealed interface Confirm {
      */
     data class Access(val project: String, val chat: String, val from: com.aitrackingsystem.shared.Access, val to: com.aitrackingsystem.shared.Access) : Confirm
 
+    /** What a chat prepared: "project" as it is named, and the computer that will do it. "approve" false: it is declined, and nothing is done. */
+    data class Request(val project: String, val request: ChatRequest, val approve: Boolean) : Confirm
+
     /** "strong": it says that it asks for its person at each signature. What is signed passes that on, of a computer too. */
     data class LetIn(val name: String, val code: String, val computer: Boolean, val strong: Boolean) : Confirm
 

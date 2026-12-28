@@ -20,6 +20,7 @@ import { readHere } from "./cloud/here.ts";
 import { infoActions } from "./cloud/info.ts";
 import { askedThere } from "./cloud/asks.ts";
 import { boardDoc, chatsDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type BoardState, type NodeActions } from "./cloud/node.ts";
+import { requestsHere } from "./cloud/requests.ts";
 import { taskActions } from "./cloud/tasks.ts";
 import { isComputer, TrustStore } from "./cloud/trust.ts";
 import type { Vitals } from "@aitrack/core";
@@ -238,6 +239,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     ready: async (key, repos) => readyFor(await readiness.look(key), repos),
     look: ({ key, check }, covers) => look({ project: key, check }, covers),
     doFor: (from, action, args) => chatActions.do(from, action, args),
+    requests: requestsHere(chatActions, (key) => hubProjects(manager.names().map((p) => ({ key: p.key, id: p.id ?? undefined, name: p.name }))).find((p) => p.key === key)?.hubId),
     others: (key, events) => manager.addOthers(key, events),
     plans: { read: (key) => manager.planText(key), edit: (key, work) => manager.editPlan(key, work), busy: (key) => manager.busyTasks(key) },
     take: (key, args, here, told) => runs.take(key, args, here, told),
@@ -347,6 +349,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   runs.on("runners", stateChanged);
   runs.on("run", stateChanged);
   infos.on("collected", stateChanged);
+  // What a chat prepared goes to the phone, and leaves it when it was decided here.
+  chatActions.on("changed", stateChanged);
   // Before anything starts by itself: whether another computer manages a project has to be known first.
   await restartCloud();
   await runs.init();

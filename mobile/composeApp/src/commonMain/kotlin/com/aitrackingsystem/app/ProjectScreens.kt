@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -222,6 +223,7 @@ fun ProjectScreen(view: ProjectView, state: UiState, desk: Desk) = Scrolling {
     }
     BoardAge(view, state)
     if (state.left(view)) Left(view, state, desk)
+    for (r in view.requests) key(r.from, r.id) { RequestCard(view, r, state, desk) }
     if (progress == null || progress.total == 0) return@Scrolling Text(progressWords(progress), color = Look.current.colors.strong)
     HowFar(progress)
     val board = view.board ?: return@Scrolling
