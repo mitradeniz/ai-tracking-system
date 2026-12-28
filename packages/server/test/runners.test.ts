@@ -719,6 +719,55 @@ describe("agent runners", () => {
     }
   });
 
+  it("asks a reviewed task's chat to merge again when a PR is new, not for the same ones, and still not past an open problem", { timeout: 60000 }, async () => {
+    process.env.FAKE_FORMAT = "claude";
+    const none = JSON.stringify({ actions: [], summary: "Nothing to do." });
+    process.env.FAKE_MANAGER_ANSWER = none;
+    type Look = { id: string; state: string; actions: { type: string; ok: boolean; detail: string }[] };
+    const log = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager.log as Look[];
+    const quiet = () => until(async () => (await log()).every((r) => r.state !== "running"));
+    /** What becomes of the manager's request, in the first look that makes it. It also looks by itself when the chat reports: it asks nothing then. */
+    const merge = async (note?: string) => {
+      await waitFor("T1", "review");
+      await quiet();
+      const before = new Set((await log()).map((r) => r.id));
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [{ type: "merge", task: "T1", ...(note && { note }) }], summary: "looked" });
+      await call("POST", `/api/projects/${key}/manager/message`, { text: "T1'i ilerlet" });
+      let asked: Look | undefined;
+      await until(async () => (asked = (await log()).reverse().find((r) => !before.has(r.id) && r.state === "done" && r.actions.length > 0)) !== undefined, 12_000);
+      process.env.FAKE_MANAGER_ANSWER = none;
+      return asked!.actions[0]!;
+    };
+    const again = { type: "merge", ok: false, detail: expect.stringContaining("asked to merge these once already") };
+    try {
+      expect((await call("POST", `/api/projects/${key}/info`, { requireApproval: true })).status).toBe(200);
+      await setRunner("a", { provider: "claude" });
+      await call("POST", `/api/projects/${key}/tasks/T1/run`, {});
+      await waitFor("T1", "review");
+      const report = (more: object) => call("POST", "/api/report", { task: "T1", status: "done", summary: "Built it.", pr: "https://github.com/o/r/pull/5", ...more });
+      await report({});
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "claude", binary: FAKE, approveDone: true, mergeGreen: true });
+      // Without a name it is the PR of the report, and that counts as asked.
+      expect(await merge()).toMatchObject({ type: "merge", ok: true });
+      expect(await merge("#5")).toMatchObject(again);
+      // Work that came after it, named beside the one that was asked.
+      expect(await merge("#5, then #6")).toMatchObject({ type: "merge", ok: true, detail: "#5, then #6" });
+      for (const same of ["#5, then #6", "#6", "https://github.com/o/r/pull/6", "the PRs"]) expect(await merge(same)).toMatchObject(again);
+      // A new one does not get past an open problem.
+      await waitFor("T1", "review");
+      await report({ issues: [{ title: "Verisi taşınmadı", kind: "error" }] });
+      expect(await merge("#7")).toMatchObject({ ok: false, detail: expect.stringContaining("Open problems hold it back: [0] Verisi taşınmadı") });
+      // What the manager is told is that rule.
+      const prompt = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!.stdin;
+      expect(prompt).toContain("its chat was already asked to merge #5, #6");
+      expect(prompt).toContain("Ask again only for a PR it was not asked to merge yet");
+      expect(prompt).toContain("only with green checks");
+      expect(prompt).not.toContain("Once per task");
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
   it("merges a waiting task's PRs past the problems the merge answers, never past another one, and closes only its request for the go-ahead", { timeout: 25000 }, async () => {
     process.env.FAKE_FORMAT = "codex";
     process.env.FAKE_SCENARIO = "ask";
@@ -767,13 +816,26 @@ describe("agent runners", () => {
       const merged = async () => (await invocations()).some((i) => [...i.args, i.stdin].join("\n").includes("go into main now: #12, then #13"));
       for (let i = 0; i < 50 && !(await merged()); i += 1) await new Promise((r) => setTimeout(r, 100));
       expect(await merged()).toBe(true);
-      // The same PRs are not asked again; others of the same task are.
+      // The same PRs are not asked again; a request with one that was not asked for yet is taken, also beside one that was.
+      await waitFor("T3", "blocked");
+      await call("POST", "/api/report", { task: "T3", status: "blocked", reason: "#14 de gerekli." });
+      expect((await look([{ type: "merge", task: "T3", note: "#13, then #12" }]))[0]).toMatchObject({ ok: false, detail: expect.stringContaining("asked to merge these once already") });
+      // The bug is still open: a new PR does not get past it unless the merge answers it.
+      expect((await look([{ type: "merge", task: "T3", note: "#13, then #14" }]))[0]).toMatchObject({ ok: false, detail: expect.stringContaining("Open problems hold it back: [1] Ataması olan") });
+      expect((await look([{ type: "merge", task: "T3", note: "#13, then #14", answers: [1] }]))[0]).toMatchObject({ ok: true, detail: expect.stringMatching(/^#13, then #14 \(answers: Ataması/) });
+      await waitFor("T3", "blocked");
+      expect((await look([{ type: "merge", task: "T3", note: "#14" }]))[0]).toMatchObject({ ok: false, detail: expect.stringContaining("asked to merge these once already") });
       const { newPrs } = await import("../src/runners/supervisor.ts");
       expect(newPrs("#12, then #13", ["Manager: asked to merge — #12, then #13"])).toBe(false);
       expect(newPrs("#14 and #15", ["Manager: asked to merge — #12, then #13"])).toBe(true);
+      expect(newPrs("#1395, #1396", ["Manager: asked to merge — #1395"])).toBe(true);
       expect(newPrs("the PRs", ["Manager: asked to merge — #12"])).toBe(false);
+      // A PR that only the title of an answered problem names was not asked for.
+      expect(newPrs("#13", ["Manager: asked to merge — #12 (answers: May I merge #12 and #13?)"])).toBe(true);
       const prompt = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!.stdin;
       expect(prompt).toContain('"answers":[0]');
+      expect(prompt).toContain("Ask again only for a PR it was not asked to merge yet");
+      expect(prompt).not.toContain("Once per task");
       expect(prompt).toContain("Never close a problem as resolved just to merge.");
     } finally {
       delete process.env.FAKE_MANAGER_ANSWER;
