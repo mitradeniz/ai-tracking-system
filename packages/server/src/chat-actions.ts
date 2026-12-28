@@ -239,6 +239,11 @@ export class ChatActions extends EventEmitter {
     return { allowed: { projects: [...projects], hub: [...hub] }, requests: [...requests], log: log.slice(-300).reverse() };
   }
 
+  /** What waits for the person, without what is being carried out just now. */
+  open(): ActionRequest[] {
+    return this.kept.requests.filter((r) => !this.going.has(r.id));
+  }
+
   /** The person gives a permission or takes it back; what was asked for under it goes too. */
   async allow(where: { key?: string; hub?: string }, yes: boolean): Promise<void> {
     if (where.key === undefined && !PROJECT_ID.test(where.hub ?? "")) throw new HttpError(400, "Name the project.");
@@ -363,7 +368,7 @@ export class ChatActions extends EventEmitter {
           if (there.why) throw new HttpError(409, `This project cannot be opened here now: ${there.why}.`);
           return ask({ folder });
         }
-        const opened = await this.inTurn(() => this.open(target.hub!, folder));
+        const opened = await this.inTurn(() => this.openHere(target.hub!, folder));
         return done(folder, { project: opened.id }, this.target(opened.key));
       }
       case "folder": {
@@ -456,7 +461,7 @@ export class ChatActions extends EventEmitter {
     if (action === "open" || action === "folder") {
       const folder = this.folder(args.folder);
       if (folder !== args.folder) throw new HttpError(409, "The folder is another one now.");
-      if (action === "open") await this.open(target.hub!, folder);
+      if (action === "open") await this.openHere(target.hub!, folder);
       else await manager.saveInfo(key, { repoPath: folder });
     } else if (action === "cowork") {
       const changes = this.split(key, JSON.stringify(args.changes ?? []));
@@ -581,7 +586,7 @@ export class ChatActions extends EventEmitter {
     return this.o.cloud;
   }
 
-  private async open(id: string, folder: string): Promise<{ key: string; id?: string | null }> {
+  private async openHere(id: string, folder: string): Promise<{ key: string; id?: string | null }> {
     const p = await this.hub().openHere(id, folder, (file) => this.o.manager.addProject(file));
     await this.opened(id, p.key);
     return p;

@@ -35,6 +35,18 @@ suspend fun personWords(what: Confirm, settings: Settings): PersonWords {
             getString(Res.string.finger_access, getString(accessName(what.to)), getString(accessName(what.from))) + "\n" + what.chat,
             getString(accessWords(what.to)) + "\n" + getString(Res.string.access_goes_on), cancel,
         )
+        is Confirm.Request -> {
+            val r = what.request
+            val (text, args) = requestWords(r)
+            val does = getString(text, *args.toTypedArray())
+            val (who, by) = askerWords(r)
+            PersonWords(
+                getString(if (what.approve) Res.string.request_approve else Res.string.request_decline), what.project,
+                if (what.approve) does else getString(Res.string.finger_request_not, does),
+                (r.shown.changes.orEmpty().map { c -> (listOf(c.id) + changeWords(c).map { (t, arg) -> getString(t, arg) }).joinToString(" · ") } + getString(who, *by.toTypedArray())).joinToString("\n"),
+                cancel,
+            )
+        }
         is Confirm.LetIn -> PersonWords(
             getString(if (what.computer) Res.string.finger_let_in_computer else Res.string.finger_let_in), what.name, what.code,
             listOfNotNull(

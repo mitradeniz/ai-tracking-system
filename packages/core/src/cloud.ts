@@ -89,6 +89,8 @@ export const COMMAND_ACTIONS = {
   "manager.image": "low",
   "stop.all": "low",
   "access.set": "high",
+  // What a chat prepared for the person, approved or declined from a phone (phone-requests.ts).
+  "request.decide": "high",
   // What the project is made of, collected again from its files (phone-info.ts). It takes nothing but the project.
   "project.refresh": "low",
   // From one computer to another: a chat there begins a task (computers.ts).
