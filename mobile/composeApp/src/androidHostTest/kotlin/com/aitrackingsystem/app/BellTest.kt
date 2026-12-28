@@ -6,10 +6,15 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import com.aitrackingsystem.shared.BoardDoc
+import com.aitrackingsystem.shared.ChatRequest
+import com.aitrackingsystem.shared.ComputerView
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.Need
 import com.aitrackingsystem.shared.Prefs
 import com.aitrackingsystem.shared.ProjectView
+import com.aitrackingsystem.shared.RequestAction
+import com.aitrackingsystem.shared.RequestBy
+import com.aitrackingsystem.shared.ShownRequest
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.Waiting
 import com.aitrackingsystem.shared.WaitingKind
@@ -31,7 +36,7 @@ import kotlin.test.assertTrue
 
 /** What Android is given to show, by its own list of notifications. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [31, 35])
+@Config(sdk = [31, 35], qualifiers = "en")
 class BellTest {
     private val context: Context = RuntimeEnvironment.getApplication()
     private val manager = context.getSystemService(NotificationManager::class.java)
@@ -40,7 +45,8 @@ class BellTest {
         override fun get(key: String) = map[key]
         override fun set(key: String, value: String?) { if (value == null) map.remove(key) else map[key] = value }
     }
-    private val bell = Bell(context, prefs, Settings(prefs), android.R.drawable.star_on) { PendingIntent.getActivity(context, 0, Intent(), PendingIntent.FLAG_IMMUTABLE) }
+    private val taps = java.util.concurrent.CopyOnWriteArrayList<Opening?>()
+    private val bell = Bell(context, prefs, Settings(prefs), android.R.drawable.star_on) { taps += it; PendingIntent.getActivity(context, 0, Intent(), PendingIntent.FLAG_IMMUTABLE) }
     private val locked = MutableStateFlow(false)
 
     private fun state(vararg questions: Int) = UiState(
@@ -98,6 +104,69 @@ class BellTest {
         until("no details") { there().values.none { it.detailed() } }
         assertTrue(there().values.none { n -> n.says().any { "red" in it } }, "${there().mapValues { it.value.says() }}")
         follow.cancelAndJoin()
+    }
+
+    private val folder = ChatRequest("mac", "Mac mini", RequestAction.Folder, 5, ShownRequest("0123456789abcdef", "", "folder", RequestBy("claude-a", "Claude A", "Secret shop"), "Secret shop", folder = "~/Secret/x", why = "Secret reason"))
+    private fun prepared(vararg requests: ChatRequest, questions: IntArray = intArrayOf(), link: Link = Link.Live) =
+        state(*questions).let { s -> s.copy(link = link, computers = listOf(ComputerView("Mac mini", "code", "mac")), projects = listOf(s.projects.single().copy(requests = requests.toList(), requestsRead = setOf("mac")))) }
+
+    /** A request: what it is for whoever unlocked the phone, nothing on the lock screen, and nothing to decide it with. */
+    @Test
+    fun aRequestIsToldWithoutDetailsOnTheLockScreen() = runBlocking<Unit> {
+        val key = "p/req/mac/${folder.id}"
+        val states = MutableStateFlow(prepared())
+        val follow = CoroutineScope(Dispatchers.Default).launch { bell.follow(states, { false }, locked, false) }
+        states.value = prepared(folder)
+        until("the request") { there().keys == setOf(key) }
+        val n = there().getValue(key)
+        assertEquals("Claude A asks for your approval", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals("Secret shop", n.extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+        assertEquals("On Mac mini, make ~/Secret/x the code folder. The project's chats then work there.", n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertTrue(n.says().none { "reason" in it }, "the chat's own words are not told as if they were what is approved")
+        assertEquals(Notification.VISIBILITY_SECRET to null, n.visibility to n.publicVersion)
+        assertTrue(n.actions.isNullOrEmpty(), "nothing is decided from here")
+        assertEquals(Opening("p", request = folder.id), taps.last { it != null })
+        assertEquals("waiting", n.channelId)
+
+        // Locked, with a question beside it: neither says what it is, nor does the one that holds them together.
+        states.value = prepared(folder, questions = intArrayOf(1))
+        until("both") { there().size == 2 }
+        locked.value = true
+        until("no details") { there().values.none { it.detailed() } }
+        assertEquals(listOf("Something waits for you"), there().values.flatMap { it.says() }.distinct())
+        assertEquals(setOf(Notification.VISIBILITY_PUBLIC), there().values.map { it.visibility }.toSet())
+        until("the group") { manager.activeNotifications.any { it.tag == null } }
+        assertEquals(listOf("2 things wait for you"), manager.activeNotifications.filter { it.tag == null }.flatMap { it.notification.says() })
+
+        // Settled on the computer: gone, and the question stays.
+        states.value = prepared(questions = intArrayOf(1))
+        until("only the question") { there().keys == setOf("p/w1") }
+        follow.cancelAndJoin()
+    }
+
+    @Test
+    fun aRequestGoesWhenItIsDecidedOnThePhoneAndIsNotToldTwice() = runBlocking<Unit> {
+        val key = "p/req/mac/${folder.id}"
+        val states = MutableStateFlow(prepared(folder))
+        suspend fun following(then: suspend () -> Unit) {
+            val follow = CoroutineScope(Dispatchers.Default).launch { bell.follow(states, { false }, locked, false) }
+            then()
+            follow.cancelAndJoin()
+        }
+        following { until("the request") { key in there() } }
+        // Swiped away, and the app starts anew: it does not come back. The question that comes says when everything was looked at.
+        manager.cancelAll()
+        states.value = prepared(folder, questions = intArrayOf(1))
+        following {
+            until("the question") { "p/w1" in there() }
+            assertEquals(setOf("p/w1"), there().keys)
+            // Another one, decided here: its computer has not written so yet.
+            val next = folder.copy(shown = folder.shown.copy(id = "1123456789abcdef"))
+            states.value = prepared(folder, next, questions = intArrayOf(1))
+            until("the next one") { there().keys == setOf("p/w1", "p/req/mac/${next.id}") }
+            states.value = states.value.copy(answered = setOf(next.id))
+            until("decided") { there().keys == setOf("p/w1") }
+        }
     }
 
     @Test

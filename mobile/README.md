@@ -73,7 +73,7 @@ What it does now:
   with a command of its own has no such setting. What the chat does now goes on with the old access.
 - **What a chat prepared for you** (opening a project, its code folder, cowork, automatic dispatch, taking it off the list) stands under the eye and on the project's page: who asks, what happens on which
   computer, and what changes in the plan. *Approve* and *Reject* both ask for your fingerprint, and the page before it says the same once more. Without the fingerprint key, or when not all of it can be shown,
-  the card says where to decide. There is no notification for these yet. ([How](../docs/cloud/protocol.md#what-a-chat-prepared))
+  the card says where to decide. With notifications on, you are told of a new one while the app is closed ([below](#notifications)). ([How](../docs/cloud/protocol.md#what-a-chat-prepared))
 - **Project info**, from the same menu: technologies and versions, main folders, workflows with the last results on GitHub, and the test, build and check
   commands, to read only. The date and the computer that collected it stand first. *Update* has the computer that manages the project
   collect it again; no fingerprint is needed. If that does not work the app says why, and the old information stays with its date. No button, and why, when there is
@@ -136,16 +136,17 @@ is written in the code. The shared code has no texts: it says what happened (`No
 On Android, off until you say yes to the app's one question (or in the settings). No Firebase, ntfy or other service: the
 app keeps its own connection to your hub and shows the notifications itself.
 
-- **What you get.** One notification for each thing that waits for you; a tap opens its task. A question is told once, also
-  when the app or the phone started anew in between (`shared/…/Told.kt`; the phone keeps the questions' ids), and not when
-  you have the app open. When it is settled, here or elsewhere, its notification goes; only its own board says so: one of a project that the hub does
-  not name (any more) stays. After a restart of the phone, or an
+- **What you get.** One notification for each thing that waits for you: a chat's question or another task that needs you, and what a chat
+  prepared. A tap opens the task, or the project's page at the request. Nothing can be answered or approved on the notification itself. Each is told once, also
+  when the app or the phone started anew in between (`shared/…/Told.kt`; the phone keeps their ids and nothing of what they say), and not when
+  you have the app open. When it is settled, here or elsewhere, its notification goes; only its own board says so, for a request the computer where it waits: one of a project that the hub does
+  not name (any more) stays. One that opens a project may move to another project's page; it is not told again for that. After a restart of the phone, or an
   update of the app, those that still wait come back without a sound. In the *quiet hours* all come without a sound.
 - **On the lock screen** it says "Something waits for you" and nothing else, whatever the phone's own setting for lock
   screens is: the app rewrites its notifications when the screen goes off, and gives the details back when the phone is
   unlocked (`Bell.kt`). It needs no connection for that; what it has no board for says no details until there is one again.
   One with details is marked so that Android itself keeps it off the lock screen. So when the system has ended the app and nobody is left to
-  rewrite it, the lock screen shows nothing of it, or only how many tasks wait. That is Android's work on a phone that is locked with a PIN, a pattern, a
+  rewrite it, the lock screen shows nothing of it, or only how many things wait. That is Android's work on a phone that is locked with a PIN, a pattern, a
   password, a finger or a face; one without such a lock shows the details to whoever picks it up.
 - **When you take the phone out in the app**, and when you turn notifications off, all of them go. When it was taken out on a
   computer the phone only hears that the hub refuses it, which nobody has signed: the notifications that are there stay and say no

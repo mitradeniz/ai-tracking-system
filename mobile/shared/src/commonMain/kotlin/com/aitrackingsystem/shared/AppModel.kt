@@ -96,6 +96,8 @@ data class ProjectView(
     val infoFrom: String? = null,
     /** What chats prepared for the person, of every computer that has the project open, oldest first. */
     val requests: List<ChatRequest> = emptyList(),
+    /** The computers whose own word on that was read since the app started: only then it is known that something waits no more. */
+    val requestsRead: Set<String> = emptySet(),
 )
 
 /** A hub on this computer, or on the one the emulator runs on: the only ones that need no https. By the whole name, as "localhost.example.com" is somebody else's. */
@@ -116,8 +118,8 @@ enum class Away { Hub, Computer, Refused, /** The hub does not let the phone in,
 /** This phone's clock against the hub's. More than a minute apart, neither takes what the other signs. */
 enum class Clock { Right, Ahead, Behind }
 
-/** A computer this phone believes, and the code that its screen shows. */
-data class ComputerView(val name: String, val code: String)
+/** A computer this phone believes, the code that its screen shows, and its id. */
+data class ComputerView(val name: String, val code: String, val kid: String = "")
 
 /** A message on its way: its new images go to the hub first ("sent" of "images"), then the computer is asked to take it. "confirming": the person is asked first, and nothing is on its way yet. */
 data class Writing(val sent: Int, val images: Int, val asked: Boolean = false, val confirming: Boolean = false)
@@ -274,7 +276,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
 
     private fun hubIdOf(url: String) = url.substringAfter("://").substringBefore("/").substringBefore(":")
 
-    private fun computers() = trust.list().map { ComputerView(it.name, deviceCode(it.jwk)) }
+    private fun computers() = trust.list().map { ComputerView(it.name, deviceCode(it.jwk), it.kid) }
 
     private fun say(notice: Notice, of: Earlier? = null) = _state.update { it.copy(notices = it.notices.with(notice.copy(of = of))) }
 
@@ -857,12 +859,14 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         val doc = board?.let { readBoard(it.body) }
         val computers = trust.list()
         var requests = view.requests.filter { r -> computers.any { it.kid == r.from } }
+        val heard = view.requestsRead.toMutableSet()
         for (c in computers) {
             val name = requestsName(c.kid)
             if (REQUESTS !in names && name !in names) continue
             // Each speaks for itself only.
             val said = tryRead(from, view.id, name)?.takeIf { it.by == c.kid } ?: continue
             requests = requests.filter { it.from != c.kid } + readRequests(said.body, c.kid, c.name)
+            heard += c.kid
         }
         return view.copy(
             // What a computer closed for this project says the id too.
@@ -876,6 +880,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             computerName = board?.let { trust.get(it.by)?.name } ?: view.computerName,
             at = board?.at ?: view.at,
             requests = requests.sortedBy { it.since },
+            requestsRead = heard,
         )
     }
 

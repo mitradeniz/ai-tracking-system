@@ -123,8 +123,8 @@ class TrackerApp : Application() {
 
     private fun opens(it: Opening?): PendingIntent {
         val intent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        // Its address makes it another one than those of the other tasks.
-        if (it != null) intent.setData(Uri.Builder().scheme("aitrack").authority("task").appendPath(it.project).appendPath(it.task).build())
+        // Its address makes it another one than those of the other tasks and requests.
+        if (it != null) intent.setData(Uri.Builder().scheme("aitrack").authority(if (it.request != null) REQUEST else TASK).appendPath(it.project).appendPath(it.request ?: it.task).build())
         return PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
@@ -144,6 +144,10 @@ class TrackerApp : Application() {
         now.value = newModel() to Drafts(drafts.number + 1)
     }
 }
+
+/** What stands in the address of a notification's tap. */
+private const val TASK = "task"
+private const val REQUEST = "request"
 
 class MainActivity : UnlistedActivity() {
     private val app get() = application as TrackerApp
@@ -167,7 +171,10 @@ class MainActivity : UnlistedActivity() {
         openingOf(intent)?.let { opening = it }
     }
 
-    private fun openingOf(intent: Intent): Opening? = intent.data?.takeIf { it.scheme == "aitrack" && it.pathSegments.size == 2 }?.pathSegments?.let { (project, task) -> Opening(project, task) }
+    private fun openingOf(intent: Intent): Opening? = intent.data?.takeIf { it.scheme == "aitrack" && it.pathSegments.size == 2 }?.let { at ->
+        val (project, id) = at.pathSegments
+        if (at.authority == REQUEST) Opening(project, request = id) else Opening(project, task = id)
+    }
 
     override fun onResume() {
         super.onResume()

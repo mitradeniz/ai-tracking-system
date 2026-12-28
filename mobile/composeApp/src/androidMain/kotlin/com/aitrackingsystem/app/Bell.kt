@@ -11,6 +11,7 @@ import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.Prefs
 import com.aitrackingsystem.shared.Told
 import com.aitrackingsystem.shared.UiState
+import com.aitrackingsystem.shared.seenText
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -73,13 +74,14 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
         val mine = Any()
         synchronized(this) { turn = mine }
         var restore = again
+        var late = emptySet<String>()
         combine(states, locked, ::Pair).onCompletion { synchronized(this@Bell) { if (turn === mine) turn = null } }.collect { (state, hidden) ->
             val c = told.next(state, looking())
             // One that the person has swiped away is not written again.
             val all = manager.activeNotifications
             val there = all.filter { it.id == ID }.associate { it.tag to it.notification }
             val several = state.projects.size > 1
-            val n = c.notices(there.keys, hidden, restore)
+            val n = c.notices(there.keys, hidden, restore, late)
             for (key in n.remove) mine.does {
                 manager.cancel(key, ID)
                 written.remove(key)
@@ -88,10 +90,13 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
             for (key in n.cover) mine.cover(key, there.getValue(key))
             for (a in n.write) {
                 val channel = if (a in c.new) (if (settings.quiet?.holds(minuteOfDay()) == true) SILENT else LOUD) else there[a.key]?.channelId ?: SILENT
-                mine.write(a.key, words(a, hidden || c.refused, several), a.key in there) { notification(it, channel, a.waiting.since, open(Opening(a.view.id, a.waiting.task))) }
+                mine.write(a.key, words(a, hidden || c.refused, several), a.key in there) { notification(it, channel, a.since, open(opening(a))) }
             }
             mine.together((there.keys - n.remove + n.write.map { it.key }).size, all.any { it.id == GROUP_ID })
-            if (c.certain) restore = false
+            if (c.certain) {
+                late = if (restore) c.unheard else late intersect c.unheard
+                restore = false
+            }
         }
     }
 
@@ -135,7 +140,7 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
         if (count == 0) return if (there) does { manager.cancel(GROUP_ID) } else Unit
         if (if (there) synchronized(this@Bell) { grouped } == count else count == 1) return
         useLanguage(settings.language)
-        val n = Notification.Builder(context, LOUD).setSmallIcon(icon).setContentTitle(getPluralString(Res.plurals.eye_you, count, count))
+        val n = Notification.Builder(context, LOUD).setSmallIcon(icon).setContentTitle(getPluralString(Res.plurals.notice_several, count, count))
             .setGroup(LOUD).setGroupSummary(true).setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN).setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(open(null)).build()
         does {
@@ -153,9 +158,29 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
         grouped = 0
     }
 
+    private fun opening(a: Asked) = when (a) {
+        is Asked.Question -> Opening(a.view.id, task = a.waiting.task)
+        is Asked.Prepared -> Opening(a.view.id, request = a.request.id)
+    }
+
     private suspend fun words(a: Asked, hidden: Boolean, several: Boolean): Words {
         useLanguage(settings.language)
         if (hidden) return covered()
+        return when (a) {
+            is Asked.Question -> words(a, several)
+            is Asked.Prepared -> words(a)
+        }
+    }
+
+    /** What a chat prepared. It is decided in the app, where all of it is shown; here nothing hangs on it. */
+    private suspend fun words(a: Asked.Prepared): Words {
+        val (what, args) = requestWords(a.request)
+        val text = getString(what, *args.map(::seenText).toTypedArray())
+        val by = a.request.shown.by
+        return Words(getString(Res.string.notice_request, seenText(by.name).ifEmpty { by.chat }), text.take(MAX_TEXT), seenText(a.about), details = true)
+    }
+
+    private suspend fun words(a: Asked.Question, several: Boolean): Words {
         val w = a.waiting
         val who = a.view.board?.chat(w.agent) ?: getString(Res.string.ask_someone)
         val (reason, args) = w.question?.let(::reasonWords) ?: (whatWords(w.kind) to emptyList())
