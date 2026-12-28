@@ -25,6 +25,7 @@ export class Computers {
   private going: Promise<void> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private on = false;
+  private since = 0;
   /** The hub does not know this yet: not asked again before the next connection. */
   private old = false;
   private said = "";
@@ -60,6 +61,7 @@ export class Computers {
   /** Connected (again): what the others said meanwhile, and this one's own, which a hub that started anew does not have. */
   async connected(): Promise<void> {
     this.on = true;
+    this.since = this.now();
     this.old = false;
     this.last = undefined;
     await this.quietly(async () => {
@@ -80,7 +82,7 @@ export class Computers {
     const names = to.map((d) => d.kid).sort().join(" ");
     // Nobody to tell; and nobody was told who should not hear more.
     if (!to.length && !this.last?.to) return;
-    const vitals = await this.look();
+    const vitals: Vitals = { ...(await this.look()), since: this.since };
     const at = this.now();
     // Also when the clock was set back since.
     const again = !this.last || Math.abs(at - this.last.at) >= VITALS_AGAIN_MS;

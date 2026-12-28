@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import { limitsSaid, readVitals, vitalsChanged, type Vitals } from "../src/index.ts";
 
 const GB = 1e9;
-const now: Vitals = { v: 1, app: "0.3.0", cpu: 40, cores: 10, memory: { free: 4 * GB, total: 16 * GB }, disk: { free: 20 * GB, total: 500 * GB }, chats: 2, limits: [] };
+const now: Vitals = { v: 1, app: "0.3.0", since: 1_768_464_000_000, cpu: 40, cores: 10, memory: { free: 4 * GB, total: 16 * GB }, disk: { free: 20 * GB, total: 500 * GB }, chats: 2, limits: [] };
 
 describe("how a computer is doing", () => {
   it("is read field by field: what is missing or wrong is not known, and the rest counts", () => {
     expect(readVitals(JSON.parse(JSON.stringify({ ...now, fill: "---", later: 1 })))).toEqual(now);
     expect(readVitals({ v: 1 })).toEqual({ v: 1 });
-    const wrong = { v: 1, app: "0.3.0\nx", cpu: 101, cores: 0, memory: { free: 2, total: 1 }, disk: { free: -1, total: 5 }, chats: 1.5, limits: [{ cli: "Codex", until: "soon", known: true }] };
+    const wrong = { v: 1, app: "0.3.0\nx", since: -1, cpu: 101, cores: 0, memory: { free: 2, total: 1 }, disk: { free: -1, total: 5 }, chats: 1.5, limits: [{ cli: "Codex", until: "soon", known: true }] };
     expect(readVitals(wrong)).toEqual({ v: 1 });
     expect(readVitals({ ...wrong, chats: 3 })).toEqual({ v: 1, chats: 3 });
     for (const x of [null, 7, "x", [], {}, { v: 2, cpu: 5 }]) expect(readVitals(x)).toBeNull();
