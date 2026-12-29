@@ -27,6 +27,15 @@ export interface ChatsLook {
   folders: Record<string, "write" | "read" | null>;
 }
 
+/** Takes variables from its input, up to an empty line, and then becomes the program. */
+const WITH_VARIABLES = 'while IFS= read -r v && [ -n "$v" ]; do export "$v"; done; exec "$@"';
+
+/** Programs the app itself asks as that user, as git and gh. */
+export interface AskedAs {
+  chats: ChatsUser;
+  look: ChatsLook;
+}
+
 const REPAIR = "Run macos/chats-user/setup.command (docs/chats-user.md)";
 
 /** Who git takes the repository of this folder to belong to; undefined when there is none. */
@@ -60,6 +69,15 @@ export class ChatsUser {
   /** What goes in front of a program and its arguments. It starts in the folder it is started in. */
   get through(): string[] {
     return [this.program, "--"];
+  }
+
+  /**
+   * A program the app itself asks something, in a folder of that user. Its variables go in by its input ("input"): not
+   * among the arguments, where other users of this computer could read them. Nothing else of the person's goes along.
+   */
+  asking(program: string, args: string[], cwd: string, variables: Record<string, string>): { file: string; args: string[]; input: string } {
+    const lines = Object.entries(variables).map(([k, v]) => `${k}=${v.replace(/[\r\n\0].*$/s, "")}\n`);
+    return { file: this.program, args: ["--in", cwd, "--", "/bin/sh", "-c", WITH_VARIABLES, "sh", program, ...args], input: `${lines.join("")}\n` };
   }
 
   /** Asks as that user. Fails with what is wrong, in words for the person. */

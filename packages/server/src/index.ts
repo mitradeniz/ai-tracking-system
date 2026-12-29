@@ -151,8 +151,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const admin = { node: (): CloudNode | null => null, plans: (): CloudNode | null => null, restart: async (): Promise<void> => undefined };
   const cloudFiles = new NodeFiles(path.join(dataDir, "cloud"), options.keychain);
   const cloudAdmin = options.cloud === false ? undefined : new CloudAdmin(dataDir, { node: () => admin.node(), restart: () => admin.restart() }, cloudFiles);
-  const infos = new ProjectInfos(manager, dataDir, options.projectInfo);
-  const readiness = new Readiness(manager, (key) => runs.store.project(key).chats, dataDir, options.ready);
+  const infos = new ProjectInfos(manager, dataDir, { ...options.projectInfo, own: (key) => runs.ownPlaces(key) });
+  const readiness = new Readiness(manager, (key) => runs.store.project(key).chats, dataDir, { ...options.ready, chatsUser: (key) => runs.ownUser(key) });
   const vitalsHere = async (meter: Meter): Promise<Vitals> => ({ v: 1, app: VERSION, ...(await meter.look()), chats: runs.activeTotal(), limits: runs.waitingAccounts() });
   // The screen looks every few seconds, the other computers are told of a minute: each has a meter of its own.
   const shown = new Meter(dataDir);

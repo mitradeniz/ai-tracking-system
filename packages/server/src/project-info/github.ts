@@ -2,12 +2,16 @@
  * The last results on GitHub, of the main branch and of the one the code folder is on. git and gh are asked with commands
  * that only read, without a shell and with a limit in time. gh does not run in the project's folder and gets the
  * repository's name, so nothing in the folder has a say in what it does.
+ *
+ * Where a project's chats have a macOS user of their own (docs/chats-user.md), both are asked as that user: git refuses
+ * the person there, and rightly so. What they say is then the word of a user the chats share.
  */
 
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 import { PROJECT_INFO_LIMITS as L, type BranchRuns, type ProjectInfo, type RunResult, type RunsProblem } from "@aitrack/core";
+import type { AskedAs } from "../runners/chats-user.ts";
 import { which } from "../runners/env.ts";
 import { line } from "./text.ts";
 
@@ -16,8 +20,10 @@ type Runs = ProjectInfo["runs"];
 export interface Programs {
   /** Where to look for git and gh. */
   path: string;
-  /** An empty folder of the app's own, in which gh runs. */
+  /** An empty folder of the app's own, in which gh runs ("/" with "as": that user cannot open the app's). */
   away: string;
+  /** They are asked as the chats' own user, and never as the person. */
+  as?: AskedAs;
   signal: AbortSignal;
   timeout?: number;
 }
@@ -29,24 +35,33 @@ export interface Said {
   code: number | string | undefined;
 }
 
+/** They ask nothing back, and write as little as they can. */
+const QUIETLY = { NO_COLOR: "1", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" };
+
 /** What the person set for themselves stays; what would point git or gh to another place goes. */
 function environment(searchPath: string): NodeJS.ProcessEnv {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:GIT_|GH_(?!TOKEN$|CONFIG_DIR$))/i.test(k)));
-  return { ...env, PATH: searchPath, NO_COLOR: "1", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" };
+  return { ...env, PATH: searchPath, ...QUIETLY };
 }
 
 /** Runs a program without a shell and reads what it says. "more": added to its environment, which other users cannot see, as they can its arguments. */
-export function ask(program: string, args: string[], cwd: string, { path: searchPath, signal, timeout = 15_000 }: Programs, more: Record<string, string> = {}): Promise<Said> {
+export function ask(program: string, args: string[], cwd: string, { path: searchPath, signal, timeout = 15_000, as }: Programs, more: Record<string, string> = {}): Promise<Said> {
+  const there = as?.chats.asking(program, args, cwd, { ...QUIETLY, ...more });
+  // as-chats passes a few variables on by itself: it gets no others to begin with.
+  const env = there ? Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:PATH|LANG|LC_\w+)$/.test(k))) : { ...environment(searchPath), ...more };
   return new Promise((resolve) => {
-    const child = execFile(program, args, { cwd, timeout, signal, killSignal: "SIGKILL", maxBuffer: 2 * 1024 * 1024, encoding: "utf8", env: { ...environment(searchPath), ...more }, windowsHide: true }, (error, out, err) =>
+    const child = execFile(there?.file ?? program, there?.args ?? args, { cwd: there ? "/" : cwd, timeout, signal, killSignal: "SIGKILL", maxBuffer: 2 * 1024 * 1024, encoding: "utf8", env, windowsHide: true }, (error, out, err) =>
       resolve({ ok: !error, out, err, code: error?.code ?? undefined }),
     );
-    child.stdin?.end();
+    // It may be over before it read anything.
+    child.stdin?.on("error", () => undefined);
+    child.stdin?.end(there?.input);
   });
 }
 
-/** A program that is not a part of the project: one lying in its folder is never started. */
-export async function program(name: string, root: string, searchPath: string): Promise<string | null> {
+/** A program that is not a part of the project: one lying in its folder is never started. The chats' own user has its own. */
+export async function program(name: string, root: string, { path: searchPath, as }: Pick<Programs, "path" | "as">): Promise<string | null> {
+  if (as) return as.look.programs[name] ?? null;
   const outside = searchPath.split(path.delimiter).filter((dir) => path.isAbsolute(dir));
   for (const dir of outside) {
     const found = which(name, dir);
@@ -81,7 +96,7 @@ function problemOf({ code, err }: Said): RunsProblem {
 
 export async function readRuns(root: string, isRepository: boolean, programs: Programs): Promise<Runs> {
   const none = (problem: RunsProblem, repo?: string): Runs => ({ ...(repo && { repo }), problem, branches: [] });
-  const git = isRepository ? await program("git", root, programs.path) : null;
+  const git = isRepository ? await program("git", root, programs) : null;
   if (!git) return none("noGit");
   const read = async (...args: string[]) => {
     const said = await ask(git, ["-C", root, ...args], programs.away, { ...programs, timeout: 5000 });
@@ -94,7 +109,7 @@ export async function readRuns(root: string, isRepository: boolean, programs: Pr
   if (remote.host !== "github.com" || !/^[\w.-]+\/[\w.-]+$/.test(remote.repo)) return none("otherHost", repo);
   const current = await read("symbolic-ref", "--quiet", "--short", "HEAD");
 
-  const gh = await program("gh", root, programs.path);
+  const gh = await program("gh", root, programs);
   if (!gh) return none("noGh", repo);
   const about = await ask(gh, ["repo", "view", `github.com/${remote.repo}`, "--json", "defaultBranchRef"], programs.away, programs);
   if (!about.ok) return none(problemOf(about), repo);

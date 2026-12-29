@@ -11,6 +11,7 @@ import path from "node:path";
 import { PROJECT_INFO_LIMITS as L, ProjectInfoSchema, readProjectInfo, type ProjectInfo, type ProjectInfoState, type ProjectPart, type ProjectTech, type UpdateProblem } from "@aitrack/core";
 import type { ProjectManager } from "../manager.ts";
 import { PRIVATE_DIR } from "../private.ts";
+import type { AskedAs, ChatsUser } from "../runners/chats-user.ts";
 import { agentPath } from "../runners/env.ts";
 import { defaultWorkdir } from "../runners/runs.ts";
 import { writePrivateAtomic } from "../store.ts";
@@ -35,6 +36,13 @@ export interface ProjectInfosOptions {
   /** Where git and gh are looked for (tests). */
   path?: () => Promise<string>;
   mostMs?: number;
+  /** The macOS user of a project's chats, where they have one of their own, and the folders they work in: git and gh are asked as that user. */
+  own?: (key: string) => OwnUser | undefined;
+}
+
+export interface OwnUser {
+  chats: ChatsUser;
+  folders: string[];
 }
 
 /** "collected": there is newer information about a project. */
@@ -104,11 +112,11 @@ export class ProjectInfos extends EventEmitter<{ collected: [key: string] }> {
       const away = path.join(this.dataDir, INFO_DIR, "empty");
       await mkdir(away, { recursive: true, mode: PRIVATE_DIR });
       const signal = AbortSignal.any([this.closing.signal, late]);
-      const info = await collectProjectInfo(folder, { path: await (this.options.path ?? agentPath)(), away, signal });
+      const info = await collectProjectInfo(folder, { path: await (this.options.path ?? agentPath)(), away, signal }, this.options.own?.(key));
       signal.throwIfAborted();
-      // What GitHub said of the same repository before stays, with its time, while it cannot be asked.
+      // What GitHub said of the same repository before stays, with its time, while it cannot be asked. With "why" nobody could say which one it is.
       const { runs } = info;
-      if (runs.problem && runs.repo && before?.runs.at && before.runs.repo === runs.repo) info.runs = { ...before.runs, problem: runs.problem };
+      if (runs.problem && before?.runs.at && (runs.why || (runs.repo && before.runs.repo === runs.repo))) info.runs = { ...before.runs, problem: runs.problem, chatsUser: runs.chatsUser, why: runs.why };
       await writePrivateAtomic(this.file(key), JSON.stringify(info) + "\n");
       this.failed.delete(key);
       this.emit("collected", key);
@@ -122,7 +130,10 @@ export class ProjectInfos extends EventEmitter<{ collected: [key: string] }> {
 }
 
 /** Reads a code folder. Throws only when there is nothing to read; a file with a mistake is one of the "problems". */
-export async function collectProjectInfo(folder: string, programs: Programs): Promise<ProjectInfo> {
+export async function collectProjectInfo(folder: string, programs: Programs, own?: OwnUser): Promise<ProjectInfo> {
+  // The code folder may still be the person's own clone, while the chats work in one of theirs: that one counts then.
+  const there = own && (await askedThere(own.chats, own.folders.includes(folder) ? [...new Set([folder, ...own.folders])] : [...own.folders, folder]));
+  if (there?.folder) folder = there.folder;
   const files = await ProjectFiles.at(folder, programs.signal).catch(() => {
     throw new CannotUpdate("noFolder");
   });
@@ -144,7 +155,10 @@ export async function collectProjectInfo(folder: string, programs: Programs): Pr
     if (about) [s.about, s.aboutFrom] = [about, from];
   }
   const ci = await readCi(files, root);
-  const runs = await readRuns(files.root, await files.isRepository(""), programs);
+  const repository = await files.isRepository("");
+  // Where the chats' user cannot be asked, it is said, and nobody else is asked in its place.
+  const runs: ProjectInfo["runs"] = there?.why ? { problem: "failed", why: there.why, branches: [] } : await readRuns(files.root, repository, { ...programs, ...(there?.as && { away: "/", as: there.as }) });
+  if (there) runs.chatsUser = true;
   programs.signal.throwIfAborted();
 
   const { about, aboutFrom } = said.get("")!;
@@ -153,6 +167,18 @@ export async function collectProjectInfo(folder: string, programs: Programs): Pr
   const parts = partsOf(folders, said);
   if (tech.length > L.tech || parts.length > L.parts || commands.length > L.commands || files.problems.length > L.problems) files.more = true;
   return ProjectInfoSchema.parse({ v: 1, at: new Date().toISOString(), about, aboutFrom, tech, parts, commands, ci, runs, problems: files.problems, ...(files.more && { more: true }) });
+}
+
+/** The first of these folders that the chats' own user can be asked about, or why there is none. */
+async function askedThere(chats: ChatsUser, folders: string[]): Promise<{ folder?: string; as?: AskedAs; why?: string }> {
+  try {
+    const look = await chats.look(["git", "gh"], folders);
+    const wrong = folders.map((f) => chats.refuses(f, look.folders[f], false));
+    const at = wrong.indexOf(undefined);
+    return at < 0 ? { why: wrong[0]!.slice(0, 2000) } : { folder: folders[at]!, as: { chats, look } };
+  } catch (e) {
+    return { why: (e as Error).message.slice(0, 2000) };
+  }
 }
 
 /** Each technology once, with the versions and files it stands in; what stands in most files first. */

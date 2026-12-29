@@ -13,6 +13,7 @@ import type { Here } from "../cloud/here.ts";
 import type { Wish } from "../cloud/offers.ts";
 import { NotTakenError } from "../cloud/tasks.ts";
 import { chatTokenEnv, HttpError, type ChatFiles, type ProjectManager } from "../manager.ts";
+import { ask, type Programs } from "../project-info/github.ts";
 import { ChatsUser, type ChatsLook } from "./chats-user.ts";
 import { agentPath, claudeHasAutoMode, codexHasProfiles, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
@@ -677,6 +678,25 @@ export class RunManager extends EventEmitter {
   /** Starts chats as a macOS user of their own, for the projects that have it on. */
   chatsUser: ChatsUser;
 
+  /** The macOS user of this project's chats, when it is one of their own. */
+  ownUser(key: string): ChatsUser | undefined {
+    return this.store.project(key).chatsUser ? this.chatsUser : undefined;
+  }
+
+  /** The same with the folders its chats work in. */
+  ownPlaces(key: string): { chats: ChatsUser; folders: string[] } | undefined {
+    const chats = this.ownUser(key);
+    return chats && { chats, folders: this.chatPlaces(key) };
+  }
+
+  /** The folders this project's chats work in; without a chat its code folder. */
+  private chatPlaces(key: string): string[] {
+    const { filePath, project } = this.manager.context(key);
+    const base = defaultWorkdir(filePath, project.settings.repoPath);
+    const runners = Object.values(this.store.project(key).chats).filter((r) => r.provider !== "manual");
+    return [...new Set(runners.length ? runners.map((r) => r.workdir || base) : [base])];
+  }
+
   /** What the chats of this project report with: a user of their own cannot open the person's data folder. */
   private chatFiles(key: string): ChatFiles | undefined {
     const { chats } = this.manager;
@@ -694,7 +714,7 @@ export class RunManager extends EventEmitter {
    * conversation. It is turned on only when that user is there and can use the folder of every chat.
    */
   async setChatsUser(key: string, on: boolean): Promise<PublicRunners> {
-    const ctx = this.manager.context(key);
+    this.manager.context(key);
     const atWork = () => {
       if ([...this.runs.values()].some((r) => r.key === key && r.state === "running") || this.terminals.list().some((w) => w.key === key && this.terminals.alive(w))) {
         throw new HttpError(409, "A chat of this project works, or its Terminal window is open. Stop it first, then change this.");
@@ -702,9 +722,7 @@ export class RunManager extends EventEmitter {
     };
     atWork();
     if (on) {
-      const chats = Object.entries(this.store.project(key).chats).filter(([, r]) => r.provider !== "manual");
-      const base = defaultWorkdir(ctx.filePath, ctx.project.settings.repoPath);
-      const folders = [...new Set(chats.length ? chats.map(([, r]) => r.workdir || base) : [base])];
+      const folders = this.chatPlaces(key);
       const look = await this.chatsUser.look([], folders);
       const wrong = folders.map((dir) => this.chatsUser.refuses(dir, look.folders[dir])).find((why) => why !== undefined);
       if (wrong) throw new HttpError(409, wrong);
@@ -884,6 +902,12 @@ export class RunManager extends EventEmitter {
     const ctx = this.manager.context(key);
     const dir = defaultWorkdir(ctx.filePath, ctx.project.settings.repoPath);
     if (isDir(dir)) return { path: dir, created: false, git: false };
+    const own = this.ownUser(key);
+    if (own) {
+      const git = await this.makeFolderAs(own, dir);
+      this.emit("runners", { key });
+      return { path: dir, created: true, git };
+    }
     try {
       await mkdir(dir, { recursive: true });
     } catch (e) {
@@ -900,6 +924,20 @@ export class RunManager extends EventEmitter {
     }
     this.emit("runners", { key });
     return { path: dir, created: true, git };
+  }
+
+  /** The same as the chats' own user: a repository the person made would be the person's, and git would refuse the chats in it. */
+  private async makeFolderAs(own: ChatsUser, dir: string): Promise<boolean> {
+    let parent = path.dirname(dir);
+    while (!isDir(parent)) parent = path.dirname(parent);
+    const look = await own.look(["git"], [parent]);
+    const why = own.refuses(parent, look.folders[parent]);
+    if (why) throw new HttpError(409, why);
+    const programs: Programs = { path: "", away: "/", signal: AbortSignal.timeout(30_000), as: { chats: own, look } };
+    const made = await ask("/bin/mkdir", ["-p", "--", dir], parent, programs);
+    if (!made.ok) throw new HttpError(409, `The folder could not be created: ${clip(made.err, 300)}`);
+    const git = gitRoot(dir) ? null : look.programs.git;
+    return git ? (await ask(git, ["init", "-q"], dir, programs)).ok : false;
   }
 
   private summary(r: Run): RunSummary {
