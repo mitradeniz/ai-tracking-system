@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.shared.BigMemory
 import com.aitrackingsystem.shared.ChatRules
+import com.aitrackingsystem.shared.Biometry
 import com.aitrackingsystem.shared.Confirm
 import com.aitrackingsystem.shared.DeviceSigner
 import com.aitrackingsystem.shared.Envelope
@@ -30,15 +31,20 @@ import com.aitrackingsystem.shared.FakeVaultHub
 import com.aitrackingsystem.shared.FakeVaultService
 import com.aitrackingsystem.shared.FillPlace
 import com.aitrackingsystem.shared.Filled
+import com.aitrackingsystem.shared.FreshKit
 import com.aitrackingsystem.shared.Hub
 import com.aitrackingsystem.shared.JcaCrypto
 import com.aitrackingsystem.shared.KeyGone
+import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.LooseKey
 import com.aitrackingsystem.shared.NoticeException
+import com.aitrackingsystem.shared.Phone
+import com.aitrackingsystem.shared.Prefs
 import com.aitrackingsystem.shared.Protocol
 import com.aitrackingsystem.shared.Say
 import com.aitrackingsystem.shared.Sealer
 import com.aitrackingsystem.shared.SecretKind
+import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.TakenIn
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.VaultAble
@@ -353,9 +359,8 @@ class VaultScreenTest {
         assertTrue(s.texts().none { it.startsWith("You tried the recovery page last on") })
     }
 
-    /** The hub took a recovery and its answer got lost: "Set up a vault" says why it does not, and leads to the page. */
-    @Test
-    fun aRecoveryThatWasNotFinishedLeadsToThePage() {
+    /** The hub took a recovery and its answer got lost: the page and words that go on with it. */
+    private fun unfinished(): FreshKit {
         ready()
         assertTrue(runBlocking { model.newKit() })
         val kit = assertNotNull(model.view.value.fresh)
@@ -370,6 +375,13 @@ class VaultScreenTest {
             model.dropKit()
             model.dismissProblem()
         }
+        return kit
+    }
+
+    /** "Set up a vault" says why it does not, and leads to the page. */
+    @Test
+    fun aRecoveryThatWasNotFinishedLeadsToThePage() {
+        unfinished()
         val s = screen()
         s.waitFor("says that it was not finished") { s.texts().any { it.startsWith("A recovery on this phone was not finished") } }
         s.shot("unsure")
@@ -377,6 +389,159 @@ class VaultScreenTest {
         s.waitFor("why not") { s.texts().any { it.startsWith("No new vault was set up: this phone is already in one") } && "The six words" in s.texts() }
         s.shot("there")
         assertEquals(VaultPages.Page.Kit, pages.page)
+    }
+
+    /** The settings with this vault; what was pressed there stands in "went". */
+    private val went = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private fun settings(state: UiState = UiState(stage = UiState.Stage.Ready, link = Link.Live, name = "Phone"), vault: VaultModel? = model, large: Boolean = false, told: Boolean = true): Screen {
+        val phone = java.lang.reflect.Proxy.newProxyInstance(Phone::class.java.classLoader, arrayOf(Phone::class.java)) { self, m, args ->
+            when (m.name) { "getVault" -> vault; "leave" -> (told || args[0] == true).also { went += if (args[0] == true) "removed here" else "removed" }; "watchPresence" -> Unit; "equals" -> self === args[0]; "hashCode" -> 1; "toString" -> "a phone"; else -> error(m.name) }
+        } as Phone
+        val kept = Settings(object : Prefs {
+            override fun get(key: String): String? = null
+            override fun set(key: String, value: String?) = Unit
+        })
+        return Screen(Look.Holo) {
+            val here = @Composable { SettingsScreen(state, phone, kept, onLeft = { went += "left" }, alerts = null, keys = null, vault = { went += "to the vault" }) {} }
+            Box(Modifier.fillMaxSize().background(Look.current.colors.bg)) { if (large) Large(here) else here() }
+        }
+    }
+    private fun Screen.off(name: String) = SemanticsProperties.Disabled in button(name).config
+
+    @Test
+    fun withoutAVaultTakingThePhoneOutIsAskedAsBefore() {
+        runBlocking { withTimeout(10_000) { model.view.first { it.stage == VaultView.Stage.None } } }
+        val (none, empty) = listOf(null, model).map { v -> settings(vault = v).run { touch("Remove this phone"); await("Yes, remove it"); assertFalse(off("Yes, remove it")); texts() } }
+        assertEquals(none, empty)
+        assertTrue(none.none { "vault" in it.lowercase() }, "$none")
+    }
+
+    @Test
+    fun takingThePhoneOutSaysThatItsVaultGoesAndHowItComesBack() {
+        ready()
+        val s = settings()
+        s.touch("Remove this phone")
+        s.waitFor("what goes") { s.texts().any { it.startsWith("The vault goes from this phone too, with its keys. To get it back you need its recovery page and the words.") } }
+        s.shot("loss-copy")
+        assertTrue("Finish the recovery" !in s.texts())
+        s.touch("Yes, remove it")
+        s.waitFor("gone") { "left" in went }
+        assertEquals(listOf("removed", "left"), went.toList())
+    }
+
+    @Test
+    fun aPageThatWasNotTriedIsToBeTriedFirst() {
+        ready()
+        assertTrue(runBlocking { model.newKit() })
+        model.kitSaved()
+        val s = settings()
+        s.touch("Remove this phone")
+        s.waitFor("what goes") { s.texts().any { it.endsWith("If you do not have that page, the keys on this phone may be the only ones. Try it first, or make a new one.") } }
+        s.shot("loss-untried")
+        assertTrue(s.off("Yes, remove it"))
+        s.touch("Try the recovery page")
+        assertEquals(listOf("to the vault"), went.toList())
+        // Where the hub does not take the phone, neither can be done.
+        settings(UiState(stage = UiState.Stage.Ready, link = Link.Refused, name = "Phone")).run {
+            touch("Remove this phone")
+            waitFor("another phone") { texts().any { it.endsWith("Delete nothing before the page and the words opened the vault on another phone.") } }
+            assertTrue("Try the recovery page" !in texts())
+        }
+    }
+
+    /** These may be the only keys: it is said, the way to finish it is there, and only who knows it takes the phone out. */
+    @Test
+    fun anUnfinishedRecoveryIsFinishedBeforeThePhoneIsTakenOut() {
+        val kit = unfinished()
+        val s = settings()
+        s.touch("Remove this phone")
+        s.waitFor("the warning") { s.texts().any { it.startsWith("A recovery of the vault on this phone was not finished. The keys on this phone may be the only ones") && it.endsWith("Finish the recovery first, with the same page and the same words.") } }
+        s.shot("loss-only")
+        assertTrue(s.off("Yes, remove it"))
+        s.touch("Finish the recovery")
+        assertEquals(listOf("to the vault"), went.toList())
+        // Whoever goes back keeps the keys, and the same page opens the vault.
+        s.touch("Cancel")
+        s.waitFor("closed") { "Yes, remove it" !in s.texts() }
+        assertTrue(model.view.value.unsure)
+        runBlocking {
+            assertTrue(model.openKit(kit.text, kit.words), "${model.view.value.problem}")
+            assertTrue(model.recover(emptySet()), "${model.view.value.problem}")
+        }
+        assertFalse(model.view.value.unsure)
+        assertTrue(model.view.value.items.any { it.text.title == "Example shop" })
+    }
+
+    @Test
+    fun whoKnowsItTakesThePhoneOutAllTheSame() {
+        unfinished()
+        val s = settings()
+        s.touch("Remove this phone")
+        s.await("Yes, remove it")
+        s.touch("I know that nobody may be able to open the vault again.")
+        s.waitFor("free") { !s.off("Yes, remove it") }
+        s.touch("Yes, remove it")
+        s.waitFor("gone") { "left" in went }
+    }
+
+    /** The hub could not be told: before the phone is deleted here alone, the same stands there. */
+    @Test
+    fun theWarningStaysWhenTheHubCannotBeTold() {
+        unfinished()
+        val s = settings(told = false)
+        s.touch("Remove this phone")
+        s.await("Yes, remove it")
+        s.touch("I know that nobody may be able to open the vault again.")
+        s.waitFor("free") { !s.off("Yes, remove it") }
+        s.touch("Yes, remove it")
+        s.waitFor("not told") { "Yes, remove it" !in s.texts() && "Cancel" in s.texts() }
+        assertEquals(listOf("removed"), went.toList())
+        assertTrue(s.texts().any { "The keys on this phone may be the only ones" in it })
+        assertTrue("Finish the recovery" in s.texts())
+        assertTrue(model.view.value.unsure)
+    }
+
+    /** The hub took the phone out: the recovery cannot be finished on it, so it does not lead there. */
+    @Test
+    fun onAPhoneThatTheHubRefusesItSaysToTryThePageElsewhereFirst() {
+        unfinished()
+        val s = settings(UiState(stage = UiState.Stage.Ready, link = Link.Refused, name = "Phone"))
+        s.touch("Remove this phone")
+        s.waitFor("the warning") { s.texts().any { "Delete nothing before the page and the words opened the vault on another phone." in it } }
+        s.shot("loss-refused")
+        assertTrue("Finish the recovery" !in s.texts())
+        assertTrue(s.off("Yes, remove it"))
+    }
+
+    /** The key that signs is half of what opens it: turning that off alone does the same. */
+    @Test
+    fun turningTheSigningKeyOffSaysWhatItDoesToTheVault() {
+        val on = UiState(stage = UiState.Stage.Ready, link = Link.Live, name = "Phone", strong = StrongView(StrongView.Stage.On, Biometry.Ready))
+        ready()
+        settings(on).run {
+            touch("Turn off the fingerprint key")
+            waitFor("the vault") { texts().any { "Without this key the vault on this phone does not open any more." in it } }
+        }
+    }
+
+    @Test
+    fun turningTheSigningKeyOffDuringAnUnfinishedRecoveryWarns() {
+        unfinished()
+        settings(UiState(stage = UiState.Stage.Ready, link = Link.Live, name = "Phone", strong = StrongView(StrongView.Stage.On, Biometry.Ready))).run {
+            touch("Turn off the fingerprint key")
+            waitFor("the warning") { texts().any { "The keys on this phone may be the only ones" in it } }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "tr-w390dp-h2400dp-mdpi")
+    fun theWarningFitsInTurkishAndLarge() {
+        unfinished()
+        val s = settings(large = true)
+        s.touch("Bu telefonu kaldır")
+        s.waitFor("the warning") { s.texts().any { it.startsWith("Bu telefonda kasanın kurtarması yarım kaldı.") } }
+        s.shot("loss-tr-large")
+        assertTrue("Kurtarmayı bitir" in s.texts())
     }
 
     /** Another phone may have made it: this one is not kept from its passwords meanwhile. */

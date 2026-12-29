@@ -6,7 +6,7 @@ the vault in the phone app for Android and iPhone (`mobile/shared`: `VaultModel.
 The Mac's service is written too, in its own repository, and was tried from end to end with a trial phone and made-up keys, [not installed yet](#what-the-services-first-version-does).
 It says what the vault protects from, what is stored and sent, and who may do what. What was decided by the owner is marked *decided*; what the trial of the phones' keys showed, and what
 was not tried, stands [at the end](#what-the-key-trial-showed). Until an independent person who knows Rust and cryptography has reviewed the finished parts, the vault takes made-up secrets only, and the app says so on the screen.
-The same holds until the chats' own macOS user was [tried on a real Mac](../chats-user.md#state), which the owner put off on 2026-12-29.
+The chats' own macOS user was [tried on a real Mac](../chats-user.md#state) on 2026-12-29: the person's files are closed to it. The review is still to come.
 
 - [What it is](#what-it-is) · [Threat model](#threat-model) · [Members and keys](#members-and-keys) · [What is stored](#what-is-stored)
 - [Two phones write](#two-phones-write) · [Phones come and go](#phones-come-and-go) · [Recovery](#recovery)
@@ -744,6 +744,27 @@ Kasa 5 (ATS-82), 2026-12-29. In the app for Android and iPhone: set up, add, fin
 page's screen. If the hub cannot be reached and a recovery was sent, or there are keys without a vault, nothing is set up either. Without keys nothing can be lost, and a first vault needs no hub. Whoever has lost page and words by then cannot open that vault any more; with a new signing key (Settings) a new
 one can be set up. A hub that lies can only keep the person from a new vault with this, or say that a recovery never arrived.
 
+**Taking the phone out ends its vault** (ATS-82-F1-F1). *Remove this phone* deletes the vault's copy and keys here, together with the pairing: a key that signs is let in once and never again. The question before it says so.
+
+- **A vault whose page was tried**: it goes from this phone, and page and words bring it back. Changes that the hub does not have yet are counted: they are lost.
+- **The newest page was not tried**: the keys here may be the only ones as well, when the person does not have that page. *Try the recovery page* leads there, and to a new one. This is also where a recovery ends whose answer got lost on a phone that still had its old copy: tried on an emulator, the app then finds by itself that it is in, but its new page was never shown.
+- **A recovery was not finished**: the keys here may be the only ones. Shown in a test: after the pairing went, page and words opened that vault nowhere any more (the hub had taken the recovery, so the page was used up). *Finish the recovery* leads to the page and the words. In both cases who removes the phone all the same ticks first that nobody may be able to open the vault again.
+- **No vault**: the question is as it was.
+
+The other ways out:
+
+| What happens | The vault on this phone |
+|---|---|
+| The hub, a computer or another phone takes this phone out; or the device that let it in is taken out, and this phone with it | copy and keys stay, but the hub gives this phone nothing more, and a recovery cannot be finished on it. The app deletes nothing by itself. Only *Remove this phone* does. When the keys here may be the only ones, it then says to open the vault with page and words on another phone first |
+| The hub cannot be told | nothing goes, until the person deletes it *on this phone only*; the same words stand there |
+| The key that signs is turned off, or taken out by somebody else | the copy stays, but does not open any more, also not with a new key: page and words are needed. A recovery that was not finished is lost with it. Turning it off here says both before |
+| A new fingerprint or face, or all removed | the system ends the keys. The app cannot ask before, and says it afterwards |
+| The app is deleted, or its data | all goes. The app cannot say anything before (iOS keeps the keys, the app deletes them at its next start) |
+
+Keys that were left without a vault count as a recovery that was not finished, too: they come from nothing else.
+
+Tried on an Android emulator with a trial hub and made-up data: no vault, a vault, a page not tried, a recovery whose answer was thrown away (*Finish the recovery*, and the same page opened the vault), and a phone taken out at the computer, there removed knowingly. On an iPhone simulator: the page not tried, and the recovery whose answer was thrown away, finished with the same page. Not tried: a real phone, a screen reader, and, outside a test, removing the phone while the hub cannot be told.
+
 **When the page was used** the start screen and the vault say so in red, until the person says that it was them. On Android a notification comes too, also while the app is closed: *Your vault's recovery page was used*, and when. It names nothing of what is in the vault; on the lock screen it says *Something waits for you*, like all others. A tap
 opens the app. It rings once for each use, in the quiet hours without a sound. **It does not come** when notifications are off in the app; when the phone was not connected and was taken out before it was again, as the hub then gives it nothing of the vault any more (the vault's screen says that); and when the hub keeps it to
 itself. **On the iPhone there is no notification**: the app has no connection while it is closed, and push needs a paid Apple account (A7). There it is said when the app is opened.
@@ -789,7 +810,7 @@ Decided before: the service is in its own repository, under Apache-2.0; hub, pho
 | Kasa 4 (ATS-81) | hub, record types, `protocol/vectors/vault.json` in Go, TypeScript and Kotlin; kind `vault` | [What is stored](#what-is-stored), [The hub](#the-hub). Done |
 | Kasa 5 (ATS-82) | the phone's vault and recovery; closing and signing in `Vault.kt` | everything but the service. Built, [with what is left out](#what-the-phones-first-version-does); **not tried on real phones** |
 | Kasa 6 (ATS-83) | filling in on the phone, taking in a CSV | exact match of address or app. Built: [Android fills in, the iPhone copies](#filling-in-on-the-phone); [the file](#taking-in-another-password-managers-file) on both |
-| Kasa 7 (ATS-84) | chats as a macOS user of their own | before the service. Built, [off unless turned on](../chats-user.md); **not tried on a real Mac**, and no real secret before that |
+| Kasa 7 (ATS-84) | chats as a macOS user of their own | before the service. Built, [off unless turned on](../chats-user.md); [tried on a real Mac](../chats-user.md#state) with the example project |
 | Kasa 8 (ATS-85) | the service, in its own repository | [A chat uses a secret](#a-chat-uses-a-secret); passes the same `vault.json` in Rust. Written and [tried with a trial phone](#what-the-services-first-version-does); not installed yet |
 | Kasa 9 (ATS-86) | approving on the phone, letting the service in there, writing the card, the state on the desktop | [Messages](#messages) with the card, [States](#states). Built: [on the phone](#on-the-phone-that-approves); **not tried on real phones** |
 | Kasa 10 (ATS-87) | filling in the Mac's browser | [its messages](#filling-in-the-macs-browser). Extension, service and the phone's screens are written and were tried together; the installation is missing, **not tried on real phones** |
