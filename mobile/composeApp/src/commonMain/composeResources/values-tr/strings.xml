@@ -729,6 +729,10 @@
     <string name="vault_to_settings">Ayarlara git</string>
     <string name="vault_out">Bu telefon artık kasada değil. Anahtarları bitti ya da başka bir telefon onu çıkardı.</string>
     <string name="vault_anew_text">Yeni kasa boş başlar. Eskisinin bu telefondaki kopyası gider; kurtarma sayfası hub'dakini yine açar.</string>
+    <string name="vault_unsure">Bu telefondaki kurtarma bitmedi. Aynı sayfayı aynı kelimelerle aç: kaldığı yerden sürer.</string>
+    <string name="vault_try_due">Kurtarma sayfasını en son şu tarihte denedin: %1$s. Sayfa ve kelimeler hâlâ sende mi, emin olmak için yeniden dene.</string>
+    <string name="vault_notice">Kasanın kurtarma sayfası kullanıldı</string>
+    <string name="vault_notice_text">Başka bir telefon kasayı onunla açtı (%1$s). Bu sen değilsen uygulamayı hemen aç.</string>
     <string name="vault_locked">Kasa kilitli</string>
     <string name="vault_locked_count">İçindeki kayıt: %1$d</string>
     <string name="vault_unlock">Kilidi aç</string>
@@ -903,6 +907,8 @@
     <string name="say_vault_broken">Kasada bir şey uymuyor, açılmadı. Hiçbir şey değişmedi.</string>
     <string name="say_vault_not_kept">Telefon kaydedemedi. Belleği dolu olabilir mi? Hiçbir şey değişmedi.</string>
     <string name="say_vault_words_gone">Ekrana bir süre dokunulmadığı için altı kelime kaldırıldı. Kelimeler ve sayfa sende yoksa yeni sayfa oluştur.</string>
+    <string name="say_vault_there">Yeni kasa kurulmadı: bu telefon hub'da zaten bir kasanın içinde. Kurtarma oraya ulaşmış, yalnız cevabı kaybolmuş; yeni kasa onun anahtarlarını silerdi. Aynı sayfa ve kelimelerle aç. Onlar artık sende yoksa içindeki gizli bilgiler kayıp: ayarlardan imza anahtarını kapatıp yenisini oluştur, sonra yeni kasa kurabilirsin.</string>
+    <string name="say_vault_unsure">Yeni kasa kurulmadı: bu telefondan bir kurtarma gönderildi, ulaşıp ulaşmadığını yalnız hub biliyor. Yeni kasa, eskisinin tek anahtarlarını silebilirdi. Hub'a ulaşılınca aynı sayfayı aynı kelimelerle aç.</string>
     <string name="say_vault_too_long">Tek kayıt için fazla uzun. Notu kısalt.</string>
     <string name="say_vault_no_kit">Bu dosya kurtarma sayfası değil.</string>
     <string name="say_vault_wrong_words">Sayfa bu kelimelerle açılmıyor. Sıralarına ve yazılışlarına bak.</string>

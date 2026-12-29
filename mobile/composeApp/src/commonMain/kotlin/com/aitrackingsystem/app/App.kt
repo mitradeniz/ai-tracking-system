@@ -386,6 +386,8 @@ internal fun noticeText(say: Say) = when (say) {
     Say.VaultBroken -> Res.string.say_vault_broken
     Say.VaultNotKept -> Res.string.say_vault_not_kept
     Say.VaultWordsGone -> Res.string.say_vault_words_gone
+    Say.VaultThere -> Res.string.say_vault_there
+    Say.VaultUnsure -> Res.string.say_vault_unsure
     Say.VaultTooLong -> Res.string.say_vault_too_long
     Say.VaultNoKit -> Res.string.say_vault_no_kit
     Say.VaultWrongWords -> Res.string.say_vault_wrong_words

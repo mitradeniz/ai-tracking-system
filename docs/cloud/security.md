@@ -453,6 +453,7 @@ was not tried either: no phone in use is changed for that.
   refuses. The phone keeps no request over a restart, only the ids of those it has told you of.
 - **A notification tells of a request and decides nothing.** It has no buttons; a tap opens the project's page, where the fingerprint is asked for as always. On the lock screen it says that something waits, and nothing of
   the project, the chat, the folder or the request ([how](../../mobile/README.md#notifications)). The hub can hold back the news of a request, or of its end, but cannot make one up.
+- **A notification that the vault's recovery page was used** is the hub's word: it can keep it to itself or make one up. It names no item, and on the lock screen says that something waits ([when it does not come](vault.md#what-the-phones-first-version-does)).
 - **A phone that was taken over** may show one thing and have another one signed. The computer notices only a request that does not wait. That is the limit of every signature on the phone, [as with access](#changing-a-chats-access-from-the-phone).
 - **A chat's reason is a chat's word.** The card says so, and the page before the fingerprint leaves it out: there stands what will happen, on which computer, and who asks.
 - **A folder's whole path** goes to the trusted devices with it, closed for the hub.

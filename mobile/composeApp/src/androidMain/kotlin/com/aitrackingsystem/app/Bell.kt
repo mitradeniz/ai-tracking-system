@@ -11,10 +11,13 @@ import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.Prefs
 import com.aitrackingsystem.shared.Told
 import com.aitrackingsystem.shared.UiState
+import com.aitrackingsystem.shared.VaultView
 import com.aitrackingsystem.shared.seenText
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onCompletion
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
@@ -100,6 +103,35 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
         }
     }
 
+    /**
+     * Tells that somebody opened the vault with its recovery page, for as long as it runs: once for each time, and until the person says in
+     * the app that they know. It names nothing that is in the vault; on the lock screen it says no more than the others. "looking", "again": as
+     * for "follow". With a number of its own, as it is no project's: "follow" does not touch it.
+     */
+    suspend fun vault(views: Flow<VaultView>, looking: () -> Boolean, locked: StateFlow<Boolean>, again: Boolean) {
+        var restore = again
+        // While the vault is still being read from the disk nothing is known of it.
+        combine(views.filter { it.stage != VaultView.Stage.Loading }, locked) { v, hidden -> v.kitUsed to hidden }.distinctUntilChanged().collect { (at, hidden) ->
+            if (at == null) {
+                manager.cancel(VAULT, VAULT_ID)
+                prefs.set(TOLD_KIT, null)
+                return@collect
+            }
+            val there = manager.activeNotifications.find { it.id == VAULT_ID }?.notification
+            val new = prefs.get(TOLD_KIT) != at.toString()
+            prefs.set(TOLD_KIT, at.toString())
+            // Told before and swiped away, or the app is in front, where it stands in red.
+            if (if (new) looking() else there == null && !restore) return@collect
+            restore = false
+            val channel = if (new) (if (settings.quiet?.holds(minuteOfDay()) == true) SILENT else LOUD) else there?.channelId ?: SILENT
+            // One from before would keep the next from making a sound.
+            if (new && there != null) manager.cancel(VAULT, VAULT_ID)
+            channels()
+            val words = if (hidden) covered() else Words(getString(Res.string.vault_notice), getString(Res.string.vault_notice_text, clockText(at)), null, details = true)
+            manager.notify(VAULT, VAULT_ID, notification(words, channel, at, open(null), VAULT))
+        }
+    }
+
     /** Takes the details out of one that is there. */
     private suspend fun Any.cover(key: String, old: Notification) =
         write(key, covered(), true) { notification(it, old.channelId, old.`when`, old.contentIntent) }
@@ -116,6 +148,7 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
         }
         useLanguage(settings.language)
         for (n in manager.activeNotifications) if (n.id == ID) mine.cover(n.tag, n.notification)
+        else if (n.id == VAULT_ID) manager.notify(VAULT, VAULT_ID, notification(covered(), n.notification.channelId, n.notification.`when`, n.notification.contentIntent, VAULT))
         synchronized(this) { if (turn === mine) turn = null }
     }
 
@@ -154,6 +187,7 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
         turn = null
         for (n in manager.activeNotifications) if (n.id == ID) manager.cancel(n.tag, ID)
         manager.cancel(GROUP_ID)
+        manager.cancel(VAULT, VAULT_ID)
         written.clear()
         grouped = 0
     }
@@ -194,14 +228,14 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
      * One with details is not for the lock screen at all, and Android itself sees to that. So it is not read there either when the
      * phone is locked and nobody is left to put the one without details in its place: the system may have ended the app.
      */
-    private fun notification(words: Words, channel: String, since: Long, tap: PendingIntent): Notification =
+    private fun notification(words: Words, channel: String, since: Long, tap: PendingIntent, group: String = LOUD): Notification =
         Notification.Builder(context, channel)
             .setSmallIcon(icon)
             .setContentTitle(words.title).setContentText(words.text).setSubText(words.project)
             .setStyle(words.text?.let { Notification.BigTextStyle().bigText(it) })
             .setWhen(since).setShowWhen(true)
             .setCategory(Notification.CATEGORY_REMINDER)
-            .setGroup(LOUD).setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+            .setGroup(group).setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
             .setVisibility(if (words.details) Notification.VISIBILITY_SECRET else Notification.VISIBILITY_PUBLIC)
             .setContentIntent(tap)
             .setAutoCancel(true).setOnlyAlertOnce(true)
@@ -214,6 +248,9 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
         const val WATCH_ID = 1
         private const val ID = 2
         private const val GROUP_ID = 3
+        private const val VAULT_ID = 4
+        private const val VAULT = "vault"
+        private const val TOLD_KIT = "told.kit"
         private const val LOUD = "waiting"
         private const val SILENT = "waiting-quiet"
         private const val WATCH = "watch"

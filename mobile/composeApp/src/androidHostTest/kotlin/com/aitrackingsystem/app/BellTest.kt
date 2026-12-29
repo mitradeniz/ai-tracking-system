@@ -16,6 +16,10 @@ import com.aitrackingsystem.shared.RequestAction
 import com.aitrackingsystem.shared.RequestBy
 import com.aitrackingsystem.shared.ShownRequest
 import com.aitrackingsystem.shared.UiState
+import com.aitrackingsystem.shared.VaultEntry
+import com.aitrackingsystem.shared.VaultSide
+import com.aitrackingsystem.shared.VaultText
+import com.aitrackingsystem.shared.VaultView
 import com.aitrackingsystem.shared.Waiting
 import com.aitrackingsystem.shared.WaitingKind
 import kotlinx.coroutines.CoroutineScope
@@ -178,5 +182,57 @@ class BellTest {
         until("one") { there().keys == setOf("p/w2") }
         assertTrue(there().getValue("p/w2").detailed())
         follow.cancelAndJoin()
+    }
+
+    private fun used(at: Long?, stage: VaultView.Stage = VaultView.Stage.Ready) = VaultView(stage = stage, kitUsed = at, items = listOf(VaultEntry("i", listOf(VaultSide("v", "d", 1, VaultText("Secret shop", "me@example.com"), emptyMap())), false, null, emptyList(), false)))
+
+    /** Somebody opened the vault with its page: said once, without a name of what is in it, and on the lock screen like all others. */
+    @Test
+    fun aUsedRecoveryPageIsTold() = runBlocking<Unit> {
+        val scope = CoroutineScope(Dispatchers.Default)
+        val views = MutableStateFlow(used(null))
+        var tell = scope.launch { bell.vault(views, { false }, locked, false) }
+        views.value = used(5)
+        until("told") { "vault" in there() }
+        val n = there().getValue("vault")
+        assertEquals("Your vault's recovery page was used", n.says().first())
+        assertTrue(n.says().none { "Secret" in it || "example.com" in it }, "${n.says()}")
+        assertEquals("waiting", n.channelId)
+        assertEquals(Notification.VISIBILITY_SECRET, n.visibility)
+        assertTrue(n.actions.isNullOrEmpty())
+        locked.value = true
+        until("no details") { there()["vault"]?.says() == listOf("Something waits for you") }
+        locked.value = false
+        until("the details again") { there()["vault"]?.says()?.size == 3 }
+
+        // Swiped away: not again for the same time, also when the app started anew in between; again for another one.
+        manager.cancelAll()
+        tell.cancelAndJoin()
+        views.value = used(null, VaultView.Stage.Loading)
+        tell = scope.launch { bell.vault(views, { false }, locked, false) }
+        views.value = used(5)
+        delay(300)
+        assertEquals(emptySet(), there().keys)
+        views.value = used(9)
+        until("the next time") { "vault" in there() }
+        // The tasks' notifications come and go beside it.
+        val states = MutableStateFlow(state(1))
+        val follow = scope.launch { bell.follow(states, { false }, locked, false) }
+        until("both") { there().keys == setOf("vault", "p/w1") }
+        states.value = state()
+        until("the task's is settled") { there().keys == setOf("vault") }
+        // The person said in the app that they know.
+        views.value = used(null)
+        until("gone") { there().isEmpty() }
+        follow.cancelAndJoin()
+        tell.cancelAndJoin()
+    }
+
+    @Test
+    fun aUsedRecoveryPageIsNotToldToWhoeverHasTheAppOpen() = runBlocking<Unit> {
+        val tell = CoroutineScope(Dispatchers.Default).launch { bell.vault(MutableStateFlow(used(5)), { true }, locked, false) }
+        delay(300)
+        assertEquals(emptySet(), there().keys)
+        tell.cancelAndJoin()
     }
 }

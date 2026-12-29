@@ -61,9 +61,6 @@ class VaultModel(
     /** Something could not be written: what is in memory may say more than the disk, which counts. */
     private var torn = false
 
-    /** The vault for which this phone's keys were made in a recovery whose outcome is not known: they are not made anew for it. */
-    private var madeFor: String? = null
-
     /** The list keys by their id, and the titles they opened. Each unlocking is another object: what was begun before a lock does not go on after it. */
     private class Unlocked(val keys: Map<String, VaultKey>) { val texts = mutableMapOf<String, VaultText>() }
     @Volatile private var unlocked: Unlocked? = null
@@ -224,7 +221,7 @@ class VaultModel(
         val last = book.changes.maxByOrNull { it.at }
         _view.update { v ->
             v.copy(
-                stage = stage, able = keys.able(), signer = signer.vaultJwk != null, signerUsed = (opened?.book ?: book.takeIf { !it.empty })?.let(::used) == true, soft = keys.soft, open = u != null, items = entries, count = counts.size,
+                stage = stage, able = keys.able(), signer = signer.vaultJwk != null, signerUsed = (opened?.book ?: book.takeIf { !it.empty })?.let(::used) == true, unsure = note.sent != null && own() == null, soft = keys.soft, open = u != null, items = entries, count = counts.size,
                 phones = if (book.empty) emptyList() else phones(book), tried = if (book.empty) null else kitNow()?.tried,
                 waiting = note.waits.size, again = stale && note.waits.isNotEmpty(), unclosed = left.size - shut.size, needsKit = note.recovering && shut.isNotEmpty(), shut = entries.filter { e -> shut.any { it.item == e.item } },
                 missing = if (book.empty) emptyList() else book.missing(), last = last?.let { VaultPast(it.by, it.at, false) }, hub = hubSays, kitUsed = note.kitNew,
@@ -665,12 +662,33 @@ class VaultModel(
 
     private fun ownMember(jwk: Jwk) = VaultMember(deviceId(jwk), "phone", jwk, VaultOpenKey("p256", jwkOf(keys.openX963()!!)), day, jwkOf(keys.releaseX963()!!), proof = "word")
 
-    private fun made(): Jwk {
+    private suspend fun made(): Jwk {
         val jwk = signer.vaultJwk ?: throw NoticeException(Say.VaultNoSigner)
         if (keys.able() != VaultAble.Ready) throw NoticeException(Say.KeyFailed)
+        spare()
         keys.make()
-        madeFor = null
         return jwk
+    }
+
+    /**
+     * Before the keys are made anew, which ends the ones there are: those may be the only ones that open a vault. That is so after a recovery
+     * that the hub took and whose answer got lost: here nothing says that this phone is in. So the hub is asked, and what it shows is checked
+     * as always. Its word can only keep the person from a new vault, never take the keys.
+     */
+    private suspend fun spare() {
+        if (keys.openX963() == null) return
+        // Keys without a vault are from such a recovery too: when setting one up fails they are forgotten.
+        val unsure = note.sent != null || book.empty
+        val there = try {
+            hubNow()?.let { h -> h.vaults()?.any { v -> here(VaultBook(reader).also { chain(h, v.vault, it) }) } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        if (there == true) throw NoticeException(Say.VaultThere)
+        if (there == null && unsure) throw NoticeException(Say.VaultUnsure)
+        if (note.sent != null) noted(note.copy(sent = null))
     }
 
     private fun json(b: RosterBody): JsonObject = Json.encodeToJsonElement(RosterBody.serializer(), b).jsonObject
@@ -678,7 +696,7 @@ class VaultModel(
     /** What a roster gives out: a new key to all who may have it, else only to who came with it. */
     private fun ringFor(sweep: Boolean, keys: List<VaultKey>, by: String, members: List<VaultMember>) = members.filter { it.role == "phone" || (!sweep && it.role == "kit") }.map { writer.ring(sweep, keys, by, it) }
 
-    /** Makes a vault with this phone and a kit in it: asks once. The kit then waits in "fresh" to be saved. */
+    /** Makes a vault with this phone and a kit in it, unless that would end the keys to another one: asks once. The kit then waits in "fresh" to be saved. */
     suspend fun setUp(): Boolean = doing {
         if (!book.empty && stage() != VaultView.Stage.Out) throw NoticeException(Say.VaultChanged)
         val jwk = made()
@@ -932,10 +950,11 @@ class VaultModel(
             if (o.book.newest.member(kit.kid)?.role != "kit") throw NoticeException(Say.VaultOldKit)
             val was = o.book.rosters.last { reader.boxOf(it, false, kit.kid) != null }
             val rings = reader.ring(was, false, kit.kid, agree) ?: throw NoticeException(Say.VaultBroken)
-            // The same keys and the same kit each time, whichever of the rosters arrives in the end: else nobody could open the vault any more.
-            if (madeFor != o.kit.vault || keys.openX963() == null || keys.releaseX963() == null) {
+            // The same keys each time, whichever of the rosters arrives in the end: else nobody could open the vault any more.
+            if (note.sent != o.kit.vault || keys.openX963() == null || keys.releaseX963() == null) {
                 made()
-                madeFor = o.kit.vault
+                // On the disk before it is sent.
+                noted(note.copy(sent = o.kit.vault))
             }
             val fresh = o.fresh ?: kits.make()
             val list = listOf(writer.newListKey()) + rings
@@ -963,7 +982,7 @@ class VaultModel(
             sizes.clear()
             stale = false
         } else if (o.read) noted(note.copy(kitMine = true))
-        madeFor = null
+        if (note.sent != null) noted(note.copy(sent = null))
         hubSays = VaultHub.Same
         cleared()
         val fresh = o.fresh?.takeIf { f -> book.newest.member(f.kid) != null }?.let { page(it) }
