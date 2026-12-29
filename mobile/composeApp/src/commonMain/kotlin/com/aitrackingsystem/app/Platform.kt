@@ -1,7 +1,6 @@
 package com.aitrackingsystem.app
 
 import androidx.compose.runtime.Composable
-import org.jetbrains.compose.resources.StringResource
 
 /** What the phone calls its model, for this phone's name on the hub. Not the name its owner gave it. */
 expect val phoneModel: String
@@ -26,9 +25,6 @@ expect fun Unpictured()
 
 /** The language the texts are read in from now on, outside the screens too; null: the phone's own. */
 expect fun speakIn(tag: String?)
-
-/** Why this phone has nothing to guard a key with. */
-expect val strongNone: StringResource
 
 /** What is inside in this language ("tr", "en"); null: the phone's own. */
 @Composable

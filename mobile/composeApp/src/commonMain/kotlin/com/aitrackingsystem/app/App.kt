@@ -71,7 +71,6 @@ import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.nowMillis
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.jetbrains.compose.resources.stringResource
 
 enum class Place { Home, Projects, Project, Task, Info, Access, Chat, Settings, Computers }
 
