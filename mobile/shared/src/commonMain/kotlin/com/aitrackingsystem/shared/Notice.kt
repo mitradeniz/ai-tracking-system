@@ -213,6 +213,24 @@ enum class Say {
     /** The phone has not enough free memory to open the kit. */
     VaultNoMemory,
 
+    /** Nobody with this code wants into the vault now. */
+    VaultNoJoin,
+
+    /** The service was taken out of this vault before: with the same keys it does not come back. */
+    VaultServiceOut,
+
+    /** What chats may ask for with an item cannot be so. */
+    VaultRules,
+
+    /** Another item that is open to chats has this title. */
+    VaultSameTitle,
+
+    /** A request that was answered elsewhere, ran out, or does not fit any more. */
+    VaultAskGone,
+
+    /** The service on the Mac did not take the answer; or nothing was heard of it. */
+    VaultAskRefused, VaultServiceSilent,
+
     /** The computer did it. */
     Done,
 

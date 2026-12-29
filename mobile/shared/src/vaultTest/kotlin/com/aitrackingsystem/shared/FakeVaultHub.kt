@@ -1,3 +1,6 @@
+// The screens' tests of another module use this too, and there the engine's inner parts are out of sight otherwise.
+@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
+
 package com.aitrackingsystem.shared
 
 import java.util.concurrent.ConcurrentHashMap
@@ -32,6 +35,11 @@ class FakeVaultHub(crypto: DeviceCrypto) : Transport {
     /** Asked before each request that changes something: true, and it gets lost after it was done. */
     @Volatile var loses: (String) -> Boolean = { false }
     val sent = CopyOnWriteArrayList<String>()
+    val joins = CopyOnWriteArrayList<Envelope>()
+
+    /** What the vault's service says to a command that came for it; null: nothing. */
+    @Volatile var service: (Envelope) -> Envelope? = { null }
+    private val said = ConcurrentHashMap<String, JsonObject>()
 
     fun new() = VaultBook(reader)
     private fun no(status: Int, why: VaultProblem? = null) = HttpAnswer(status, buildJsonObject { put("error", "no"); why?.let { put("why", it.word) } }.toString())
@@ -120,6 +128,17 @@ class FakeVaultHub(crypto: DeviceCrypto) : Transport {
         if (path == "v1/auth/challenge") return HttpAnswer(200, """{"challenge":"c"}""")
         if (path == "v1/auth/session") return HttpAnswer(200, """{"token":"${Json.decodeFromJsonElement<Envelope>(o.getValue("envelope")).kid}"}""")
         if (old) return no(404)
+        if (path == "v1/vaults/joins") return HttpAnswer(200, buildJsonObject { put("records", JsonArray(joins.map(::e))) }.toString())
+        if (path == "v1/commands") {
+            val env = Json.decodeFromJsonElement<Envelope>(o.getValue("envelope"))
+            val jti = Payload.read(env.payload)!!.text("jti")!!
+            said[jti] = buildJsonObject {
+                put("jti", jti)
+                service(env)?.let { put("result", buildJsonObject { put("jti", jti); put("record", e(it)) }) }
+            }
+            return HttpAnswer(200, """{"jti":"$jti"}""")
+        }
+        if (path.startsWith("v1/commands/")) return said[path.removePrefix("v1/commands/")]?.let { HttpAnswer(200, it.toString()) } ?: no(404)
         val a = answer(method, path, token!!, o)
         if (method == "POST" && loses(path)) throw java.io.IOException("the answer was lost")
         return if (a.status == 200) HttpAnswer(200, lies(path, Json.parseToJsonElement(a.body).jsonObject).toString()) else a

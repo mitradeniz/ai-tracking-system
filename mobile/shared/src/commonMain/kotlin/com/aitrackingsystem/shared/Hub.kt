@@ -179,6 +179,17 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
         return (said as? JsonObject)?.number("seq") ?: throw HubException(502)
     }
 
+    /** Those who want into a vault now, each with what it signed itself. Whose code the person typed is found by whoever asks. */
+    suspend fun vaultJoins(): List<Envelope> = envelopes(call("GET", "v1/vaults/joins"), "records")
+
+    /** Sends the vault's service a command. It is closed for the key that the vault's roster names, whatever the hub says of it. Returns its id. */
+    suspend fun vaultCommand(to: VaultMember, vault: String, action: String, args: JsonObject = JsonObject(emptyMap())): String {
+        open()
+        val env = signer.envelope("command", to.kid, sealer.commandBody(to.kid, to.open.key, vault, action, args, about = "vault"), nowMillis())
+        call("POST", "v1/commands", wrapped("envelope", env))
+        return Payload.read(env.payload)!!.text("jti")!!
+    }
+
     /** Shows the hub the recovery kit: this phone may read the vault for 15 minutes. "sign": with the kit's key. */
     suspend fun readWithKit(vault: String, sign: (typ: String, aud: String, body: JsonObject) -> Envelope) {
         call("POST", "v1/vaults/$vault/read", wrapped("envelope", sign("vault.read", hubId, buildJsonObject { put("vault", vault) })))

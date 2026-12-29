@@ -204,6 +204,10 @@ On the phone (`mobile/shared`: `VaultModel.kt`, `KeystoreVaultKeys.kt`; `mobile/
 - **Somebody with the unlocked phone** opens nothing: each secret asks for the finger or face, the passcode does not do, and one that is added later ends the keys. The names in the vault show only after it was unlocked, for as long as the app is in front.
 - **Another app** gets nothing from the screen or the list of recent apps. What is copied can be read by the app in front until it goes, after 30 seconds. **An iPhone does not let an app forbid screenshots**: a picture of an open secret stays in the photos until it is deleted, and the vault only says so.
 - **Somebody who takes over the phone's system** while the vault is in use sees what is opened. The keys themselves do not leave the hardware.
+- **A chat that asks for a secret** never gets it. The phone shows address, method, path and body as they are sent, holds them against the rules that the person set, and keeps what the chat says of itself apart, as nobody checked it. What is let go is closed for the service and for this one request. A chat can still talk the person into approving:
+  the reason is its own words, and an allowed address does with the request what it does. So `DELETE`, and the paths the person names, are approved one by one.
+- **A notification of a request** names nothing of it and has no button. Nothing is approved on the lock screen, by a computer or by the phone's everyday key: that one only rejects and locks.
+- **A service that was taken over** learns the secrets that are approved from then on, and the title, account and rules of what is open to chats. It opens nothing by itself and gets nothing of a personal item.
 - **The recovery page and the six words together are the vault.** The app never sends or keeps either, and does not know where the person saves the page: a folder that is copied to a cloud is one paper less for a finder.
 
 ## The phone's two keys

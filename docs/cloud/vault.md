@@ -238,7 +238,7 @@ aitrack-vault-v1\npart\n<vault>\n<item>\n<part id>\n<kind>\n<by>\n<n>
 - **A secret that changes** is a new part: new `id`, new key, new nonce.
 - **Closing needs no secret key**, only the members' public ones: adding an item takes a signature and never opens anything else.
 - A password's part may keep up to 5 earlier ones (`old`, each with the day it ended), for the site that did not take the new one. The person can clear them.
-- **What is closed in `list` and `parts`** is JSON, filled up with `fill`. `list`: `{title, account, sites, apps, tags, changed}` (`changed`: when a secret of the item last did). A part: `{secret, at, old: [{secret, ended}]}`, only a password has `old`;
+- **What is closed in `list` and `parts`** is JSON, filled up with `fill`. `list`: `{title, account, sites, apps, tags, changed, chats?}` (`changed`: when a secret of the item last did; `chats`: [for which requests chats may ask](#on-the-phone-that-approves), as in the card). A part: `{secret, at, old: [{secret, ended}]}`, only a password has `old`;
   `totp` has `digits` and `period` besides, and its `secret` is the base32 text. SHA-1 only, as nearly every site: another kind is refused when it is added, not worked out wrongly later.
 - `text` has at most 32,768 characters. Recovery codes of a site are not taken; the app says why (they would undo the second factor).
 
@@ -396,7 +396,7 @@ The Mac's service is a device of a new kind, not `node`: a `node` may let device
 | be the first device, with the setup code | no |
 
 - **A hub can call it something else.** One that says `app` for it would have the person trust it like a phone. So the service reads the approval that it got, and stops when that says another kind. (Not built: the service's own work.)
-- In Settings → Cloud it has a group of its own. The phone cannot let it in yet: its pages would call it a phone.
+- In Settings → Cloud it has a group of its own, on the phone a line of its own under the devices that nobody vouches for. **The phone lets it into the vault, not at the hub**: that is done on a computer, and *Approve a new device* on the phone says that there is no such one.
 - **Older apps** take an approval of a kind they do not know for malformed: they do not know the service and lose nothing else, as each approval is checked by itself.
 - A phone's vault needs no new kind.
 
@@ -476,6 +476,40 @@ Service and phone use [commands](protocol.md#commands) as they are; in the box s
 
 A path is written in one way only: no `.` or `..` between slashes, no `//`, no `;`, and after `%` nothing that would change where it goes (`/ \ . % ? # ;` or a control character), and no letter, digit, `-`, `_` or `~`: they need no `%`, and behind one the person could not read them.
 
+### On the phone that approves
+
+Kasa 9 (ATS-86), in the app for Android and iPhone: `VaultAsk.kt`, `VaultModel.kt`, `VaultChats.kt`.
+
+**Letting the service in.** *Vault → Chats and the service on your Mac*: the code that the service shows is typed there, one confirmation signs the roster, and the phone shows the vault's code for the service. The same page locks and unlocks the service and takes it out; from then on no item is open to chats.
+There is one service at a time.
+
+**Opening an item to chats.** Only one with an API key, and only when the person sets it: addresses, methods, paths, paths that are always approved one by one, and the header. **Before the confirmation the old and the new value of each stand side by side**, also when it is changed later or closed.
+
+- The rules stand twice: in the service's `card`, and as `chats` in the closed `list`, `{hosts, methods, paths, header, prefix?, once?}`. A phone cannot open the service's box, and has to know the rules to hold a request against them and to write the card anew. A name in it that a phone does not know: for that phone the item is not open.
+- The card is written anew with every change of title, account, rules or key. It goes when the API key is taken out of the item, when the item is closed to chats, and with the service. A new service gets nothing that was open for the one before it.
+- Two open items cannot have the same title, as the service finds them by it. The copy that *keep both* makes is personal. When two phones changed an item and do not say the same about chats, whichever the person chooses is closed to chats: one phone may just have closed it. The trial item of the recovery cannot be opened.
+
+**What a request shows**, in this order: the address; method, path and query letter for letter, and in a word what the method does; the body, all of it; title and account from this phone's own copy; how often. Below a line, apart: chat, project and task **as the chat says**, with *nobody has checked it*, and its reason in quotation marks.
+What cannot be seen in a text (a mark that turns the direction of writing, for one) is named by its number, a long blank by its length, and a line with letters written from the right keeps the order in which it is sent.
+
+- While the vault is locked, address, action, scope and the chat's claims are there, title and account are not. Then there is only *Unlock* and *Reject*.
+- *Approve* takes one confirmation. *Reject* takes none. *Once* is chosen beforehand; what the chat asked for beyond that has to be picked. `DELETE` and the paths under `once` are always approved one by one.
+- **Not approved here**, only rejected: a request outside the rules, for an item that is closed to chats or in conflict, or for a version of it that this phone has not read yet.
+- Requests are in the phone's memory only, never on its disk. The service ends a request without a word when its item changes, so the phone ends it too as soon as it knows of the change.
+
+**The notification**, on Android: *A vault request waits for you. Open the app to look at it. It is approved only there.* It names neither address, item nor chat; on the lock screen it says *Something waits for you*. **It has no button**, a tap opens the vault. It rings once for each request and goes when there is none left.
+
+**On the iPhone no notification comes while the app is closed.** The app has no connection then, and push needs a paid Apple account ([A7](#what-the-key-trial-showed): from Apple's table, and seen so in the simulator). The request is there when the app is opened; the service keeps it for up to 12 hours. Whoever has only an iPhone has to look.
+
+**On the desktop** the task's card says *Waits for vault approval* while its chat waits, and Settings → Cloud says how the service is doing. Neither can approve, and neither knows what is asked: the computer sees only that its chat runs `aitrack-kasa`.
+
+**Tried** with made-up secrets, the real hub, the real service and its real client, Android 16 in the emulator and iOS 27.2 in the simulator: letting the service in, opening an item, approving with the simulated finger and face (one confirmation, and the key was in the site's request but not in the chat's answer), rejecting, asking again
+after that, three uses and no fourth, a request with a body, a request outside the rules, one for a personal item, a locked vault, a request that came while the app was closed. On Android also: the notification in the open, on the locked screen and after the app's process was ended, locking and unlocking the service, closing the item while
+a request waits, taking the service out. The made-up key was in no log of the app.
+**Read by another chat's agent as an attacker would** (from the code only): nothing by which a chat, the hub or a computer's key gets a secret for anything but what was approved. Five smaller faults, put right with tests: an item closed to chats could open again when a conflict was settled; long blanks, letters from the right, stacked accents and the font's joined signs could
+hide or change the look of a body; any device of the hub could make the phone read the vault again and again. The sixth is the service's: its `main` takes paths (`%41`) that the phone does not show, so such requests fill its places unseen until the vault is locked. The fix waits there on the branch `task/ATS-85-F3`; **it has to be in before the service is installed**.
+**Not tried**: a real phone, so no real finger or face that opens two keys at once; two phones that answer the same request with the real service (in tests only); the installed service, a real API, the quiet hours, TalkBack and VoiceOver. **Forms in the browser** (`use: "fill"`) are not shown by this version: it takes them for unknown.
+
 ### Filling in the Mac's browser
 
 Kasa 10 (ATS-87). The extension in the person's own browser asks the service, the service asks the phones, and a phone sends what goes into this one form. **The service does not know which personal items there are**: it passes on the page's address, and hears no item's name either.
@@ -512,7 +546,7 @@ Kasa 10 (ATS-87). The extension in the person's own browser asks the service, th
 
 **Safari** was looked at and not built. The extension's own code would mostly do. But Safari hands messages only to an app that brings the extension along, and app and extension run in a sandbox of their own, which does not reach the service's socket as it is. It would take an app of ours, and a way from it to the service that has been reviewed. It runs for good only when signed, and to give it to anybody takes Apple's paid developer program; unsigned it has to be allowed again after each start of Safari. The other way, a *credential provider* as password managers have, needs that program too. **Recommended**: Chrome first, and Safari only if the owner wants that account; details in the service's `docs/safari.md`.
 
-**Tried** with made-up passwords, the real hub, a trial phone and Chrome for Testing 158, a trial site for each case: fills in after the approval; not at a similar address, in a frame, without an approval, after a lock, on a page that was left or loaded anew, or while one project's chats run as the person; an offer reaches the phone. After it the passwords were searched for in the browser's folder, the service's and the hub's. **Not tried**: a real phone, whose screens for this are not there yet (they come with Kasa 6 and 9); the person's own Chrome, Edge and other browsers; the installation; real sites. Not built: sign-ins in two steps, making a password in the browser, forms in a shadow root.
+**Tried** with made-up passwords, the real hub, a trial phone and Chrome for Testing 158, a trial site for each case: fills in after the approval; not at a similar address, in a frame, without an approval, after a lock, on a page that was left or loaded anew, or while one project's chats run as the person; an offer reaches the phone. After it the passwords were searched for in the browser's folder, the service's and the hub's. **Not tried**: a real phone, whose screens for this are not there yet (they come after Kasa 6; Kasa 9 has those for API requests only); the person's own Chrome, Edge and other browsers; the installation; real sites. Not built: sign-ins in two steps, making a password in the browser, forms in a shadow root.
 
 ### What the service's first version does
 
@@ -634,7 +668,7 @@ before anybody keeps a secret there**; Kasa 5 (ATS-82) did not have one. The sto
 
 ## What the phone's first version does
 
-Kasa 5 (ATS-82), 2026-12-29. In the app for Android and iPhone: set up, add, find, change, delete, make a password, one-time codes, earlier passwords, history, lock, conflicts, the recovery kit with its trial, a phone taken out. Every new item is personal; nothing can be opened to chats there yet.
+Kasa 5 (ATS-82), 2026-12-29. In the app for Android and iPhone: set up, add, find, change, delete, make a password, one-time codes, earlier passwords, history, lock, conflicts, the recovery kit with its trial, a phone taken out. Every new item is personal; since Kasa 9 [one with an API key can be opened to chats](#on-the-phone-that-approves).
 
 **Different from this design, or left out for now:**
 
@@ -695,7 +729,7 @@ Decided before: the service is in its own repository, under Apache-2.0; hub, pho
 | Kasa 6 (ATS-83) | filling in on the phone, taking in a CSV | exact match of address or app |
 | Kasa 7 (ATS-84) | chats as a macOS user of their own | before the service. Built, [off unless turned on](../chats-user.md); **not tried on a real Mac**, and no real secret before that |
 | Kasa 8 (ATS-85) | the service, in its own repository | [A chat uses a secret](#a-chat-uses-a-secret); passes the same `vault.json` in Rust. Written and [tried with a trial phone](#what-the-services-first-version-does); not installed yet |
-| Kasa 9 (ATS-86) | approving on the phone, letting the service in there, writing the card, the state on the desktop | [Messages](#messages) with the card, [States](#states) |
+| Kasa 9 (ATS-86) | approving on the phone, letting the service in there, writing the card, the state on the desktop | [Messages](#messages) with the card, [States](#states). Built: [on the phone](#on-the-phone-that-approves); **not tried on real phones** |
 | Kasa 10 (ATS-87) | filling in the Mac's browser | [its messages](#filling-in-the-macs-browser). Extension and service written and tried with a trial phone; the phone's screens and the installation are missing |
 
 When a part is built, its format moves to [protocol.md](protocol.md) and what stays as a risk to [security.md](security.md); this document keeps the reasons.

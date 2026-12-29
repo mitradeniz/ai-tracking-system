@@ -157,6 +157,14 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
     var task by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(given.opening) {
         given.opening?.let {
+            if (it == Opening.Vault) {
+                sought = null
+                // What the person was writing there stays; the vault says on that page, too, that something waits.
+                if (!written.vault.holds) written.vault.clear()
+                way = listOf(Place.Home, Place.Vault)
+                given.opened()
+                return@let
+            }
             model.select(it.project)
             sought = it.request
             task = it.task.orEmpty()
@@ -394,5 +402,12 @@ internal fun noticeText(say: Say) = when (say) {
     Say.VaultOldKit -> Res.string.say_vault_old_kit
     Say.VaultOldHistory -> Res.string.say_vault_old_history
     Say.VaultNoMemory -> Res.string.say_vault_no_memory
+    Say.VaultNoJoin -> Res.string.say_vault_no_join
+    Say.VaultServiceOut -> Res.string.say_vault_service_out
+    Say.VaultRules -> Res.string.say_vault_rules
+    Say.VaultSameTitle -> Res.string.say_vault_same_title
+    Say.VaultAskGone -> Res.string.say_vault_ask_gone
+    Say.VaultAskRefused -> Res.string.say_vault_ask_refused
+    Say.VaultServiceSilent -> Res.string.say_vault_service_silent
     Say.Failed -> Res.string.say_failed
 }

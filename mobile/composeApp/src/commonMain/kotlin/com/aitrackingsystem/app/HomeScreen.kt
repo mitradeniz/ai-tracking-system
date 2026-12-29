@@ -16,6 +16,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,7 +69,7 @@ fun HomeScreen(state: UiState, desk: Desk, ask: @Composable () -> Unit = {}) {
         }
         val ring = state.ring()
         val you = ring.count { it == RingPart.You }
-        val (title, line) = headline(state, ring, you, requests.size)
+        val (title, line) = headline(state, ring, you, requests.size + (desk.phone.vault?.view?.collectAsState()?.value?.asks?.size ?: 0))
         // It says the headline and not the ring's own words: those would say that nothing waits when that is not known.
         Box(Modifier.fillMaxWidth(), Alignment.Center) {
             Eye(
