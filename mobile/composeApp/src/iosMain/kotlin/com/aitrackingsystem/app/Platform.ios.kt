@@ -9,9 +9,7 @@ import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.uikit.LocalUIViewController
 import androidx.compose.ui.unit.Density
-import com.aitrackingsystem.app.res.Res
-import com.aitrackingsystem.app.res.strong_none_apple
-import org.jetbrains.compose.resources.StringResource
+import com.aitrackingsystem.shared.biometryName
 import platform.Foundation.NSCalendar
 import platform.Foundation.NSDate
 import platform.Foundation.NSDateFormatter
@@ -28,7 +26,7 @@ import platform.UIKit.UIUserInterfaceStyle
 
 actual val phoneModel: String get() = UIDevice.currentDevice.model
 
-actual val strongNone: StringResource get() = Res.string.strong_none_apple
+actual val asksFor: String? by lazy { biometryName() }
 
 actual fun clockText(epochMs: Long): String {
     val at = NSDate.dateWithTimeIntervalSince1970(epochMs / 1000.0)

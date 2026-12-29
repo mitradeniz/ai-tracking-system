@@ -4,7 +4,6 @@ import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.Confirm
 import com.aitrackingsystem.shared.DeviceView
 import com.aitrackingsystem.shared.PersonWords
-import org.jetbrains.compose.resources.getString
 
 /** What the phone's own dialog says beside the fingerprint: what is being signed, not only that something is. */
 suspend fun personWords(what: Confirm, settings: Settings): PersonWords {

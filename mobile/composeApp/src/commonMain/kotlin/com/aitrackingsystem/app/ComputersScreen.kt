@@ -29,7 +29,6 @@ import com.aitrackingsystem.shared.Unsaid
 import com.aitrackingsystem.shared.VitalLimit
 import com.aitrackingsystem.shared.Vitals
 import org.jetbrains.compose.resources.pluralStringResource
-import org.jetbrains.compose.resources.stringResource
 
 /** From here on a bar warns: little is left. In percent, as on the desktop. */
 private const val FULL = 90

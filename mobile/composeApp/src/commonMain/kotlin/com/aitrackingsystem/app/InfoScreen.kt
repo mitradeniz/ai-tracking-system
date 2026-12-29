@@ -41,7 +41,6 @@ import com.aitrackingsystem.shared.RunsProblem
 import com.aitrackingsystem.shared.TechKind
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.infoUpdate
-import org.jetbrains.compose.resources.stringResource
 
 /** What the project is made of, as its files say it. Collected when somebody asks for it, so the date stands first. */
 @Composable

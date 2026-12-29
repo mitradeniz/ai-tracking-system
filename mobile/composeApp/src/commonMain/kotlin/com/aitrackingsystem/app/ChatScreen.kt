@@ -81,7 +81,6 @@ import com.aitrackingsystem.shared.stopKey
 import com.aitrackingsystem.shared.talksOf
 import com.aitrackingsystem.shared.unsendKey
 import kotlinx.coroutines.delay
-import org.jetbrains.compose.resources.stringResource
 
 /** A look that has gone on for this long is worth stopping for an answer, as on the desktop. */
 private const val LONG_LOOK_MS = 2 * 60_000L

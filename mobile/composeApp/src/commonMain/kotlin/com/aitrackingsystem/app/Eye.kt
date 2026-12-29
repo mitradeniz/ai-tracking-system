@@ -51,7 +51,6 @@ import com.aitrackingsystem.shared.ringArcs
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.collectLatest
 import org.jetbrains.compose.resources.pluralStringResource
-import org.jetbrains.compose.resources.stringResource
 
 enum class EyeMood {
     /** The manager is on, and waits for something to happen. */

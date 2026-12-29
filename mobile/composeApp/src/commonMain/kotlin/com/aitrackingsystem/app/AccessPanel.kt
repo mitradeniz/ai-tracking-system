@@ -31,7 +31,6 @@ import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.accessKey
 import com.aitrackingsystem.shared.called
-import org.jetbrains.compose.resources.stringResource
 
 fun accessName(access: Access) = when (access) {
     Access.ReadOnly -> Res.string.access_readonly

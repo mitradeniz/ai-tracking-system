@@ -32,7 +32,6 @@ import com.aitrackingsystem.shared.STRONG_KEY
 import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.UiState
 import kotlinx.coroutines.launch
-import org.jetbrains.compose.resources.stringResource
 
 /** In the settings: the key that asks for the person, from making it to taking it out, or why this phone cannot have one. */
 @Composable
@@ -48,7 +47,7 @@ fun StrongPanel(key: StrongView, state: UiState, model: Phone) = Panel {
                 MainButton(stringResource(if (key.stage == StrongView.Stage.Gone) Res.string.strong_again else Res.string.strong_make), Modifier.fillMaxWidth(), free) { scope.launch { model.setUpStrong(name) } }
             } else {
                 // Not only that it cannot be had: what cannot be done without it, and where it is done instead.
-                Text(stringResource(if (key.able == Biometry.NotSetUp) Res.string.strong_not_set_up else strongNone), color = Look.current.colors.warn)
+                Text(stringResource(if (key.able == Biometry.NotSetUp) Res.string.strong_not_set_up else Res.string.strong_none), color = Look.current.colors.warn)
                 Small(stringResource(Res.string.strong_without))
             }
         }
