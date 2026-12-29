@@ -222,6 +222,8 @@ data class VaultView(
     val busy: Boolean = false,
     val problem: Say? = null,
     val removed: Boolean = false,
+    /** Null: there is room at the hub. */
+    val full: VaultFull? = null,
 ) {
     enum class Stage {
         Loading,
@@ -245,6 +247,16 @@ data class VaultView(
 
     /** Whether an item can be written. */
     val writes: Boolean get() = open && (stage == Stage.Ready || stage == Stage.Behind)
+}
+
+/** How full the vault is at the hub. "room": deleting items makes room; else it is its history, which only grows. */
+data class VaultFull(val percent: Int, val room: Boolean)
+
+/** Said from 80 % of what the hub takes on (docs/cloud/vault.md); null: there is room. "bytes": of the items; "records": of the history. */
+fun fullOf(items: Int, bytes: Long, rosters: Int, changes: Int, records: Long): VaultFull? {
+    val things = maxOf(items * 100L / 1_000, bytes * 100 / (32L shl 20))
+    val history = maxOf(rosters * 100L / 500, changes * 100L / 20_000, records * 100 / (16L shl 20))
+    return maxOf(things, history).takeIf { it >= 80 }?.let { VaultFull(it.toInt().coerceAtMost(100), things >= history) }
 }
 
 /** Letters as a search compares them: a Turkish "İ" or "ı" is found by "i", "ş" by "s", whatever the keyboard. */

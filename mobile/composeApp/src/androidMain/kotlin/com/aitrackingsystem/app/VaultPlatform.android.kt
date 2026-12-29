@@ -84,3 +84,6 @@ actual fun rememberKitFiles(): KitFiles {
         KitFiles({ name, text, done -> now.text = text; now.done = done; save.launch(name) }, { read -> now.read = read; open.launch(arrayOf("text/plain", "application/octet-stream")) })
     }
 }
+
+@Composable
+actual fun watchedScreen(pictured: () -> Unit): Boolean = false

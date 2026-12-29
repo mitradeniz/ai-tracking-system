@@ -18,3 +18,10 @@ class KitFiles(
 
 @Composable
 expect fun rememberKitFiles(): KitFiles
+
+/**
+ * For a phone that lets no app forbid a picture of its screen (iPhone). True while the screen is recorded or shown elsewhere;
+ * "pictured": one was just taken. Android keeps the screen out of both (Unpictured).
+ */
+@Composable
+expect fun watchedScreen(pictured: () -> Unit): Boolean

@@ -48,6 +48,9 @@ class VaultModel(
     private var book = VaultBook(reader)
     private var note = VaultNote()
     private val bodies = mutableMapOf<String, VaultItem>()
+
+    /** How long each of them is, for [full]. */
+    private val sizes = mutableMapOf<String, Int>()
     private var hubSays = VaultHub.Unreached
     /** Something waits that was closed for others than who is in now. */
     private var stale = false
@@ -106,6 +109,7 @@ class VaultModel(
         book = read(lines(ROSTERS), lines(CHANGES) + note.waits)
         book.broken = book.broken || note.broken
         bodies.clear()
+        sizes.clear()
     }
 
     private fun read(rosters: List<Envelope>, changes: List<Envelope>): VaultBook = VaultBook(reader).also { b ->
@@ -132,7 +136,7 @@ class VaultModel(
     /** A body as it was read, checked when it came. */
     private fun body(ver: String): VaultItem? = bodies[ver] ?: files.read(BODY + ver)?.let { text ->
         val v = book.items.firstNotNullOfOrNull { i -> book.open(i).find { it.ver == ver } } ?: return null
-        reader.item(text, ver, v.item, rosterOf(v) ?: return null).value?.also { bodies[ver] = it }
+        reader.item(text, ver, v.item, rosterOf(v) ?: return null).value?.also { bodies[ver] = it; sizes[ver] = text.length }
     }
 
     private fun rosterOf(v: VaultVersion): VaultRoster? = book.changes.find { it.hash == v.change }?.let { c -> book.rosters.find { it.hash == c.body.roster } }
@@ -198,12 +202,16 @@ class VaultModel(
                 waiting = note.waits.size, again = stale && note.waits.isNotEmpty(), unclosed = left.size, needsKit = left.any { x -> body(x.ver)!!.parts.any { p -> !whole(p) && !opensHere(p) } },
                 missing = if (book.empty) emptyList() else book.missing(), last = last?.let { VaultPast(it.by, it.at, false) }, hub = hubSays, kitUsed = note.kitNew,
                 lost = outs, toChange = if (since == null) emptyList() else entries.filter { e -> e.sides.any { it.parts.isNotEmpty() && it.text.changed < since } },
-                shown = v.shown?.takeIf { u != null }, removed = note.removed,
+                shown = v.shown?.takeIf { u != null }, removed = note.removed, full = if (book.empty) null else full(counts.size),
             )
         }
         // Locked between the two: what was put there goes again.
         if (u != null && unlocked !== u) lock()
     }
+
+    /** Each record has some 400 characters beside what it says. */
+    private fun full(items: Int): VaultFull? =
+        fullOf(items, sizes.values.sumOf { it.toLong() }, book.rosters.size, book.changes.size, (book.rosterRecords + book.changeRecords).sumOf { it.payload.length + 400L })
 
     private fun phones(b: VaultBook) = b.newest.body.members.filter { it.role == "phone" }.map { m -> VaultPhone(m.kid, m.kid == me, m.proof == "hardware", b.rosters.first { it.member(m.kid) != null }.at) }
     private fun hashOf(e: Envelope) = reader.hash(e.payload)
@@ -288,6 +296,7 @@ class VaultModel(
         note = VaultNote()
         book = VaultBook(reader)
         bodies.clear()
+        sizes.clear()
         hubSays = VaultHub.Unreached
         stale = false
         _view.update { it.copy(fresh = null) }
@@ -617,6 +626,7 @@ class VaultModel(
             note = VaultNote()
             book = first
             bodies.clear()
+        sizes.clear()
             stale = false
             hubSays = VaultHub.Unreached
             unlockedWith(listOf(list))
@@ -844,6 +854,7 @@ class VaultModel(
             note = n
             book = o.book
             bodies.clear()
+        sizes.clear()
             stale = false
             lock()
         } else noted(note.copy(kitMine = true))
@@ -993,6 +1004,7 @@ class VaultModel(
         val needed = open.map { it.ver }.toSet() + book.changes.filter { it.hash in waits }.flatMap { c -> c.body.items.mapNotNull { it.ver } }
         for (n in files.names()) if (n.startsWith(BODY) && n.removePrefix(BODY) !in needed) files.delete(n)
         bodies.keys.retainAll(needed)
+        sizes.keys.retainAll(needed)
     }
 
     private companion object {

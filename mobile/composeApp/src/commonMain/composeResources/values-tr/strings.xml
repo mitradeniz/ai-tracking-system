@@ -712,7 +712,7 @@
     <!-- The vault -->
     <string name="vault">Kasa</string>
     <string name="vault_trial_only">Yalnız denemek için: buraya gerçek şifre koyma. Kasayı henüz bağımsız bir uzman incelemedi.</string>
-    <string name="vault_soft">Bu telefon kasa anahtarlarını yazılımda tutuyor (emülatör). Denemeye yarar, gizli bilgi için olmaz.</string>
+    <string name="vault_soft">Bu telefon kasa anahtarlarını yazılımda tutuyor (emülatör ya da simülatör). Denemeye yarar, gizli bilgi için olmaz.</string>
     <string name="vault_what">Şifrelerin telefonunda durur. Telefondan kapalı çıkar; bilgisayarın ve hub açamaz. Bilgisayar kapalıyken de çalışır.</string>
     <string name="vault_make">Kasa kur</string>
     <string name="vault_recover">Kurtarma sayfasıyla aç</string>
@@ -734,6 +734,10 @@
     <string name="vault_locked_count">İçindeki kayıt: %1$d</string>
     <string name="vault_unlock">Kilidi aç</string>
     <string name="vault_lock">Kilitle</string>
+    <string name="vault_watched">Ekran kaydediliyor ya da başka yerde gösteriliyor. Bu bitene kadar kasa hiçbir şey göstermez.</string>
+    <string name="vault_pictured">Ekran görüntüsü alındı. İçinde gizli bilgi olabilir: görüntüyü sil, son silinenlerden de. iPhone hiçbir uygulamanın bunu engellemesine izin vermiyor.</string>
+    <string name="vault_full_items">Hub'daki kasa yeri %%1$d dolu. Gerekmeyenleri sil: sınıra gelince yeni bir şey alınmaz.</string>
+    <string name="vault_full_history">Kasanın hub'daki geçmişi %%1$d dolu. Sınıra gelince yeni değişiklik alınmaz; içindekiler yine açılır.</string>
     <string name="vault_working">Bir saniye…</string>
     <string name="vault_search">Ara</string>
     <string name="vault_add">Ekle</string>

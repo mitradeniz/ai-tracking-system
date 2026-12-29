@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
@@ -44,6 +45,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,10 +83,20 @@ fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: 
     Unpictured()
     val v by model.view.collectAsState()
     val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
     val nameOf = @Composable { kid: String ->
         if (v.phones.any { it.kid == kid && it.own }) stringResource(Res.string.vault_here) else state.devices.find { it.kid == kid && it.known }?.name ?: stringResource(Res.string.vault_a_phone)
     }
-    val x = Vaulted(model, v, pages, nameOf, rememberSecretCopy(), rememberKitFiles()) { work -> scope.launch { work() } }
+    val x = Vaulted(model, v, pages, nameOf, rememberSecretCopy(), rememberKitFiles()) { work ->
+        // What it says next is not to stand behind the keyboard.
+        focus.clearFocus()
+        scope.launch { work() }
+    }
+    var pictured by remember { mutableStateOf(false) }
+    val watched = watchedScreen {
+        pictured = v.shown != null || v.fresh != null || pages.form != null || pages.kitWords.isNotEmpty()
+        model.hideShown()
+    }
     LaunchedEffect(model) { model.look() }
     LaunchedEffect(v.open) { if (v.open) pages.opened(nowMillis()) else pages.locked(nowMillis()) }
     fun up() {
@@ -116,7 +128,8 @@ fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: 
                     Panel(Modifier.semantics { liveRegion = LiveRegionMode.Polite }.clickable(onClickLabel = stringResource(Res.string.say_close)) { model.dismissProblem() }, edge = Look.current.colors.bad) { Text(stringResource(noticeText(it)), color = Look.current.colors.strong) }
                 }
                 if (v.busy) Small(stringResource(Res.string.vault_working), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                x.Body(settings)
+                if (pictured) Panel(Modifier.clickable(onClickLabel = stringResource(Res.string.say_close)) { pictured = false }, edge = Look.current.colors.bad) { Text(stringResource(Res.string.vault_pictured), color = Look.current.colors.strong) }
+                if (watched) Text(stringResource(Res.string.vault_watched), color = Look.current.colors.strong) else x.Body(settings)
             }
         }
     }
@@ -308,6 +321,7 @@ private fun Vaulted.Marks() {
         Text(stringResource(Res.string.vault_again, v.waiting), color = Look.current.colors.strong)
         Do(Res.string.vault_again_yes) { model.again() }
     }
+    v.full?.let { Warn(stringResource(if (it.room) Res.string.vault_full_items else Res.string.vault_full_history, it.percent)) }
     if (v.unclosed > 0) Panel(edge = Look.current.colors.warn) {
         Text(stringResource(Res.string.vault_unclosed, v.unclosed), color = Look.current.colors.strong)
         Do(Res.string.vault_unclosed_yes) { model.closeRest() }
@@ -455,7 +469,7 @@ private fun Vaulted.Shown(shown: VaultShown, e: VaultEntry, s: VaultSide) {
 // --- writing one -------------------------------------------------------------------------------
 
 /** No keyboard learns from it or completes it. */
-private val PRIVATE = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password)
+private val PRIVATE = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done)
 
 /** What is typed in such a field can be pasted in, but not copied out: only the button for it knows to empty the clipboard again. */
 private class PasteOnly(private val of: TextToolbar) : TextToolbar {
@@ -464,10 +478,11 @@ private class PasteOnly(private val of: TextToolbar) : TextToolbar {
     override fun showMenu(rect: Rect, onCopyRequested: (() -> Unit)?, onPasteRequested: (() -> Unit)?, onCutRequested: (() -> Unit)?, onSelectAllRequested: (() -> Unit)?) = of.showMenu(rect, null, onPasteRequested, null, onSelectAllRequested)
 }
 
+/** A longer one is a note: the last key of the keyboard begins a line there, elsewhere it closes the keyboard. */
 @Composable
 private fun Secret(value: String, change: (String) -> Unit, label: String, lines: Int = 1, placeholder: String = "") {
     val of = LocalTextToolbar.current
-    CompositionLocalProvider(LocalTextToolbar provides remember(of) { PasteOnly(of) }) { Field(value, change, label, Modifier.fillMaxWidth(), placeholder, mono = lines == 1, lines = lines, keys = PRIVATE) }
+    CompositionLocalProvider(LocalTextToolbar provides remember(of) { PasteOnly(of) }) { Field(value, change, label, Modifier.fillMaxWidth(), placeholder, mono = lines == 1, lines = lines, keys = if (lines > 3) PRIVATE.copy(imeAction = ImeAction.Default) else PRIVATE) }
 }
 
 @Composable

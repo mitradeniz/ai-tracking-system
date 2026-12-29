@@ -724,7 +724,7 @@
     <!-- The vault -->
     <string name="vault">Vault</string>
     <string name="vault_trial_only">For trying only: put no real password in here. An independent expert has not checked the vault yet.</string>
-    <string name="vault_soft">This phone keeps the vault's keys in software (an emulator). That is good for trying, never for secrets.</string>
+    <string name="vault_soft">This phone keeps the vault's keys in software (an emulator or simulator). That is good for trying, never for secrets.</string>
     <string name="vault_what">Your passwords, on your phone. They are closed before they leave it; your computer and the hub cannot open them. It works while the computer is off.</string>
     <string name="vault_make">Set up a vault</string>
     <string name="vault_recover">Open with a recovery page</string>
@@ -746,6 +746,10 @@
     <string name="vault_locked_count">Items in it: %1$d</string>
     <string name="vault_unlock">Unlock</string>
     <string name="vault_lock">Lock</string>
+    <string name="vault_watched">The screen is being recorded or shown elsewhere. The vault shows nothing until that ends.</string>
+    <string name="vault_pictured">A picture of the screen was taken. A secret may be on it: delete the picture, also from recently deleted. An iPhone lets no app forbid it.</string>
+    <string name="vault_full_items">The vault is %1$d % full at the hub. Delete what you do not need: at the limit nothing new is taken.</string>
+    <string name="vault_full_history">The vault's history is %1$d % full at the hub. At the limit no more changes are taken; what is there can still be opened.</string>
     <string name="vault_working">One moment…</string>
     <string name="vault_search">Search</string>
     <string name="vault_add">Add</string>

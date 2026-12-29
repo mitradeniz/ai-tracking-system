@@ -69,6 +69,15 @@ class VaultPartsTest {
     }
 
     @Test
+    fun aNearlyFullVaultIsSaid() {
+        assertNull(fullOf(799, 1000, 3, 10, 1000))
+        assertEquals(VaultFull(80, room = true), fullOf(800, 1000, 3, 10, 1000))
+        assertEquals(VaultFull(90, room = true), fullOf(10, (32L shl 20) * 9 / 10 + 1, 3, 10, 1000))
+        assertEquals(VaultFull(85, room = false), fullOf(810, 1000, 3, 17_000, 1000))
+        assertEquals(VaultFull(100, room = false), fullOf(1, 1000, 700, 10, 1000))
+    }
+
+    @Test
     fun belowIsEvenlySpread() {
         // A byte pair past the last whole round is thrown away, not folded back.
         val given = ArrayDeque(listOf(0xff, 0xff, 0, 5))
