@@ -1,5 +1,5 @@
 import type { Agent, AwayWait, NeededPermission, PersonView, Reason, Task, TaskIssue, TaskProblem, TaskSnapshot, TrackEvent } from "@aitrack/core";
-import { managerReviews, modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, type RefusedStep, type WatchKind } from "@aitrack/core";
+import { managerReviews, modelLabel, parseLimitReason, PHONE_REPLY, problemsOfTask, replyWords, shownAs, stoppedBy, talksWithChat, WAITING_FOR_REPLY, waitsForTasks, watching, watchKind, withoutAnswered, withWatch, type RefusedStep, type WatchKind } from "@aitrack/core";
 import type { ChatRunner, CloudDevice, CloudView, ComputersView, ComputerView, HubProblem, KeyProblem, ManagerRun, ManagerState, PersonMessage, PlanQuestion, ProjectDetail, RunnerState, RunSummary } from "./api.ts";
 import type { Key, T } from "./i18n.ts";
 
@@ -23,8 +23,11 @@ export function buildModel(detail: ProjectDetail, runners: RunnerState | null = 
     ...Object.entries(runners?.away ?? {}).filter(([, w]) => isAsked(w)).map(([id]) => id),
   ]);
   const project = detail.project;
+  // What a chat on another computer watches is not in its events: it is shown like one that watches here.
+  const watches = runners?.watches ?? {};
+  if (Object.keys(watches).length) detail = { ...detail, board: { ...detail.board, tasks: detail.board.tasks.map((t) => withWatch(t, watches[t.id], now)) } };
   if (held.size) {
-    const board = detail.board;
+    const board = detail.board!;
     detail = {
       ...detail,
       project,

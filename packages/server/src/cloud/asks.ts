@@ -5,7 +5,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { heldElsewhere, MANAGER_LAST, PHONE_LIMITS, plainQuestion, readChatsDoc, type AskedThere, type Board, type ChatsDoc, type Waiting } from "@aitrack/core";
+import { heldElsewhere, MANAGER_LAST, MOST_WATCHED, PHONE_LIMITS, plainQuestion, readChatsDoc, stillWatches, type AskedThere, type Board, type ChatsDoc, type Waiting, type WatchedThere } from "@aitrack/core";
 import type { HubReader } from "./content.ts";
 import { words } from "./words.ts";
 
@@ -69,6 +69,20 @@ export function askedThere(board: Board, docs: ReadonlyMap<string, ChatsDoc>): R
     }
     // It gave up, and may go on anywhere: only why is of use here.
     else out[task.id] = { computer: computer!, waiting: waiting.map(({ choices: _c, text: _t, ...w }) => w) };
+  }
+  return out;
+}
+
+/** What the chats on other computers watch, by the same rule. Not once its time is over: then only that computer knows how it stands. */
+export function watchedThere(board: Board, docs: ReadonlyMap<string, ChatsDoc>, now = Date.now()): Record<string, WatchedThere> {
+  const out: Record<string, WatchedThere> = {};
+  if (!docs.size) return out;
+  for (const { task, status, runtime } of board.tasks) {
+    const { computer, agent } = runtime;
+    if (computer === undefined || status !== "in_progress") continue;
+    const there = docs.get(computer)?.tasks.find((t) => t.id === task.id);
+    if (!there?.watching || there.status !== status || there.agent !== agent || !stillWatches(there.watching, now)) continue;
+    out[task.id] = { computer, what: words(there.watching.what, MOST_WATCHED).text || "what it started", ...(there.watching.until && { until: there.watching.until }) };
   }
   return out;
 }

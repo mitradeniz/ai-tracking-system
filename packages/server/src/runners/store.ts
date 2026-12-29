@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { PLACE_WHY, type PlaceWhy } from "@aitrack/core";
+import { FIRST_MARK, inPlace, MARK_KINDS, markCounts, nextMark, PLACE_WHY, type MarkKind, type Marks, type PlaceWhy } from "@aitrack/core";
 import { writePrivateAtomic } from "../store.ts";
 import { isSessionId } from "./hooks.ts";
 import { DEFAULT_RUNNER, PROVIDERS, readLocks, type Access, type ChatRunner, type SessionMode } from "./providers.ts";
@@ -136,6 +136,11 @@ export interface ProjectRunners {
    * is over, the tracker ends the window's session, so the chat's next task opens a window of its own.
    */
   closeDone?: boolean;
+  /**
+   * The numbers of what was said about the tasks (later, withPerson, phoneWords, firstUp), by task (core/marks.ts): by
+   * these the person's computers agree on it. A task with a number of which nothing is said: it was taken away.
+   */
+  said?: Partial<Record<MarkKind | "places", Record<string, number>>>;
 }
 
 /**
@@ -177,6 +182,8 @@ const MAX_FACTS = 40;
 const MAX_TASK_SESSIONS = 200;
 const MAX_SESSION_RECORDS = 300;
 export const MAX_FIRST_UP = 30;
+/** Of what was taken away the numbers of the newest are kept, of each kind. */
+const MAX_TAKEN_AWAY = 300;
 
 /** A task held back until a time: who said so, and why. */
 export interface Later {
@@ -418,7 +425,13 @@ function normalizeProject(input: unknown): ProjectRunners {
       at: typeof f.at === "string" ? f.at : new Date(0).toISOString(),
     }))
     .slice(-MAX_FACTS);
-  const firstUp = [...new Set((Array.isArray(o.firstUp) ? o.firstUp : []).filter((x): x is string => typeof x === "string" && x.trim() !== ""))].slice(0, MAX_FIRST_UP);
+  const said: NonNullable<ProjectRunners["said"]> = {};
+  for (const kind of [...MARK_KINDS, "places"] as const) {
+    const all = Object.entries((o.said as Record<string, unknown> | null | undefined)?.[kind] ?? {}).filter((e): e is [string, number] => Number.isSafeInteger(e[1]) && (e[1] as number) >= 0);
+    if (all.length) said[kind] = byName(Object.fromEntries(all));
+  }
+  // Two computers may each have put as many first as one may.
+  const firstUp = [...new Set((Array.isArray(o.firstUp) ? o.firstUp : []).filter((x): x is string => typeof x === "string" && x.trim() !== ""))].slice(0, said.firstUp ? undefined : MAX_FIRST_UP);
   return {
     autoDispatch: o.autoDispatch === true,
     maxConcurrent: Number.isInteger(max) && max >= 1 && max <= 10 ? max : DEFAULT_PROJECT_RUNNERS.maxConcurrent,
@@ -480,11 +493,15 @@ function normalizeProject(input: unknown): ProjectRunners {
         return {};
       }
     })(),
+    ...(Object.keys(said).length && { said }),
   };
 }
 
 export class RunnerStore {
   private data: RunnerData = { version: 1, projects: new Map() };
+
+  /** Something was said about a task here, or taken away: not when it came from another computer. */
+  onSaid: (key: string) => void = () => undefined;
 
   constructor(readonly dataDir: string) {}
 
@@ -685,7 +702,7 @@ export class RunnerStore {
     else return;
     if (Object.keys(all).length) p.later = all;
     else delete p.later;
-    await this.save();
+    await this.saidNow(key, "later", [task]);
   }
 
   /** Tasks the person works on with their chat themselves. */
@@ -704,7 +721,7 @@ export class RunnerStore {
     else return false;
     if (Object.keys(all).length) p.withPerson = all;
     else delete p.withPerson;
-    await this.save();
+    await this.saidNow(key, "withPerson", [task]);
     return true;
   }
 
@@ -717,14 +734,15 @@ export class RunnerStore {
   async setPhoneWords(key: string, tasks: string[], at: string | null): Promise<void> {
     const p = this.entry(key);
     const all = byName(p.phoneWords);
-    if (at === null && !tasks.some((t) => t in all)) return;
+    if (at === null) tasks = tasks.filter((t) => t in all);
+    if (!tasks.length) return;
     for (const task of tasks) {
       if (at === null) delete all[task];
       else all[task] = at;
     }
     if (Object.keys(all).length) p.phoneWords = all;
     else delete p.phoneWords;
-    await this.save();
+    await this.saidNow(key, "phoneWords", tasks);
   }
 
   /** What chats in Terminal windows were given and have not taken yet, by task. */
@@ -749,10 +767,98 @@ export class RunnerStore {
     const p = this.entry(key);
     const before = p.firstUp ?? [];
     if (before.length === list.length && before.every((x, i) => x === list[i])) return list;
+    const gone = before.filter((x) => !list.includes(x));
+    // One that only left the list says nothing about the others: they keep their places, and what another computer says of them.
+    const less = before.filter((x) => list.includes(x)).join("\n") === list.join("\n");
+    const places = byName(p.said?.places);
+    (less ? before : list).forEach((x, i) => (places[x] = less ? (places[x] ?? i) : i));
+    for (const x of gone) delete places[x];
     if (list.length) p.firstUp = list;
     else delete p.firstUp;
-    await this.save();
+    p.said = { ...p.said, places };
+    await this.saidNow(key, "firstUp", less ? gone : [...gone, ...list]);
     return list;
+  }
+
+  /** These tasks have a new mark of a kind here, or lost it: written down with its number, and told. */
+  private async saidNow(key: string, kind: MarkKind, tasks: string[]): Promise<void> {
+    const p = this.entry(key);
+    const all = byName(p.said?.[kind]);
+    for (const task of tasks) all[task] = nextMark(all[task]);
+    this.keepNumbers(p, kind, all);
+    await this.save();
+    this.onSaid(key);
+  }
+
+  private keepNumbers(p: ProjectRunners, kind: MarkKind, all: Record<string, number>): void {
+    const says = kind === "firstUp" ? new Set(p.firstUp) : new Set(Object.keys(p[kind] ?? {}));
+    // The same ones on every computer, so that they do not give each other back what one of them forgot.
+    const gone = Object.entries(all).filter(([task]) => !says.has(task)).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+    for (const [task] of gone.slice(MAX_TAKEN_AWAY)) delete all[task];
+    p.said = { ...p.said, [kind]: all };
+  }
+
+  /** What is said about the tasks of a project, and what was taken away, with their numbers. */
+  marks(key: string): Marks {
+    const p = this.data.projects.get(key);
+    const of = <T>(kind: MarkKind, values: Record<string, T>) => {
+      const numbers = byName(p?.said?.[kind]);
+      return [
+        ...Object.entries(values).map(([task, v]) => ({ task, n: numbers[task] ?? FIRST_MARK, v })),
+        ...Object.entries(numbers).flatMap(([task, n]) => (task in values ? [] : [{ task, n, v: null }])),
+      ];
+    };
+    const places = byName(p?.said?.places);
+    return {
+      later: of("later", byName(p?.later)),
+      withPerson: of("withPerson", byName(p?.withPerson)),
+      phoneWords: of("phoneWords", byName(p?.phoneWords)),
+      firstUp: of("firstUp", byName(Object.fromEntries((p?.firstUp ?? []).map((task, i) => [task, places[task] ?? i])))),
+    };
+  }
+
+  /**
+   * Takes what another computer says about the tasks, where it counts more than what is known here. Returns the tasks of
+   * which something else is said now, by kind.
+   */
+  async takeMarks(key: string, theirs: Marks): Promise<Record<MarkKind, string[]>> {
+    const ours = this.marks(key);
+    const changed: Record<MarkKind, string[]> = { later: [], withPerson: [], phoneWords: [], firstUp: [] };
+    let some = false;
+    const take = <K extends MarkKind>(kind: K): void => {
+      const known = new Map<string, Marks[K][number]>(ours[kind].map((m) => [m.task, m]));
+      const p = this.data.projects.get(key);
+      const numbers = byName(p?.said?.[kind]);
+      let any = false;
+      for (const m of theirs[kind] as Array<Marks[K][number]>) {
+        const before = known.get(m.task);
+        if (!markCounts<K>(m, before)) continue;
+        known.set(m.task, m);
+        numbers[m.task] = m.n;
+        any = true;
+        if (JSON.stringify(m.v) !== JSON.stringify(before?.v ?? null)) changed[kind].push(m.task);
+      }
+      if (any) {
+        const entry = this.entry(key);
+        const had = Object.keys(entry.said?.[kind] ?? {}).length;
+        const says = [...known.values()].filter((m) => m.v !== null);
+        if (kind === "firstUp") {
+          const first = says as Array<{ task: string; n: number; v: number }>;
+          entry.firstUp = inPlace(first);
+          entry.said = { ...entry.said, places: byName(Object.fromEntries(first.map((m) => [m.task, m.v]))) };
+          if (!first.length) delete entry.firstUp;
+        } else {
+          (entry as unknown as Record<string, unknown>)[kind] = byName(Object.fromEntries(says.map((m) => [m.task, m.v])));
+          if (!says.length) delete entry[kind as "later"];
+        }
+        this.keepNumbers(entry, kind, numbers);
+        // What was taken away long ago, and is forgotten here again at once, is nothing to write down.
+        some ||= changed[kind].length > 0 || had < MAX_TAKEN_AWAY;
+      }
+    };
+    for (const kind of MARK_KINDS) take(kind);
+    if (some) await this.save();
+    return changed;
   }
 
   /** What the CLI last reported for a whole conversation. */

@@ -436,6 +436,21 @@ was not tried either: no phone in use is changed for that.
 
 Each refusal has a test (`packages/server/test/phone-requests.test.ts`): the everyday key, a changed request, one that ran out, the same command twice, a phone that was taken out.
 
+## What was said about a task
+
+The computers tell each other which tasks are held back, with the person, put first or last spoken of from a phone, and what a chat waits for
+([protocol](protocol.md#what-was-said-about-the-tasks)). It is in a document that was there before: signed by its computer, closed with the key that only computers get.
+
+- **The hub** cannot read it and cannot write one. It can hold a document back or give out an older one: an older one is refused, and after a restart of the
+  app its marks have lower numbers and change nothing. Held back, the others go on with what they knew. A computer that begins to manage a project
+  waits until the hub has answered, but it cannot tell a hub that keeps the newest document to itself: then a task may begin before its time.
+- **A phone** does not get the key, and a document signed by one is not read, whatever its place.
+- **A device that is not trusted any more** is not read from then on. What it said while it was trusted stays, as with its events, and can be changed on every computer.
+- **A computer that somebody took over** can put tasks off, let them go or hand them back to the manager. It could already change the plan. No mark
+  gives a chat or the manager a right: what the manager may do is set on each computer, and the mark for words from a phone only takes rights away. Taking that
+  mark away makes the manager there take those words like others of the person, which such a computer could write itself.
+- **Nothing else goes along**: entries are named field by field, with a limit for each, and notes are cleaned. `cloud-marks.test.ts` looks for settings, folders and conversations in the document.
+
 ## Changing a chat's access from the phone
 
 `access.set` ([protocol](protocol.md#a-chats-access)) is done by the computer, but no computer takes it by itself: the person names it in `policy.json`.
