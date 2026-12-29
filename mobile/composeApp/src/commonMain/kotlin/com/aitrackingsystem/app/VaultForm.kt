@@ -5,8 +5,10 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.aitrackingsystem.shared.ChatRules
+import com.aitrackingsystem.shared.CsvFile
 import com.aitrackingsystem.shared.PasswordRule
 import com.aitrackingsystem.shared.SecretKind
+import com.aitrackingsystem.shared.TakenIn
 import com.aitrackingsystem.shared.Totp
 import com.aitrackingsystem.shared.VaultDraft
 import com.aitrackingsystem.shared.VaultEntry
@@ -18,7 +20,7 @@ import com.aitrackingsystem.shared.VaultSecret
  * whoever fetches a password from another app comes back to what they had begun.
  */
 class VaultPages {
-    enum class Page { List, Item, Form, About, Kit, Chats, Rules }
+    enum class Page { List, Item, Form, About, Kit, Chats, Rules, Take }
 
     var page by mutableStateOf(Page.List)
     var item by mutableStateOf<String?>(null)
@@ -32,10 +34,20 @@ class VaultPages {
     /** The page of a kit that was opened, and its words as they are typed. */
     var kitText by mutableStateOf<String?>(null)
     var kitWords by mutableStateOf("")
+
+    /** What was read from the file of another password manager, all its passwords in clear; and what became of it. */
+    var take by mutableStateOf<CsvFile?>(null)
+    var taken by mutableStateOf<TakenIn?>(null)
+
+    /** Also those that the vault seems to have already. */
+    var takeAll by mutableStateOf(false)
+
+    /** The person had it before them, with the vault open. */
+    var takeSeen = false
     private var touchedAt = 0L
 
     /** Whether there is something here that must not stay for long. */
-    val holds: Boolean get() = form != null || kitText != null || kitWords.isNotEmpty()
+    val holds: Boolean get() = form != null || take != null || kitText != null || kitWords.isNotEmpty()
 
     fun touched(now: Long) {
         touchedAt = now
@@ -53,7 +65,21 @@ class VaultPages {
         rules = null
         typed = ""
         code = ""
+        taken = null
+        forgetTake()
         forgetKit()
+    }
+
+    /** The vault was locked. A whole file of passwords does not wait behind the lock; choosing the file locks it too, and that one stays. */
+    fun locked() {
+        typed = ""
+        if (takeSeen) forgetTake()
+    }
+
+    fun forgetTake() {
+        take = null
+        takeAll = false
+        takeSeen = false
     }
 
     fun forgetKit() {

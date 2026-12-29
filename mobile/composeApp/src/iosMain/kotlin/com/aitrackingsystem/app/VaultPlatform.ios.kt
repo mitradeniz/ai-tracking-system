@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.uikit.LocalUIViewController
+import com.aitrackingsystem.shared.CSV_BYTES
 import com.aitrackingsystem.shared.bytesOf
 import com.aitrackingsystem.shared.dataOf
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -16,7 +17,9 @@ import platform.Foundation.NSDataWritingAtomic
 import platform.Foundation.NSDataWritingFileProtectionComplete
 import platform.Foundation.NSDate
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileSize
 import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
@@ -32,6 +35,7 @@ import platform.UIKit.UIPasteboardOptionLocalOnly
 import platform.UIKit.UIScreen
 import platform.UIKit.UIScreenCapturedDidChangeNotification
 import platform.UIKit.UIViewController
+import platform.UniformTypeIdentifiers.UTTypeCommaSeparatedText
 import platform.UniformTypeIdentifiers.UTTypeData
 import platform.UniformTypeIdentifiers.UTTypePlainText
 import platform.darwin.NSObject
@@ -64,7 +68,7 @@ actual fun watchedScreen(pictured: () -> Unit): Boolean {
 actual fun rememberKitFiles(): KitFiles {
     val at = LocalUIViewController.current
     val pages = remember(at) { KitPicker(at) }
-    return remember(pages) { KitFiles(pages::save, pages::open) }
+    return remember(pages) { KitFiles(pages::save, pages::open, pages::table) }
 }
 
 /** Longer is no page of a kit. */
@@ -94,6 +98,17 @@ private class KitPicker(private val at: UIViewController) : NSObject(), UIDocume
         val text = url?.let(NSData::dataWithContentsOfURL)?.takeIf { it.length <= MAX_KIT.toULong() }?.let { bytesOf(it).decodeToString() }
         url?.let { NSFileManager.defaultManager.removeItemAtURL(it, null) }
         read(text)
+    }
+
+    /** Where it is: "asCopy" would leave one in the app's own folder. Nothing is deleted here, as it is the person's own file. */
+    fun table(read: (ByteArray?) -> Unit) = show(UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeCommaSeparatedText, UTTypePlainText, UTTypeData), asCopy = false)) { url ->
+        if (url == null) return@show
+        val may = url.startAccessingSecurityScopedResource()
+        val size = (NSFileManager.defaultManager.attributesOfItemAtPath(url.path.orEmpty(), null)?.get(NSFileSize) as? NSNumber)?.longLongValue
+        // One that is too large is not read: only that it is, is told.
+        val bytes = if (size == null) null else if (size > CSV_BYTES) ByteArray(CSV_BYTES + 1) else NSData.dataWithContentsOfURL(url)?.let(::bytesOf)
+        if (may) url.stopAccessingSecurityScopedResource()
+        read(bytes)
     }
 
     private fun show(picker: UIDocumentPickerViewController, then: (NSURL?) -> Unit) {

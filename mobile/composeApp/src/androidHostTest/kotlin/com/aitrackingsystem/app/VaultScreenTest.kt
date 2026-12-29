@@ -35,6 +35,7 @@ import com.aitrackingsystem.shared.LooseKey
 import com.aitrackingsystem.shared.Protocol
 import com.aitrackingsystem.shared.Sealer
 import com.aitrackingsystem.shared.SecretKind
+import com.aitrackingsystem.shared.TakenIn
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.VaultAble
 import com.aitrackingsystem.shared.VaultDraft
@@ -49,6 +50,7 @@ import com.aitrackingsystem.shared.deviceCode
 import com.aitrackingsystem.shared.deviceId
 import com.aitrackingsystem.shared.jwkOf
 import com.aitrackingsystem.shared.nowMillis
+import com.aitrackingsystem.shared.readCsv
 import com.aitrackingsystem.shared.recordPayload
 import com.aitrackingsystem.shared.signatureText
 import java.io.File
@@ -409,7 +411,7 @@ class VaultScreenTest {
             val s = screen(look, large)
             fun page(p: VaultPages.Page, name: String) {
                 pages.page = p
-                pages.item = if (p == VaultPages.Page.List || p == VaultPages.Page.About) null else model.view.value.items.first { it.text.title == "Example shop" }.item
+                pages.item = if (p == VaultPages.Page.List || p == VaultPages.Page.About || p == VaultPages.Page.Take) null else model.view.value.items.first { it.text.title == "Example shop" }.item
                 pages.form = if (p == VaultPages.Page.Form) VaultForm(model.view.value.items.first { it.item == pages.item }) else null
                 var frames = 0
                 s.waitFor(name) { ++frames > 10 }
@@ -420,6 +422,13 @@ class VaultScreenTest {
             page(VaultPages.Page.Item, "item")
             page(VaultPages.Page.Form, "form")
             page(VaultPages.Page.About, "about")
+            page(VaultPages.Page.Take, "take")
+            pages.take = readCsv(table.encodeToByteArray())
+            page(VaultPages.Page.Take, "take-look")
+            pages.forgetTake()
+            pages.taken = TakenIn(2, listOf("A very long note"))
+            page(VaultPages.Page.Take, "take-done")
+            pages.taken = null
         }
     }
 
@@ -448,6 +457,50 @@ class VaultScreenTest {
     }
 
     /** Address and action first, what the chat says of itself apart from them and after them, and no account while the vault is locked. */
+    private val table = "name,url,username,password,note\n" +
+        "Example shop,https://shop.example.com/login,me@example.com,made-up-11,\nMail,https://mail.example.com,me,made-up-12,\nWiki,https://wiki.example.com,me,made-up-13,\nnothing,,,,\n"
+
+    @Test
+    fun aFileIsTakenInAndThePersonIsToldToDeleteIt() {
+        ready()
+        val s = screen()
+        s.await("Take in passwords from a file")
+        s.touch("Take in passwords from a file")
+        s.await("This file has all your passwords in clear")
+        s.shot("take")
+        // Choosing the file locks the vault: what was read waits for it to be opened.
+        model.lock()
+        pages.take = readCsv(table.encodeToByteArray())
+        s.await("The file was read. Unlock the vault to see what is in it.")
+        assertFalse(s.texts().any { "Mail" in it })
+        s.touch("Unlock")
+        s.await("Found in the file: 3")
+        s.waitFor("what is left out") { s.texts().any { it.startsWith("Lines without a password") && "1" in it } && s.texts().any { it.startsWith("Already in the vault") && "1" in it } }
+        assertTrue("Mail" in s.texts() && "Example shop" !in s.texts())
+        assertFalse(s.texts().any { "made-up-1" in it }, "no password is shown")
+        s.shot("take-look")
+        s.touch("Take them in")
+        s.await("Now delete the file")
+        assertTrue("Taken into the vault: 2" in s.texts())
+        assertEquals(null, pages.take)
+        s.shot("take-done")
+        s.touch("To the vault")
+        s.await("Wiki")
+
+        // Once it was looked at, it does not wait behind the lock.
+        s.touch("Take in passwords from a file")
+        s.await("Choose the CSV file")
+        pages.take = readCsv(table.encodeToByteArray())
+        s.await("Found in the file: 3")
+        s.waitFor("nothing new") { SemanticsProperties.Disabled in s.button("Take them in").config }
+        s.touch("Take these in as well, as items of their own")
+        s.waitFor("all of them") { SemanticsProperties.Disabled !in s.button("Take them in").config }
+        s.touch("Lock")
+        s.await("Choose the CSV file")
+        assertEquals(null, pages.take)
+        assertFalse(pages.takeAll)
+    }
+
     @Test
     fun aRequestIsShownWholeAndApprovedOnlyWithTheVaultOpen() {
         withService()

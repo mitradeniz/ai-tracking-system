@@ -90,6 +90,7 @@ private suspend fun vaultWords(what: Confirm.Vault, cancel: String): PersonWords
         VaultStep.Show -> Res.string.vault_finger_show to null
         VaultStep.Keep -> Res.string.vault_finger_keep to getString(Res.string.vault_finger_keep_text)
         VaultStep.Save -> Res.string.vault_finger_save to null
+        VaultStep.TakeIn -> Res.string.vault_finger_take to getString(Res.string.vault_finger_take_text, what.count)
         VaultStep.Delete -> Res.string.vault_finger_delete to null
         VaultStep.Choose -> Res.string.vault_finger_choose to null
         VaultStep.Trial -> Res.string.vault_finger_trial to null

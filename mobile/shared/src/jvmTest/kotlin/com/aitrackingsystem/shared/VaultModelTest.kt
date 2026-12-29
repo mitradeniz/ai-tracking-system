@@ -1342,4 +1342,47 @@ class VaultModelTest {
         assertTrue(b.model.choose(both.item, both.sides.single { it.text.chats != null }.ver, both = true), "${b.view}")
         assertTrue(b.view.items.none { x -> x.sides.any { it.open || it.text.chats != null } })
     }
+
+    @Test
+    fun aFilesItemsGoInWithOneQuestionForAHundred() = runBlocking {
+        val a = TestPhone()
+        val kit = a.begin()
+        a.add("Was here")
+        val before = a.view.count
+        fun drafts(n: Int, note: String = "") = (1..n).map { CsvLine("Item $it", "me", listOf("https://s$it.example.com"), password = "made-up-$it", note = note).draft() }
+        assertEquals(listOf(VaultStep.TakeIn, VaultStep.TakeIn), a.took { assertEquals(TakenIn(130, emptyList()), a.model.takeIn(drafts(130))) })
+        assertEquals(130, a.asked.first().count)
+        a.until("sent") { it.count == before + 130 && it.waiting == 0 }
+        assertEquals("made-up-77", a.secret("Item 77").secret)
+        assertTrue(a.view.items.none { it.sides.single().open })
+        // The other phone opens them too, and nothing of them is in clear at the hub or on the disk.
+        val (b, _) = recovered(kit)
+        assertEquals("made-up-130", b.secret("Item 130").secret)
+        assertTrue(a.files.map.values.none { "made-up-7" in it || "s77.example" in it })
+
+        // One that is too long is named and left out. The rest is in.
+        val long = drafts(1).single().let { d -> d.copy(title = "Long", secrets = d.secrets + (SecretKind.Note to VaultSecret("x".repeat(40_000)))) }
+        assertEquals(TakenIn(1, listOf("Long")), a.model.takeIn(listOf(long, drafts(1).single().copy(title = "Short"))))
+        // More than the hub takes: none of them, and nobody is asked.
+        assertEquals(emptyList(), a.took { assertEquals(0, a.model.takeIn(drafts(900)).taken) })
+        assertEquals(Say.VaultNoRoom, a.view.problem)
+    }
+
+    @Test
+    fun whatWasSignedBeforeANoStays() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        val before = a.view.count
+        val drafts = (1..150).map { CsvLine("Item $it", password = "made-up-$it").draft() }
+        var n = 0
+        a.answer = { if (it.step == VaultStep.TakeIn && ++n == 2) throw NoticeException(Say.NotConfirmed) }
+        assertEquals(100, a.model.takeIn(drafts).taken)
+        assertEquals(Say.NotConfirmed, a.view.problem)
+        assertEquals(before + 100, a.view.count)
+        // Locked while the person is asked: nothing is taken in after it.
+        a.answer = { if (it.step == VaultStep.TakeIn) throw NoticeException(Say.NotConfirmed) }
+        a.model.lock()
+        assertEquals(0, a.model.takeIn(drafts.takeLast(50)).taken)
+        assertEquals(before + 100, a.view.count)
+    }
 }
