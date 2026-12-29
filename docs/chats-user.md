@@ -293,7 +293,7 @@ own started from the source, and Claude Code 2.1.358 signed in for each user by 
 | Off again | the next chat ran as the person in a folder of the person's; on once more, the chats' user had its own conversation back |
 
 **The first window of a new user** shows Claude Code's own welcome: a choice of colours and its security notes. Somebody has to press
-Enter twice, once for each user.
+Enter twice there; it does not come again.
 
 **Not tried on a real Mac:**
 
