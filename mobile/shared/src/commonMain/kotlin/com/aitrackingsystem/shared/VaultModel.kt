@@ -596,6 +596,7 @@ class VaultModel(
                 touched()
                 val now = clock()
                 val m = member()
+                val long = mutableListOf<String>()
                 // Hundreds of boxes: not where the screen is drawn.
                 val entries = withContext(dispatcher) {
                     some.mapNotNull { d ->
@@ -606,15 +607,15 @@ class VaultModel(
                             entry(item, emptyList(), VaultItem(1, item, title(item, u, text), parts, emptyList()))
                         } catch (e: NoticeException) {
                             if (e.say != Say.VaultTooLong) throw e
-                            tooLong += text.title
+                            long += text.title
                             null
                         }
                     }
                 }
                 still(u)
-                if (entries.isEmpty()) continue
-                commit(entries, Confirm.Vault(VaultStep.TakeIn, count = drafts.size - tooLong.size))
+                if (entries.isNotEmpty()) commit(entries, Confirm.Vault(VaultStep.TakeIn, count = entries.size))
                 taken += entries.size
+                tooLong += long
             }
             true
         }

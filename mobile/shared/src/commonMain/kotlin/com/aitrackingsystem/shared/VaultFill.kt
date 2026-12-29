@@ -54,17 +54,18 @@ private fun String.isElse() = this in setOf("new-password", "newpassword", "newu
  * offered. The person has to be in one of the fields that are filled in: the rest of a page does not ask for the vault.
  *
  * On a page every field that is filled in must have its site said of itself. Chrome before 145 says of a form in a frame only the site of the page
- * around it: a frame of evil.example.com in a page of shop.example.com would get the shop's password.
+ * around it: a frame of evil.example.com in a page of shop.example.com would get the shop's password. "page": there is a page on the screen. A
+ * field without a site is then the browser's own, as in its dialog that asks for a name and a password: for whom, it does not say.
  */
-fun <T> wantsOf(all: List<FormField<T>>): FormWants<T>? {
+fun <T> wantsOf(all: List<FormField<T>>, page: Boolean): FormWants<T>? {
     val fields = all.filter { it.seen }
     val at = fields.indexOfFirst { it.focused }
     if (at < 0) return null
     fun other(f: FormField<T>) = f.hints.any { it.isElse() }
     // On a page only a field that hides what is in it: a hint alone could have the password stand there for all to read.
-    fun password(f: FormField<T>) = !other(f) && (f.secret || f.site == null && f.hints.any { it in PASSWORDS })
+    fun password(f: FormField<T>) = !other(f) && (f.secret || !page && f.hints.any { it in PASSWORDS })
     fun account(f: FormField<T>) = !f.secret && !other(f) && f.hints.any { it in ACCOUNTS }
-    fun told(vararg f: FormField<T>?) = f.all { it == null || it.site == null || it.own }
+    fun told(vararg f: FormField<T>?) = f.all { it == null || !page || it.own }
     val here = fields[at]
     val passwords = fields.indices.filter { password(fields[it]) }
     // Two that hide what is typed are a new password, and which is the old one is a guess.

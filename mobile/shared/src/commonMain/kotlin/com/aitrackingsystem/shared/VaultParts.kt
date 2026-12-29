@@ -159,8 +159,12 @@ data class VaultSecret(val secret: String, val digits: Int = 6, val period: Int 
  */
 data class VaultDraft(val item: String?, val ver: String?, val title: String, val account: String, val sites: List<String>, val tags: List<String>, val secrets: Map<SecretKind, VaultSecret?>, val apps: List<String>? = null)
 
-/** What became of many that were taken in at once. "tooLong": the names of those that are more than an item holds; they are not in. */
-data class TakenIn(val taken: Int, val tooLong: List<String>)
+/** What became of many that were taken in at once: together they are the first ones of what was given. "tooLong": the names of those that are more than an item holds; they are not in. */
+data class TakenIn(val taken: Int, val tooLong: List<String>) {
+    /** How many of what was given are done with. */
+    val done: Int get() = taken + tooLong.size
+    operator fun plus(more: TakenIn) = TakenIn(taken + more.taken, tooLong + more.tooLong)
+}
 
 /** The name of the site in an address, without its port; null: there is none. */
 fun hostIn(site: String): String? = SITE.matchEntire(site.trim())?.groupValues?.get(1)?.lowercase()

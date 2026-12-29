@@ -28,17 +28,21 @@ fun formOf(context: Context, screen: AssistStructure, focused: AutofillId?): For
     if (app == context.packageName) return null
     val fields = mutableListOf<FormField<AutofillId>>()
     val sites = mutableSetOf<Pair<String?, String>>()
+    var nameless = false
     fun look(n: ViewNode, above: Pair<String?, String>?, seen: Boolean) {
         val own = n.webDomain?.takeIf { it.isNotEmpty() }?.let { n.webScheme to it }
         val site = own ?: above
         site?.let { sites += it }
+        // Part of a page that does not say whose it is, as one from a file: no form of the app that shows it.
+        if (site == null && n.htmlInfo != null) nameless = true
         val shown = seen && n.visibility == View.VISIBLE
         val id = n.autofillId
         if (id != null && n.autofillType == View.AUTOFILL_TYPE_TEXT) fields += FormField(id, site, own != null, hintsOf(n), isSecret(n), shown && n.isEnabled, if (focused == null) n.isFocused else id == focused)
         for (i in 0 until n.childCount) look(n.getChildAt(i), site, shown)
     }
     for (i in 0 until screen.windowNodeCount) screen.getWindowNodeAt(i).rootViewNode?.let { look(it, null, true) }
-    val wants = wantsOf(fields) ?: return null
+    if (nameless) return null
+    val wants = wantsOf(fields, sites.isNotEmpty()) ?: return null
     val place = placeOf(context, app, sites) ?: return null
     return Form(place, wants)
 }
@@ -54,13 +58,13 @@ internal fun placeOf(context: Context, app: String, sites: Set<Pair<String?, Str
 private fun hintsOf(n: ViewNode): Set<String> = (n.autofillHints.orEmpty().toList() + n.htmlInfo?.attributes.orEmpty().filter { it.first == "autocomplete" }.mapNotNull { it.second })
     .flatMap { it.lowercase().split(' ') }.filter { it.isNotEmpty() }.toSet()
 
+/** TYPE_TEXT_VARIATION_VISIBLE_PASSWORD is none: apps give it to the field for the account, so that the keyboard suggests nothing. */
 private fun isSecret(n: ViewNode): Boolean {
     if (n.htmlInfo?.attributes.orEmpty().any { it.first == "type" && it.second.equals("password", ignoreCase = true) }) return true
     val kind = n.inputType and (InputType.TYPE_MASK_CLASS or InputType.TYPE_MASK_VARIATION)
     return kind in setOf(
         InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
         InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
-        InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
         InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
     )
 }

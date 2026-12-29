@@ -48,7 +48,7 @@ class VaultFillTest {
 
     @Test
     fun aSignInIsToldFromOtherForms() {
-        fun wants(vararg all: FormField<String>) = wantsOf(all.toList())
+        fun wants(vararg all: FormField<String>, page: Boolean = all.any { it.site != null }) = wantsOf(all.toList(), page)
         val both = FormWants<String>("name", "pw")
         assertEquals(both, wants(f("name", focused = true), f("pw", secret = true)))
         assertEquals(both, wants(f("name", "username"), f("pw", "current-password", secret = true, focused = true)))
@@ -73,6 +73,9 @@ class VaultFillTest {
         assertNull(wants(f("name", own = false), f("pw", secret = true, focused = true)))
         assertNull(wants(f("name"), f("pw", secret = true, focused = true, own = false)))
         assertNull(wants(f("name", "username", focused = true, own = false)))
+        // The browser's own dialog over a page: it does not say for whom it asks.
+        assertNull(wants(f("search"), f("name", "username", web = false), f("pw", "password", secret = true, web = false, focused = true)))
+        assertNull(wants(f("name", "username", web = false, focused = true), page = true))
         // An app may say only by a hint that it is one.
         assertEquals(both, wants(f("name", "username", web = false), f("pw", "password", web = false, focused = true)))
         // The card before a password is no account.

@@ -33,27 +33,38 @@ data class CsvLine(
         apps,
     )
 
-    /** Whether the vault has one for the same account at the same place already. Its password is not looked at: that would take the person's finger. */
-    fun isIn(items: List<VaultEntry>): Boolean {
-        val here = places(sites, apps)
-        return items.any { e ->
-            e.sides.any { s ->
-                val there = places(s.text.sites, s.text.apps)
-                searchable(s.text.account.trim()) == searchable(account) && if (here.isEmpty()) there.isEmpty() && searchable(s.text.title.trim()) == searchable(title) else there.any { it in here }
-            }
-        }
-    }
-
-    private fun places(sites: List<String>, apps: List<String>) = (sites.map { hostIn(it) ?: it } + apps).toSet()
-
     override fun toString() = "CsvLine"
 }
 
-/** What was read. "left": lines without any secret, or with another number of columns than the first line has. */
-class CsvFile(val lines: List<CsvLine>, val left: Int, val problem: CsvProblem? = null)
+/** What the vault has already, to be asked for each line of a file. */
+class VaultHeld(items: List<VaultEntry>) {
+    private val all = items.flatMap { e -> e.sides.flatMap { s -> keys(s.text.account, s.text.title, s.text.sites, s.text.apps) } }.toHashSet()
 
-/** Longer ones are not read. */
+    /** Whether there is one for the same account at the same place. Its password is not looked at: that would take the person's finger. */
+    operator fun contains(line: CsvLine) = keys(line.account, line.title, line.sites, line.apps).any { it in all }
+
+    private fun keys(account: String, title: String, sites: List<String>, apps: List<String>): List<List<String>> {
+        val who = searchable(account.trim())
+        return (sites.map { hostIn(it) ?: it } + apps).map { listOf(who, it) }.ifEmpty { listOf(listOf(who, "", searchable(title.trim()))) }
+    }
+}
+
+/**
+ * What was read. "left": lines without any secret, or with another number of columns than the first line has. "lost": columns that this app does
+ * not take in and that have something in them, by the names they have there.
+ */
+class CsvFile(val lines: List<CsvLine>, val left: Int, val problem: CsvProblem? = null, val lost: List<String> = emptyList()) {
+    /** Without those that are in the vault now. */
+    fun without(done: Collection<CsvLine>) = done.toHashSet().let { d -> CsvFile(lines.filter { it !in d }, left, problem, lost) }
+}
+
+/** Longer ones are not read, nor ones with more lines, which are several vaults full. */
 const val CSV_BYTES = 8 shl 20
+const val CSV_LINES = 5_000
+private const val COLUMNS = 200
+
+/** Longer than any address, and than any list of them that somebody typed. */
+private const val PLACES = 8_192
 
 /** What each column is called by the apps that write one: Google, Firefox, Apple, Bitwarden, 1Password, LastPass, KeePassXC, Dashlane, NordPass, Proton Pass. */
 private val TITLE = listOf("title", "name")
@@ -64,6 +75,12 @@ private val CODE = listOf("otpauth", "totp", "logintotp", "otpurl", "otp")
 private val NOTE = listOf("note", "notes", "extra")
 private val TAGS = listOf("tags", "folder", "group", "grouping", "category")
 
+/** Theirs alone, and nothing that the person would miss. */
+private val THEIRS = setOf(
+    "favorite", "fav", "archived", "type", "reprompt", "vault", "icon", "httprealm", "formactionorigin", "guid", "uuid",
+    "timecreated", "timelastused", "timepasswordchanged", "created", "lastmodified", "createtime", "modifytime",
+)
+
 fun readCsv(bytes: ByteArray): CsvFile {
     fun no(why: CsvProblem) = CsvFile(emptyList(), 0, why)
     if (bytes.size > CSV_BYTES) return no(CsvProblem.TooLarge)
@@ -72,22 +89,30 @@ fun readCsv(bytes: ByteArray): CsvFile {
     // Some languages' tables are parted by another sign: the one with which the first line has a column of passwords.
     val sign = listOf(',', ';', '\t').find { s -> table(text.lineSequence().first(), s)?.singleOrNull()?.any { columnOf(it) in PASSWORD } == true } ?: return no(CsvProblem.NoColumns)
     val rows = table(text, sign) ?: return no(CsvProblem.Broken)
+    if (rows.size > CSV_LINES + 1) return no(CsvProblem.TooLarge)
     val head = rows.first().map(::columnOf)
     // Two columns of the same name: which of them counts would be a guess.
     if (PASSWORD.sumOf { p -> head.count { it == p } } != 1) return no(CsvProblem.NoColumns)
-    val filled = rows.drop(1).filter { r -> r.any { it.isNotBlank() } }
+    val filled = rows.drop(1)
     if (filled.isEmpty()) return no(CsvProblem.Empty)
-    val lines = filled.map { r -> if (r.size == head.size) lineOf(head, r) else null }
-    return CsvFile(lines.filterNotNull().distinct(), lines.count { it == null })
+    val used = mutableSetOf<Int>()
+    val lost = mutableSetOf<Int>()
+    val lines = filled.map { r ->
+        if (r.size != head.size) return@map null
+        used.clear()
+        lineOf(head, r, used).also { l -> if (l != null) r.indices.filterTo(lost) { it !in used && head[it] !in THEIRS && r[it].isNotBlank() && r[it].trim() != NO_SITE } }
+    }
+    return CsvFile(lines.filterNotNull().distinct(), lines.count { it == null }, lost = lost.sorted().map { rows.first()[it].trim() })
 }
 
 /** "login_uri", "Login URI" and "loginUri" are one. */
 private fun columnOf(name: String) = name.lowercase().filter { it.isLetterOrDigit() }
 
-private fun lineOf(head: List<String>, row: List<String>): CsvLine? {
+/** "used": gets the columns that are taken in. Null: there is no secret in it, or it is more than such a line can be. */
+private fun lineOf(head: List<String>, row: List<String>, used: MutableSet<Int>): CsvLine? {
     /** The first of these columns that says something. */
-    fun of(names: List<String>) = names.firstNotNullOfOrNull { n -> head.indexOf(n).takeIf { it >= 0 }?.let { row[it] }?.takeIf { it.isNotBlank() } }.orEmpty()
-    val places = of(SITE).split(SEVERAL).map { it.trim() }.filter { it.isNotEmpty() && it != NO_SITE }
+    fun of(names: List<String>) = names.firstNotNullOfOrNull { n -> head.indexOf(n).takeIf { it >= 0 && row[it].isNotBlank() } }?.let { used += it; row[it] }.orEmpty()
+    val places = several(of(SITE).also { if (it.length > PLACES) return null }).filter { it != NO_SITE }
     val apps = places.mapNotNull(::appIn).distinct()
     val sites = places.filter { appIn(it) == null }.map { if ("://" in it) it else "https://$it" }.distinct()
     // As it stands there, blanks too: they may belong to it.
@@ -101,13 +126,31 @@ private fun lineOf(head: List<String>, row: List<String>): CsvLine? {
     return CsvLine(title, account, sites, apps, of(TAGS).split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }, password, totp, note, badCode = code.isNotEmpty() && totp == null)
 }
 
-/** Several addresses in one column: a comma counts only where another address begins, as an address may have one in it. */
-private val SEVERAL = Regex(",(?=\\s*[A-Za-z][A-Za-z0-9+.-]*://)|\\s+(?=[A-Za-z][A-Za-z0-9+.-]*://)")
+/** Several addresses in one column: a comma or a blank counts only where another address begins, as an address may have one in it. */
+private fun several(all: String): List<String> {
+    val found = mutableListOf<String>()
+    var from = 0
+    var at = all.indexOf("://")
+    while (at >= 0) {
+        var start = at
+        while (start > from && all[start - 1].let { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "+.-" }) start--
+        var end = start
+        while (end > from && all[end - 1].isWhitespace()) end--
+        val comma = end > from && all[end - 1] == ','
+        if (start < at && all[start].let { it in 'a'..'z' || it in 'A'..'Z' } && (comma || end < start)) {
+            found += all.substring(from, if (comma) end - 1 else end)
+            from = start
+        }
+        at = all.indexOf("://", at + 3)
+    }
+    found += all.substring(from)
+    return found.map { it.trim() }.filter { it.isNotEmpty() }
+}
 
 /** How LastPass says that it is a note. */
 private const val NO_SITE = "http://sn"
 
-/** The rows of a table (RFC 4180). Null: a quotation mark stands where none can, or is not closed. */
+/** The rows of a table (RFC 4180) but for the empty ones, and no more than are read. Null: a quotation mark stands where none can or is not closed, or there are too many columns. */
 private fun table(text: String, sign: Char): List<List<String>>? {
     val rows = mutableListOf<List<String>>()
     var row = mutableListOf<String>()
@@ -134,11 +177,13 @@ private fun table(text: String, sign: Char): List<List<String>>? {
             cell.append(text, from, i)
         }
         row += cell.toString()
+        if (row.size > COLUMNS) return null
         if (i < text.length && text[i] == sign) {
             i++
             continue
         }
-        rows += row
+        if (rows.isEmpty() || row.any { it.isNotBlank() }) rows += row
+        if (rows.size > CSV_LINES + 1) return rows
         row = mutableListOf()
         // A line ends with one sign or two, and the last one may have none.
         i += if (text.startsWith("\r\n", i)) 2 else 1

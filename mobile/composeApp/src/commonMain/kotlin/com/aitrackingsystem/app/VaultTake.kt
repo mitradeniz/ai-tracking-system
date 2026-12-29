@@ -23,6 +23,7 @@ import com.aitrackingsystem.shared.CsvFile
 import com.aitrackingsystem.shared.CsvLine
 import com.aitrackingsystem.shared.CsvProblem
 import com.aitrackingsystem.shared.TakenIn
+import com.aitrackingsystem.shared.VaultHeld
 import com.aitrackingsystem.shared.nowMillis
 import com.aitrackingsystem.shared.readCsv
 import com.aitrackingsystem.shared.seenText
@@ -78,7 +79,10 @@ private fun Vaulted.Pick() {
                 val read = withContext(Dispatchers.Default) { bytes?.let(::readCsv).also { bytes?.fill(0) } } ?: CsvFile(emptyList(), 0, CsvProblem.Broken)
                 problem = read.problem
                 pages.touched(nowMillis())
-                if (read.problem == null) pages.take = read
+                if (read.problem == null) {
+                    pages.take = read
+                    pages.takeLost = read.lost
+                }
             }
         }
     }
@@ -88,7 +92,10 @@ private fun Vaulted.Pick() {
 @Composable
 private fun Vaulted.Look(file: CsvFile) {
     LaunchedEffect(file) { pages.takeSeen = true }
-    val (there, new) = remember(file, v.items) { file.lines.partition { it.isIn(v.items) } }
+    // Of this very file and vault: what was sorted before is not to be taken in for a moment longer (produceState would keep it).
+    var sorted by remember(file, v.items) { mutableStateOf<Pair<List<CsvLine>, List<CsvLine>>?>(null) }
+    LaunchedEffect(file, v.items) { sorted = withContext(Dispatchers.Default) { VaultHeld(v.items).let { held -> file.lines.partition { it in held } } } }
+    val (there, new) = sorted ?: return Small(stringResource(Res.string.vault_working))
     val all = if (pages.takeAll) file.lines else new
     Panel {
         Text(stringResource(Res.string.vault_take_found, file.lines.size), color = Look.current.colors.strong, fontWeight = FontWeight.Bold)
@@ -98,16 +105,21 @@ private fun Vaulted.Look(file: CsvFile) {
             Check(stringResource(Res.string.vault_take_also), pages.takeAll) { pages.takeAll = it; touched() }
         }
         file.lines.filter { it.badCode }.takeIf { it.isNotEmpty() }?.let { Text(stringResource(Res.string.vault_take_codes, names(it.map(CsvLine::title))), color = Look.current.colors.warn) }
+        Lost()
         if (all.any { it.password.isNotEmpty() && it.code != null }) Small(stringResource(Res.string.vault_one_factor))
         Small(stringResource(Res.string.vault_not_these))
     }
     Do(Res.string.vault_take_yes, all.isNotEmpty() && v.writes, main = true) {
         val drafts = all.map(CsvLine::draft)
         val now = model.takeIn(drafts)
-        // Stopped halfway: what is not in yet is still here, as what is in is found there now.
-        if (now.taken + now.tooLong.size == drafts.size) {
+        val so = pages.takenSoFar + now
+        if (now.done == drafts.size) {
             pages.forgetTake()
-            pages.taken = now
+            pages.taken = so
+        } else if (pages.take === file && now.done > 0) {
+            // Stopped halfway: only what is not in yet is still here.
+            pages.take = file.without(all.take(now.done))
+            pages.takenSoFar = so
         }
     }
     if (all.isNotEmpty()) Panel(padding = PaddingValues(0.dp), gap = 0) {
@@ -127,12 +139,19 @@ private fun Vaulted.Taken(done: TakenIn) {
     Panel {
         Text(stringResource(Res.string.vault_taken, done.taken), color = Look.current.colors.strong, fontWeight = FontWeight.Bold)
         if (done.tooLong.isNotEmpty()) Text(stringResource(Res.string.vault_taken_long, names(done.tooLong)), color = Look.current.colors.warn)
+        Lost()
     }
     Panel(edge = Look.current.colors.bad) {
         Text(stringResource(Res.string.vault_taken_delete), Modifier.semantics { heading() }, color = Look.current.colors.strong, fontWeight = FontWeight.Bold)
         Text(stringResource(Res.string.vault_taken_delete_text), color = Look.current.colors.strong)
     }
     MainButton(stringResource(Res.string.vault_taken_yes), Modifier.fillMaxWidth()) { pages.taken = null; pages.page = VaultPages.Page.List }
+}
+
+/** Before the person deletes the file: what is only there. */
+@Composable
+private fun Vaulted.Lost() {
+    if (pages.takeLost.isNotEmpty()) Text(stringResource(Res.string.vault_take_lost, names(pages.takeLost)), color = Look.current.colors.warn)
 }
 
 /** From a file: on one line, and nothing unseen in it. */

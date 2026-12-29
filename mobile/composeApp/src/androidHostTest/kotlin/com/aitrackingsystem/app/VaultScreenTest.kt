@@ -112,6 +112,8 @@ class VaultScreenTest {
     }, Loose), Sealer(Loose, deviceId(day)), hub)
     private var signs: LooseKey? = Loose.looseKey()
     private var able = VaultAble.Ready
+    /** How many more signatures the person says yes to; null: to all. */
+    @Volatile private var signsLeft: Int? = null
     /** The person does not say yes. */
     @Volatile private var declines = false
     private val pages = VaultPages()
@@ -120,6 +122,7 @@ class VaultScreenTest {
         VaultModel(Loose, day, object : VaultSigner {
             override val vaultJwk get() = signs?.let { jwkOf(it.publicX963) }
             override suspend fun vaultRecord(typ: String, body: JsonObject, now: Long, what: Confirm): Envelope {
+                signsLeft?.let { if (it == 0) throw NoticeException(Say.NotConfirmed) else signsLeft = it - 1 }
                 val payload = recordPayload(typ, body, now)
                 return Envelope(kid = deviceId(vaultJwk!!), payload = payload, sig = signatureText(Loose.looseSign(signs!!.half, (Protocol.RECORD_CONTEXT + payload).encodeToByteArray())))
             }
@@ -453,6 +456,27 @@ class VaultScreenTest {
                 s.shot("$p-$on-${java.util.Locale.getDefault().language}")
             }
         }
+    }
+
+    @Test
+    fun aFileThatWasStoppedHalfwayGoesOnWhereItStopped() {
+        ready()
+        val before = model.view.value.count
+        pages.page = VaultPages.Page.Take
+        pages.take = readCsv(("name,password,PIN\n" + (1..120).joinToString("") { "Item $it,made-up-$it,${if (it == 7) "1" else ""}\n" }).encodeToByteArray())
+        pages.takeLost = pages.take!!.lost
+        val s = screen()
+        s.await("Found in the file: 120")
+        assertTrue("Columns of the file that are not taken in: PIN. Look at them before you delete the file." in s.texts())
+        signsLeft = 1
+        s.touch("Take them in")
+        s.await("Found in the file: 20")
+        assertEquals(before + 100, model.view.value.count)
+        signsLeft = null
+        s.touch("Take them in")
+        s.await("Taken into the vault: 120")
+        assertTrue(s.texts().any { "PIN" in it }, "said again where the file is to be deleted")
+        assertEquals(before + 120, model.view.value.count)
     }
 
     // --- filling in ------------------------------------------------------------------------------

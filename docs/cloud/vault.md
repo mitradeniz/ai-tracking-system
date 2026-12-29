@@ -523,7 +523,8 @@ Kasa 6 (ATS-83), on Android: `VaultFill.kt` and `VaultModel.fill` in `mobile/sha
 - **An app** is the same when package **and** signing certificate are those in the item's `apps`; an app that changed its key by Android's rules is known by its earlier ones too. A package's name alone is free for anybody as long as the real app is not on the phone. The person picks the app from those installed (*Edit → Apps*), or it comes with a file from Google.
 - **Who says which site it is.** Any app can say that a form in it is of any site. So a site counts only from nine browsers, known by package and certificate (`AppsHere.kt`, from Google's list for passkeys). In every other app a page is filled in neither by its site nor as part of the app.
 - **A part of a page from somewhere else.** The browser has to name the site of the very field that is filled in, not only of the page around it. [Chrome does since version 145](https://chromium-review.googlesource.com/c/chromium/src/+/7838001).
-  An older one names the page's site for every form in it: tried with Chrome 134, a frame of `evil.example.com` in a page of `shop.example.com` got the shop's (made-up) password. So nothing is offered in such a browser.
+  An older one names the page's site for every form in it: tried with Chrome 134, a frame of `evil.example.com` in a page of `shop.example.com` got the shop's (made-up) password. So nothing is offered in such a browser. A field on a page's screen that says no site at all is not filled in either: it can be the browser's own dialog, which asks for somebody else.
+- **What Android does not tell**: the port of a page, so `https://shop.example.com:8443` gets what is for `https://shop.example.com`; and in an older browser whether the person went on to a page in spite of a wrong certificate. Chrome 162 offers nothing on such a page.
 - **Nothing is offered**: on a page without `https`; when parts of the page are from another site than the rest, whoever's the field is; for a new password, a one-time code or a card; with two password fields; on a page whose password field does not hide what is in it; when the person is in another field than those that would be filled in; and in what Android reads off an old browser's address bar.
 - **Both confirmations are for one place.** Android has the other app start the page, so that app holds a way to start it: it is for that app's one form, cannot be changed, and the page closes at once when somebody else starts it. The answer goes to that app, and to nobody else.
 - Only the account of a sign-in in two steps takes one confirmation, as no secret is opened for it.
@@ -536,11 +537,30 @@ Kasa 6 (ATS-83), on Android: `VaultFill.kt` and `VaultModel.fill` in `mobile/sha
 Kasa 6 (ATS-83), on Android and iPhone: `VaultCsv.kt`, `VaultModel.takeIn`, `VaultTake.kt`. *Vault → Take in passwords from a file* reads the CSV file that other password managers write: the columns of Google, Firefox, Apple, Bitwarden, 1Password, LastPass, KeePassXC, Dashlane, NordPass and Proton Pass are known.
 
 - **The person is told before and after that the file has all passwords in clear.** The app reads it where it is, makes no copy, keeps none and **does not delete it**: afterwards it says to delete it, and where else to look.
-- What was read is in memory only. It goes when it is taken in, when the vault is locked, and after 5 minutes without a touch.
+- What was read is in memory only. It goes when it is taken in, when the vault is locked after the person has seen it (choosing the file locks it as well: that once it waits), and after 5 minutes without a touch.
 - Before anything is taken in: how many there are, names and accounts, no password. What the vault has already for the same address and account is left out, unless the person ticks it; its password is not compared, as that would have to open it.
 - **Nothing is guessed.** A file without a column of passwords, with two of them, or with a quotation mark that does not close is refused whole. A line with another number of columns than the first is left out and counted, and so is one without any secret.
 - Password, one-time code, note, account, addresses, tags and apps are taken in, as personal items. A code of a sort this app cannot make is named and left out, the rest of the item is taken in. An address with `http://` is kept, and nothing is filled in for it.
-- One confirmation signs up to 100 items; up to 1,000 fit into a vault. What was signed stays when a later step does not come about.
+- **Columns that are not taken in** and have something in them, such as an app's own extra fields, are named before and after, so that nobody deletes the file with the only copy of a PIN.
+- At most 8 MB and 5,000 lines are read.
+- One confirmation signs up to 100 items; up to 1,000 fit into a vault. What was signed stays when a later step does not come about, and the rest can go on from there.
+
+**What was tried** (29 December 2026, made-up passwords, on an Android 36.1 emulator, which has no hardware for keys; no real phone):
+
+| tried | what came of it |
+|-------|-----------------|
+| A trial app that an item names | filled in after two confirmations, also when this app was not running |
+| An app with a package one letter longer; the same package signed with another key | the page says there is nothing for it |
+| An app that says its form is of `https://shop.example.com` | no offer |
+| A trial site in Chromium 162, two items | the picked one is filled in |
+| `www.shop.example.com`, `shop-example.com` | the page says there is nothing for it |
+| `http://`; a new password; a search box | no offer |
+| A frame of another site in the shop's page, and the shop in a frame of another page | no offer in the frame; the page's own form is filled in |
+| Chrome 134, as it comes with the emulator | no offer since the site of the field has to be known |
+| The filling page started by somebody else; left halfway | closes at once; the vault is locked |
+| A CSV with a broken line | four taken in, one counted as left out; nothing of it in the app's folders or the system's log |
+
+Chromium 162 is not signed as Chrome is, so the trial build had its certificate in the list of browsers; the app itself does not. **Not tried**: a real phone, Chrome from the Play Store in a version from 145 on, and the other browsers of the list. The iPhone's part was tried in a simulator: @@IOS@@
 
 ### Filling in the Mac's browser
 

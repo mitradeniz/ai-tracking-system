@@ -1351,7 +1351,7 @@ class VaultModelTest {
         val before = a.view.count
         fun drafts(n: Int, note: String = "") = (1..n).map { CsvLine("Item $it", "me", listOf("https://s$it.example.com"), password = "made-up-$it", note = note).draft() }
         assertEquals(listOf(VaultStep.TakeIn, VaultStep.TakeIn), a.took { assertEquals(TakenIn(130, emptyList()), a.model.takeIn(drafts(130))) })
-        assertEquals(130, a.asked.first().count)
+        assertEquals(listOf<Int?>(100, 30), a.asked.map { it.count })
         a.until("sent") { it.count == before + 130 && it.waiting == 0 }
         assertEquals("made-up-77", a.secret("Item 77").secret)
         assertTrue(a.view.items.none { it.sides.single().open })
@@ -1376,7 +1376,9 @@ class VaultModelTest {
         val drafts = (1..150).map { CsvLine("Item $it", password = "made-up-$it").draft() }
         var n = 0
         a.answer = { if (it.step == VaultStep.TakeIn && ++n == 2) throw NoticeException(Say.NotConfirmed) }
-        assertEquals(100, a.model.takeIn(drafts).taken)
+        // One too long among those that were declined is not done with either.
+        val long = drafts[120].copy(secrets = mapOf(SecretKind.Note to VaultSecret("x".repeat(40_000))))
+        assertEquals(TakenIn(100, emptyList()), a.model.takeIn(drafts.take(120) + long + drafts.drop(121)))
         assertEquals(Say.NotConfirmed, a.view.problem)
         assertEquals(before + 100, a.view.count)
         // Locked while the person is asked: nothing is taken in after it.

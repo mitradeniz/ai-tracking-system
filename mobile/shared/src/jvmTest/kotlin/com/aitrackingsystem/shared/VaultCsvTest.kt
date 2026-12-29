@@ -67,6 +67,35 @@ class VaultCsvTest {
     }
 
     @Test
+    fun aFileMadeToHurtEndsSoon() {
+        fun problem(text: String) = read(text).problem
+        val begun = System.nanoTime()
+        assertEquals(CsvProblem.Empty, problem("name,password\n" + "\n".repeat(8_000_000)))
+        assertEquals(CsvProblem.TooLarge, problem("name,password\n" + "a,b\n".repeat(CSV_LINES + 1)))
+        assertNull(problem("name,password\n" + "a,b\n".repeat(CSV_LINES)))
+        assertEquals(CsvProblem.Broken, problem("name,password\n" + ",".repeat(8_000_000)))
+        for (cell in listOf(" ".repeat(4_000_000), "a".repeat(4_000_000), "a://".repeat(1_000_000))) assertEquals(1, read("name,url,password\nShop,$cell,p\n").let { it.lines.size + it.left })
+        assertTrue(System.nanoTime() - begun < 20_000_000_000, "it takes no longer than reading it does")
+    }
+
+    @Test
+    fun severalAddressesInOneColumn() {
+        fun sites(cell: String) = one("name,url,password\nShop,\"$cell\",p\n").sites
+        assertEquals(listOf("https://a.example.com", "https://b.example.com/x,y"), sites("https://a.example.com, https://b.example.com/x,y"))
+        assertEquals(listOf("https://a.example.com/x y", "http://b.example.com"), sites("https://a.example.com/x y \n http://b.example.com"))
+        assertEquals(listOf("https://a.example.com/?to=https://b.example.com"), sites("https://a.example.com/?to=https://b.example.com"))
+        assertEquals(listOf("https://a.example.com"), sites("a.example.com"))
+    }
+
+    @Test
+    fun whatIsNotTakenInIsNamed() {
+        val file = read("folder,favorite,type,name,notes,Custom Fields,url,additional_urls,username,email,password\n,1,login,Shop,,\"pin: 1\",https://a.example.com,,me,me@example.com,p\n,,login,Mail,,,,,me,,q\n")
+        assertEquals(listOf("Custom Fields", "email"), file.lost)
+        assertEquals(emptyList(), read("name,url,password,guid\nShop,http://sn,p,1\n").lost)
+        assertEquals(listOf("Mail"), file.without(file.lines.take(1)).lines.map { it.title })
+    }
+
+    @Test
     fun anAppIsNamedInOneWay() {
         val hash = "A".repeat(85) + "Q"
         val app = "android://$hash@com.example.shop"
@@ -92,11 +121,11 @@ class VaultCsvTest {
     fun whatTheVaultHasIsFoundByPlaceAndAccount() {
         fun entry(account: String, sites: List<String>, title: String = "x") = VaultEntry("i", listOf(VaultSide("v", "k", 0, VaultText(title, account, sites), emptyMap())), false, null, emptyList(), false)
         val line = CsvLine("Shop", "Me@example.com", listOf("https://shop.example.com/login"), password = "made-up-1")
-        assertTrue(line.isIn(listOf(entry("me@example.com", listOf("https://SHOP.example.com")))))
-        assertFalse(line.isIn(listOf(entry("you@example.com", listOf("https://shop.example.com")))))
-        assertFalse(line.isIn(listOf(entry("me@example.com", listOf("https://www.shop.example.com")))))
-        assertTrue(CsvLine("shop", "me", password = "p").isIn(listOf(entry("me", emptyList(), "Shop"))))
-        assertFalse(CsvLine("shop", "me", password = "p").isIn(listOf(entry("me", listOf("https://shop.example.com"), "Shop"))))
+        assertTrue(line in VaultHeld(listOf(entry("me@example.com", listOf("https://SHOP.example.com")))))
+        assertFalse(line in VaultHeld(listOf(entry("you@example.com", listOf("https://shop.example.com")))))
+        assertFalse(line in VaultHeld(listOf(entry("me@example.com", listOf("https://www.shop.example.com")))))
+        assertTrue(CsvLine("shop", "me", password = "p") in VaultHeld(listOf(entry("me", emptyList(), "Shop"))))
+        assertFalse(CsvLine("shop", "me", password = "p") in VaultHeld(listOf(entry("me", listOf("https://shop.example.com"), "Shop"))))
     }
 
     @Test

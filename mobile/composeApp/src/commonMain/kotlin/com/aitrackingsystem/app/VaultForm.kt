@@ -39,6 +39,10 @@ class VaultPages {
     var take by mutableStateOf<CsvFile?>(null)
     var taken by mutableStateOf<TakenIn?>(null)
 
+    /** What is in already of a file that was stopped halfway, and the columns of the file that are not taken in. */
+    var takenSoFar = TakenIn(0, emptyList())
+    var takeLost by mutableStateOf<List<String>>(emptyList())
+
     /** Also those that the vault seems to have already. */
     var takeAll by mutableStateOf(false)
 
@@ -66,6 +70,7 @@ class VaultPages {
         typed = ""
         code = ""
         taken = null
+        takeLost = emptyList()
         forgetTake()
         forgetKit()
     }
@@ -80,6 +85,7 @@ class VaultPages {
         take = null
         takeAll = false
         takeSeen = false
+        takenSoFar = TakenIn(0, emptyList())
     }
 
     fun forgetKit() {
