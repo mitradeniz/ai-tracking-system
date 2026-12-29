@@ -1,15 +1,16 @@
 # Vault: design
 
-**State, 2026-12-29: the stored format and the hub's part are built, the rest is a design.** Built: [what is stored](#what-is-stored) with its examples (`protocol/vectors/vault.json`) in
-TypeScript (`packages/core/src/vault.ts`), Go (`hub/envelope/vault.go`) and Kotlin (`Vault.kt`, which reads and opens but does not write yet), and [the hub](#the-hub) (`hub/server/vaults.go`).
+**State, 2026-12-29: the stored format, the hub's part and the phone's vault with its recovery are built, the rest is a design.** Built: [what is stored](#what-is-stored) with its examples (`protocol/vectors/vault.json`) in
+TypeScript (`packages/core/src/vault.ts`), Go (`hub/envelope/vault.go`) and Kotlin (`Vault.kt`), [the hub](#the-hub) (`hub/server/vaults.go`), and
+the vault in the phone app for Android and iPhone (`mobile/shared`: `VaultModel.kt`, `VaultBook.kt`, `VaultKit.kt`): [what its first version does](#what-the-phones-first-version-does), and what is left out.
 The Mac's service is written too, in its own repository, and was tried from end to end with a trial phone and made-up keys, [not installed yet](#what-the-services-first-version-does).
-No app uses it yet. It says what the vault protects from, what is stored and sent, and who may do what. What was decided by the owner is marked *decided*; what the trial of the phones' keys showed, and what
+It says what the vault protects from, what is stored and sent, and who may do what. What was decided by the owner is marked *decided*; what the trial of the phones' keys showed, and what
 was not tried, stands [at the end](#what-the-key-trial-showed). Until an independent person who knows Rust and cryptography has reviewed the finished parts, the vault takes made-up secrets only, and the app says so on the screen.
 
 - [What it is](#what-it-is) · [Threat model](#threat-model) · [Members and keys](#members-and-keys) · [What is stored](#what-is-stored)
 - [Two phones write](#two-phones-write) · [Phones come and go](#phones-come-and-go) · [Recovery](#recovery)
 - [The hub](#the-hub) · [A chat uses a secret](#a-chat-uses-a-secret) · [States](#states)
-- [Rules and where they hold](#rules-and-where-they-hold) · [Attacks to try](#attacks-to-try) · [The key trial](#what-the-key-trial-showed) · [Open decisions](#open-decisions) · [Order of work](#order-of-work)
+- [Rules and where they hold](#rules-and-where-they-hold) · [Attacks to try](#attacks-to-try) · [The key trial](#what-the-key-trial-showed) · [The phone's first version](#what-the-phones-first-version-does) · [Open decisions](#open-decisions) · [Order of work](#order-of-work)
 
 ## What it is
 
@@ -236,12 +237,15 @@ aitrack-vault-v1\npart\n<vault>\n<item>\n<part id>\n<kind>\n<by>\n<n>
 - **A secret that changes** is a new part: new `id`, new key, new nonce.
 - **Closing needs no secret key**, only the members' public ones: adding an item takes a signature and never opens anything else.
 - A password's part may keep up to 5 earlier ones (`old`, each with the day it ended), for the site that did not take the new one. The person can clear them.
+- **What is closed in `list` and `parts`** is JSON, filled up with `fill`. `list`: `{title, account, sites, apps, tags, changed}` (`changed`: when a secret of the item last did). A part: `{secret, at, old: [{secret, ended}]}`, only a password has `old`;
+  `totp` has `digits` and `period` besides, and its `secret` is the base32 text. SHA-1 only, as nearly every site: another kind is refused when it is added, not worked out wrongly later.
 - `text` has at most 32,768 characters. Recovery codes of a site are not taken; the app says why (they would undo the second factor).
 
 ### On the phone
 
 A closed copy of rosters, changes and bodies, in the app's own folder and in no backup of the system: the vault works without a connection. In clear only while it is
-used, and never in a log, a notification, a saved state, or a picture of the screen (`FLAG_SECURE`; on an iPhone a cover when the app leaves the front).
+used, and never in a log, a notification, a saved state, or a picture of the screen (`FLAG_SECURE`; on an iPhone a cover as soon as the app is not in front).
+**An iPhone lets no app forbid a screenshot**: there the vault hides itself while the screen is recorded or shown elsewhere, and after a screenshot it closes the secret and asks to delete the picture.
 The list key is in memory while the vault is unlocked: until the app leaves the front, or 2 minutes without a touch. A secret is shown for 30 seconds. What is copied is marked as sensitive and taken out of the clipboard after 30 seconds.
 
 ## Two phones write
@@ -317,8 +321,8 @@ Taken off the hub, it reads nothing any more; the items stay, as they are the ph
 
 One of two ways has to have worked before the vault is `ready`:
 
-- **The kit.** Two P-256 keys, closed with AES-256-GCM under a key from Argon2id (RFC 9106; 256 MiB, 3 passes, [not measured yet](#what-the-key-trial-showed); 16 random bytes of salt) over **six words that the app picks at random** from a list of 7,776 (about 77 bits).
-  A page to print with a QR code, or a file; the words are written down by hand and kept elsewhere. It has the vault's id, the hub's address, and the numbers of the last changes of that day.
+- **The kit.** Two P-256 keys, closed with AES-256-GCM under a key from Argon2id (RFC 9106; 256 MiB, 3 passes, 4 lanes, or 64 MiB where the phone does not give that much; 16 random bytes of salt) over **six words that the app picks at random** from a list of 7,776 (about 77 bits).
+  A page to print, saved as a file (a QR code on it is not built yet); the words are written down by hand and kept elsewhere. It has the vault's id, the hub's address, and the numbers of the last changes of that day.
   Never sent to the hub, a computer's vault folder or a cloud folder by the app. Nobody can reset the words.
 - **A second phone.** It has opened a secret by itself. The app still recommends the kit: two phones can be in the same bag.
 
@@ -585,11 +589,39 @@ Kasa 2 (ATS-79), 2026-12-29, with made-up data only: emulators with Android 12 a
 | **A3** | One confirmation for many openings? | not with a key that asks each time: hence the [sweep key](#the-other-keys) |
 | **A4** | Confirmations for an approval? | one, with a [release key](#a-phones-keys) of its own |
 | **A5** | Can a phone prove where its keys are? | Android's key attestation says level, times, the question and the app; the emulator's has no root of Google's and is refused, as it should be. An iPhone has nothing like it: `proof: word`, shown as *not proven* |
-| **A6** | Argon2id with 256 MiB? | not measured. If a phone cannot: 64 MiB, 3 passes, 4 lanes, the smaller choice of [RFC 9106](https://www.rfc-editor.org/rfc/rfc9106#section-4), and never less. The numbers stand in the kit |
+| **A6** | Argon2id with 256 MiB? | yes in the emulator (some 5 s) and the simulator (under 4 s), both on a Mac; [not measured on a real phone](#what-the-phones-first-version-does). If a phone cannot: 64 MiB, 3 passes, 4 lanes, the smaller choice of [RFC 9106](https://www.rfc-editor.org/rfc/rfc9106#section-4), and never less. The numbers stand in the kit |
 | **A7** | Without a paid Apple account? | from Apple's table, not tried: sharing between the app's parts works; filling in for other apps, notifications while the app is closed and App Attest do not; the app is installed anew every 7 days |
 
-**Not tried**: a real Android phone or iPhone, StrongBox, a face as the key and how often an iPhone asks, Android 13 to 16.0, what a new finger does on Android 12, Argon2id. Emulator and simulator have no such hardware, so **Kasa 5
-(ATS-82) tries it on real phones before anybody keeps a secret there**. The stored format does not depend on what is left, but for the one that this would show an Android phone cannot do it at all: that phone gets no vault.
+**Not tried**: a real Android phone or iPhone, StrongBox, a face as the key and how often an iPhone asks, Android 13 to 16.0, what a new finger does on Android 12. Emulator and simulator have no such hardware, so **it is tried on real phones
+before anybody keeps a secret there**; Kasa 5 (ATS-82) did not have one. The stored format does not depend on what is left, but for the one that this would show an Android phone cannot do it at all: that phone gets no vault.
+
+## What the phone's first version does
+
+Kasa 5 (ATS-82), 2026-12-29. In the app for Android and iPhone: set up, add, find, change, delete, make a password, one-time codes, earlier passwords, history, lock, conflicts, the recovery kit with its trial, a phone taken out. Every new item is personal; nothing can be opened to chats there yet.
+
+**Different from this design, or left out for now:**
+
+- **A second phone comes in with the kit**, not with the two codes: on it, *Open with a recovery page*, and take the tick from the phone that stays. So there is a new kit after it, and `vault.join` is not used. Android's proof is not asked for either: **every phone is `proof: word`**, shown as *not proven*.
+- **The kit is always needed**: a second phone alone does not make the vault `ready`. While a new page is untried everything can be looked at, and nothing written.
+- **Two rosters after the same one** (`split`) are noticed and stop all writing. Joining them is not built.
+- Not built: removing the vault at the hub, the closed copy next to the kit, the QR code, the reminder to try the page twice a year, a notification when the kit was used (the vault and the start screen say so), and taking the phone off by itself when it is off the hub's list.
+- Keys in software are taken in the debug build on an emulator and in the simulator only, and the screen says so.
+
+**Tried** with made-up data, the real hub and the **computer off**: Android 16 (36.1) in the emulator and iOS 27.2 in the simulator, each of the things named above; a change without the hub, sent later; two phones that changed the same item; recovery from nothing but page and words
+on an emptied Android phone and an emptied iPhone, and an Android phone's page opened on the iPhone, and the other way round, there with the hub's answer to the recovery thrown away and the button pressed again; wrong words, a wrong order and a page that was replaced: refused. On Android a new fingerprint: the keys end, the app says so, the kit brings the vault back. Android 15: no vault, and the app says why.
+
+**The made-up secrets were searched for** in logs, the app's files, clipboard, keyboard, list of recent apps, saved states and the hub's data, as text, UTF-16, hex and base64. They were in none of the app's or the hub's. Two things were found and put right on the iPhone: going straight to the list of
+recent apps showed the open secret, and iOS wrote the *name* of an item into its log, as it was among the words for Face ID. What the person pastes into a field of *another* app is that app's and the keyboard's: Android's keyboard kept such a word.
+
+**Read by another chat's agent as an attacker would**, before anybody used it: twelve faults, all put right, those in the engine with a test each (`VaultModelTest`). The heaviest: a recovery whose answer got lost and that was tried again made new keys, and nobody could open the vault any more.
+Now the same keys and the same page are sent again. Others: an old password that could win over one that had waited, a waiting item that stayed open for a phone taken out, a hub that could end the vault with one unsigned answer (a `410` now only counts as a refusal), and words that stayed on the screen
+(now five minutes without a touch).
+
+**What stays as a limit**: when Android ends or freezes the app within the 30 seconds, a copied secret stays in the clipboard until the app is in front again, or until Android 13 and newer empty it after about an hour. And a secret that another phone sent at the very moment a page or a phone was
+replaced may be closed for that phone only; the vault names such items, and the phone that can open them closes them for the rest.
+
+**Not tried**: any real phone, so no key in real hardware, no real finger or face, and no time for Argon2id; Touch ID; what a new face does on an iPhone (the simulator makes no key that ends); a screenshot or recording on the iPhone, for which the notice is only written; the vault filled to its limits; TalkBack and VoiceOver.
+**No independent person has reviewed it**, and that agent does not count as one: made-up secrets only until then, and the app says so on each page of the vault.
 
 ## Open decisions
 
@@ -608,7 +640,7 @@ Decided before: the service is in its own repository, under Apache-2.0; hub, pho
 |------|--------|-----------------|
 | Kasa 2 (ATS-79) | nothing; measured | done: [what it showed](#what-the-key-trial-showed) |
 | Kasa 4 (ATS-81) | hub, record types, `protocol/vectors/vault.json` in Go, TypeScript and Kotlin; kind `vault` | [What is stored](#what-is-stored), [The hub](#the-hub). Done |
-| Kasa 5 (ATS-82) | the phone's vault and recovery; closing and signing in `Vault.kt`; the keys on real phones | everything but the service |
+| Kasa 5 (ATS-82) | the phone's vault and recovery; closing and signing in `Vault.kt` | everything but the service. Built, [with what is left out](#what-the-phones-first-version-does); **not tried on real phones** |
 | Kasa 6 (ATS-83) | filling in on the phone, taking in a CSV | exact match of address or app |
 | Kasa 7 (ATS-84) | chats as a macOS user of their own | before the service. Built, [off unless turned on](../chats-user.md) |
 | Kasa 8 (ATS-85) | the service, in its own repository | [A chat uses a secret](#a-chat-uses-a-secret); passes the same `vault.json` in Rust. Written and [tried with a trial phone](#what-the-services-first-version-does); not installed yet |

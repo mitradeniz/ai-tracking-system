@@ -1,9 +1,5 @@
 package com.aitrackingsystem.shared
 
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
-
 /** The phone's keys in the Secure Enclave. Written in Swift (iosApp/PhoneKeys.swift): CryptoKit is there only. */
 interface PhoneKeys {
     /** There were keys when the app started. */
@@ -16,12 +12,13 @@ interface PhoneKeys {
     fun signer(): DeviceSigner?
     fun crypto(): DeviceCrypto?
     fun person(): EnclaveKey
+    fun vault(): EnclaveVault
 
     /** Deletes all of them. */
     fun forget()
 }
 
-/** Why the key that asks for the person did not sign. */
+/** Why a key that asks for the person did not do it. */
 enum class SignTrouble { NotConfirmed, Locked, KeyGone, Failed }
 
 /** The key that asks for the person, as Swift can write it: without suspend, and without exceptions. */
@@ -67,23 +64,7 @@ class EnclavePersonKey(private val key: EnclaveKey, private val reader: Reader, 
         val all = words(what)
         if (!all.own && wasRead != all) show(what)
         wasRead = null
-        // Touch ID's dialog has room for a few lines, and cuts by itself: all of it was read.
-        val reason = listOfNotNull(all.title, all.subtitle, all.lead).joinToString("\n")
-        return suspendCancellableCoroutine { waiting ->
-            waiting.invokeOnCancellation { key.stop() }
-            key.sign(data, reason, all.cancel) { signature, trouble ->
-                if (waiting.isActive) {
-                    if (signature != null) waiting.resume(signature) else waiting.resumeWithException(
-                        when (trouble) {
-                            SignTrouble.KeyGone -> KeyGone()
-                            SignTrouble.Locked -> NoticeException(Say.FingerLocked)
-                            SignTrouble.NotConfirmed -> NoticeException(Say.NotConfirmed)
-                            else -> NoticeException(Say.KeyFailed)
-                        },
-                    )
-                }
-            }
-        }
+        return asked(what, all, key::stop) { reason, cancel, done -> key.sign(data, reason, cancel, done) }
     }
 
     override fun forget() = key.forget()
@@ -93,11 +74,12 @@ class EnclavePersonKey(private val key: EnclaveKey, private val reader: Reader, 
  * Keys and settings belong together. The Keychain keeps the keys when the app is deleted, and a backup brings the settings to a new
  * phone without them: one without the other is an old phone's half, and both begin anew.
  */
-fun beginTogether(keys: PhoneKeys, prefs: IosPrefs, last: FilePrefs) {
+fun beginTogether(keys: PhoneKeys, prefs: IosPrefs, last: FilePrefs, vault: VaultFiles) {
     if (keys.found && prefs.get(TOGETHER) != null) return
     keys.forget()
     prefs.clear()
     last.clear()
+    vault.clear()
     prefs.set(TOGETHER, "1")
 }
 

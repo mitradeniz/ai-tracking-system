@@ -6,6 +6,9 @@ import kotlinx.coroutines.flow.StateFlow
 interface Phone {
     val state: StateFlow<UiState>
 
+    /** The person's vault on this phone; null: this build has none. */
+    val vault: VaultModel? get() = null
+
     fun register(url: String, name: String, computerCode: String)
     fun cancelPairing()
     fun retry()

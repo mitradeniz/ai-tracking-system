@@ -13,6 +13,7 @@ import com.aitrackingsystem.shared.biometryName
 import platform.Foundation.NSCalendar
 import platform.Foundation.NSDate
 import platform.Foundation.NSDateFormatter
+import platform.Foundation.NSDateFormatterLongStyle
 import platform.Foundation.NSDateFormatterNoStyle
 import platform.Foundation.NSDateFormatterShortStyle
 import platform.Foundation.NSLocale
@@ -36,6 +37,12 @@ actual fun clockText(epochMs: Long): String {
         timeStyle = NSDateFormatterShortStyle
     }.stringFromDate(at)
 }
+
+actual fun dayText(epochMs: Long): String = NSDateFormatter().apply {
+    locale = NSLocale(NSLocale.preferredLanguages.first() as String)
+    dateStyle = NSDateFormatterLongStyle
+    timeStyle = NSDateFormatterNoStyle
+}.stringFromDate(NSDate.dateWithTimeIntervalSince1970(epochMs / 1000.0))
 
 actual fun morningIn(days: Int): Long {
     val calendar = NSCalendar.currentCalendar

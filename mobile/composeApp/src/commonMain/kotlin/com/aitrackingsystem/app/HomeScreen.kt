@@ -62,6 +62,7 @@ fun HomeScreen(state: UiState, desk: Desk, ask: @Composable () -> Unit = {}) {
                 Icon(Icons.Right, null, Modifier.size(14.dp), tint = Look.current.colors.soft)
             }
             if (stops && wide) stop(Modifier)
+            if (desk.phone.vault != null) IconButton(Icons.Key, stringResource(Res.string.vault)) { desk.go(Place.Vault) }
             IconButton(Icons.Settings, stringResource(Res.string.settings)) { desk.go(Place.Settings) }
         }
         val ring = state.ring()
@@ -82,6 +83,7 @@ fun HomeScreen(state: UiState, desk: Desk, ask: @Composable () -> Unit = {}) {
         // Before the cards: it is not looked for when it is needed.
         if (stops && !wide) stop(Modifier.fillMaxWidth())
         state.away?.let { AwayPanel(it, state, desk) }
+        desk.phone.vault?.let { VaultNotice(it) { desk.go(Place.Vault) } }
         ask()
         for (p in state.projects) if (p.stale(state) || p.board?.newer == true) BoardAge(p, state)
         for ((p, r) in requests) key(p.id, r.from, r.id) { RequestCard(p, r, state, desk) }

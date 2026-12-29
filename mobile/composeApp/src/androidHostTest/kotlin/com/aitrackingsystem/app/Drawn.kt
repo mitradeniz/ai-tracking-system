@@ -34,7 +34,7 @@ import kotlin.time.TimeSource
 
 /** A phone that is only looked at: whatever is asked of it is an error. */
 internal fun noPhone(): Phone = Proxy.newProxyInstance(Phone::class.java.classLoader, arrayOf(Phone::class.java)) { self, m, args ->
-    when (m.name) { "equals" -> self === args[0]; "hashCode" -> 1; "toString" -> "a phone"; else -> error(m.name) }
+    when (m.name) { "getVault" -> null; "equals" -> self === args[0]; "hashCode" -> 1; "toString" -> "a phone"; else -> error(m.name) }
 } as Phone
 
 /** Draws it and returns what is on it, from the top. For tests that run with Robolectric. */

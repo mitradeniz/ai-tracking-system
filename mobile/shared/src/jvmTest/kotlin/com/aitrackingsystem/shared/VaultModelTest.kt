@@ -1,0 +1,910 @@
+package com.aitrackingsystem.shared
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** Phones with a vault, and a hub that keeps the real one's rules for it (hub/server/vaults.go). Made-up secrets only. */
+class VaultModelTest {
+    private companion object {
+        const val SECRET = "made-up password: ğüşiöç 1"
+        const val SECOND = "made-up password 2"
+        const val CODE = "MADEUPTOTPSECRET"
+    }
+
+    private object Crypto : JcaCrypto() {
+        private val own = looseKey()
+        override fun encPublicKeyX963() = own.publicX963
+        override fun agree(peerX963: ByteArray): ByteArray = error("the phone's encryption key opens nothing of a vault")
+    }
+
+    private class MapFiles : VaultFiles {
+        val map = ConcurrentHashMap<String, String>()
+        @Volatile var full = false
+        @Volatile var fullNote = false
+        override fun read(name: String) = map[name]
+        override fun write(name: String, text: String) { if (full || fullNote && name == "note") throw java.io.IOException("no room"); map[name] = text }
+        override fun add(name: String, line: String) { if (full) throw java.io.IOException("no room"); map.merge(name, line + "\n") { a, b -> a + b } }
+        override fun delete(name: String) { map.remove(name) }
+        override fun names() = map.keys.toList()
+        override fun clear() = map.clear()
+    }
+
+    private val hub = FakeVaultHub(Crypto)
+    /** The hub says of every vault that it was removed. */
+    @Volatile private var says410 = false
+    private val phones = CopyOnWriteArrayList<TestPhone>()
+
+    @AfterTest
+    fun end() = runBlocking { phones.forEach { it.model.close() } }
+
+    private inner class TestPhone(val files: MapFiles = MapFiles(), idle: Long = 120_000, showing: Long = 30_000, keeping: Long = 300_000) {
+        /** Every question to the person, and what they do: anything thrown is a no. */
+        val asked = CopyOnWriteArrayList<Confirm.Vault>()
+        @Volatile var answer: (Confirm.Vault) -> Unit = {}
+        @Volatile var member: LooseKey? = Crypto.looseKey()
+        val day = Crypto.looseKey()
+        private fun ask(what: Confirm) { asked += what as Confirm.Vault; answer(what) }
+
+        val signer = object : VaultSigner {
+            override val vaultJwk get() = member?.let { jwkOf(it.publicX963) }
+            override suspend fun vaultRecord(typ: String, body: JsonObject, now: Long, what: Confirm): Envelope {
+                val k = member ?: throw NoticeException(Say.VaultNoSigner)
+                ask(what)
+                val payload = recordPayload(typ, body, now)
+                return Envelope(kid = deviceId(jwkOf(k.publicX963)), payload = payload, sig = signatureText(Crypto.looseSign(k.half, (Protocol.RECORD_CONTEXT + payload).encodeToByteArray())))
+            }
+        }
+        val keys = object : VaultKeys {
+            @Volatile var open: LooseKey? = null
+            @Volatile var release: LooseKey? = null
+            override val soft = false
+            override fun able() = VaultAble.Ready
+            override fun openX963() = open?.publicX963
+            override fun releaseX963() = release?.publicX963
+            override fun make() { open = Crypto.looseKey(); release = Crypto.looseKey() }
+            override suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray { val k = open ?: throw KeyGone(); ask(what); return Crypto.looseAgree(k.half, peerX963) }
+            override fun forget() { open = null; release = null }
+        }
+        private val everyday = object : DeviceSigner {
+            override val requiresPerson = false
+            override fun publicKeyX963() = day.publicX963
+            override fun sign(data: ByteArray) = Crypto.looseSign(day.half, data)
+        }
+        private val sealer = Sealer(Crypto, deviceId(jwkOf(day.publicX963)))
+        @Volatile var online = true
+        private val link = Hub("https://hub", "hub", EnvelopeSigner(everyday, Crypto), sealer, object : Transport by hub {
+            override suspend fun request(method: String, url: String, token: String?, body: String?) = if (says410 && "/v1/vaults" in url) HttpAnswer(410, "{}") else hub.request(method, url, token, body)
+        })
+        private val idleFor = idle
+        private val showFor = showing
+        private val keepFor = keeping
+        // The numbers of a real kit are tried in VaultPartsTest; here the smaller ones, so that this is not slow.
+        private fun start() = VaultModel(Crypto, jwkOf(day.publicX963), signer, keys, files, { link.takeIf { online } }, { "https://hub.example.com" }, Dispatchers.Default, VaultKits(Crypto, sealer, Dispatchers.Default, listOf(64 * 1024)), idleFor, showFor, keepFor)
+        @Volatile var model = start()
+        val view get() = model.view.value
+        val kid get() = signer.vaultJwk!!.let(::deviceId)
+        init { phones += this }
+
+        suspend fun until(what: String = "", test: (VaultView) -> Boolean): VaultView = try {
+            withTimeout(10_000) { model.view.first(test) }
+        } catch (e: Exception) {
+            throw AssertionError("$what: $view")
+        }
+
+        /** The app was closed and opened again: only what is on the disk is there. */
+        suspend fun restart() {
+            model.close()
+            model = start()
+            until("restarted") { it.stage != VaultView.Stage.Loading }
+        }
+        suspend fun look(what: String = "", test: (VaultView) -> Boolean): VaultView { model.look(); return until(what, test) }
+
+        /** From nothing to a vault whose kit was tried: its page and words. */
+        suspend fun begin(): FreshKit {
+            until { it.stage == VaultView.Stage.None }
+            assertTrue(model.setUp(), "$view")
+            val kit = assertNotNull(view.fresh)
+            model.kitSaved()
+            assertTrue(model.tryKit("Written by the app:\n${kit.text}\n", kit.words, "Trial"), "$view")
+            until("ready and sent") { it.stage == VaultView.Stage.Ready && it.waiting == 0 && it.hub == VaultHub.Same }
+            return kit
+        }
+        suspend fun add(title: String, secrets: Map<SecretKind, VaultSecret?> = mapOf(SecretKind.Password to VaultSecret(SECRET))): VaultEntry {
+            assertTrue(model.save(VaultDraft(null, null, title, "me@example.com", listOf("https://shop.example.com"), listOf("home"), secrets)), "$view")
+            return entry(title)
+        }
+        fun entry(title: String) = view.items.single { it.text.title == title }
+        suspend fun change(e: VaultEntry, title: String = e.text.title, secrets: Map<SecretKind, VaultSecret?> = emptyMap()) = model.save(VaultDraft(e.item, e.sides.first().ver, title, e.text.account, e.text.sites, e.text.tags, secrets))
+        suspend fun secret(title: String, kind: SecretKind = SecretKind.Password, side: Int = 0): VaultSecret {
+            val e = entry(title)
+            assertTrue(model.reveal(e.item, e.sides[side].ver, kind), "$view")
+            return view.shown!!.secret
+        }
+        fun took(work: suspend () -> Unit): List<VaultStep> { asked.clear(); runBlocking { work() }; return asked.map { it.step } }
+    }
+
+    /** The second phone, let in with the kit while the first stays: "gone" null. */
+    private suspend fun recovered(kit: FreshKit, gone: Set<String> = emptySet()): Pair<TestPhone, FreshKit> {
+        val b = TestPhone()
+        b.until { it.stage == VaultView.Stage.None }
+        assertTrue(b.model.openKit(kit.text, kit.words), "${b.view}")
+        assertTrue(b.model.recover(gone), "${b.view}")
+        val next = assertNotNull(b.view.fresh)
+        b.model.kitSaved()
+        assertTrue(b.model.tryKit(next.text, next.words, "Trial"), "${b.view}")
+        b.until("ready") { it.stage == VaultView.Stage.Ready && it.waiting == 0 }
+        return b to next
+    }
+
+    @Test
+    fun nothingIsKeptBeforeTheKitWasTried() = runBlocking {
+        val a = TestPhone()
+        a.until { it.stage == VaultView.Stage.None }
+        assertEquals(listOf(VaultStep.Make), a.took { assertTrue(a.model.setUp()) })
+        val kit = a.view.fresh!!
+        assertEquals(6, kit.words.size)
+        assertEquals(VaultView.Stage.Setup, a.view.stage)
+        assertFalse(a.model.save(VaultDraft(null, null, "x", "", emptyList(), emptyList(), emptyMap())))
+        assertEquals(0, a.view.count)
+        assertFalse(a.model.tryKit(kit.text, kit.words.reversed(), "Trial"))
+        assertEquals(Say.VaultWrongWords, a.view.problem)
+        assertFalse(a.model.tryKit("no kit", kit.words, "Trial"))
+        assertEquals(Say.VaultNoKit, a.view.problem)
+        // The words are nowhere in what is saved, and the page says no word of what it opens.
+        assertTrue(kit.words.none { w -> Regex("\\b$w\\b").containsMatchIn(kit.text) })
+        assertEquals(listOf(VaultStep.Trial, VaultStep.Show, VaultStep.Tried), a.took { assertTrue(a.model.tryKit(kit.text, kit.words, "Trial"), "${a.view}") })
+        assertNull(a.view.fresh)
+        assertEquals(VaultView.Stage.Ready, a.view.stage)
+        assertTrue(a.view.items.single().trial)
+    }
+
+    @Test
+    fun addsFindsChangesAndDeletes() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        assertEquals(listOf(VaultStep.Save), a.took { a.add("Örnek mağaza", mapOf(SecretKind.Password to VaultSecret(SECRET), SecretKind.Code to VaultSecret(CODE), SecretKind.Note to VaultSecret("made-up note"))) })
+        a.add("Example API", mapOf(SecretKind.Api to VaultSecret("made-up-api-key")))
+        assertEquals(listOf("Örnek mağaza"), a.view.items.search("ORNEK magaza").map { it.text.title })
+        assertEquals(2, a.view.items.search("shop.example").size)
+        assertEquals(0, a.view.items.search("made-up").size)
+        assertEquals(CODE, a.secret("Örnek mağaza", SecretKind.Code).secret)
+        assertEquals("made-up note", a.secret("Örnek mağaza", SecretKind.Note).secret)
+
+        // Another title opens nothing, and the secret goes along as it was closed.
+        val parts = a.entry("Örnek mağaza").sides.single().parts
+        assertEquals(listOf(VaultStep.Save), a.took { assertTrue(a.change(a.entry("Örnek mağaza"), "Mağaza")) })
+        assertEquals(parts, a.entry("Mağaza").sides.single().parts)
+        // Another password: the one before is kept beside it, each with the day it ended, and can be forgotten.
+        a.model.hideShown()
+        assertEquals(listOf(VaultStep.Keep, VaultStep.Save), a.took { assertTrue(a.change(a.entry("Mağaza"), secrets = mapOf(SecretKind.Password to VaultSecret(SECOND)))) })
+        val now = a.secret("Mağaza")
+        assertEquals(SECOND to listOf(SECRET), now.secret to now.old.map { it.secret })
+        for (n in 1..6) assertTrue(a.change(a.entry("Mağaza"), secrets = mapOf(SecretKind.Password to VaultSecret("made-up $n"))))
+        assertEquals(listOf("made-up 5", "made-up 4", "made-up 3", "made-up 2", "made-up 1"), a.secret("Mağaza").old.map { it.secret })
+        assertEquals(9, a.entry("Mağaza").history.size)
+        val e = a.entry("Mağaza")
+        assertTrue(a.model.forgetOld(e.item, e.sides.single().ver))
+        assertEquals("made-up 6" to emptyList(), a.secret("Mağaza").let { it.secret to it.old })
+
+        // What stands on a screen is changed only if it is still that.
+        assertFalse(a.model.save(VaultDraft(e.item, e.sides.single().ver, "old", "", emptyList(), emptyList(), emptyMap())))
+        assertEquals(Say.VaultChanged, a.view.problem)
+        assertTrue(a.model.delete(e.item, a.entry("Mağaza").sides.map { it.ver }))
+        assertEquals(listOf("Example API", "Trial"), a.view.items.map { it.text.title })
+        a.look("sent") { it.waiting == 0 }
+        // Neither here nor at the hub is anything left of what was replaced or deleted.
+        assertEquals(2, hub.vaults.values.single().bodies.size)
+        assertEquals(2, a.files.names().count { it.startsWith("b-") })
+    }
+
+    @Test
+    fun worksWithoutTheHubAndSendsLater() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        hub.down = true
+        a.add("Train")
+        assertTrue(a.entry("Train").waits)
+        a.restart()
+        assertFalse(a.view.open)
+        assertEquals(2, a.view.count)
+        assertTrue(a.model.unlock())
+        assertEquals(SECRET, a.secret("Train").secret)
+        assertEquals(1, a.look { it.hub == VaultHub.Unreached }.waiting)
+        hub.down = false
+        a.look { it.waiting == 0 && it.hub == VaultHub.Same }
+        assertFalse(a.entry("Train").waits)
+        assertEquals(VaultView.Stage.Ready, a.view.stage)
+    }
+
+    @Test
+    fun anAnswerThatWasLostDoesNothingTwice() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        hub.loses = { it.endsWith("/changes") }
+        a.add("Once")
+        a.look { it.hub == VaultHub.Unreached }
+        assertEquals(1, a.view.waiting)
+        hub.loses = { false }
+        a.look { it.waiting == 0 }
+        assertEquals(2, hub.vaults.values.single().seqs.size)
+        assertEquals(1, a.view.items.count { it.text.title == "Once" })
+    }
+
+    @Test
+    fun aNoOfThePersonChangesNothing() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        a.add("Kept")
+        a.look { it.waiting == 0 }
+        fun kept() = a.files.map.toMap() - "note"
+        val before = kept()
+        a.answer = { throw NoticeException(Say.NotConfirmed) }
+        val e = a.entry("Kept")
+        assertFalse(a.model.save(VaultDraft(null, null, "No", "", emptyList(), emptyList(), mapOf(SecretKind.Password to VaultSecret(SECOND)))))
+        assertFalse(a.model.delete(e.item, e.sides.map { it.ver }))
+        assertFalse(a.model.reveal(e.item, e.sides.single().ver, SecretKind.Password))
+        assertFalse(a.model.newKit())
+        assertEquals(Say.NotConfirmed to null, a.view.problem to a.view.shown)
+        assertEquals(before, kept())
+        assertEquals(0, a.view.waiting)
+        a.answer = {}
+        a.files.full = true
+        assertFalse(a.model.save(VaultDraft(null, null, "No room", "", emptyList(), emptyList(), emptyMap())))
+        assertEquals(Say.VaultNotKept, a.view.problem)
+        a.files.full = false
+        a.restart()
+        a.model.unlock()
+        assertEquals(listOf("Kept", "Trial"), a.view.items.map { it.text.title })
+    }
+
+    @Test
+    fun locksByItselfAndHidesWhatItShowed() = runBlocking {
+        val a = TestPhone(idle = 1_500, showing = 300)
+        a.begin()
+        a.add("Short")
+        a.secret("Short")
+        a.until("hidden") { it.shown == null && it.open }
+        a.secret("Short")
+        a.until("locked") { !it.open }
+        assertTrue(a.view.items.isEmpty() && a.view.shown == null)
+        // Locked while the person was asked: what they said yes to is not shown any more.
+        assertTrue(a.model.unlock())
+        val e = a.entry("Short")
+        a.answer = { a.model.lock() }
+        assertFalse(a.model.reveal(e.item, e.sides.single().ver, SecretKind.Password))
+        assertEquals(Triple(Say.VaultLocked, null, false), Triple(a.view.problem, a.view.shown, a.view.open))
+        assertFalse(a.view.toString().contains("made-up"))
+    }
+
+    @Test
+    fun aNewPhoneHasAllFromThePageAndTheWords() = runBlocking {
+        val a = TestPhone()
+        val kit = a.begin()
+        a.add("Shop", mapOf(SecretKind.Password to VaultSecret(SECRET), SecretKind.Code to VaultSecret(CODE)))
+        a.add("Deleted").let { a.model.delete(it.item, it.sides.map { s -> s.ver }) }
+        a.look { it.waiting == 0 }
+        a.online = false
+
+        val b = TestPhone()
+        b.until { it.stage == VaultView.Stage.None }
+        assertFalse(b.model.openKit(kit.text, KitWords.pick(Crypto::random)))
+        assertEquals(Say.VaultWrongWords, b.view.problem)
+        assertEquals(emptyList(), b.took { assertTrue(b.model.openKit(kit.text, kit.words), "${b.view}") })
+        val found = b.view.found!!
+        assertEquals(listOf(2, a.kid, false), listOf(found.items, found.by, found.inside))
+        assertEquals(listOf(a.kid), found.phones.map { it.kid })
+        // One question for the titles, one for all that is closed for this phone.
+        assertEquals(listOf(VaultStep.Unlock, VaultStep.CloseAll), b.took { assertTrue(b.model.recover(setOf(a.kid)), "${b.view}") })
+        assertEquals(VaultView.Stage.Setup, b.view.stage)
+        val next = b.view.fresh!!
+        assertNotEquals(kit.words, next.words)
+        b.model.kitSaved()
+        assertTrue(b.model.tryKit(next.text, next.words, "Trial"), "${b.view}")
+        assertEquals(listOf("Shop", "Trial"), b.view.items.map { it.text.title })
+        assertEquals(SECRET, b.secret("Shop").secret)
+        assertEquals(CODE, b.secret("Shop", SecretKind.Code).secret)
+        // The lost phone could open these: until they are changed they stand in the list.
+        assertEquals(listOf(a.kid) to listOf("Shop", "Trial"), b.view.lost to b.view.toChange.map { it.text.title })
+        assertTrue(b.change(b.entry("Shop"), secrets = mapOf(SecretKind.Password to VaultSecret(SECOND))))
+        assertEquals(listOf("Trial"), b.view.toChange.map { it.text.title })
+        assertTrue(b.model.notLost())
+        assertTrue(b.view.toChange.isEmpty())
+        assertNull(b.view.kitUsed)
+        b.look { it.waiting == 0 }
+
+        // The phone that is out gets nothing any more; the page that was used is of no use.
+        a.online = true
+        a.look { it.hub == VaultHub.Refused }
+        val c = TestPhone()
+        assertFalse(c.model.openKit(kit.text, kit.words))
+        assertEquals(Say.VaultOldKit, c.view.problem)
+        assertTrue(c.model.openKit(next.text, next.words), "${c.view}")
+    }
+
+    @Test
+    fun aRecoveryThatWasBrokenOffGoesOn() = runBlocking {
+        val a = TestPhone()
+        val kit = a.begin()
+        a.add("Shop")
+        a.look { it.waiting == 0 }
+        val b = TestPhone()
+        assertTrue(b.model.openKit(kit.text, kit.words), "${b.view}")
+        b.answer = { if (it.step == VaultStep.CloseAll) throw NoticeException(Say.NotConfirmed) }
+        assertFalse(b.model.recover(setOf(a.kid)))
+        b.until { it.stage == VaultView.Stage.Setup && it.shut.size == 2 && it.needsKit }
+        b.answer = {}
+        b.restart()
+        assertTrue(b.view.needsKit)
+        assertTrue(b.model.openKit(kit.text, kit.words), "${b.view}")
+        assertTrue(b.view.found!!.inside)
+        assertTrue(b.model.recover(emptySet()), "${b.view}")
+        assertEquals(Triple(0, 0, false), Triple(b.view.unclosed, b.view.shut.size, b.view.needsKit))
+        assertEquals(SECRET, b.secret("Shop").secret)
+        // Its new page was lost with the app: another one is made.
+        assertTrue(b.model.newKit(), "${b.view}")
+        val next = b.view.fresh!!
+        assertTrue(b.model.tryKit(next.text, next.words, "Trial"), "${b.view}")
+        assertEquals(VaultView.Stage.Ready, b.view.stage)
+    }
+
+    @Test
+    fun theAnswerToARecoveryWasLost() = runBlocking {
+        val a = TestPhone()
+        val kit = a.begin()
+        a.add("Shop")
+        a.look { it.waiting == 0 }
+        val b = TestPhone()
+        assertTrue(b.model.openKit(kit.text, kit.words))
+        hub.loses = { it.endsWith("/rosters") }
+        assertFalse(b.model.recover(setOf(a.kid)))
+        hub.loses = { false }
+        // The hub has this phone in already, and here nothing says so.
+        b.restart()
+        assertTrue(b.model.openKit(kit.text, kit.words), "${b.view}")
+        assertTrue(b.model.recover(setOf(a.kid)), "${b.view}")
+        assertEquals(SECRET, b.secret("Shop").secret)
+    }
+
+    @Test
+    fun twoPhonesChangeTheSameItem() = runBlocking {
+        val a = TestPhone()
+        val (b, _) = recovered(a.begin())
+        a.look("told of the kit") { it.kitUsed != null && it.phones.size == 2 && !it.open }
+        assertTrue(a.model.kitUseSeen())
+        assertNull(a.view.kitUsed)
+        assertTrue(a.model.unlock(), "${a.view}")
+        a.add("Shop")
+        a.look { it.waiting == 0 }
+        b.look { it.items.size == 2 }
+        assertEquals(SECRET, b.secret("Shop").secret)
+
+        // Both without a connection.
+        a.online = false
+        b.online = false
+        assertTrue(a.change(a.entry("Shop"), "Shop A", mapOf(SecretKind.Password to VaultSecret("made-up A"))))
+        assertTrue(b.change(b.entry("Shop"), "Shop B", mapOf(SecretKind.Password to VaultSecret("made-up B"))))
+        a.online = true
+        b.online = true
+        a.look { it.waiting == 0 }
+        b.look { it.waiting == 0 && it.items.any { e -> e.conflict } }
+        a.look { it.items.any { e -> e.conflict } }
+        for (p in listOf(a, b)) assertEquals(setOf("Shop A", "Shop B"), p.view.items.single { it.conflict }.sides.map { it.text.title }.toSet())
+        val e = b.view.items.single { it.conflict }
+        // Neither is changed or lost before the person has chosen.
+        assertFalse(b.change(e, "x"))
+        assertTrue(b.model.choose(e.item, e.sides.single { it.text.title == "Shop A" }.ver, both = true), "${b.view}")
+        for (t in listOf("A", "B")) assertEquals("made-up $t", b.secret("Shop $t").secret)
+        b.look { it.waiting == 0 }
+        a.look { it.items.size == 3 && it.items.none { e -> e.conflict } }
+        for (t in listOf("A", "B")) assertEquals("made-up $t", a.secret("Shop $t").secret)
+        assertEquals(VaultView.Stage.Ready to VaultView.Stage.Ready, a.view.stage to b.view.stage)
+
+        // Deleted on one, changed on the other without knowing: it stays, and says so.
+        a.online = false
+        assertTrue(a.change(a.entry("Shop A"), "Shop C"))
+        b.entry("Shop A").let { assertTrue(b.model.delete(it.item, it.sides.map { s -> s.ver })) }
+        b.look { it.waiting == 0 }
+        a.online = true
+        a.look { it.waiting == 0 && it.items.any { e -> e.deletedBy == b.kid } }
+        b.look { it.items.any { e -> e.text.title == "Shop C" } }
+        assertEquals(b.kid, b.entry("Shop C").deletedBy)
+    }
+
+    @Test
+    fun whatWaitedIsClosedAnewForWhoIsInNow() = runBlocking {
+        val a = TestPhone()
+        val (b, _) = recovered(a.begin())
+        a.look { it.phones.size == 2 }
+        a.model.unlock()
+        a.add("Before")
+        a.look { it.waiting == 0 }
+        b.look { it.items.size == 2 }
+        // "a" writes on a train; meanwhile "c" comes with the kit of "b", and "b" goes.
+        a.online = false
+        a.add("Train")
+        assertTrue(a.change(a.entry("Train"), "Train 2"))
+        assertTrue(a.change(a.entry("Before"), "Before 2"))
+        assertTrue(b.model.newKit(), "${b.view}")
+        val kit = b.view.fresh!!
+        assertTrue(b.model.tryKit(kit.text, kit.words, "Trial"))
+        b.look { it.waiting == 0 }
+        val (c, _) = recovered(kit, setOf(b.kid))
+        a.online = true
+        a.look { it.again && !it.open }
+        assertEquals(3, a.view.waiting)
+        assertTrue(a.model.again(), "${a.view}")
+        a.look("sent") { it.waiting == 0 && !it.again }
+        assertEquals(1, a.took { }.size + 1)
+        c.look { it.items.size == 3 }
+        assertEquals(setOf("Before 2", "Train 2", "Trial"), c.view.items.map { it.text.title }.toSet())
+        assertEquals(SECRET, c.secret("Train 2").secret)
+        assertEquals(SECRET, c.secret("Before 2").secret)
+        assertEquals(0, c.view.unclosed)
+        assertTrue(hub.vaults.values.single().book.newest.member(b.kid) == null)
+    }
+
+    @Test
+    fun aPhoneIsTakenOut() = runBlocking {
+        val a = TestPhone()
+        val (b, _) = recovered(a.begin())
+        b.add("Shared")
+        b.look { it.waiting == 0 }
+        a.look { it.phones.size == 2 }
+        a.model.unlock()
+        assertTrue(a.model.takeOut(b.kid, "B"), "${a.view}")
+        assertEquals(listOf(a.kid), a.view.phones.map { it.kid })
+        assertEquals(setOf("Shared", "Trial"), a.view.toChange.map { it.text.title }.toSet())
+        assertTrue(a.change(a.entry("Shared"), "Shared 2", mapOf(SecretKind.Password to VaultSecret(SECOND))), "${a.view}")
+        a.look { it.waiting == 0 }
+        // What is written now is closed for nobody who is out, not even with a sweep key from before.
+        val body = hub.vaults.values.single().bodies.values.map { Json.decodeFromJsonElement<VaultItem>(Payload.read(it)!!) }.single { i -> i.item == a.entry("Shared 2").item }
+        assertTrue(body.parts.single().wraps.none { it.to == b.kid })
+        b.look { it.hub == VaultHub.Refused }
+        // What it writes all the same reaches nobody.
+        assertTrue(b.change(b.entry("Shared"), "Shared by B"))
+        b.look { it.hub == VaultHub.Refused }
+        a.look { it.items.size == 2 }
+        assertEquals("Shared 2", a.entry("Shared 2").text.title)
+    }
+
+    @Test
+    fun aHubThatLostEverythingGetsItAgain() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        a.add("Shop")
+        assertTrue(a.change(a.entry("Shop"), "Shop 2"))
+        a.look { it.waiting == 0 }
+        hub.vaults.clear()
+        a.add("Later")
+        a.look { it.waiting == 0 && it.hub == VaultHub.Same }
+        assertEquals(3, hub.vaults.values.single().bodies.size)
+        assertEquals(4, hub.vaults.values.single().seqs.size)
+        assertEquals(VaultView.Stage.Ready, a.view.stage)
+    }
+
+    @Test
+    fun anUntrueHubIsNoticed() = runBlocking {
+        val a = TestPhone()
+        val kit = a.begin()
+        a.add("One")
+        a.look { it.waiting == 0 }
+        val (b, next) = recovered(kit)
+        // It leaves out a change in the middle.
+        b.add("Two")
+        b.add("Three")
+        b.look { it.waiting == 0 }
+        val left = hub.vaults.values.single().seqs.size - 1L
+        hub.lies = { path, o -> if ("/changes?" in path) JsonObject(o + ("changes" to JsonArray(o.getValue("changes").jsonArray.filter { it.jsonObject.getValue("seq").jsonPrimitive.content.toLong() != left }))) else o }
+        a.look { it.stage == VaultView.Stage.Behind }
+        a.model.unlock()
+        assertTrue(a.view.items.none { it.text.title == "Two" })
+        hub.lies = { _, o -> o }
+        a.look { it.stage == VaultView.Stage.Ready && it.items.size == 4 }
+
+        // It changes what is in a body.
+        b.add("Four")
+        b.look { it.waiting == 0 }
+        hub.lies = { path, o -> if ("/bodies/" in path) buildJsonObject { put("text", (o.getValue("text") as JsonPrimitive).content.let { it.dropLast(8) + "AAAAAAAA" }) } else o }
+        a.look { it.stage == VaultView.Stage.Behind }
+        assertTrue(a.view.items.none { it.text.title == "Four" })
+        hub.lies = { _, o -> o }
+        a.look { it.stage == VaultView.Stage.Ready && it.items.size == 5 }
+
+        // It shows a new phone the vault as it was before the kit was made.
+        hub.lies = { path, o -> if ("/rosters?" in path) JsonObject(o + ("rosters" to JsonArray(emptyList<JsonElement>().ifEmpty { o.getValue("rosters").jsonArray.filter { r -> Json.decodeFromJsonElement<Envelope>(r).let { Payload.read(it.payload)!!.getValue("body").jsonObject.number("n")!! <= 2 } } }))) else o }
+        val c = TestPhone()
+        assertFalse(c.model.openKit(next.text, next.words))
+        assertEquals(Say.VaultOldHistory, c.view.problem)
+    }
+
+    @Test
+    fun twoHistoriesAreNoticed() = runBlocking {
+        val a = TestPhone()
+        val (b, _) = recovered(a.begin())
+        a.look { it.phones.size == 2 }
+        a.model.unlock()
+        // The hub shows each its own: both make a roster after the same one.
+        val before = hub.vaults.toMap()
+        assertTrue(a.model.newKit(), "${a.view}")
+        a.look { it.waiting == 0 && it.hub == VaultHub.Same }
+        a.online = false
+        a.look { it.hub == VaultHub.Unreached }
+        hub.vaults.clear()
+        hub.vaults.putAll(before)
+        assertTrue(b.model.newKit(), "${b.view}")
+        a.online = true
+        a.look { it.stage == VaultView.Stage.Split }
+        assertFalse(a.model.save(VaultDraft(null, null, "x", "", emptyList(), emptyList(), emptyMap())))
+    }
+
+    /** The other history has fewer changes: what is missing there is brought again, but not to a hub with another list of who is in. */
+    @Test
+    fun aShorterHistoryIsNoticedToo() = runBlocking {
+        val a = TestPhone()
+        val (b, _) = recovered(a.begin())
+        a.look { it.phones.size == 2 }
+        a.model.unlock()
+        val before = hub.vaults.toMap()
+        assertTrue(a.model.newKit(), "${a.view}")
+        val kit = assertNotNull(a.view.fresh)
+        a.model.kitSaved()
+        assertTrue(a.model.tryKit(kit.text, kit.words, "Trial"), "${a.view}")
+        a.add("Mine")
+        a.look("sent") { it.waiting == 0 && it.hub == VaultHub.Same }
+        a.online = false
+        a.look("away") { it.hub == VaultHub.Unreached }
+        hub.vaults.clear()
+        hub.vaults.putAll(before)
+        assertTrue(b.model.newKit(), "${b.view}")
+        b.look("the other is there") { it.waiting == 0 && it.hub == VaultHub.Same }
+        a.online = true
+        a.look("noticed") { it.stage == VaultView.Stage.Split }
+        assertFalse(a.model.save(VaultDraft(null, null, "x", "", emptyList(), emptyList(), emptyMap())))
+    }
+
+    @Test
+    fun newFingersEndTheKeysAndTheKitBringsItBack() = runBlocking {
+        val a = TestPhone()
+        val kit = a.begin()
+        a.online = false
+        a.add("Not sent yet")
+        // A finger was added: every key that asks is gone.
+        a.answer = { throw KeyGone() }
+        assertFalse(a.model.reveal(a.entry("Not sent yet").item, a.entry("Not sent yet").sides.single().ver, SecretKind.Password))
+        assertEquals(Say.KeyGone, a.view.problem)
+        a.answer = {}
+        // The key that signs is told of it only when it is used: until then the app says that it has to be made anew.
+        a.look("out") { it.stage == VaultView.Stage.Out && !it.open && it.signerUsed }
+        a.member = null
+        a.look("no signer") { !it.signer && !it.signerUsed }
+        assertFalse(a.model.unlock())
+        // Set up anew, and let in by a computer again.
+        a.member = Crypto.looseKey()
+        a.online = true
+        assertTrue(a.model.openKit(kit.text, kit.words), "${a.view}")
+        assertEquals(0, a.view.found!!.unsent)
+        assertFalse(a.view.found!!.inside || a.view.signerUsed)
+        // The app left the front: the opened page is not kept for later.
+        a.model.lock()
+        assertNull(a.view.found)
+        assertFalse(a.model.recover(emptySet()))
+        assertTrue(a.model.openKit(kit.text, kit.words), "${a.view}")
+        assertTrue(a.model.recover(a.view.found!!.phones.map { it.kid }.toSet()), "${a.view}")
+        assertEquals(SECRET, a.secret("Not sent yet").secret)
+    }
+
+    @Test
+    fun anOlderHubLeavesItOnThePhone() = runBlocking {
+        hub.old = true
+        val a = TestPhone()
+        a.until { it.stage == VaultView.Stage.None }
+        a.model.setUp()
+        val kit = a.view.fresh!!
+        assertTrue(a.model.tryKit(kit.text, kit.words, "Trial"), "${a.view}")
+        a.add("Alone")
+        a.look { it.hub == VaultHub.Old }
+        a.restart()
+        a.model.unlock()
+        assertEquals(SECRET, a.secret("Alone").secret)
+        // Updated: what waited is closed for the roster of now, and goes.
+        hub.old = false
+        a.look { it.hub == VaultHub.Same }
+        if (a.view.again) assertTrue(a.model.again(), "${a.view}")
+        a.look { it.waiting == 0 }
+        assertEquals(2, hub.vaults.values.single().bodies.size)
+    }
+
+    /** Every form in which it could stand in a file or a request. */
+    private fun forms(s: String): List<String> = s.encodeToByteArray().let { b ->
+        listOf(s, java.util.Base64.getEncoder().encodeToString(b).trimEnd('=').dropLast(2), Base64Url.encode(b).dropLast(2), b.joinToString("") { "%02x".format(it) }, java.net.URLEncoder.encode(s, "UTF-8"))
+    }
+
+    @Test
+    fun nothingInClearIsKeptOrSent() = runBlocking {
+        val a = TestPhone()
+        val (b, _) = recovered(a.begin())
+        b.add("Hidden title", mapOf(SecretKind.Password to VaultSecret(SECRET), SecretKind.Code to VaultSecret(CODE)))
+        assertTrue(b.change(b.entry("Hidden title"), secrets = mapOf(SecretKind.Password to VaultSecret(SECOND))))
+        b.look { it.waiting == 0 }
+        val all = (a.files.map.values + b.files.map.values + hub.sent + hub.vaults.values.flatMap { it.bodies.values }).flatMap { t ->
+            // Also inside of what is base64url itself.
+            listOf(t) + Regex("[A-Za-z0-9_-]{40,}").findAll(t).mapNotNull { m -> runCatching { Base64Url.decode(m.value).decodeToString() }.getOrNull() }
+        }
+        for (s in listOf(SECRET, SECOND, CODE, "Hidden title", "me@example.com", "shop.example.com")) for (f in forms(s)) assertTrue(all.none { f in it }, "$s is there as $f")
+        assertContentEquals(listOf("changes", "note", "rosters"), b.files.names().filterNot { it.startsWith("b-") }.sorted())
+    }
+
+    // --- what a review of this code by another chat's agent found ---
+
+    @Test
+    fun aRecoveryThatIsTriedAgainKeepsItsKeys() = runBlocking {
+        val a = TestPhone()
+        val kit = a.begin()
+        a.add("Shop")
+        a.look { it.waiting == 0 }
+        val b = TestPhone()
+        assertTrue(b.model.openKit(kit.text, kit.words))
+        hub.loses = { it.endsWith("/rosters") }
+        assertFalse(b.model.recover(setOf(a.kid)))
+        hub.loses = { false }
+        val keys = b.keys.openX963()
+        assertTrue(b.model.recover(setOf(a.kid)), "${b.view}")
+        assertContentEquals(keys, b.keys.openX963())
+        val next = assertNotNull(b.view.fresh)
+        assertEquals(SECRET, b.secret("Shop").secret)
+        b.model.kitSaved()
+        assertTrue(b.model.tryKit(next.text, next.words, "Trial"), "${b.view}")
+        // The new page brings it back too.
+        val (c, _) = recovered(next, setOf(b.kid))
+        assertEquals(SECRET, c.secret("Shop").secret)
+    }
+
+    @Test
+    fun aRecoveryThatNeverArrivedIsSentAgain() = runBlocking {
+        val a = TestPhone()
+        val kit = a.begin()
+        a.add("Shop")
+        a.look { it.waiting == 0 }
+        val b = TestPhone()
+        assertTrue(b.model.openKit(kit.text, kit.words))
+        b.answer = { hub.down = true }
+        hub.down = true
+        assertFalse(b.model.recover(setOf(a.kid)))
+        b.answer = {}
+        hub.down = false
+        assertTrue(b.model.recover(setOf(a.kid)), "${b.view}")
+        assertEquals(SECRET, b.secret("Shop").secret)
+    }
+
+    @Test
+    fun aNewPasswordThatWaitedWinsAlsoAfterAnotherChange() = runBlocking {
+        val a = TestPhone()
+        val kit = a.begin()
+        val e = a.add("Shop")
+        a.look { it.waiting == 0 }
+        a.online = false
+        assertTrue(a.change(e, "Shop", mapOf(SecretKind.Password to VaultSecret(SECOND))))
+        val (c, _) = recovered(kit)
+        a.online = true
+        a.look { it.again }
+        assertTrue(a.model.unlock())
+        if (a.view.unclosed > 0) assertTrue(a.model.closeRest(), "${a.view}")
+        assertTrue(a.model.again(), "${a.view}")
+        a.look { it.waiting == 0 && !it.again }
+        assertEquals(SECOND, a.secret("Shop").secret)
+        c.model.unlock()
+        c.look("the other phone has it") { v -> v.hub == VaultHub.Same && v.items.any { it.text.title == "Shop" } }
+        // Read in between, the item may just have become a newer one: then it is opened once more.
+        withTimeout(10_000) { while (runCatching { c.secret("Shop").secret }.getOrNull() != SECOND) { c.model.look(); kotlinx.coroutines.delay(100) } }
+    }
+
+    @Test
+    fun whatWasWrittenOnTheWayIsClosedForAPhoneThatIsOut() = runBlocking {
+        val a = TestPhone()
+        val (b, next) = recovered(a.begin())
+        val (c, _) = recovered(next)
+        b.look { it.waiting == 0 }
+        a.look { it.phones.size == 3 }
+        a.model.unlock()
+        val old = hub.vaults.values.single().book.newest.body.sweep.id
+        a.online = false
+        a.add("Train")
+        c.model.unlock()
+        assertTrue(c.model.takeOut(b.kid, "b"), "${c.view}")
+        a.online = true
+        a.look { it.again }
+        assertTrue(a.model.again(), "${a.view}")
+        a.look { it.waiting == 0 && !it.again }
+        val k = hub.vaults.values.single()
+        val item = a.entry("Train").item
+        val part = k.bodies.values.map { t -> Json.decodeFromString(VaultItem.serializer(), Base64Url.decode(t).decodeToString()) }.single { it.item == item }.parts.single()
+        assertNotEquals(old, k.book.newest.body.sweep.id)
+        assertTrue(part.wraps.none { it.to == old })
+        assertTrue(part.wraps.any { it.to == k.book.newest.body.sweep.id })
+        assertEquals(SECRET, a.secret("Train").secret)
+    }
+
+    @Test
+    fun theHubsWordAloneEndsNoVault() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        a.add("Shop")
+        a.look { it.waiting == 0 }
+        says410 = true
+        a.look { it.hub == VaultHub.Refused }
+        assertEquals(VaultView.Stage.Ready, a.view.stage)
+        assertEquals(SECRET, a.secret("Shop").secret)
+        a.restart()
+        says410 = false
+        a.look { it.hub == VaultHub.Same }
+        assertTrue(a.model.unlock())
+        assertEquals(SECRET, a.secret("Shop").secret)
+    }
+
+    @Test
+    fun aLockWhileTheHubIsAskedStays() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        a.add("Shop")
+        a.look { it.waiting == 0 }
+        hub.loses = { if (it.endsWith("/rosters")) a.model.lock(); false }
+        a.answer = { if (it.step == VaultStep.Unlock) throw NoticeException(Say.NotConfirmed) }
+        a.model.newKit()
+        assertFalse(a.view.open)
+        assertEquals(emptyList(), a.view.items)
+        // It is in the roster already: its words have to be seen all the same.
+        assertNotNull(a.view.fresh)
+        Unit
+    }
+
+    @Test
+    fun whatCouldNotBeWrittenIsNotBuiltOn() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        a.files.fullNote = true
+        assertFalse(a.model.save(VaultDraft(null, null, "One", "", emptyList(), emptyList(), mapOf(SecretKind.Password to VaultSecret(SECRET)))))
+        assertEquals(Say.VaultNotKept, a.view.problem)
+        assertTrue(a.view.items.none { it.text.title == "One" })
+        a.files.fullNote = false
+        a.add("Two")
+        a.look { it.waiting == 0 && it.hub == VaultHub.Same }
+        a.restart()
+        assertTrue(a.model.unlock())
+        a.add("Three")
+        a.look { it.waiting == 0 && it.hub == VaultHub.Same }
+        assertEquals(setOf("Trial", "Two", "Three"), a.view.items.map { it.text.title }.toSet())
+        assertEquals(VaultView.Stage.Ready, a.view.stage)
+    }
+
+    @Test
+    fun oneItemThatThePageCannotOpenDoesNotStopARecovery() = runBlocking {
+        val a = TestPhone()
+        val (b, _) = recovered(a.begin())
+        a.look { it.phones.size == 2 }
+        a.model.unlock()
+        a.add("Shop")
+        a.look { it.waiting == 0 }
+        b.look { it.items.size == 2 }
+        // While "b" is asked for its new kit, "a" sends one more.
+        b.answer = { if (it.step == VaultStep.NewKit) runBlocking { a.add("Late"); a.look { v -> v.waiting == 0 } } }
+        val made = b.model.newKit()
+        b.answer = {}
+        // The hub may also refuse the roster, as the vault went on; then it is tried once more.
+        if (!made) assertTrue(b.model.newKit(), "${b.view}")
+        val k = b.view.fresh!!
+        b.model.kitSaved()
+        assertTrue(b.model.tryKit(k.text, k.words, "Trial"), "${b.view}")
+        b.look { it.waiting == 0 }
+        val c = TestPhone()
+        assertTrue(c.model.openKit(k.text, k.words))
+        assertTrue(c.model.recover(setOf(a.kid, b.kid)), "${c.view}")
+        assertFalse(c.view.needsKit)
+        assertEquals(SECRET, c.secret("Shop").secret)
+        for (e in c.view.shut) assertEquals("Late", e.text.title)
+    }
+
+    @Test
+    fun theNextUseOfAPageIsTold() = runBlocking {
+        val a = TestPhone()
+        val kit = a.begin()
+        a.add("Shop")
+        a.look { it.waiting == 0 }
+        val b = TestPhone()
+        assertTrue(b.model.openKit(kit.text, kit.words))
+        b.answer = { if (it.step == VaultStep.CloseAll) throw NoticeException(Say.NotConfirmed) }
+        assertFalse(b.model.recover(setOf(a.kid)))
+        b.answer = {}
+        b.look { it.hub == VaultHub.Same }
+        assertTrue(b.view.needsKit)
+        assertTrue(b.model.openKit(kit.text, kit.words), "${b.view}")
+        assertTrue(b.model.recover(emptySet()), "${b.view}")
+        assertFalse(b.view.needsKit)
+        assertTrue(b.model.newKit(), "${b.view}")
+        val n = b.view.fresh!!
+        b.model.kitSaved()
+        assertTrue(b.model.tryKit(n.text, n.words, "Trial"))
+        b.look { it.waiting == 0 && it.hub == VaultHub.Same }
+        assertNull(b.view.kitUsed)
+        val other = TestPhone()
+        assertTrue(other.model.openKit(n.text, n.words), "${other.view}")
+        b.look("told") { it.kitUsed != null }
+        Unit
+    }
+
+    @Test
+    fun whatAPhoneThatIsOutSignedDoesNotCountAtOnce() = runBlocking {
+        val a = TestPhone(); val (x, _) = recovered(a.begin()); a.look { it.phones.size == 2 }; a.model.unlock()
+        val e = a.add("Shop"); a.look { it.waiting == 0 }; x.look { it.items.size == 2 }
+        val (b, _) = run { assertTrue(x.model.newKit()); val k = x.view.fresh!!; x.model.kitSaved(); assertTrue(x.model.tryKit(k.text, k.words, "T")); x.look { it.waiting == 0 }; recovered(k) }
+        b.look { it.waiting == 0 }; b.model.unlock(); b.look { it.open && it.items.size >= 2 }
+        x.look { it.phones.size == 3 }; x.model.unlock(); a.look { it.phones.size == 3 }; a.model.unlock()
+        a.look { it.unclosed == 0 }; x.look { it.unclosed == 0 && it.hub == VaultHub.Same }
+        // "x" is taken out by "a"; the hub shows "x" and "b" nothing of it, and gives "b" what "x" signs afterwards.
+        val id = hub.vaults.keys.single()
+        x.online = false; b.online = false
+        assertTrue(x.change(x.entry("Shop"), "Shop by the ousted", mapOf(SecretKind.Password to VaultSecret("made-up attack"))))
+        val note = Json.decodeFromString(VaultNote.serializer(), x.files.map["note"]!!)
+        val w = note.waits.single()
+        val texts = x.files.map.filterKeys { it.startsWith("b-") }.mapKeys { it.key.removePrefix("b-") }
+        assertTrue(a.model.takeOut(x.kid, "x"), "${a.view}"); a.look { it.waiting == 0 && it.hub == VaultHub.Same }
+        val n = hub.vaults[id]!!.book.newest.body.n
+        val seqs = hub.vaults[id]!!.seqs.size
+        var hides = true
+        hub.lies = { path, o ->
+            when {
+                path == "v1/vaults" && hides -> JsonObject(mapOf("vaults" to buildJsonArray { add(buildJsonObject { put("vault", id); put("roster", n - 1); put("seq", seqs + 1) }) }))
+                "/rosters?" in path && hides -> buildJsonObject { put("rosters", buildJsonArray { for (r in o.getValue("rosters").jsonArray) { val env = Json.decodeFromJsonElement(Envelope.serializer(), r); if (Payload.read(env.payload)!!.getValue("body").jsonObject.number("n")!! < n) add(r) } }); put("last", n - 1) }
+                "/changes?" in path && hides -> buildJsonObject { put("changes", buildJsonArray { o.getValue("changes").jsonArray.forEach { add(it) }; if (o.getValue("changes").jsonArray.isEmpty() || path.substringAfter("after=").toLong() + 3 >= seqs) add(buildJsonObject { put("seq", seqs + 1); put("record", Json.encodeToJsonElement(Envelope.serializer(), w)) }) }); put("last", seqs + 1) }
+                else -> o
+            }
+        }
+        hub.vaults[id]!!.bodies.putAll(texts)
+        b.online = true; b.look { it.hub == VaultHub.Same }; kotlinx.coroutines.delay(500)
+        if (!b.view.open) b.model.unlock()
+        assertTrue(b.view.items.any { it.text.title == "Shop by the ousted" }, "${b.view}")
+        hides = false
+        b.look { it.phones.size == 2 }; b.model.unlock()
+        assertEquals(setOf("Shop", "Trial"), b.view.items.map { it.text.title }.toSet())
+        assertEquals(SECRET, b.secret("Shop").secret)
+        Unit
+    }
+
+    @Test
+    fun theWordsOfANewPageDoNotStayForEver() = runBlocking {
+        val a = TestPhone(keeping = 300)
+        a.until { it.stage == VaultView.Stage.None }
+        assertTrue(a.model.setUp())
+        a.model.lock()
+        val v = a.until("gone") { it.fresh == null }
+        assertEquals(Say.VaultWordsGone, v.problem)
+        assertEquals(VaultView.Stage.Setup, v.stage)
+        assertTrue(a.model.newKit(), "${a.view}")
+        assertNotNull(a.view.fresh)
+        Unit
+    }
+}

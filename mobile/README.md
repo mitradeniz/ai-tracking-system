@@ -123,7 +123,7 @@ Not yet, on the iPhone: notifications. [What is different there](#on-an-iphone).
 | `composeApp/src/androidHostTest` | tests of what needs Android, on the computer with Robolectric (the notifications, the camera's file, the page that gives no screenshot): `./gradlew :composeApp:testAndroidHostTest`. The first run loads Android's own code, about 300 MB |
 | `composeApp/` | the screens (Compose Multiplatform), iOS `MainViewController` |
 | `androidApp/` | the installable Android app: `MainActivity` and the manifest. A module of its own because the Android Gradle plugin 9 no longer builds an app out of a multiplatform module |
-| `iosApp/` | the iPhone app: the Xcode project, the Swift entry, and the three keys in the Secure Enclave (CryptoKit). The rest of the iPhone's own part is Kotlin: `iosMain` in `shared` and `composeApp` |
+| `iosApp/` | the iPhone app: the Xcode project, the Swift entry, and the keys in the Secure Enclave (CryptoKit), the vault's two among them. The rest of the iPhone's own part is Kotlin: `iosMain` in `shared` and `composeApp` |
 | `shared/src/iosTest` | tests of the iPhone's own part, on a simulator: `./gradlew -Paitrack.ios=true :shared:iosSimulatorArm64Test`, which runs the shared tests that need no file of the computer there too |
 
 ![Pairing: the two codes, waiting for the approval, a wrong code, the eye opens](docs/app-pairing.png)
@@ -190,6 +190,15 @@ Keystore (`PhoneCrypto.kt`)
 
 **Whether secure hardware keeps them** stands in the settings under *This phone*, for the key it signs with and the one it reads with
 (`KeystorePlaces.kt`; Android's own word, `KeyInfo.securityLevel`). A phone without such hardware works all the same; the settings then say what that means.
+
+## The vault
+
+What it is and protects from, and what its first version leaves out: [vault.md](../docs/cloud/vault.md#what-the-phones-first-version-does). **Made-up secrets only**, until an independent person has reviewed it.
+
+- `VaultModel` (what a person does, what goes to the hub), `VaultBook` (which rosters and changes count), `Vault` (the closed format, held to `protocol/vectors/vault.json`), `VaultKit` with `Argon2` (the recovery page), `Totp`, `Passwords`: all in `shared`, the same on both phones.
+- Of the phone itself: `VaultKeys` (`KeystoreVaultKeys.kt`; `VaultEnclave.swift`), `VaultFiles` (a folder in no backup), `BigMemory` (Argon2id takes 256 MiB, outside the app's heap on Android).
+- `shared/src/vaultTest` has a stand-in for the hub, which `jvmTest` of `shared` and the screen tests of `composeApp` share. With `AITRACK_SHOTS=<folder>` those tests write pictures of the screens, as the emulator's are black.
+- The kit's six words come from the large word list of the Electronic Frontier Foundation, *EFF's New Wordlists for Random Passphrases* (Joseph Bonneau, July 2016), <https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases>, licensed under [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/), unchanged but for the layout.
 
 ## Looks and the eye
 
@@ -403,7 +412,7 @@ The Debug build may reach a hub on the same Mac without https (`Info-Debug.plist
 - **The key that asks for the person** is in the Secure Enclave and asks for Face ID or Touch ID at each signature; the passcode does not do, and a face or finger added
   later ends it ([security](../docs/cloud/security.md#the-phones-two-keys)). iOS has room for a line or two in its own dialog, so what comes from elsewhere (a command, a message) is always read on a page of the app first.
 - **No app can forbid a screenshot there.** The picture iOS keeps for the list of recent apps shows nothing of this app, whatever page it was on; opened straight from the app, the list shows the app
-  itself for that moment. On Android the page before a signature cannot be photographed at all.
+  itself for that moment, but never the open vault. On Android the page before a signature cannot be photographed at all.
 - **In a simulator the keys protect nothing**: it has no Secure Enclave of its own, and it makes no key that asks for a face. The app asks for the simulated face itself there, so that the screens can be tried.
 - **The texts name what the iPhone has**: *Face ID* or *Touch ID* where the Android app says *fingerprint*. Such a text has a second one in `strings.xml`, with `_apple` at the end of its name and
   `%9$s` where the name goes; `Words.kt` picks it for every screen, and `TextsTest` fails when one is missing. About another device the app says *a face or a finger*, as it does not know which.

@@ -165,15 +165,23 @@ class Sealer(private val crypto: DeviceCrypto, val kid: String) {
         null
     }
 
-    /** JSON closed for one device ("command"): whoever sends it signs around it. */
-    fun box(purpose: String, to: String, toEnc: Jwk, value: JsonElement): Box {
-        val eph = crypto.ephemeral(x963Of(toEnc))
-        val epk = jwkOf(eph.publicX963)
-        val info = boxInfo("aitrack-box-v1", purpose, kid, to, epk)
+    /** The other way: with a nonce of its own, which goes along with it. */
+    internal fun close(key: ByteArray, header: (n: String) -> String, plain: ByteArray): ClosedFile {
         val nonce = crypto.random(12)
-        val cipher = crypto.aesGcmSeal(Hkdf.key(eph.shared, info), nonce, info.encodeToByteArray(), value.toString().encodeToByteArray())
-        return Box(epk, Base64Url.encode(nonce), Base64Url.encode(cipher))
+        val n = Base64Url.encode(nonce)
+        return ClosedFile(n, Base64Url.encode(crypto.aesGcmSeal(key, nonce, header(n).encodeToByteArray(), plain)))
     }
+
+    /** Bytes closed for one key: "to" is whose it is, "from" who vouches for it by a signature around it. */
+    internal fun closeBox(context: String, purpose: String, from: String, to: String, toKey: Jwk, plain: ByteArray): Box {
+        val eph = crypto.ephemeral(x963Of(toKey))
+        val epk = jwkOf(eph.publicX963)
+        val info = boxInfo(context, purpose, from, to, epk)
+        return close(Hkdf.key(eph.shared, info), { info }, plain).let { Box(epk, it.n, it.c) }
+    }
+
+    /** JSON closed for one device ("command"): whoever sends it signs around it. */
+    fun box(purpose: String, to: String, toEnc: Jwk, value: JsonElement): Box = closeBox("aitrack-box-v1", purpose, kid, to, toEnc, value.toString().encodeToByteArray())
 
     fun unbox(purpose: String, from: String, box: Box): JsonElement? =
         openBox("aitrack-box-v1", purpose, from, box)?.let { runCatching { json.parseToJsonElement(it.decodeToString()) }.getOrNull() }

@@ -57,6 +57,25 @@ final class SecureEnclaveCrypto: NSObject, DeviceCrypto {
         return pub.isValidSignature(sig, for: swiftData(data))
     }
 
+    func looseKey() -> LooseKey {
+        let made = P256.KeyAgreement.PrivateKey()
+        return LooseKey(half: kotlinBytes(made.rawRepresentation), publicX963: kotlinBytes(made.publicKey.x963Representation))
+    }
+
+    func looseAgree(half: KotlinByteArray, peerX963: KotlinByteArray) -> KotlinByteArray {
+        // Empty when one of them is no key: as with "agree".
+        guard let own = try? P256.KeyAgreement.PrivateKey(rawRepresentation: swiftData(half)),
+              let peer = try? P256.KeyAgreement.PublicKey(x963Representation: swiftData(peerX963)),
+              let secret = try? own.sharedSecretFromKeyAgreement(with: peer) else { return KotlinByteArray(size: 0) }
+        return kotlinBytes(secret.withUnsafeBytes { Data($0) })
+    }
+
+    func looseSign(half: KotlinByteArray, data: KotlinByteArray) -> KotlinByteArray {
+        guard let own = try? P256.Signing.PrivateKey(rawRepresentation: swiftData(half)),
+              let signature = try? own.signature(for: swiftData(data)) else { return KotlinByteArray(size: 0) }
+        return kotlinBytes(signature.rawRepresentation)
+    }
+
     func random(size: Int32) -> KotlinByteArray {
         var bytes = [UInt8](repeating: 0, count: Int(size))
         let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)

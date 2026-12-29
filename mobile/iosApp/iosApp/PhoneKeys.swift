@@ -23,10 +23,12 @@ final class EnclaveKeys: NSObject, PhoneKeys {
     func signer() -> DeviceSigner? { return try? SecureEnclaveSigner() }
     func crypto() -> DeviceCrypto? { return try? SecureEnclaveCrypto() }
     func person() -> EnclaveKey { return PersonEnclave() }
+    func vault() -> EnclaveVault { return VaultEnclave() }
 
     func forget() {
         for tag in [SecureEnclaveSigner.tag, SecureEnclaveCrypto.tag] { Keychain.delete(tag) }
         PersonEnclave().forget()
+        VaultEnclave().forget()
     }
 }
 

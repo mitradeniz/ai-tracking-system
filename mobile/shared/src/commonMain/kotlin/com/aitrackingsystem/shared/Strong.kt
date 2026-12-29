@@ -86,7 +86,7 @@ class Strong(
     private val prefs: Prefs,
     private val patience: Long,
     private val hubFor: (HubSigner, Sealer) -> Hub,
-) {
+) : VaultSigner {
     private val json = Json { ignoreUnknownKeys = true }
     private val turn = Mutex()
     /** The key as it is used, and its connection. Each time the key is deleted it is another object, also when both are empty. */
@@ -98,6 +98,12 @@ class Strong(
 
     /** Its id; null: there is no key. */
     val kid: String? get() = signer()?.kid
+
+    /** For the vault only once a computer has let it in: the hub gives a vault to no other. */
+    override val vaultJwk: Jwk? get() = if (_view.value.on) signer()?.jwk else null
+
+    /** A record of the vault: it goes to the hub with the everyday key, so this asks once and opens no session. */
+    override suspend fun vaultRecord(typ: String, body: JsonObject, now: Long, what: Confirm): Envelope = signing(what, session = false) { open().first.statement(typ, body, now, what) }
 
     /** What it was called when it was made. */
     val name: String? get() = prefs.get(NAME)

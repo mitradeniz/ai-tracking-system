@@ -210,9 +210,9 @@ data class UiState(
  * in mind. "awake" keeps the phone from sleeping while it works.
  * "person": the key that asks for the person; only what a computer takes from no other key is signed with it.
  * "dispatcher": where its work runs, and by whose time it waits; "clock": by which it asks again for what could not be read.
- * A test has both of its own.
+ * A test has both of its own. "vaultKeys", "vaultFiles": the vault's own keys and its closed copy; without them there is no vault.
  */
-class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null, private val patience: Long = 90_000, private val opening: Long = 20_000, private val silence: Long = 60_000, private val kept: Long = 6 * 60_000, person: PersonKey? = null, private val dispatcher: CoroutineDispatcher = Dispatchers.Default, clock: TimeSource.WithComparableMarks = TimeSource.Monotonic, awake: Awake = Awake {}) : Phone {
+class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Prefs, private val transport: Transport = KtorTransport(), private val cache: Prefs? = null, private val patience: Long = 90_000, private val opening: Long = 20_000, private val silence: Long = 60_000, private val kept: Long = 6 * 60_000, person: PersonKey? = null, private val dispatcher: CoroutineDispatcher = Dispatchers.Default, clock: TimeSource.WithComparableMarks = TimeSource.Monotonic, vaultKeys: VaultKeys? = null, vaultFiles: VaultFiles? = null, awake: Awake = Awake {}) : Phone {
     private val awake = WakeBudget(awake)
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val json = Json { ignoreUnknownKeys = true }
@@ -258,8 +258,19 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     private val _state = MutableStateFlow(UiState(hubUrl = prefs.get("hub") ?: "", name = prefs.get("name") ?: "", code = envelopes.code, seen = prefs.get("seen")?.toLongOrNull(), computers = computers(), strong = strong?.view?.value))
     override val state: StateFlow<UiState> = _state
 
+    /** Works with the hub only while the stream is there: with a hub that does not answer nobody has to wait for anything of the vault. */
+    override val vault: VaultModel? = if (strong == null || vaultKeys == null || vaultFiles == null) null
+    else VaultModel(crypto, envelopes.jwk, strong, vaultKeys, vaultFiles, { hub?.takeIf { _state.value.link == Link.Live } }, { prefs.get("hub") ?: "" }, dispatcher)
+
     init {
-        strong?.let { s -> scope.launch { s.view.collect { _state.update { it.withKey() } } } }
+        strong?.let { s ->
+            scope.launch {
+                s.view.collect {
+                    _state.update { it.withKey() }
+                    vault?.look()
+                }
+            }
+        }
         if (prefs.get("active") == "1" && _state.value.hubUrl.isNotBlank() && trust.list().isNotEmpty()) connect()
         // The app was closed while it waited for the approval: it waits on.
         else if (_state.value.hubUrl.isNotBlank()) prefs.get(WAITS_FOR)?.let { code ->
@@ -315,8 +326,9 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         if (on && !was && nowMillis() - maxOf(hiddenAt, heard) > HUB_PAUSE) anew()
         if (on) {
             strong?.look()
+            vault?.look()
             retry()
-        }
+        } else vault?.lock()
     }
 
     /** Gives up what goes over the present connections, and connects again. */
@@ -900,8 +912,10 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                 val name = text(data, "name").takeIf { e.name == "doc" }
                 show(h, text(data, "project") ?: return, if (e.name == "key") ALL else if (name in DOCS - "info") DOCS - "info" else if (name?.startsWith(REQUESTS) == true) listOf(name) else DOCS)
             }
+            // Something new in the vault, or somebody opened it with the recovery kit.
+            "vault" -> vault?.look()
             // The first word of each stream.
-            "hello" -> if (lock.withLock { waiting().isNotEmpty() }) scope.launch { missedResults(h) }
+            "hello" -> vault?.look().also { if (lock.withLock { waiting().isNotEmpty() }) scope.launch { missedResults(h) } }
             "lease" -> if (text(data, "name") == "lead") computerIs(text(data, "project") ?: return, !text(data, "holder").isNullOrEmpty())
             "result" -> lock.withLock {
                 // Only an answer to something this phone asked, signed by the computer it asked.
@@ -1323,7 +1337,10 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     override fun dismissNotice(notice: Notice?) = _state.update { it.copy(notices = if (notice == null) emptyList() else it.notices - notice) }
 
     /** Ends its work (tests; the app keeps it as long as it runs). */
-    fun close() = scope.cancel()
+    fun close() {
+        scope.cancel()
+        vault?.stop()
+    }
 
     /**
      * Takes this phone out: first on the hub, then what it kept here. True: this model is closed and forgets,
@@ -1349,6 +1366,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             } catch (e: Exception) {
             }
         }
+        vault?.close(forget = true)
         // Nothing that still runs may write after it is cleared.
         scope.coroutineContext[Job]?.cancelAndJoin()
         strong?.forget()

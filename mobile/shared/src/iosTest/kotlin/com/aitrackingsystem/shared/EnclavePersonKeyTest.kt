@@ -108,4 +108,31 @@ class EnclavePersonKeyTest {
     fun anEmptySignatureIsNone() {
         assertTrue(runCatching { signatureText(byteArrayOf()) }.exceptionOrNull() is Exception)
     }
+
+    @Test
+    fun theNameOfAVaultsItemIsNotToldToIos() = runBlocking {
+        val words: suspend (Confirm) -> PersonWords = { PersonWords("Save an item", "Example shop", text = "3 items", cancel = "Cancel", own = true) }
+        val signer = Played()
+        EnclavePersonKey(signer, reader, words).sign(data, Confirm.Vault(VaultStep.Save, "Example shop"))
+        assertEquals(listOf("Save an item"), signer.reasons)
+        val told = mutableListOf<String>()
+        val vault = object : EnclaveVault {
+            override fun able() = Biometry.Ready
+            override val soft = true
+            override fun openX963(): ByteArray? = null
+            override fun releaseX963(): ByteArray? = null
+            override fun make() = false
+            override fun agree(peerX963: ByteArray, reason: String, cancel: String, done: (ByteArray?, SignTrouble?) -> Unit) {
+                told += reason
+                if (told.size == 1) done(peerX963, null) else done(null, SignTrouble.KeyGone)
+            }
+            override fun stop() = Unit
+            override fun forget() = Unit
+        }
+        val keys = EnclaveVaultKeys(vault, words)
+        assertContentEquals(data, keys.agree(data, Confirm.Vault(VaultStep.Show, "Example shop")))
+        assertFailsWith<KeyGone> { keys.agree(data, Confirm.Vault(VaultStep.Show, "Example shop")) }
+        assertEquals(listOf("Save an item", "Save an item"), told)
+        assertEquals(Say.KeyFailed, assertFailsWith<NoticeException> { keys.make() }.say)
+    }
 }

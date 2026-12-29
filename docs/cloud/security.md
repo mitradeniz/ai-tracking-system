@@ -185,7 +185,7 @@ own key is a file of the same user. With a Developer ID certificate this is wort
 
 ## The vault on the hub
 
-[The vault](vault.md) is the first thing on the hub that is no copy of a computer's: it is the phones'. So far the hub's part and the format are there, and no app uses them. What was built against, each with a test (`hub/server/vaults_test.go`,
+[The vault](vault.md) is the first thing on the hub that is no copy of a computer's: it is the phones'. The hub's part and the phone's are built; [for made-up secrets only](vault.md#what-the-phones-first-version-does) until an independent person has reviewed them. What the hub was built against, each with a test (`hub/server/vaults_test.go`,
 `protocol/vectors/vault.json`):
 
 - **A computer's key opens and changes nothing there.** A chat that runs as the person can sign with it, and may let a device in at the hub. For the vault that makes nobody a member: a roster counts by a phone's *strong* key or not at all, and a computer that a roster calls
@@ -198,6 +198,13 @@ own key is a file of the same user. With a Developer ID certificate this is wort
 - **One who finds the recovery kit** needs a phone that is in at the hub, and reading with it is told to all phones, also later.
 - **Left open**: whoever has a computer's key can still take a phone off the hub's list of devices, so that it no longer reaches the vault there. Nothing is lost by it: the phone has its copy. A hub can call the service something else than `vault` when the person lets it in;
   [the service has to look](vault.md#the-device-kind-vault).
+
+On the phone (`mobile/shared`: `VaultModel.kt`, `KeystoreVaultKeys.kt`; `mobile/iosApp`: `VaultEnclave.swift`):
+
+- **Somebody with the unlocked phone** opens nothing: each secret asks for the finger or face, the passcode does not do, and one that is added later ends the keys. The names in the vault show only after it was unlocked, for as long as the app is in front.
+- **Another app** gets nothing from the screen or the list of recent apps. What is copied can be read by the app in front until it goes, after 30 seconds. **An iPhone does not let an app forbid screenshots**: a picture of an open secret stays in the photos until it is deleted, and the vault only says so.
+- **Somebody who takes over the phone's system** while the vault is in use sees what is opened. The keys themselves do not leave the hardware.
+- **The recovery page and the six words together are the vault.** The app never sends or keeps either, and does not know where the person saves the page: a folder that is copied to a cloud is one paper less for a finder.
 
 ## The phone's two keys
 

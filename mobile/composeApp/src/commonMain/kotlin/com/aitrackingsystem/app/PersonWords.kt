@@ -4,6 +4,8 @@ import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.Confirm
 import com.aitrackingsystem.shared.DeviceView
 import com.aitrackingsystem.shared.PersonWords
+import com.aitrackingsystem.shared.VaultStep
+import com.aitrackingsystem.shared.seenText
 
 /** What the phone's own dialog says beside the fingerprint: what is being signed, not only that something is. */
 suspend fun personWords(what: Confirm, settings: Settings): PersonWords {
@@ -60,6 +62,7 @@ suspend fun personWords(what: Confirm, settings: Settings): PersonWords {
             what.name, what.code, (listOfNotNull(if (what.name == null) getString(Res.string.finger_unknown) else null) + along(what.along, what.stranded)).joinToString("\n").ifEmpty { null }, cancel,
         )
         is Confirm.RemoveProject -> PersonWords(getString(Res.string.finger_remove_project), what.name ?: what.id ?: getString(Res.string.project_unopened), text = getString(Res.string.finger_remove_project_text), cancel = cancel)
+        is Confirm.Vault -> vaultWords(what, cancel)
         is Confirm.TurnOff -> PersonWords(getString(Res.string.finger_turn_off), text = along(what.along).joinToString("\n").ifEmpty { null }, cancel = cancel, own = what.along.isEmpty())
     }
 }
@@ -77,4 +80,26 @@ private suspend fun along(devices: List<DeviceView>, stranded: Boolean = false):
 suspend fun wasRead(settings: Settings): String {
     speakIn(settings.language)
     return getString(Res.string.finger_read)
+}
+
+/** Of the vault: the item's name is the person's own word, and is cut to the one line that the dialog has for it. */
+private suspend fun vaultWords(what: Confirm.Vault, cancel: String): PersonWords {
+    val (title, text) = when (what.step) {
+        VaultStep.Make -> Res.string.vault_finger_make to getString(Res.string.vault_finger_make_text)
+        VaultStep.Unlock -> Res.string.vault_finger_unlock to getString(Res.string.vault_finger_unlock_text)
+        VaultStep.Show -> Res.string.vault_finger_show to null
+        VaultStep.Keep -> Res.string.vault_finger_keep to getString(Res.string.vault_finger_keep_text)
+        VaultStep.Save -> Res.string.vault_finger_save to null
+        VaultStep.Delete -> Res.string.vault_finger_delete to null
+        VaultStep.Choose -> Res.string.vault_finger_choose to null
+        VaultStep.Trial -> Res.string.vault_finger_trial to null
+        VaultStep.Tried -> Res.string.vault_finger_tried to getString(Res.string.vault_finger_tried_text)
+        VaultStep.OpenAll -> Res.string.vault_finger_open_all to if (what.count == 0) getString(Res.string.vault_finger_open_all_keys) else getString(Res.string.vault_finger_open_all_text, what.count)
+        VaultStep.CloseAll -> Res.string.vault_finger_close_all to getString(Res.string.vault_finger_close_all_text, what.count)
+        VaultStep.NewKit -> Res.string.vault_finger_new_kit to getString(Res.string.vault_finger_new_kit_text)
+        VaultStep.TakeOut -> Res.string.vault_finger_take_out to null
+        VaultStep.Again -> Res.string.vault_finger_again to getString(Res.string.vault_finger_again_text, what.count)
+    }
+    val about = (what.title ?: what.names.joinToString(", ").ifEmpty { null })?.let(::seenText)?.replace(Regex("\\s+"), " ")?.let { if (it.length > 28) it.take(27).trimEnd() + "…" else it }
+    return PersonWords(getString(title), about, text = text, cancel = cancel, own = true)
 }
