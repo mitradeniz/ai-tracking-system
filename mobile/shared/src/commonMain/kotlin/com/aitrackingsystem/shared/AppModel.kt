@@ -1190,6 +1190,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
     override suspend fun findDevice(code: String): Newcomer? = withStrong(asks("device.find", "")) { _, h ->
         val typed = parseDeviceCode(code) ?: throw NoticeException(Say.NotACode)
         val d = h.devices().firstOrNull { it.state == "pending" && runCatching { deviceCode(it.jwk) }.getOrNull() == typed } ?: throw NoticeException(Say.NoSuchDevice)
+        // A vault's service is no phone, and the pages here would call it one: a computer lets it in, until they say what it is.
+        if (d.kind == "vault") throw NoticeException(Say.NoSuchDevice)
         // As a computer does it: a device whose encryption key is not its own word is not let in.
         if (sealer.encKeyOf(d.enc, d.jwk, nowMillis()) == null) throw NoticeException(Say.NoSuchDevice)
         Newcomer(deviceId(d.jwk), hubName(d.name), d.kind, d.strong, d.jwk, typed)
