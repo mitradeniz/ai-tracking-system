@@ -1089,7 +1089,7 @@
     <string name="vault_offer_where">Nereye saklansın</string>
     <string name="vault_offer_new">Yeni kayıt olarak</string>
     <string name="vault_offer_old">Kayıt bu şifreyi alır. Önceki şifre yanında kalır.</string>
-    <string name="vault_offer_account">Kaydın hesabı şu olur: %1$s</string>
+    <string name="vault_offer_account">Kaydın hesabı da yukarıdaki olur.</string>
     <string name="vault_offer_keep">Sakla</string>
     <string name="vault_offer_keep_finger">Saklamak parmak izini ister.</string>
     <string name="vault_offer_keep_finger_apple">Saklamak %9$s ister.</string>
@@ -1098,10 +1098,10 @@
     <string name="vault_said_filled">Tarayıcına gönderildi: %1$s.</string>
     <string name="vault_said_kept">Kasaya saklandı: %1$s.</string>
     <string name="vault_said_ended">Tarayıcının %1$s için isteği bitti.</string>
-    <string name="vault_finger_browser">Mac'inde doldur</string>
+    <string name="vault_finger_browser">Mac'inde doldur: %1$s</string>
     <string name="vault_finger_browser_text">Yer: %1$s</string>
-    <string name="vault_finger_browser_code">Mac'in için tek kullanımlık kod</string>
-    <string name="vault_finger_offer">Yeni şifreyi aç</string>
+    <string name="vault_finger_browser_code">Mac'in için tek kullanımlık kod: %1$s</string>
+    <string name="vault_finger_offer">Yeni şifreyi aç: %1$s</string>
     <string name="vault_finger_offer_text">Geldiği yer: %1$s</string>
     <string name="say_vault_not_for_form">Bir form bu kaydı alamaz: hesabı ya da şifresi birden çok satır ya da çok uzun.</string>
 </resources>

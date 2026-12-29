@@ -114,5 +114,6 @@ private suspend fun vaultWords(what: Confirm.Vault, cancel: String): PersonWords
         VaultStep.ServiceOn -> Res.string.vault_finger_service_on to null
     }
     val about = (what.title ?: what.names.joinToString(", ").ifEmpty { null })?.let(::seenText)?.replace(Regex("\\s+"), " ")?.let { if (it.length > 28) it.take(27).trimEnd() + "…" else it }
-    return PersonWords(getString(title), about, text = text, cancel = cancel, own = true)
+    // An iPhone shows the title alone, and writes it into its log: the code says which request it is, and to nobody else what it is about.
+    return PersonWords(what.code?.let { getString(title, it) } ?: getString(title), about, text = text, cancel = cancel, own = true)
 }

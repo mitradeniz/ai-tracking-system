@@ -1101,7 +1101,7 @@
     <string name="vault_offer_where">Where to keep it</string>
     <string name="vault_offer_new">As a new item</string>
     <string name="vault_offer_old">The item gets this password. The one before it stays beside it.</string>
-    <string name="vault_offer_account">The account of the item changes to %1$s.</string>
+    <string name="vault_offer_account">The item gets the account above, too.</string>
     <string name="vault_offer_keep">Keep it</string>
     <string name="vault_offer_keep_finger">Keeping it asks for your fingerprint.</string>
     <string name="vault_offer_keep_finger_apple">Keeping it asks for %9$s.</string>
@@ -1110,10 +1110,10 @@
     <string name="vault_said_filled">Sent to your browser: %1$s.</string>
     <string name="vault_said_kept">Kept in the vault: %1$s.</string>
     <string name="vault_said_ended">Your browser's request for %1$s has ended.</string>
-    <string name="vault_finger_browser">Fill in on your Mac</string>
+    <string name="vault_finger_browser">Fill in on your Mac: %1$s</string>
     <string name="vault_finger_browser_text">Into: %1$s</string>
-    <string name="vault_finger_browser_code">One-time code for your Mac</string>
-    <string name="vault_finger_offer">Open the new password</string>
+    <string name="vault_finger_browser_code">One-time code for your Mac: %1$s</string>
+    <string name="vault_finger_offer">Open the new password: %1$s</string>
     <string name="vault_finger_offer_text">From: %1$s</string>
     <string name="say_vault_not_for_form">A form cannot take this item: its account or password has more than one line, or is too long.</string>
 </resources>

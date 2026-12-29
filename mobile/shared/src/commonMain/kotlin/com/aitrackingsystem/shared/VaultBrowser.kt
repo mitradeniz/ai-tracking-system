@@ -71,8 +71,8 @@ internal class Login(val account: String, val secret: String, val code: String? 
     companion object {
         private fun isLine(t: String, most: Int) = t.length <= most && t.none { it.isISOControl() }
 
-        /** Of an offer: no code is in it. */
-        fun of(o: JsonObject?): Login? = if (o == null || o.keys != setOf("account", "secret")) null else Login(o.text("account") ?: return null, o.text("secret") ?: return null).takeIf { it.fits }
+        /** Of an offer: no code is in it, and nothing in the account that the person would not see as it is. */
+        fun of(o: JsonObject?): Login? = if (o == null || o.keys != setOf("account", "secret")) null else Login(o.text("account")?.trim() ?: return null, o.text("secret") ?: return null).takeIf { it.fits && seenText(it.account) == it.account }
     }
 }
 

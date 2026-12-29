@@ -1063,10 +1063,9 @@ class VaultModel(
         val (b, text) = fitting(q, item, ver, u)
         fun part(kind: SecretKind) = b.parts.find { it.kind == kind.word } ?: throw NoticeException(Say.VaultChanged)
         val password = part(SecretKind.Password)
-        val where = "${q.host} · ${q.code}"
-        val maker = if (!code) null else part(SecretKind.Code).let { p -> secret(item, p, partKey(item, p, Confirm.Vault(VaultStep.FillCode, text.title, where = where))) }?.let { Totp.of(it.secret, it.digits, it.period) ?: throw NoticeException(Say.VaultBroken) }
+        val maker = if (!code) null else part(SecretKind.Code).let { p -> secret(item, p, partKey(item, p, Confirm.Vault(VaultStep.FillCode, text.title, where = q.host, code = q.code))) }?.let { Totp.of(it.secret, it.digits, it.period) ?: throw NoticeException(Say.VaultBroken) }
         still(u)
-        val signed = letGo(u, to, item, password, "vault.fill", Confirm.Vault(VaultStep.FillBrowser, text.title, where = where)) { from, key ->
+        val signed = letGo(u, to, item, password, "vault.fill", Confirm.Vault(VaultStep.FillBrowser, text.title, where = q.host, code = q.code)) { from, key ->
             // The person took longer than it waits: then nothing goes.
             if (q.until <= clock()) throw NoticeException(Say.VaultAskGone)
             val login = Login(text.account, secret(item, password, key).secret, maker?.code(clock()))
@@ -1087,7 +1086,7 @@ class VaultModel(
         val u = unlocked ?: throw NoticeException(Say.VaultLocked)
         val (q, _) = wanted<BrowserAsk.Offer>(req)
         val m = member()
-        val shared = keys.agree(x963Of(q.box.epk), Confirm.Vault(VaultStep.OpenOffer, where = "${q.host} · ${q.code}"))
+        val shared = keys.agree(x963Of(q.box.epk), Confirm.Vault(VaultStep.OpenOffer, where = q.host, code = q.code))
         val login = reader.offer(book.newest.vault, q, m.kid) { shared } ?: throw NoticeException(Say.VaultBroken)
         still(u)
         offered = req to login

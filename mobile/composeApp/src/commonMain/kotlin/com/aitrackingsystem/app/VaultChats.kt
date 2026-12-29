@@ -15,6 +15,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +44,7 @@ import com.aitrackingsystem.shared.VaultSaid
 import com.aitrackingsystem.shared.VaultSide
 import com.aitrackingsystem.shared.exactText
 import com.aitrackingsystem.shared.parseDeviceCode
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.StringResource
 
 /*
@@ -52,10 +54,23 @@ import org.jetbrains.compose.resources.StringResource
 
 @Composable
 internal fun Vaulted.Asks() {
+    val calm = calm(v.wanted.keys, v.said, v.problem, v.open, v.offered, v.items)
     // The person sits in front of the browser, and a form waits two minutes only.
-    for (q in v.browser) key(q.req) { if (q is BrowserAsk.Form) FormCard(q) else OfferCard(q) }
-    for (a in v.asks) key(a.question.req) { AskCard(a) }
+    for (q in v.browser) key(q.req) { if (q is BrowserAsk.Form) FormCard(q, calm) else OfferCard(q, calm) }
+    for (a in v.asks) key(a.question.req) { AskCard(a, calm) }
 }
+
+/** Whether none of this changed for a moment. Until then no yes is taken: a request that comes just now may have slid under the finger. */
+@Composable
+private fun calm(vararg what: Any?): Boolean {
+    var calm by remember(*what) { mutableStateOf(false) }
+    LaunchedEffect(*what) {
+        delay(CALM_MS)
+        calm = true
+    }
+    return calm
+}
+private const val CALM_MS = 1_000L
 
 /** What the site is usually asked to do; the word of the request stands beside it. */
 private fun actionWord(method: String) = when (method) {
@@ -84,7 +99,7 @@ internal fun Exact(name: StringResource, value: String, note: String? = null, si
  * its own heading. The account is only known while the vault is open, and only then it can be approved.
  */
 @Composable
-private fun Vaulted.AskCard(a: VaultAsk) = Panel(edge = Look.current.colors.warn) {
+private fun Vaulted.AskCard(a: VaultAsk, calm: Boolean) = Panel(edge = Look.current.colors.warn) {
     val c = Look.current.colors
     val q = a.question
     var count by remember { mutableStateOf(1L) }
@@ -132,7 +147,7 @@ private fun Vaulted.AskCard(a: VaultAsk) = Panel(edge = Look.current.colors.warn
     val decline = @Composable { m: Modifier -> LineButton(stringResource(Res.string.request_reject), m, !v.busy, edge = c.main) { start { model.deny(q.req) } } }
     if (fits || a.state == AskState.Locked) Pairs(2) { i, m ->
         if (i == 1) decline(m)
-        else if (fits) MainButton(stringResource(Res.string.choice_approve), m, !v.busy && v.writes) { start { model.approve(q.req, count) } }
+        else if (fits) MainButton(stringResource(Res.string.choice_approve), m, calm && !v.busy && v.writes) { start { model.approve(q.req, count) } }
         else MainButton(stringResource(Res.string.vault_unlock), m, !v.busy) { start { model.unlock() } }
     } else decline(Modifier.fillMaxWidth())
     Small(listOfNotNull(if (fits) stringResource(Res.string.vault_ask_finger) else null, stringResource(Res.string.vault_ask_until, clockText(q.until))).joinToString(" "))

@@ -185,6 +185,12 @@ class VaultScreenTest {
         nodes().first { n -> SemanticsActions.OnClick in n.config && under(n).any { u -> u.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == name } } }.config[SemanticsActions.OnClick].action!!.invoke().let(::assertTrue)
     }
 
+    /** A yes is only taken when nothing on the screen changed for a moment. */
+    private fun Screen.yes(name: String) {
+        waitFor("$name can be pressed") { SemanticsProperties.Disabled !in button(name).config }
+        touch(name)
+    }
+
     /** One of the choices, and not the item of the same name in the list under them. */
     private fun Screen.pick(name: String) {
         fun under(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::under)
@@ -659,7 +665,7 @@ class VaultScreenTest {
         s.await("Example API · me@example.com")
         s.shot("ask")
         // Once is chosen, whatever the chat asked for.
-        s.touch("Approve")
+        s.yes("Approve")
         s.waitFor("the word of the service") { s.texts().any { it.startsWith("Approved: api.example.com.") } }
         assertEquals(listOf("made-up-api-key-1" to 1L), service.got.toList())
         assertTrue("A chat asks to use a secret" !in s.texts())
@@ -669,7 +675,7 @@ class VaultScreenTest {
         asks(service.question(count = 3))
         s.await("Up to 3 times within 2 min, just this request")
         s.touch("Up to 3 times within 2 min, just this request")
-        s.touch("Approve")
+        s.yes("Approve")
         s.waitFor("the second") { service.got.size == 2 }
         assertEquals(3L, service.got.last().second)
         s.waitFor("no more work") { !model.view.value.busy }
@@ -722,7 +728,7 @@ class VaultScreenTest {
         val card = s.texts().let { it.subList(it.indexOf("Your browser asks for a password"), it.indexOf("Reject")) }
         assertTrue("Example shop" in card && "me@example.com" in card && "Lookalike" !in card, "$card")
         s.shot("form-one")
-        s.touch("Fill in")
+        s.yes("Fill in")
         s.await("Sent to your browser: shop.example.com.")
         assertEquals(mapOf("account" to "me@example.com", "secret" to SECRET), service.filled.single().mapValues { it.value.jsonPrimitive.content })
         assertTrue("Your browser asks for a password" !in s.texts())
@@ -733,7 +739,7 @@ class VaultScreenTest {
         s.touch("Send the one-time code of this moment too")
         s.waitFor("twice") { s.texts().any { it.startsWith("Filling in asks for your fingerprint twice") } }
         s.shot("form-code")
-        s.touch("Fill in")
+        s.yes("Fill in")
         s.waitFor("the code") { service.filled.size == 2 }
         assertEquals(setOf("account", "secret", "code"), service.filled.last().keys)
         s.waitFor("no more work") { !model.view.value.busy }
@@ -746,9 +752,35 @@ class VaultScreenTest {
         s.shot("form-several")
         s.pick("work@example.com")
         s.waitFor("picked") { SemanticsProperties.Disabled !in s.button("Fill in").config }
-        s.touch("Fill in")
+        s.yes("Fill in")
         s.waitFor("the third") { service.filled.size == 3 }
         assertEquals("work@example.com", service.filled.last().getValue("account").jsonPrimitive.content)
+    }
+
+    /** One that comes just when the person presses takes no yes for a moment; and what was picked for one item is not kept for another. */
+    @Test
+    fun aRequestThatSlidesUnderTheFingerTakesNoYes() {
+        withService()
+        add("Shop at work", "https://shop.example.com", "work@example.com")
+        val s = screen()
+        s.await("Shop at work")
+        browses("api.example.com")
+        s.await("Your browser asks for a password")
+        browses()
+        s.await("What is filled in")
+        s.pick("Shop at work")
+        s.waitFor("ready") { SemanticsProperties.Disabled !in s.button("Fill in").config }
+        browses("other.example.com")
+        s.await("other.example.com")
+        assertTrue(SemanticsProperties.Disabled in s.button("Fill in").config)
+        s.waitFor("ready again") { SemanticsProperties.Disabled !in s.button("Fill in").config }
+        // The one that was picked goes: the one that is left was not picked.
+        val e = model.view.value.items.single { it.text.title == "Shop at work" }
+        runBlocking { withTimeout(10_000) { model.view.first { !it.busy } }; assertTrue(model.delete(e.item, e.sides.map { it.ver })) }
+        s.waitFor("gone") { "Shop at work" !in s.texts() }
+        repeat(120) { s.waitFor("a while") { true }; org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(16)) }
+        assertTrue(SemanticsProperties.Disabled in s.button("Fill in").config)
+        assertEquals(0, service.filled.size)
     }
 
     @Test
@@ -782,14 +814,14 @@ class VaultScreenTest {
         s.await("Your browser offers a new password")
         assertTrue(listOf("new.example.com", q.code).all { it in s.texts() } && s.texts().none { "new@example.com" in it || "made-up-new" in it })
         s.shot("offer")
-        s.touch("Open the offer")
+        s.yes("Open the offer")
         s.await("new@example.com")
         assertTrue(s.texts().none { "made-up-new" in it }, "the password itself is not shown")
         // Nothing in the vault is for it, so there is nothing to choose.
         assertTrue("Where to keep it" !in s.texts())
         s.shot("offer-new")
         s.write("Name", "New shop")
-        s.touch("Keep it")
+        s.yes("Keep it")
         s.await("Kept in the vault: new.example.com.")
         s.await("New shop")
         assertEquals(listOf(q.req), service.saved.toList())
@@ -798,13 +830,13 @@ class VaultScreenTest {
 
         val again = offers("other@example.com", "made-up-new-2")
         s.await("Open the offer")
-        s.touch("Open the offer")
+        s.yes("Open the offer")
         s.await("Where to keep it")
         assertTrue(SemanticsProperties.Disabled in s.button("Keep it").config, "the person says where")
         s.pick("Example shop")
-        s.await("The account of the item changes to other@example.com.")
+        s.await("The item gets the account above, too.")
         s.shot("offer-over")
-        s.touch("Keep it")
+        s.yes("Keep it")
         s.waitFor("kept") { again.req in service.saved }
         s.waitFor("no more work") { !model.view.value.busy }
         val e = model.view.value.items.single { it.text.title == "Example shop" }
@@ -833,7 +865,7 @@ class VaultScreenTest {
         runBlocking { assertTrue(model.openOffer(q.req)) }
         s.await("Nereye saklansın")
         s.pick("Example shop")
-        s.await("Kaydın hesabı şu olur: new@example.com")
+        s.await("Kaydın hesabı da yukarıdaki olur.")
         s.fits(390)
         s.shot("offer-tr-large")
         pages.page = VaultPages.Page.About

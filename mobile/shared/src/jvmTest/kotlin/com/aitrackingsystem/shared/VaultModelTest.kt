@@ -1355,7 +1355,7 @@ class VaultModelTest {
 
         a.asked.clear()
         assertTrue(a.model.fillForm(q.req, shop.item, shop.ver, false), "${a.view}")
-        assertEquals(listOf(Confirm.Vault(VaultStep.FillBrowser, "Shop", where = "shop.example.com · ${q.code}")), a.asked.toList())
+        assertEquals(listOf(Confirm.Vault(VaultStep.FillBrowser, "Shop", where = "shop.example.com", code = q.code)), a.asked.toList())
         assertEquals(mapOf("account" to "me@example.com", "secret" to shopPassword), s.filled.single().mapValues { it.value.jsonPrimitive.content })
         assertEquals(VaultSaid(VaultSaid.What.Filled, "shop.example.com"), a.view.said)
         assertEquals(emptyList(), a.view.browser)
@@ -1463,7 +1463,7 @@ class VaultModelTest {
         // Nothing of what is in it is there before the person opens it.
         assertNull(a.view.offered)
         assertFalse(a.model.keepOffer(o.req, "Shop"))
-        assertEquals(listOf(Confirm.Vault(VaultStep.OpenOffer, where = "shop.example.com · ${o.code}")), run { a.asked.clear(); assertTrue(a.model.openOffer(o.req), "${a.view}"); a.asked.toList() })
+        assertEquals(listOf(Confirm.Vault(VaultStep.OpenOffer, where = "shop.example.com", code = o.code)), run { a.asked.clear(); assertTrue(a.model.openOffer(o.req), "${a.view}"); a.asked.toList() })
         assertEquals(OpenOffer(o.req, "new@example.com"), a.view.offered)
         assertFalse("made-up-new-1" in "${a.view}")
         // Behind the lock it is closed again.
@@ -1501,7 +1501,7 @@ class VaultModelTest {
     fun anOfferIsForThisPhoneAndEndsWithItsTimeOrAnotherAnswer() = runBlocking {
         val (a, s) = withService()
         // Closed for something else, or with something in it that has no place there: it does not open.
-        for (x in listOf(s.offer(a.kid, purpose = "fill"), s.offer(a.kid, value = mapOf("code" to "123456")), s.offer(a.kid, secret = ""), s.offer(a.kid, account = "a\nb"))) {
+        for (x in listOf(s.offer(a.kid, purpose = "fill"), s.offer(a.kid, value = mapOf("code" to "123456")), s.offer(a.kid, secret = ""), s.offer(a.kid, account = "a\nb"), s.offer(a.kid, account = "me\u202e@example.com"), s.offer(a.kid, account = "me\u200b@example.com"))) {
             val q = a.offers(s, x)
             assertFalse(a.model.openOffer(q.req))
             assertEquals(Say.VaultBroken to null, a.view.problem to a.view.offered)
@@ -1529,6 +1529,13 @@ class VaultModelTest {
         assertFalse(a.model.keepOffer(mine.first, "Shop"))
         assertEquals(n + 1, a.view.count)
         s.says = { "right" }
+        // Blanks are no account: the item's own stays.
+        val shop = a.entry("Shop")
+        val blank = a.offers(s, s.offer(a.kid, "   ", "made-up-new-3"))
+        assertTrue(a.model.openOffer(blank.req))
+        assertEquals("", a.view.offered!!.account)
+        assertTrue(a.model.keepOffer(blank.req, "", shop.item to shop.ver), "${a.view}")
+        assertEquals("me@example.com", a.entry("Shop").text.account)
         val short = a.offers(s, s.offer(a.kid, over = mapOf("until" to JsonPrimitive(nowMillis() + 1_500))))
         assertTrue(a.model.openOffer(short.req))
         a.until("run out") { v -> v.offered == null && v.browser.none { it.req == short.req } }

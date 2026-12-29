@@ -66,7 +66,7 @@ private fun Vaulted.Answer(q: BrowserAsk, yes: StringResource?, ready: Boolean =
 }
 
 @Composable
-internal fun Vaulted.FormCard(q: BrowserAsk) = Panel(edge = Look.current.colors.warn) {
+internal fun Vaulted.FormCard(q: BrowserAsk, calm: Boolean) = Panel(edge = Look.current.colors.warn) {
     Head(Res.string.vault_form, q)
     if (!v.open) {
         Small(stringResource(Res.string.vault_form_locked))
@@ -78,44 +78,45 @@ internal fun Vaulted.FormCard(q: BrowserAsk) = Panel(edge = Look.current.colors.
         Small(stringResource(Res.string.fill_nothing_site))
         return@Panel Answer(q, null)
     }
-    // Of several the person picks one: none is chosen before.
+    // Of several the person picks one: none is chosen before, nor when it changes or the others go meanwhile.
     var picked by remember { mutableStateOf<String?>(null) }
-    var code by remember { mutableStateOf(false) }
-    val e = items.singleOrNull() ?: items.find { it.item == picked }
+    var several by remember { mutableStateOf(false) }
+    if (items.size > 1) several = true
+    val e = items.find { it.sides.single().ver == picked } ?: items.singleOrNull()?.takeIf { !several }
+    var code by remember(e?.sides) { mutableStateOf(false) }
     Column(Modifier.selectableGroup()) {
         Small(stringResource(Res.string.vault_form_item))
-        for (i in items) Pick(i == e, i.text.title, i.text.account) { picked = i.item; code = false }
+        for (i in items) Pick(i == e, i.text.title, i.text.account) { picked = i.sides.single().ver }
     }
     val hasCode = e != null && SecretKind.Code in e.sides.single().parts
     if (hasCode) Check(stringResource(Res.string.vault_form_code), code) { code = it; touched() }
-    Answer(q, Res.string.vault_form_yes, e != null && v.writes, if (hasCode && code) Res.string.vault_form_finger_code else Res.string.vault_form_finger) { e?.let { model.fillForm(q.req, it.item, it.sides.single().ver, hasCode && code) } }
+    Answer(q, Res.string.vault_form_yes, calm && e != null && v.writes, if (hasCode && code) Res.string.vault_form_finger_code else Res.string.vault_form_finger) { e?.let { model.fillForm(q.req, it.item, it.sides.single().ver, hasCode && code) } }
 }
 
 @Composable
-internal fun Vaulted.OfferCard(q: BrowserAsk) = Panel(edge = Look.current.colors.warn) {
+internal fun Vaulted.OfferCard(q: BrowserAsk, calm: Boolean) = Panel(edge = Look.current.colors.warn) {
     Head(Res.string.vault_offer, q)
     if (!v.open) {
         Small(stringResource(Res.string.vault_offer_locked))
         return@Panel Answer(q, Res.string.vault_unlock) { model.unlock() }
     }
-    val o = v.offered?.takeIf { it.req == q.req } ?: return@Panel Answer(q, Res.string.vault_offer_look, v.writes, Res.string.vault_offer_finger) { model.openOffer(q.req) }
+    val o = v.offered?.takeIf { it.req == q.req } ?: return@Panel Answer(q, Res.string.vault_offer_look, calm && v.writes, Res.string.vault_offer_finger) { model.openOffer(q.req) }
     Fact(Res.string.vault_ask_account, o.account.ifEmpty { stringResource(Res.string.vault_offer_no_account) })
     val items = v.items.isFor(q.place, password = true)
     // Whether it is a new sign-in or another password for one that is there, only the person knows.
     var asNew by remember { mutableStateOf(items.isEmpty()) }
     var over by remember { mutableStateOf<String?>(null) }
     var title by remember { mutableStateOf(q.host) }
-    val e: VaultEntry? = items.find { it.item == over }
-    if (items.isNotEmpty()) Column(Modifier.selectableGroup()) {
+    val e: VaultEntry? = items.find { it.sides.single().ver == over }
+    if (items.isNotEmpty() || !asNew) Column(Modifier.selectableGroup()) {
         Small(stringResource(Res.string.vault_offer_where))
-        for (i in items) Pick(i == e, i.text.title, i.text.account) { over = i.item; asNew = false }
+        for (i in items) Pick(i == e, i.text.title, i.text.account) { over = i.sides.single().ver; asNew = false }
         Pick(asNew, stringResource(Res.string.vault_offer_new), "") { over = null; asNew = true }
     }
-    if (asNew || items.isEmpty()) Field(title, { title = it; touched() }, stringResource(Res.string.vault_title), Modifier.fillMaxWidth())
+    if (asNew) Field(title, { title = it; touched() }, stringResource(Res.string.vault_title), Modifier.fillMaxWidth())
     if (e != null) {
         Small(stringResource(Res.string.vault_offer_old))
-        if (o.account.isNotEmpty() && o.account != e.text.account) Text(stringResource(Res.string.vault_offer_account, o.account), color = Look.current.colors.warn)
+        if (o.account.isNotEmpty() && o.account != e.text.account) Text(stringResource(Res.string.vault_offer_account), color = Look.current.colors.warn)
     }
-    val fresh = e == null && (asNew || items.isEmpty())
-    Answer(q, Res.string.vault_offer_keep, v.writes && (e != null || fresh && title.isNotBlank()), if (e == null) Res.string.vault_offer_keep_finger else Res.string.vault_offer_over_finger) { model.keepOffer(q.req, title, e?.let { it.item to it.sides.single().ver }) }
+    Answer(q, Res.string.vault_offer_keep, calm && v.writes && (e != null || asNew && title.isNotBlank()), if (e == null) Res.string.vault_offer_keep_finger else Res.string.vault_offer_over_finger) { model.keepOffer(q.req, title, e?.let { it.item to it.sides.single().ver }) }
 }
