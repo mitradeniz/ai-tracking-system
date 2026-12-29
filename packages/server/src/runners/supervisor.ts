@@ -424,6 +424,8 @@ export class Supervisor extends EventEmitter {
   private changesBy = new Map<string, SettingsChange[]>();
   /** What the last run looked at, so the same situation is not sent twice. */
   private handled = new Map<string, string>();
+  /** Projects whose look going on began before the person changed what it may do, or its rules: what it leaves is looked at again. */
+  private outdated = new Map<string, "settings" | "rules">();
   /** Tasks the manager left for the person, and how they looked then: not shown to it again until they change. */
   private leftFor = new Map<string, string>();
   /** The manager's last reply to each task (project and task), and when: the same one is not sent again soon. */
@@ -590,6 +592,8 @@ export class Supervisor extends EventEmitter {
   async setSettings(key: string, patch: unknown): Promise<ManagerState> {
     this.manager.context(key);
     const before = this.settings(key);
+    // The look going on now reads none of this; one that begins while it is saved does.
+    const look = this.live.get(key)?.run;
     let settings: ManagerSettings;
     try {
       settings = await this.runs.store.setManager(key, patch);
@@ -610,11 +614,17 @@ export class Supervisor extends EventEmitter {
       this.schedule(key, Math.min(1000, this.delayMs));
     }
     // What it left for the person may be its to do now.
-    if (settings.enabled) for (const k of [...this.leftFor.keys()]) if (k.startsWith(`${key}\u0000`)) this.leftFor.delete(k);
+    if (settings.enabled) this.forgetLeft(key);
+    if (look && this.live.get(key)?.run === look) this.outdated.set(key, "settings");
     // Finished work the person did with a chat may be its to review now.
     void this.runs.returnFinished(key).catch((e) => this.emit("warning", e));
     this.changed(key);
     return this.state(key);
+  }
+
+  /** What the manager left for the person is shown to it again. */
+  private forgetLeft(key: string): void {
+    for (const k of [...this.leftFor.keys()]) if (k.startsWith(`${key}\u0000`)) this.leftFor.delete(k);
   }
 
   /**
@@ -1020,6 +1030,11 @@ export class Supervisor extends EventEmitter {
       this.live.delete(key);
       this.reading.delete(key);
       this.stopAsked.delete(key);
+      // It ended with the old settings or rules: the look that follows (it is planned already) is not held back by what this one handled.
+      const outdated = this.outdated.get(key);
+      this.outdated.delete(key);
+      if (outdated) this.handled.delete(key);
+      if (outdated === "settings") this.forgetLeft(key);
       this.record(key, run);
     }
     // A message that came in during this look (or that it gives back to look again) gets its own look now, even with the manager off.
@@ -2265,6 +2280,7 @@ export class Supervisor extends EventEmitter {
     this.persist(key);
     // A new rule may change what it decides: it looks again.
     this.handled.delete(key);
+    if (this.live.has(key) && !this.outdated.has(key)) this.outdated.set(key, "rules");
     this.schedule(key, Math.min(1000, this.delayMs));
     this.changed(key);
     return this.state(key);
