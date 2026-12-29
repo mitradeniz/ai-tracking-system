@@ -468,16 +468,18 @@ address, and the phone looks whether something fits. It stays off while chats ru
 | `methods` | 1 or more of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` |
 | `paths` | 1–20. One that ends with `/` stands for all below it, any other for itself alone. The query is not looked at |
 | `header`, `prefix` | where the key goes, `Authorization` and `Bearer ` (with the space) for one. Not a header that says how a request is sent, nor `Cookie`. `prefix` may be left out |
-| `once` | paths that are approved one request at a time; may be left out |
+| `once` | paths that are approved one request at a time; may be left out. Read loosely, as it is a limit: `/v1/pay/` means `/v1/pay`, `/v1/PAY`, what is written with `%`, and all below it too |
 | `fill` | fills it up to a step of 256 bytes |
 
-A path is written in one way only: no `.` or `..` between slashes, no `//`, no `;`, and after `%` nothing that would change where it goes (`/ \ . % ? # ;` or a control character).
+A path is written in one way only: no `.` or `..` between slashes, no `//`, no `;`, and after `%` nothing that would change where it goes (`/ \ . % ? # ;` or a control character), and no letter, digit, `-`, `_` or `~`: they need no `%`, and behind one the person could not read them.
 
 ### What the service's first version does
 
 Kasa 8, 2026-12-29. Beyond what stands here: no redirect is followed, no address in a private network is reached, a chat chooses no header but the body's type, and it gets status, type and up to 200 KB of cleaned text.
-A chat can call itself something else, so after 3 refusals of one item nobody can ask for it for 10 minutes. `vault.settled` says `approved`, `denied` or `expired`. An unlock that was signed before the last lock is refused. A new version of an item ends what was asked or allowed for the old one.
-Tried with the real hub, a trial phone and a trial site that sends the key back in many forms. **Not tried**: the installation itself, launchd, a caller that really is another macOS user, a real phone, a real API. Nobody independent has reviewed it.
+A chat can call itself something else, so after 3 refusals of one item nobody can ask for it for 10 minutes. `vault.settled` says `approved`, `denied` or `expired`. An unlock that was signed before the last lock is refused. A new version of an item ends what was asked or allowed for the old one, and closing it to chats does too; what a phone allowed ends when that phone is taken out. Both hold while a request runs.
+What the chat sent itself is not taken out of the answer: else `[removed]` would tell it whether a guess at the key is right.
+Tried with the real hub, a trial phone and a trial site that sends the key back in many forms. **Not tried**: the installation itself, launchd, a caller that really is another macOS user, a real phone, a real API. Another chat read the code as an attacker would and put right what it found (2026-12-29, `docs/design.md` there).
+**That does not count as the independent review**: nobody independent has reviewed it, and it takes made-up keys only until then.
 
 ### What a chat hears
 
