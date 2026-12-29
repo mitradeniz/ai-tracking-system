@@ -19,6 +19,7 @@ import { CloudAdmin } from "./cloud/admin.ts";
 import { readHere } from "./cloud/here.ts";
 import { infoActions } from "./cloud/info.ts";
 import { askedThere, watchedThere } from "./cloud/asks.ts";
+import { keptDoc } from "./cloud/kept.ts";
 import { marksDoc } from "./cloud/marks.ts";
 import { boardDoc, chatsDoc, CloudNode, hubProjects, managerDoc, NodeFiles, type BoardState, type NodeActions } from "./cloud/node.ts";
 import { requestsHere } from "./cloud/requests.ts";
@@ -225,7 +226,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     chats: (key, allow) => {
       try {
         const marks = marksDoc(runs.store.marks(key));
-        return chatsDoc({ ...boardState(key), allow, ...(marks && { marks }) });
+        const kept = keptDoc(supervisor.tells(key));
+        return chatsDoc({ ...boardState(key), allow, ...(marks && { marks }), ...(kept && { kept }) });
       } catch {
         return null;
       }
@@ -234,6 +236,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       // One that was put off or the person's is not for the manager here any more, or is again.
       if (await runs.takeMarks(key, marks)) supervisor.schedule(key);
     },
+    kept: (key, kept) => supervisor.takeKept(key, kept),
     manager: (key) => {
       try {
         return managerDoc(supervisor.state(key));
@@ -317,6 +320,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   // Also while the cloud is off: they are told once it is on again.
   runs.tellsOthers = () => (latest?.trust ?? trusted)?.list().some(isComputer) === true;
   runs.store.onSaid = (key) => cloud?.saidHere(key);
+  supervisor.onKept = (key) => cloud?.saidHere(key);
   runs.answerThere = async (key, computer, args) => (cloud ? cloud.answerThere(key, computer, args, "manager") : "hub");
   runs.others = (key) => cloud?.canSend(key) === true;
   runs.onSpare = (key) => cloud?.offer(key);

@@ -844,7 +844,13 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   // What the manager keeps across its looks: the person adds a rule, or removes what no longer holds.
   route("POST", "/api/projects/:key/manager/notes", async (ctx, [key]) => {
     const body = await readJson(ctx.req);
-    send(ctx.res, 200, supervisor().addNote(key!, typeof body.text === "string" ? body.text.slice(0, 2000) : ""));
+    send(ctx.res, 200, supervisor().addNote(key!, typeof body.text === "string" ? body.text.slice(0, 2000) : "", typeof body.here === "boolean" ? body.here : undefined));
+  });
+  // Whose a note is: only this computer's, or the project's on all computers of the person.
+  route("POST", "/api/projects/:key/manager/notes/place", async (ctx, [key]) => {
+    const body = await readJson(ctx.req);
+    if (typeof body.text !== "string" || typeof body.here !== "boolean") throw new HttpError(400, '"text" and "here" are required.');
+    send(ctx.res, 200, supervisor().placeNote(key!, body.text, body.here));
   });
   route("POST", "/api/projects/:key/manager/notes/remove", async (ctx, [key]) => {
     const body = await readJson(ctx.req);

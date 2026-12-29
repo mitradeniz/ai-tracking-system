@@ -49,7 +49,7 @@ export type MarkKind = (typeof MARK_KINDS)[number];
 /** The number of what was said before there were numbers: everything said since counts more. */
 export const FIRST_MARK = 1;
 /** Far above any time, and far below where adding one stops working. */
-const MOST_N = 2 ** 52;
+export const MOST_NUMBER = 2 ** 52;
 /** At most this many of a kind are read. */
 const MOST_MARKS = 1000;
 /** As in the app: at most a year ahead, and a day for clocks that differ. */
@@ -59,7 +59,7 @@ const FARTHEST_MS = 367 * 86_400_000;
 export const nextMark = (known: number | undefined, now = Date.now()): number => Math.max(now, (known ?? 0) + 1);
 
 const time = z.iso.datetime({ offset: true });
-const markOf = <T extends z.ZodType>(v: T) => z.object({ task: z.string().max(80).regex(ID_PATTERN), n: z.int().min(FIRST_MARK).max(MOST_N), v: v.nullable() });
+const markOf = <T extends z.ZodType>(v: T) => z.object({ task: z.string().max(80).regex(ID_PATTERN), n: z.int().min(FIRST_MARK).max(MOST_NUMBER), v: v.nullable() });
 const KINDS = {
   later: markOf(z.object({ at: time, by: z.enum(["person", "manager"]), note: z.string().max(300).optional(), everyday: z.boolean().optional() })),
   withPerson: markOf(z.object({ agent: z.string().min(1).max(80), since: time, kept: z.literal(true).optional() })),

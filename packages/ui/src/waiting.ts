@@ -23,8 +23,12 @@ export interface WaitingItem {
 /** What a chat on another computer asks, in a line. */
 export const askText = (w: Waiting, t: T): string => w.question ?? t(`asks_${w.kind}`);
 
-/** The manager, when it looks at this project here: while another computer manages it, it does nothing for the chats on this one. */
-const managerHere = (model: Model, manager: PersonView["manager"]): PersonView["manager"] => (model.runners?.lead?.here === false ? undefined : manager);
+/**
+ * The manager, when it looks at this project here: while another computer manages it, it does nothing for the chats on
+ * this one, and only what the one there left for the person counts.
+ */
+const managerHere = (model: Model, manager: PersonView["manager"]): PersonView["manager"] =>
+  manager && model.runners?.lead?.here === false ? { settings: { ...manager.settings, enabled: false }, log: [], left: manager.left?.filter((l) => l.there) } : manager;
 
 /**
  * The manager as it counts for the tasks of this computer: also while another computer manages the project for the moment,
@@ -71,7 +75,7 @@ export function waitingForYou(
   log: ManagerRun[],
   settings: Partial<ManagerSettings> | undefined,
   t: T,
-  left?: Array<{ task: string; message: string }>,
+  left?: Array<{ task: string; message: string; there?: boolean }>,
 ): WaitingItem[] {
   const view = viewOf(model);
   const state = { settings: { ...settings, enabled: true }, log, left };
@@ -87,7 +91,7 @@ export function waitingForYou(
     return { id: sign([need.task, message ?? what ?? "", ...problems.map((p) => p.title)]), task: need.task, message, problems, ...(what && { what }) };
   });
   const theirs = askedElsewhere(model, manager).map(({ task, asks, message }) => ({ id: sign([task, ...asks.map((w) => w.id), ...(message ? [message] : [])]), task, ...(message && { message }), problems: [], what: askText(asks[0]!, t) }));
-  return [...items, ...theirs, ...notesForPerson(log, view.planned).map((message) => ({ id: sign(["", message]), message, problems: [] }))];
+  return [...items, ...theirs, ...notesForPerson(log, view.planned, model.runners?.manager?.leftThere).map((message) => ({ id: sign(["", message]), message, problems: [] }))];
 }
 
 const forYouCache = new WeakMap<Model, Map<string, string>>();
@@ -138,5 +142,6 @@ export function needsYouNote(model: Model, id: string, status: string, t: T): st
   if (withPerson(model, id) && why) return why;
   if (status === "review") return reviewText(model, t);
   // Of a chat on another computer only this says what it asks.
-  return (model.runners?.manager?.settings.enabled || model.runners?.asks?.[id]) && why ? why : null;
+  const manager = model.runners?.manager;
+  return (manager?.settings.enabled || manager?.left?.some((l) => l.there && l.task === id) || model.runners?.asks?.[id]) && why ? why : null;
 }
