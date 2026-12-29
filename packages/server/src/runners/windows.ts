@@ -210,6 +210,9 @@ export class TerminalWindows {
   /** How long a menu that takes no keys is given (Claude Code is busy, say with loading a long conversation), before a person is asked. */
   busyMenuMs = 30_000;
 
+  /** Told of every window that is forgotten, whoever ended it: the record of its run ends with it. */
+  onGone: (w: LiveWindow) => void = () => undefined;
+
   constructor(readonly dir: string) {}
 
   /** The size of a window, and how it is made to draw itself anew (macOS; tests replace them). */
@@ -464,6 +467,7 @@ export class TerminalWindows {
     this.looks.delete(w.run);
     if (existsSync(this.file(w.run, "pid"))) this.goneAt = Math.max(this.goneAt, w.endedAt ?? Date.now());
     this.cleanup(w.run);
+    this.onGone(w);
   }
 
   cleanup(run: string): void {
