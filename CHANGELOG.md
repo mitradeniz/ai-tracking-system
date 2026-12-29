@@ -96,7 +96,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Security
 
-- Vault: **an AI chat read all its parts as an attacker would** ([report](docs/cloud/vault-review.md)). It does not replace the review by an independent person, and one important fault is still open: **keep to made-up secrets.**
+- Vault: **an AI chat read all its parts as an attacker would** ([report](docs/cloud/vault-review.md)). What it found is put right. It does not replace the review by an independent person: **keep to made-up secrets.**
 - Vault: a change of one item can no longer make others disappear when two lists of phones are joined. It took a hub that lies. Update the phone app; nothing has to be done in the vault.
 - Vault: when you make a new recovery page, whoever has just opened the vault with the old one can no longer read on for the rest of the 15 minutes. Update the hub for it.
 - The website tells browsers to come back over HTTPS only, and no other site can show it inside its own page.
