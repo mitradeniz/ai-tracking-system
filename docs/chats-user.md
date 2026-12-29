@@ -222,13 +222,17 @@ the manager to the chats': the task or the manager's log says what is wrong inst
   Push or copy what is in the clone first.
 - **For the Mac:** `bash macos/chats-user/remove.command`. It ends everything of both users and removes the
   services, the programs, the users and their groups. **It keeps the home folders**, one with the code, both with sign-ins,
-  gives them to you, and names them: deleting them is your decision.
+  gives them to you, and names them: deleting them is your decision. It needs `sudo`, as `/Users` belongs to root:
+  `sudo rm -rf /Users/aitrack-chats /Users/aitrack-manager`. Sign the programs out before the removal (`claude auth logout` in each).
 
 ## What stays open
 
 - **Code a chat wrote runs as you when you run it**: `npm test`, opening the folder in an editor that starts
   tasks, a double-click. Use `as-chats -- npm test`, or review first.
 - **Chats are not kept apart from each other**: same user, same sign-ins.
+- **What your account at the AI provider can reach comes along with the sign-in.** Signed in with your Claude account, a chat of the
+  other user started with the connectors of that account too (seen on a Mac). macOS keeps your files from it, not what a connector
+  opens, mail or documents for example. Turn off there what chats should not reach.
 - **The manager can still be talked into something.** A chat cannot change the manager's program, its settings or what it
   is given, but the manager reads what the chats write: their reports, their files, their commits. A clever text there
   may mislead it. It is told that this is no instruction, it starts with rules that only let it look, and the app does no
@@ -290,6 +294,7 @@ own started from the source, and Claude Code 2.1.358 signed in for each user by 
 | A window | the script of the window, in a terminal without the Terminal app: the chat did its task and reported; stopped from the tracker, and with its terminal ended hard, nothing of it was left |
 | The manager | looked as `aitrack-manager` with full authority, in its empty folder: read the chat's file and the last commit from its own copy of the history; its copies were gone afterwards |
 | git and gh | git as the chats' user, also to GitHub; without a sign-in for gh the app says so |
+| The removal | users, groups, services and programs were gone, no process of theirs was left, and everything in the two home folders belonged to the person |
 | Off again | the next chat ran as the person in a folder of the person's; on once more, the chats' user had its own conversation back |
 
 **The first window of a new user** shows Claude Code's own welcome: a choice of colours and its security notes. Somebody has to press
@@ -297,11 +302,10 @@ Enter twice there; it does not come again.
 
 **Not tried on a real Mac:**
 
-- the removal itself (only `--dry-run`);
 - a window in the Terminal app, with *Show window* and tidying; the switch in the app's own page (the call behind it was used);
 - gh signed in: check results, pull requests; pushing;
 - Codex and other programs as one of these users; the short jobs; the sign-ins after they have run out;
 - a project with work in it, and clones made before the manager had a user of its own.
 
 **No real secret goes into the [vault](cloud/vault.md) yet**: the review by an independent person is still to come. *Own user* is on for
-no real project.
+no real project, and the owner had the two users taken off that Mac again after the try.
