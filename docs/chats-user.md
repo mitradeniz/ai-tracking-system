@@ -27,7 +27,7 @@ off, nothing changes. What is built and what was tried is in [State](#state).
  Terminal ─ relay ───> as-chats ══ socket ══> (launchd)
 ```
 
-Two small programs, both owned by root, so neither you nor a chat changes them by accident:
+Two small programs (`macos/chats-user`), both owned by root, so neither you nor a chat changes them by accident:
 
 - **The starter** is a launchd service that runs as `aitrack-chats` (never as root). It takes a
   program, its arguments, a folder and a few variables, and starts it as itself.
@@ -191,4 +191,14 @@ the app; DeepSeek Harness (the app gives it its model in a file only you can rea
 
 ## State
 
-Designed. Nothing is built.
+The two programs, the setup and the removal are there (`macos/chats-user`); the app does not use them yet.
+
+| Tried | How |
+|---|---|
+| Starting, input and output, exit codes, environment, stopping, windows | `packages/server/test/chats-user.test.ts`, both ends as one user |
+| **Two real users**: the person's files, keys and programs are closed to a chat; nobody but the person is served; stopping; `--end-all` | `bash scripts/trial/chats-user/run.sh`, in a Linux container (2026-12-29) |
+| launchd makes the socket for its owner only, starts the service on demand and again after it was ended hard; a chat at work goes on | on a Mac, with a temporary service of the person's own user (2026-12-29) |
+| The access list of `Projects` with git | on a Mac, in a temporary folder |
+
+**Not tried yet:** the setup and the removal themselves (only `--dry-run`), anything as another user of a Mac, and the
+sign-ins there. They need the person: they make a user and ask for a password.
