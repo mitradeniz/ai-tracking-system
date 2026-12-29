@@ -221,14 +221,18 @@ data class VaultPhone(val kid: String, val own: Boolean, val proven: Boolean, va
 /** What a new phone says of itself, for the one that lets it in. "until": as long as the hub keeps it; null: that is not known any more. */
 data class VaultAsked(val code: String, val until: Long?)
 
+/** The phone that this one let in last, and the code to type on it. */
+data class VaultLet(val kid: String, val at: Long, val code: String)
+
 /** A phone that wants in, found by the code on its screen. "proven": its maker vouches for its keys, and that was checked. */
 data class VaultGuest(val kid: String, val code: String, val proven: Boolean)
 
 /**
  * Two lists of who is in that came after the same one: this phone's, and the hub's. "here", "there": the phones that are only in one of them,
- * and go out when they are joined. "changes": so many were made only here. "service", "kit": the one there is goes out too.
+ * and go out when they are joined. "changes": so many were made only here. "undone": so many items that this phone has were changed or deleted
+ * at the hub by one that goes out; they come back beside what that one wrote. "service", "kit": the one there is goes out too.
  */
-data class VaultSplit(val can: Can, val here: List<String> = emptyList(), val there: List<String> = emptyList(), val changes: Int = 0, val service: Boolean = false, val kit: Boolean = false) {
+data class VaultSplit(val can: Can, val here: List<String> = emptyList(), val there: List<String> = emptyList(), val changes: Int = 0, val undone: Int = 0, val service: Boolean = false, val kit: Boolean = false) {
     enum class Can {
         Yes,
 
@@ -321,6 +325,7 @@ data class VaultView(
     /** On a new phone: it waits to be let in. On one that is in: the phone that was found. */
     val asked: VaultAsked? = null,
     val guest: VaultGuest? = null,
+    val let: VaultLet? = null,
     /** Only at the stage Split. */
     val split: VaultSplit? = null,
     /** Items that somebody who is in cannot open yet, and this phone can close for them. "needsKit": it can open none itself, and needs the kit once more. */

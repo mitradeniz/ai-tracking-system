@@ -19,7 +19,7 @@ private val CODE = KeyboardOptions(autoCorrectEnabled = false, keyboardType = Ke
 
 // --- a second phone, with a code in each direction ---------------------------------------------
 
-/** On the new phone: its code, and the place for the vault's, which the other phone shows. */
+/** On the new phone: its code, and the place for the one that the other phone shows. */
 @Composable
 internal fun Vaulted.Joining() {
     Title(stringResource(Res.string.vault_join), 24.sp)
@@ -67,9 +67,12 @@ internal fun Vaulted.Another() {
         Do(Res.string.vault_let_yes, v.writes && (g.proven || sure), main = true) { model.letPhoneIn() }
         PlainButton(stringResource(Res.string.vault_let_no), enabled = !v.busy) { model.dropPhone() }
     }
-    Part(Res.string.vault_let_then) {
+    // Of the list with this very phone in it: before that there is nothing to type there.
+    val let = v.let
+    if (g == null && let != null) Part(Res.string.vault_let_then) {
         Text(stringResource(Res.string.vault_let_then_text))
-        Code(v.code)
+        Code(let.code)
+        Small(clockText(let.at))
     }
 }
 
@@ -89,6 +92,7 @@ internal fun Vaulted.TwoLists() = Panel(edge = Look.current.colors.bad) {
     }
     if (s.changes > 0) Text(stringResource(if (rest()) Res.string.vault_split_changes else Res.string.vault_split_only_here, s.changes))
     if (!rest()) return@Panel
+    if (s.undone > 0) Text(stringResource(Res.string.vault_split_undone, s.undone), color = Look.current.colors.warn)
     if (s.here.isNotEmpty()) Text(stringResource(Res.string.vault_split_here, s.here.map { nameOf(it) }.joinToString(", ")))
     if (s.there.isNotEmpty()) Text(stringResource(Res.string.vault_split_there, s.there.map { nameOf(it) }.joinToString(", ")))
     Small(stringResource(Res.string.vault_split_stay))

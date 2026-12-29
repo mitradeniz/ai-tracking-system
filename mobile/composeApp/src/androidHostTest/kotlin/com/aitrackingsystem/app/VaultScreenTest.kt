@@ -336,7 +336,7 @@ class VaultScreenTest {
         s.touch("Let another phone in")
         s.await("Find the phone")
         assertTrue(SemanticsProperties.Disabled in s.button("Find the phone").config)
-        assertTrue(model.view.value.code in s.texts(), "the vault's own code, for the new phone")
+        assertFalse(s.texts().any { it.startsWith("2.") }, "nobody was let in yet")
         // An emulator, or something made up: there is nothing to say yes to.
         val bad = Other(FakeMaker())
         hub.joins += bad.join
@@ -359,6 +359,9 @@ class VaultScreenTest {
         s.waitFor("two phones") { model.view.value.phones.size == 2 && "Find the phone" in s.texts() }
         assertEquals(VaultView.Stage.Ready, model.view.value.stage)
         assertNotNull(model.view.value.tried, "the page from before still counts")
+        s.waitFor("the code for the new phone") { model.view.value.let!!.code in s.texts() }
+        assertEquals(other.join.kid, model.view.value.let!!.kid)
+        s.shot("phone-code")
         s.touch("Vault")
         s.waitFor("the list of phones") { "Phones in the vault" in s.texts() }
         s.shot("phones")

@@ -191,8 +191,8 @@ class VaultModel(
 
     /** A body as it was read, checked when it came. */
     private fun body(ver: String, on: VaultBook = book): VaultItem? = bodies[ver] ?: files.read(BODY + ver)?.let { text ->
-        val v = on.items.firstNotNullOfOrNull { i -> on.open(i).find { it.ver == ver } } ?: return null
-        reader.item(text, ver, v.item, rosterOf(v, on) ?: return null).value?.also { bodies[ver] = it; sizes[ver] = text.length }
+        // Somebody may have named it for another item too: it is of the one that stands in it.
+        on.items.asSequence().flatMap { on.open(it) }.filter { it.ver == ver }.firstNotNullOfOrNull { v -> rosterOf(v, on)?.let { reader.item(text, ver, v.item, it).value } }?.also { bodies[ver] = it; sizes[ver] = text.length }
     }
 
     private fun rosterOf(v: VaultVersion, on: VaultBook = book): VaultRoster? = on.changes.find { it.hash == v.change }?.let { c -> on.rosters.find { it.hash == c.body.roster } }
@@ -268,7 +268,7 @@ class VaultModel(
                 stage = stage, able = keys.able(), signer = signer.vaultJwk != null, signerUsed = (opened?.book ?: book.takeIf { !it.empty })?.let(::used) == true, unsure = unfinished(), soft = keys.soft, open = u != null, items = entries, count = counts.size,
                 phones = if (book.empty) emptyList() else phones(book), tried = if (book.empty) null else kitNow()?.tried,
                 waiting = note.waits.size + apart.size - stuck, again = stale && note.waits.isNotEmpty() || apart.size > stuck, stuck = stuck, unsent = if (stage == VaultView.Stage.Out) note.waits.size + apart.size else 0,
-                asked = note.asked?.let { VaultAsked(reader.code(it), askedUntil) }, split = if (stage == VaultView.Stage.Split) splitNow() else null, unclosed = left.size - shut.size, needsKit = note.recovering && shut.isNotEmpty(), shut = entries.filter { e -> shut.any { it.item == e.item } },
+                let = let(), asked = note.asked?.let { VaultAsked(reader.code(it), askedUntil) }, split = if (stage == VaultView.Stage.Split) splitNow() else null, unclosed = left.size - shut.size, needsKit = note.recovering && shut.isNotEmpty(), shut = entries.filter { e -> shut.any { it.item == e.item } },
                 missing = if (book.empty) emptyList() else book.missing(), last = last?.let { VaultPast(it.by, it.at, false) }, hub = hubSays, kitUsed = note.kitNew,
                 lost = outs, toChange = if (since == null) emptyList() else entries.filter { e -> e.sides.any { it.parts.isNotEmpty() && it.text.changed < since } },
                 shown = v.shown?.takeIf { u != null }, full = if (book.empty) null else full(counts.size),
@@ -276,6 +276,11 @@ class VaultModel(
         }
         // Locked between the two: what was put there goes again.
         if (u != null && unlocked !== u) lock()
+    }
+
+    private fun let(): VaultLet? = if (book.empty) null else book.rosters.indices.drop(1).reversed().firstNotNullOfOrNull { n ->
+        val r = book.rosters[n]
+        if (r.by != me) null else r.body.members.find { m -> m.role == "phone" && book.rosters[n - 1].member(m.kid) == null && book.newest.member(m.kid) != null }?.let { VaultLet(it.kid, r.at, reader.code(book.rosterRecords[n])) }
     }
 
     /** Each record has some 400 characters beside what it says. */
@@ -721,7 +726,14 @@ class VaultModel(
     private suspend fun openerOf(parts: List<VaultPart>, count: Int, known: List<VaultKey>? = null): suspend (String, VaultPart) -> ByteArray? {
         val what = Confirm.Vault(VaultStep.OpenAll, count = count)
         val sweeps = known ?: if (sweepsHere().let { ids -> parts.any { p -> p.wraps.any { it.to in ids } } }) ring(true, what) else emptyList()
-        return { item, p -> swept(item, p, sweeps) ?: if (reader.boxOf(p, member().kid) == null) null else partKey(item, p, what) }
+        return { item, p ->
+            swept(item, p, sweeps) ?: if (reader.boxOf(p, member().kid) == null) null else try {
+                partKey(item, p, what)
+            } catch (e: NoticeException) {
+                // Closed for this phone by its name only. A "no" of the person is another thing.
+                if (e.say == Say.VaultBroken) null else throw e
+            }
+        }
     }
 
     private fun swept(item: String, p: VaultPart, sweeps: List<VaultKey>): ByteArray? =
@@ -785,20 +797,54 @@ class VaultModel(
         }
     }
 
-    /** What was changed in a list from before two were joined, by whomever, and is not in the vault yet. */
+    /**
+     * Whose changes count when it is asked whether something of the list "from" is still there: those who are in since the two were joined.
+     * Whoever went out with that may have written what it liked in the other list, together with a hub that kept it apart.
+     */
+    private fun trusted(from: VaultBook): Set<String> =
+        book.rosters.drop(book.rosters.indexOfLast { it.body.also != null && from.rosters.none { r -> r.hash == it.hash } }.coerceAtLeast(0)).flatMap { it.body.members }.map { it.kid }.toSet()
+
+    /**
+     * What counts in the list "from" and is known in "into", but was changed or deleted there by phones only that are not in "trusted": with
+     * it, what "into" knows of it. It is shown beside what those wrote, and the person chooses.
+     */
+    private fun undone(from: VaultBook, into: VaultBook, trusted: Set<String>): List<Pair<VaultVersion, String>> {
+        val new = into.changes.zip(into.changeRecords).filter { !from.has(it.second) }.flatMap { (c, _) -> c.body.items.map { c.by to it } }
+        if (new.all { it.first in trusted }) return emptyList()
+        val after = new.flatMap { x -> x.second.over.map { it to x } }.groupBy({ it.first }, { it.second })
+        fun holds(item: String, ver: String): Boolean =
+            after[ver].orEmpty().filter { it.second.item == item }.let { next -> next.isEmpty() || next.any { (by, i) -> by in trusted && (i.ver == null || holds(item, i.ver)) } }
+        return from.items.flatMap { item ->
+            from.counting(item).mapNotNull { v ->
+                // Closed for others only here: what it says is what it came from.
+                var known = v
+                while (!into.knows(item, known.ver) && known.same) known = known.over.firstNotNullOfOrNull(from::version) ?: break
+                (v to known.ver).takeIf { into.knows(item, known.ver) && !holds(item, known.ver) }
+            }
+        }
+    }
+
+    /** Bodies of lists from before that this phone tried to open, and could not. */
+    private val sealed = mutableSetOf<String>()
+
+    private fun opens(item: String, ver: String, from: VaultBook) = ver !in sealed && body(ver, from)?.takeIf { it.item == item }?.parts?.all(::opensHere) == true
+
+    /** What was changed in a list from before two were joined, by whomever, and is not in the vault yet; and what is to come back there. */
     private fun leftIn(n: Int): List<Left> {
         val from = asides[n]
-        val here = book.changes.flatMap { it.body.items }
+        val trusted = trusted(from)
+        val here = book.changes.filter { it.by in trusted }.flatMap { it.body.items }
+        val back = undone(from, book, trusted).map { (v, known) -> VaultChangeItem(v.item, v.over, v.ver).let { Left(it, setOf(it), listOf(known), from, listOf(v.ver), opens(v.item, v.ver, from)) } }
         return lastOf(from.changes.zip(from.changeRecords).filter { !book.has(it.second) }.flatMap { it.first.body.items }, from).filter { x ->
             // Brought already, by this phone or another one. Deleted before it was ever in the vault, or closed for others only: it says nothing new.
             if (x.i.ver == null) x.named.isNotEmpty() && here.none { it.gone && it.over.containsAll(x.i.over) }
-            else here.none { x.i.ver in it.over } && !(x.named.isNotEmpty() && x.all.all { it.same } && x.named.all { book.knows(x.i.item, it) })
+            else here.none { it.item == x.i.item && x.i.ver in it.over } && !(x.named.isNotEmpty() && x.all.all { it.same } && x.named.all { book.knows(x.i.item, it) })
         }.map { x ->
             // Of what it came after, another phone may have brought an earlier form.
             val vers = x.all.mapNotNull { it.ver }
             val earlier = here.filter { h -> h.ver != null && h.over.any { it in vers } }.mapNotNull { it.ver }
-            Left(x.i, x.all, x.named + earlier, from, if (x.i.ver == null) x.i.over else listOf(x.i.ver), x.i.ver == null || body(x.i.ver, from)?.parts?.all(::opensHere) == true)
-        }
+            Left(x.i, x.all, x.named + earlier, from, if (x.i.ver == null) x.i.over else listOf(x.i.ver), x.i.ver == null || opens(x.i.item, x.i.ver, from))
+        } + back
     }
 
     /** Closes what waits anew, for those who are in now, and brings over what is only in a list from before two were joined: asks once more. */
@@ -809,8 +855,9 @@ class VaultModel(
 
     private suspend fun anew(sweeps: List<VaultKey>? = null) {
         val waiting = if (stale) note.waits.map { hashOf(it) }.toSet() else emptySet()
-        val apart = asides.indices.map { n -> leftIn(n).filter { it.opens } }
-        val left = lastOf(book.changes.filter { it.hash in waiting }.flatMap { it.body.items }, book) + apart.flatten()
+        // Two lists from before may have the same.
+        val apart = asides.indices.map { n -> leftIn(n).filter { it.opens } }.flatten().distinctBy { it.i.ver?.let { v -> it.i.item to v } ?: it }
+        val left = lastOf(book.changes.filter { it.hash in waiting }.flatMap { it.body.items }, book) + apart
         if (left.isEmpty()) return
         val u = ensureOpen()
         // The vault without them; they never left this phone.
@@ -821,10 +868,17 @@ class VaultModel(
         val entries = left.mapNotNull { x ->
             val i = x.i
             if (i.ver == null) return@mapNotNull if (x.named.isEmpty()) null else Entry(i.item, x.over, null, null)
-            val b = body(i.ver, x.from)!!
-            val fit = b.parts.map { p -> writer.fit(book.newest, i.item, p, if (whole(p) && !old(p)) null else open(i.item, p) ?: if (x.from === book) null else throw NoticeException(Say.VaultBroken)) }
-            // Only when nothing in between was more than that does it say the same as before.
-            entry(i.item, x.over, b.copy(list = title(i.item, u, titleOf(i.ver, u, x.from)), parts = fit, card = cards(b)), same = x.named.isNotEmpty() && x.all.all { it.same })
+            try {
+                val b = body(i.ver, x.from)!!
+                val fit = b.parts.map { p -> writer.fit(book.newest, i.item, p, if (whole(p) && !old(p)) null else open(i.item, p) ?: if (x.from === book) null else throw NoticeException(Say.VaultBroken)) }
+                // Only when nothing in between was more than that does it say the same as before.
+                entry(i.item, x.over, b.copy(list = title(i.item, u, titleOf(i.ver, u, x.from)), parts = fit, card = cards(b)), same = x.named.isNotEmpty() && x.all.all { it.same })
+            } catch (e: NoticeException) {
+                // One that does not open does not keep the others back: it is counted, and the person is told.
+                if (e.say != Say.VaultBroken || x.from === book) throw e
+                sealed += i.ver
+                null
+            }
         }
         still(u)
         // All of them or none: broken off between two, those that wait stay as they were.
@@ -1395,8 +1449,9 @@ class VaultModel(
 
     /** Makes a new kit in place of the one there is, which then opens nothing that is written from now on. */
     suspend fun newKit(): Boolean = doing {
-        val u = ensureOpen()
+        // The hub first: with what it brings there may be another list key.
         val h = current()
+        val u = ensureOpen()
         val m = member()
         val all = book.items.flatMap { book.counting(it) }
         val open = openerOf(all.flatMap { body(it.ver)?.parts.orEmpty() }, all.size)
@@ -1422,8 +1477,8 @@ class VaultModel(
 
     /** Takes another phone out: it gets nothing that is written from now on. */
     suspend fun takeOut(kid: String, name: String): Boolean = doing {
-        val u = ensureOpen()
         val h = current()
+        val u = ensureOpen()
         val m = member()
         if (kid == m.kid || book.newest.member(kid)?.role != "phone") throw NoticeException(Say.VaultChanged)
         val sweeps = ring(true, Confirm.Vault(VaultStep.OpenAll))
@@ -1492,15 +1547,16 @@ class VaultModel(
     } ?: false
 
     /**
-     * On the new phone, after the other one has let it in: "code" is the vault's, read on that phone. So nobody can lead this one into another
-     * vault. What it had of a vault before goes.
+     * On the new phone, after the other one has let it in: "code" is that of the roster with which it did, read on that phone. Through it the
+     * whole list up to there is the one that the other phone has: nobody can lead this one into another vault, nor into a list of the same vault
+     * that somebody who is out went on with. What it had of a vault before goes.
      */
     suspend fun comeIn(code: String): Boolean = doing {
         val typed = parseDeviceCode(code) ?: throw NoticeException(Say.VaultOtherVault)
         val asked = note.asked?.let { reader.join(it, clock()).value } ?: throw NoticeException(Say.VaultChanged)
         val h = hubNow() ?: throw NoticeException(Say.Unreachable)
         val kid = deviceId(asked.jwk)
-        val mine = listOfNotNull(asked.jwk, asked.open.key, asked.day, asked.release)
+        val mine = keysOf(asked)
         val into = (h.vaults() ?: throw NoticeException(Say.HubOld)).mapNotNull { v ->
             val all = VaultBook(reader)
             try {
@@ -1511,7 +1567,7 @@ class VaultModel(
             all.takeIf { !it.empty && it.newest.member(kid)?.keys == mine }
         }
         if (into.isEmpty()) throw NoticeException(Say.VaultNotLetIn)
-        val all = into.find { reader.code(it.rosterRecords.first()) == typed } ?: throw NoticeException(Say.VaultOtherVault)
+        val all = into.find { b -> reader.code(b.rosterRecords[b.rosters.indexOfFirst { it.member(kid) != null }]) == typed } ?: throw NoticeException(Say.VaultOtherVault)
         // That the kit was used before this phone came is no news for it.
         val n = VaultNote(kit = h.vaultRosters(all.newest.vault, all.newest.body.n).kit ?: 0)
         kept {
@@ -1551,8 +1607,11 @@ class VaultModel(
         true
     } ?: false
 
+    private fun keysOf(join: VaultJoin): List<Jwk> = listOfNotNull(join.jwk, join.open.key, join.day, join.release)
+
     private fun mayCome(join: VaultJoin) {
         val kid = deviceId(join.jwk)
+        if (book.newest.member(kid)?.keys == keysOf(join)) throw NoticeException(Say.VaultPhoneThere)
         if (book.newest.member(kid) != null || book.newest.body.gone.any { it.kid == kid }) throw NoticeException(Say.VaultPhoneIn)
         if (book.newest.body.members.count { it.role == "phone" } >= VaultLimits.PHONES) throw NoticeException(Say.VaultPhonesFull)
     }
@@ -1566,9 +1625,17 @@ class VaultModel(
     suspend fun letPhoneIn(): Boolean = doing {
         mayWrite()
         val join = guest ?: throw NoticeException(Say.VaultNoPhone)
-        val u = ensureOpen()
         val h = current() ?: throw NoticeException(Say.HubOld)
+        // It arrived the last time, and only the answer got lost.
+        if (book.newest.member(deviceId(join.jwk))?.keys == keysOf(join)) {
+            dropPhone()
+            closeLeft()
+            look()
+            return@doing true
+        }
+        mayWrite()
         mayCome(join)
+        val u = ensureOpen()
         val m = member()
         val sweeps = ring(true, Confirm.Vault(VaultStep.OpenAll))
         val new = VaultMember(deviceId(join.jwk), "phone", join.jwk, join.open, join.day, join.release, proof = if (join.proof != null) "hardware" else "word")
@@ -1601,6 +1668,7 @@ class VaultModel(
         fun only(x: VaultRoster, y: VaultRoster, role: String) = x.body.members.filter { it.role == role && y.member(it.kid) == null }.map { it.kid }
         val stay = a.body.members.mapNotNull { m -> m.kid.takeIf { b.member(it) != null } }.toSet()
         val outs = outOf(there, stay)
+        val undone = undone(book, there, stay)
         val can = when {
             me !in stay -> VaultSplit.Can.NotIn
             outs.size > VaultLimits.GONE || outs.any { (there.place(it.kid)?.n ?: 0) > it.last } -> VaultSplit.Can.Late
@@ -1608,6 +1676,7 @@ class VaultModel(
         }
         return VaultSplit(
             can, only(a, b, "phone"), only(b, a, "phone"), lastOf(book.changes.zip(book.changeRecords).filter { !there.has(it.second) }.flatMap { it.first.body.items }, book).count { x -> !x.all.all { it.same } },
+            undone.map { it.first.item }.distinct().size,
             (only(a, b, "service") + only(b, a, "service")).isNotEmpty(), a.body.members.none { it.role == "kit" && it.kid in stay },
         )
     }
@@ -1867,9 +1936,9 @@ class VaultModel(
             val before = book.newest.body.list.id
             for (e in r.rosters) if (!split && !book.has(e)) when (if (reader.joins(e)) VaultProblem.ORDER else book.take(e, clock())) {
                 null -> add(rosterFile(note.turn), e)
-                // It names another one before it than the newest here: there are two after the same. Or it is on top of two, one of which may be this.
-                VaultProblem.ORDER -> split = true
-                else -> wrong = true
+                // There are two after the same, or it is on top of two, one of which may be this. It need not say ORDER: whoever signed the other
+                // one may be out here. Read from its beginning it is right or not.
+                else -> split = true
             }
             if (split) wrong = compare(h, news ?: throw NoticeException(Say.VaultChanged)) || wrong
             // Its titles are closed with a key that this phone has not opened yet.

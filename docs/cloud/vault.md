@@ -277,10 +277,11 @@ The hub's list is the one that goes on; the phone's own is `also`. **The person 
 
 1. The phone reads the hub's whole chain beside its own, checks it like its own, and changes nothing yet.
 2. It signs the roster on top of both: the members that both have, a new list key, a new sweep key, and of whoever is out the last change that the hub has.
-3. **What was only in the phone's list is written again**, signed anew, on top of what the hub has. Such a change also names in `over` the form it had before, so that another phone with the same old list sees that it was brought already. Where both sides changed the same item, it is `in conflict`, and the person chooses.
-4. Every other phone with the old list finds the joined one at the hub, goes over to it by itself, and brings what only it had. The old chain stays in its files until nothing of it is missing.
+3. **Whoever goes out takes nothing along.** What such a phone changed or deleted in the hub's list may be meant to harm: a phone that was taken out can go on with the old list, together with a hub that hides that from it, and let in one of its own. So what the phone had of these items is written again beside it, and the person chooses. The app says before how many there are. What such a phone says about "brought already" or "only closed anew" is not believed. Where an honest phone that goes out had only closed items anew, they stand there twice, too: one more choice, but nothing lost.
+4. **What was only in the phone's list is written again**, signed anew, on top of what the hub has. Such a change also names in `over` the form it had before, so that another phone with the same old list sees that it was brought already. Where both sides changed the same item, it is `in conflict`, and the person chooses.
+5. Another phone goes over to the joined list by itself, and brings what only it had, when the newest roster it knows is one of the two that were joined. One that was behind sees two lists, and the person joins them there once more. The old chain stays in its files until nothing of it is missing.
 
-- **Nothing is dropped silently.** A change that a phone cannot open (its key went out with the old list) is counted on the screen until another phone brings it, or the person gives it up.
+- **Nothing is dropped silently.** A change that a phone cannot open (its key went out with the old list, or it is broken) does not keep the others back. It is counted on the screen until another phone brings it, or the person gives it up.
 - **The page is not in both lists**: the vault is `setup` again until a new one was made and tried.
 - **It cannot be done** on a phone that is not in the hub's list, or when the hub has later changes of a phone that would go out. The app says which. Everything can still be looked at there.
 
@@ -300,8 +301,8 @@ Both directions, with the codes people know from [pairing](protocol.md#keys-and-
 2. It signs a `vault.join` record, `{v, role, jwk, day, release, open, proof?}` (`proof`: the certificates of its three new or strong keys, `{jwk, release, open}`; a service has neither `day` nor `release`), with its strong key, puts it on the hub for 10 minutes, and shows its **vault code**: the first 80 bits of the hash of that record, written like a device's code. So none
    of its keys can be exchanged on the way.
 3. The person types that code on the first phone. It finds the record at the hub, works the code out itself, compares, checks the signature, and the proof.
-4. The first phone shows the vault's code (the first 80 bits of the first roster's hash). The person types it on the new phone. So the new one cannot be led into another vault.
-5. The first phone opens the part keys, closes each for the new phone too, and signs the roster and the changes. One confirmation opens the [sweep key](#the-other-keys), and with it all of them.
+4. The first phone opens the part keys, closes each for the new phone too, and signs the roster and the changes. One confirmation opens the [sweep key](#the-other-keys), and with it all of them.
+5. The first phone then shows the code of **the roster with which it let the new one in** (the first 80 bits of its hash), and the person types it on the new phone. Through `prev` it stands for the whole list up to there. So the new phone can be led neither into another vault, nor into a list of the same vault that a phone which is out went on with. The vault's own code, that of the first roster, would fit such a list too; it is for the service only.
 
 A computer cannot do any of it, nor can its key: approving a device at the hub makes nobody a member. **The recovery page stays as it is**: nothing of it is used, and it opens what the new phone writes too.
 

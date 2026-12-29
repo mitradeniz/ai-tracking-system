@@ -615,7 +615,7 @@ class VaultModelTest {
         assertTrue(a.model.findPhone(b.view.asked!!.code.lowercase()), "${a.view}")
         assertTrue(a.model.letPhoneIn(), "${a.view}")
         a.look("closed for both") { it.waiting == 0 && it.unclosed == 0 }
-        assertTrue(b.model.comeIn(a.view.code), "${b.view}")
+        assertTrue(b.model.comeIn(a.view.let!!.code), "${b.view}")
         b.look("in") { it.stage == VaultView.Stage.Ready && it.hub == VaultHub.Same }
     }
 
@@ -656,7 +656,7 @@ class VaultModelTest {
         // The code of another vault, or a mistyped one, leads nowhere.
         assertFalse(b.model.comeIn(wrong))
         assertEquals(Say.VaultOtherVault, b.view.problem)
-        assertTrue(b.model.comeIn(a.view.code), "${b.view}")
+        assertTrue(b.model.comeIn(a.view.let!!.code), "${b.view}")
         b.until("all there") { it.stage == VaultView.Stage.Ready && it.count == 4 && it.asked == null && it.kitUsed == null }
         for (n in 1..3) assertEquals(SECRET, b.secret("Item $n").secret)
         // Both write.
@@ -761,8 +761,11 @@ class VaultModelTest {
         assertFalse(a.model.letPhoneIn())
         hub.loses = { false }
         a.look("in all the same") { it.phones.size == 2 && it.unclosed == 2 }
+        // Typed once more: it is in, and nobody is told to take it out.
+        assertFalse(a.model.findPhone(b.view.asked!!.code))
+        assertEquals(Say.VaultPhoneThere, a.view.problem)
         // The new phone is in, sees what there is, and closes the rest by itself: it has the sweep key.
-        assertTrue(b.model.comeIn(a.view.code), "${b.view}")
+        assertTrue(b.model.comeIn(a.view.let!!.code), "${b.view}")
         b.until { it.count == 2 && it.unclosed == 2 }
         assertTrue(b.model.closeRest(), "${b.view}")
         b.look { it.waiting == 0 && it.unclosed == 0 }
@@ -778,7 +781,7 @@ class VaultModelTest {
         assertFalse(c.model.dropAsk())
         assertFalse(c.model.setUp())
         assertEquals(Say.VaultIsIn, c.view.problem)
-        assertTrue(c.model.comeIn(a.view.code), "${c.view}")
+        assertTrue(c.model.comeIn(a.view.let!!.code), "${c.view}")
     }
 
     // --- two lists of who is in ------------------------------------------------------------------------
@@ -957,6 +960,183 @@ class VaultModelTest {
         assertEquals(Say.VaultNotJoined to VaultView.Stage.Split, b.view.problem to b.view.stage)
         // Nothing is thrown away here either.
         assertEquals(1, b.view.count)
+    }
+
+    /** What a phone signs that keeps to no rule of the app, and a hub that takes it. */
+    private suspend fun TestPhone.writes(vararg items: VaultChangeItem, texts: Map<String, String> = emptyMap()) {
+        val k = hub.vaults.values.single()
+        val mine = k.book.place(kid)
+        val body = ChangeBody(1, k.book.newest.vault, k.book.newest.hash, (mine?.n ?: 0) + 1, k.book.seen(kid), items.toList(), mine?.hash)
+        val record = signer.vaultRecord("vault.change", Json.encodeToJsonElement(ChangeBody.serializer(), body).jsonObject, nowMillis(), Confirm.Vault(VaultStep.Save))
+        assertNull(k.book.change(record, nowMillis()))
+        k.seqs += record
+        k.bodies.putAll(texts)
+        items.flatMap { it.over }.forEach { k.bodies.remove(it) }
+    }
+
+    /** This body, said to be another item's. */
+    private fun String.of(item: String): String =
+        Base64Url.encode(JsonObject(Json.parseToJsonElement(Base64Url.decode(this)!!.decodeToString()).jsonObject + ("item" to JsonPrimitive(item))).toString().encodeToByteArray())
+
+    /**
+     * A phone that was taken out goes on with the list from before, together with a hub that hides that from it: it lets in one of its own,
+     * which deletes and replaces what it likes. Joining the two loses nothing of it, and says so before.
+     */
+    @Test
+    fun whoeverIsOutTakesNothingAlongWhenListsAreJoined() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        for (t in listOf("Deleted", "Replaced", "Said to be the same", "Left alone")) a.add(t)
+        a.look { it.waiting == 0 }
+        val b = TestPhone()
+        letIn(a, b)
+        b.look { it.count == 5 && it.unclosed == 0 }
+        b.online = false
+        a.model.unlock()
+        apart(a) {
+            assertTrue(a.model.takeOut(b.kid, "b"), "${a.view}")
+            a.add("Only at a")
+        }
+        b.online = true
+        val e = TestPhone()
+        e.until { it.stage == VaultView.Stage.None }
+        assertTrue(e.model.askIn())
+        b.model.unlock()
+        assertTrue(b.model.findPhone(e.view.asked!!.code), "${b.view}")
+        // It writes nothing itself: by that it would be seen that it is out.
+        b.answer = { if (it.step == VaultStep.CloseAll) throw NoticeException(Say.NotConfirmed) }
+        assertFalse(b.model.letPhoneIn())
+        assertTrue(e.model.comeIn(b.view.let!!.code), "${e.view}")
+        e.model.unlock()
+        e.look { it.items.size == 5 }
+        fun TestPhone.ver(t: String) = entry(t).let { it.item to it.sides.single().ver }
+        val (deleted, d) = e.ver("Deleted")
+        assertTrue(e.change(e.entry("Replaced"), "Rubbish"), "${e.view}")
+        e.look { it.waiting == 0 }
+        // It says that it only closed this one anew, and put something else there; and that it has what only "a" ever had.
+        val (same, s) = e.ver("Said to be the same")
+        val other = hub.vaults.values.single().let { k -> k.bodies.getValue(e.ver("Rubbish").second) }.of(same)
+        val name = hub.reader.hash(other)
+        e.writes(VaultChangeItem(deleted, listOf(d), gone = true), VaultChangeItem(same, listOf(s), name, same = true), texts = mapOf(name to other))
+        val (only, o) = a.ver("Only at a")
+        e.writes(VaultChangeItem(only, listOf(o), gone = true))
+
+        a.online = true
+        val split = a.look("split") { it.split?.can == VaultSplit.Can.Yes }.split!!
+        assertEquals(listOf(b.kid, e.kid) to 3, split.there to split.undone)
+        a.model.unlock()
+        assertTrue(a.model.joinLists(), "${a.view}")
+        a.look("joined") { it.stage == VaultView.Stage.Ready && it.waiting == 0 && it.stuck == 0 }
+        assertEquals(listOf(a.kid), a.view.phones.map { it.kid })
+        for (t in listOf("Deleted", "Said to be the same", "Left alone", "Only at a")) assertEquals(SECRET, a.secret(t).secret)
+        assertEquals(setOf("Replaced", "Rubbish"), a.view.items.single { it.conflict }.sides.map { it.text.title }.toSet())
+        assertEquals(6, a.view.count)
+        assertFalse(a.view.again)
+    }
+
+    /** The same hub shows a new phone the list that a phone which is out went on with: the vault's own code would fit there. */
+    @Test
+    fun aNewPhoneIsNotLedToWhoeverIsOut() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        val b = TestPhone()
+        letIn(a, b)
+        b.look { it.unclosed == 0 }
+        b.online = false
+        a.model.unlock()
+        val before = hub.vaults.toMap()
+        assertTrue(a.model.takeOut(b.kid, "b"), "${a.view}")
+        val f = TestPhone()
+        f.until { it.stage == VaultView.Stage.None }
+        assertTrue(f.model.askIn())
+        val code = f.view.asked!!.code
+        assertTrue(a.model.findPhone(code) && a.model.letPhoneIn(), "${a.view}")
+        a.look { it.waiting == 0 }
+        val right = hub.vaults.toMap()
+        a.online = false
+        hub.vaults.clear(); hub.vaults.putAll(before)
+        b.online = true
+        b.model.unlock()
+        assertTrue(b.model.findPhone(code) && b.model.letPhoneIn(), "${b.view}")
+        assertFalse(f.model.comeIn(a.view.let!!.code))
+        assertEquals(Say.VaultOtherVault, f.view.problem)
+        assertEquals(VaultView.Stage.None, f.view.stage)
+        b.online = false
+        hub.vaults.clear(); hub.vaults.putAll(right)
+        assertTrue(f.model.comeIn(a.view.let!!.code), "${f.view}")
+        assertEquals(listOf(a.kid, f.kid), f.view.phones.map { it.kid })
+    }
+
+    /** Between finding a phone and letting it in another one takes a third out: there is a new key for the list by then. */
+    @Test
+    fun aPhoneThatIsLetInGetsTheKeysOfNow() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        a.add("One")
+        val (b, d) = TestPhone() to TestPhone()
+        letIn(a, b)
+        letIn(a, d)
+        b.look { it.phones.size == 3 && it.unclosed == 0 }
+        b.model.unlock()
+        a.model.unlock()
+        val f = TestPhone()
+        f.until { it.stage == VaultView.Stage.None }
+        assertTrue(f.model.askIn())
+        assertTrue(a.model.findPhone(f.view.asked!!.code), "${a.view}")
+        assertTrue(b.model.takeOut(d.kid, "d"), "${b.view}")
+        assertTrue(a.model.letPhoneIn(), "${a.view}")
+        a.look { it.waiting == 0 && it.unclosed == 0 }
+        assertTrue(f.model.comeIn(a.view.let!!.code), "${f.view}")
+        f.look { it.count == 2 }
+        assertEquals(SECRET, f.secret("One").secret)
+        // The same with a new page, made by a phone that did not hear of it either.
+        val g = TestPhone()
+        letIn(a, g)
+        b.look { it.phones.size == 4 && it.unclosed == 0 }
+        b.model.unlock()
+        a.model.unlock()
+        assertTrue(a.model.takeOut(g.kid, "g"), "${a.view}")
+        assertTrue(b.model.newKit(), "${b.view}")
+        for (p in listOf(a, b, f)) { p.look { it.unclosed == 0 && it.waiting == 0 }; p.model.unlock(); p.look { it.items.size == 2 && it.phones.size == 3 } }
+    }
+
+    /** One body that opens for nobody does not keep back what else is to be brought. */
+    @Test
+    fun oneThatDoesNotOpenKeepsNothingBack() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        val b = TestPhone()
+        letIn(a, b)
+        a.model.unlock()
+        b.model.unlock()
+        apart(b) {
+            assertTrue(b.model.newKit(), "${b.view}")
+            val kit = b.view.fresh!!
+            b.model.kitSaved()
+            assertTrue(b.model.tryKit(kit.text, kit.words, "Trial"), "${b.view}")
+            b.add("Good")
+            b.look { it.waiting == 0 }
+            // The title of another item: it does not open here.
+            val e = b.entry("Good")
+            val id = "ab".repeat(16)
+            val text = hub.vaults.values.single().bodies.getValue(e.sides.single().ver).of(id)
+            val name = hub.reader.hash(text)
+            b.writes(VaultChangeItem(id, emptyList(), name), texts = mapOf(name to text))
+            b.look { it.count == 3 }
+        }
+        assertTrue(a.model.newKit(), "${a.view}")
+        val now = a.view.fresh!!
+        a.model.kitSaved()
+        assertTrue(a.model.tryKit(now.text, now.words, "Trial"), "${a.view}")
+        a.look { it.waiting == 0 }
+        b.online = true
+        b.look { it.split?.can == VaultSplit.Can.Yes }
+        assertTrue(b.model.joinLists(), "${b.view}")
+        b.look("the good one") { v -> v.waiting == 0 && v.stuck == 1 && v.items.any { it.text.title == "Good" } }
+        assertEquals(SECRET, b.secret("Good").secret)
+        assertTrue(b.model.forgetStuck(), "${b.view}")
+        b.look { it.stuck == 0 }
+        Unit
     }
 
     /** A page that is on the screen to be saved, and that another phone has just replaced. */

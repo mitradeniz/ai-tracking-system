@@ -225,6 +225,9 @@ enum class Say {
     /** No phone with this code wants into the vault now; or it is in, or was in with the same keys, which never come back; or five are in. */
     VaultNoPhone, VaultPhoneIn, VaultPhonesFull,
 
+    /** That phone is in, with just these keys: only the code of the vault is still to be typed on it. */
+    VaultPhoneThere,
+
     /** What another Android phone brought to show where its keys are does not hold; or this one has nothing of the kind to show. */
     VaultProofBad, VaultNoProof,
 
