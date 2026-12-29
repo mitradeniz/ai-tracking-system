@@ -370,7 +370,8 @@ class VaultModel(
         watch?.cancel()
         // What is asked stays, without what the phone knows of the item.
         fun closed(a: VaultAsk) = VaultAsk(a.question, if (a.state == AskState.Closed || a.state == AskState.Changed) a.state else AskState.Locked)
-        _view.update { it.copy(open = false, items = emptyList(), toChange = emptyList(), shown = null, found = null, said = null, offered = null, asks = it.asks.map(::closed)) }
+        // That a question of the browser ended stays: it names only the address, which stood there while locked, too.
+        _view.update { it.copy(open = false, items = emptyList(), toChange = emptyList(), shown = null, found = null, said = it.said?.takeIf { s -> s.what == VaultSaid.What.Ended }, offered = null, asks = it.asks.map(::closed)) }
     }
 
     /** The person did something on its screens. */

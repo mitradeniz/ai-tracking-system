@@ -100,8 +100,11 @@ class FakeVaultService(private val crypto: DeviceCrypto, private val hub: FakeVa
         return browser("fill", host, 120_000, mapOf("epk" to jwkJson(epk)) + over).let { (text, all) -> text.also { waits[vaultHash(it)] = Asked(epk, all) } }
     }
 
+    private var asked = 0L
+
     private fun browser(use: String, host: String, long: Long, over: Map<String, JsonElement?>): Pair<String, JsonObject> {
-        val now = nowMillis()
+        // Two offers of one millisecond would be the same question, as nothing else in them is new.
+        val now = nowMillis().coerceAtLeast(asked + 1).also { asked = it }
         val q = buildJsonObject { put("v", 1); put("vault", kept.book.newest.vault); put("roster", kept.book.newest.body.n); put("use", use); put("host", host); put("at", now); put("until", now + long) }
         val all = JsonObject((q + over.filterValues { it != null }.mapValues { it.value!! }) - over.filterValues { it == null }.keys)
         return Base64Url.encode(all.toString().encodeToByteArray()) to all

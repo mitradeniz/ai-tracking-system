@@ -1396,6 +1396,10 @@ class VaultModelTest {
         assertTrue(a.model.unlock())
         val short = a.browses(s, s.form(over = mapOf("until" to JsonPrimitive(nowMillis() + 1_500))))
         a.until("run out") { v -> v.browser.isEmpty() && short.req in v.settled && v.said == VaultSaid(VaultSaid.What.Ended, "shop.example.com") }
+        // The vault often locks itself at about the same time: the line stays.
+        a.model.lock()
+        assertEquals(VaultSaid(VaultSaid.What.Ended, "shop.example.com"), a.view.said)
+        assertTrue(a.model.unlock())
         assertFalse(a.model.fillForm(short.req, shop.item, shop.ver, false))
         // It runs out while the person is asked: their yes comes too late.
         val late = a.browses(s, s.form(over = mapOf("until" to JsonPrimitive(nowMillis() + 1_500))))
