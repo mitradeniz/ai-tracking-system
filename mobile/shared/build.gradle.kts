@@ -38,6 +38,8 @@ kotlin {
         commonTest.dependencies {
             implementation(libs.kotlin.test)
         }
+        // A hub for vaults that both the engine's tests and the screens' (composeApp) use.
+        jvmTest { kotlin.srcDir("src/vaultTest/kotlin") }
         jvmTest.dependencies {
             implementation(libs.kotlin.test)
             // Time that does not depend on how busy the computer is.

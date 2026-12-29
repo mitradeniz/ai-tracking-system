@@ -31,7 +31,7 @@ private const val LOCK_KEY = "aitrack-device-enc-lock"
  */
 fun forgetKeystoreKeys(kept: Prefs) {
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-    for (alias in listOf(SIGNING_KEY, SEALING_KEY, LOCK_KEY, KeystorePersonKey.ALIAS)) store.deleteEntry(alias)
+    for (alias in listOf(SIGNING_KEY, SEALING_KEY, LOCK_KEY, KeystorePersonKey.ALIAS, KeystoreVaultKeys.OPEN, KeystoreVaultKeys.RELEASE)) store.deleteEntry(alias)
     LockedKey.forget(kept)
 }
 

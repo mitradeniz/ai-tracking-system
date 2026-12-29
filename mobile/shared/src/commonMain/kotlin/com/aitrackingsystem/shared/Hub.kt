@@ -16,8 +16,11 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
-/** The hub refused, or answered with something that is none. Its own words are not kept: nothing of them may come to a screen. */
-class HubException(val status: Int) : Exception("HTTP $status")
+/**
+ * The hub refused, or answered with something that is none. Its own words are not kept: nothing of them may come to a screen.
+ * "why": of what it says about a vault, only which of the known reasons it is.
+ */
+class HubException(val status: Int, val why: VaultProblem? = null) : Exception("HTTP $status")
 
 /**
  * Sending a command failed after it was signed. True: the hub says that it did not take it. Else nobody knows whether it went on
@@ -75,6 +78,12 @@ data class DocRev(val rev: Long = 0, val at: Long = 0, val by: String = "", val 
  */
 internal fun clockOff(at: Long, asked: Long, now: Long): Long = if (at + 1_000 < asked) asked - at - 1_000 else if (at > now) now - at else 0
 
+/** What the hub says of a vault: the number of its newest roster, and the place of its last change. */
+@Serializable
+data class VaultNews(val vault: String, val roster: Long, val seq: Long)
+
+class VaultRosters(val rosters: List<Envelope>, val last: Long, val kit: Long?)
+
 /**
  * The hub as the phone sees it (docs/cloud/protocol.md). What it says is checked by whoever uses it. "clock" is told with
  * each answer how far this phone's clock is off (clockOff).
@@ -96,7 +105,7 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
             }
             if (hasMoreParts(res.body, MAX_PARTS)) throw HubException(413)
             val parsed = runCatching { json.parseToJsonElement(res.body) }.getOrElse { JsonObject(emptyMap()) }
-            if (res.status !in 200..299) throw HubException(res.status)
+            if (res.status !in 200..299) throw HubException(res.status, text(parsed, "why")?.let { w -> VaultProblem.entries.find { it.word == w } })
             return parsed
         }
     }
@@ -128,6 +137,55 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
         val env = signer.envelope("auth", hubId, buildJsonObject { put("challenge", challenge) }, nowMillis(), Confirm.SignIn)
         token = text(call("POST", "v1/auth/session", wrapped("envelope", env), auth = false), "token") ?: throw HubException(502)
     }
+
+    // --- the vault (docs/cloud/vault.md) ---------------------------------------------------------
+    // Everything here is closed or signed by a phone already; whether it counts, the phone finds out for itself (VaultBook.kt).
+
+    /** The vaults the hub has for this phone; null: it is an older hub, which has none for anybody. */
+    suspend fun vaults(): List<VaultNews>? = try {
+        list(call("GET", "v1/vaults"), "vaults").mapNotNull { runCatching { json.decodeFromJsonElement<VaultNews>(it) }.getOrNull() }
+    } catch (e: HubException) {
+        if (e.status == 404) null else throw e
+    }
+
+    /** The rosters after number "after", the newest number, and when somebody read the vault with the recovery kit last. */
+    suspend fun vaultRosters(vault: String, after: Long): VaultRosters =
+        call("GET", "v1/vaults/$vault/rosters?after=$after").let { r -> VaultRosters(envelopes(r, "rosters"), (r as? JsonObject)?.number("last") ?: 0, (r as? JsonObject)?.number("kit")) }
+
+    /** The changes after "after", each with its place, and the last place. */
+    suspend fun vaultChanges(vault: String, after: Long): Pair<List<Pair<Long, Envelope>>, Long> = call("GET", "v1/vaults/$vault/changes?after=$after").let { r ->
+        list(r, "changes").mapNotNull { c -> runCatching { (c as JsonObject).number("seq")!! to json.decodeFromJsonElement<Envelope>(c.getValue("record")) }.getOrNull() } to ((r as? JsonObject)?.number("last") ?: 0)
+    }
+
+    /** The text of an item; null: the hub has none by that name (it was replaced meanwhile, or the hub lost it). */
+    suspend fun vaultBody(vault: String, ver: String): String? = try {
+        text(call("GET", "v1/vaults/$vault/bodies/$ver"), "text")
+    } catch (e: HubException) {
+        if (e.status == 404) null else throw e
+    }
+
+    /** "vault" null: the first of them begins one. */
+    suspend fun putRosters(vault: String?, rosters: List<Envelope>) {
+        call("POST", if (vault == null) "v1/vaults" else "v1/vaults/$vault/rosters", buildJsonObject { put("rosters", JsonArray(rosters.map { json.encodeToJsonElement(Envelope.serializer(), it) })) })
+    }
+
+    /** Returns its place. "again": it was taken once, by this hub before it lost it, or by another. */
+    suspend fun putChange(vault: String, record: Envelope, bodies: Map<String, String>, again: Boolean = false): Long {
+        val said = call("POST", "v1/vaults/$vault/changes", buildJsonObject {
+            put("record", json.encodeToJsonElement(Envelope.serializer(), record))
+            put("bodies", JsonArray(bodies.map { (ver, text) -> buildJsonObject { put("ver", ver); put("text", text) } }))
+            if (again) put("again", true)
+        })
+        return (said as? JsonObject)?.number("seq") ?: throw HubException(502)
+    }
+
+    /** Shows the hub the recovery kit: this phone may read the vault for 15 minutes. "sign": with the kit's key. */
+    suspend fun readWithKit(vault: String, sign: (typ: String, aud: String, body: JsonObject) -> Envelope) {
+        call("POST", "v1/vaults/$vault/read", wrapped("envelope", sign("vault.read", hubId, buildJsonObject { put("vault", vault) })))
+    }
+
+    private fun list(o: JsonElement?, name: String): List<JsonElement> = (o as? JsonObject)?.get(name) as? JsonArray ?: emptyList()
+    private fun envelopes(o: JsonElement?, name: String) = list(o, name).mapNotNull { runCatching { json.decodeFromJsonElement<Envelope>(it) }.getOrNull() }
 
     /** Signs in when there is no session yet: before something else is signed, whose time would run meanwhile. */
     suspend fun open() {

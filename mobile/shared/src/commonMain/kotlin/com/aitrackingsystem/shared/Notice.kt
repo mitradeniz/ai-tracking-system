@@ -174,6 +174,42 @@ enum class Say {
     /** The computer has not answered: a new date says that it was collected all the same. */
     InfoNoAnswer,
 
+    /** The vault: the phone keeps its keys in software, so there is none on it. */
+    VaultSoftKey,
+
+    /** It is locked, or was locked meanwhile. */
+    VaultLocked,
+
+    /** There is no key that asks for the person on this phone that a computer has let in: it signs for the vault. */
+    VaultNoSigner,
+
+    /** The key that signs was in this vault before, with other keys beside it: it needs to be made anew first. */
+    VaultSignerUsed,
+
+    /** The item was changed meanwhile, or who is in the vault: nothing was done, and it is there to be looked at. */
+    VaultChanged,
+
+    /** Something of the vault did not open or did not fit, though it should have. */
+    VaultBroken,
+
+    /** The phone could not write it down. */
+    VaultNotKept,
+
+    /** More than an item holds. */
+    VaultTooLong,
+
+    /** What was opened is no recovery kit; or the words do not open it. */
+    VaultNoKit, VaultWrongWords,
+
+    /** The kit is not that of this vault any more, or of another vault. */
+    VaultOldKit,
+
+    /** The hub's history is older than the kit: something is missing in it. */
+    VaultOldHistory,
+
+    /** The phone has not enough free memory to open the kit. */
+    VaultNoMemory,
+
     /** The computer did it. */
     Done,
 

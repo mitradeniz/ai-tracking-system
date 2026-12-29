@@ -241,11 +241,20 @@ internal fun isVaultBody(typ: String?, b: JsonObject): Boolean = when (typ) {
 private const val CONTENT = "aitrack-vault-v1"
 private const val WRAP = "aitrack-vault-wrap-v1"
 
+/** What each thing is closed for: said the same way when it is closed (VaultWriter) and when it is opened (VaultReader). */
+private fun ringPurpose(sweep: Boolean, id: String) = "${if (sweep) "sweep" else "list"}\n$id"
+private fun wrapPurpose(vault: String, item: String, part: String) = listOf(vault, item, part).joinToString("\n")
+private fun titleHeader(vault: String, item: String, key: String, n: String) = listOf(CONTENT, "list", vault, item, key, n).joinToString("\n")
+private fun partHeader(vault: String, item: String, id: String, kind: String, by: String, n: String) = listOf(CONTENT, "part", vault, item, id, kind, by, n).joinToString("\n")
+
+/** SHA-256 over a record's payload or a body's text, exactly as sent: 43 characters. */
+internal fun vaultHash(text: String): String = Base64Url.encode(Sha256.digest(text.encodeToByteArray()))
+
 /** Reads a vault. It keeps nothing, and nothing here throws on bad input. */
 class VaultReader(private val sealer: Sealer) {
 
     /** SHA-256 over a record's payload or a body's text, exactly as sent: 43 characters. */
-    fun hash(text: String): String = Base64Url.encode(Sha256.digest(text.encodeToByteArray()))
+    fun hash(text: String): String = vaultHash(text)
 
     /** The code of a "vault.join" record, or of a vault (by its first roster): what a person reads on one screen and types on the other. */
     fun code(record: Envelope): String = codeOfHash(Sha256.digest(record.payload.encodeToByteArray()))
@@ -367,7 +376,7 @@ class VaultReader(private val sealer: Sealer) {
     fun ring(roster: VaultRoster, sweep: Boolean, me: String, agree: (ByteArray) -> ByteArray): List<VaultKey>? {
         val (id, grants) = if (sweep) roster.body.sweep.id to roster.body.sweep.grants else roster.body.list.id to roster.body.list.grants
         val box = grants.find { it.to == me }?.box ?: return null
-        val plain = sealer.openBox(WRAP, "${if (sweep) "sweep" else "list"}\n$id", roster.by, box, me, agree) ?: return null
+        val plain = sealer.openBox(WRAP, ringPurpose(sweep, id), roster.by, box, me, agree) ?: return null
         if (plain.isEmpty() || plain.size % 48 != 0) return null
         val keys = List(plain.size / 48) { VaultKey(hexOf(plain.copyOfRange(it * 48, it * 48 + 16)), plain.copyOfRange(it * 48 + 16, it * 48 + 48)) }
         return keys.takeIf { it.first().id == id }
@@ -375,17 +384,74 @@ class VaultReader(private val sealer: Sealer) {
 
     /** The title, account and sites of an item. */
     fun title(vault: String, body: VaultItem, key: VaultKey): JsonObject? =
-        unfilled(sealer.openClosed(key.key, body.list.n, listOf(CONTENT, "list", vault, body.item, body.list.key, body.list.n).joinToString("\n"), body.list.c))
+        unfilled(sealer.openClosed(key.key, body.list.n, titleHeader(vault, body.item, body.list.key, body.list.n), body.list.c))
 
     /** The key of one secret, with the key it is closed for: a member's, or a sweep key (its id as "to"). */
     fun partKey(vault: String, item: String, part: VaultPart, to: String, agree: (ByteArray) -> ByteArray): ByteArray? =
-        part.wraps.find { it.to == to }?.let { sealer.openBox(WRAP, listOf(vault, item, part.id).joinToString("\n"), part.by, it.box, to, agree) }?.takeIf { it.size == 32 }
+        part.wraps.find { it.to == to }?.let { sealer.openBox(WRAP, wrapPurpose(vault, item, part.id), part.by, it.box, to, agree) }?.takeIf { it.size == 32 }
 
     fun part(vault: String, item: String, part: VaultPart, key: ByteArray): JsonObject? =
-        unfilled(sealer.openClosed(key, part.n, listOf(CONTENT, "part", vault, item, part.id, part.kind, part.by, part.n).joinToString("\n"), part.c))
+        unfilled(sealer.openClosed(key, part.n, partHeader(vault, item, part.id, part.kind, part.by, part.n), part.c))
 
     /** What was closed is read as strictly as what is signed; "fill" only makes it longer. */
     private fun unfilled(plain: ByteArray?): JsonObject? = plain?.let { Payload.read(Base64Url.encode(it)) }?.let { JsonObject(it - "fill") }
 
-    private fun hexOf(bytes: ByteArray) = bytes.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+    /** The box a phone's own key has to open for "partKey", and for "ring": whose "epk" it agrees with. */
+    fun boxOf(part: VaultPart, to: String): Box? = part.wraps.find { it.to == to }?.box
+    fun boxOf(roster: VaultRoster, sweep: Boolean, me: String): Box? = (if (sweep) roster.body.sweep.grants else roster.body.list.grants).find { it.to == me }?.box
+}
+
+private fun hexOf(bytes: ByteArray) = bytes.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+private fun bytesOfHex(hex: String) = ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+
+/**
+ * Closes a vault: the counterpart of VaultReader, and of closeRing, closeList, closePart and itemText in vault.ts. It signs nothing.
+ * Closing takes only the public keys of those it is for.
+ */
+class VaultWriter(private val sealer: Sealer, private val crypto: DeviceCrypto) {
+    /** For an item, a part, a list key or a sweep key: used once. */
+    fun newId(): String = hexOf(crypto.random(16))
+
+    fun newListKey() = VaultKey(newId(), crypto.random(32))
+
+    /** With its public half. */
+    fun newSweepKey(): Pair<VaultKey, Jwk> = crypto.looseKey().let { VaultKey(newId(), it.half) to jwkOf(it.publicX963) }
+
+    /** All list keys, or the private halves of all sweep keys, for one member: the newest first. */
+    fun ring(sweep: Boolean, keys: List<VaultKey>, from: String, to: VaultMember): VaultGrant =
+        VaultGrant(to.kid, sealer.closeBox(WRAP, ringPurpose(sweep, keys.first().id), from, to.kid, to.open.key, keys.fold(ByteArray(0)) { all, k -> all + bytesOfHex(k.id) + k.key }))
+
+    fun title(vault: String, item: String, key: VaultKey, value: JsonObject): VaultTitle =
+        sealer.close(key.key, { n -> titleHeader(vault, item, key.id, n) }, filled(value, 1024)).let { VaultTitle(key.id, it.n, it.c) }
+
+    /** Closes one secret with a new key, and that key for each phone, the kit and the sweep key of this roster: for nobody else. */
+    fun part(roster: VaultRoster, item: String, by: String, kind: String, value: JsonObject): VaultPart {
+        val key = crypto.random(32)
+        val id = newId()
+        val closed = sealer.close(key, { n -> partHeader(roster.vault, item, id, kind, by, n) }, filled(value, 256))
+        return fit(roster, item, VaultPart(id, kind, by, closed.n, closed.c, emptyList()), key)
+    }
+
+    /**
+     * A part for those who are in now. Without "key" the wraps of whoever is out are only left out, which opens nothing; with it
+     * those who have none get one too. A sweep key from before stays only as long as there is no wrap for the one of now.
+     */
+    fun fit(roster: VaultRoster, item: String, part: VaultPart, key: ByteArray? = null): VaultPart {
+        val opens = roster.body.members.filter { it.role != "service" }.map { it.kid to it.open.key } + (roster.body.sweep.id to roster.body.sweep.key)
+        val kept = part.wraps.filter { w -> opens.any { it.first == w.to } || (key == null && w.to in roster.sweeps) }
+        val more = if (key == null) emptyList() else opens.filter { o -> kept.none { it.to == o.first } }.map { (to, jwk) -> VaultGrant(to, sealer.closeBox(WRAP, wrapPurpose(roster.vault, item, part.id), part.by, to, jwk, key)) }
+        return part.copy(wraps = kept + more)
+    }
+
+    /** A body as it is sent and named: its text, and the hash of that. */
+    fun text(body: VaultItem): Pair<String, String> {
+        val text = Base64Url.encode(Json.encodeToString(VaultItem.serializer(), body).encodeToByteArray())
+        return vaultHash(text) to text
+    }
+
+    /** JSON made longer until it is a multiple of "step" bytes: its length says little of what is in it. */
+    private fun filled(value: JsonObject, step: Int): ByteArray {
+        fun bytes(fill: String) = JsonObject(value + ("fill" to JsonPrimitive(fill))).toString().encodeToByteArray()
+        return bytes("-".repeat((step - bytes("").size % step) % step))
+    }
 }

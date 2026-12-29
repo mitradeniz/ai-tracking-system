@@ -51,8 +51,40 @@ sealed interface Confirm {
     /** All that the hub has of a project goes, for every device. "id": the hub's word for one whose name this phone never saw; null: not even that is shown. */
     data class RemoveProject(val name: String?, val id: String?) : Confirm
 
+    /**
+     * What the vault does with one of the keys that ask (docs/cloud/vault.md). "title": of the one item it is about; "count": how many
+     * items, when they are several; "names": the phones that go.
+     */
+    data class Vault(val step: VaultStep, val title: String? = null, val count: Int = 0, val names: List<String> = emptyList()) : Confirm
+
     /** The key takes itself out, and with it the devices it let in. */
     data class TurnOff(val along: List<DeviceView> = emptyList()) : Confirm
+}
+
+enum class VaultStep {
+    /** A new vault: this phone and its recovery kit. */
+    Make,
+
+    /** Opens the titles, for as long as the vault is not locked. */
+    Unlock,
+
+    /** Opens one secret: to show it, or to keep the password that a new one takes the place of. */
+    Show, Keep,
+
+    /** Signs a change: an item as it is from now on, one that is deleted, or which of two that were changed at once counts. */
+    Save, Delete, Choose,
+
+    /** The item with which the recovery kit is tried, and that the kit opened it. */
+    Trial, Tried,
+
+    /** Opens all secrets, to close them for a new kit too; and signs them closed for whoever is in now. */
+    OpenAll, CloseAll,
+
+    /** A roster: with a new kit, or without a phone. */
+    NewKit, TakeOut,
+
+    /** What waited to go out is closed anew, as who is in the vault has changed meanwhile. */
+    Again,
 }
 
 /** What the person confirms with an answer, made from what the board says. */

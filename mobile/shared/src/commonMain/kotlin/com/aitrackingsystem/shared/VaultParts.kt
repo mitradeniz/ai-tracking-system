@@ -1,0 +1,263 @@
+package com.aitrackingsystem.shared
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+
+/** Whether this phone can have a vault. */
+enum class VaultAble {
+    Ready,
+
+    /** No fingerprint, or face that counts as safe, is set up. */
+    NoFinger,
+
+    /** The phone has nothing of the kind. */
+    None,
+
+    /** Its system cannot ask at each opening (Android before 36.1). */
+    TooOld,
+}
+
+/**
+ * The two keys that the vault has of its own on this phone: one opens, one lets a secret go for a request (not used yet). Both are in
+ * the phone's hardware, ask for the person, and end when a finger or face is added. docs/cloud/vault.md, "A phone's keys".
+ */
+interface VaultKeys {
+    fun able(): VaultAble
+
+    /** The keys are in software, which only a trial on an emulator or simulator allows: the screen says so. */
+    val soft: Boolean
+
+    /** Public halves (65 bytes); null: there are none. */
+    fun openX963(): ByteArray?
+    fun releaseX963(): ByteArray?
+
+    /** Makes both in place of any there were. NoticeException VaultSoftKey: they would not be in hardware, and none was kept. */
+    fun make()
+
+    /** Asks the person, then one ECDH with the key that opens. NoticeException: they did not confirm. KeyGone: the key is of no use. */
+    suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray
+    fun forget()
+}
+
+/** The key that signs for the vault: the phone's strong key. */
+interface VaultSigner {
+    /** Null: there is none that a computer let in. */
+    val vaultJwk: Jwk?
+    suspend fun vaultRecord(typ: String, body: JsonObject, now: Long, what: Confirm): Envelope
+}
+
+/** Where the closed copy is: a folder of the app that no backup takes. Unlike Prefs it says when something could not be written. */
+interface VaultFiles {
+    fun read(name: String): String?
+
+    /** Whole or not at all. */
+    fun write(name: String, text: String)
+
+    /** One more line at the end. */
+    fun add(name: String, line: String)
+    fun delete(name: String)
+    fun names(): List<String>
+    fun clear()
+}
+
+/** What the phone notes beside the vault itself. Nothing of what is closed is in it. */
+@Serializable
+internal data class VaultNote(
+    /** The place of the last change that was read from the hub. */
+    val seq: Long = 0,
+    /** Changes that the hub does not have yet, in their order. */
+    val waits: List<Envelope> = emptyList(),
+    /** When somebody read the vault with the recovery kit last, as far as the person was told, and what they were not told yet. */
+    val kit: Long = 0,
+    val kitNew: Long? = null,
+    /** This phone used the kit itself: the next time the hub names is no news. */
+    val kitMine: Boolean = false,
+    /** The item with which the kit was tried. */
+    val trial: String? = null,
+    /** Phones that are out but were not lost: nothing has to be changed because of them. */
+    val fine: List<String> = emptyList(),
+    val broken: Boolean = false,
+    val split: Boolean = false,
+    /** Somebody deleted the vault at the hub. */
+    val removed: Boolean = false,
+)
+
+/** The kinds of secrets an item can have, one of each. */
+enum class SecretKind(val word: String) { Password("password"), Code("totp"), Api("api"), Note("note") }
+
+/** What a list shows of an item. "changed": when one of its secrets was changed last. */
+data class VaultText(val title: String, val account: String = "", val sites: List<String> = emptyList(), val apps: List<String> = emptyList(), val tags: List<String> = emptyList(), val changed: Long = 0) {
+    internal fun json(): JsonObject = buildJsonObject {
+        put("title", title)
+        put("account", account)
+        for ((name, list) in listOf("sites" to sites, "apps" to apps, "tags" to tags)) putJsonArray(name) { list.forEach { add(it) } }
+        put("changed", changed)
+    }
+
+    internal companion object {
+        fun of(o: JsonObject): VaultText {
+            fun list(name: String) = (o[name] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+            return VaultText(o.text("title").orEmpty(), o.text("account").orEmpty(), list("sites"), list("apps"), list("tags"), o.number("changed") ?: 0)
+        }
+    }
+}
+
+/** A password that was replaced, and when. */
+data class OldSecret(val secret: String, val ended: Long)
+
+/** One secret in clear: only while it is shown, or on its way to be closed. */
+data class VaultSecret(val secret: String, val digits: Int = 6, val period: Int = 30, val at: Long = 0, val old: List<OldSecret> = emptyList()) {
+    internal fun json(kind: String): JsonObject = buildJsonObject {
+        put("secret", secret)
+        if (kind == SecretKind.Code.word) {
+            put("digits", digits)
+            put("period", period)
+        }
+        put("at", at)
+        if (old.isNotEmpty()) put("old", buildJsonArray { for (o in old) add(buildJsonObject { put("secret", o.secret); put("ended", o.ended) }) })
+    }
+
+    override fun toString() = "VaultSecret"
+
+    internal companion object {
+        const val OLD = 5
+        fun of(o: JsonObject) = VaultSecret(
+            o.text("secret").orEmpty(), o.number("digits")?.toInt() ?: 6, o.number("period")?.toInt() ?: 30, o.number("at") ?: 0,
+            (o["old"] as? JsonArray).orEmpty().mapNotNull { e -> (e as? JsonObject)?.let { OldSecret(it.text("secret") ?: return@let null, it.number("ended") ?: 0) } },
+        )
+    }
+}
+
+/**
+ * An item as the person wants it. "item", "ver": what it is a change of; null: a new one. "secrets" has only the kinds that change;
+ * null: that one goes.
+ */
+data class VaultDraft(val item: String?, val ver: String?, val title: String, val account: String, val sites: List<String>, val tags: List<String>, val secrets: Map<SecretKind, VaultSecret?>)
+
+/** One of the bodies that count for an item. "parts": the kinds of its secrets with the id of each. "by": who wrote it. */
+data class VaultSide(val ver: String, val by: String, val at: Long, val text: VaultText, val parts: Map<SecretKind, String>)
+
+/** "waits": it is only on this phone yet. "sides": more than one when two phones changed it at once. "deletedBy": who deleted it without knowing of the change. */
+data class VaultEntry(val item: String, val sides: List<VaultSide>, val waits: Boolean, val deletedBy: String?, val history: List<VaultPast>, val trial: Boolean) {
+    val text: VaultText get() = sides.first().text
+    val conflict: Boolean get() = sides.size > 1
+}
+
+/** A phone of the vault. "at": when it came in. */
+data class VaultPhone(val kid: String, val own: Boolean, val proven: Boolean, val at: Long)
+
+/** One secret on the screen until "until". */
+data class VaultShown(val item: String, val part: String, val kind: SecretKind, val secret: VaultSecret, val until: Long) {
+    override fun toString() = "VaultShown"
+}
+
+/** A recovery kit that has to be saved now: this is the only time it is there. */
+data class FreshKit(val words: List<String>, val text: String) {
+    override fun toString() = "FreshKit"
+}
+
+/**
+ * What a kit opened, before anything is changed. "at", "by": the last change, for the person to say whether that is the last thing they
+ * did. "inside": this phone is in already, and goes on with what was broken off. "unsent": changes of this very phone that the hub
+ * never took and that go with its old keys.
+ */
+data class FoundVault(val vault: String, val kitAt: Long, val items: Int, val at: Long?, val by: String?, val phones: List<VaultPhone>, val inside: Boolean, val unsent: Int)
+
+/** How the vault stands with the hub. */
+enum class VaultHub {
+    /** Not asked yet, or not reached the last time. */
+    Unreached, Same,
+
+    /** The hub is an older one without vaults: it is on this phone alone. */
+    Old,
+
+    /** The hub has no more room for it. */
+    Full,
+
+    /** The hub does not give this phone the vault: another phone may have taken it out. Only the hub says so. */
+    Refused,
+}
+
+data class VaultView(
+    val stage: Stage = Stage.Loading,
+    val able: VaultAble = VaultAble.Ready,
+    /** The key that signs is there, and a computer let it in. */
+    val signer: Boolean = false,
+    /** Of keys that are not in hardware (an emulator): made for trying, and said on the screen. */
+    val soft: Boolean = false,
+    val open: Boolean = false,
+    /** Sorted by title; empty while it is locked. */
+    val items: List<VaultEntry> = emptyList(),
+    val count: Int = 0,
+    val phones: List<VaultPhone> = emptyList(),
+    /** When the kit was tried; null: not yet. */
+    val tried: Long? = null,
+    /** Changes that the hub does not have yet. "again": they have to be closed anew first, which asks the person. */
+    val waiting: Int = 0,
+    val again: Boolean = false,
+    /** Items that somebody who is in cannot open yet. "needsKit": this phone cannot either, and needs the kit once more. */
+    val unclosed: Int = 0,
+    val needsKit: Boolean = false,
+    /** The phones of which something is missing. */
+    val missing: List<String> = emptyList(),
+    val last: VaultPast? = null,
+    val hub: VaultHub = VaultHub.Unreached,
+    /** Somebody read the vault with the recovery kit, and it was not this phone. */
+    val kitUsed: Long? = null,
+    /** Phones that are out and may have been lost, and what they could open that was not changed since. */
+    val lost: List<String> = emptyList(),
+    val toChange: List<VaultEntry> = emptyList(),
+    val shown: VaultShown? = null,
+    val fresh: FreshKit? = null,
+    val found: FoundVault? = null,
+    val busy: Boolean = false,
+    val problem: Say? = null,
+    val removed: Boolean = false,
+) {
+    enum class Stage {
+        Loading,
+
+        /** There is none on this phone. */
+        None,
+
+        /** The recovery was not tried yet: nothing but the trial is kept. */
+        Setup,
+        Ready,
+
+        /** Something is missing in the history: it goes on, with a warning. */
+        Behind,
+
+        /** Two rosters after the same one: nothing is changed any more. */
+        Split,
+
+        /** This phone is no member any more, or its keys ended. */
+        Out,
+    }
+
+    /** Whether an item can be written. */
+    val writes: Boolean get() = open && (stage == Stage.Ready || stage == Stage.Behind)
+}
+
+/** Letters as a search compares them: a Turkish "İ" or "ı" is found by "i", "ş" by "s", whatever the keyboard. */
+internal fun searchable(s: String): String = buildString {
+    for (c in s) when (c) {
+        'İ', 'I', 'ı' -> append('i')
+        else -> append(when (val l = c.lowercaseChar()) { 'ş' -> 's'; 'ğ' -> 'g'; 'ü', 'û' -> 'u'; 'ö' -> 'o'; 'ç' -> 'c'; 'â' -> 'a'; 'î' -> 'i'; else -> l })
+    }
+}
+
+/** The items in which every word that was typed is found. */
+fun List<VaultEntry>.search(typed: String): List<VaultEntry> {
+    val words = searchable(typed).split(' ').filter { it.isNotEmpty() }
+    return if (words.isEmpty()) this else filter { e ->
+        val all = e.sides.joinToString("\n") { s -> searchable((listOf(s.text.title, s.text.account) + s.text.sites + s.text.tags).joinToString("\n")) }
+        words.all { it in all }
+    }
+}
