@@ -202,6 +202,7 @@ which works as root.
    It makes the hidden users `aitrack-chats` and `aitrack-manager`, each with a group of its own (no password: nobody
    can log in as them), their homes and `Projects`, and installs the programs and a launchd service for each. At the end it
    tries that neither can open your files or the other's, and that the manager can read in `Projects` and not write.
+   It waits up to a minute for each service, and says so. If it ends with *Stopped* there, start it again.
    Running it again repairs; on a Mac set up before the manager had its own user it adds that one, and opens what lies in
    `Projects` to it for reading. `--dry-run` only shows the commands.
 2. **You** sign the programs in (above), the manager's as the manager's user.

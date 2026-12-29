@@ -5,6 +5,7 @@ set -euo pipefail
 DRY=0; [ "${1:-}" = --dry-run ] && DRY=1
 cd "$(dirname "$0")"
 . ./names.sh
+. ./wait.sh
 begin
 
 # ---- what has to be so first ----
@@ -97,6 +98,7 @@ root chown "$PERSON_ID:$CHATS_ID" "$DIR/for-chats"
 root chown "$PERSON_ID:$MANAGER_ID" "$DIR/for-manager"
 root chmod 750 "$DIR/for-chats" "$DIR/for-manager"
 
+AGAIN="What is set up so far stays. You can start this script again, it repairs; or take it back with remove.command."
 made="$(mktemp -d)"
 trap 'rm -rf "$made"' EXIT
 # make_way <user> <label> <program> <socket>: the program you ask it with, and the service that starts things as it
@@ -131,7 +133,7 @@ S
   plutil -lint -s "$made/$label.plist"
   root install -o root -g wheel -m 755 "$made/$program" "$DIR/$program"
   root install -o root -g wheel -m 644 "$made/$label.plist" "$(plist_of "$label")"
-  if launchctl print "system/$label" >/dev/null 2>&1; then root launchctl bootout "system/$label"; fi
+  end_service "system/$label" || stop "the old service $label did not end within $WAIT seconds. $AGAIN"
   root launchctl bootstrap system "$(plist_of "$label")"
 }
 make_way "$CHATS" "$CHATS_LABEL" as-chats ask
@@ -141,15 +143,16 @@ if [ "$DRY" = 1 ]; then say "Nothing was changed."; exit 0; fi
 # ---- does it hold? ----
 as="$DIR/as-chats"
 mgr="$DIR/as-manager"
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$DIR/ask" ] && [ -S "$DIR/ask-manager" ] && break; sleep 0.5; done
-[ "$("$as" --in / -- /usr/bin/id -un)" = "$CHATS" ] || stop "the service does not start programs as $CHATS."
-[ "$("$mgr" --in / -- /usr/bin/id -un)" = "$MANAGER" ] || stop "the service does not start programs as $MANAGER."
+wait_for "the service of the chats" answers "$as" "$CHATS" || stop "the service $CHATS_LABEL did not start a program as $CHATS within $WAIT seconds. $AGAIN"
+wait_for "the service of the manager" answers "$mgr" "$MANAGER" || stop "the service $MANAGER_LABEL did not start a program as $MANAGER within $WAIT seconds. $AGAIN"
+UNSURE="could not be tried: the service did not answer. $AGAIN"
 # shut <way> <who> <folder>...
 shut() {
-  local way="$1" who="$2" at; shift 2
+  local way="$1" who="$2" at said; shift 2
   for at in "$@"; do
     [ -e "$at" ] || continue
-    if "$way" --in / -- /bin/ls "$at" >/dev/null 2>&1; then stop "$who can open $at. Do not use it, and take it back with remove.command."; fi
+    said="$(yes_or_no "$way" '/bin/ls "$1" >/dev/null 2>&1' "$at")" || stop "whether $who can open $at $UNSURE"
+    [ "$said" = no ] || stop "$who can open $at. Do not use it, and take it back with remove.command."
   done
 }
 shut "$as" "the chats' user" "$HOME" "$HOME/Documents" "$HOME/.ssh" "$HOME/.aitrack" "$HOME/Library/Keychains" "$MANAGER_HOME" "$DIR/for-manager"
@@ -157,7 +160,8 @@ shut "$mgr" "the manager's user" "$HOME" "$HOME/Documents" "$HOME/.ssh" "$HOME/.
 try="$CHATS_HOME/Projects/.setup-try"
 "$as" --in "$CHATS_HOME/Projects" -- /bin/sh -c 'echo ok > .setup-try' && cat "$try" >/dev/null || stop "you and the chats' user cannot share $CHATS_HOME/Projects."
 [ "$("$mgr" --in / -- /bin/cat "$try")" = ok ] || stop "the manager's user cannot read what lies in $CHATS_HOME/Projects."
-if "$mgr" --in / -- /bin/sh -c 'echo no >> "$1" || rm -f "$1" || touch "$1-2"' sh "$try" 2>/dev/null; then stop "the manager's user can change what lies in $CHATS_HOME/Projects. Take it back with remove.command."; fi
+said="$(yes_or_no "$mgr" '{ echo no >> "$1" || rm -f "$1" || touch "$1-2"; } 2>/dev/null' "$try")" || stop "whether the manager's user can change what lies in $CHATS_HOME/Projects $UNSURE"
+[ "$said" = no ] || stop "the manager's user can change what lies in $CHATS_HOME/Projects. Take it back with remove.command."
 rm "$try"
 # What lay there before the manager had a user of its own. The chats' user does it, not root: a chat may have put anything there.
 "$as" --in / -- /bin/chmod -R +a "$READS" "$CHATS_HOME/Projects" || say "Some of what lies in $CHATS_HOME/Projects stays closed to the manager; the app names such folders to it."
