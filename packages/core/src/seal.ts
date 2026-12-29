@@ -21,9 +21,10 @@ const FILE_CONTEXT = "aitrack-file-v1";
  * A record is a signed statement that stays true: it has no expiry, so it must never make anybody do
  * something. "device.enc": this is my encryption key. "key.grant": the key of my content, for one
  * device. "result": how the command you sent me went. "status": how this computer was doing then, for one device.
+ * The "vault" ones are in vault.ts.
  */
-export type RecordType = "device.enc" | "key.grant" | "result" | "status";
-const RECORD_TYPES: readonly RecordType[] = ["device.enc", "key.grant", "result", "status"];
+export type RecordType = "device.enc" | "key.grant" | "result" | "status" | "vault.roster" | "vault.change" | "vault.join";
+const RECORD_TYPES: readonly RecordType[] = ["device.enc", "key.grant", "result", "status", "vault.roster", "vault.change", "vault.join"];
 
 export interface RecordPayload<B = Record<string, unknown>> {
   typ: RecordType;
@@ -91,13 +92,13 @@ async function deriveKey(priv: CryptoKeyLike, pub: PublicJwk, info: string): Pro
   return aesKey(new Uint8Array(bits));
 }
 
-const aesKey = (raw: Uint8Array) => subtle().importKey("raw", buf(raw), "AES-GCM", false, ["encrypt", "decrypt"]);
+export const aesKey = (raw: Uint8Array) => subtle().importKey("raw", buf(raw), "AES-GCM", false, ["encrypt", "decrypt"]);
 
-async function encrypt(key: CryptoKeyLike, nonce: Uint8Array, aad: string, plain: Uint8Array): Promise<string> {
+export async function encrypt(key: CryptoKeyLike, nonce: Uint8Array, aad: string, plain: Uint8Array): Promise<string> {
   return toBase64url(new Uint8Array(await subtle().encrypt({ name: "AES-GCM", iv: buf(nonce), additionalData: buf(utf8(aad)) }, key, buf(plain))));
 }
 
-async function decrypt(key: CryptoKeyLike, nonce: string, aad: string, cipher: string): Promise<Uint8Array> {
+export async function decrypt(key: CryptoKeyLike, nonce: string, aad: string, cipher: string): Promise<Uint8Array> {
   return new Uint8Array(await subtle().decrypt({ name: "AES-GCM", iv: buf(fromBase64url(nonce)), additionalData: buf(utf8(aad)) }, key, buf(fromBase64url(cipher))));
 }
 
@@ -113,7 +114,7 @@ export interface Box {
 
 const boxInfo = (context: string, purpose: string, from: string, to: string, epk: PublicJwk) => [context, purpose, from, to, epk.x, epk.y].join("\n");
 
-async function closeBox(context: string, purpose: string, from: string, to: string, toEnc: PublicJwk, plain: Uint8Array): Promise<Box> {
+export async function closeBox(context: string, purpose: string, from: string, to: string, toEnc: PublicJwk, plain: Uint8Array): Promise<Box> {
   const eph = await generateEncKey();
   const epk = publicJwk((await subtle().exportKey("jwk", eph.publicKey)) as PublicJwk);
   const info = boxInfo(context, purpose, from, to, epk);
@@ -121,7 +122,7 @@ async function closeBox(context: string, purpose: string, from: string, to: stri
   return { epk, n: toBase64url(nonce), c: await encrypt(await deriveKey(eph.privateKey, toEnc, info), nonce, info, plain) };
 }
 
-async function openBox(context: string, purpose: string, from: string, to: string, encPrivate: CryptoKeyLike, value: unknown): Promise<Uint8Array | null> {
+export async function openBox(context: string, purpose: string, from: string, to: string, encPrivate: CryptoKeyLike, value: unknown): Promise<Uint8Array | null> {
   const b = value as Box | null;
   if (!b || typeof b !== "object" || !validJwk(b.epk) || typeof b.n !== "string" || b.n.length !== 16 || typeof b.c !== "string" || !B64URL.test(b.c)) return null;
   try {

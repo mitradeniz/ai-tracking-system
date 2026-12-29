@@ -282,6 +282,10 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, kid string) {
 			cursors[id] = n
 		}
 	}
+	// A vault's service hears of no project, whatever it asks for.
+	if d, ok := s.store.Device(kid); !ok || d.Kind == "vault" {
+		projects, cursors = map[string]bool{}, map[string]int64{}
+	}
 	sub := &subscriber{q: q, projects: projects, wake: make(chan struct{}, 1), behind: map[string]bool{}}
 	out := streamWriter{s, q, w}
 	// Where it begins in each project: at the cursor, or with what comes from now on.

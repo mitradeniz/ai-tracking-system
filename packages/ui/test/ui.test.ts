@@ -405,6 +405,20 @@ describe("who is connected, in the list of devices", () => {
     expect(page([active("d_m", "Studio", "node", { online: false, seenAt: long })])).toContain(`Son görülme: ${formatTime(new Date(long).toISOString(), "tr")}`);
   });
 
+  it("shows a vault's service by itself: not as a phone, and not as something to trust", async () => {
+    const devices = [active("d_p", "Pixel", "app"), active("d_v", "Mini", "vault", { trusted: undefined })];
+    const tr = list(page(devices));
+    expect(tr.indexOf("Telefonlar")).toBeLessThan(tr.indexOf("Pixel"));
+    expect(tr.indexOf("Pixel")).toBeLessThan(tr.indexOf("<h4>Kasa</h4>"));
+    expect(tr.indexOf("<h4>Kasa</h4>")).toBeLessThan(tr.indexOf("Mini"));
+    expect(tr).toContain("Yalnız kasası için");
+    expect(tr).not.toContain("bu bilgisayar güvenmiyor");
+    expect(list(page(devices, "en"))).toContain("Only for its vault");
+    const calls = { cloudApprove: async () => devices[1]!, cloudTrust: async () => devices[1]! };
+    expect(await addDevice(calls, "x", {} as never, translator("en"))).toContain("for its vault only");
+    expect(localError("That is a vault's service: it is on the hub already", translator("tr"))).toContain("kasanın servisi");
+  });
+
   it("says nothing with a hub that does not tell it, and nothing of devices that are not in", () => {
     const html = page([active("d_m", "Studio", "node"), active("d_p", "Pixel", "app"), ...["pending", "revoked", "unlisted"].map((state) => active(`d_${state}`, state, "app", { state, online: true }))]);
     for (const name of ["Studio", "Pixel", "pending", "revoked", "unlisted"]) expect(html).toContain(name);

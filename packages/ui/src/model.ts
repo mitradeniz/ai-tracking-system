@@ -515,6 +515,7 @@ export function localError(message: string, t: T): string {
   if (message.includes("wrong or used setup code")) return t("err_cloudSetupCode");
   if (message.startsWith("This computer's settings for the hub are damaged")) return t("cloud_configBroken");
   if (message.startsWith("The list of trusted devices could not be changed")) return t("err_cloudTrustList");
+  if (message.startsWith("That is a vault's service")) return t("err_cloudVaultActive");
   if (message.startsWith("That is this computer's own code")) return t("err_cloudOwnCode");
   if (message.startsWith("That device says its key asks for you")) return t("err_cloudStrong");
   if (message.startsWith("That device says it is a computer")) return t("err_cloudComputer");

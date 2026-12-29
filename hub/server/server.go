@@ -259,6 +259,7 @@ type Server struct {
 	seen       map[string]int64 // when each device was there last, in milliseconds (seen.go)
 	seenSaved  time.Time
 	statuses   map[string]map[string]envelope.Envelope // how each computer is doing, by it and by whom it is for (status.go)
+	joins      map[string]join                         // who wants into a vault, by the key it will sign with (vaults_http.go)
 	posted     int64                                   // commands so far
 	stall      time.Duration
 	limits     *limiter
@@ -286,7 +287,7 @@ func New(cfg Config) (*Server, error) {
 		sessions:    map[string]session{}, requests: map[*request]struct{}{}, challenges: map[string]challenge{},
 		authSeen: envelope.NewNonceCache(100_000), cmdSeen: envelope.NewNonceCache(100_000),
 		commands: map[string]*command{}, leases: map[string]*Lease{}, streams: map[string]map[*subscriber]struct{}{},
-		seen: map[string]int64{}, statuses: map[string]map[string]envelope.Envelope{},
+		seen: map[string]int64{}, statuses: map[string]map[string]envelope.Envelope{}, joins: map[string]join{},
 		limits: newLimiter(), unsaid: map[string]int{}, stall: streamStall,
 	}
 	store.SweepFiles(s.now())
@@ -322,10 +323,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/devices", s.limited(s.register))
 	mux.HandleFunc("POST /v1/auth/challenge", s.limited(s.challenge))
 	mux.HandleFunc("POST /v1/auth/session", s.limited(s.login))
-	mux.HandleFunc("DELETE /v1/auth/session", s.authed(s.logout))
-	mux.HandleFunc("GET /v1/devices", s.authed(s.listDevices))
+	mux.HandleFunc("DELETE /v1/auth/session", s.alsoVault(s.logout))
+	mux.HandleFunc("GET /v1/devices", s.alsoVault(s.listDevices))
 	mux.HandleFunc("POST /v1/devices/approve", s.authed(s.approve))
-	mux.HandleFunc("POST /v1/devices/revoke", s.authed(s.revoke))
+	mux.HandleFunc("POST /v1/devices/revoke", s.alsoVault(s.revoke))
 	mux.HandleFunc("GET /v1/projects", s.authed(s.listProjects))
 	mux.HandleFunc("PUT /v1/projects/{project}", s.authed(s.putProject))
 	mux.HandleFunc("POST /v1/projects/remove", s.authed(s.removeProject))
@@ -342,12 +343,23 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/projects/{project}/leases/{name}", s.authed(s.getLease))
 	mux.HandleFunc("POST /v1/projects/{project}/leases/{name}", s.authed(s.takeLease))
 	mux.HandleFunc("DELETE /v1/projects/{project}/leases/{name}", s.authed(s.dropLease))
-	mux.HandleFunc("POST /v1/commands", s.authed(s.postCommand))
-	mux.HandleFunc("GET /v1/commands/{jti}", s.authed(s.getCommand))
-	mux.HandleFunc("POST /v1/commands/{jti}/result", s.authed(s.postResult))
+	mux.HandleFunc("POST /v1/commands", s.alsoVault(s.postCommand))
+	mux.HandleFunc("GET /v1/commands/{jti}", s.alsoVault(s.getCommand))
+	mux.HandleFunc("POST /v1/commands/{jti}/result", s.alsoVault(s.postResult))
 	mux.HandleFunc("PUT /v1/status", s.authed(s.putStatus))
 	mux.HandleFunc("GET /v1/status", s.authed(s.getStatus))
-	mux.HandleFunc("GET /v1/stream", s.authed(s.stream))
+	mux.HandleFunc("GET /v1/stream", s.alsoVault(s.stream))
+	mux.HandleFunc("GET /v1/vaults", s.alsoVault(s.listVaults))
+	mux.HandleFunc("POST /v1/vaults", s.authed(s.postRosters))
+	mux.HandleFunc("GET /v1/vaults/joins", s.authed(s.getJoins))
+	mux.HandleFunc("POST /v1/vaults/joins", s.alsoVault(s.postJoin))
+	mux.HandleFunc("GET /v1/vaults/{vault}/rosters", s.alsoVault(s.getRosters))
+	mux.HandleFunc("POST /v1/vaults/{vault}/rosters", s.authed(s.postRosters))
+	mux.HandleFunc("GET /v1/vaults/{vault}/changes", s.alsoVault(s.getChanges))
+	mux.HandleFunc("POST /v1/vaults/{vault}/changes", s.authed(s.postChange))
+	mux.HandleFunc("GET /v1/vaults/{vault}/bodies/{ver}", s.alsoVault(s.getItem))
+	mux.HandleFunc("POST /v1/vaults/{vault}/read", s.authed(s.readWithKit))
+	mux.HandleFunc("POST /v1/vaults/{vault}/remove", s.authed(s.removeVault))
 	return s.headers(mux)
 }
 
@@ -428,8 +440,20 @@ func (s *Server) limited(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// authed: a session of an active device (Authorization: Bearer), limited per device.
+// authed: a session of an active device (Authorization: Bearer), limited per device. Not of a vault's service: what it
+// may ask for is said one by one (alsoVault), so that nothing that comes later is open to it by itself.
 func (s *Server) authed(h func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+	return s.alsoVault(func(w http.ResponseWriter, r *http.Request, kid string) {
+		if d, ok := s.store.Device(kid); !ok || d.Kind == "vault" {
+			fail(w, http.StatusForbidden, "not for a vault's service")
+			return
+		}
+		h(w, r, kid)
+	})
+}
+
+// alsoVault is authed, and lets a vault's service in too.
+func (s *Server) alsoVault(h func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok || token == "" {
@@ -691,7 +715,9 @@ type registerRequest struct {
 	Enc envelope.Envelope `json:"enc"`
 }
 
-var kinds = map[string]bool{"node": true, "app": true, "browser": true}
+// kinds of devices. "vault" is the vault's service on a Mac (docs/cloud/vault.md): it signs in and sends commands, and has
+// no part in anything else but its vault (server.authed).
+var kinds = map[string]bool{"node": true, "app": true, "browser": true, "vault": true}
 
 // register: a new device gives its public key. With the setup code (no device yet) it is the
 // owner and active at once; otherwise it waits until an active device approves it.
@@ -702,7 +728,11 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Name == "" || utf8.RuneCountInString(req.Name) > maxDeviceName || !kinds[req.Kind] {
-		fail(w, http.StatusBadRequest, `"name" (up to 80 characters) and "kind" (node, app or browser) are required`)
+		fail(w, http.StatusBadRequest, `"name" (up to 80 characters) and "kind" (node, app, browser or vault) are required`)
+		return
+	}
+	if req.Kind == "vault" && req.Strong {
+		fail(w, http.StatusBadRequest, "a vault's service has no key that asks for the person")
 		return
 	}
 	kid, err := envelope.DeviceID(req.JWK)
@@ -1419,8 +1449,11 @@ func (s *Server) postKeys(w http.ResponseWriter, r *http.Request, kid string) {
 			fail(w, http.StatusBadRequest, "a grant is not one for this project signed by this device")
 			return
 		}
-		if _, ok := s.store.ActiveKey(body.To); !ok {
+		if to, ok := s.store.Device(body.To); !ok || to.State != Active {
 			fail(w, http.StatusNotFound, "a grant is for a device that is not active")
+			return
+		} else if to.Kind == "vault" {
+			fail(w, http.StatusForbidden, "a vault's service gets no keys to projects")
 			return
 		}
 		grants = append(grants, Grant{From: kid, To: body.To, Key: body.Key, At: now.UnixMilli(), Record: e})

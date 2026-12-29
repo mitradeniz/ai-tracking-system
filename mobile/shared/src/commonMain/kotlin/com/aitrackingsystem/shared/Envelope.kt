@@ -97,12 +97,15 @@ fun deviceId(jwk: Jwk): String = "d_" + Base64Url.encode(keyHash(jwk)).substring
  * The code this device shows to be approved: the first 80 bits of its key's hash in Crockford's
  * base32, in fours. Worked out here from the phone's own key, never taken from the hub.
  */
-fun deviceCode(jwk: Jwk): String {
+fun deviceCode(jwk: Jwk): String = codeOfHash(keyHash(jwk))
+
+/** The first 80 bits of a hash, as a person reads them. */
+internal fun codeOfHash(hash: ByteArray): String {
     val alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
     val out = StringBuilder()
     var bits = 0
     var count = 0
-    for (byte in keyHash(jwk).copyOf(10)) {
+    for (byte in hash.copyOf(10)) {
         bits = ((bits shl 8) or (byte.toInt() and 0xff)) and 0xffff
         count += 8
         while (count >= 5) {

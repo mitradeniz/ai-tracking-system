@@ -101,11 +101,11 @@ describe("tell look", { timeout: 60_000 }, () => {
   });
 
   it("leaves out every field of the hub that is not named, and does without a hub that does not answer", async () => {
-    const view = { configured: true, enabled: true, hub: SECRET, name: "Mini", kid: SECRET, code: SECRET, main: false, access: "full", policy: { a: SECRET }, error: SECRET, newField: SECRET, status: { connected: true, hub: SECRET, kid: SECRET, error: SECRET }, devices: [{ kid: SECRET, name: "Phone", kind: "app", state: "active", online: false, seenAt: 0, trusted: { name: "Phone", by: SECRET } }, { kid: SECRET, name: "Old", kind: "node", state: "revoked" }] } as unknown as CloudView;
+    const view = { configured: true, enabled: true, hub: SECRET, name: "Mini", kid: SECRET, code: SECRET, main: false, access: "full", policy: { a: SECRET }, error: SECRET, newField: SECRET, status: { connected: true, hub: SECRET, kid: SECRET, error: SECRET }, devices: [{ kid: SECRET, name: "Phone", kind: "app", state: "active", online: false, seenAt: 0, trusted: { name: "Phone", by: SECRET } }, { kid: SECRET, name: "Mini", kind: "vault", state: "active" }, { kid: SECRET, name: "Old", kind: "node", state: "revoked" }] } as unknown as CloudView;
     const o = { manager: app.manager, version: "1" };
     const seen = await lookAtApp({ ...o, cloud: { view: async () => view, elsewhere: () => Promise.reject(new Error("no answer")) } }, {});
     expect(JSON.stringify(seen)).not.toContain(SECRET);
-    expect(seen).toMatchObject({ computer: "Mini", hub: { on: true, connected: true, mainComputer: false, access: "full", devices: [{ name: "Phone", kind: "phone", trusted: true, online: false, seenAt: "1970-01-01T00:00:00.000Z" }] }, onHubButNotOpenHere: { unknown: "no answer" } });
+    expect(seen).toMatchObject({ computer: "Mini", hub: { on: true, connected: true, mainComputer: false, access: "full", devices: [{ name: "Phone", kind: "phone", trusted: true, online: false, seenAt: "1970-01-01T00:00:00.000Z" }, { name: "Mini", kind: "vault", trusted: false }] }, onHubButNotOpenHere: { unknown: "no answer" } });
     expect(await lookAtApp({ ...o, cloud: { view: () => Promise.reject(new Error("locked")), elsewhere: async () => [] } }, {})).toMatchObject({ hub: { unknown: "locked" }, projects: [{ id: "page" }] });
   });
 });

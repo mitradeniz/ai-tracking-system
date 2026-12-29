@@ -5,7 +5,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 
 /** A device as the hub lists it: its id, name and state are only the hub's word. */
@@ -185,6 +184,8 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
         val iat = said.payload?.number("iat") ?: return
         if (!signer.changesDevices) return
         val d = said.body.getValue("device").jsonObject
+        // The vault's service: nothing that it writes counts here, and it gets nothing. Who is in a vault, its roster says.
+        if (d.text("kind") == "vault") return
         val jwk = json.decodeFromJsonElement(Jwk.serializer(), d.getValue("jwk"))
         val kid = deviceId(jwk)
         if (kid == sealer.kid) return
@@ -235,5 +236,4 @@ class PhoneTrust(private val prefs: Prefs, private val sealer: Sealer) {
         }
     }
 
-    private fun JsonObject.isTrue(name: String): Boolean = (this[name] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
 }

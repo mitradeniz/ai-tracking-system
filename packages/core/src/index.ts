@@ -19,6 +19,7 @@ export * from "./asked.ts";
 export * from "./needs.ts";
 export * from "./cloud.ts";
 export * from "./seal.ts";
+export * from "./vault.ts";
 export * from "./phone.ts";
 export * from "./phone-requests.ts";
 export * from "./computers.ts";
