@@ -41,9 +41,16 @@ end_service() {
   [ "$DRY" = 1 ] || wait_for "the old service ${1##*/} to end" gone "$1"
 }
 
+# says <way> <program> [arguments]: what a program prints there. The way gives a program a terminal of its own when its own
+# input, output or errors are one, as in a window, and a terminal ends lines with a carriage return: "no" is then not "no".
+says() {
+  local way="$1"; shift
+  "$way" --in / -- "$@" </dev/null 2>/dev/null
+}
+
 # yes_or_no <way> <script> [argument]: what that user says itself. A way that fails has said nothing, and is not taken for a no.
 yes_or_no() {
   local way="$1" script="$2" said; shift 2
-  said="$("$way" --in / -- /bin/sh -c "if $script; then echo yes; else echo no; fi 2>/dev/null" sh "$@" 2>/dev/null)" || said=""
+  said="$(says "$way" /bin/sh -c "if $script; then echo yes; else echo no; fi" sh "$@")" || said=""
   case "$said" in yes|no) printf '%s' "$said";; *) return 1;; esac
 }

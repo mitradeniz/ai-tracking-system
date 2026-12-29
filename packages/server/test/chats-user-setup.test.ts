@@ -14,20 +14,39 @@ const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.
 const python = spawnSync("python3", ["-c", "import sys; sys.exit(sys.version_info < (3, 9))"]).status === 0;
 const me = userInfo().username;
 
+/** Runs a program with a terminal as its input, output and errors, as in the person's window. */
+const WINDOW = `
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+while True:
+    try:
+        data = os.read(fd, 4096)
+    except OSError:
+        break
+    if not data:
+        break
+    os.write(1, data)
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+`;
+
 describe.skipIf(!python || process.platform === "win32")("the setup of the chats' own user waits", { timeout: 60_000 }, () => {
   let dir: string;
   let way: string;
   const ends: (() => void)[] = [];
 
   /** Runs a piece of the setup, as the setup does (set -euo pipefail), and says what it printed and how long it took. */
-  const setup = (script: string, wait = 30) =>
+  const setup = (script: string, wait = 30, window = false) =>
     new Promise<{ code: number | null; out: string; ms: number }>((done) => {
       const from = Date.now();
       const all = `set -euo pipefail\nDRY=0\nPY="$(command -v python3)"\ncd "$1"\n. ./names.sh\n. ./wait.sh\nWAIT=${wait}\nroot() { "$@"; }\nway="$2"\nme="$3"\n${script}`;
-      const child = spawn("bash", ["-c", all, "bash", here, way, me], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+      const bash = ["bash", "-c", all, "bash", here, way, me];
+      const [program, ...args] = window ? ["python3", "-I", "-c", WINDOW, ...bash] : bash;
+      const child = spawn(program!, args, { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
       let out = "";
       for (const s of [child.stdout, child.stderr]) s.on("data", (d) => (out += d));
-      child.on("close", (code) => done({ code, out, ms: Date.now() - from }));
+      child.on("close", (code) => done({ code, out: out.replaceAll("\r\n", "\n"), ms: Date.now() - from }));
     });
   const starter = () => {
     const child: ChildProcess = spawn("python3", ["-I", path.join(here, "starter.py"), String(process.getuid!()), "--listen", path.join(dir, "ask"), "--myself"], { stdio: "ignore" });
@@ -114,6 +133,17 @@ describe.skipIf(!python || process.platform === "win32")("the setup of the chats
     program("launchctl", `#!/bin/sh\necho "$1" >> "${log}"\nexit 113\n`);
     expect(await setup("end_service system/x.y")).toMatchObject({ code: 0, out: "" });
     expect(readFileSync(log, "utf8")).toBe("print\n");
+  });
+
+  it("and understands the answers in a Terminal window, where it is started", async () => {
+    starter();
+    writeFileSync(path.join(dir, "try"), "ok\n");
+    const script = `[ -t 0 ] && [ -t 1 ] && [ -t 2 ] && echo "in a window"
+${ASK}
+for at in / /no/such/folder; do yes_or_no "$way" '/bin/ls "$1" >/dev/null 2>&1' "$at" && echo || echo "no answer"; done
+[ "$(says "$way" /bin/cat "$(dirname "$way")/try")" = ok ] && echo "read it" || echo "read something else"`;
+    await setup(ASK);
+    expect(await setup(script, 30, true)).toMatchObject({ code: 0, out: "in a window\nready\nyes\nno\nread it\n" });
   });
 
   it("and takes a way that fails for no answer, not for a folder that is closed", async () => {
