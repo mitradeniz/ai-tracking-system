@@ -536,16 +536,22 @@ export function localError(message: string, t: T): string {
   if (m) return t("err_codeFolderMissing", { path: m[1]! });
   m = /^This chat's working folder was not found: (.+)\. Choose another one/.exec(message);
   if (m) return t("err_workdirMissing", { path: m[1]! });
-  // The chats' own macOS user (docs/chats-user.md).
-  if (message.startsWith("The chats' own macOS user is not set up")) return t("err_ownNotSetUp");
-  if (message.startsWith("The chats' own macOS user does not answer") || message.startsWith("The chats' own macOS user is not one of its own")) return t("err_ownNoAnswer");
+  // The chats' own macOS user, and the manager's (docs/chats-user.md).
+  m = /^The (chats'|manager's) own macOS user (is not set up|does not answer|is not one of its own)/.exec(message);
+  if (m) {
+    const missing = m[2] === "is not set up";
+    return t(m[1] === "chats'" ? (missing ? "err_ownNotSetUp" : "err_ownNoAnswer") : missing ? "err_mgrNotSetUp" : "err_mgrNoAnswer");
+  }
   m = /^The chats' own macOS user cannot (?:open|write in) (.+)\. Choose a folder/.exec(message);
   if (m) return t("err_ownFolder", { path: m[1]! });
+  m = /^The manager's own macOS user cannot open (.+)\. Choose a folder/.exec(message);
+  if (m) return t("err_mgrFolder", { path: m[1]! });
   m = /^The repository in (.+) belongs to you, not to the chats' own macOS user/.exec(message);
   if (m) return t("err_ownRepository", { path: m[1]! });
-  m = /^(.+) was not found for the chats' own macOS user/.exec(message);
-  if (m) return t("err_ownProgram", { name: m[1]! });
-  if (message.startsWith("DeepSeek Harness cannot run as the chats' own")) return t("err_ownDeepseek");
+  m = /^(.+) was not found for the (chats'|manager's) own macOS user/.exec(message);
+  if (m) return t(m[2] === "chats'" ? "err_ownProgram" : "err_mgrProgram", { name: m[1]! });
+  m = /^DeepSeek Harness cannot run as the (chats'|manager's) own/.exec(message);
+  if (m) return t(m[1] === "chats'" ? "err_ownDeepseek" : "err_mgrDeepseek");
   if (message.startsWith("A chat of this project works, or its Terminal window is open")) return t("err_ownBusy");
   m = /^(.+) was not found \(([^)]+)\)\. Install it/.exec(message);
   if (m) {

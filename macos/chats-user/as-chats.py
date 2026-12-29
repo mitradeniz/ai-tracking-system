@@ -1,9 +1,10 @@
-"""Runs a program as the chats' own macOS user, as if it had been started here (docs/chats-user.md).
+"""Runs a program as the chats' own macOS user, or the manager's, as if it had been started here (docs/chats-user.md).
 
     as-chats [--in <folder>] -- <program> [arguments]
     as-chats --look [--program <name>]... [--folder <folder>]...
     as-chats --end-all
 
+"as-manager" is the same with the socket of the manager's user (--socket).
 It has the starter (starter.py) begin the program, hands over its input and output, passes signals on, and ends
 with the same code. From a terminal the program gets one of its own: this user's is never given away.
 """
@@ -26,7 +27,7 @@ class Starter:
         try:
             self.conn.connect(at)
         except OSError as e:
-            fail("the chats' own user is not set up on this Mac, or its service does not run (%s)." % e.strerror)
+            fail("this user is not set up on this Mac, or its service does not run (%s)." % e.strerror)
 
     def ask(self, what, fds=()):
         socket.send_fds(self.conn, [b"1"], list(fds)) if fds else self.conn.sendall(b"1")
@@ -85,7 +86,7 @@ def run(starter, argv, cwd):
         starter.ask(ask, (0, 1, 2))
     said, fds = starter.answer()
     if said is None:
-        fail("the starter of the chats' user ended.")
+        fail("this user's starter ended.")
     if "error" in said:
         fail(said["error"], said.get("code", 125))
     if not terminals:
@@ -188,7 +189,7 @@ def main():
         starter.ask({"do": do, "programs": programs, "folders": folders})
         said, _ = starter.answer()
         if said is None or "error" in said:
-            fail(said["error"] if said else "the starter of the chats' user gave no answer.")
+            fail(said["error"] if said else "this user's starter gave no answer.")
         print(json.dumps(said))
         return
     if len(args) < 2:

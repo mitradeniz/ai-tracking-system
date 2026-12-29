@@ -2,6 +2,7 @@
 
 **State, 2026-12-29: the stored format and the hub's part are built, the rest is a design.** Built: [what is stored](#what-is-stored) with its examples (`protocol/vectors/vault.json`) in
 TypeScript (`packages/core/src/vault.ts`), Go (`hub/envelope/vault.go`) and Kotlin (`Vault.kt`, which reads and opens but does not write yet), and [the hub](#the-hub) (`hub/server/vaults.go`).
+The Mac's service is written too, in its own repository, and was tried from end to end with a trial phone and made-up keys, [not installed yet](#what-the-services-first-version-does).
 No app uses it yet. It says what the vault protects from, what is stored and sent, and who may do what. What was decided by the owner is marked *decided*; what the trial of the phones' keys showed, and what
 was not tried, stands [at the end](#what-the-key-trial-showed). Until an independent person who knows Rust and cryptography has reviewed the finished parts, the vault takes made-up secrets only, and the app says so on the screen.
 
@@ -437,6 +438,7 @@ Service and phone use [commands](protocol.md#commands) as they are; in the box s
 
 - **Title and account are not in it.** The phone takes them from its own copy of the item, and refuses when `host`, `method` or `path` is not within the card, the item is in conflict, `ver` is not the one that counts, or the item is not open to chats.
 - `by` and `why` are what the chat claims. They stand apart, are cleaned like all words of chats, and never come before the host.
+- **`path` has the query with it**, just as it is sent. A request with a body has `"body": {"type": "application/json", "text": "…"}` in the question, 8 KB at most: the phone shows all of it, as it shows the path. So the person sees everything that is sent but the key.
 - An envelope lives 5 minutes, a request up to 12 hours: the service sends the same `ask` again when a phone connects. A phone tells of an id once.
 
 **The answer.** The `vault.release` envelope is for the service's id and has
@@ -451,10 +453,33 @@ Service and phone use [commands](protocol.md#commands) as they are; in the box s
 - **The service checks, in this order**: the envelope's rules; that the signer is the release key of a `phone` in the newest roster it knows; that `req` waits; that vault, item, version and part are those of the request; that the scope is not wider; the time. Then it writes `running` to the disk, **before** anything is done.
 - **A TOTP secret is never released.** For a sign-in later on, the phone sends the code of the moment instead of a key. A personal item is never released to a request of a chat: the phone has no such button.
 - **Two phones answer**: the first answer that arrives counts, the other phone hears `gone`.
-- A wider scope (*these paths, 20 requests, 15 minutes at most*) is chosen on the phone, never proposed as already chosen. `DELETE`, and paths marked in the card, are asked for one by one. The service then keeps the part key in memory until the scope ends, it is locked, or it restarts.
+- A wider scope (20 requests, 15 minutes at most) is chosen on the phone, never proposed as already chosen, and never wider than what was asked for. **It repeats the very same request**, with the same path and body; *these paths* of the first draft is not there. `DELETE`, and paths marked in the card, are asked for one by one. The service then keeps the part key in memory until the scope ends, it is locked, or it restarts.
 
 **Filling in the Mac's browser** (last step) will be a request of its own, `use: "fill"`, from the extension in the person's own browser over another socket. The service does not know which personal items there are: it passes on the page's exact
 address, and the phone looks whether something fits. It stays off while chats run as the person's user.
+
+**The card** of an item that is open to chats, for an API request. The phone writes it and holds the question against it with the same rules as the service. The service takes a card with a field it does not know for no card, as it could be a limit.
+
+| field | |
+|-------|--|
+| `title`, `account` | as the person calls it; a chat asks by the title. `account` may be left out |
+| `part` | the id of the part with the key, of the kind `api`. A key shorter than 8 characters is not used: it could not be found again in an answer |
+| `hosts` | 1–20 names in small letters, no port, no address in numbers |
+| `methods` | 1 or more of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` |
+| `paths` | 1–20. One that ends with `/` stands for all below it, any other for itself alone. The query is not looked at |
+| `header`, `prefix` | where the key goes, `Authorization` and `Bearer ` (with the space) for one. Not a header that says how a request is sent, nor `Cookie`. `prefix` may be left out |
+| `once` | paths that are approved one request at a time; may be left out. Read loosely, as it is a limit: `/v1/pay/` means `/v1/pay`, `/v1/PAY`, what is written with `%`, and all below it too |
+| `fill` | fills it up to a step of 256 bytes |
+
+A path is written in one way only: no `.` or `..` between slashes, no `//`, no `;`, and after `%` nothing that would change where it goes (`/ \ . % ? # ;` or a control character), and no letter, digit, `-`, `_` or `~`: they need no `%`, and behind one the person could not read them.
+
+### What the service's first version does
+
+Kasa 8, 2026-12-29. Beyond what stands here: no redirect is followed, no address in a private network is reached, a chat chooses no header but the body's type, and it gets status, type and up to 200 KB of cleaned text.
+A chat can call itself something else, so after 3 refusals of one item nobody can ask for it for 10 minutes. `vault.settled` says `approved`, `denied` or `expired`. An unlock that was signed before the last lock is refused. A new version of an item ends what was asked or allowed for the old one, and closing it to chats does too; what a phone allowed ends when that phone is taken out. Both hold while a request runs.
+What the chat sent itself is not taken out of the answer: else `[removed]` would tell it whether a guess at the key is right.
+Tried with the real hub, a trial phone and a trial site that sends the key back in many forms. **Not tried**: the installation itself, launchd, a caller that really is another macOS user, a real phone, a real API. Another chat read the code as an attacker would and put right what it found (2026-12-29, `docs/design.md` there).
+**That does not count as the independent review**: nobody independent has reviewed it, and it takes made-up keys only until then.
 
 ### What a chat hears
 
@@ -586,8 +611,8 @@ Decided before: the service is in its own repository, under Apache-2.0; hub, pho
 | Kasa 5 (ATS-82) | the phone's vault and recovery; closing and signing in `Vault.kt`; the keys on real phones | everything but the service |
 | Kasa 6 (ATS-83) | filling in on the phone, taking in a CSV | exact match of address or app |
 | Kasa 7 (ATS-84) | chats as a macOS user of their own | before the service. Built, [off unless turned on](../chats-user.md) |
-| Kasa 8 (ATS-85) | the service, in its own repository | [A chat uses a secret](#a-chat-uses-a-secret); passes the same `vault.json` in Rust |
-| Kasa 9 (ATS-86) | approving on the phone, letting the service in there, the state on the desktop | [Messages](#messages), [States](#states) |
+| Kasa 8 (ATS-85) | the service, in its own repository | [A chat uses a secret](#a-chat-uses-a-secret); passes the same `vault.json` in Rust. Written and [tried with a trial phone](#what-the-services-first-version-does); not installed yet |
+| Kasa 9 (ATS-86) | approving on the phone, letting the service in there, writing the card, the state on the desktop | [Messages](#messages) with the card, [States](#states) |
 | Kasa 10 (ATS-87) | filling in the Mac's browser | `use: "fill"` |
 
 When a part is built, its format moves to [protocol.md](protocol.md) and what stays as a risk to [security.md](security.md); this document keeps the reasons.

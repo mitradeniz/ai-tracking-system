@@ -6,7 +6,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { authoringPrompt, type AuthoringInput } from "@aitrack/core";
 import { HttpError } from "../manager.ts";
-import type { ChatsUser } from "./chats-user.ts";
+import type { ManagerUser } from "./manager-user.ts";
 import { agentPath, claudeHasOption, resolveBinary } from "./env.ts";
 import { buildInvocation, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ProviderId, type RunUsage } from "./providers.ts";
 
@@ -16,7 +16,8 @@ import { buildInvocation, OutputParser, PROVIDER_INFO, writeInvocationFiles, typ
  * but not change it, and answers with the project file as JSON.
  *
  * The manager and the other short jobs start here too. Where a project's chats have a macOS user of their own
- * (docs/chats-user.md), all of them run as that user ("own"): they read what chats wrote. None runs as the person then.
+ * (docs/chats-user.md), all of them run as the manager's user ("own"): they read what chats wrote and decide about it. None
+ * runs as the person then, nor as the chats' user.
  */
 
 export const GENERATOR_PROVIDERS = ["claude", "codex", "antigravity", "gemini", "copilot", "cursor", "deepseek"] as const;
@@ -30,8 +31,8 @@ export interface GenerateRequest {
   binary?: string;
   /** Folder the CLI runs in, usually the repository the project file goes into. */
   cwd: string;
-  /** The macOS user of the chats that work in this folder, when it is one of their own. */
-  own?: ChatsUser;
+  /** The manager's own macOS user, when the chats that work in this folder have one of theirs. */
+  own?: ManagerUser;
   input: AuthoringInput;
 }
 
@@ -71,12 +72,14 @@ export interface PromptRequest {
   effort?: string;
   binary?: string;
   cwd: string;
-  /** Run as this macOS user, the project's chats' own. "orIn": where, when that user cannot open "cwd". */
-  own?: ChatsUser;
+  /** Run as this macOS user, which only reads. It is told where "cwd" is, or the first of "orIn" when it cannot open that. */
+  own?: ManagerUser;
   orIn?: string[];
   prompt: string;
   /** Read-only commands it may run without asking (Claude Code rules, e.g. "Bash(git diff:*)"). */
   readTools?: string[];
+  /** Commands it may not run, whatever else allows them (the same rules). */
+  notTools?: string[];
   /** More folders it may read. */
   addDirs?: string[];
   /** Images that belong to the prompt (their paths are in it): for a CLI that takes them with the prompt (Codex). */
@@ -106,15 +109,17 @@ export class ProjectGenerator {
   async start(req: GenerateRequest): Promise<GenerateJob> {
     if (!GENERATOR_PROVIDERS.includes(req.provider)) throw new HttpError(400, `Unknown CLI "${String(req.provider)}".`);
     let cwd = path.resolve(req.cwd);
+    let nowhere = false;
     if (!existsSync(cwd)) {
       // A folder that does not exist yet (it is created with the project file): nothing to read.
       if (req.input.canReadRepository) throw new HttpError(400, `Folder not found: ${cwd}`);
-      cwd = req.own ? "/tmp" : tmpdir();
+      cwd = tmpdir();
+      nowhere = true;
     } else if (!statSync(cwd).isDirectory()) throw new HttpError(400, `Not a folder: ${cwd}`);
     if (!req.input.plan.trim() && !req.input.canReadRepository) throw new HttpError(400, "Describe the plan first.");
     const prompt = authoringPrompt(req.input);
     if (prompt.length > 400_000) throw new HttpError(400, "The plan is too long; shorten it or split it into milestones.");
-    return this.launch({ ...req, cwd, prompt });
+    return this.launch({ ...req, cwd, prompt, nowhere });
   }
 
   /** Starts a CLI on a prompt, read-only in a folder; see start(). */
@@ -133,9 +138,11 @@ export class ProjectGenerator {
     return this.view(job);
   }
 
-  private async launch(req: PromptRequest): Promise<GenerateJob> {
-    const { prompt, own } = req;
+  /** "nowhere": there is no folder to read. */
+  private async launch(req: PromptRequest & { nowhere?: boolean }): Promise<GenerateJob> {
+    const { own } = req;
     const there = own && (await this.placeAs(own, req));
+    const prompt = `${there?.about ?? ""}${req.prompt}`;
     const cwd = there?.cwd ?? req.cwd;
     const addDirs = there?.addDirs ?? req.addDirs?.filter((d) => existsSync(d)) ?? [];
     const through = own?.through ?? [];
@@ -163,6 +170,10 @@ export class ProjectGenerator {
       const i = invocation.args.indexOf("--permission-mode");
       if (i >= 0) invocation.args[i + 1] = "default";
       invocation.args.push("--disallowedTools", "Write", "Edit", "NotebookEdit");
+      // Skills, commands and agents in the chats' folders would be taken from every folder it may read.
+      // And "git log --output" writes a file: its own settings must not come from what a chat had it write.
+      const refused = [...new Set([...(own ? ["Bash(*--output*)"] : []), ...(req.notTools ?? [])])];
+      invocation.args.push(...refused, ...(own ? ["--setting-sources", "user"] : []));
     }
     const envPath = await agentPath();
     const binary = there ? there.binary : await resolveBinary(req.provider, invocation.command, req.binary, envPath);
@@ -324,18 +335,32 @@ export class ProjectGenerator {
     return this.view(job);
   }
 
-  /** Asked before each start, as what that user has may have changed. What is missing is said, and nothing starts as the person. */
-  private async placeAs(own: ChatsUser, req: PromptRequest): Promise<{ cwd: string; addDirs: string[]; binary: string }> {
+  /**
+   * Asked before each start, as what that user has may have changed. What is missing is said, and nothing starts as somebody else.
+   * It starts in an empty folder and is told where to look: in a folder of the chats, their settings would be its own.
+   */
+  private async placeAs(own: ManagerUser, req: PromptRequest & { nowhere?: boolean }): Promise<{ cwd: string; addDirs: string[]; binary: string; about: string }> {
     const { name, bin } = PROVIDER_INFO[req.provider];
-    if (req.provider === "deepseek") throw new HttpError(400, "DeepSeek Harness cannot run as the chats' own macOS user yet. Choose another CLI, or turn the setting off for this project.");
+    if (req.provider === "deepseek") throw new HttpError(400, "DeepSeek Harness cannot run as the manager's own macOS user yet. Choose another CLI, or turn the setting off for this project.");
     const wanted = req.binary || bin!;
-    const places = [req.cwd, ...(req.orIn ?? [])];
-    const look = await own.look([wanted], [...new Set([...places, ...(req.addDirs ?? [])])]);
-    const cwd = places.find((d) => look.folders[d]);
-    if (!cwd) throw new HttpError(409, own.refuses(req.cwd, null)!);
+    const places = req.nowhere ? [] : [req.cwd, ...(req.orIn ?? [])];
+    const more = req.addDirs ?? [];
+    const look = await own.look([wanted], [...new Set([...places, ...more])]);
+    const at = places.find((d) => look.folders[d]);
+    if (!at && !req.nowhere) throw new HttpError(409, own.refuses(req.cwd, null)!);
     const binary = look.programs[wanted];
-    if (!binary) throw new HttpError(400, `${name} was not found for the chats' own macOS user (${wanted}). Install it and sign in once as that user (docs/chats-user.md).`);
-    return { cwd, addDirs: (req.addDirs ?? []).filter((d) => look.folders[d]), binary };
+    if (!binary) throw new HttpError(400, `${name} was not found for the manager's own macOS user (${wanted}). Install it and sign in once as that user (docs/chats-user.md).`);
+    const shut = more.filter((d) => !look.folders[d]);
+    const about = [
+      ...(at ? [`You are started in an empty folder. The folder this is about, also where it says "this folder" or "your working folder", is ${at}: read there by full paths.`] : []),
+      ...(shut.length ? [`Not open to you, so do not count on having seen what is in them: ${shut.join(", ")}.`] : []),
+    ];
+    return {
+      cwd: await own.desk(),
+      addDirs: [...new Set([...(at ? [at] : []), ...more.filter((d) => look.folders[d])])],
+      binary,
+      about: about.length ? `${about.join("\n")}\n\n` : "",
+    };
   }
 
   get(id: string): GenerateJob {

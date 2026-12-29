@@ -1,8 +1,8 @@
-"""Starts programs as the chats' own macOS user (docs/chats-user.md).
+"""Starts programs as the chats' own macOS user, or as the manager's: a service for each (docs/chats-user.md).
 
 launchd runs this as that user, never as root, and makes its socket: only the person's user can open it. Whoever
 is at the other end is asked for again here. For each caller a process of its own starts one program, passes
-signals on to it, and tells how it ended. It gives nobody more than the chats' user has already.
+signals on to it, and tells how it ended. It gives nobody more than that user has already.
 Python 3.9 and its standard library only. The other side is as-chats.py.
 """
 import ctypes, errno, fcntl, json, os, pwd, select, signal, socket, struct, sys, termios, time
@@ -74,6 +74,9 @@ def environment(given):
         "PATH": ":".join([os.path.join(home, d) for d in (".local/bin", ".npm-global/bin", ".bun/bin", ".volta/bin")]
                          + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]),
     }
+    if temp:
+        # Claude Code would take /tmp, where another user could have made its folder first.
+        env["CLAUDE_CODE_TMPDIR"] = temp
     # What decides who this is stays as it is, whatever is asked for.
     env.update({k: v for k, v in given.items() if k not in env})
     return env
@@ -273,7 +276,7 @@ def main():
     # Only for the tests of the way itself: it then runs as the person, and keeps nothing apart.
     myself = "--myself" in more
     if os.getuid() == 0 or (os.getuid() == person) != myself:
-        sys.exit("This runs as the chats' user: not as root, and not as the person.")
+        sys.exit("This runs as the chats' user or the manager's: not as root, and not as the person.")
     if "--listen" in more:
         listener = socket.socket(socket.AF_UNIX)
         at = more[more.index("--listen") + 1]

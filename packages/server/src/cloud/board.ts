@@ -40,6 +40,7 @@ import {
   type Board,
   type ChatsDoc,
   type CommandAction,
+  type Kept,
   type Marks,
   type PersonAsk,
   type PersonNeed,
@@ -73,6 +74,8 @@ export interface BoardState {
   allow?: readonly CommandAction[];
   /** What was said about the tasks, for the person's other computers (marks.ts). */
   marks?: Marks;
+  /** What the project's manager keeps, for them too (kept.ts). */
+  kept?: Kept;
 }
 
 /** One entry of "waiting", with what it was made from: an answer to its id is about that, and only that. */
@@ -440,6 +443,7 @@ export function chatsDoc(state: BoardState): ChatsDoc {
       }),
     waiting: waiting.map(({ entry: { choices, ...entry } }) => ({ ...entry, ...(choices && !entry.strong && { choices }) })),
     ...(state.marks && { marks: state.marks }),
+    ...(state.kept && { kept: state.kept }),
   };
 }
 

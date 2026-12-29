@@ -83,6 +83,7 @@ import {
   type Answered,
   type AwayWait,
   type ChatsDoc,
+  type Kept,
   type Marks,
   type TakeArgs,
   type TaskCommand,
@@ -97,6 +98,7 @@ import { Computers, type Told } from "./computers.ts";
 import { ContentKeys, HubReader, planKey } from "./content.ts";
 import { HttpError } from "../manager.ts";
 import { DEFAULT_HERE, readHere, type Here } from "./here.ts";
+import { cleanKept } from "./kept.ts";
 import { cleanMarks } from "./marks.ts";
 import { Offers, takenUntil, wait as soon, type Shop } from "./offers.ts";
 import type { Elsewhere } from "./open-project.ts";
@@ -249,6 +251,8 @@ export interface NodeActions {
   chats?(key: string, allow: readonly CommandAction[]): ChatsDoc | null;
   /** Takes what another computer says was said about the tasks (marks.ts). Left out: only this computer's own counts here. */
   marks?(key: string, marks: Marks): Promise<unknown>;
+  /** Takes what another computer says the project's manager keeps (kept.ts), in the same way. */
+  kept?(key: string, kept: Kept): Promise<unknown>;
   /** Puts what other computers did into the project's log, beside what happened here. Left out: it is not asked for. */
   others?(key: string, events: TrackEvent[]): Promise<unknown>;
   /** The projects' plan files, which the computers share. Left out: they are not shared. */
@@ -2261,11 +2265,15 @@ export class CloudNode {
     }
   }
 
-  /** Reads one computer's document: what its chats ask and watch, and what was said about the tasks, which counts here from now on. */
+  /** Reads one computer's document: what its chats ask and watch, and what was said about the tasks and what the manager keeps, which count here from now on. */
   private async takeChats(hubId: string, kid: string): Promise<boolean> {
     const some = await this.asks!.take(hubId, kid);
-    const marks = this.asks!.of(hubId).get(kid)?.marks;
-    if (marks && this.actions.marks) for (const p of this.projects().own) if (p.hubId === hubId) await this.actions.marks(p.key, cleanMarks(marks));
+    const { marks, kept } = this.asks!.of(hubId).get(kid) ?? {};
+    for (const p of this.projects().own) {
+      if (p.hubId !== hubId) continue;
+      if (marks) await this.actions.marks?.(p.key, cleanMarks(marks));
+      if (kept) await this.actions.kept?.(p.key, cleanKept(kept));
+    }
     return some;
   }
 

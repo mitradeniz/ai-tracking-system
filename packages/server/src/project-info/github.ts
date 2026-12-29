@@ -11,7 +11,7 @@ import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 import { PROJECT_INFO_LIMITS as L, type BranchRuns, type ProjectInfo, type RunResult, type RunsProblem } from "@aitrack/core";
-import type { AskedAs } from "../runners/chats-user.ts";
+import { fewVariables, type AskedAs } from "../runners/chats-user.ts";
 import { which } from "../runners/env.ts";
 import { line } from "./text.ts";
 
@@ -26,6 +26,8 @@ export interface Programs {
   as?: AskedAs;
   signal: AbortSignal;
   timeout?: number;
+  /** The most it may say, in bytes. */
+  most?: number;
 }
 
 export interface Said {
@@ -45,12 +47,12 @@ function environment(searchPath: string): NodeJS.ProcessEnv {
 }
 
 /** Runs a program without a shell and reads what it says. "more": added to its environment, which other users cannot see, as they can its arguments. */
-export function ask(program: string, args: string[], cwd: string, { path: searchPath, signal, timeout = 15_000, as }: Programs, more: Record<string, string> = {}): Promise<Said> {
+export function ask(program: string, args: string[], cwd: string, { path: searchPath, signal, timeout = 15_000, most = 2 * 1024 * 1024, as }: Programs, more: Record<string, string> = {}): Promise<Said> {
   const there = as?.chats.asking(program, args, cwd, { ...QUIETLY, ...more });
   // as-chats passes a few variables on by itself: it gets no others to begin with.
-  const env = there ? Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:PATH|LANG|LC_\w+)$/.test(k))) : { ...environment(searchPath), ...more };
+  const env = there ? fewVariables() : { ...environment(searchPath), ...more };
   return new Promise((resolve) => {
-    const child = execFile(there?.file ?? program, there?.args ?? args, { cwd: there ? "/" : cwd, timeout, signal, killSignal: "SIGKILL", maxBuffer: 2 * 1024 * 1024, encoding: "utf8", env, windowsHide: true }, (error, out, err) =>
+    const child = execFile(there?.file ?? program, there?.args ?? args, { cwd: there ? "/" : cwd, timeout, signal, killSignal: "SIGKILL", maxBuffer: most, encoding: "utf8", env, windowsHide: true }, (error, out, err) =>
       resolve({ ok: !error, out, err, code: error?.code ?? undefined }),
     );
     // It may be over before it read anything.

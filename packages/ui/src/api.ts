@@ -236,11 +236,15 @@ export interface ManagerState {
   approvals?: ManagerApproval[];
   unseen?: number;
   /** What it keeps across its looks (the person's decisions and rules, facts), oldest first. */
-  notes?: Array<{ text: string; at: string; from: "manager" | "person" }>;
+  notes?: Array<{ text: string; at: string; from: "manager" | "person"; /** Only this computer's. */ here?: boolean; /** It came from another computer. */ there?: boolean }>;
+  /** The person's other computers are told of the notes and of what it left. */
+  shares?: boolean;
   /** What the person changed in the settings lately, newest first. */
   changes?: SettingsChange[];
   /** Tasks it left for the person that still wait as it left them, with what it wrote. */
-  left?: Array<{ task: string; message: string }>;
+  left?: Array<{ task: string; message: string; there?: boolean }>;
+  /** What its last look left that is about no task, when that look was on another computer. */
+  leftThere?: string[];
   /** The look going on now. */
   live?: ManagerLive;
   /** Messages it has not read yet, oldest first. */
@@ -969,7 +973,8 @@ export const api = {
   },
   checkWithManager: (key: string, task: string) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/check`, { task }),
   stopManagerLook: (key: string, then: AfterStop = "leave") => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/stop`, { then }),
-  addManagerNote: (key: string, text: string) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/notes`, { text }),
+  addManagerNote: (key: string, text: string, here?: boolean) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/notes`, { text, here }),
+  placeManagerNote: (key: string, text: string, here: boolean) => request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/notes/place`, { text, here }),
   removeManagerNotes: (key: string, texts: string[] | "all") =>
     request<ManagerState>("POST", `/api/projects/${enc(key)}/manager/notes/remove`, texts === "all" ? { all: true } : { texts }),
   approvalsSeen: (key: string, tasks?: string[]) =>

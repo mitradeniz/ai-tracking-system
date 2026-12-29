@@ -67,6 +67,14 @@ export function gitCommonDir(dir: string): string | null {
   return files && real(path.resolve(own, files)) === real(dir) && isDir(own) ? own : null;
 }
 
+/** The git folder of a checkout alone (its HEAD and its index), and the one it shares; null when they do not name each other. */
+export function gitFolders(root: string): { own: string; common: string } | null {
+  const at = real(path.join(root, ".git"));
+  if (at && isDir(at)) return { own: at, common: at };
+  const [own, common] = [namedBy(root), gitCommonDir(root)];
+  return own && common ? { own, common } : null;
+}
+
 /** What a chat needs to write in a repository's git folder, outside its own folder, to commit there. */
 export interface GitWrites {
   /** Folders to write in, with all that is in them. */

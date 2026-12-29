@@ -91,7 +91,7 @@ computer's code; so does `aitrack cloud status`.
 - **A program that runs as the same user and wants the keys.** It can ask the system for them exactly as
   the app does, `security find-generic-password -w`, and macOS shows no question while the Keychain is
   unlocked, which it is while the person is logged in. A chat with full access is such a program. Against
-  it this is a step more, not a wall. The wall is a [separate macOS user for the chats](../chats-user.md), and for the manager with them: built, off unless turned on, and not tried yet with a real second user on a Mac.
+  it this is a step more, not a wall. The wall is a [separate macOS user for the chats](../chats-user.md), and another for the manager: built, off unless turned on, and not tried yet with real users on a Mac.
 - Somebody at the unlocked Mac, an administrator, malware.
 - What was copied before the move. The old file is removed, not overwritten, and older backups (Time
   Machine) still hold it. If that matters: revoke this computer from another device, delete
@@ -467,6 +467,24 @@ The computers tell each other which tasks are held back, with the person, put fi
   mark away makes the manager there take those words like others of the person, which such a computer could write itself.
 - **Nothing else goes along**: entries are named field by field, with a limit for each, and notes are cleaned. `cloud-marks.test.ts` looks for settings, folders and conversations in the document.
 
+## What the manager keeps
+
+The computers also tell each other the manager's standing notes and what it left for the person ([protocol](protocol.md#what-the-manager-keeps)), in the same document, with the same signature and the
+same key. This is more than a mark: a note is free text, and a manager on another computer, perhaps with more rights, goes by it.
+
+- **A note gives no right.** What a manager may do is set on the computer it runs on, and the app checks each action against that and against the key of the message, never against a note. `cloud-kept.test.ts` has a note
+  that says the manager may approve, merge and grant, and a manager that tries it on the other computer: all of it is refused, and nothing in the settings changes.
+- **Within its rights a note does count.** A manager that has *Full authority* on its computer may do on the strength of a note from another one what it may do anyway. So whoever took over one of the computers can steer the manager of the
+  others, by a rule or by what was "left for the person", which keeps a task from being looked at. Such a computer could already change the plan and write in the chats' name; still, this goes further, as it works on a computer
+  with more rights than its own. The app shows the person every note, and the prompt says which came from elsewhere and that none is a reason for a right. A model can be talked round all the same: what must not happen belongs into the settings, not into a note.
+- **Words from a phone without the fingerprint keep their mark** wherever they go: `by: "phone"` on a note, `everyday` on what was left. The manager on another computer does not take it off by writing the same words itself, only the person does. A
+  computer that was taken over could leave the mark out, as it could write the person's words itself.
+- **A secret, a folder or an address of this computer** in a note keeps the whole note there; it is not told with a gap in it. This goes by patterns ([words](../../packages/server/src/cloud/words.ts)): a secret that looks like a common word is told, closed for the hub, to the person's other
+  computers. A note's `id` is a hash of its words, inside the closed document, and is made only for notes that are told.
+- **What was taken away leaves only its `id` and number.** A computer that is off keeps the words until it is on again.
+- **A device that is not trusted any more** is not heard from then on; the notes it told stay, and the person can take them away on any computer. After a computer was lost, look through them.
+- **The hub** can hold back or repeat a document, as with the marks: an older one changes nothing.
+
 ## Changing a chat's access from the phone
 
 `access.set` ([protocol](protocol.md#a-chats-access)) is done by the computer, but no computer takes it by itself: the person names it in `policy.json`.
@@ -546,9 +564,10 @@ The last six stay: they run only while we build, on our own files, and are not i
   and a computer that has the project open sends it again.
 - **When the only computer is lost** and no phone has a strong key, nobody can let a new computer in: start the hub
   with an empty data folder (it makes a new setup code) and pair the devices again. What the hub had were copies.
-- **A try of the chats' own macOS user with a real second user on a Mac** ([the design](../chats-user.md)). Where it is turned on, the chats, the manager, the short jobs, and git and gh run
-  as that user, and none falls back to the person. The manager shares it with the chats, so a chat could decide what the manager answers
-  ([what stays open](../chats-user.md#what-stays-open)); a user of the manager's own is not made.
+- **A try of the chats' and the manager's own macOS users on a real Mac** ([the design](../chats-user.md)). Where it is turned on, the chats, and git and gh for the app, run
+  as one user, the manager and the short jobs as another, and none falls back to the person or to the other. A chat can write neither the manager's program and settings
+  nor what it is given; the manager may read the chats' folders and not change them, and gets their commits as data, without their git settings. Tried with three real users
+  in a container. What a chat writes can still mislead the manager, which reads it ([what stays open](../chats-user.md#what-stays-open)).
 - **A computer-side limit on folders.** (There is one on [access](protocol.md#the-limit-of-a-computer) for what other devices start or set.)
 - **Pinning base images by digest** in `hub/Dockerfile` and `deploy/compose.yaml`.
 - **What the trial left open** ([the trial](trial.md#what-it-found-2026-12-23)), with the audit of all packages.

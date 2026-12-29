@@ -264,6 +264,8 @@ describe.skipIf(!go)("what a chat prepared, over the hub", () => {
     open.push(() => hub.stop(), () => way.stop(), () => studio.app?.close(), () => mini.app?.close());
     await start(studio, ["own", "shop"]);
     await start(mini, ["own"]);
+    // Connected is not yet that: a backup that asks the hub before the first one has taken the project sees nobody, and goes on as if it were alone until it asks again.
+    await until(() => mini.app.cloud!.leadOf(keyOf(mini, "own")).holder === studio.kid, STUCK);
     for (const c of [studio, mini]) await c.app.runs.store.setChat(keyOf(c, "own"), "a", { ...DEFAULT_RUNNER, provider: "claude" });
   }, 120_000);
   afterEach(async () => {
@@ -276,7 +278,7 @@ describe.skipIf(!go)("what a chat prepared, over the hub", () => {
     await call(mini, "POST", "/allow", { key: keyOf(mini, "own"), allow: true });
     await ask(mini, "dispatch", "--project", "own", "--auto", "on", "--why", "so that nobody waits");
     // This computer does not manage the project: the board comes from the other one.
-    expect(mini.app.cloud!.leadOf(keyOf(mini, "own")).here).toBe(false);
+    expect(mini.app.cloud!.leadOf(keyOf(mini, "own"))).toMatchObject({ here: false, holder: studio.kid });
     const [r] = await comes(mini, "own", 1);
     expect(r).toMatchObject({ action: "dispatch", auto: "on", by: { chat: "a", name: "Quiet harbour", project: "Project own" }, why: "so that nobody waits", can: ["request.decide"] });
     expect(await seen(studio, "own")).toBeNull();
