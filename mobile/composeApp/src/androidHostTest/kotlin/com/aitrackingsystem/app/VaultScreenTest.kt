@@ -28,13 +28,18 @@ import com.aitrackingsystem.shared.Envelope
 import com.aitrackingsystem.shared.EnvelopeSigner
 import com.aitrackingsystem.shared.FakeVaultHub
 import com.aitrackingsystem.shared.FakeVaultService
+import com.aitrackingsystem.shared.FillPlace
+import com.aitrackingsystem.shared.Filled
 import com.aitrackingsystem.shared.Hub
 import com.aitrackingsystem.shared.JcaCrypto
 import com.aitrackingsystem.shared.KeyGone
 import com.aitrackingsystem.shared.LooseKey
+import com.aitrackingsystem.shared.NoticeException
 import com.aitrackingsystem.shared.Protocol
+import com.aitrackingsystem.shared.Say
 import com.aitrackingsystem.shared.Sealer
 import com.aitrackingsystem.shared.SecretKind
+import com.aitrackingsystem.shared.TakenIn
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.VaultAble
 import com.aitrackingsystem.shared.VaultDraft
@@ -49,6 +54,7 @@ import com.aitrackingsystem.shared.deviceCode
 import com.aitrackingsystem.shared.deviceId
 import com.aitrackingsystem.shared.jwkOf
 import com.aitrackingsystem.shared.nowMillis
+import com.aitrackingsystem.shared.readCsv
 import com.aitrackingsystem.shared.recordPayload
 import com.aitrackingsystem.shared.signatureText
 import java.io.File
@@ -106,12 +112,17 @@ class VaultScreenTest {
     }, Loose), Sealer(Loose, deviceId(day)), hub)
     private var signs: LooseKey? = Loose.looseKey()
     private var able = VaultAble.Ready
+    /** How many more signatures the person says yes to; null: to all. */
+    @Volatile private var signsLeft: Int? = null
+    /** The person does not say yes. */
+    @Volatile private var declines = false
     private val pages = VaultPages()
 
     private val model by lazy {
         VaultModel(Loose, day, object : VaultSigner {
             override val vaultJwk get() = signs?.let { jwkOf(it.publicX963) }
             override suspend fun vaultRecord(typ: String, body: JsonObject, now: Long, what: Confirm): Envelope {
+                signsLeft?.let { if (it == 0) throw NoticeException(Say.NotConfirmed) else signsLeft = it - 1 }
                 val payload = recordPayload(typ, body, now)
                 return Envelope(kid = deviceId(vaultJwk!!), payload = payload, sig = signatureText(Loose.looseSign(signs!!.half, (Protocol.RECORD_CONTEXT + payload).encodeToByteArray())))
             }
@@ -128,7 +139,7 @@ class VaultScreenTest {
             override fun openX963() = open?.publicX963
             override fun releaseX963() = release?.publicX963
             override fun make() { open = Loose.looseKey(); release = Loose.looseKey() }
-            override suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray = Loose.looseAgree((open ?: throw KeyGone()).half, peerX963)
+            override suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray = if (declines) throw NoticeException(Say.NotConfirmed) else Loose.looseAgree((open ?: throw KeyGone()).half, peerX963)
             override suspend fun release(peerX963: ByteArray, what: Confirm, payload: (ByteArray) -> ByteArray): ByteArray = FakeVaultService.release(Loose, open ?: throw KeyGone(), release!!, peerX963, payload)
             override fun forget() { open = null; release = null }
         }, object : VaultFiles {
@@ -146,8 +157,10 @@ class VaultScreenTest {
     fun end() = runBlocking { model.close() }
 
     private var left = false
+    /** What the phone can do about filling in; null, as on an iPhone. */
+    private var filler: Filler? = null
     private fun screen(look: Look = Look.Holo, large: Boolean = false) = Screen(look) {
-        val here = @Composable { VaultScreen(model, pages, UiState(stage = UiState.Stage.Ready), {}) { left = true } }
+        val here = @Composable { VaultScreen(model, pages, UiState(stage = UiState.Stage.Ready), {}, filler) { left = true } }
         val c = Look.current.colors
         CompositionLocalProvider(LocalContentColor provides c.text, LocalTextStyle provides LocalTextStyle.current.copy(fontSize = 15.sp, lineHeight = 1.4.em)) {
             Box(Modifier.fillMaxSize().background(c.bg)) { if (large) Large(here) else here() }
@@ -409,7 +422,7 @@ class VaultScreenTest {
             val s = screen(look, large)
             fun page(p: VaultPages.Page, name: String) {
                 pages.page = p
-                pages.item = if (p == VaultPages.Page.List || p == VaultPages.Page.About) null else model.view.value.items.first { it.text.title == "Example shop" }.item
+                pages.item = if (p == VaultPages.Page.List || p == VaultPages.Page.About || p == VaultPages.Page.Take) null else model.view.value.items.first { it.text.title == "Example shop" }.item
                 pages.form = if (p == VaultPages.Page.Form) VaultForm(model.view.value.items.first { it.item == pages.item }) else null
                 var frames = 0
                 s.waitFor(name) { ++frames > 10 }
@@ -420,7 +433,134 @@ class VaultScreenTest {
             page(VaultPages.Page.Item, "item")
             page(VaultPages.Page.Form, "form")
             page(VaultPages.Page.About, "about")
+            page(VaultPages.Page.Take, "take")
+            pages.take = readCsv(table.encodeToByteArray())
+            page(VaultPages.Page.Take, "take-look")
+            pages.forgetTake()
+            pages.taken = TakenIn(2, listOf("A very long note"))
+            page(VaultPages.Page.Take, "take-done")
+            pages.taken = null
+            page(VaultPages.Page.Fills, "fills-iphone")
         }
+        // The same on a phone that fills in: the page, and the apps of an item.
+        for (on in listOf(false, true)) {
+            filler = Filler(on, {}) { listOf(SHOP_APP) }
+            val s = screen(Look.Holo, true)
+            for (p in listOf(VaultPages.Page.Fills, VaultPages.Page.Form)) {
+                pages.page = p
+                pages.item = if (p == VaultPages.Page.Form) model.view.value.items.first { it.text.title == "Example shop" }.item else null
+                pages.form = if (p == VaultPages.Page.Form) VaultForm(model.view.value.items.first { it.item == pages.item }).apply { apps += SHOP_APP.id } else null
+                var frames = 0
+                s.waitFor("$p") { ++frames > 10 }
+                s.fits(390)
+                s.shot("$p-$on-${java.util.Locale.getDefault().language}")
+            }
+        }
+    }
+
+    @Test
+    fun aFileThatWasStoppedHalfwayGoesOnWhereItStopped() {
+        ready()
+        val before = model.view.value.count
+        pages.page = VaultPages.Page.Take
+        pages.take = readCsv(("name,password,PIN\n" + (1..120).joinToString("") { "Item $it,made-up-$it,${if (it == 7) "1" else ""}\n" }).encodeToByteArray())
+        pages.takeLost = pages.take!!.lost
+        val s = screen()
+        s.await("Found in the file: 120")
+        assertTrue("Columns of the file that are not taken in: PIN. Look at them before you delete the file." in s.texts())
+        signsLeft = 1
+        s.touch("Take them in")
+        s.await("Found in the file: 20")
+        assertEquals(before + 100, model.view.value.count)
+        signsLeft = null
+        s.touch("Take them in")
+        s.await("Taken into the vault: 120")
+        assertTrue(s.texts().any { "PIN" in it }, "said again where the file is to be deleted")
+        assertEquals(before + 120, model.view.value.count)
+    }
+
+    // --- filling in ------------------------------------------------------------------------------
+
+    private val SHOP_APP = AppHere("Example shop's app", "android://${"A".repeat(86)}@com.example.shop")
+    private val shop = FillPlace.Site("shop.example.com", "com.android.chrome")
+    private var given: Filled? = null
+    private var closed = false
+
+    /** The page over another app's form, with the vault locked as it always is then. */
+    private fun filling(place: FillPlace, password: Boolean = true): Screen {
+        model.lock()
+        given = null
+        closed = false
+        return Screen(Look.Holo) { FillScreen(model, place, password) { given = it; closed = true } }
+    }
+
+    @Test
+    fun aFormGetsWhatIsForExactlyItsPlace() {
+        ready()
+        filling(shop).waitFor("filled in, as there is only one") { closed }
+        assertEquals("me@example.com" to SECRET, given!!.account to given!!.password)
+
+        // The first step of two asks for no secret, and gets none.
+        filling(shop, password = false).waitFor("the account") { closed }
+        assertEquals("me@example.com" to null, given!!.account to given!!.password)
+
+        for (other in listOf(FillPlace.Site("www.shop.example.com", "com.android.chrome"), FillPlace.App("com.example.shop", setOf(SHOP_APP.id)))) {
+            val s = filling(other)
+            s.await("There is nothing in the vault for exactly this place, so nothing is filled in.")
+            assertFalse(s.texts().any { "Example shop" in it || "A second one" in it }, "nothing else of the vault is offered: ${s.texts()}")
+            assertFalse(closed)
+            s.shot("fill-nothing-${other.name}")
+            s.touch("Close, fill nothing in")
+            s.waitFor("closed") { closed }
+            assertEquals(null, given)
+        }
+    }
+
+    @Test
+    fun ofSeveralThePersonPicksAndANoFillsInNothing() {
+        ready()
+        runBlocking { assertTrue(model.save(VaultDraft(null, null, "Shop, for work", "work@example.com", listOf("https://shop.example.com/login"), emptyList(), mapOf(SecretKind.Password to VaultSecret("made-up-2"))))) }
+        val s = filling(shop)
+        s.await("Shop, for work")
+        assertTrue("Example shop" in s.texts() && "A second one" !in s.texts())
+        assertFalse(closed, "nobody chose yet")
+        s.shot("fill-several")
+        declines = true
+        s.touchFirst("Shop, for work")
+        s.waitFor("the no") { !model.view.value.busy }
+        assertFalse(closed)
+        declines = false
+        s.touchFirst("Shop, for work")
+        s.waitFor("filled in") { closed }
+        assertEquals("work@example.com" to "made-up-2", given!!.account to given!!.password)
+
+        // A no to the vault itself shows nothing of it.
+        declines = true
+        val t = filling(shop)
+        t.await("Unlock")
+        assertFalse(t.texts().any { "Shop" in it || "@" in it })
+        assertFalse(closed)
+    }
+
+    @Test
+    fun theAppsOfAnItemArePickedFromThePhone() {
+        ready()
+        filler = Filler(true, {}) { listOf(SHOP_APP, AppHere("Example shop's app", "android://${"B".repeat(86)}@com.example.shopp")) }
+        val s = screen()
+        s.await("Example shop")
+        s.touch("Example shop")
+        s.await("Edit")
+        s.touch("Edit")
+        s.await("Add an app")
+        s.touch("Add an app")
+        // Two that call themselves the same: the package says which is which.
+        s.await("com.example.shopp")
+        s.touchFirst("com.example.shop")
+        s.waitFor("picked") { pages.form?.apps == listOf(SHOP_APP.id) }
+        s.touch("Save")
+        s.waitFor("saved") { model.view.value.items.any { it.text.apps == listOf(SHOP_APP.id) } }
+        filling(FillPlace.App("com.example.shop", setOf(SHOP_APP.id))).waitFor("filled in") { closed }
+        assertEquals(SECRET, given!!.password)
     }
 
     // --- chats ---------------------------------------------------------------------------------
@@ -448,6 +588,50 @@ class VaultScreenTest {
     }
 
     /** Address and action first, what the chat says of itself apart from them and after them, and no account while the vault is locked. */
+    private val table = "name,url,username,password,note\n" +
+        "Example shop,https://shop.example.com/login,me@example.com,made-up-11,\nMail,https://mail.example.com,me,made-up-12,\nWiki,https://wiki.example.com,me,made-up-13,\nnothing,,,,\n"
+
+    @Test
+    fun aFileIsTakenInAndThePersonIsToldToDeleteIt() {
+        ready()
+        val s = screen()
+        s.await("Take in passwords from a file")
+        s.touch("Take in passwords from a file")
+        s.await("This file has all your passwords in clear")
+        s.shot("take")
+        // Choosing the file locks the vault: what was read waits for it to be opened.
+        model.lock()
+        pages.take = readCsv(table.encodeToByteArray())
+        s.await("The file was read. Unlock the vault to see what is in it.")
+        assertFalse(s.texts().any { "Mail" in it })
+        s.touch("Unlock")
+        s.await("Found in the file: 3")
+        s.waitFor("what is left out") { s.texts().any { it.startsWith("Lines without a password") && "1" in it } && s.texts().any { it.startsWith("Already in the vault") && "1" in it } }
+        assertTrue("Mail" in s.texts() && "Example shop" !in s.texts())
+        assertFalse(s.texts().any { "made-up-1" in it }, "no password is shown")
+        s.shot("take-look")
+        s.touch("Take them in")
+        s.await("Now delete the file")
+        assertTrue("Taken into the vault: 2" in s.texts())
+        assertEquals(null, pages.take)
+        s.shot("take-done")
+        s.touch("To the vault")
+        s.await("Wiki")
+
+        // Once it was looked at, it does not wait behind the lock.
+        s.touch("Take in passwords from a file")
+        s.await("Choose the CSV file")
+        pages.take = readCsv(table.encodeToByteArray())
+        s.await("Found in the file: 3")
+        s.waitFor("nothing new") { SemanticsProperties.Disabled in s.button("Take them in").config }
+        s.touch("Take these in as well, as items of their own")
+        s.waitFor("all of them") { SemanticsProperties.Disabled !in s.button("Take them in").config }
+        s.touch("Lock")
+        s.await("Choose the CSV file")
+        assertEquals(null, pages.take)
+        assertFalse(pages.takeAll)
+    }
+
     @Test
     fun aRequestIsShownWholeAndApprovedOnlyWithTheVaultOpen() {
         withService()

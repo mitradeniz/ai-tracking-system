@@ -155,9 +155,29 @@ data class VaultSecret(val secret: String, val digits: Int = 6, val period: Int 
 
 /**
  * An item as the person wants it. "item", "ver": what it is a change of; null: a new one. "secrets" has only the kinds that change;
- * null: that one goes.
+ * null: that one goes. "apps": which apps on Android it is for ([appIn]); null: as they are.
  */
-data class VaultDraft(val item: String?, val ver: String?, val title: String, val account: String, val sites: List<String>, val tags: List<String>, val secrets: Map<SecretKind, VaultSecret?>)
+data class VaultDraft(val item: String?, val ver: String?, val title: String, val account: String, val sites: List<String>, val tags: List<String>, val secrets: Map<SecretKind, VaultSecret?>, val apps: List<String>? = null)
+
+/** What became of many that were taken in at once: together they are the first ones of what was given. "tooLong": the names of those that are more than an item holds; they are not in. */
+data class TakenIn(val taken: Int, val tooLong: List<String>) {
+    /** How many of what was given are done with. */
+    val done: Int get() = taken + tooLong.size
+    operator fun plus(more: TakenIn) = TakenIn(taken + more.taken, tooLong + more.tooLong)
+}
+
+/** The name of the site in an address, without its port; null: there is none. */
+fun hostIn(site: String): String? = SITE.matchEntire(site.trim())?.groupValues?.get(1)?.lowercase()
+private val SITE = Regex("https?://(?:[^/?#@\\\\]*@)?([A-Za-z0-9.-]+)(?::[0-9]*)?(?:[/?#].*)?", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
+/**
+ * An app on Android, as an item names it: "android://<SHA-512 of the certificate it is signed with, base64url>@<its package>". Google's
+ * password manager writes the same, so what comes from there fits. Null: it is none. Written in one way, so that two can be compared.
+ */
+fun appIn(text: String): String? = APP.matchEntire(text.trim())?.let { m -> "android://${m.groupValues[1]}@${m.groupValues[2]}" }
+private val APP = Regex("android://([A-Za-z0-9_-]{86})(?:==)?@([A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+)/?")
+
+fun packageIn(app: String): String = app.substringAfterLast('@')
 
 /**
  * One of the bodies that count for an item. "parts": the kinds of its secrets with the id of each. "by": who wrote it. "open": the service

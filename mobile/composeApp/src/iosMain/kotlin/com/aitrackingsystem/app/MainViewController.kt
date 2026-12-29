@@ -72,6 +72,8 @@ class Tracker(private val keys: PhoneKeys) {
         // The keys may have been out of reach when the app was started, before the phone was unlocked.
         if (on && now == null) now = newModel()?.let { it to Drafts() }
         now?.first?.foreground(on)
+        // The screen, which would do it, is not drawn any more.
+        if (!on) now?.second?.vault?.locked()
     }
 
     private fun secrets(): Boolean {

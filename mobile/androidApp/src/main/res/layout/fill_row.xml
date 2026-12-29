@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the system shows under a field of another app: the app's own words only, nothing of the vault. -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/fill_row_text"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@android:color/black"
+    android:drawableStart="@drawable/ic_notice"
+    android:drawablePadding="12dp"
+    android:gravity="center_vertical"
+    android:minHeight="48dp"
+    android:paddingHorizontal="16dp"
+    android:paddingVertical="8dp"
+    android:textColor="@android:color/white"
+    android:textSize="15sp" />

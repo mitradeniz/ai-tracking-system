@@ -71,8 +71,14 @@ enum class VaultStep {
     /** Opens one secret: to show it, or to keep the password that a new one takes the place of. */
     Show, Keep,
 
+    /** Opens one password for the form of a page or an app. */
+    Fill,
+
     /** Signs a change: an item as it is from now on, one that is deleted, or which of two that were changed at once counts. */
     Save, Delete, Choose,
+
+    /** Signs many new items at once, from the file of another password manager. */
+    TakeIn,
 
     /** The item with which the recovery kit is tried, and that the kit opened it. */
     Trial, Tried,

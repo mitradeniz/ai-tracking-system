@@ -5,8 +5,10 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.aitrackingsystem.shared.ChatRules
+import com.aitrackingsystem.shared.CsvFile
 import com.aitrackingsystem.shared.PasswordRule
 import com.aitrackingsystem.shared.SecretKind
+import com.aitrackingsystem.shared.TakenIn
 import com.aitrackingsystem.shared.Totp
 import com.aitrackingsystem.shared.VaultDraft
 import com.aitrackingsystem.shared.VaultEntry
@@ -18,7 +20,7 @@ import com.aitrackingsystem.shared.VaultSecret
  * whoever fetches a password from another app comes back to what they had begun.
  */
 class VaultPages {
-    enum class Page { List, Item, Form, About, Kit, Chats, Rules }
+    enum class Page { List, Item, Form, About, Kit, Chats, Rules, Take, Fills }
 
     var page by mutableStateOf(Page.List)
     var item by mutableStateOf<String?>(null)
@@ -32,10 +34,24 @@ class VaultPages {
     /** The page of a kit that was opened, and its words as they are typed. */
     var kitText by mutableStateOf<String?>(null)
     var kitWords by mutableStateOf("")
+
+    /** What was read from the file of another password manager, all its passwords in clear; and what became of it. */
+    var take by mutableStateOf<CsvFile?>(null)
+    var taken by mutableStateOf<TakenIn?>(null)
+
+    /** What is in already of a file that was stopped halfway, and the columns of the file that are not taken in. */
+    var takenSoFar = TakenIn(0, emptyList())
+    var takeLost by mutableStateOf<List<String>>(emptyList())
+
+    /** Also those that the vault seems to have already. */
+    var takeAll by mutableStateOf(false)
+
+    /** The person had it before them, with the vault open. */
+    var takeSeen = false
     private var touchedAt = 0L
 
     /** Whether there is something here that must not stay for long. */
-    val holds: Boolean get() = form != null || kitText != null || kitWords.isNotEmpty()
+    val holds: Boolean get() = form != null || take != null || kitText != null || kitWords.isNotEmpty()
 
     fun touched(now: Long) {
         touchedAt = now
@@ -53,7 +69,23 @@ class VaultPages {
         rules = null
         typed = ""
         code = ""
+        taken = null
+        takeLost = emptyList()
+        forgetTake()
         forgetKit()
+    }
+
+    /** The vault was locked. A whole file of passwords does not wait behind the lock; choosing the file locks it too, and that one stays. */
+    fun locked() {
+        typed = ""
+        if (takeSeen) forgetTake()
+    }
+
+    fun forgetTake() {
+        take = null
+        takeAll = false
+        takeSeen = false
+        takenSoFar = TakenIn(0, emptyList())
     }
 
     fun forgetKit() {
@@ -103,6 +135,10 @@ class VaultForm(val entry: VaultEntry?) {
     var account by mutableStateOf(side?.text?.account.orEmpty())
     var sites by mutableStateOf(side?.text?.sites.orEmpty().joinToString(" "))
     var tags by mutableStateOf(side?.text?.tags.orEmpty().joinToString(", "))
+    var apps by mutableStateOf(side?.text?.apps.orEmpty())
+
+    /** Typed to find an app to add. */
+    var appSought by mutableStateOf("")
     val secrets = mutableStateMapOf<SecretKind, String?>()
     var rule by mutableStateOf(PasswordRule())
 
@@ -124,7 +160,7 @@ class VaultForm(val entry: VaultEntry?) {
             }
         }
         // An empty field of a secret that is there means that it stays; only "remove" takes it away.
-        return VaultDraft(entry?.item, side?.ver, title, account, sites.split(Regex("[\\s,]+")).filter { it.isNotEmpty() }.map(::site), tags.split(',').map { it.trim() }.filter { it.isNotEmpty() }, changed.filterNot { (k, s) -> s == null && secrets[k] != null })
+        return VaultDraft(entry?.item, side?.ver, title, account, sites.split(Regex("[\\s,]+")).filter { it.isNotEmpty() }.map(::site), tags.split(',').map { it.trim() }.filter { it.isNotEmpty() }, changed.filterNot { (k, s) -> s == null && secrets[k] != null }, apps)
     }
 
     /** "shop.example.com" as an address. */

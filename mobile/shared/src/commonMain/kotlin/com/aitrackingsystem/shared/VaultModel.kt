@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -460,6 +461,22 @@ class VaultModel(
         true
     } ?: false
 
+    /**
+     * What goes into a form at this place, after the person's yes: it stands in no view. Null: it is not for exactly this place, was changed
+     * meanwhile, or the person said no. Without "password" only the account is asked for, and opening the vault was the question.
+     */
+    suspend fun fill(item: String, ver: String, place: FillPlace, password: Boolean): Filled? = doing {
+        val u = ensureOpen()
+        val e = book.counting(item).singleOrNull()?.takeIf { it.ver == ver && item != note.trial } ?: throw NoticeException(Say.VaultChanged)
+        val text = titleOf(e.ver, u)
+        if (!text.isFor(place)) throw NoticeException(Say.VaultChanged)
+        if (!password) return@doing Filled(text.account, null)
+        val p = part(item, ver, SecretKind.Password)
+        val key = partKey(item, p, Confirm.Vault(VaultStep.Fill, text.title, where = place.name))
+        still(u)
+        Filled(text.account, secret(item, p, key).secret)
+    }
+
     fun hideShown() = _view.update { it.copy(shown = null) }
 
     private fun part(item: String, ver: String, kind: SecretKind): VaultPart =
@@ -557,12 +574,53 @@ class VaultModel(
         // It stays open to chats for whom it was, by the same rules, and only while it has a key for them.
         val services = old?.let(::cards).orEmpty().map { book.newest.member(it.to)!! }
         val chats = wrote?.chats?.takeIf { services.isNotEmpty() && parts.any { it.kind == SecretKind.Api.word } }
-        val text = VaultText(draft.title.trim(), draft.account.trim(), draft.sites, wrote?.apps.orEmpty(), draft.tags, changed, chats)
+        val text = VaultText(draft.title.trim(), draft.account.trim(), draft.sites, draft.apps ?: wrote?.apps.orEmpty(), draft.tags, changed, chats)
         if (chats != null) askable(item, text.title, u)
         val body = VaultItem(1, item, title(item, u, text), SecretKind.entries.mapNotNull { k -> parts.find { it.kind == k.word } }, services.mapNotNull { card(item, it, text, parts) })
         commit(listOf(entry(item, if (draft.item == null) emptyList() else book.open(item).map { it.ver }, body)), Confirm.Vault(VaultStep.Save, text.title))
         true
     } ?: false
+
+    /**
+     * Adds many new items, a hundred with each signature, so that the person is asked as seldom as can be. Those that were signed stay, also
+     * when a later step does not come about: the number says how many. Personal, all of them.
+     */
+    suspend fun takeIn(drafts: List<VaultDraft>): TakenIn {
+        var taken = 0
+        val tooLong = mutableListOf<String>()
+        doing {
+            mayWrite()
+            if (book.items.count { book.counting(it).isNotEmpty() } + drafts.size > MOST_ITEMS) throw NoticeException(Say.VaultNoRoom)
+            for (some in drafts.chunked(AT_ONCE)) {
+                val u = ensureOpen()
+                touched()
+                val now = clock()
+                val m = member()
+                val long = mutableListOf<String>()
+                // Hundreds of boxes: not where the screen is drawn.
+                val entries = withContext(dispatcher) {
+                    some.mapNotNull { d ->
+                        val item = writer.newId()
+                        val parts = SecretKind.entries.mapNotNull { k -> d.secrets[k]?.let { writer.part(book.newest, item, m.kid, k.word, it.copy(at = now).json(k.word)) } }
+                        val text = VaultText(d.title.trim(), d.account.trim(), d.sites, d.apps.orEmpty(), d.tags, now)
+                        try {
+                            entry(item, emptyList(), VaultItem(1, item, title(item, u, text), parts, emptyList()))
+                        } catch (e: NoticeException) {
+                            if (e.say != Say.VaultTooLong) throw e
+                            long += text.title
+                            null
+                        }
+                    }
+                }
+                still(u)
+                if (entries.isNotEmpty()) commit(entries, Confirm.Vault(VaultStep.TakeIn, count = entries.size))
+                taken += entries.size
+                tooLong += long
+            }
+            true
+        }
+        return TakenIn(taken, tooLong)
+    }
 
     /** Forgets the earlier ones of a password. */
     suspend fun forgetOld(item: String, ver: String): Boolean = doing {
@@ -1436,6 +1494,9 @@ class VaultModel(
         const val NOTE = "note"
         const val BODY = "b-"
         const val AT_ONCE = 100
+
+        /** The hub takes no more (docs/cloud/vault.md). */
+        const val MOST_ITEMS = 1_000
 
         /** The service itself lets chats have five open. */
         const val MOST_ASKS = 20
