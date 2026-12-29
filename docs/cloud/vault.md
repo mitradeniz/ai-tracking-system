@@ -560,7 +560,7 @@ Kasa 6 (ATS-83), on Android and iPhone: `VaultCsv.kt`, `VaultModel.takeIn`, `Vau
 | The filling page started by somebody else; left halfway | closes at once; the vault is locked |
 | A CSV with a broken line | four taken in, one counted as left out; nothing of it in the app's folders or the system's log |
 
-Chromium 162 is not signed as Chrome is, so the trial build had its certificate in the list of browsers; the app itself does not. **Not tried**: a real phone, Chrome from the Play Store in a version from 145 on, and the other browsers of the list. The iPhone's part was tried in a simulator: @@IOS@@
+Chromium 162 is not signed as Chrome is, so the trial build had its certificate in the list of browsers; the app itself does not. **Not tried**: a real phone, Chrome from the Play Store in a version from 145 on, and the other browsers of the list. The iPhone's part was tried in a simulator: the file was chosen in *Files*, four items were taken in and one line left out, no copy was in the app's folders, and the account of one was copied. The page *Fill in passwords* says there what is missing.
 
 ### Filling in the Mac's browser
 
