@@ -97,7 +97,7 @@ export async function cloudCommand(args: string[]): Promise<void> {
       if (v.error) throw new Error(v.error);
       for (const d of v.devices ?? []) {
         // Its code is not printed: it has to come from the device's own screen.
-        const note = d.me ? "  this computer" : d.trusted ? `  trusted here as ${d.trusted.name}` : d.state === "pending" ? (d.pairUntil !== undefined && d.pairUntil <= Date.now() ? "  its registration ran out: connect again on that device, then approve it" : "  waits: approve it with the code on its screen") : d.state === "active" ? "  not trusted here" : "";
+        const note = d.me ? "  this computer" : d.trusted ? `  trusted here as ${d.trusted.name}` : d.state === "pending" ? (d.pairUntil !== undefined && d.pairUntil <= Date.now() ? "  its registration ran out: connect again on that device, then approve it" : "  waits: approve it with the code on its screen") : d.state === "active" ? (d.kind === "vault" ? "  only for its vault" : "  not trusted here") : "";
         const seen = d.online === undefined ? "" : d.online ? "  connected" : `  last seen: ${d.seenAt === undefined ? "not known yet" : new Date(d.seenAt).toLocaleString()}`;
         out(`${d.kid}  ${d.state.padEnd(8)} ${d.kind.padEnd(8)} ${d.name}${note}${seen}`);
       }
@@ -105,7 +105,7 @@ export async function cloudCommand(args: string[]): Promise<void> {
     }
     case "approve": {
       const d = await admin.approve(typedCode(rest), strong, computer);
-      out(`Approved and trusted here: ${d.name} (${d.kid})`);
+      out(`${d.trusted ? "Approved and trusted here" : "Approved on the hub, as a vault's service (it gives no work here and reads nothing)"}: ${d.name} (${d.kid})`);
       return;
     }
     case "trust": {
