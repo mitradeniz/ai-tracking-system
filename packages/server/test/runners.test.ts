@@ -4772,6 +4772,29 @@ describe("Terminal runs (computer use)", () => {
     expect(t3.reason).toMatch(/^kişinin KT2 testini/);
   });
 
+  it("goes on watching while the person has to approve something of their vault on the phone, and waits for no reply here", { timeout: 25000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const res = await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    await fakeRelay(opened[0]!.file);
+    const session = res.json.sessionId as string;
+    const last = async () => (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3").lastMessage as string;
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await waitFor("T3", "in_progress");
+    await hook({ hook_event_name: "PostToolUse", session_id: session, cwd: dir, tool_name: "Bash", tool_input: { command: "aitrack-kasa wait 9f_LERFA4t9SEA8FWfJqxw", run_in_background: true, description: "Wait for the key" } });
+    // It says itself that it waits for the person: an answer here would not help it.
+    expect((await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "İsteği yolladım; telefondan onayını bekliyorum." })).detail).toBe("watching");
+    expect(await statusOf("T3")).toBe("in_progress");
+    expect(await last()).toMatch(/^Watching: vault approval on the phone \(until \d\d:\d\d\)\./);
+    const report = 'Bekliyor.\n```aitrack-report\n{"task":"T3","status":"progress","summary":"Watching: vault approval. Senin telefondan onayını bekliyorum."}\n```';
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "ok" });
+    expect((await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: report })).detail).toBe("report progress");
+    expect(await statusOf("T3")).toBe("in_progress");
+    // Another question of the same chat is still for the person to answer.
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "ok" });
+    expect((await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Bu arada hangi rengi kullanayım?" })).detail).toBe("waiting");
+  });
+
   it("answers what a watching chat asks now, and a watching task the person's message names, while the watch goes on", { timeout: 30000 }, async () => {
     const opened = catchTerminal();
     process.env.FAKE_FORMAT = "claude";
@@ -5197,6 +5220,11 @@ describe("Terminal runs (computer use)", () => {
     expect(watchOf("Bash", { command: "make ci-local PR=42\necho done", description: "Wait for the PR 42 gate", run_in_background: true })?.what).toBe("Wait for the PR 42 gate");
     expect(watchOf("Bash", { command: "git status" })).toBeUndefined();
     expect(watchOf("Read", { file_path: "/x" })).toBeUndefined();
+    // What it asked of the vault is approved on the phone: the card says that, whatever the chat calls it.
+    expect(watchOf("Bash", { command: "aitrack-kasa wait 9f_LERFA4t9 --wait 300", description: "Wait", run_in_background: true })).toEqual({ what: "vault approval on the phone", minutes: 60 });
+    expect(watchOf("Monitor", { command: "'/usr/local/bin/aitrack-kasa' api --item 'Example API' https://api.example.com/v1/things" })?.what).toBe("vault approval on the phone");
+    expect(watchOf("Bash", { command: "cd aitrack-kasa && cargo test", description: "Test the service", run_in_background: true })?.what).toBe("Test the service");
+    expect(watchOf("Bash", { command: "aitrack-kasa api --item x https://api.example.com/v1/x" })).toBeUndefined();
     expect(normalizeHook({ hook_event_name: "PostToolUse", session_id: "s", tool_name: "Monitor", tool_input: { description: "gate", timeout_ms: 600_000 } })).toMatchObject({ event: "tool", toolName: "Monitor", watch: { what: "gate", minutes: 10 } });
     // Notifications that ask for nothing.
     const note = (body: Record<string, unknown>) => idleNotice(normalizeHook({ hook_event_name: "Notification", session_id: "s", ...body })!);

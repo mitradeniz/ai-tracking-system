@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { deviceCode, readPhoneBoard, type ChatsDoc } from "@aitrack/core";
+import { deviceCode, readPhoneBoard, watchKind, withWatch, type ChatsDoc } from "@aitrack/core";
 import { chatsName } from "../src/cloud/asks.ts";
 import { cloudCommand } from "../src/cloud/cli.ts";
 import { deviceKey, HubClient, NodeFiles } from "../src/cloud/node.ts";
@@ -174,6 +174,13 @@ describe.skipIf(!go)("what was said about the tasks counts on every computer", (
     // Without a window it is not known until when.
     await until(() => watched() !== undefined, 15_000);
     expect(watched()).toEqual({ computer: two.kid, what: "CI of PR #42 in site" });
+    // Also an approval that the person gives on the phone: it is watched like the rest, and no state of its own.
+    await report(two, { task: "T-1", agent: "a", status: "progress", summary: "Watching: vault approval on the phone" });
+    await until(() => watched()?.what === "vault approval on the phone", 15_000);
+    expect(status(one, "T-1")).toBe("in_progress");
+    expect(watchKind(withWatch({ status: "in_progress", elsewhere: true, lastMessage: null }, watched()!).lastMessage)).toBe("vault");
+    await report(two, { task: "T-1", agent: "a", status: "progress", summary: "Watching: CI of PR #42 in /Users/somebody/site" });
+    await until(() => watched()?.what === "CI of PR #42 in site", 15_000);
     // As its Terminal window has it.
     const until_ = Date.now() + 20 * 60_000;
     const { terminals } = two.app!.runs;

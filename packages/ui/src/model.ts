@@ -596,6 +596,15 @@ export function seenNote(d: Pick<CloudDevice, "state" | "online" | "seenAt">, t:
   return { on: false, text: t("cloud_seen_at", { time: at === undefined ? t("cloud_seen_unknown") : agoText(at, t, lang, now) }) };
 }
 
+/** How the vault's service on a Mac is doing, as far as the hub tells this computer. "old": the hub's list is from before. */
+export function vaultState(devices: CloudDevice[], now: number, old = false): "none" | "pending" | "on" | "off" | "unknown" {
+  const all = devices.filter((d) => d.kind === "vault" && !isOut(d, now) && !ranOut(d, now) && d.state !== "revoked");
+  const active = all.filter((d) => d.state === "active");
+  if (active.length === 0) return all.length > 0 ? "pending" : "none";
+  if (old || active.every((d) => d.online === undefined)) return "unknown";
+  return active.some((d) => d.online) ? "on" : "off";
+}
+
 /** A device that is out for good here: it has no card of its own any more, only its lines in the activity. */
 export const isOut = (d: CloudDevice, now: number): boolean => !d.trusted && (d.state === "revoked" || ranOut(d, now));
 
