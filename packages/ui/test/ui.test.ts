@@ -13,7 +13,7 @@ import { waitingNow, type BoardState } from "../../server/src/cloud/board.ts";
 import { AUTOMATION_ASKS, AUTOMATION_REFUSED } from "../../server/src/runners/runs.ts";
 import { ApiError, type CloudDevice, type CloudView, type RunSummary } from "../src/api.ts";
 import { I18nContext, translator, type Lang } from "../src/i18n.ts";
-import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, formatTime, localMessage, managerTalks, modelName, nextLook, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model, waitNote, windowNotes } from "../src/model.ts";
+import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, formatTime, localMessage, managerTalks, modelName, nextLook, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model, waitNote, windowNotes, vaultState } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy, windowPick } from "../src/problemActions.ts";
 import { managerAnswersThere, needsYou, needsYouNote, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner, ManagerRun } from "../src/api.ts";
@@ -419,6 +419,28 @@ describe("who is connected, in the list of devices", () => {
     expect(localError("That is a vault's service: it is on the hub already", translator("tr"))).toContain("kasanın servisi");
   });
 
+  it("says how the vault is, and that only the phone approves; it has no button for that", () => {
+    const vault = (more: Partial<CloudDevice> = {}) => active("d_v", "aitrack-kasa", "vault", { trusted: undefined, ...more });
+    const of = (devices: CloudDevice[], old = false) => vaultState(devices, now, old);
+    expect(of([])).toBe("none");
+    expect(of([active("d_p", "Pixel", "app", { online: true })])).toBe("none");
+    expect(of([vault({ state: "revoked" })])).toBe("none");
+    expect(of([vault({ state: "pending", pairUntil: now + 60_000 })])).toBe("pending");
+    expect(of([vault({ state: "pending", pairUntil: now - 1 })])).toBe("none");
+    expect(of([vault({ online: true })])).toBe("on");
+    expect(of([vault({ online: false, seenAt: now - 60_000 })])).toBe("off");
+    // The hub does not say it, or its list is from before.
+    expect(of([vault()])).toBe("unknown");
+    expect(of([vault({ online: true })], true)).toBe("unknown");
+    // One that was taken out and set up anew.
+    expect(of([vault({ state: "revoked" }), vault({ kid: "d_v2", online: true })])).toBe("on");
+    const html = page([vault({ online: true })]);
+    expect(html).toContain("Servisi hub&#x27;a bağlı.");
+    expect(html).toContain("yalnız telefonda onaylanır");
+    expect(html.slice(html.indexOf("<h4>Kasa</h4>"), html.indexOf("Sistem hareketleri") + 1 || undefined)).not.toMatch(/<button[^>]*>[^<]*[Oo]nayla/);
+    expect(page([], "en")).toContain("No service is set up.");
+  });
+
   it("says nothing with a hub that does not tell it, and nothing of devices that are not in", () => {
     const html = page([active("d_m", "Studio", "node"), active("d_p", "Pixel", "app"), ...["pending", "revoked", "unlisted"].map((state) => active(`d_${state}`, state, "app", { state, online: true }))]);
     for (const name of ["Studio", "Pixel", "pending", "revoked", "unlisted"]) expect(html).toContain(name);
@@ -789,6 +811,11 @@ describe("refused steps and decisions", () => {
     expect(shownStatus(ci)).toBe("watching");
     expect(statusLabel(ci, shownStatus(ci), tr)).toBe("CI sırada");
     expect(statusClass(ci, shownStatus(ci))).toBe("watching w-ci_queued");
+    const vault = snap({ status: "in_progress", lastMessage: "Watching: vault approval on the phone (until 14:05)." });
+    expect(shownStatus(vault)).toBe("watching");
+    expect(statusLabel(vault, shownStatus(vault), tr)).toBe("Kasa onayı bekliyor");
+    expect(statusLabel(vault, shownStatus(vault), translator("en"))).toBe("Waits for vault approval");
+    expect(statusClass(vault, shownStatus(vault))).toBe("watching w-vault");
     const working = snap({ status: "in_progress", lastMessage: "Claude Code is working." });
     expect(statusLabel(working, shownStatus(working), tr)).toBe(tr("status_in_progress"));
     expect(statusClass(working, shownStatus(working))).toBe("in_progress");

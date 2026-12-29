@@ -758,6 +758,16 @@ describe("what a watching chat waits for", () => {
       ["Watching: iOS simülatöründe harita testleri koşuyor.", "device"],
       ["Watching: Docker Desktop'ı yeniden başlatmak için uygun anı bekliyorum.", "time"],
       ["Watching: kişinin KT3 sonucunu bekliyorum. Rehber hazır.", "person"],
+      ["Watching: vault approval on the phone (until 14:05). Onayını bekliyorum.", "vault"],
+      ["Watching: vault approval for the Example API", "vault"],
+      ["Watching: kişinin telefondaki kasa onayını bekliyorum.", "vault"],
+      ["Watching: kasanın onayı bekleniyor; CI sırada.", "vault"],
+      ["Watching: `aitrack-kasa wait 9f_LERFA4t9` telefonda onaylanınca bitecek.", "vault"],
+      ["Watching: kasa testleri (vitest vault.test.ts) koşuyor.", "build"],
+      // Work on a vault, and a question about one, are not that: the question is for the person to see.
+      ["Watching: vault approval tests (npm test) run.", "build"],
+      ["Watching: kasa onayı ekranı için kararını bekliyorum.", "person"],
+      ["Watching: the 'ci' run of the vault's PR #42.", "ci"],
       ["Watching: Start the AWS login in Chrome's profile (until 11:49). Coolify'ı kontrol edemedim.", "other"],
       ["", "other"],
     ];
