@@ -787,13 +787,13 @@ class VaultModel(
 
     /** What the later ones took the place of goes with them. Two that both count stay two: the person has not chosen. */
     private fun lastOf(items: List<VaultChangeItem>, from: VaultBook): List<Left> {
-        val brought = items.mapNotNull { i -> i.ver?.let { it to i } }.toMap()
-        val over = items.flatMap { it.over }.toSet()
-        return items.filter { it.ver == null || it.ver !in over }.map { i ->
+        val brought = items.mapNotNull { i -> i.ver?.let { (i.item to it) to i } }.toMap()
+        val over = items.flatMap { i -> i.over.map { i.item to it } }.toSet()
+        return items.filter { it.ver == null || (it.item to it.ver) !in over }.map { i ->
             val all = linkedSetOf<VaultChangeItem>()
             val next = ArrayDeque(listOf(i))
-            while (next.isNotEmpty()) next.removeFirst().let { x -> if (all.add(x)) next += x.over.mapNotNull { brought[it] } }
-            Left(i, all, all.flatMap { it.over }.filter { it !in brought }.distinct(), from)
+            while (next.isNotEmpty()) next.removeFirst().let { x -> if (all.add(x)) next += x.over.mapNotNull { brought[i.item to it] } }
+            Left(i, all, all.flatMap { it.over }.filter { (i.item to it) !in brought }.distinct(), from)
         }
     }
 
@@ -818,7 +818,7 @@ class VaultModel(
             from.counting(item).mapNotNull { v ->
                 // Closed for others only here: what it says is what it came from.
                 var known = v
-                while (!into.knows(item, known.ver) && known.same) known = known.over.firstNotNullOfOrNull(from::version) ?: break
+                while (!into.knows(item, known.ver) && known.same) known = known.over.firstNotNullOfOrNull { from.version(item, it) } ?: break
                 (v to known.ver).takeIf { into.knows(item, known.ver) && !holds(item, known.ver) }
             }
         }
@@ -842,7 +842,7 @@ class VaultModel(
         }.map { x ->
             // Of what it came after, another phone may have brought an earlier form.
             val vers = x.all.mapNotNull { it.ver }
-            val earlier = here.filter { h -> h.ver != null && h.over.any { it in vers } }.mapNotNull { it.ver }
+            val earlier = here.filter { h -> h.item == x.i.item && h.ver != null && h.over.any { it in vers } }.mapNotNull { it.ver }
             Left(x.i, x.all, x.named + earlier, from, if (x.i.ver == null) x.i.over else listOf(x.i.ver), x.i.ver == null || opens(x.i.item, x.i.ver, from))
         } + back
     }

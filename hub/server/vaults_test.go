@@ -633,6 +633,35 @@ func TestTheRecoveryKitOpensReadingForAWhile(t *testing.T) {
 	want(t, "the old kit once more", status, out, 403)
 }
 
+func TestReadingWithAKitEndsWithThatKit(t *testing.T) {
+	h := newHub(t, t.TempDir(), nil)
+	owner, _ := pair(t, h)
+	a, b, finder := newPhone(t, owner), newPhone(t, owner), newPhone(t, owner)
+	kitSign := h.newDevice()
+	kit := plainMember("kit", kitSign, h.newDevice())
+	v := newVault(t, h, a, kit)
+	item := vaultID()
+	one := v.item(item, "one")
+	v.put(a, item, nil, one)
+	status, out := h.call("POST", "/v1/vaults/"+v.id+"/read", finder.token, J{"envelope": kitSign.sign(envelope.TypeVaultRead, hubID, J{"vault": v.id}, time.Minute)})
+	want(t, "the kit", status, out, 200)
+
+	// Another phone comes in, and the kit stays: so does what it opened.
+	v.let(a, b.member())
+	if v.read(finder.token, one.Ver) != 200 {
+		t.Error("reading ends although the kit still counts")
+	}
+	// The person hears of it and makes a new kit.
+	status, out = v.roster(a.strong, a.token, []J{a.member(), b.member(), plainMember("kit", h.newDevice(), h.newDevice())}, []J{{"kid": kitSign.kid, "last": 0}})
+	want(t, "a new kit", status, out, 200)
+	if v.read(finder.token, one.Ver) != 404 {
+		t.Error("whoever showed the old kit reads on")
+	}
+	if v.read(b.token, one.Ver) != 200 {
+		t.Error("a phone of the vault does not read any more")
+	}
+}
+
 func TestAHubThatLostAVaultGetsItAgain(t *testing.T) {
 	c := &clock{t: time.Now()}
 	h := newHub(t, t.TempDir(), c)

@@ -6,7 +6,8 @@ the vault in the phone app for Android and iPhone (`mobile/shared`: `VaultModel.
 The Mac's service is written too, in its own repository, and was tried from end to end with a trial phone and made-up keys, [not installed yet](#what-the-services-first-version-does).
 It says what the vault protects from, what is stored and sent, and who may do what. What was decided by the owner is marked *decided*; what the trial of the phones' keys showed, and what
 was not tried, stands [at the end](#what-the-key-trial-showed). Until an independent person who knows Rust and cryptography has reviewed the finished parts, the vault takes made-up secrets only, and the app says so on the screen.
-The chats' own macOS user was [tried on a real Mac](../chats-user.md#state) on 2026-12-29: the person's files are closed to it. The review is still to come.
+The chats' own macOS user was [tried on a real Mac](../chats-user.md#state) on 2026-12-29: the person's files are closed to it.
+An AI chat [read all parts as an attacker would](vault-review.md) on 2026-12-30: one important fault is still open. The review by an independent person is still to come.
 
 - [What it is](#what-it-is) · [Threat model](#threat-model) · [Members and keys](#members-and-keys) · [What is stored](#what-is-stored)
 - [Two phones write](#two-phones-write) · [Phones come and go](#phones-come-and-go) · [Recovery](#recovery)
@@ -195,7 +196,7 @@ Records and envelopes of these types are refused by what is there today, and nob
 
 - **`n` and `prev`**: each phone numbers its own changes without a gap.
 - **`seen`**: the last change of each other phone that this one knew. That is how a missing one is noticed.
-- **`over`**: which bodies this one takes the place of. The rule for [two phones](#two-phones-write) rests on it, and on no clock.
+- **`over`**: which bodies this one takes the place of. The rule for [two phones](#two-phones-write) rests on it, and on no clock. It counts for the item of its entry only: a hash that belongs to another item says nothing about that one.
 - **`same: true`** on an entry: only who can open it has changed, not what is in it (a new phone).
 - **One signature for up to 200 items**, so that taking in 600 passwords asks for three fingerprints and not for 600.
 
@@ -359,7 +360,7 @@ to do it again. TOTP secrets are parts like others, so they come back too.
 **Using it**, on a new phone:
 
 1. The phone is let in at the hub as any device is. The person scans the page and types the words.
-2. The phone asks the hub for the vault with an envelope of type `vault.read`, signed by the kit's key: read only, 15 minutes. The kit's key counts for this vault only.
+2. The phone asks the hub for the vault with an envelope of type `vault.read`, signed by the kit's key: read only, 15 minutes, and no longer than this kit counts. The kit's key counts for this vault only.
 3. It checks the whole chain, shows date and phone of the last change (*is that the last thing you did?*), and lists the phones that are in.
 4. The person says which phones are gone (all are ticked). The kit's key signs the roster: exactly one new phone, no new service, and a **new kit**, as the old one was in use.
 5. The new phone opens the part keys with the kit's key and closes them for itself and the new kit. The new kit is printed and tried at once; the old page is of no use any more.

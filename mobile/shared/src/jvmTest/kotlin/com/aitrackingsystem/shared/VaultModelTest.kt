@@ -1034,6 +1034,50 @@ class VaultModelTest {
         assertFalse(a.view.again)
     }
 
+    /**
+     * The same, but what it writes names the bodies of other items: as what an item of its own takes the place of, and as an item of its own.
+     * A true hub takes neither. No item may go by that without anybody having said so.
+     */
+    @Test
+    fun aChangeOfOneItemTakesNoOtherAlong() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        for (t in listOf("Named as replaced", "Named as another", "Left alone")) a.add(t)
+        a.look { it.waiting == 0 }
+        val b = TestPhone()
+        letIn(a, b)
+        b.look { it.count == 4 && it.unclosed == 0 }
+        b.online = false
+        a.model.unlock()
+        apart(a) { assertTrue(a.model.takeOut(b.kid, "b"), "${a.view}") }
+        b.online = true
+        b.model.unlock()
+        val e = TestPhone()
+        e.until { it.stage == VaultView.Stage.None }
+        assertTrue(e.model.askIn())
+        assertTrue(b.model.findPhone(e.view.asked!!.code), "${b.view}")
+        b.answer = { if (it.step == VaultStep.CloseAll) throw NoticeException(Say.NotConfirmed) }
+        assertFalse(b.model.letPhoneIn())
+        assertTrue(e.model.comeIn(b.view.let!!.code), "${e.view}")
+        e.model.unlock()
+        e.look { it.items.size == 4 }
+        fun ver(t: String) = e.entry(t).let { it.item to it.sides.single().ver }
+        val (first, second) = "1".repeat(32) to "2".repeat(32)
+        val body = hub.vaults.values.single().bodies.getValue(ver("Left alone").second).of(first)
+        e.writes(VaultChangeItem(first, listOf(ver("Named as replaced").second), hub.reader.hash(body)), texts = mapOf(hub.reader.hash(body) to body))
+        // First it calls the body its own, then it deletes the item that this body is of.
+        val (named, v) = ver("Named as another")
+        e.writes(VaultChangeItem(second, emptyList(), v))
+        e.writes(VaultChangeItem(named, listOf(v), gone = true))
+
+        a.online = true
+        a.look("split") { it.split?.can == VaultSplit.Can.Yes }
+        a.model.unlock()
+        assertTrue(a.model.joinLists(), "${a.view}")
+        a.look("joined") { it.stage == VaultView.Stage.Ready && it.waiting == 0 }
+        for (t in listOf("Named as replaced", "Named as another", "Left alone")) assertTrue(a.view.items.any { it.text.title == t }, "$t is gone: ${a.view.items.map { it.text.title }}")
+    }
+
     /** The same hub shows a new phone the list that a phone which is out went on with: the vault's own code would fit there. */
     @Test
     fun aNewPhoneIsNotLedToWhoeverIsOut() = runBlocking {

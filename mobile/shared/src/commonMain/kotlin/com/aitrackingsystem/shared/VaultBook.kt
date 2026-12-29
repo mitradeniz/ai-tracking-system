@@ -18,9 +18,10 @@ class VaultBook(private val reader: VaultReader) {
     val changeRecords = mutableListOf<Envelope>()
     private val known = mutableSetOf<String>()
     private val places = mutableMapOf<String, MutableList<String>>()
-    private val versions = mutableMapOf<String, VaultVersion>()
+    /** By the item and the body's name: what a change says of one item does nothing to another one, whatever bodies it names. */
+    private val versions = mutableMapOf<Pair<String, String>, VaultVersion>()
     private val byItem = linkedMapOf<String, MutableList<VaultVersion>>()
-    private val replaced = mutableSetOf<String>()
+    private val replaced = mutableSetOf<Pair<String, String>>()
     private val gone = mutableMapOf<String, MutableList<VaultPast>>()
 
     /** The changes that somebody's change names as known, by the phone that made them. */
@@ -64,13 +65,13 @@ class VaultBook(private val reader: VaultReader) {
         places.getOrPut(c.by) { mutableListOf() } += c.hash
         for (s in c.body.seen) if (s.n > (needed[s.kid]?.n ?: 0)) needed[s.kid] = VaultPlace(s.n, s.hash) else if (needed[s.kid]?.let { it.n == s.n && it.hash != s.hash } == true) broken = true
         for (i in c.body.items) {
-            replaced += i.over
+            for (o in i.over) replaced += i.item to o
             if (i.gone) {
                 gone.getOrPut(i.item) { mutableListOf() } += VaultPast(c.by, c.at, true)
                 continue
             }
             val v = VaultVersion(i.ver!!, i.item, c.by, c.at, i.over, i.same, c.hash)
-            versions[v.ver] = v
+            versions[v.item to v.ver] = v
             byItem.getOrPut(i.item) { mutableListOf() } += v
         }
         return null
@@ -88,12 +89,12 @@ class VaultBook(private val reader: VaultReader) {
     val items: Set<String> get() = byItem.keys
 
     /** Whether this phone has read of this version of the item, whatever became of it. */
-    fun knows(item: String, ver: String): Boolean = versions[ver]?.item == item
+    fun knows(item: String, ver: String): Boolean = (item to ver) in versions
 
-    fun version(ver: String): VaultVersion? = versions[ver]
+    fun version(item: String, ver: String): VaultVersion? = versions[item to ver]
 
     /** All that no change has taken the place of yet. What replaces the item names all of these. */
-    fun open(item: String): List<VaultVersion> = byItem[item].orEmpty().filter { it.ver !in replaced }
+    fun open(item: String): List<VaultVersion> = byItem[item].orEmpty().filter { (item to it.ver) !in replaced }
 
     /** The bodies that count. None: deleted. More than one: the person has to choose. */
     fun counting(item: String): List<VaultVersion> {
@@ -101,22 +102,22 @@ class VaultBook(private val reader: VaultReader) {
         if (all.size < 2) return all
         // Closed for others only, one says the same as what it took the place of: that is what is compared.
         val said = all.groupBy { root(it) }
-        val left = said.keys.filter { r -> said.keys.none { o -> o != r && r in before(o) } }
+        val left = said.keys.filter { r -> said.keys.none { o -> o != r && r in before(item, o) } }
         return left.map { r -> said.getValue(r).minBy { it.ver } }.sortedBy { it.at }
     }
 
     private fun root(v: VaultVersion): String {
         var at = v
         val been = mutableSetOf(at.ver)
-        while (at.same) at = versions[at.over.first()]?.takeIf { been.add(it.ver) } ?: return at.over.first()
+        while (at.same) at = versions[v.item to at.over.first()]?.takeIf { been.add(it.ver) } ?: return at.over.first()
         return at.ver
     }
 
     /** Everything that a version came after, as far as this phone knows. */
-    private fun before(ver: String): Set<String> {
+    private fun before(item: String, ver: String): Set<String> {
         val found = mutableSetOf<String>()
-        val next = ArrayDeque(versions[ver]?.over.orEmpty())
-        while (next.isNotEmpty()) next.removeFirst().let { if (found.add(it)) next += versions[it]?.over.orEmpty() }
+        val next = ArrayDeque(versions[item to ver]?.over.orEmpty())
+        while (next.isNotEmpty()) next.removeFirst().let { if (found.add(it)) next += versions[item to it]?.over.orEmpty() }
         return found
     }
 

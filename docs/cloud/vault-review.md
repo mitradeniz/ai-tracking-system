@@ -1,0 +1,126 @@
+# Vault: security review of 30 December 2026
+
+**Who did this: an AI chat (Claude), not a person, and nobody from outside the project.** It read the code as an attacker would and tried to break it. It does not take the place of the review by an
+independent person who knows Rust and cryptography, which [the design](vault.md) asks for.
+
+**Outcome.** Two important faults, one of them put right, one small one, and a list of limits.
+
+| | weight | where | state |
+|---|--------|-------|-------|
+| [1](#1-a-change-of-one-item-could-take-another-one-along) | important: passwords could be lost | phone and service | put right, with tests |
+| [2](#2-an-open-fault-in-the-service) | important | service | **open**; reported to the owner only, until it is put right |
+| [3](#3-reading-with-a-kit-outlived-the-kit) | low | hub | put right, with a test |
+| [4](#small-things-left-as-they-are) | low | all | written down |
+
+**Recommendation: no real secret goes into the vault yet; the warning in the app stays.** Before that changes: fault 2 is decided and put right, the fixes for 1 and 3 are in the app, the service and the hub that are
+really used, and a person who knows this field has looked at the parts named under [For the person who reviews it next](#for-the-person-who-reviews-it-next). The owner decides.
+
+## What was read
+
+| repository | commit read | fixes on top |
+|------------|-------------|--------------|
+| `ai-tracking-system`, branch `cloud` | `b6c019c` | `f2fa887` (phone), `c5286cb` (hub), branch `task/ATS-90` |
+| the vault's service and browser extension (`aitrack-kasa`, not public) | `7f1fd6b`, branch `review/ATS-87-F2` | `373c95f`, branch `review/ATS-90` |
+
+- **Design and format**: `vault.md`, `packages/core/src/vault.ts` and `vault-shape.ts`, the list of cases in `protocol/vectors/vault.json`.
+- **Hub**: `hub/envelope/vault.go`, `hub/server/vaults.go`, `vaults_http.go`.
+- **Phone**: the vault code in `mobile/shared` with the key code for Android and iPhone; in `mobile/composeApp` the vault's screens: items, chats, browser, second phone, joining, taking in a CSV file, losing a phone; `VaultFiller.kt` and the manifest.
+- **Service**: all crates but the trial one, the extension, the installer and its scripts.
+
+Reports and the word *tried* in the documents were not taken as proof.
+
+**How independent this chat is.** It wrote no part of the vault. Earlier it wrote general code of the hub and the phone app, and the setup of the chats' own macOS user, on all of which the vault rests. It judges those less freely.
+
+## How
+
+1. Read each part, and for every rule look for who enforces it on the other side: does the phone check what the hub is trusted with, does the service check what the phone promises?
+2. Play each party as the liar: the hub, a chat on the Mac, a web page, a phone that was taken out, whoever finds the recovery page.
+3. Show each suspicion with a test that fails, or a small trial. What could not be shown is [listed as such](#not-proven).
+4. Put right what is small and certain; report what would change the design or the format.
+5. Hold all libraries against the lists of known faults.
+
+Made-up data only. The hub in use, the installed apps and the service's `main` were not touched.
+
+## Findings
+
+### 1. A change of one item could take another one along
+
+**Important, put right.** A change says which versions of an item it replaces. The phone and the service looked these versions up over the whole vault, not only in the item the change is about. An honest hub refuses such a change.
+A hub that lies, together with a phone that was once a member, could get one counted.
+
+- **What it could do**: when two lists are joined, passwords of other items disappeared without a word. At the service other items stopped counting for chats. Nothing could be read this way.
+- **Proof**: `aChangeOfOneItemTakesNoOtherAlong` (phone, `VaultModelTest`) and `a_change_of_one_item_leaves_the_others_alone` (service, `crates/format/tests/book.rs`) failed before and pass now.
+- **Fix**: what a change replaces is looked up in its own item only. The stored format is the same.
+
+### 2. An open fault in the service
+
+**Important, open, shown with a trial.** It concerns secrets that are open to chats, not personal items. The right answer changes how the service behaves, so the owner decides. What it is and how it was shown went to the owner directly and is not written here,
+as this repository is public. This section is filled in once it is put right.
+
+### 3. Reading with a kit outlived the kit
+
+**Low, put right.** Whoever shows the recovery kit may read the closed vault for 15 minutes. When the person made a new kit in that time, because somebody else had the old one, that reader could go on until the 15 minutes were over.
+Now reading ends with the kit. **Proof**: `TestReadingWithAKitEndsWithThatKit` (`hub/server`) failed before and passes now.
+
+### Small things, left as they are
+
+Hub:
+
+- A device of the owner that is no member, but knows a vault's id and brings a validly signed roster, learns from the refusal the number of the newest roster, or of a phone's last change. It cannot simply be hidden: a phone that the hub does not list
+  finds out from this very answer that there are two lists.
+- A lying hub can hold back the newest changes, or make a phone say that lists differ. The phone shows it and loses nothing. That it can hold back is in the [threat model](vault.md#threat-model).
+
+Phone:
+
+- `proof: hardware` of the phone that made the vault, or that came in with the kit, is its own word; nobody checked it. The check of a second phone does not ask Google's list of withdrawn certificates.
+- On Android the key that lets a secret go can be used by this app for five seconds after a confirmation, not for one signature only.
+- A phone that is a member and has been taken over can do everything. One that was taken out keeps the secrets it could open before: change them.
+- When the app writes a file it does not wait for the folder to be on disk too: after a power cut right then the last step can be missing.
+- On iPhone the closed recovery page stays in the temporary folder if the app is ended while the file dialog is open. Without the six words it opens nothing.
+
+Service:
+
+- While a phone cannot be reached, telling it holds up the next message for up to 15 seconds.
+- When filling in is turned on, only Chrome, Chromium and Edge are looked at for settings that stand in the way.
+- After a restart, a command that was already seen could be taken again for up to five minutes. No case was found in which it does anything: its request is gone, and an unlock from before the last lock does not count.
+
+### Not proven
+
+- That the time a wrong word, key or code takes tells something. Not measured.
+- That the iPhone's and Android's key stores behave as their makers say. There was no real phone here.
+- That no copy of a secret stays in memory. Kotlin, Swift and the libraries of the service make copies that cannot all be wiped; the code wipes its own.
+
+## Read and found sound
+
+- The rules for rosters are the same in Go, Kotlin, TypeScript and Rust: who may sign, in which order, who may be missing. The hub's word is never enough for any of them.
+- What a phone lets go is tied to one request, item, version, part, service and time, and is signed with a key that signs nothing else. Sent twice, it is refused.
+- The vault's id comes from its first roster, and each secret is closed with the item, part, writer and key in the additional data: parts cannot be exchanged.
+- The service keeps a lock on disk before it says that it is locked, checks an address after looking it up, follows no redirect and uses no proxy, and knows its callers by their macOS user.
+- The extension checks address, frame, page and form again right before it fills in; Android's filling in checks app certificate and address, and offers nothing in doubt.
+- No other app can draw over the vault's pages on Android, and they cannot be pictured. The app's code writes no log of its own.
+
+## Checks that were run
+
+| what | result |
+|------|--------|
+| phone: `:shared:jvmTest`, `:composeApp:testAndroidHostTest` | 379 pass and 143 pass |
+| hub: `npm run test:hub` | all pass, also with the race detector |
+| format in TypeScript: `vault.test.ts`, `npm run typecheck` | 11 pass, no error |
+| service: `cargo test` with the hub of this branch (`scripts/trial.sh`), `cargo clippy` | 62 pass, no warning |
+| Rust libraries: `cargo audit`, list of 29 December 2026 | 88 packages, none known |
+| npm packages: `npm audit` | none known |
+| Go: `govulncheck` 1.11.0, list of 16 December 2026 | the hub uses no library. The Go 1.27.3 of this computer has five faults that the hub would reach; [known since 23 December](trial.md#the-packages-2026-12-23), and `hub/Dockerfile` builds with 1.27.5 or newer only |
+| Android and Kotlin libraries: the public list of OSV for Maven, compared on this computer | 172 packages, 10 entries name one of them, none for the version used |
+
+## Not looked at
+
+- **Any real device**: no real phone, finger, face or key hardware; no real site or API; the service was not installed, and its installer and the browser were not run in this review.
+- The Swift code was read, not run. Apple's and Google's own parts were taken as described.
+- The inner workings of the cryptographic libraries, and Argon2 in `Argon2.kt` beyond its published examples.
+- The service's trial crate (`crates/trial`) and its papers on installing and on Safari; the values, as against the cases, in `protocol/vectors/vault.json`.
+- The rest of the system, such as pairing, the relay of messages and the desktop app, but for the places the vault touches.
+- The server, its settings and its backups.
+
+## For the person who reviews it next
+
+In this order: finding 2 and its fix; `VaultBook.kt` and `VaultModel.kt` (which change counts, joining two lists, recovery) beside `crates/format/src/book.rs`; how the service sends a request and cleans the answer; the keys on real phones; `Argon2.kt`.
