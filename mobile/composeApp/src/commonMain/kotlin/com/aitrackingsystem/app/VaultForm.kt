@@ -20,7 +20,7 @@ import com.aitrackingsystem.shared.VaultSecret
  * whoever fetches a password from another app comes back to what they had begun.
  */
 class VaultPages {
-    enum class Page { List, Item, Form, About, Kit, Chats, Rules, Take }
+    enum class Page { List, Item, Form, About, Kit, Chats, Rules, Take, Fills }
 
     var page by mutableStateOf(Page.List)
     var item by mutableStateOf<String?>(null)
@@ -129,6 +129,10 @@ class VaultForm(val entry: VaultEntry?) {
     var account by mutableStateOf(side?.text?.account.orEmpty())
     var sites by mutableStateOf(side?.text?.sites.orEmpty().joinToString(" "))
     var tags by mutableStateOf(side?.text?.tags.orEmpty().joinToString(", "))
+    var apps by mutableStateOf(side?.text?.apps.orEmpty())
+
+    /** Typed to find an app to add. */
+    var appSought by mutableStateOf("")
     val secrets = mutableStateMapOf<SecretKind, String?>()
     var rule by mutableStateOf(PasswordRule())
 
@@ -150,7 +154,7 @@ class VaultForm(val entry: VaultEntry?) {
             }
         }
         // An empty field of a secret that is there means that it stays; only "remove" takes it away.
-        return VaultDraft(entry?.item, side?.ver, title, account, sites.split(Regex("[\\s,]+")).filter { it.isNotEmpty() }.map(::site), tags.split(',').map { it.trim() }.filter { it.isNotEmpty() }, changed.filterNot { (k, s) -> s == null && secrets[k] != null })
+        return VaultDraft(entry?.item, side?.ver, title, account, sites.split(Regex("[\\s,]+")).filter { it.isNotEmpty() }.map(::site), tags.split(',').map { it.trim() }.filter { it.isNotEmpty() }, changed.filterNot { (k, s) -> s == null && secrets[k] != null }, apps)
     }
 
     /** "shop.example.com" as an address. */

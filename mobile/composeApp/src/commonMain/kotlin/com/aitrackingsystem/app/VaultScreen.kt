@@ -75,7 +75,7 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 
 /** What the parts of the vault's screen share. "nameOf": what a phone is called, by its id. */
-internal class Vaulted(val model: VaultModel, val v: VaultView, val pages: VaultPages, val nameOf: @Composable (String) -> String, val copy: (String) -> Unit, val files: KitFiles, val start: (suspend () -> Unit) -> Unit)
+internal class Vaulted(val model: VaultModel, val v: VaultView, val pages: VaultPages, val nameOf: @Composable (String) -> String, val copy: (String) -> Unit, val files: KitFiles, val filler: Filler?, val start: (suspend () -> Unit) -> Unit)
 
 /** The person is here: the vault stays open, and what they have begun stays. */
 internal fun Vaulted.touched() {
@@ -88,7 +88,7 @@ internal fun Vaulted.touched() {
  * in what the system saves of the app (no rememberSaveable here).
  */
 @Composable
-fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: () -> Unit, back: () -> Unit) {
+fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: () -> Unit, filler: Filler? = rememberFiller(), back: () -> Unit) {
     Unpictured()
     val v by model.view.collectAsState()
     val scope = rememberCoroutineScope()
@@ -96,7 +96,7 @@ fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: 
     val nameOf = @Composable { kid: String ->
         if (v.phones.any { it.kid == kid && it.own }) stringResource(Res.string.vault_here) else state.devices.find { it.kid == kid && it.known }?.name ?: stringResource(Res.string.vault_a_phone)
     }
-    val x = Vaulted(model, v, pages, nameOf, rememberSecretCopy(), rememberKitFiles()) { work ->
+    val x = Vaulted(model, v, pages, nameOf, rememberSecretCopy(), rememberKitFiles(), filler) { work ->
         // What it says next is not to stand behind the keyboard.
         focus.clearFocus()
         scope.launch { work() }
@@ -175,6 +175,7 @@ private fun Vaulted.Body(settings: () -> Unit) {
         !v.open -> Locked()
         pages.page == VaultPages.Page.About -> About()
         pages.page == VaultPages.Page.Chats -> Chats()
+        pages.page == VaultPages.Page.Fills -> Fills()
         pages.page == VaultPages.Page.Rules && pages.rules != null -> Rules(pages.rules!!)
         pages.page == VaultPages.Page.Form && pages.form != null -> Form(pages.form!!)
         pages.page == VaultPages.Page.Item && entry != null -> Item(entry)
@@ -393,6 +394,7 @@ private fun Vaulted.All() {
         }
     }
     if (v.toChange.isNotEmpty()) ToChange()
+    LineButton(stringResource(Res.string.fill), Modifier.fillMaxWidth()) { model.dismissProblem(); pages.page = VaultPages.Page.Fills }
     LineButton(stringResource(Res.string.vault_take), Modifier.fillMaxWidth(), v.writes) { model.dismissProblem(); pages.page = VaultPages.Page.Take }
     LineButton(stringResource(Res.string.vault_chats), Modifier.fillMaxWidth()) { model.dismissProblem(); pages.page = VaultPages.Page.Chats }
     LineButton(stringResource(Res.string.vault_about), Modifier.fillMaxWidth()) { pages.page = VaultPages.Page.About }
@@ -544,6 +546,7 @@ private fun Vaulted.Form(f: VaultForm) {
     Field(f.title, { typed { f.title = it } }, stringResource(Res.string.vault_title), Modifier.fillMaxWidth(), stringResource(Res.string.vault_title_hint), keys = PRIVATE)
     Field(f.account, { typed { f.account = it } }, stringResource(Res.string.vault_account), Modifier.fillMaxWidth(), keys = PRIVATE)
     Field(f.sites, { typed { f.sites = it } }, stringResource(Res.string.vault_sites), Modifier.fillMaxWidth(), stringResource(Res.string.vault_sites_hint), keys = PRIVATE)
+    AppsOf(f)
     for (kind in SecretKind.entries) Part(f, kind)
     if (f.will(SecretKind.Password) && f.will(SecretKind.Code)) Warn(stringResource(Res.string.vault_one_factor))
     Field(f.tags, { typed { f.tags = it } }, stringResource(Res.string.vault_tags), Modifier.fillMaxWidth(), stringResource(Res.string.vault_tags_hint), keys = PRIVATE)

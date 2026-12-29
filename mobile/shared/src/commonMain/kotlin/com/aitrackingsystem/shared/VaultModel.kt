@@ -461,6 +461,22 @@ class VaultModel(
         true
     } ?: false
 
+    /**
+     * What goes into a form at this place, after the person's yes: it stands in no view. Null: it is not for exactly this place, was changed
+     * meanwhile, or the person said no. Without "password" only the account is asked for, and opening the vault was the question.
+     */
+    suspend fun fill(item: String, ver: String, place: FillPlace, password: Boolean): Filled? = doing {
+        val u = ensureOpen()
+        val e = book.counting(item).singleOrNull()?.takeIf { it.ver == ver && item != note.trial } ?: throw NoticeException(Say.VaultChanged)
+        val text = titleOf(e.ver, u)
+        if (!text.isFor(place)) throw NoticeException(Say.VaultChanged)
+        if (!password) return@doing Filled(text.account, null)
+        val p = part(item, ver, SecretKind.Password)
+        val key = partKey(item, p, Confirm.Vault(VaultStep.Fill, text.title, where = place.name))
+        still(u)
+        Filled(text.account, secret(item, p, key).secret)
+    }
+
     fun hideShown() = _view.update { it.copy(shown = null) }
 
     private fun part(item: String, ver: String, kind: SecretKind): VaultPart =

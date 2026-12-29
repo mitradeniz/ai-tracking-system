@@ -1385,4 +1385,51 @@ class VaultModelTest {
         assertEquals(0, a.model.takeIn(drafts.takeLast(50)).taken)
         assertEquals(before + 100, a.view.count)
     }
+
+    @Test
+    fun aPasswordIsFilledInOnlyAtItsPlaceAndAfterAYes() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        val e = a.add("Shop")
+        val here = FillPlace.Site("shop.example.com", "com.android.chrome")
+        val ver = e.sides.single().ver
+        a.model.lock()
+        // Opened, and once more for the one password. It is in no view.
+        assertEquals(listOf(VaultStep.Unlock, VaultStep.Fill), a.took { a.model.fill(e.item, ver, here, true)!!.let { assertEquals("me@example.com" to SECRET, it.account to it.password) } })
+        assertEquals("shop.example.com", a.asked.last().where)
+        assertNull(a.view.shown)
+        assertFalse(SECRET in a.view.toString())
+        assertEquals(emptyList(), a.took { assertNull(a.model.fill(e.item, ver, here, false)!!.password) })
+        // The engine itself looks at the place, whatever the screen offered: nobody is asked.
+        for (no in listOf(FillPlace.Site("www.shop.example.com", here.app), FillPlace.App("com.example.shop", emptySet()))) {
+            assertEquals(emptyList(), a.took { assertNull(a.model.fill(e.item, ver, no, true)) })
+            assertEquals(Say.VaultChanged, a.view.problem)
+        }
+        // A no, a lock while the person is asked, and a version that does not count any more.
+        a.answer = { if (it.step == VaultStep.Fill) throw NoticeException(Say.NotConfirmed) }
+        assertNull(a.model.fill(e.item, ver, here, true))
+        a.answer = { if (it.step == VaultStep.Fill) a.model.lock() }
+        assertNull(a.model.fill(e.item, ver, here, true))
+        assertEquals(Say.VaultLocked, a.view.problem)
+        a.answer = {}
+        assertTrue(a.model.unlock())
+        assertTrue(a.change(a.entry("Shop"), title = "Shop 2"))
+        assertNull(a.model.fill(e.item, ver, here, true))
+        // Only what is for it is offered, and never the trial.
+        assertEquals(listOf("Shop 2"), a.view.items.isFor(here, true).map { it.text.title })
+    }
+
+    @Test
+    fun appsOfAnItemStayUnlessTheyAreChanged() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        val app = "android://${"A".repeat(85)}Q@com.example.shop"
+        assertTrue(a.model.save(VaultDraft(null, null, "Shop", "me", emptyList(), emptyList(), mapOf(SecretKind.Password to VaultSecret(SECRET)), listOf(app))))
+        assertTrue(a.change(a.entry("Shop"), title = "Shop 2"))
+        assertEquals(listOf(app), a.entry("Shop 2").text.apps)
+        val e = a.entry("Shop 2")
+        assertEquals(SECRET, a.model.fill(e.item, e.sides.single().ver, FillPlace.App("com.example.shop", setOf(app)), true)?.password)
+        assertTrue(a.model.save(VaultDraft(e.item, e.sides.single().ver, "Shop 2", "me", emptyList(), emptyList(), emptyMap(), emptyList())))
+        assertEquals(emptyList(), a.entry("Shop 2").text.apps)
+    }
 }

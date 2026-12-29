@@ -28,11 +28,15 @@ import com.aitrackingsystem.shared.Envelope
 import com.aitrackingsystem.shared.EnvelopeSigner
 import com.aitrackingsystem.shared.FakeVaultHub
 import com.aitrackingsystem.shared.FakeVaultService
+import com.aitrackingsystem.shared.FillPlace
+import com.aitrackingsystem.shared.Filled
 import com.aitrackingsystem.shared.Hub
 import com.aitrackingsystem.shared.JcaCrypto
 import com.aitrackingsystem.shared.KeyGone
 import com.aitrackingsystem.shared.LooseKey
+import com.aitrackingsystem.shared.NoticeException
 import com.aitrackingsystem.shared.Protocol
+import com.aitrackingsystem.shared.Say
 import com.aitrackingsystem.shared.Sealer
 import com.aitrackingsystem.shared.SecretKind
 import com.aitrackingsystem.shared.TakenIn
@@ -108,6 +112,8 @@ class VaultScreenTest {
     }, Loose), Sealer(Loose, deviceId(day)), hub)
     private var signs: LooseKey? = Loose.looseKey()
     private var able = VaultAble.Ready
+    /** The person does not say yes. */
+    @Volatile private var declines = false
     private val pages = VaultPages()
 
     private val model by lazy {
@@ -130,7 +136,7 @@ class VaultScreenTest {
             override fun openX963() = open?.publicX963
             override fun releaseX963() = release?.publicX963
             override fun make() { open = Loose.looseKey(); release = Loose.looseKey() }
-            override suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray = Loose.looseAgree((open ?: throw KeyGone()).half, peerX963)
+            override suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray = if (declines) throw NoticeException(Say.NotConfirmed) else Loose.looseAgree((open ?: throw KeyGone()).half, peerX963)
             override suspend fun release(peerX963: ByteArray, what: Confirm, payload: (ByteArray) -> ByteArray): ByteArray = FakeVaultService.release(Loose, open ?: throw KeyGone(), release!!, peerX963, payload)
             override fun forget() { open = null; release = null }
         }, object : VaultFiles {
@@ -148,8 +154,10 @@ class VaultScreenTest {
     fun end() = runBlocking { model.close() }
 
     private var left = false
+    /** What the phone can do about filling in; null, as on an iPhone. */
+    private var filler: Filler? = null
     private fun screen(look: Look = Look.Holo, large: Boolean = false) = Screen(look) {
-        val here = @Composable { VaultScreen(model, pages, UiState(stage = UiState.Stage.Ready), {}) { left = true } }
+        val here = @Composable { VaultScreen(model, pages, UiState(stage = UiState.Stage.Ready), {}, filler) { left = true } }
         val c = Look.current.colors
         CompositionLocalProvider(LocalContentColor provides c.text, LocalTextStyle provides LocalTextStyle.current.copy(fontSize = 15.sp, lineHeight = 1.4.em)) {
             Box(Modifier.fillMaxSize().background(c.bg)) { if (large) Large(here) else here() }
@@ -429,7 +437,106 @@ class VaultScreenTest {
             pages.taken = TakenIn(2, listOf("A very long note"))
             page(VaultPages.Page.Take, "take-done")
             pages.taken = null
+            page(VaultPages.Page.Fills, "fills-iphone")
         }
+        // The same on a phone that fills in: the page, and the apps of an item.
+        for (on in listOf(false, true)) {
+            filler = Filler(on, {}) { listOf(SHOP_APP) }
+            val s = screen(Look.Holo, true)
+            for (p in listOf(VaultPages.Page.Fills, VaultPages.Page.Form)) {
+                pages.page = p
+                pages.item = if (p == VaultPages.Page.Form) model.view.value.items.first { it.text.title == "Example shop" }.item else null
+                pages.form = if (p == VaultPages.Page.Form) VaultForm(model.view.value.items.first { it.item == pages.item }).apply { apps += SHOP_APP.id } else null
+                var frames = 0
+                s.waitFor("$p") { ++frames > 10 }
+                s.fits(390)
+                s.shot("$p-$on-${java.util.Locale.getDefault().language}")
+            }
+        }
+    }
+
+    // --- filling in ------------------------------------------------------------------------------
+
+    private val SHOP_APP = AppHere("Example shop's app", "android://${"A".repeat(86)}@com.example.shop")
+    private val shop = FillPlace.Site("shop.example.com", "com.android.chrome")
+    private var given: Filled? = null
+    private var closed = false
+
+    /** The page over another app's form, with the vault locked as it always is then. */
+    private fun filling(place: FillPlace, password: Boolean = true): Screen {
+        model.lock()
+        given = null
+        closed = false
+        return Screen(Look.Holo) { FillScreen(model, place, password) { given = it; closed = true } }
+    }
+
+    @Test
+    fun aFormGetsWhatIsForExactlyItsPlace() {
+        ready()
+        filling(shop).waitFor("filled in, as there is only one") { closed }
+        assertEquals("me@example.com" to SECRET, given!!.account to given!!.password)
+
+        // The first step of two asks for no secret, and gets none.
+        filling(shop, password = false).waitFor("the account") { closed }
+        assertEquals("me@example.com" to null, given!!.account to given!!.password)
+
+        for (other in listOf(FillPlace.Site("www.shop.example.com", "com.android.chrome"), FillPlace.App("com.example.shop", setOf(SHOP_APP.id)))) {
+            val s = filling(other)
+            s.await("There is nothing in the vault for exactly this place, so nothing is filled in.")
+            assertFalse(s.texts().any { "Example shop" in it || "A second one" in it }, "nothing else of the vault is offered: ${s.texts()}")
+            assertFalse(closed)
+            s.shot("fill-nothing-${other.name}")
+            s.touch("Close, fill nothing in")
+            s.waitFor("closed") { closed }
+            assertEquals(null, given)
+        }
+    }
+
+    @Test
+    fun ofSeveralThePersonPicksAndANoFillsInNothing() {
+        ready()
+        runBlocking { assertTrue(model.save(VaultDraft(null, null, "Shop, for work", "work@example.com", listOf("https://shop.example.com/login"), emptyList(), mapOf(SecretKind.Password to VaultSecret("made-up-2"))))) }
+        val s = filling(shop)
+        s.await("Shop, for work")
+        assertTrue("Example shop" in s.texts() && "A second one" !in s.texts())
+        assertFalse(closed, "nobody chose yet")
+        s.shot("fill-several")
+        declines = true
+        s.touchFirst("Shop, for work")
+        s.waitFor("the no") { !model.view.value.busy }
+        assertFalse(closed)
+        declines = false
+        s.touchFirst("Shop, for work")
+        s.waitFor("filled in") { closed }
+        assertEquals("work@example.com" to "made-up-2", given!!.account to given!!.password)
+
+        // A no to the vault itself shows nothing of it.
+        declines = true
+        val t = filling(shop)
+        t.await("Unlock")
+        assertFalse(t.texts().any { "Shop" in it || "@" in it })
+        assertFalse(closed)
+    }
+
+    @Test
+    fun theAppsOfAnItemArePickedFromThePhone() {
+        ready()
+        filler = Filler(true, {}) { listOf(SHOP_APP, AppHere("Example shop's app", "android://${"B".repeat(86)}@com.example.shopp")) }
+        val s = screen()
+        s.await("Example shop")
+        s.touch("Example shop")
+        s.await("Edit")
+        s.touch("Edit")
+        s.await("Add an app")
+        s.touch("Add an app")
+        // Two that call themselves the same: the package says which is which.
+        s.await("com.example.shopp")
+        s.touchFirst("com.example.shop")
+        s.waitFor("picked") { pages.form?.apps == listOf(SHOP_APP.id) }
+        s.touch("Save")
+        s.waitFor("saved") { model.view.value.items.any { it.text.apps == listOf(SHOP_APP.id) } }
+        filling(FillPlace.App("com.example.shop", setOf(SHOP_APP.id))).waitFor("filled in") { closed }
+        assertEquals(SECRET, given!!.password)
     }
 
     // --- chats ---------------------------------------------------------------------------------
