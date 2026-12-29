@@ -510,7 +510,7 @@ const clip = (s: string, n: number) => {
 const windowCard = (q: WindowQuestion): TaskIssue => ({
   title: `${WINDOW_ASKS}${clip(q.text, 240)}`,
   kind: "needs-you",
-  detail: `Claude Code waits in this chat's Terminal window for an answer${q.folder ? ` (about ${q.folder})` : ""}. Pick an option here, or answer it in the window.`,
+  detail: `Claude Code waits in this chat's Terminal window for an answer${q.folder ? ` (about ${q.folder})` : ""}. Pick an option here, or answer it in the window.${(q.explained ?? []).map((e, i) => (e ? `\n${clip(q.options[i]!, 80)}: ${clip(e, 300)}` : "")).join("")}`,
   choices: q.options.slice(0, 5).map((label, i) => ({ label: clip(label, 200), reply: `${WINDOW_ANSWER}${i}` })),
 });
 

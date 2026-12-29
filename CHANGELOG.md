@@ -100,6 +100,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **A question of Claude Code has only its real options on the task's card**, and each of them can be picked there. What was explained under
+  an option used to be offered as an option of its own, and picking it failed; a question with long explanations did not get on the card at
+  all. The explanations are now in the card's text. Also right now: the later options of a permission prompt (such as *No*), which could not
+  be picked with Claude Code 2.1.358, a question of several lines, and the last step of several questions at once (*Submit answers*).
 - **The manager can look at the chats' git history again.** Claude Code refused the command that the app told it to use. It now sees the commits, changes that are not committed and the status of each chat's folder and worktree, by commands for exactly those folders, and no setting that a chat left in a repository can start a program that way. Every other git command stays refused. Only with Claude Code as the manager, on a Mac and Linux; projects whose chats have a macOS user of their own work as before. `docs/agent-runners.md`
 - **Full authority counts at once, also when the manager is looking just then.** If you turned it on, or changed another setting of the manager or gave it a rule, while a look was going on, that look ended with the old settings and marked everything as handled, so no look with the new ones followed until something else changed. Now it looks again right after.
 - **After an update on a Mac the app opens again by itself.** The installer gave the old app two seconds to quit. When it took longer, the new one saw that the old one was still there and ended again, and then none was open. Now the installer waits until the old app has ended, for a minute at most, and sees that the new one stays open; it tries three times. An app that does not quit is never killed: nothing is replaced then, and the update says so.
