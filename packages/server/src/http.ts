@@ -392,10 +392,10 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     );
   });
   // Whether the person's computers are ready to work together on the project. Changes nothing.
-  /** Short jobs of a project run as its chats' own macOS user, when they have one. */
-  const asChats = (key: string): Pick<PromptRequest, "own" | "orIn"> => {
+  /** Short jobs of a project run as the manager's own macOS user, when its chats have one of theirs. */
+  const asManager = (key: string): Pick<PromptRequest, "own" | "orIn"> => {
     const own = options.runs?.ownPlaces(key);
-    return own ? { own: own.chats, orIn: own.folders } : {};
+    return own ? { own: options.runs!.managerUser, orIn: own.folders } : {};
   };
   const cowork = (): CoworkSetup => {
     if (!options.cowork) throw new HttpError(404, "Not found");
@@ -421,7 +421,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
         model: typeof body.model === "string" ? body.model : undefined,
         binary: typeof body.binary === "string" && body.binary ? body.binary : undefined,
         cwd: existsSync(code) ? code : planFolder(filePath),
-        ...asChats(key!),
+        ...asManager(key!),
         // Only the person reads it, on the screen they have in front of them.
         prompt: splitPrompt(project, board, body.language === "en" || body.language === "tr" ? body.language : undefined),
       }),
@@ -749,7 +749,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
         effort: typeof body.effort === "string" ? body.effort : undefined,
         binary: typeof body.binary === "string" && body.binary ? body.binary : undefined,
         cwd: body.cwd,
-        own: options.runs?.ownUserOf(body.cwd),
+        own: options.runs?.ownManagerOf(body.cwd),
         input: authoringInput(body.input),
       }),
     );
@@ -905,7 +905,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
         effort: typeof body.effort === "string" ? body.effort : undefined,
         binary: typeof body.binary === "string" && body.binary ? body.binary : undefined,
         cwd: planFolder(filePath),
-        ...asChats(key!),
+        ...asManager(key!),
         prompt: integrationPrompt(project, board),
       }),
     );

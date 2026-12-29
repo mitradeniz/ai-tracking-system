@@ -1,6 +1,6 @@
 #!/bin/bash
-# Gives the chats a macOS user of their own on this Mac (docs/chats-user.md). Start it yourself; it asks for your
-# password (sudo). Running it again repairs. With --dry-run it changes nothing and shows what it would do.
+# Gives the chats a macOS user of their own on this Mac, and the manager another (docs/chats-user.md). Start it yourself;
+# it asks for your password (sudo). Running it again repairs. With --dry-run it changes nothing and shows what it would do.
 set -euo pipefail
 DRY=0; [ "${1:-}" = --dry-run ] && DRY=1
 cd "$(dirname "$0")"
@@ -17,75 +17,103 @@ for c in /opt/homebrew/bin/python3 /usr/local/bin/python3; do [ -z "$PY" ] && [ 
 case "$(stat -f %Sp "$HOME")" in *---) ;; *) stop "your home folder is open to every user of this Mac. Close it first: chmod o-rwx ~";; esac
 if ls -led "$HOME" | grep -E 'allow' | grep -vqE "user:$PERSON "; then stop "your home folder has an access list that lets others in: ls -led ~"; fi
 
-say "This Mac gets a user for chats:"
-say "  user and group   $CHATS (hidden, no password: nobody can log in as it)"
-say "  its home folder  $CHATS_HOME, with Projects in it, which you and the chats share"
-say "  two programs     $DIR (belong to root)"
-say "  a service        $PLIST (runs as $CHATS, answers only $PERSON)"
+say "This Mac gets a user for chats and one for the manager, which decides about their work:"
+say "  users and groups $CHATS and $MANAGER (hidden, no password: nobody can log in as them)"
+say "  home folders     $CHATS_HOME, with Projects in it, which you and the chats share and the manager may read"
+say "                   $MANAGER_HOME, which only the manager can open"
+say "  the programs     $DIR (belong to root)"
+say "  two services     $(plist_of "$CHATS_LABEL")"
+say "                   $(plist_of "$MANAGER_LABEL")"
+say "                   (each runs as its user and answers only $PERSON)"
 say "Your own files, settings and projects stay as they are. To take it back: remove.command."
 agree "Go on?"
 
-# ---- the user and its group ----
-if [ -z "$CHATS_ID" ]; then
-  taken="$( { dscl . -list /Users UniqueID; dscl . -list /Groups PrimaryGroupID; } | awk '{print $NF}')"
-  for n in $(seq 499 -1 401); do printf '%s\n' "$taken" | grep -qx "$n" || { CHATS_ID=$n; break; }; done
-  [ -n "$CHATS_ID" ] || stop "no user id is free."
-  dscl . -read "/Groups/$CHATS" >/dev/null 2>&1 && stop "there is a group $CHATS already."
+# ---- the users and their groups ----
+taken="$( { dscl . -list /Users UniqueID; dscl . -list /Groups PrimaryGroupID; } | awk '{print $NF}')"
+# make_user <name> <mark> <home>: sets NEW_ID
+make_user() {
+  local name="$1" mark="$2" home="$3" n
+  NEW_ID=""
+  for n in $(seq 499 -1 401); do printf '%s\n' "$taken" | grep -qx "$n" || { NEW_ID=$n; break; }; done
+  [ -n "$NEW_ID" ] || stop "no user id is free."
+  taken="$taken
+$NEW_ID"
+  dscl . -read "/Groups/$name" >/dev/null 2>&1 && stop "there is a group $name already."
   # A group of its own. "staff", which macOS would give, may enter your home folder.
-  root dscl . -create "/Groups/$CHATS"
-  root dscl . -create "/Groups/$CHATS" RealName "$MARK"
-  root dscl . -create "/Groups/$CHATS" PrimaryGroupID "$CHATS_ID"
-  root dscl . -create "/Users/$CHATS"
-  root dscl . -create "/Users/$CHATS" RealName "$MARK"
-  root dscl . -create "/Users/$CHATS" UniqueID "$CHATS_ID"
-  root dscl . -create "/Users/$CHATS" PrimaryGroupID "$CHATS_ID"
-  root dscl . -create "/Users/$CHATS" NFSHomeDirectory "$CHATS_HOME"
-  root dscl . -create "/Users/$CHATS" UserShell /bin/zsh
-  root dscl . -create "/Users/$CHATS" Password '*'
-  root dscl . -create "/Users/$CHATS" IsHidden 1
-fi
+  root dscl . -create "/Groups/$name"
+  root dscl . -create "/Groups/$name" RealName "$mark"
+  root dscl . -create "/Groups/$name" PrimaryGroupID "$NEW_ID"
+  root dscl . -create "/Users/$name"
+  root dscl . -create "/Users/$name" RealName "$mark"
+  root dscl . -create "/Users/$name" UniqueID "$NEW_ID"
+  root dscl . -create "/Users/$name" PrimaryGroupID "$NEW_ID"
+  root dscl . -create "/Users/$name" NFSHomeDirectory "$home"
+  root dscl . -create "/Users/$name" UserShell /bin/zsh
+  root dscl . -create "/Users/$name" Password '*'
+  root dscl . -create "/Users/$name" IsHidden 1
+}
+if [ -z "$CHATS_ID" ]; then make_user "$CHATS" "$CHATS_MARK" "$CHATS_HOME"; CHATS_ID="$NEW_ID"; fi
+if [ -z "$MANAGER_ID" ]; then make_user "$MANAGER" "$MANAGER_MARK" "$MANAGER_HOME"; MANAGER_ID="$NEW_ID"; fi
 
-# ---- its folders ----
-[ -L "$CHATS_HOME" ] && stop "$CHATS_HOME is a link."
-new=1; [ -d "$CHATS_HOME" ] && new=0
+# ---- their folders ----
+# make_home <home> <id>: closed to everybody else
+make_home() {
+  local home="$1" id="$2" new=1
+  [ -L "$home" ] && stop "$home is a link."
+  [ -d "$home" ] && new=0
+  root mkdir -p "$home"
+  if [ "$new" = 0 ] && [ "$DRY" = 0 ] && [ "$(stat -f %u "$home")" != "$id" ]; then
+    # Kept by remove.command, then set up again.
+    root chown -R -P "$id:$id" "$home"
+  fi
+  root chown "$id:$id" "$home"
+  root chmod 700 "$home"
+  root chmod -N "$home"
+}
+make_home "$MANAGER_HOME" "$MANAGER_ID"
+make_home "$CHATS_HOME" "$CHATS_ID"
+[ -L "$CHATS_HOME/Projects" ] && stop "$CHATS_HOME/Projects is a link."
 root mkdir -p "$CHATS_HOME/Projects"
-if [ "$new" = 0 ] && [ "$DRY" = 0 ] && [ "$(stat -f %u "$CHATS_HOME")" != "$CHATS_ID" ]; then
-  # Kept by remove.command, then set up again.
-  root chown -R -P "$CHATS_ID:$CHATS_ID" "$CHATS_HOME"
-fi
-root chown "$CHATS_ID:$CHATS_ID" "$CHATS_HOME" "$CHATS_HOME/Projects"
-root chmod 700 "$CHATS_HOME" "$CHATS_HOME/Projects"
-root chmod -N "$CHATS_HOME" "$CHATS_HOME/Projects"
+root chown "$CHATS_ID:$CHATS_ID" "$CHATS_HOME/Projects"
+root chmod 700 "$CHATS_HOME/Projects"
+root chmod -N "$CHATS_HOME/Projects"
 root chmod +a "user:$PERSON allow list,search,readattr,readextattr,readsecurity" "$CHATS_HOME"
-# Whatever is made in Projects, by you or by a chat, is open to both.
+root chmod +a "user:$MANAGER allow search,readattr" "$CHATS_HOME"
+# Whatever is made in Projects, by you or by a chat, is open to both. The manager may read it, and no more.
 for who in "$PERSON" "$CHATS"; do
   root chmod +a "user:$who allow list,add_file,search,delete,add_subdirectory,delete_child,readattr,writeattr,readextattr,writeextattr,readsecurity,writesecurity,file_inherit,directory_inherit" "$CHATS_HOME/Projects"
 done
+READS="user:$MANAGER allow list,search,readattr,readextattr,readsecurity,file_inherit,directory_inherit"
+root chmod +a "$READS" "$CHATS_HOME/Projects"
 
 # ---- the programs ----
-root mkdir -p "$DIR/for-chats"
+root mkdir -p "$DIR/for-chats" "$DIR/for-manager"
 root chown root:wheel "$DIR"
 root chmod 755 "$DIR"
 root install -o root -g wheel -m 755 starter.py "$DIR/starter.py"
 root install -o root -g wheel -m 755 as-chats.py "$DIR/as-chats.py"
-# What the app gives its chats to report with: yours to write, theirs to read.
+# What the app gives its chats to report with, and the manager to look at: yours to write, theirs to read. Each sees its own.
 root chown "$PERSON_ID:$CHATS_ID" "$DIR/for-chats"
-root chmod 750 "$DIR/for-chats"
+root chown "$PERSON_ID:$MANAGER_ID" "$DIR/for-manager"
+root chmod 750 "$DIR/for-chats" "$DIR/for-manager"
 
 made="$(mktemp -d)"
 trap 'rm -rf "$made"' EXIT
-cat > "$made/as-chats" <<S
+# make_way <user> <label> <program> <socket>: the program you ask it with, and the service that starts things as it
+make_way() {
+  local name="$1" label="$2" program="$3" socket="$4"
+  cat > "$made/$program" <<S
 #!/bin/sh
-# Runs a program as the chats' user: as-chats -- <program> [arguments] (docs/chats-user.md)
-exec $PY -I "$DIR/as-chats.py" "\$@"
+# Runs a program as the user $name: $program -- <program> [arguments] (docs/chats-user.md)
+exec $PY -I "$DIR/as-chats.py" --socket "$DIR/$socket" "\$@"
 S
-cat > "$made/service.plist" <<S
+  cat > "$made/$label.plist" <<S
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>Label</key><string>$LABEL</string>
-  <key>UserName</key><string>$CHATS</string>
-  <key>GroupName</key><string>$CHATS</string>
+  <key>Label</key><string>$label</string>
+  <key>UserName</key><string>$name</string>
+  <key>GroupName</key><string>$name</string>
   <key>InitGroups</key><true/>
   <key>ProgramArguments</key><array>
     <string>$PY</string><string>-I</string><string>$DIR/starter.py</string><string>$PERSON_ID</string>
@@ -94,32 +122,47 @@ cat > "$made/service.plist" <<S
   <key>ProcessType</key><string>Interactive</string>
   <key>ThrottleInterval</key><integer>1</integer>
   <key>Sockets</key><dict><key>ask</key><dict>
-    <key>SockPathName</key><string>$DIR/ask</string>
+    <key>SockPathName</key><string>$DIR/$socket</string>
     <key>SockPathOwner</key><integer>$PERSON_ID</integer>
     <key>SockPathMode</key><integer>384</integer>
   </dict></dict>
 </dict></plist>
 S
-plutil -lint -s "$made/service.plist"
-root install -o root -g wheel -m 755 "$made/as-chats" "$DIR/as-chats"
-root install -o root -g wheel -m 644 "$made/service.plist" "$PLIST"
-
-# ---- the service ----
-if launchctl print "system/$LABEL" >/dev/null 2>&1; then root launchctl bootout "system/$LABEL"; fi
-root launchctl bootstrap system "$PLIST"
+  plutil -lint -s "$made/$label.plist"
+  root install -o root -g wheel -m 755 "$made/$program" "$DIR/$program"
+  root install -o root -g wheel -m 644 "$made/$label.plist" "$(plist_of "$label")"
+  if launchctl print "system/$label" >/dev/null 2>&1; then root launchctl bootout "system/$label"; fi
+  root launchctl bootstrap system "$(plist_of "$label")"
+}
+make_way "$CHATS" "$CHATS_LABEL" as-chats ask
+make_way "$MANAGER" "$MANAGER_LABEL" as-manager ask-manager
 if [ "$DRY" = 1 ]; then say "Nothing was changed."; exit 0; fi
 
 # ---- does it hold? ----
 as="$DIR/as-chats"
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$DIR/ask" ] && break; sleep 0.5; done
+mgr="$DIR/as-manager"
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$DIR/ask" ] && [ -S "$DIR/ask-manager" ] && break; sleep 0.5; done
 [ "$("$as" --in / -- /usr/bin/id -un)" = "$CHATS" ] || stop "the service does not start programs as $CHATS."
-for shut in "$HOME" "$HOME/Documents" "$HOME/.ssh" "$HOME/.aitrack" "$HOME/Library/Keychains"; do
-  [ -e "$shut" ] || continue
-  if "$as" --in / -- /bin/ls "$shut" >/dev/null 2>&1; then stop "the chats' user can open $shut. Do not use it, and take it back with remove.command."; fi
-done
-"$as" --in "$CHATS_HOME/Projects" -- /bin/sh -c 'echo ok > .setup-try' && cat "$CHATS_HOME/Projects/.setup-try" >/dev/null && rm "$CHATS_HOME/Projects/.setup-try" \
-  || stop "you and the chats' user cannot share $CHATS_HOME/Projects."
+[ "$("$mgr" --in / -- /usr/bin/id -un)" = "$MANAGER" ] || stop "the service does not start programs as $MANAGER."
+# shut <way> <who> <folder>...
+shut() {
+  local way="$1" who="$2" at; shift 2
+  for at in "$@"; do
+    [ -e "$at" ] || continue
+    if "$way" --in / -- /bin/ls "$at" >/dev/null 2>&1; then stop "$who can open $at. Do not use it, and take it back with remove.command."; fi
+  done
+}
+shut "$as" "the chats' user" "$HOME" "$HOME/Documents" "$HOME/.ssh" "$HOME/.aitrack" "$HOME/Library/Keychains" "$MANAGER_HOME" "$DIR/for-manager"
+shut "$mgr" "the manager's user" "$HOME" "$HOME/Documents" "$HOME/.ssh" "$HOME/.aitrack" "$HOME/Library/Keychains" "$CHATS_HOME" "$DIR/for-chats"
+try="$CHATS_HOME/Projects/.setup-try"
+"$as" --in "$CHATS_HOME/Projects" -- /bin/sh -c 'echo ok > .setup-try' && cat "$try" >/dev/null || stop "you and the chats' user cannot share $CHATS_HOME/Projects."
+[ "$("$mgr" --in / -- /bin/cat "$try")" = ok ] || stop "the manager's user cannot read what lies in $CHATS_HOME/Projects."
+if "$mgr" --in / -- /bin/sh -c 'echo no >> "$1" || rm -f "$1" || touch "$1-2"' sh "$try" 2>/dev/null; then stop "the manager's user can change what lies in $CHATS_HOME/Projects. Take it back with remove.command."; fi
+rm "$try"
+# What lay there before the manager had a user of its own. The chats' user does it, not root: a chat may have put anything there.
+"$as" --in / -- /bin/chmod -R +a "$READS" "$CHATS_HOME/Projects" || say "Some of what lies in $CHATS_HOME/Projects stays closed to the manager; the app names such folders to it."
 say
-say "Done. The chats' user cannot open your home folder; both of you can use $CHATS_HOME/Projects."
-say "Next, sign the AI programs, git and gh in as that user (docs/chats-user.md):"
+say "Done. Neither user can open your home folder. You and the chats can use $CHATS_HOME/Projects; the manager can read it."
+say "Next, sign the AI programs, git and gh in as the chats' user, and the manager's program as the manager's (docs/chats-user.md):"
 say "  \"$as\" --in \"$CHATS_HOME\" -- /bin/zsh -l"
+say "  \"$mgr\" --in \"$MANAGER_HOME\" -- /bin/zsh -l"

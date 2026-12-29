@@ -14,7 +14,8 @@ import type { Wish } from "../cloud/offers.ts";
 import { NotTakenError } from "../cloud/tasks.ts";
 import { chatTokenEnv, HttpError, type ChatFiles, type ProjectManager } from "../manager.ts";
 import { ask, type Programs } from "../project-info/github.ts";
-import { ChatsUser, type ChatsLook } from "./chats-user.ts";
+import { ChatsUser, type UserLook } from "./chats-user.ts";
+import { ManagerUser } from "./manager-user.ts";
 import { agentPath, claudeHasAutoMode, codexHasProfiles, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
 import { NotAllowed, type ControlNote, type TerminalControl } from "./control.ts";
@@ -673,29 +674,37 @@ export class RunManager extends EventEmitter {
     this.terminals = new TerminalWindows(path.join(dataDir, "runs", "terminal"));
     this.models = new ModelsSeen(path.join(dataDir, "models.json"));
     this.chatsUser = new ChatsUser(dataDir);
+    this.managerUser = new ManagerUser(dataDir);
   }
 
   /** Starts chats as a macOS user of their own, for the projects that have it on. */
   chatsUser: ChatsUser;
+  /** Starts the manager and the short jobs of those projects as another one, which the chats cannot reach. */
+  managerUser: ManagerUser;
 
   /** The macOS user of this project's chats, when it is one of their own. */
   ownUser(key: string): ChatsUser | undefined {
     return this.store.project(key).chatsUser ? this.chatsUser : undefined;
   }
 
-  /** The same with the folders its chats work in. */
+  /** The macOS user of this project's manager, when its chats have one of their own. */
+  ownManager(key: string): ManagerUser | undefined {
+    return this.ownUser(key) && this.managerUser;
+  }
+
+  /** The chats' user with the folders they work in. */
   ownPlaces(key: string): { chats: ChatsUser; folders: string[] } | undefined {
     const chats = this.ownUser(key);
     return chats && { chats, folders: this.chatPlaces(key) };
   }
 
-  /** The same for whoever reads this folder: chats with a user of their own work in it, below it, or above it. */
-  ownUserOf(folder: string): ChatsUser | undefined {
+  /** The manager's user for whoever reads this folder: chats with a user of their own work in it, below it, or above it. */
+  ownManagerOf(folder: string): ManagerUser | undefined {
     const at = real(folder);
     for (const key of this.manager.keys()) {
       try {
         const own = this.ownPlaces(key);
-        if (own?.folders.map(real).some((d) => d === at || inside(d, at) || inside(at, d))) return own.chats;
+        if (own?.folders.map(real).some((d) => d === at || inside(d, at) || inside(at, d))) return this.managerUser;
       } catch {
         // Its file cannot be read now.
       }
@@ -725,7 +734,8 @@ export class RunManager extends EventEmitter {
 
   /**
    * The person has the chats of a project run as their own user, or no longer. Not while one works: it would lose its
-   * conversation. It is turned on only when that user is there and can use the folder of every chat.
+   * conversation. It is turned on only when that user is there and can use the folder of every chat, and the manager's
+   * user is there and can read it.
    */
   async setChatsUser(key: string, on: boolean): Promise<PublicRunners> {
     this.manager.context(key);
@@ -740,6 +750,10 @@ export class RunManager extends EventEmitter {
       const look = await this.chatsUser.look([], folders);
       const wrong = folders.map((dir) => this.chatsUser.refuses(dir, look.folders[dir])).find((why) => why !== undefined);
       if (wrong) throw new HttpError(409, wrong);
+      // The manager would not start afterwards: said now.
+      const reads = await this.managerUser.look([], folders);
+      const shut = folders.map((dir) => this.managerUser.refuses(dir, reads.folders[dir])).find((why) => why !== undefined);
+      if (shut) throw new HttpError(409, shut);
       if (this.manager.chats) await this.chatsUser.writeFiles(this.manager.chats);
       // One may have begun meanwhile.
       atWork();
@@ -804,7 +818,7 @@ export class RunManager extends EventEmitter {
     }
     await this.persistActive();
     await this.sweepOrphans();
-    await this.chatsUser.takeBack().catch((e) => this.emit("warning", e));
+    await this.managerUser.takeBack().catch((e) => this.emit("warning", e));
     // Limits that were running out when the app quit: wait for the rest, or go on now.
     try {
       const saved = JSON.parse(await readFile(this.limitsFile, "utf8")) as CliLimit[] | { limits?: CliLimit[]; windows?: Record<string, number> };
@@ -1894,7 +1908,7 @@ export class RunManager extends EventEmitter {
     }
     // The chats' own user: asked now, as what it has may have changed, and refused rather than started as the person.
     const wantedBinary = runner.binary || PROVIDER_INFO[provider].bin || splitArgs(runner.command ?? "")[0];
-    let own: ChatsLook | undefined;
+    let own: UserLook | undefined;
     const leftOut: string[] = [];
     if (ownUser) {
       own = await this.chatsUser.look(wantedBinary ? [wantedBinary] : [], [workdir, ...addDirs]);

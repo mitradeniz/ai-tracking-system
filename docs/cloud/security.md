@@ -91,7 +91,7 @@ computer's code; so does `aitrack cloud status`.
 - **A program that runs as the same user and wants the keys.** It can ask the system for them exactly as
   the app does, `security find-generic-password -w`, and macOS shows no question while the Keychain is
   unlocked, which it is while the person is logged in. A chat with full access is such a program. Against
-  it this is a step more, not a wall. The wall is a [separate macOS user for the chats](../chats-user.md), and for the manager with them: built, off unless turned on, and not tried yet with a real second user on a Mac.
+  it this is a step more, not a wall. The wall is a [separate macOS user for the chats](../chats-user.md), and another for the manager: built, off unless turned on, and not tried yet with real users on a Mac.
 - Somebody at the unlocked Mac, an administrator, malware.
 - What was copied before the move. The old file is removed, not overwritten, and older backups (Time
   Machine) still hold it. If that matters: revoke this computer from another device, delete
@@ -564,9 +564,10 @@ The last six stay: they run only while we build, on our own files, and are not i
   and a computer that has the project open sends it again.
 - **When the only computer is lost** and no phone has a strong key, nobody can let a new computer in: start the hub
   with an empty data folder (it makes a new setup code) and pair the devices again. What the hub had were copies.
-- **A try of the chats' own macOS user with a real second user on a Mac** ([the design](../chats-user.md)). Where it is turned on, the chats, the manager, the short jobs, and git and gh run
-  as that user, and none falls back to the person. The manager shares it with the chats, so a chat could decide what the manager answers
-  ([what stays open](../chats-user.md#what-stays-open)); a user of the manager's own is not made.
+- **A try of the chats' and the manager's own macOS users on a real Mac** ([the design](../chats-user.md)). Where it is turned on, the chats, and git and gh for the app, run
+  as one user, the manager and the short jobs as another, and none falls back to the person or to the other. A chat can write neither the manager's program and settings
+  nor what it is given; the manager may read the chats' folders and not change them, and gets their commits as data, without their git settings. Tried with three real users
+  in a container. What a chat writes can still mislead the manager, which reads it ([what stays open](../chats-user.md#what-stays-open)).
 - **A computer-side limit on folders.** (There is one on [access](protocol.md#the-limit-of-a-computer) for what other devices start or set.)
 - **Pinning base images by digest** in `hub/Dockerfile` and `deploy/compose.yaml`.
 - **What the trial left open** ([the trial](trial.md#what-it-found-2026-12-23)), with the audit of all packages.
