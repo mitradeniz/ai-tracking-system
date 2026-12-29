@@ -13,8 +13,8 @@ import com.aitrackingsystem.shared.VaultSecret
 
 /**
  * Where the person is in the vault, and what they are writing there. In memory only, never in what the system saves of the app
- * (rememberSaveable): it can hold a secret. It stays while the app is turned, and for a while behind the lock: whoever fetches a
- * password from another app comes back to what they had begun.
+ * (rememberSaveable): it can hold a secret. It stays while the app is turned, and for a while without a touch, also behind the lock:
+ * whoever fetches a password from another app comes back to what they had begun.
  */
 class VaultPages {
     enum class Page { List, Item, Form, About, Kit }
@@ -27,17 +27,18 @@ class VaultPages {
     /** The page of a kit that was opened, and its words as they are typed. */
     var kitText by mutableStateOf<String?>(null)
     var kitWords by mutableStateOf("")
-    private var lockedAt = 0L
+    private var touchedAt = 0L
 
-    fun locked(now: Long) {
-        if (lockedAt == 0L) lockedAt = now
-        typed = ""
+    /** Whether there is something here that must not stay for long. */
+    val holds: Boolean get() = form != null || kitText != null || kitWords.isNotEmpty()
+
+    fun touched(now: Long) {
+        touchedAt = now
     }
 
     /** What was begun too long ago is gone. */
-    fun opened(now: Long) {
-        if (lockedAt != 0L && now - lockedAt > KEPT) clear()
-        lockedAt = 0L
+    fun aged(now: Long) {
+        if (holds && now - touchedAt > KEPT) clear()
     }
 
     fun clear() {

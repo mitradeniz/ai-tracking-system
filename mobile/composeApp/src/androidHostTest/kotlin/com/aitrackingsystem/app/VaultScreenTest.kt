@@ -251,10 +251,40 @@ class VaultScreenTest {
         s.await("Save")
         assertEquals(SECRET, pages.form!!.secrets[SecretKind.Password])
         // Not after a longer while.
-        pages.locked(1)
-        pages.opened(1 + 6 * 60_000)
+        val now = System.currentTimeMillis()
+        pages.aged(now + 4 * 60_000)
+        assertEquals(SECRET, pages.form!!.secrets[SecretKind.Password])
+        pages.aged(now + 6 * 60_000)
         assertEquals(null, pages.form)
         assertEquals(VaultPages.Page.List, pages.page)
+    }
+
+    /** Nobody unlocks for it: the words are typed before there is a vault here. */
+    @Test
+    fun aPageAndItsWordsDoNotWaitForEver() {
+        pages.touched(1)
+        pages.page = VaultPages.Page.Kit
+        pages.kitText = "a page"
+        pages.kitWords = "some words"
+        pages.aged(1 + 6 * 60_000)
+        assertFalse(pages.holds)
+        assertEquals("", pages.kitWords)
+        assertEquals(VaultPages.Page.List, pages.page)
+    }
+
+    /** The app was ended before it could empty the clipboard: it does so when it is in front again, and only with what it copied itself. */
+    @Test
+    fun aCopiedPasswordGoesWhenTheAppIsBack() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val clips = app.getSystemService(android.content.ClipboardManager::class.java)
+        SecretClip.copy(app, SECRET)
+        SecretClip.look(app)
+        assertEquals(SECRET, clips.primaryClip!!.getItemAt(0).text.toString())
+        SecretClip.look(app, System.currentTimeMillis() + 10 * 60_000)
+        assertEquals(null, clips.primaryClip)
+        clips.setPrimaryClip(android.content.ClipData.newPlainText("note", "something else"))
+        SecretClip.look(app, System.currentTimeMillis() + 10 * 60_000)
+        assertEquals("something else", clips.primaryClip!!.getItemAt(0).text.toString())
     }
 
     /** Another phone may have made it: this one is not kept from its passwords meanwhile. */

@@ -79,14 +79,14 @@ internal data class VaultNote(
     val kitNew: Long? = null,
     /** This phone used the kit itself: the next time the hub names is no news. */
     val kitMine: Boolean = false,
+    /** A recovery put this phone in and was broken off before all was closed for it: the same page goes on with it. */
+    val recovering: Boolean = false,
     /** The item with which the kit was tried. */
     val trial: String? = null,
     /** Phones that are out but were not lost: nothing has to be changed because of them. */
     val fine: List<String> = emptyList(),
     val broken: Boolean = false,
     val split: Boolean = false,
-    /** Somebody deleted the vault at the hub. */
-    val removed: Boolean = false,
 )
 
 /** The kinds of secrets an item can have, one of each. */
@@ -160,6 +160,9 @@ data class VaultShown(val item: String, val part: String, val kind: SecretKind, 
 
 /** A recovery kit that has to be saved now: this is the only time it is there. */
 data class FreshKit(val words: List<String>, val text: String) {
+    /** Tells its file from those of other kits, and says nothing of it. */
+    val mark: String get() = Sha256.digest(text.encodeToByteArray()).copyOf(3).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+
     override fun toString() = "FreshKit"
 }
 
@@ -204,9 +207,11 @@ data class VaultView(
     /** Changes that the hub does not have yet. "again": they have to be closed anew first, which asks the person. */
     val waiting: Int = 0,
     val again: Boolean = false,
-    /** Items that somebody who is in cannot open yet. "needsKit": this phone cannot either, and needs the kit once more. */
+    /** Items that somebody who is in cannot open yet, and this phone can close for them. "needsKit": it can open none itself, and needs the kit once more. */
     val unclosed: Int = 0,
     val needsKit: Boolean = false,
+    /** Of these a secret was closed for others only: another phone opens it, or the page from then. */
+    val shut: List<VaultEntry> = emptyList(),
     /** The phones of which something is missing. */
     val missing: List<String> = emptyList(),
     val last: VaultPast? = null,
@@ -221,7 +226,6 @@ data class VaultView(
     val found: FoundVault? = null,
     val busy: Boolean = false,
     val problem: Say? = null,
-    val removed: Boolean = false,
     /** Null: there is room at the hub. */
     val full: VaultFull? = null,
 ) {

@@ -613,8 +613,15 @@ on an emptied Android phone and an emptied iPhone, and an Android phone's page o
 **The made-up secrets were searched for** in logs, the app's files, clipboard, keyboard, list of recent apps, saved states and the hub's data, as text, UTF-16, hex and base64. They were in none of the app's or the hub's. Two things were found and put right on the iPhone: going straight to the list of
 recent apps showed the open secret, and iOS wrote the *name* of an item into its log, as it was among the words for Face ID. What the person pastes into a field of *another* app is that app's and the keyboard's: Android's keyboard kept such a word.
 
+**Read by another chat's agent as an attacker would**, before anybody used it: twelve faults, all put right, those in the engine with a test each (`VaultModelTest`). The heaviest: a recovery whose answer got lost and that was tried again made new keys, and nobody could open the vault any more.
+Now the same keys and the same page are sent again. Others: an old password that could win over one that had waited, a waiting item that stayed open for a phone taken out, a hub that could end the vault with one unsigned answer (a `410` now only counts as a refusal), and words that stayed on the screen
+(now five minutes without a touch).
+
+**What stays as a limit**: when Android ends or freezes the app within the 30 seconds, a copied secret stays in the clipboard until the app is in front again, or until Android 13 and newer empty it after about an hour. And a secret that another phone sent at the very moment a page or a phone was
+replaced may be closed for that phone only; the vault names such items, and the phone that can open them closes them for the rest.
+
 **Not tried**: any real phone, so no key in real hardware, no real finger or face, and no time for Argon2id; Touch ID; what a new face does on an iPhone (the simulator makes no key that ends); a screenshot or recording on the iPhone, for which the notice is only written; the vault filled to its limits; TalkBack and VoiceOver.
-**No independent person has reviewed it**: made-up secrets only until then, and the app says so on each page of the vault.
+**No independent person has reviewed it**, and that agent does not count as one: made-up secrets only until then, and the app says so on each page of the vault.
 
 ## Open decisions
 

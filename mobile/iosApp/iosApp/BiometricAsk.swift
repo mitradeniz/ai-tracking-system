@@ -57,8 +57,9 @@ enum BiometricAsk {
             }
         }
         // The Secure Enclave does not say why it refuses. It is for good only when the faces or fingers are others than they were.
-        let before = try? Keychain.read(who)
-        return before != nil && before != present() ? .keygone : .failed
+        // Not when nothing can be said of them now: Face ID may only be turned off for this app, and the keys are there again with it.
+        guard let before = try? Keychain.read(who), let now = present() else { return .failed }
+        return before != now ? .keygone : .failed
     }
 
     static func present() -> Data? {

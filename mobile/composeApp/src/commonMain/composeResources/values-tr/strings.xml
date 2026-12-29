@@ -728,7 +728,6 @@
     <string name="vault_signer_apple">Kasa %9$s anahtarınla imzalanır. Önce onu ayarlardan oluştur, bilgisayarında onayla.</string>
     <string name="vault_to_settings">Ayarlara git</string>
     <string name="vault_out">Bu telefon artık kasada değil. Anahtarları bitti ya da başka bir telefon onu çıkardı.</string>
-    <string name="vault_removed">Kasa hub'da silindi.</string>
     <string name="vault_anew_text">Yeni kasa boş başlar. Eskisinin bu telefondaki kopyası gider; kurtarma sayfası hub'dakini yine açar.</string>
     <string name="vault_locked">Kasa kilitli</string>
     <string name="vault_locked_count">İçindeki kayıt: %1$d</string>
@@ -807,7 +806,7 @@
     <string name="vault_take_out">Kasadan çıkar</string>
     <string name="vault_take_out_text">Bundan sonra yazılanları alamaz. Önceden açabildiklerini hâlâ bilebilir: sonra neleri değiştireceğin listelenir.</string>
     <string name="vault_take_out_yes">Evet, çıkar</string>
-    <string name="vault_second">Başka bir telefon kurtarma sayfasıyla girer: sayfayı orada aç ve bu telefonu kalacak olarak bırak.</string>
+    <string name="vault_second">Başka bir telefon kurtarma sayfasıyla girer: sayfayı orada aç ve listede bu telefonun işaretini kaldır. Yoksa bu telefon çıkarılır.</string>
     <string name="vault_kit">Kurtarma sayfası</string>
     <string name="vault_kit_tried">Son deneme: %1$s</string>
     <string name="vault_untried">En yeni kurtarma sayfası henüz denenmedi. Her şeye bakabilirsin; sayfa denenene kadar ekleme ve değiştirme kapalı. Sayfayı başka telefon yaptıysa orada dene.</string>
@@ -834,6 +833,7 @@
     <string name="vault_again_yes">Yeniden kapat ve gönder</string>
     <string name="vault_unclosed">Kasadaki herkesin henüz açamadığı kayıt: %1$d</string>
     <string name="vault_unclosed_yes">Tamamla</string>
+    <string name="vault_shut">Bu telefon şu kayıtlardaki bir gizli bilgiyi açamıyor: %1$s. Açabilen telefonun kasasında "Tamamla"ya bas. Öyle bir telefon yoksa o bilgi kayıp.</string>
     <string name="vault_needs_kit">Kurtarma yarıda kaldı. Aynı sayfayı aynı kelimelerle bir kez daha aç: kaldığı yerden sürer.</string>
     <string name="vault_kit_used">Kasa kurtarma sayfasıyla açıldı (%1$s). Sen değilsen yeni sayfa yap ve tanımadığın telefonları çıkar.</string>
     <string name="vault_kit_was_me">Bendim</string>
@@ -902,6 +902,7 @@
     <string name="say_vault_changed">Bu arada değişmiş ya da kasa şu an değişiklik almıyor. Hiçbir şey yapılmadı: yeniden bak.</string>
     <string name="say_vault_broken">Kasada bir şey uymuyor, açılmadı. Hiçbir şey değişmedi.</string>
     <string name="say_vault_not_kept">Telefon kaydedemedi. Belleği dolu olabilir mi? Hiçbir şey değişmedi.</string>
+    <string name="say_vault_words_gone">Ekrana bir süre dokunulmadığı için altı kelime kaldırıldı. Kelimeler ve sayfa sende yoksa yeni sayfa oluştur.</string>
     <string name="say_vault_too_long">Tek kayıt için fazla uzun. Notu kısalt.</string>
     <string name="say_vault_no_kit">Bu dosya kurtarma sayfası değil.</string>
     <string name="say_vault_wrong_words">Sayfa bu kelimelerle açılmıyor. Sıralarına ve yazılışlarına bak.</string>

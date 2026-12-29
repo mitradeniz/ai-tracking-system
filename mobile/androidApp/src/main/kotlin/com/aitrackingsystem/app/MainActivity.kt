@@ -188,6 +188,12 @@ class MainActivity : UnlistedActivity() {
         alerts.look()
     }
 
+    /** Only with the focus an app may look at the clipboard. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) SecretClip.look(this)
+    }
+
     override fun onStart() {
         super.onStart()
         app.show(true)

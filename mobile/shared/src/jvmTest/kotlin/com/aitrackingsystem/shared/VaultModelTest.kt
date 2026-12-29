@@ -45,8 +45,9 @@ class VaultModelTest {
     private class MapFiles : VaultFiles {
         val map = ConcurrentHashMap<String, String>()
         @Volatile var full = false
+        @Volatile var fullNote = false
         override fun read(name: String) = map[name]
-        override fun write(name: String, text: String) { if (full) throw java.io.IOException("no room"); map[name] = text }
+        override fun write(name: String, text: String) { if (full || fullNote && name == "note") throw java.io.IOException("no room"); map[name] = text }
         override fun add(name: String, line: String) { if (full) throw java.io.IOException("no room"); map.merge(name, line + "\n") { a, b -> a + b } }
         override fun delete(name: String) { map.remove(name) }
         override fun names() = map.keys.toList()
@@ -54,12 +55,14 @@ class VaultModelTest {
     }
 
     private val hub = FakeVaultHub(Crypto)
+    /** The hub says of every vault that it was removed. */
+    @Volatile private var says410 = false
     private val phones = CopyOnWriteArrayList<TestPhone>()
 
     @AfterTest
     fun end() = runBlocking { phones.forEach { it.model.close() } }
 
-    private inner class TestPhone(val files: MapFiles = MapFiles(), idle: Long = 120_000, showing: Long = 30_000) {
+    private inner class TestPhone(val files: MapFiles = MapFiles(), idle: Long = 120_000, showing: Long = 30_000, keeping: Long = 300_000) {
         /** Every question to the person, and what they do: anything thrown is a no. */
         val asked = CopyOnWriteArrayList<Confirm.Vault>()
         @Volatile var answer: (Confirm.Vault) -> Unit = {}
@@ -94,11 +97,14 @@ class VaultModelTest {
         }
         private val sealer = Sealer(Crypto, deviceId(jwkOf(day.publicX963)))
         @Volatile var online = true
-        private val link = Hub("https://hub", "hub", EnvelopeSigner(everyday, Crypto), sealer, hub)
+        private val link = Hub("https://hub", "hub", EnvelopeSigner(everyday, Crypto), sealer, object : Transport by hub {
+            override suspend fun request(method: String, url: String, token: String?, body: String?) = if (says410 && "/v1/vaults" in url) HttpAnswer(410, "{}") else hub.request(method, url, token, body)
+        })
         private val idleFor = idle
         private val showFor = showing
+        private val keepFor = keeping
         // The numbers of a real kit are tried in VaultPartsTest; here the smaller ones, so that this is not slow.
-        private fun start() = VaultModel(Crypto, jwkOf(day.publicX963), signer, keys, files, { link.takeIf { online } }, { "https://hub.example.com" }, Dispatchers.Default, VaultKits(Crypto, sealer, Dispatchers.Default, listOf(64 * 1024)), idleFor, showFor)
+        private fun start() = VaultModel(Crypto, jwkOf(day.publicX963), signer, keys, files, { link.takeIf { online } }, { "https://hub.example.com" }, Dispatchers.Default, VaultKits(Crypto, sealer, Dispatchers.Default, listOf(64 * 1024)), idleFor, showFor, keepFor)
         @Volatile var model = start()
         val view get() = model.view.value
         val kid get() = signer.vaultJwk!!.let(::deviceId)
@@ -350,14 +356,14 @@ class VaultModelTest {
         assertTrue(b.model.openKit(kit.text, kit.words), "${b.view}")
         b.answer = { if (it.step == VaultStep.CloseAll) throw NoticeException(Say.NotConfirmed) }
         assertFalse(b.model.recover(setOf(a.kid)))
-        b.until { it.stage == VaultView.Stage.Setup && it.unclosed == 2 && it.needsKit }
+        b.until { it.stage == VaultView.Stage.Setup && it.shut.size == 2 && it.needsKit }
         b.answer = {}
         b.restart()
         assertTrue(b.view.needsKit)
         assertTrue(b.model.openKit(kit.text, kit.words), "${b.view}")
         assertTrue(b.view.found!!.inside)
         assertTrue(b.model.recover(emptySet()), "${b.view}")
-        assertEquals(0 to false, b.view.unclosed to b.view.needsKit)
+        assertEquals(Triple(0, 0, false), Triple(b.view.unclosed, b.view.shut.size, b.view.needsKit))
         assertEquals(SECRET, b.secret("Shop").secret)
         // Its new page was lost with the app: another one is made.
         assertTrue(b.model.newKit(), "${b.view}")
@@ -651,5 +657,254 @@ class VaultModelTest {
         }
         for (s in listOf(SECRET, SECOND, CODE, "Hidden title", "me@example.com", "shop.example.com")) for (f in forms(s)) assertTrue(all.none { f in it }, "$s is there as $f")
         assertContentEquals(listOf("changes", "note", "rosters"), b.files.names().filterNot { it.startsWith("b-") }.sorted())
+    }
+
+    // --- what a review of this code by another chat's agent found ---
+
+    @Test
+    fun aRecoveryThatIsTriedAgainKeepsItsKeys() = runBlocking {
+        val a = TestPhone()
+        val kit = a.begin()
+        a.add("Shop")
+        a.look { it.waiting == 0 }
+        val b = TestPhone()
+        assertTrue(b.model.openKit(kit.text, kit.words))
+        hub.loses = { it.endsWith("/rosters") }
+        assertFalse(b.model.recover(setOf(a.kid)))
+        hub.loses = { false }
+        val keys = b.keys.openX963()
+        assertTrue(b.model.recover(setOf(a.kid)), "${b.view}")
+        assertContentEquals(keys, b.keys.openX963())
+        val next = assertNotNull(b.view.fresh)
+        assertEquals(SECRET, b.secret("Shop").secret)
+        b.model.kitSaved()
+        assertTrue(b.model.tryKit(next.text, next.words, "Trial"), "${b.view}")
+        // The new page brings it back too.
+        val (c, _) = recovered(next, setOf(b.kid))
+        assertEquals(SECRET, c.secret("Shop").secret)
+    }
+
+    @Test
+    fun aRecoveryThatNeverArrivedIsSentAgain() = runBlocking {
+        val a = TestPhone()
+        val kit = a.begin()
+        a.add("Shop")
+        a.look { it.waiting == 0 }
+        val b = TestPhone()
+        assertTrue(b.model.openKit(kit.text, kit.words))
+        b.answer = { hub.down = true }
+        hub.down = true
+        assertFalse(b.model.recover(setOf(a.kid)))
+        b.answer = {}
+        hub.down = false
+        assertTrue(b.model.recover(setOf(a.kid)), "${b.view}")
+        assertEquals(SECRET, b.secret("Shop").secret)
+    }
+
+    @Test
+    fun aNewPasswordThatWaitedWinsAlsoAfterAnotherChange() = runBlocking {
+        val a = TestPhone()
+        val kit = a.begin()
+        val e = a.add("Shop")
+        a.look { it.waiting == 0 }
+        a.online = false
+        assertTrue(a.change(e, "Shop", mapOf(SecretKind.Password to VaultSecret(SECOND))))
+        val (c, _) = recovered(kit)
+        a.online = true
+        a.look { it.again }
+        assertTrue(a.model.unlock())
+        if (a.view.unclosed > 0) assertTrue(a.model.closeRest(), "${a.view}")
+        assertTrue(a.model.again(), "${a.view}")
+        a.look { it.waiting == 0 && !it.again }
+        assertEquals(SECOND, a.secret("Shop").secret)
+        c.model.unlock()
+        c.look("the other phone has it") { v -> v.hub == VaultHub.Same && v.items.any { it.text.title == "Shop" } }
+        // Read in between, the item may just have become a newer one: then it is opened once more.
+        withTimeout(10_000) { while (runCatching { c.secret("Shop").secret }.getOrNull() != SECOND) { c.model.look(); kotlinx.coroutines.delay(100) } }
+    }
+
+    @Test
+    fun whatWasWrittenOnTheWayIsClosedForAPhoneThatIsOut() = runBlocking {
+        val a = TestPhone()
+        val (b, next) = recovered(a.begin())
+        val (c, _) = recovered(next)
+        b.look { it.waiting == 0 }
+        a.look { it.phones.size == 3 }
+        a.model.unlock()
+        val old = hub.vaults.values.single().book.newest.body.sweep.id
+        a.online = false
+        a.add("Train")
+        c.model.unlock()
+        assertTrue(c.model.takeOut(b.kid, "b"), "${c.view}")
+        a.online = true
+        a.look { it.again }
+        assertTrue(a.model.again(), "${a.view}")
+        a.look { it.waiting == 0 && !it.again }
+        val k = hub.vaults.values.single()
+        val item = a.entry("Train").item
+        val part = k.bodies.values.map { t -> Json.decodeFromString(VaultItem.serializer(), Base64Url.decode(t).decodeToString()) }.single { it.item == item }.parts.single()
+        assertNotEquals(old, k.book.newest.body.sweep.id)
+        assertTrue(part.wraps.none { it.to == old })
+        assertTrue(part.wraps.any { it.to == k.book.newest.body.sweep.id })
+        assertEquals(SECRET, a.secret("Train").secret)
+    }
+
+    @Test
+    fun theHubsWordAloneEndsNoVault() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        a.add("Shop")
+        a.look { it.waiting == 0 }
+        says410 = true
+        a.look { it.hub == VaultHub.Refused }
+        assertEquals(VaultView.Stage.Ready, a.view.stage)
+        assertEquals(SECRET, a.secret("Shop").secret)
+        a.restart()
+        says410 = false
+        a.look { it.hub == VaultHub.Same }
+        assertTrue(a.model.unlock())
+        assertEquals(SECRET, a.secret("Shop").secret)
+    }
+
+    @Test
+    fun aLockWhileTheHubIsAskedStays() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        a.add("Shop")
+        a.look { it.waiting == 0 }
+        hub.loses = { if (it.endsWith("/rosters")) a.model.lock(); false }
+        a.answer = { if (it.step == VaultStep.Unlock) throw NoticeException(Say.NotConfirmed) }
+        a.model.newKit()
+        assertFalse(a.view.open)
+        assertEquals(emptyList(), a.view.items)
+        // It is in the roster already: its words have to be seen all the same.
+        assertNotNull(a.view.fresh)
+        Unit
+    }
+
+    @Test
+    fun whatCouldNotBeWrittenIsNotBuiltOn() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        a.files.fullNote = true
+        assertFalse(a.model.save(VaultDraft(null, null, "One", "", emptyList(), emptyList(), mapOf(SecretKind.Password to VaultSecret(SECRET)))))
+        assertEquals(Say.VaultNotKept, a.view.problem)
+        assertTrue(a.view.items.none { it.text.title == "One" })
+        a.files.fullNote = false
+        a.add("Two")
+        a.look { it.waiting == 0 && it.hub == VaultHub.Same }
+        a.restart()
+        assertTrue(a.model.unlock())
+        a.add("Three")
+        a.look { it.waiting == 0 && it.hub == VaultHub.Same }
+        assertEquals(setOf("Trial", "Two", "Three"), a.view.items.map { it.text.title }.toSet())
+        assertEquals(VaultView.Stage.Ready, a.view.stage)
+    }
+
+    @Test
+    fun oneItemThatThePageCannotOpenDoesNotStopARecovery() = runBlocking {
+        val a = TestPhone()
+        val (b, _) = recovered(a.begin())
+        a.look { it.phones.size == 2 }
+        a.model.unlock()
+        a.add("Shop")
+        a.look { it.waiting == 0 }
+        b.look { it.items.size == 2 }
+        // While "b" is asked for its new kit, "a" sends one more.
+        b.answer = { if (it.step == VaultStep.NewKit) runBlocking { a.add("Late"); a.look { v -> v.waiting == 0 } } }
+        val made = b.model.newKit()
+        b.answer = {}
+        // The hub may also refuse the roster, as the vault went on; then it is tried once more.
+        if (!made) assertTrue(b.model.newKit(), "${b.view}")
+        val k = b.view.fresh!!
+        b.model.kitSaved()
+        assertTrue(b.model.tryKit(k.text, k.words, "Trial"), "${b.view}")
+        b.look { it.waiting == 0 }
+        val c = TestPhone()
+        assertTrue(c.model.openKit(k.text, k.words))
+        assertTrue(c.model.recover(setOf(a.kid, b.kid)), "${c.view}")
+        assertFalse(c.view.needsKit)
+        assertEquals(SECRET, c.secret("Shop").secret)
+        for (e in c.view.shut) assertEquals("Late", e.text.title)
+    }
+
+    @Test
+    fun theNextUseOfAPageIsTold() = runBlocking {
+        val a = TestPhone()
+        val kit = a.begin()
+        a.add("Shop")
+        a.look { it.waiting == 0 }
+        val b = TestPhone()
+        assertTrue(b.model.openKit(kit.text, kit.words))
+        b.answer = { if (it.step == VaultStep.CloseAll) throw NoticeException(Say.NotConfirmed) }
+        assertFalse(b.model.recover(setOf(a.kid)))
+        b.answer = {}
+        b.look { it.hub == VaultHub.Same }
+        assertTrue(b.view.needsKit)
+        assertTrue(b.model.openKit(kit.text, kit.words), "${b.view}")
+        assertTrue(b.model.recover(emptySet()), "${b.view}")
+        assertFalse(b.view.needsKit)
+        assertTrue(b.model.newKit(), "${b.view}")
+        val n = b.view.fresh!!
+        b.model.kitSaved()
+        assertTrue(b.model.tryKit(n.text, n.words, "Trial"))
+        b.look { it.waiting == 0 && it.hub == VaultHub.Same }
+        assertNull(b.view.kitUsed)
+        val other = TestPhone()
+        assertTrue(other.model.openKit(n.text, n.words), "${other.view}")
+        b.look("told") { it.kitUsed != null }
+        Unit
+    }
+
+    @Test
+    fun whatAPhoneThatIsOutSignedDoesNotCountAtOnce() = runBlocking {
+        val a = TestPhone(); val (x, _) = recovered(a.begin()); a.look { it.phones.size == 2 }; a.model.unlock()
+        val e = a.add("Shop"); a.look { it.waiting == 0 }; x.look { it.items.size == 2 }
+        val (b, _) = run { assertTrue(x.model.newKit()); val k = x.view.fresh!!; x.model.kitSaved(); assertTrue(x.model.tryKit(k.text, k.words, "T")); x.look { it.waiting == 0 }; recovered(k) }
+        b.look { it.waiting == 0 }; b.model.unlock(); b.look { it.open && it.items.size >= 2 }
+        x.look { it.phones.size == 3 }; x.model.unlock(); a.look { it.phones.size == 3 }; a.model.unlock()
+        a.look { it.unclosed == 0 }; x.look { it.unclosed == 0 && it.hub == VaultHub.Same }
+        // "x" is taken out by "a"; the hub shows "x" and "b" nothing of it, and gives "b" what "x" signs afterwards.
+        val id = hub.vaults.keys.single()
+        x.online = false; b.online = false
+        assertTrue(x.change(x.entry("Shop"), "Shop by the ousted", mapOf(SecretKind.Password to VaultSecret("made-up attack"))))
+        val note = Json.decodeFromString(VaultNote.serializer(), x.files.map["note"]!!)
+        val w = note.waits.single()
+        val texts = x.files.map.filterKeys { it.startsWith("b-") }.mapKeys { it.key.removePrefix("b-") }
+        assertTrue(a.model.takeOut(x.kid, "x"), "${a.view}"); a.look { it.waiting == 0 && it.hub == VaultHub.Same }
+        val n = hub.vaults[id]!!.book.newest.body.n
+        val seqs = hub.vaults[id]!!.seqs.size
+        var hides = true
+        hub.lies = { path, o ->
+            when {
+                path == "v1/vaults" && hides -> JsonObject(mapOf("vaults" to buildJsonArray { add(buildJsonObject { put("vault", id); put("roster", n - 1); put("seq", seqs + 1) }) }))
+                "/rosters?" in path && hides -> buildJsonObject { put("rosters", buildJsonArray { for (r in o.getValue("rosters").jsonArray) { val env = Json.decodeFromJsonElement(Envelope.serializer(), r); if (Payload.read(env.payload)!!.getValue("body").jsonObject.number("n")!! < n) add(r) } }); put("last", n - 1) }
+                "/changes?" in path && hides -> buildJsonObject { put("changes", buildJsonArray { o.getValue("changes").jsonArray.forEach { add(it) }; if (o.getValue("changes").jsonArray.isEmpty() || path.substringAfter("after=").toLong() + 3 >= seqs) add(buildJsonObject { put("seq", seqs + 1); put("record", Json.encodeToJsonElement(Envelope.serializer(), w)) }) }); put("last", seqs + 1) }
+                else -> o
+            }
+        }
+        hub.vaults[id]!!.bodies.putAll(texts)
+        b.online = true; b.look { it.hub == VaultHub.Same }; kotlinx.coroutines.delay(500)
+        if (!b.view.open) b.model.unlock()
+        assertTrue(b.view.items.any { it.text.title == "Shop by the ousted" }, "${b.view}")
+        hides = false
+        b.look { it.phones.size == 2 }; b.model.unlock()
+        assertEquals(setOf("Shop", "Trial"), b.view.items.map { it.text.title }.toSet())
+        assertEquals(SECRET, b.secret("Shop").secret)
+        Unit
+    }
+
+    @Test
+    fun theWordsOfANewPageDoNotStayForEver() = runBlocking {
+        val a = TestPhone(keeping = 300)
+        a.until { it.stage == VaultView.Stage.None }
+        assertTrue(a.model.setUp())
+        a.model.lock()
+        val v = a.until("gone") { it.fresh == null }
+        assertEquals(Say.VaultWordsGone, v.problem)
+        assertEquals(VaultView.Stage.Setup, v.stage)
+        assertTrue(a.model.newKit(), "${a.view}")
+        assertNotNull(a.view.fresh)
+        Unit
     }
 }

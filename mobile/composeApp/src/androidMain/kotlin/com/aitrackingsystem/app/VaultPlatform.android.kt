@@ -23,15 +23,25 @@ import kotlinx.coroutines.withContext
 /**
  * One for the whole app: its clock goes on when the screen is left, as whoever copies a password goes to another app with it. When it
  * runs out in the background the app cannot see what is in the clipboard, only empty it: then something else goes too that was copied since.
+ * Ended or frozen by the system before that, it empties the clipboard as soon as it is in front again ("look"); Android 13 and newer do
+ * so by themselves after about an hour.
  */
-internal object SecretClip {
+object SecretClip {
     private val clock = Handler(Looper.getMainLooper())
-    private const val LABEL = "vault"
+    private const val LABEL = "aitrack-vault"
+    private const val AT = "aitrack-at"
     private var ends: Runnable? = null
+
+    /** In front, where the app may see whose the text in the clipboard is and from when. */
+    fun look(context: Context, now: Long = System.currentTimeMillis()) {
+        val clips = context.applicationContext.getSystemService(ClipboardManager::class.java)
+        val there = clips.primaryClipDescription ?: return
+        if (there.label == LABEL && now - (there.extras?.getLong(AT) ?: 0) >= CLIP_MS) clips.clearPrimaryClip()
+    }
 
     fun copy(context: Context, text: String, after: Long = CLIP_MS) {
         val clips = context.applicationContext.getSystemService(ClipboardManager::class.java)
-        clips.setPrimaryClip(ClipData.newPlainText(LABEL, text).apply { description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) } })
+        clips.setPrimaryClip(ClipData.newPlainText(LABEL, text).apply { description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true); putLong(AT, System.currentTimeMillis()) } })
         ends?.let(clock::removeCallbacks)
         ends = Runnable {
             ends = null

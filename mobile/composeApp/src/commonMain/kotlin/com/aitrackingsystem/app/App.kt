@@ -167,6 +167,13 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
     var stopping by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val drafts = rememberSaveable(saver = mapSaver({ it.toMap() }, { saved -> mutableStateMapOf<String, String>().apply { saved.forEach { (k, v) -> put(k, v as String) } } })) { mutableStateMapOf<String, String>() }
     val talk = rememberSaveable(written, saver = written.saver) { written }
+    // Also from other pages of the app: the words of a kit and a half written password do not wait for the person for ever. By the clock.
+    LaunchedEffect(written.vault.holds) {
+        while (written.vault.holds) {
+            delay(1000)
+            written.vault.aged(nowMillis())
+        }
+    }
     val scope = rememberCoroutineScope()
     val desk = Desk(model, drafts, scope, ::go, open = { p, t -> model.select(p); task = t; go(Place.Task) }, stop = { stopping = ArrayList(it) })
     if (stopping.isNotEmpty()) StopSheet(state, stopping, { stopping = emptyList() }) { scope.launch { model.stopAll(it) } }
@@ -378,6 +385,7 @@ internal fun noticeText(say: Say) = when (say) {
     Say.VaultChanged -> Res.string.say_vault_changed
     Say.VaultBroken -> Res.string.say_vault_broken
     Say.VaultNotKept -> Res.string.say_vault_not_kept
+    Say.VaultWordsGone -> Res.string.say_vault_words_gone
     Say.VaultTooLong -> Res.string.say_vault_too_long
     Say.VaultNoKit -> Res.string.say_vault_no_kit
     Say.VaultWrongWords -> Res.string.say_vault_wrong_words

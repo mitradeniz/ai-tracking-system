@@ -75,6 +75,12 @@ import org.jetbrains.compose.resources.StringResource
 /** What the parts of the vault's screen share. "nameOf": what a phone is called, by its id. */
 private class Vaulted(val model: VaultModel, val v: VaultView, val pages: VaultPages, val nameOf: @Composable (String) -> String, val copy: (String) -> Unit, val files: KitFiles, val start: (suspend () -> Unit) -> Unit)
 
+/** The person is here: the vault stays open, and what they have begun stays. */
+private fun Vaulted.touched() {
+    model.touched()
+    pages.touched(nowMillis())
+}
+
 /**
  * The person's passwords. Nothing of it can be pictured, by the person neither, nor stands in the list of recent apps; none of it is
  * in what the system saves of the app (no rememberSaveable here).
@@ -99,7 +105,7 @@ fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: 
         model.hideShown()
     }
     LaunchedEffect(model) { model.look() }
-    LaunchedEffect(v.open) { if (v.open) pages.opened(nowMillis()) else pages.locked(nowMillis()) }
+    LaunchedEffect(v.open) { if (!v.open) pages.typed = "" }
     fun up() {
         model.dismissProblem()
         model.hideShown()
@@ -113,7 +119,7 @@ fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: 
     }
     SystemBack(v.found != null || (v.fresh == null && pages.page != VaultPages.Page.List)) { up() }
     // Every touch keeps it open for a while longer.
-    Box(Modifier.fillMaxSize().pointerInput(model) { awaitPointerEventScope { while (true) { awaitPointerEvent(PointerEventPass.Initial); model.touched() } } }) {
+    Box(Modifier.fillMaxSize().pointerInput(model, pages) { awaitPointerEventScope { while (true) { awaitPointerEvent(PointerEventPass.Initial); x.touched() } } }) {
         // Each page from its top. Choosing a file locks the vault: what is asked for then stays as it was.
         val steady = v.fresh != null || v.found != null || pages.page == VaultPages.Page.Kit
         key(pages.page, v.fresh != null, v.found != null && v.fresh == null, steady || v.open) {
@@ -177,7 +183,7 @@ private fun Vaulted.Do(text: StringResource, enabled: Boolean = true, main: Bool
 @Composable
 private fun Vaulted.Begin(settings: () -> Unit) {
     val out = v.stage == VaultView.Stage.Out
-    if (out) Warn(stringResource(if (v.removed) Res.string.vault_removed else Res.string.vault_out)) else Text(stringResource(Res.string.vault_what))
+    if (out) Warn(stringResource(Res.string.vault_out)) else Text(stringResource(Res.string.vault_what))
     val able = when (v.able) {
         VaultAble.Ready -> null
         VaultAble.NoFinger -> Res.string.vault_no_finger
@@ -222,7 +228,8 @@ private fun Vaulted.SaveKit(kit: FreshKit) {
         Text(stringResource(Res.string.vault_kit), Modifier.semantics { heading() }, color = Look.current.colors.strong, fontWeight = FontWeight.Bold)
         Text(stringResource(Res.string.vault_page_text))
         val head = stringResource(Res.string.vault_kit_head, dayText(nowMillis()))
-        val name = stringResource(Res.string.vault_kit_name) + ".txt"
+        // Each page under a name of its own, so that no file browser puts it in the place of one that may still count.
+        val name = stringResource(Res.string.vault_kit_name) + "-" + kit.mark + ".txt"
         LineButton(stringResource(Res.string.vault_page_save), Modifier.fillMaxWidth()) { files.save(name, "$head\n\n${kit.text}\n") { saved = it } }
         saved?.let { Small(stringResource(if (it) Res.string.vault_page_saved else Res.string.vault_page_failed), color = if (it) Look.current.colors.text else Look.current.colors.bad) }
     }
@@ -247,9 +254,9 @@ private fun Vaulted.KitForm(text: String, yes: String, more: @Composable () -> U
     var none by remember { mutableStateOf(false) }
     Panel {
         Text(text)
-        LineButton(stringResource(Res.string.vault_page_open), Modifier.fillMaxWidth()) { files.open { none = it == null; if (it != null) pages.kitText = it } }
+        LineButton(stringResource(Res.string.vault_page_open), Modifier.fillMaxWidth()) { files.open { none = it == null; pages.touched(nowMillis()); if (it != null) pages.kitText = it } }
         if (pages.kitText != null) Small(stringResource(Res.string.vault_page_there), color = Look.current.colors.strong) else if (none) Small(stringResource(Res.string.vault_page_none), color = Look.current.colors.bad)
-        Secret(pages.kitWords, { pages.kitWords = it; model.touched() }, stringResource(Res.string.vault_words_field), lines = 3)
+        Secret(pages.kitWords, { pages.kitWords = it; touched() }, stringResource(Res.string.vault_words_field), lines = 3)
         val words = KitWords.read(pages.kitWords)
         // Only of those that are finished: the last one may still be on its way.
         val unknown = KitWords.unknown(if (words.size < KitWords.COUNT) words.dropLast(1) else words)
@@ -330,6 +337,7 @@ private fun Vaulted.Marks() {
         Text(stringResource(Res.string.vault_unclosed, v.unclosed), color = Look.current.colors.strong)
         Do(Res.string.vault_unclosed_yes) { model.closeRest() }
     }
+    if (v.shut.isNotEmpty()) Warn(stringResource(Res.string.vault_shut, v.shut.joinToString(", ") { it.text.title }))
 }
 
 @Composable
@@ -345,7 +353,7 @@ private fun hubWords(v: VaultView): String = when (v.hub) {
 private fun Vaulted.All() {
     Marks()
     if (v.hub != VaultHub.Same || v.waiting > 0) Small(hubWords(v), color = if (v.hub == VaultHub.Same || v.hub == VaultHub.Unreached) Look.current.colors.soft else Look.current.colors.warn)
-    Field(pages.typed, { pages.typed = it; model.touched() }, stringResource(Res.string.vault_search), Modifier.fillMaxWidth(), placeholder = stringResource(Res.string.vault_search), labelShown = false, keys = PRIVATE)
+    Field(pages.typed, { pages.typed = it; touched() }, stringResource(Res.string.vault_search), Modifier.fillMaxWidth(), placeholder = stringResource(Res.string.vault_search), labelShown = false, keys = PRIVATE)
     MainButton(stringResource(Res.string.vault_add), Modifier.fillMaxWidth(), v.writes) { pages.item = null; pages.form = pages.form?.takeIf { it.entry == null } ?: VaultForm(null); pages.page = VaultPages.Page.Form }
     val found = v.items.search(pages.typed)
     if (found.isEmpty()) Small(stringResource(if (v.items.isEmpty()) Res.string.vault_empty else Res.string.vault_not_found)) else Panel(padding = PaddingValues(0.dp), gap = 0) {
@@ -455,7 +463,7 @@ private fun Vaulted.Shown(shown: VaultShown, e: VaultEntry, s: VaultSide) {
     Text(text, color = c.strong, fontSize = if (code != null) 30.sp else if (shown.kind == SecretKind.Note) 15.sp else 18.sp, fontFamily = if (shown.kind == SecretKind.Note) null else monoFont())
     if (code != null) Small(stringResource(Res.string.vault_code_seconds, ((code.left(now) + 999) / 1000).toInt()))
     Pairs(2) { i, m ->
-        if (i == 0) MainButton(stringResource(Res.string.vault_copy), m) { copy(text); copied = true; model.touched() } else LineButton(stringResource(Res.string.vault_hide), m) { model.hideShown() }
+        if (i == 0) MainButton(stringResource(Res.string.vault_copy), m) { copy(text); copied = true; touched() } else LineButton(stringResource(Res.string.vault_hide), m) { model.hideShown() }
     }
     if (copied) Small(stringResource(Res.string.vault_copied), color = c.strong)
     Small(stringResource(Res.string.vault_seconds, ((shown.until - now).coerceAtLeast(0) / 1000).toInt()))
@@ -491,7 +499,7 @@ private fun Secret(value: String, change: (String) -> Unit, label: String, lines
 
 @Composable
 private fun Vaulted.Form(f: VaultForm) {
-    fun typed(work: () -> Unit) { work(); model.touched() }
+    fun typed(work: () -> Unit) { work(); touched() }
     Title(if (f.entry == null) stringResource(Res.string.vault_new) else f.entry.text.title, 24.sp)
     Small(stringResource(Res.string.vault_personal))
     Small(stringResource(Res.string.vault_not_these))
@@ -526,7 +534,7 @@ private fun Vaulted.Part(f: VaultForm, kind: SecretKind) {
         }
     }
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-        Secret(f.secrets[kind].orEmpty(), { f.secrets[kind] = it; model.touched() }, label, if (kind == SecretKind.Note) 8 else 1)
+        Secret(f.secrets[kind].orEmpty(), { f.secrets[kind] = it; touched() }, label, if (kind == SecretKind.Note) 8 else 1)
         if (kind == SecretKind.Code) {
             Small(stringResource(Res.string.vault_code_hint))
             if (f.badCode) Small(stringResource(Res.string.vault_code_bad), color = Look.current.colors.bad)
@@ -542,7 +550,7 @@ private fun Vaulted.Maker(f: VaultForm) = Column(Modifier.fillMaxWidth(), Arrang
     fun rule(new: PasswordRule) {
         f.rule = new
         if (!f.secrets[SecretKind.Password].isNullOrEmpty()) f.secrets[SecretKind.Password] = model.password(new)
-        model.touched()
+        touched()
     }
     LineButton(stringResource(Res.string.vault_make_password), Modifier.fillMaxWidth()) { f.secrets[SecretKind.Password] = model.password(r) }
     FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {

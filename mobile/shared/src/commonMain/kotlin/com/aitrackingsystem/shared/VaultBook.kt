@@ -50,6 +50,9 @@ class VaultBook(private val reader: VaultReader) {
         return read.error
     }
 
+    /** What would be wrong with it, without taking it; null: nothing. */
+    fun wrong(record: Envelope, now: Long): VaultProblem? = reader.change(record, rosters, ::place, now).error
+
     /** Null: it counts now, or did before. */
     fun change(record: Envelope, now: Long): VaultProblem? {
         if (has(record)) return null

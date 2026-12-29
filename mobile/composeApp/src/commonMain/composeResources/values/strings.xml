@@ -740,7 +740,6 @@
     <string name="vault_signer_apple">The vault is signed with your %9$s key. Make that first, in the settings, and let it in on your computer.</string>
     <string name="vault_to_settings">Go to the settings</string>
     <string name="vault_out">This phone is not in the vault any more. Its keys ended, or another phone took it out.</string>
-    <string name="vault_removed">The vault was deleted on the hub.</string>
     <string name="vault_anew_text">A new vault starts empty. What was in the old one is then gone from this phone; the recovery page still opens it at the hub.</string>
     <string name="vault_locked">The vault is locked</string>
     <string name="vault_locked_count">Items in it: %1$d</string>
@@ -819,7 +818,7 @@
     <string name="vault_take_out">Take out of the vault</string>
     <string name="vault_take_out_text">It gets nothing that is written from now on. What it could open before it may still know: afterwards you get a list of what to change.</string>
     <string name="vault_take_out_yes">Yes, take it out</string>
-    <string name="vault_second">Another phone comes in with the recovery page: open it there, and leave this phone ticked as staying.</string>
+    <string name="vault_second">Another phone comes in with the recovery page: open it there, and take the tick from this phone in its list. Else this phone is taken out.</string>
     <string name="vault_kit">Recovery page</string>
     <string name="vault_kit_tried">Last tried: %1$s</string>
     <string name="vault_untried">The newest recovery page has not been tried yet. You can look at everything; nothing can be added or changed until it was tried. If another phone made the page, try it there.</string>
@@ -846,6 +845,7 @@
     <string name="vault_again_yes">Close anew and send</string>
     <string name="vault_unclosed">Not everybody in the vault can open these yet: %1$d</string>
     <string name="vault_unclosed_yes">Finish</string>
+    <string name="vault_shut">This phone cannot open a secret in: %1$s. On a phone that can, press "Finish" in the vault. When there is none, that secret is lost.</string>
     <string name="vault_needs_kit">The recovery was broken off. Open the same page with the same words once more: it goes on where it stopped.</string>
     <string name="vault_kit_used">The vault was opened with the recovery page (%1$s). If that was not you, make a new page and take unknown phones out.</string>
     <string name="vault_kit_was_me">That was me</string>
@@ -914,6 +914,7 @@
     <string name="say_vault_changed">This was changed meanwhile, or the vault takes no changes now. Nothing was done: look at it again.</string>
     <string name="say_vault_broken">Something in the vault does not fit and was not opened. Nothing was changed.</string>
     <string name="say_vault_not_kept">The phone could not save it. Is its memory full? Nothing was changed.</string>
+    <string name="say_vault_words_gone">The six words were taken off the screen, as nobody touched it for a while. If you do not have them and the page, make a new page.</string>
     <string name="say_vault_too_long">This is too long for one item. Shorten the note.</string>
     <string name="say_vault_no_kit">This file is no recovery page.</string>
     <string name="say_vault_wrong_words">The page does not open with these words. Look at their order and spelling.</string>
