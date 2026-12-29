@@ -272,8 +272,8 @@ export async function codexHasProfiles(file: string, envPath: string, through?: 
 }
 
 /** Whether this Claude Code binary has an option (e.g. "--include-partial-messages"), as its help lists it. */
-export async function claudeHasOption(file: string, envPath: string, option: string): Promise<boolean> {
-  const help = await claudeHelp(file, envPath);
+export async function claudeHasOption(file: string, envPath: string, option: string, through?: string[]): Promise<boolean> {
+  const help = await claudeHelp(file, envPath, undefined, through);
   return new RegExp(`(^|\\s)${option.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|,|=|$)`, "m").test(help);
 }
 

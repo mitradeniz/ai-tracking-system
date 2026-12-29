@@ -17,6 +17,7 @@ import {
   PHONE_REPLY,
   REFUSED,
   replyWords,
+  serializeProject,
   stoppedBy,
   WINDOW_ASKS,
   parseTaskCommand,
@@ -799,7 +800,18 @@ export class Supervisor extends EventEmitter {
     const everyday = Boolean(queue[0]?.everyday);
     const until = queue.findIndex((m) => Boolean(m.everyday) !== everyday);
     const pending = until < 0 ? queue : queue.slice(0, until);
-    const imagePath = (id: string) => this.images.file(key, id)?.path;
+    // Where the chats have a macOS user of their own, the manager runs as that user too. It then gets copies of what it needs.
+    const own = this.runs.ownUser(key);
+    const given = new Map<string, string>();
+    const give = (from: string) => {
+      if (!own) return from;
+      given.set(path.basename(from), from);
+      return path.join(own.given(key), path.basename(from));
+    };
+    const imagePath = (id: string) => {
+      const at = this.images.file(key, id)?.path;
+      return at && give(at);
+    };
     const messages = pending.map((m) => withImages(m.text, (m.images ?? []).map(imagePath)));
     const asked = messages.length > 0;
     if (trigger === "auto" && !asked && (!settings.enabled || !this.runs.lead(key).here)) return null;
@@ -903,7 +915,8 @@ export class Supervisor extends EventEmitter {
         elsewhere: Object.fromEntries(board.tasks.filter((v) => heldElsewhere(v.runtime)).map((v) => [v.task.id, this.runs.computer(key, v.runtime.computer!).name ?? ""])),
         watches: this.runs.watchedThere(key, board),
         away: Object.keys(this.runs.away(key)),
-        running: this.runs.health(key),
+        running: this.runs.health(key).map((h) => (h.log ? { ...h, log: give(h.log) } : h)),
+        ...(own && { ownUser: own.given(key) }),
         ...(effective.fullAuthority && { inspect: settings.provider === "claude" ? ("commands" as const) : ("sandbox" as const) }),
         app: this.appSettings(key),
         changes: [...this.settingsChanges(key)].reverse(),
@@ -916,14 +929,17 @@ export class Supervisor extends EventEmitter {
       // With full authority it looks at this computer as the person would: read-only commands, the
       // chats' folders and the runs' logs, on every look.
       const folders = effective.fullAuthority ? withWorktrees(this.chatFolders(key)) : [];
-      const dirs = [...new Set([...reviews.map((a) => a.folder), ...folders, ...(effective.fullAuthority ? [path.join(this.runs.dataDir, "runs")] : []), ...(seesImages ? [this.images.dir(key)] : [])].filter((d): d is string => Boolean(d) && d !== ctxPlan))];
+      const dirs = [...new Set([...reviews.map((a) => a.folder), ...folders, ...(own ? [own.given(key)] : [...(effective.fullAuthority ? [path.join(this.runs.dataDir, "runs")] : []), ...(seesImages ? [this.images.dir(key)] : [])])].filter((d): d is string => Boolean(d) && d !== ctxPlan))];
       const tools = [...new Set([...(reviews.length || effective.fullAuthority ? REVIEW_TOOLS : []), ...(effective.fullAuthority ? INSPECT_TOOLS : [])])];
+      // The plan as the app read it, not its file: a chat may have put a link to something else in its place.
+      await own?.give(key, [{ name: "plan.aitrack", text: serializeProject(project) }, ...[...given].map(([name, from]) => ({ name, from }))]);
       const job = await this.generator.startPrompt({
         provider: settings.provider,
         model: settings.model,
         effort: settings.effort,
         binary: settings.binary,
         cwd: ctxPlan,
+        ...(own && { own, orIn: [own.given(key)] }),
         prompt,
         ...(tools.length && { readTools: tools }),
         ...(dirs.length && { addDirs: dirs }),
@@ -1024,6 +1040,7 @@ export class Supervisor extends EventEmitter {
       }
     } finally {
       if (following) clearInterval(following);
+      await own?.takeBack(key).catch((e) => this.emit("warning", e));
       run.endedAt = new Date().toISOString();
       this.busy.delete(key);
       this.jobs.delete(key);
@@ -2557,6 +2574,8 @@ export interface PromptContext {
   running?: RunHealth[];
   /** With full authority: it may run read-only commands (Claude Code), or what its CLI's sandbox allows. */
   inspect?: "commands" | "sandbox";
+  /** It runs as the chats' own macOS user, and what it was given for this look lies here. */
+  ownUser?: string;
   /** The app's settings now, and what the person changed in the app lately (newest first). */
   app?: AppSettings;
   changes?: SettingsChange[];
@@ -3203,7 +3222,11 @@ LOOKING AT THIS COMPUTER: with full authority you may run the read-only commands
 `
       : ""
 }
-CHATS (id | name | role${context.chats?.length ? " | CLI · model · effort · access" : ""})
+${
+  context.ownUser
+    ? `YOUR USER: you run as the macOS user of this project's chats, not as the person's. The person's files and the app's folder are closed to you, and stay so: look for no way around it, and leave what needs them for the person. ${context.ownUser} has copies made when this look began: the plan (plan.aitrack), the logs named above and the images of the messages. git and gh there are signed in as that user, or not at all.\n\n`
+    : ""
+}CHATS (id | name | role${context.chats?.length ? " | CLI · model · effort · access" : ""})
 ${chatsText(project, context.chats)}
 ${context.options?.length ? `\nCLI OPTIONS (models and efforts each CLI takes; "default" is the CLI's own)\n${context.options.join("\n")}\n` : ""}
 TASKS OF THE PLAN (id | title | chat | status | depends on | marks)

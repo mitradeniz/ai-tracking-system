@@ -50,6 +50,13 @@ check "with the variables that came by the input" "$(asked / /usr/bin/env | grep
 asked / git -C /shared/repo status >/dev/null 2>&1
 check "a program a chat wrote in its git settings runs as the chats' user, never as the person" "$(sort -u /shared/repo/ran)" chats
 
+# What the manager is given for a look (chats-user.ts, "give"): the person's folder, open to the chats' group for reading.
+mkdir -p /place/for-chats && chown me:chats /place/for-chats && chmod 2750 /place/for-chats
+me sh -c 'mkdir -m 750 /place/for-chats/look && printf plan > /place/for-chats/look/plan.aitrack && chmod 640 /place/for-chats/look/plan.aitrack'
+check "the manager reads what it is given" "$(as -- cat /place/for-chats/look/plan.aitrack)" plan
+check "and changes nothing of it" "$(as -- sh -c '(echo x >> /place/for-chats/look/plan.aitrack || touch /place/for-chats/look/more || rm -f /place/for-chats/look/plan.aitrack) 2>/dev/null || echo refused')" refused
+check "somebody else cannot read it" "$(setpriv --reuid=other --regid=other --init-groups cat /place/for-chats/look/plan.aitrack 2>/dev/null || echo refused)" refused
+
 chmod 666 /run/ask/ask
 check "somebody else gets nothing, also with the socket open" "$(setpriv --reuid=other --regid=other --init-groups python3 -I /programs/as-chats.py --socket /run/ask/ask -- id -un 2>/dev/null || echo refused)" refused
 check "nor does a chat" "$(as -- python3 -I /programs/as-chats.py --socket /run/ask/ask -- id -un 2>/dev/null || echo refused)" refused
