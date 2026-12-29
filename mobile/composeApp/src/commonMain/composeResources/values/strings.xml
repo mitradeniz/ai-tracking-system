@@ -741,6 +741,10 @@
     <string name="vault_to_settings">Go to the settings</string>
     <string name="vault_out">This phone is not in the vault any more. Its keys ended, or another phone took it out.</string>
     <string name="vault_anew_text">A new vault starts empty. What was in the old one is then gone from this phone; the recovery page still opens it at the hub.</string>
+    <string name="vault_unsure">A recovery on this phone was not finished. Open the same page with the same words: it goes on where it stopped.</string>
+    <string name="vault_try_due">You tried the recovery page last on %1$s. Try it again, to be sure that you still have the page and the words.</string>
+    <string name="vault_notice">Your vault's recovery page was used</string>
+    <string name="vault_notice_text">Another phone opened the vault with it (%1$s). If that was not you, open the app now.</string>
     <string name="vault_locked">The vault is locked</string>
     <string name="vault_locked_count">Items in it: %1$d</string>
     <string name="vault_unlock">Unlock</string>
@@ -915,6 +919,8 @@
     <string name="say_vault_broken">Something in the vault does not fit and was not opened. Nothing was changed.</string>
     <string name="say_vault_not_kept">The phone could not save it. Is its memory full? Nothing was changed.</string>
     <string name="say_vault_words_gone">The six words were taken off the screen, as nobody touched it for a while. If you do not have them and the page, make a new page.</string>
+    <string name="say_vault_there">No new vault was set up: this phone is already in one at the hub. A recovery arrived there, only its answer got lost, and a new vault would delete the keys to it. Open it with the same page and words. If you no longer have them, its secrets are lost: turn the signing key off in the settings and make a new one, then a new vault can be set up.</string>
+    <string name="say_vault_unsure">No new vault was set up: a recovery was sent from this phone, and only the hub knows whether it arrived. A new vault could delete the only keys to the old one. When the hub can be reached, open the same page with the same words.</string>
     <string name="say_vault_too_long">This is too long for one item. Shorten the note.</string>
     <string name="say_vault_no_kit">This file is no recovery page.</string>
     <string name="say_vault_wrong_words">The page does not open with these words. Look at their order and spelling.</string>

@@ -195,6 +195,8 @@ enum class Say {
     /** The phone could not write it down. */
     VaultNotKept,
     VaultWordsGone,
+    VaultThere,
+    VaultUnsure,
 
     /** More than an item holds. */
     VaultTooLong,

@@ -45,6 +45,7 @@ import com.aitrackingsystem.shared.VaultSigner
 import com.aitrackingsystem.shared.VaultView
 import com.aitrackingsystem.shared.deviceId
 import com.aitrackingsystem.shared.jwkOf
+import com.aitrackingsystem.shared.nowMillis
 import com.aitrackingsystem.shared.recordPayload
 import com.aitrackingsystem.shared.signatureText
 import java.io.File
@@ -88,11 +89,14 @@ class VaultScreenTest {
 
     private val everyday = Loose.looseKey()
     private val day = jwkOf(everyday.publicX963)
+    private val hub = FakeVaultHub(Loose)
+    /** How long ago all of it happens, by the phone's clock (ms). */
+    private var ago = 0L
     private val link = Hub("https://hub", "hub", EnvelopeSigner(object : DeviceSigner {
         override val requiresPerson = false
         override fun publicKeyX963() = everyday.publicX963
         override fun sign(data: ByteArray) = Loose.looseSign(everyday.half, data)
-    }, Loose), Sealer(Loose, deviceId(day)), FakeVaultHub(Loose))
+    }, Loose), Sealer(Loose, deviceId(day)), hub)
     private var signs: LooseKey? = Loose.looseKey()
     private var able = VaultAble.Ready
     private val pages = VaultPages()
@@ -122,7 +126,7 @@ class VaultScreenTest {
             override fun delete(name: String) { map.remove(name) }
             override fun names() = map.keys.toList()
             override fun clear() = map.clear()
-        }, { link }, { "https://hub.example.com" }, Dispatchers.Default, VaultKits(Loose, Sealer(Loose, deviceId(day)), Dispatchers.Default, listOf(64 * 1024)) { Room(it) })
+        }, { link }, { "https://hub.example.com" }, Dispatchers.Default, VaultKits(Loose, Sealer(Loose, deviceId(day)), Dispatchers.Default, listOf(64 * 1024)) { Room(it) }, clock = { nowMillis() - ago })
     }
 
     @AfterTest
@@ -285,6 +289,54 @@ class VaultScreenTest {
         clips.setPrimaryClip(android.content.ClipData.newPlainText("note", "something else"))
         SecretClip.look(app, System.currentTimeMillis() + 10 * 60_000)
         assertEquals("something else", clips.primaryClip!!.getItemAt(0).text.toString())
+    }
+
+    /** Half a year after the page was tried last it is to be tried again; the vault works meanwhile. */
+    @Test
+    fun aPageThatWasNotTriedForLongIsToBeTriedAgain() {
+        ago = 183 * 24 * 3_600_000L
+        ready()
+        val s = screen()
+        s.waitFor("the reminder") { s.texts().any { it.startsWith("You tried the recovery page last on") } }
+        assertTrue(SemanticsProperties.Disabled !in s.button("Add").config)
+        s.shot("due")
+        s.touch("Try it again")
+        s.await("The six words")
+    }
+
+    @Test
+    fun aPageThatWasTriedIsNotAskedForAgain() {
+        ago = 180 * 24 * 3_600_000L
+        ready()
+        val s = screen()
+        s.await("Add")
+        assertTrue(s.texts().none { it.startsWith("You tried the recovery page last on") })
+    }
+
+    /** The hub took a recovery and its answer got lost: "Set up a vault" says why it does not, and leads to the page. */
+    @Test
+    fun aRecoveryThatWasNotFinishedLeadsToThePage() {
+        ready()
+        assertTrue(runBlocking { model.newKit() })
+        val kit = assertNotNull(model.view.value.fresh)
+        model.kitSaved()
+        runBlocking {
+            assertTrue(model.remove())
+            signs = Loose.looseKey()
+            assertTrue(model.openKit(kit.text, kit.words), "${model.view.value.problem}")
+            hub.loses = { it.endsWith("/rosters") }
+            assertFalse(model.recover(model.view.value.found!!.phones.map { it.kid }.toSet()))
+            hub.loses = { false }
+            model.dropKit()
+            model.dismissProblem()
+        }
+        val s = screen()
+        s.waitFor("says that it was not finished") { s.texts().any { it.startsWith("A recovery on this phone was not finished") } }
+        s.shot("unsure")
+        s.touch("Set up a vault")
+        s.waitFor("why not") { s.texts().any { it.startsWith("No new vault was set up: this phone is already in one") } && "The six words" in s.texts() }
+        s.shot("there")
+        assertEquals(VaultPages.Page.Kit, pages.page)
     }
 
     /** Another phone may have made it: this one is not kept from its passwords meanwhile. */
