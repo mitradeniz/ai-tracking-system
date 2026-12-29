@@ -48,7 +48,7 @@ class VaultRead<T> private constructor(val value: T?, val error: VaultProblem?) 
 @Serializable
 data class VaultOpenKey(val alg: String, val key: Jwk)
 
-/** "jwk": what it signs with. Of a phone also "day", its everyday key, and "release", which signs "vault.release" and nothing else. */
+/** "jwk": what it signs with. Of a phone also "day", its everyday key, and "release", which signs "vault.release" and "vault.fill", and nothing else. */
 @Serializable
 data class VaultMember(val kid: String, val role: String, val jwk: Jwk, val open: VaultOpenKey, val day: Jwk? = null, val release: Jwk? = null, val proof: String? = null, val tried: Long? = null) {
     val keys: List<Jwk> get() = listOfNotNull(jwk, open.key, day, release)
@@ -233,6 +233,7 @@ internal fun isVaultBody(typ: String?, b: JsonObject): Boolean = when (typ) {
     "vault.unlock", "vault.read", "vault.remove" -> b.has("vault") != null && isVaultId(b.text("vault"))
     "vault.release" -> b.has("vault req item ver part scope box") != null && isVaultId(b.text("vault")) && isHash(b.text("req")) && isHex(b.text("item")) && isHash(b.text("ver")) && isHex(b.text("part")) && isBox(b["box"]) &&
         b["scope"].has("count seconds")?.let { it.from("count", 1, VaultLimits.SCOPE_COUNT) && it.from("seconds", 1, VaultLimits.SCOPE_SECONDS) } == true
+    "vault.fill" -> b.has("vault req box") != null && isVaultId(b.text("vault")) && isHash(b.text("req")) && isBox(b["box"])
     else -> true
 }
 

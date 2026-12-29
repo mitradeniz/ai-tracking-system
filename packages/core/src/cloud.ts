@@ -28,7 +28,7 @@ export const MAX_PAYLOAD_CHARS = 64 * 1024;
 
 /** The "vault" ones are for the vault's service on a Mac and for the hub (vault.ts); a computer takes none of them. */
 export type EnvelopeType = "auth" | "command" | "device.trust" | "device.revoke" | "project.remove" | VaultEnvelopeType;
-export const ENVELOPE_TYPES: readonly EnvelopeType[] = ["auth", "command", "device.trust", "device.revoke", "project.remove", "vault.release", "vault.unlock", "vault.read", "vault.remove"];
+export const ENVELOPE_TYPES: readonly EnvelopeType[] = ["auth", "command", "device.trust", "device.revoke", "project.remove", "vault.release", "vault.fill", "vault.unlock", "vault.read", "vault.remove"];
 
 /** A public key as JSON (RFC 7517), P-256 only. */
 export interface PublicJwk {

@@ -12,7 +12,7 @@ import { isObject } from "./payload.ts";
 import type { Box } from "./seal.ts";
 import { isBase64url } from "./webcrypto.ts";
 
-export type VaultEnvelopeType = "vault.release" | "vault.unlock" | "vault.read" | "vault.remove";
+export type VaultEnvelopeType = "vault.release" | "vault.fill" | "vault.unlock" | "vault.read" | "vault.remove";
 
 export const VAULT_LIMITS = { members: 8, phones: 5, services: 2, gone: 32, items: 200, over: 8, seen: 40, parts: 8, textChars: 32 * 1024, scopeCount: 20, scopeSeconds: 900 } as const;
 
@@ -25,7 +25,7 @@ export interface VaultMember {
   jwk: PublicJwk;
   /** A phone's everyday key: it brings and fetches, declines and locks. */
   day?: PublicJwk;
-  /** A phone's key that signs "vault.release" and nothing else. */
+  /** A phone's key that signs "vault.release" and "vault.fill", and nothing else. */
   release?: PublicJwk;
   /** What secrets are closed for. */
   open: { alg: "p256"; key: PublicJwk };
@@ -100,6 +100,12 @@ export interface ReleaseBody {
   ver: string;
   part: string;
   scope: { count: number; seconds: number };
+  box: Box;
+}
+/** What a phone lets go for one form in the Mac's browser. Which item it is from, it does not say. */
+export interface FillBody {
+  vault: string;
+  req: string;
   box: Box;
 }
 
@@ -208,6 +214,8 @@ export function isVaultBody(typ: unknown, b: unknown): boolean {
         has(b, "vault req item ver part scope box") && isVaultId(b.vault) && isHash(b.req) && isHex(b.item) && isHash(b.ver) && isHex(b.part) && isBox(b.box) &&
         has(b.scope, "count seconds") && from(b.scope.count, 1, VAULT_LIMITS.scopeCount) && from(b.scope.seconds, 1, VAULT_LIMITS.scopeSeconds)
       );
+    case "vault.fill":
+      return has(b, "vault req box") && isVaultId(b.vault) && isHash(b.req) && isBox(b.box);
     default:
       return true;
   }

@@ -22,6 +22,7 @@ const (
 	RecordJoin   = "vault.join"
 
 	TypeVaultRelease = "vault.release" // for the vault's service, not for the hub
+	TypeVaultFill    = "vault.fill"    // the same, for a form in the Mac's browser
 	TypeVaultUnlock  = "vault.unlock"  // the same
 	TypeVaultRead    = "vault.read"
 	TypeVaultRemove  = "vault.remove"
@@ -74,7 +75,7 @@ type VaultMember struct {
 	Kid  string `json:"kid"`
 	Role string `json:"role"`
 	JWK  JWK    `json:"jwk"`
-	// Of a phone: its everyday key, and the one that signs "vault.release" and nothing else.
+	// Of a phone: its everyday key, and the one that signs "vault.release" and "vault.fill", and nothing else.
 	Day     JWK `json:"day"`
 	Release JWK `json:"release"`
 	Open    struct {
@@ -524,7 +525,12 @@ func joinIn(b map[string]any) (*VaultJoin, bool) {
 
 // vaultFits tells whether the body of an envelope for the vault has all it takes.
 func vaultFits(typ string, body map[string]any) bool {
-	if typ != TypeVaultRelease {
+	switch typ {
+	case TypeVaultRelease:
+	case TypeVaultFill:
+		_, ok := has(body, "vault req box", "")
+		return ok && matches(body["vault"], IsVaultID) && matches(body["req"], IsVaultHash) && isBox(body["box"])
+	default:
 		_, ok := has(body, "vault", "")
 		return ok && matches(body["vault"], IsVaultID)
 	}

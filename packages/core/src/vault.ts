@@ -10,7 +10,7 @@
 import { codeOfHash, deviceId, parseEnvelope, verifyEnvelope, type Envelope, type NonceCache, type PublicJwk, type Verified } from "./cloud.ts";
 import { isObject, readPayload } from "./payload.ts";
 import { aesKey, closeBox, decrypt, encrypt, openBox, verifyRecord, type Box, type RecordType } from "./seal.ts";
-import { isChange, isItem, isJoin, isRoster, keysOf, VAULT_LIMITS, type ChangeBody, type ItemBody, type JoinBody, type PartKind, type ReleaseBody, type RosterBody, type VaultMember, type VaultPart } from "./vault-shape.ts";
+import { isChange, isItem, isJoin, isRoster, keysOf, VAULT_LIMITS, type ChangeBody, type FillBody, type ItemBody, type JoinBody, type PartKind, type ReleaseBody, type RosterBody, type VaultMember, type VaultPart } from "./vault-shape.ts";
 import { fromBase64url, randomBytes, subtle, buf, toBase64url, utf8, type CryptoKeyLike } from "./webcrypto.ts";
 
 export * from "./vault-shape.ts";
@@ -18,6 +18,7 @@ export * from "./vault-shape.ts";
 const CONTENT = "aitrack-vault-v1";
 const WRAP = "aitrack-vault-wrap-v1";
 const RELEASE = "aitrack-vault-release-v1";
+const OFFER = "aitrack-vault-offer-v1";
 
 /**
  * Why something of a vault does not count. In the order they are looked at:
@@ -183,14 +184,15 @@ export async function readJoin(value: unknown, now = Date.now()): Promise<VaultR
 }
 
 /**
- * What a phone tells the vault's service ("me"), by the newest roster it knows. A secret is let go only with the key that is
- * for nothing else ("release"), everything is unlocked only with the strong key; no other key counts for either.
+ * What a phone tells the vault's service ("me"), by the newest roster it knows. A secret is let go, for a request or
+ * for a form in the browser, only with the key that is for nothing else ("release"); everything is unlocked only with the strong key; no other key counts for either.
  */
-export async function readAnswer(value: unknown, roster: VaultRoster, me: string, options: { now?: number; seen?: NonceCache } = {}): Promise<Verified<ReleaseBody | { vault: string }> & { from?: string }> {
+export async function readAnswer(value: unknown, roster: VaultRoster, me: string, options: { now?: number; seen?: NonceCache } = {}): Promise<Verified<ReleaseBody | FillBody | { vault: string }> & { from?: string }> {
   const typ = readPayload(parseEnvelope(value)?.payload ?? "")?.typ;
+  const lets = typ === "vault.release" || typ === "vault.fill";
   const keys = new Map<string, { from: string; jwk: PublicJwk }>();
-  for (const m of roster.body.members) if (m.role === "phone") keys.set(typ === "vault.release" ? await deviceId(m.release!) : m.kid, { from: m.kid, jwk: typ === "vault.release" ? m.release! : m.jwk });
-  const r = await verifyEnvelope<ReleaseBody | { vault: string }>(value, (kid) => keys.get(kid)?.jwk, { aud: me, types: ["vault.release", "vault.unlock"], ...options });
+  for (const m of roster.body.members) if (m.role === "phone") keys.set(lets ? await deviceId(m.release!) : m.kid, { from: m.kid, jwk: lets ? m.release! : m.jwk });
+  const r = await verifyEnvelope<ReleaseBody | FillBody | { vault: string }>(value, (kid) => keys.get(kid)?.jwk, { aud: me, types: ["vault.release", "vault.fill", "vault.unlock"], ...options });
   if (!r.ok) return r;
   return r.payload.body.vault === roster.vault ? { ...r, from: keys.get(r.kid)!.from } : { ok: false, error: "for another vault" };
 }
@@ -296,6 +298,18 @@ export const closeRelease = (r: Pick<ReleaseBody, "vault" | "req" | "part">, fro
 export async function openRelease(r: ReleaseBody, from: string, service: string, request: CryptoKeyLike): Promise<Uint8Array | null> {
   const key = await openBox(RELEASE, wrapPurpose(r.vault, r.req, r.part), from, service, request, r.box);
   return key?.length === 32 ? key : null;
+}
+
+/** What goes into one form: account, secret and the code of the moment, closed for the key the service made for just that form. */
+export const closeFill = (r: Pick<FillBody, "vault" | "req">, from: string, service: string, epk: PublicJwk, value: object): Promise<Box> => closeBox(RELEASE, wrapPurpose(r.vault, r.req, "fill"), from, service, epk, filled(value, 256));
+export async function openFill(r: FillBody, from: string, service: string, request: CryptoKeyLike): Promise<Record<string, unknown> | null> {
+  return unfilled(await openBox(RELEASE, wrapPurpose(r.vault, r.req, "fill"), from, service, request, r.box));
+}
+
+/** A new password that the browser offers a phone ("vault.offer"), closed for what the phone opens secrets with. "req": the offer's hash. */
+export const closeOffer = (vault: string, req: string, service: string, to: VaultMember, value: object): Promise<Box> => closeBox(OFFER, wrapPurpose(vault, req, "save"), service, to.kid, to.open.key, filled(value, 256));
+export async function openOffer(vault: string, req: string, service: string, me: string, open: CryptoKeyLike, box: unknown): Promise<Record<string, unknown> | null> {
+  return unfilled(await openBox(OFFER, wrapPurpose(vault, req, "save"), service, me, open, box));
 }
 
 /** The private half of a sweep key as WebCrypto takes it. */
