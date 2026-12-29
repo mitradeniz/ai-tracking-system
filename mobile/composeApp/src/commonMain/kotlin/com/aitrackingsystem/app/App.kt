@@ -72,7 +72,7 @@ import com.aitrackingsystem.shared.nowMillis
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Place { Home, Projects, Project, Task, Info, Access, Chat, Settings, Computers }
+enum class Place { Home, Projects, Project, Task, Info, Access, Chat, Settings, Computers, Vault }
 
 /**
  * The app: pairing with a computer, then the eye with the projects on one side and the manager on the other.
@@ -184,7 +184,8 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
     @Composable
     fun page(p: ProjectView) = pages.SaveableStateProvider(p.id) { ProjectScreen(p, state, desk, sought) { sought = null } }
     Column(Modifier.fillMaxSize()) {
-        if (state.away != null && here != Place.Home) AwayLine(state)
+        // The vault works without the computer, and says itself how it stands with the hub.
+        if (state.away != null && here != Place.Home && here != Place.Vault) AwayLine(state)
         Box(Modifier.weight(1f)) {
             when (here) {
                 Place.Home -> HomeScreen(state, desk) { given.alerts?.let { a -> AskAlerts(a, settings) { go(Place.Settings) } } }
@@ -200,6 +201,7 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
                 Place.Chat -> ChatScreen(project, state, model, talk)
                 Place.Settings -> SettingsScreen(state, model, settings, given.onLeft, given.alerts, given.keys, { go(Place.Computers) }) { back() }
                 Place.Computers -> ComputersScreen(state, model) { back() }
+                Place.Vault -> model.vault?.let { VaultScreen(it, written.vault, state, { go(Place.Settings) }) { back() } } ?: HomeScreen(state, desk)
             }
         }
         // The keyboard takes the bar's place.
@@ -307,7 +309,7 @@ private fun askedText(action: String) = when (action) {
     else -> Res.string.asked_other
 }
 
-private fun noticeText(say: Say) = when (say) {
+internal fun noticeText(say: Say) = when (say) {
     Say.HttpsOnly -> Res.string.say_https
     Say.NotACode -> Res.string.say_not_a_code
     Say.OwnCode -> Res.string.say_own_code
@@ -369,5 +371,18 @@ private fun noticeText(say: Say) = when (say) {
     Say.ProjectShared -> Res.string.say_project_shared
     Say.HubOld -> Res.string.say_hub_old
     Say.Invalid -> Res.string.say_invalid
+    Say.VaultSoftKey -> Res.string.say_vault_soft_key
+    Say.VaultLocked -> Res.string.say_vault_locked
+    Say.VaultNoSigner -> Res.string.say_vault_no_signer
+    Say.VaultSignerUsed -> Res.string.say_vault_signer_used
+    Say.VaultChanged -> Res.string.say_vault_changed
+    Say.VaultBroken -> Res.string.say_vault_broken
+    Say.VaultNotKept -> Res.string.say_vault_not_kept
+    Say.VaultTooLong -> Res.string.say_vault_too_long
+    Say.VaultNoKit -> Res.string.say_vault_no_kit
+    Say.VaultWrongWords -> Res.string.say_vault_wrong_words
+    Say.VaultOldKit -> Res.string.say_vault_old_kit
+    Say.VaultOldHistory -> Res.string.say_vault_old_history
+    Say.VaultNoMemory -> Res.string.say_vault_no_memory
     Say.Failed -> Res.string.say_failed
 }

@@ -34,7 +34,7 @@ class DevicesTest {
 
     /** Only looks: asking the hub is tested in AppModelTest. */
     private val looks = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Phone::class.java)) { self, m, args ->
-        when (m.name) { "watchPresence" -> Unit; "equals" -> self === args[0]; "hashCode" -> 1; "toString" -> "a phone"; else -> error(m.name) }
+        when (m.name) { "watchPresence" -> Unit; "getVault" -> null; "equals" -> self === args[0]; "hashCode" -> 1; "toString" -> "a phone"; else -> error(m.name) }
     } as Phone
 
     private fun words(s: UiState) = drawnTexts(Look.entries.first()) { DevicesPanel(s, looks) }.takeWhile { it != "Approve a new device" }

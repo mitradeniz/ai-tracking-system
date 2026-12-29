@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Build
 import android.os.LocaleList
+import android.view.Window
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -20,6 +21,7 @@ import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.WeakHashMap
 
 actual val phoneModel: String get() = Build.MODEL ?: "Android"
 
@@ -31,6 +33,8 @@ actual fun clockText(epochMs: Long): String {
     val today = day(epochMs) == day(System.currentTimeMillis())
     return (if (today) DateFormat.getTimeInstance(DateFormat.SHORT) else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)).format(at)
 }
+
+actual fun dayText(epochMs: Long): String = DateFormat.getDateInstance(DateFormat.LONG).format(Date(epochMs))
 
 actual fun morningIn(days: Int): Long = Calendar.getInstance().apply {
     add(Calendar.DAY_OF_YEAR, days)
@@ -50,12 +54,27 @@ actual fun SystemBars(dark: Boolean) {
     }
 }
 
+/** How many parts of a window's screen want that; on the main thread only. */
+private val unpictured = WeakHashMap<Window, Int>()
+
 @Composable
 actual fun Unpictured() {
     val window = LocalActivity.current?.window
     DisposableEffect(window) {
-        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+        // One of these can stand on top of another: the window can be pictured again when the last one is gone.
+        window?.run {
+            unpictured[this] = (unpictured[this] ?: 0) + 1
+            addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            window?.run {
+                val left = (unpictured[this] ?: 1) - 1
+                if (left > 0) unpictured[this] = left else {
+                    unpictured.remove(this)
+                    clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+        }
     }
 }
 

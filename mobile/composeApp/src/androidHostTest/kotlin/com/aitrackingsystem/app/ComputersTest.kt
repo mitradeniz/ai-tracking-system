@@ -43,7 +43,7 @@ class ComputersTest {
 
     /** Only looks: asking the hub is tested in AppModelTest. */
     private val looks = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Phone::class.java)) { self, m, args ->
-        when (m.name) { "watchVitals", "watchPresence" -> Unit; "equals" -> self === args[0]; "hashCode" -> 1; "toString" -> "a phone"; else -> error(m.name) }
+        when (m.name) { "watchVitals", "watchPresence" -> Unit; "getVault" -> null; "equals" -> self === args[0]; "hashCode" -> 1; "toString" -> "a phone"; else -> error(m.name) }
     } as Phone
 
     private fun screen(s: UiState, look: Look = Look.Ra) = Screen(look) { ComputersScreen(s, looks) {} }

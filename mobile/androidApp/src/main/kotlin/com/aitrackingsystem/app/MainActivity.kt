@@ -5,9 +5,11 @@ import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -19,10 +21,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.aitrackingsystem.shared.AndroidPrefs
 import com.aitrackingsystem.shared.AppModel
+import com.aitrackingsystem.shared.FolderFiles
 import com.aitrackingsystem.shared.FolderPrefs
 import com.aitrackingsystem.shared.KeystoreCrypto
 import com.aitrackingsystem.shared.KeystorePersonKey
 import com.aitrackingsystem.shared.KeystoreSigner
+import com.aitrackingsystem.shared.KeystoreVaultKeys
 import com.aitrackingsystem.shared.forgetKeystoreKeys
 import com.aitrackingsystem.shared.keystorePlaces
 import com.aitrackingsystem.shared.Reader
@@ -68,7 +72,10 @@ class TrackerApp : Application() {
 
     private val keys by lazy { FolderPrefs(File(noBackupFilesDir, "keys")) }
 
-    private fun newModel() = AppModel(KeystoreSigner(), KeystoreCrypto(keys), prefs, cache = FolderPrefs(File(noBackupFilesDir, "last")), person = KeystorePersonKey(this, reader, { wasRead(settings) }) { personWords(it, settings) }, awake = { if (settings.alerts && !visible) lock.acquire(it) }).also { m ->
+    /** A debug build on an emulator, which has no hardware for keys: there the vault can be tried all the same, and says so. */
+    private val trying get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 && Build.HARDWARE in listOf("ranchu", "goldfish")
+
+    private fun newModel() = AppModel(KeystoreSigner(), KeystoreCrypto(keys), prefs, cache = FolderPrefs(File(noBackupFilesDir, "last")), person = KeystorePersonKey(this, reader, { wasRead(settings) }) { personWords(it, settings) }, vaultKeys = KeystoreVaultKeys(this, reader, { wasRead(settings) }, trying) { personWords(it, settings) }, vaultFiles = FolderFiles(File(noBackupFilesDir, "vault")), awake = { if (settings.alerts && !visible) lock.acquire(it) }).also { m ->
         m.network(networks.activeNetwork?.toString())
         m.foreground(visible)
         stages?.cancel()
@@ -188,6 +195,7 @@ class MainActivity : UnlistedActivity() {
 
     override fun onStop() {
         super.onStop()
-        app.show(false)
+        // Turned only: it is in front again in a moment, and the vault does not lock for that.
+        if (!isChangingConfigurations) app.show(false)
     }
 }

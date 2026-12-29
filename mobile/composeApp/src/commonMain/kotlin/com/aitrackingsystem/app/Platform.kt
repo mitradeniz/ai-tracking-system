@@ -8,6 +8,9 @@ expect val phoneModel: String
 /** The time of day, with the date when it was not today, as the language in use writes it. */
 expect fun clockText(epochMs: Long): String
 
+/** The day in words, always: for what is printed. */
+expect fun dayText(epochMs: Long): String
+
 /** Nine in the morning, that many days from today, where the phone is. */
 expect fun morningIn(days: Int): Long
 
