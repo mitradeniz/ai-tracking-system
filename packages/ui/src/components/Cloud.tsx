@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ACCESS_LEVELS, type AccessLevel } from "@aitrack/core";
 import { api, ApiError, type CloudDevice, type CloudView, type DeviceSays, type LeadRole } from "../api.ts";
 import { useI18n, type Key, type T } from "../i18n.ts";
-import { clockNote, cloudNotes, agoText, computerOf, deviceEvents, isOut, keyNote, localError, ranOut, seenNote, waitNote, type Model } from "../model.ts";
+import { clockNote, cloudNotes, agoText, computerOf, deviceEvents, isOut, keyNote, localError, ranOut, seenNote, vaultState, waitNote, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip, useNow } from "./Info.tsx";
 import { Segmented } from "./Settings.tsx";
@@ -350,10 +350,20 @@ export function Connected({ view, busy, act, error }: { view: CloudView; busy: b
       {KINDS.map(([title, is]) => {
         // Who is connected first; the others in the order they came.
         const group = here.filter(is).sort((a, b) => Number(b.online === true) - Number(a.online === true));
+        // The vault has its place also without a service: there it says what it is and where it is approved.
+        const vault = title === "cloud_vaults" && view.listedAt !== undefined;
         return (
-          group.length > 0 && (
+          (group.length > 0 || vault) && (
             <section key={title} className="cloud-group">
               <h4>{t(title)}</h4>
+              {vault && (
+                <>
+                  <p className="small" role="status">
+                    {t(`cloud_vault_${vaultState(here, Date.now(), Boolean(view.error))}`)}
+                  </p>
+                  <p className="small muted">{t("cloud_vault_phone")}</p>
+                </>
+              )}
               <ul className="cloud-devices">
                 {group.map((d) => (
                   <DeviceCard key={d.kid} device={d} others={others} seen={seenNote(d, t, lang, Date.now(), view.error ? view.listedAt : undefined)} manages={strangersOf(view).find((s) => s.kid === d.kid)?.projects} listed={Boolean(view.listedAt)} signs={signs} busy={busy} act={act} />
