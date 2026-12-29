@@ -734,6 +734,25 @@ Kasa 5 (ATS-82), 2026-12-29. In the app for Android and iPhone: set up, add, fin
 page's screen. If the hub cannot be reached and a recovery was sent, or there are keys without a vault, nothing is set up either. Without keys nothing can be lost, and a first vault needs no hub. Whoever has lost page and words by then cannot open that vault any more; with a new signing key (Settings) a new
 one can be set up. A hub that lies can only keep the person from a new vault with this, or say that a recovery never arrived.
 
+**Taking the phone out ends its vault** (ATS-82-F1-F1). *Remove this phone* deletes the vault's copy and keys here, together with the pairing: a key that signs is let in once and never again. The question before it says so.
+
+- **A vault whose page was tried**: it goes from this phone, and page and words bring it back. Changes that the hub does not have yet are counted: they are lost.
+- **The newest page was not tried**: that too, and *Try the recovery page* leads there.
+- **A recovery was not finished**: the keys here may be the only ones. Shown in a test: after the pairing went, page and words opened that vault nowhere any more (the hub had taken the recovery, so the page was used up). *Finish the recovery* leads to the page and the words. Who removes the phone all the same ticks first that nobody may be able to open the vault again.
+- **No vault**: the question is as it was.
+
+The other ways out:
+
+| What happens | The vault on this phone |
+|---|---|
+| The hub, a computer or another phone takes this phone out; or the device that let it in is taken out, and this phone with it | copy and keys stay, but the hub gives this phone nothing more, and a recovery cannot be finished on it. The app deletes nothing by itself. Only *Remove this phone* does, and then says: first open the vault with page and words on another phone |
+| The hub cannot be told | nothing goes, until the person deletes it *on this phone only*; the same words stand there |
+| The key that signs is turned off, or taken out by somebody else | the copy stays, but does not open any more, also not with a new key: page and words are needed. A recovery that was not finished is lost with it. Turning it off here says both before |
+| A new fingerprint or face, or all removed | the system ends the keys. The app cannot ask before, and says it afterwards |
+| The app is deleted, or its data | all goes. The app cannot say anything before (iOS keeps the keys, the app deletes them at its next start) |
+
+Keys that were left without a vault count as a recovery that was not finished, too: they come from nothing else.
+
 **When the page was used** the start screen and the vault say so in red, until the person says that it was them. On Android a notification comes too, also while the app is closed: *Your vault's recovery page was used*, and when. It names nothing of what is in the vault; on the lock screen it says *Something waits for you*, like all others. A tap
 opens the app. It rings once for each use, in the quiet hours without a sound. **It does not come** when notifications are off in the app; when the phone was not connected and was taken out before it was again, as the hub then gives it nothing of the vault any more (the vault's screen says that); and when the hub keeps it to
 itself. **On the iPhone there is no notification**: the app has no connection while it is closed, and push needs a paid Apple account (A7). There it is said when the app is opened.

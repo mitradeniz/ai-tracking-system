@@ -214,7 +214,11 @@ private fun Places(state: UiState, model: Phone, settings: Settings, given: Way)
                 Place.Info -> if (project != null) InfoScreen(project, state, desk) else ProjectsScreen(state, desk)
                 Place.Access -> if (project != null) AccessScreen(project, state, desk) else ProjectsScreen(state, desk)
                 Place.Chat -> ChatScreen(project, state, model, talk)
-                Place.Settings -> SettingsScreen(state, model, settings, given.onLeft, given.alerts, given.keys, { go(Place.Computers) }) { back() }
+                Place.Settings -> SettingsScreen(state, model, settings, given.onLeft, given.alerts, given.keys, { go(Place.Computers) }, {
+                    // Straight to the page and the words, unless the vault has to say first what is missing for it.
+                    if (model.vault?.view?.value?.let { it.unsure && it.signer && !it.signerUsed } == true) written.vault.page = VaultPages.Page.Kit
+                    go(Place.Vault)
+                }) { back() }
                 Place.Computers -> ComputersScreen(state, model) { back() }
                 Place.Vault -> model.vault?.let { VaultScreen(it, written.vault, state, { go(Place.Settings) }) { back() } } ?: HomeScreen(state, desk)
             }

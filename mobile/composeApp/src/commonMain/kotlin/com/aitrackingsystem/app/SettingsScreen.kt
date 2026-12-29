@@ -42,15 +42,16 @@ import com.aitrackingsystem.shared.Phone
 import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.StrongView
 import com.aitrackingsystem.shared.UiState
+import com.aitrackingsystem.shared.VaultView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (() -> Unit)?, alerts: Alerts?, keys: (() -> KeyPlaces)?, computers: () -> Unit = {}, back: () -> Unit) = Scrolling(gap = 20) {
+fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (() -> Unit)?, alerts: Alerts?, keys: (() -> KeyPlaces)?, computers: () -> Unit = {}, vault: () -> Unit = {}, back: () -> Unit) = Scrolling(gap = 20) {
     BackTo(stringResource(Res.string.back), back)
     Title(stringResource(Res.string.settings), 28.sp)
-    val remove = @Composable { if (onLeft != null) Remove(model, state.strong?.stage == StrongView.Stage.On, goWithStrong(state), onLeft) }
+    val remove = @Composable { if (onLeft != null) Remove(model, state.strong?.stage == StrongView.Stage.On, goWithStrong(state), state.away == Away.Refused, vault, onLeft) }
     // The hub does not take this phone any more: nothing else here helps, and the eye's button for it leads here.
     val out = state.away == Away.Refused
     if (out) remove()
@@ -130,20 +131,31 @@ private fun KeyFact(name: String, place: KeyPlace, means: String) = Column(verti
     if (soft) Small(means)
 }
 
-/** Takes the phone out, asked twice; on this phone alone only when the hub could not be told. */
+/**
+ * Takes the phone out, asked twice; on this phone alone only when the hub could not be told. A vault on this phone goes with it: that is
+ * said, and "vault" leads to where a recovery is finished or tried. "refused": the hub does not take the phone any more.
+ */
 @Composable
-private fun Remove(model: Phone, strong: Boolean, along: List<DeviceView>, onLeft: () -> Unit) {
+private fun Remove(model: Phone, strong: Boolean, along: List<DeviceView>, refused: Boolean, vault: () -> Unit, onLeft: () -> Unit) {
     var asking by rememberSaveable { mutableStateOf(false) }
     var untold by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val bad = Look.current.colors.bad
     if (!asking) return LineButton(stringResource(Res.string.set_remove), Modifier.fillMaxWidth(), ink = bad) { asking = true }
+    val v = viewOf(model.vault)
+    val loss = lossOf(v)
+    var known by remember(loss) { mutableStateOf(false) }
     Panel(edge = bad) {
         Text(stringResource(if (untold) Res.string.set_remove_untold else Res.string.set_remove_text), color = Look.current.colors.strong)
         if (strong) Small(stringResource(Res.string.set_remove_strong))
         if (strong && !untold && along.isNotEmpty()) Text(alongText(along), color = Look.current.colors.strong)
-        LineButton(stringResource(if (untold) Res.string.set_remove_here else Res.string.set_remove_yes), Modifier.fillMaxWidth(), enabled = !busy, ink = bad) {
+        if (loss != VaultLoss.None) Text(lossText(v, refused), color = Look.current.colors.warn)
+        // The hub gives the vault to no phone that it refuses, so there it leads nowhere.
+        if (!refused && loss == VaultLoss.OnlyKeys) MainButton(stringResource(Res.string.loss_finish), Modifier.fillMaxWidth(), onClick = vault)
+        if (!refused && loss == VaultLoss.Untried) MainButton(stringResource(Res.string.vault_untried_try), Modifier.fillMaxWidth(), onClick = vault)
+        if (loss == VaultLoss.OnlyKeys) Check(stringResource(Res.string.loss_known), known) { known = it }
+        LineButton(stringResource(if (untold) Res.string.set_remove_here else Res.string.set_remove_yes), Modifier.fillMaxWidth(), enabled = !busy && v?.busy != true && v?.stage != VaultView.Stage.Loading && (loss != VaultLoss.OnlyKeys || known), ink = bad) {
             busy = true
             scope.launch {
                 if (model.leave(hereOnly = untold)) onLeft() else untold = true

@@ -197,6 +197,9 @@ class VaultModel(
     /** Its key that signs was in it before, or is still named there beside keys that ended. */
     private fun used(b: VaultBook): Boolean = me.let { id -> id != null && !here(b) && (b.newest.member(id) != null || b.newest.body.gone.any { it.kid == id }) }
 
+    /** A recovery was sent, this phone does not know that it is in, and its keys are still there. Keys without a vault are from one too: when setting one up fails they are forgotten. */
+    private fun unfinished(): Boolean = own() == null && (note.sent != null || book.empty) && keys.openX963() != null
+
     private fun kitNow(): VaultMember? = book.newest.body.members.find { it.role == "kit" }
 
     private fun stage(): VaultView.Stage = when {
@@ -241,7 +244,7 @@ class VaultModel(
             v.copy(
                 service = service()?.let { m -> VaultService(m.kid, book.rosters.first { it.member(m.kid) != null }.at) }, code = if (book.empty) "" else reader.code(book.rosterRecords.first()),
                 asks = asks.map { asked(it, u) }, settled = settled.toSet(),
-                stage = stage, able = keys.able(), signer = signer.vaultJwk != null, signerUsed = (opened?.book ?: book.takeIf { !it.empty })?.let(::used) == true, unsure = note.sent != null && own() == null, soft = keys.soft, open = u != null, items = entries, count = counts.size,
+                stage = stage, able = keys.able(), signer = signer.vaultJwk != null, signerUsed = (opened?.book ?: book.takeIf { !it.empty })?.let(::used) == true, unsure = unfinished(), soft = keys.soft, open = u != null, items = entries, count = counts.size,
                 phones = if (book.empty) emptyList() else phones(book), tried = if (book.empty) null else kitNow()?.tried,
                 waiting = note.waits.size, again = stale && note.waits.isNotEmpty(), unclosed = left.size - shut.size, needsKit = note.recovering && shut.isNotEmpty(), shut = entries.filter { e -> shut.any { it.item == e.item } },
                 missing = if (book.empty) emptyList() else book.missing(), last = last?.let { VaultPast(it.by, it.at, false) }, hub = hubSays, kitUsed = note.kitNew,

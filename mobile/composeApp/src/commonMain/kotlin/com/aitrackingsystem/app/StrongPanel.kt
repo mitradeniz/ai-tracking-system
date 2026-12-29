@@ -65,9 +65,9 @@ fun StrongPanel(key: StrongView, state: UiState, model: Phone) = Panel {
             if (key.doubt) {
                 Text(stringResource(Res.string.strong_doubt), color = Look.current.colors.warn)
                 // The hub does not take the key any more, so it cannot be told.
-                return@Panel Sure(stringResource(Res.string.strong_delete), { stringResource(Res.string.strong_delete_text) }, stringResource(Res.string.strong_delete_yes), true) { model.turnOffStrong(hereOnly = true) }
+                return@Panel Sure(stringResource(Res.string.strong_delete), { lines(stringResource(Res.string.strong_delete_text), lossText(viewOf(model.vault), false, key = true)) }, stringResource(Res.string.strong_delete_yes), true) { model.turnOffStrong(hereOnly = true) }
             }
-            Sure(stringResource(Res.string.strong_turn_off), { lines(stringResource(Res.string.strong_turn_off_text), alongText(goWithStrong(state))) }, stringResource(Res.string.strong_turn_off_yes), free) { model.turnOffStrong() }
+            Sure(stringResource(Res.string.strong_turn_off), { lines(stringResource(Res.string.strong_turn_off_text), alongText(goWithStrong(state)), lossText(viewOf(model.vault), false, key = true)) }, stringResource(Res.string.strong_turn_off_yes), free) { model.turnOffStrong() }
         }
     }
 }

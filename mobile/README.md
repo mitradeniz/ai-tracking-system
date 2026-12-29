@@ -320,6 +320,7 @@ keys, its pairing and its settings go with it. The phone is then a new device fo
 
 1. **Take the phone out while the old app is still there:** in the app, Settings → *Remove this phone*. If that is not possible any more, press
    *Revoke* next to the phone on the computer (Settings → Cloud).
+   A [vault](#the-vault) on it goes too: have its recovery page and the words first, and finish a recovery that the app calls unfinished.
 2. Uninstall the app, on the phone or with `adb -s <the phone's name> uninstall com.aitrackingsystem.app`.
 3. Install the new one and turn USB debugging off (steps 2 to 6 above).
 4. **Pair again** (step 7): the phone shows a new code. Then set up the fingerprint key and the notifications again, with what they ask the phone for.
