@@ -167,7 +167,7 @@ says what is wrong instead.
 - **The manager and the short jobs** (making a plan, for example) still run as you. The manager reads what
   chats write. It has to follow before the vault can count on this wall.
 - **Chats are not kept apart from each other**: same user, same sign-ins.
-- **What is open to everybody on this Mac** stays open to chats: `/Applications`, Homebrew, `/Users/Shared`,
+- **What is open to everybody on this Mac** stays open to chats: `/Applications`, Homebrew, the *Shared* folder,
   `/tmp`, and services that listen on `127.0.0.1` without a password (a development database).
 - **The network** is not limited.
 - **A flaw in macOS** that gives a user root rights ends all of this. Keep the Mac updated.
