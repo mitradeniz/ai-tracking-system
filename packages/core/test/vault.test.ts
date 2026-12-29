@@ -12,6 +12,8 @@ import {
   openCard,
   openList,
   openPart,
+  openFill,
+  openOffer,
   openRelease,
   openRing,
   openWrap,
@@ -28,6 +30,7 @@ import {
   verifyEnvelope,
   type CryptoKeyLike,
   type ItemBody,
+  type FillBody,
   type ReleaseBody,
   type RingKey,
   type VaultRoster,
@@ -169,8 +172,34 @@ describe("what a phone tells the vault's service", () => {
     expect(await openRelease(body, v.release.from, v.keys.service.kid, open.service)).toBeNull();
   });
 
+  it("fills in one form, and offers one password: for just that and nobody else", async () => {
+    const c = v.answers.valid.find((a: { name: string }) => a.name === "a form filled in");
+    const me = v.keys.service.kid;
+    const r = await readAnswer(c.envelope, rosters.get(c.roster)!, me, { now: v.now });
+    if (!r.ok) throw new Error(r.error);
+    const body = r.payload.body as FillBody;
+    expect(body.req).toBe(await vaultHash(v.fill.ask));
+    expect(await openFill(body, v.fill.from, me, open.request)).toEqual(v.fill.value);
+    expect(await openFill({ ...body, req: await vaultHash("another") }, v.fill.from, me, open.request)).toBeNull();
+    expect(await openFill(body, v.keys.second.kid, me, open.request)).toBeNull();
+    expect(await openFill(body, v.fill.from, me, open.service)).toBeNull();
+    // Nor does the one pass for the other, whatever name it is given.
+    const release = v.answers.valid[0].envelope;
+    const letGo = (await readAnswer(release, rosters.get(c.roster)!, me, { now: v.now })) as { payload: { body: ReleaseBody } };
+    expect(await openFill(letGo.payload.body, v.release.from, me, open.request)).toBeNull();
+    expect(await openRelease({ ...letGo.payload.body, req: body.req, part: "fill", box: body.box }, v.fill.from, me, open.request)).toBeNull();
+
+    const o = v.offer;
+    expect(o.req).toBe(await vaultHash(o.offer));
+    const vault = rosters.get(c.roster)!.vault;
+    expect(await openOffer(vault, o.req, me, o.to, open.phone, o.box)).toEqual(o.value);
+    expect(await openOffer(vault, o.req, me, o.to, open.second, o.box)).toBeNull();
+    expect(await openOffer(vault, await vaultHash("another"), me, o.to, open.phone, o.box)).toBeNull();
+    expect(await openOffer(vault, o.req, v.keys.second.kid, o.to, open.phone, o.box)).toBeNull();
+  });
+
   it("is nothing a computer does", () => {
-    for (const action of ["vault.request", "vault.settled", "vault.answer", "vault.deny", "vault.lock", "vault.unlock"]) expect(parseCommand({ project: "example", action })).toBeNull();
+    for (const action of ["vault.request", "vault.settled", "vault.answer", "vault.offer", "vault.saved", "vault.deny", "vault.lock", "vault.unlock"]) expect(parseCommand({ project: "example", action })).toBeNull();
     expect(memberOf(rosters.get("first")!, v.keys.service.kid)).toBeUndefined();
   });
 });

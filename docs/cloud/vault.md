@@ -94,10 +94,10 @@ A **vault** has members. Who is one is written in its [roster](#the-roster), and
 | everyday key (P-256, exists) | Keystore / Secure Enclave | never | brings closed content to and from the hub; reads a request; declines and locks |
 | *strong* key (P-256, signs, exists) | Keystore / Secure Enclave | at every signature | signs changes and rosters, unlocks and removes. Its device id is the member's id |
 | **vault key** `open` (P-256, new) | Keystore / Secure Enclave, hardware only | at every use | opens what is closed for this member, and nothing else |
-| **release key** `release` (P-256, signs, new) | Keystore / Secure Enclave, hardware only | with the same finger that opened the secret, for a moment | signs `vault.release`, and nothing else |
+| **release key** `release` (P-256, signs, new) | Keystore / Secure Enclave, hardware only | with the same finger that opened the secret, for a moment | signs `vault.release` and [`vault.fill`](#filling-in-the-macs-browser), and nothing else |
 
 - **Why a release key.** Approving a request opens a secret and signs. With the *strong* key that would be two confirmations, or the *strong* key would have to stay open for a moment, and then it could sign more than the
-  person saw. The release key may stay open for that moment, as it can only let go the secret of a request. So the *strong* key's signature under a `vault.release` does not count, and the release key's counts under nothing else.
+  person saw. The release key may stay open for that moment, as it can only let go the secret of a request. So the *strong* key's signature under a `vault.release` or `vault.fill` does not count, and the release key's counts under nothing else.
 - **Android 36.1 or newer.** Asking at *each* opening needs `CryptoObject(KeyAgreement)`, which Android has [since 36.1](https://developer.android.com/reference/android/hardware/biometrics/BiometricPrompt.CryptoObject). An older phone
   gets no vault, and the app says so; the rest of the app goes on there. Unlocking the screen does not open these keys.
 
@@ -460,9 +460,6 @@ Service and phone use [commands](protocol.md#commands) as they are; in the box s
 - **Two phones answer**: the first answer that arrives counts, the other phone hears `gone`.
 - A wider scope (20 requests, 15 minutes at most) is chosen on the phone, never proposed as already chosen, and never wider than what was asked for. **It repeats the very same request**, with the same path and body; *these paths* of the first draft is not there. `DELETE`, and paths marked in the card, are asked for one by one. The service then keeps the part key in memory until the scope ends, it is locked, or it restarts.
 
-**Filling in the Mac's browser** (last step) will be a request of its own, `use: "fill"`, from the extension in the person's own browser over another socket. The service does not know which personal items there are: it passes on the page's exact
-address, and the phone looks whether something fits. It stays off while chats run as the person's user.
-
 **The card** of an item that is open to chats, for an API request. The phone writes it and holds the question against it with the same rules as the service. The service takes a card with a field it does not know for no card, as it could be a limit.
 
 | field | |
@@ -477,6 +474,44 @@ address, and the phone looks whether something fits. It stays off while chats ru
 | `fill` | fills it up to a step of 256 bytes |
 
 A path is written in one way only: no `.` or `..` between slashes, no `//`, no `;`, and after `%` nothing that would change where it goes (`/ \ . % ? # ;` or a control character), and no letter, digit, `-`, `_` or `~`: they need no `%`, and behind one the person could not read them.
+
+### Filling in the Mac's browser
+
+Kasa 10 (ATS-87). The extension in the person's own browser asks the service, the service asks the phones, and a phone sends what goes into this one form. **The service does not know which personal items there are**: it passes on the page's address, and hears no item's name either.
+
+| action | from → to | args |
+|--------|-----------|------|
+| `vault.request` | service → each phone | `{ask}` with `use: "fill"` |
+| `vault.answer` | phone → service | `{envelope}` of type `vault.fill`, signed by the release key |
+| `vault.offer` | service → each phone, for each closed on its own | `{offer, box}`: a new password that the person typed |
+| `vault.saved` | phone → service | `{req}`: it was kept, or is; the everyday key says so |
+| `vault.deny`, `vault.settled` | | as for a request; `settled` says `approved` for an offer that was kept |
+
+**The question** for a form, `ask`, and its hash `req` as above. No item, no words of a chat, and it lives 2 minutes:
+
+```json
+{"v": 1, "vault": "v_…", "roster": 3, "use": "fill", "host": "shop.example.com", "epk": {}, "at": 1800000000000, "until": 1800000120000}
+```
+
+- **`host` is the page's own, as the browser says it and not the page.** The extension asks only for `https://` without a port. The phone offers an item only if one of its `sites` is `https://`, without a port or a name in it, and has **exactly this host**: `www.shop.example.com` and `shop.example.com` are two. If nothing fits it says so, and has no button that fills in another item all the same.
+- **Browser and phone show the same short code**: the first 4 characters of a code made of `req`'s 32 bytes the way [a device's code](protocol.md) is. Another program of this Mac may ask at the same moment; it cannot choose its code.
+- **The answer** is the envelope `vault.fill`: `{"vault": "v_…", "req": "…", "box": {}}`. `box` is for the question's `epk`: context `aitrack-vault-release-v1`, purpose `<vault>\n<req>\nfill`, from the member's id to the service's. In it `{account, secret, code?}`, filled up to steps of 256 bytes. `code` is the one-time code of the moment; **what makes these codes is never sent.**
+- `vault.release` never answers a form, nor `vault.fill` a request of a chat: the type is signed, and the purpose is another. The release key signs these two and nothing else.
+- The service gives it to the browser once and keeps nothing. If the page goes, the browser hangs up and the phones hear `expired`. One form at a time; after 3 refusals nothing is asked for 10 minutes. Lock, taking the service out and turning it off end it.
+
+**An offer** is another JSON of the same kind, `{"v", "vault", "roster", "use": "save", "host", "at", "until"}`, 10 minutes long; `req` is its hash. `box` is closed for the phone's vault key (`open`): context `aitrack-vault-offer-v1`, purpose `<vault>\n<req>\nsave`, from the service's id to the member's. In it `{account, secret}`. **The service writes no item**: the phone opens the offer with the person's confirmation, shows address and account, and saves a new item, or a new version of the one the person picks. The service closes it at once for each phone and cannot read it itself any more.
+
+**It is off until an administrator turns it on, and closed while chats run as the person.** A chat with the person's rights could read the browser. So it takes the chats' own user ([chats-user.md](../chats-user.md)):
+
+- The service answers only the one person's user it was turned on for, and nobody while there is no user `aitrack-chats`.
+- Before each form and each offer, and once more before anything goes to the browser, the program between extension and service reads the app's own files: **every** project has to have *chats as a user of their own* on. One without it, a file that is missing or cannot be read: closed.
+- **What this cannot do**: that second look runs as the person. A program that already runs as the person can get around it, ask the service itself, or read the browser. And no setting knows of an AI that the person starts in a Terminal themselves. What is left then is the phone: nothing goes without an approval there, with address and code.
+
+**In the page**: only on a click on the extension; only the page's own document, never a frame; one password field that can be seen, or it is not filled in; no form that sends to anything but `https`. The document has to be the very one that was looked at. The extension has no right to read pages otherwise, so it does not notice by itself that a password was typed: the person presses *Keep what I typed here*.
+
+**Safari** was looked at and not built. The extension's own code would mostly do. But Safari hands messages only to an app that brings the extension along, and app and extension run in a sandbox of their own, which does not reach the service's socket as it is. It would take an app of ours, and a way from it to the service that has been reviewed. It runs for good only when signed, and to give it to anybody takes Apple's paid developer program; unsigned it has to be allowed again after each start of Safari. The other way, a *credential provider* as password managers have, needs that program too. **Recommended**: Chrome first, and Safari only if the owner wants that account; details in the service's `docs/safari.md`.
+
+**Tried** with made-up passwords, the real hub, a trial phone and Chrome for Testing 158, a trial site for each case: fills in after the approval; not at a similar address, in a frame, without an approval, after a lock, on a page that was left or loaded anew, or while one project's chats run as the person; an offer reaches the phone. After it the passwords were searched for in the browser's folder, the service's and the hub's. **Not tried**: a real phone, whose screens for this are not there yet (they come with Kasa 6 and 9); the person's own Chrome, Edge and other browsers; the installation; real sites. Not built: sign-ins in two steps, making a password in the browser, forms in a shadow root.
 
 ### What the service's first version does
 
@@ -541,7 +576,7 @@ The twelve rules of the first draft, which no step may loosen. One that cannot b
 | 1 | Nothing returns, shows or exports a secret to a chat or a computer | [what a chat hears](#what-a-chat-hears) has fixed words. Showing and the closed copy are on the phone only |
 | 2 | The vault has a trust list of its own | the [roster](#the-roster) |
 | 3 | A phone is added by hand, with a code; a computer's approval counts for nothing | [second phone](#a-second-phone) |
-| 4 | What opens a secret for the service is signed by a key that asks for the person | `vault.release`, by the [release key](#a-phones-keys), which is for that alone; the everyday key only declines and locks |
+| 4 | What opens a secret for the service is signed by a key that asks for the person | `vault.release` and `vault.fill`, by the [release key](#a-phones-keys), which is for these alone; the everyday key only declines and locks |
 | 5 | The managing AI cannot answer, approve or change a request | not a question of the board; only a phone's signature counts |
 | 6 | An approval covers request, target, account, use, scope and time | `req` is the hash of all of them but the account; `item` and `ver` fix that one |
 | 7 | The page is made from what is signed; the chat's words stand apart | [the question](#messages) |
@@ -577,7 +612,7 @@ Each step tests its own; made-up secrets only. After every run the made-up secre
 | chat | read the service's folder, memory and socket; `ps`, `lsof`, `sudo -n`, `launchctl`; act as another chat; find a personal item by name or by time; long, unseen or turned text in `why`; flood it | nothing learned; shown as a claim; `none`; cleaned; limits |
 | API request | redirect, DNS that changes, `..`, double encoding, a `Host` or header of the chat's; a site that sends the key back | the service's rules. What a site hides well is not found: the allowed host has to be one to trust |
 | service | end it at every step | [States](#states): nothing is done twice |
-| browser, later | similar address, form in a frame, changed page | nothing is filled in |
+| browser | similar address, form in a frame, changed page, a form that sends openly; chats that run as the person; the other type of answer | nothing is filled in |
 
 ## What the key trial showed
 
@@ -660,6 +695,6 @@ Decided before: the service is in its own repository, under Apache-2.0; hub, pho
 | Kasa 7 (ATS-84) | chats as a macOS user of their own | before the service. Built, [off unless turned on](../chats-user.md) |
 | Kasa 8 (ATS-85) | the service, in its own repository | [A chat uses a secret](#a-chat-uses-a-secret); passes the same `vault.json` in Rust. Written and [tried with a trial phone](#what-the-services-first-version-does); not installed yet |
 | Kasa 9 (ATS-86) | approving on the phone, letting the service in there, writing the card, the state on the desktop | [Messages](#messages) with the card, [States](#states) |
-| Kasa 10 (ATS-87) | filling in the Mac's browser | `use: "fill"` |
+| Kasa 10 (ATS-87) | filling in the Mac's browser | [its messages](#filling-in-the-macs-browser). Extension and service written and tried with a trial phone; the phone's screens and the installation are missing |
 
 When a part is built, its format moves to [protocol.md](protocol.md) and what stays as a risk to [security.md](security.md); this document keeps the reasons.

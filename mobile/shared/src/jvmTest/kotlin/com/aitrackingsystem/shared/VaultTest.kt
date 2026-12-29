@@ -150,7 +150,7 @@ class VaultTest {
     private fun JsonElement.withoutD() = JsonObject(jsonObject - "d")
 
     @Test
-    fun takesTheFourEnvelopesForWhatTheyAre() {
+    fun takesTheEnvelopesForWhatTheyAre() {
         fun check(c: JsonObject): Checked {
             val jwk: Jwk = Json.decodeFromJsonElement(c.getValue("jwk"))
             return sealer.verify(c.record("envelope"), { jwk }, c.str("aud"), c.getValue("types").jsonArray.map { it.jsonPrimitive.content }, now)

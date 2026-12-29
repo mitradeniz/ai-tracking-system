@@ -53,10 +53,10 @@ Everything that makes a device do something is an envelope signed by the sender:
 
 | field | meaning |
 |-------|---------|
-| `typ` | `auth`, `command`, `device.trust`, `device.revoke`, `project.remove`; for [the vault](#the-vault) `vault.release`, `vault.unlock`, `vault.read`, `vault.remove` |
+| `typ` | `auth`, `command`, `device.trust`, `device.revoke`, `project.remove`; for [the vault](#the-vault) `vault.release`, `vault.fill`, `vault.unlock`, `vault.read`, `vault.remove` |
 | `jti` | unique id, 16 to 64 of `A–Z a–z 0–9 _ -`: an envelope is accepted once |
 | `iat`, `exp` | epoch milliseconds; at most 5 minutes apart; `iat` at most 1 minute ahead of the verifier's clock |
-| `aud` | who it is for: a device id (`command`), the hub's id (`auth`, `project.remove`, `vault.read`, `vault.remove`), the vault's service (`vault.release`, `vault.unlock`), `*` (`device.trust`, `device.revoke`) |
+| `aud` | who it is for: a device id (`command`), the hub's id (`auth`, `project.remove`, `vault.read`, `vault.remove`), the vault's service (`vault.release`, `vault.fill`, `vault.unlock`), `*` (`device.trust`, `device.revoke`) |
 | `body` | a JSON object |
 
 A verifier checks, in order: shape, that the signer is a key it trusts, that the key matches its id,
@@ -1201,7 +1201,7 @@ Passwords that only phones open. It has a place of its own on the hub and belong
 - **Who is in it** says a chain of `vault.roster` records, each signed by a phone that the one before has (or once by the recovery kit). Neither the hub's list of devices nor a computer's trust list makes anybody a member.
 - **What happened** says a chain of `vault.change` records for each phone, signed by its *strong* key; each names the items it changes by the SHA-256 of their closed text.
 - **Every reader checks both chains itself**, in the same order and with the same words. A computer's key counts for nothing in them.
-- The four envelopes of the vault have just the fields they need: `{vault}` for `vault.unlock`, `vault.read` and `vault.remove`, and for `vault.release` [the answer to a request](vault.md#messages).
+- The five envelopes of the vault have just the fields they need: `{vault}` for `vault.unlock`, `vault.read` and `vault.remove`, for `vault.release` [the answer to a request](vault.md#messages), and for `vault.fill` `{vault, req, box}`, [the answer for a form in the browser](vault.md#filling-in-the-macs-browser).
 - **Other names than the described ones are not passed over here**: they make it malformed.
 - **A device of the kind `vault`** is the vault's service on a Mac. It signs in, has a stream, sends and takes commands and reads of its vault what is open to chats. All else the hub refuses it with `403` ([the table](vault.md#the-device-kind-vault)). No computer or phone
   puts it into its trust list.

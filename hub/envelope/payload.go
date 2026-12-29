@@ -163,7 +163,7 @@ func fits(typ string, body map[string]any) bool {
 		}
 		id, err := DeviceID(jwkIn(d["jwk"]))
 		return err == nil && id == kid && named && kinds[kind]
-	case TypeVaultRelease, TypeVaultUnlock, TypeVaultRead, TypeVaultRemove:
+	case TypeVaultRelease, TypeVaultFill, TypeVaultUnlock, TypeVaultRead, TypeVaultRemove:
 		return vaultFits(typ, body)
 	}
 	return true

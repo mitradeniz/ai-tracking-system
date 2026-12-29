@@ -59,7 +59,7 @@ private val PROJECT = Regex("^[a-z0-9][a-z0-9-]{0,63}$")
 internal fun isProjectId(s: String): Boolean = PROJECT.matches(s)
 
 private val JTI = Regex("^[A-Za-z0-9_-]{16,64}$")
-private val TYPES = setOf("command", "device.trust", "device.revoke", "project.remove", "auth", "vault.release", "vault.unlock", "vault.read", "vault.remove")
+private val TYPES = setOf("command", "device.trust", "device.revoke", "project.remove", "auth", "vault.release", "vault.fill", "vault.unlock", "vault.read", "vault.remove")
 private val KINDS = setOf("node", "app", "browser", "vault")
 
 internal fun isDeviceId(s: String?): Boolean = s != null && KID.matches(s)

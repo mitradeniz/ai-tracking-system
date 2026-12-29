@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import {
   closeCard,
   closeList,
+  closeFill,
+  closeOffer,
   closePart,
   closeRelease,
   closeRing,
@@ -433,10 +435,23 @@ const askText = toBase64url(new TextEncoder().encode(JSON.stringify(ask)));
 const req = await vaultHash(askText);
 const partKey = new Uint8Array(32).map((_, i) => i + 1);
 const release = { vault: r3.vault, req, item: item2, ver: openText.ver, part: api.id, scope: { count: 1, seconds: 120 }, box: await closeRelease({ vault: r3.vault, req, part: api.id }, A.kid, SERVICE.kid, request.jwk, partKey) };
+
+// A form in the Mac's browser: the question names an address and no item, and the answer has what goes into the form.
+const fillAsk = { v: 1, vault: r3.vault, roster: 3, use: "fill", host: "shop.example.com", epk: request.jwk, at: AT, until: AT + 120_000 };
+const fillText = toBase64url(new TextEncoder().encode(JSON.stringify(fillAsk)));
+const fillReq = await vaultHash(fillText);
+const filledIn = { account: "someone@example.com", secret: "a made-up password", code: "123456" };
+const fill = { vault: r3.vault, req: fillReq, box: await closeFill({ vault: r3.vault, req: fillReq }, A.kid, SERVICE.kid, request.jwk, filledIn) };
+// The other way: a new password that the browser offers a phone.
+const saveAsk = { v: 1, vault: r3.vault, roster: 3, use: "save", host: "shop.example.com", at: AT, until: AT + 600_000 };
+const saveText = toBase64url(new TextEncoder().encode(JSON.stringify(saveAsk)));
+const saveReq = await vaultHash(saveText);
+const typed = { account: "someone@example.com", secret: "another made-up password" };
 const envelope = (by: Pair, typ: EnvelopeType, aud: string, body: unknown, at = AT) => signEnvelope(by.sign, by.kid, { ...newPayload(typ, aud, body, 60_000, at) });
 const only = { vault: r3.vault };
 for (const [name, by, typ, aud, body] of [
   ["one secret let go", a.release, "vault.release", SERVICE.kid, release],
+  ["a form filled in", a.release, "vault.fill", SERVICE.kid, fill],
   ["unlocked", a.strong, "vault.unlock", SERVICE.kid, only],
   ["read with the kit", kit.strong, "vault.read", HUB, only],
   ["removed", a.strong, "vault.remove", HUB, only],
@@ -449,6 +464,10 @@ for (const [name, typ, body] of [
   ["let go for longer than 15 minutes", "vault.release", { ...release, scope: { count: 1, seconds: 901 } }],
   ["let go not once", "vault.release", { ...release, scope: { count: 0, seconds: 120 } }],
   ["let go in clear", "vault.release", { ...release, box: { ...release.box, c: "" } }],
+  ["a form filled in without the request", "vault.fill", without(fill, "req")],
+  ["a form filled in, and the item named", "vault.fill", { ...fill, item: item2 }],
+  ["a form filled in for a while", "vault.fill", { ...fill, scope: { count: 2, seconds: 120 } }],
+  ["a form filled in in clear", "vault.fill", { ...fill, box: { ...fill.box, c: "" } }],
   ["unlocked without saying which", "vault.unlock", {}],
   ["read what is no vault", "vault.read", { vault: "example" }],
   ["removed, and something beside it", "vault.remove", { ...only, item: item1 }],
@@ -462,14 +481,18 @@ const answers: { valid: object[]; invalid: object[] } = { valid: [], invalid: []
 for (const [name, by, typ] of [
   ["one secret let go", a.release, "vault.release"],
   ["unlocked", b.strong, "vault.unlock"],
+  ["a form filled in", a.release, "vault.fill"],
 ] as Array<[string, Pair, EnvelopeType]>)
-  answers.valid.push({ name, roster: SERVICE_IN, from: name === "unlocked" ? B.kid : A.kid, envelope: await envelope(by, typ, SERVICE.kid, typ === "vault.release" ? release : only) });
+  answers.valid.push({ name, roster: SERVICE_IN, from: name === "unlocked" ? B.kid : A.kid, envelope: await envelope(by, typ, SERVICE.kid, typ === "vault.release" ? release : typ === "vault.fill" ? fill : only) });
 for (const [name, roster, by, typ, aud, body, error] of [
   ["let go with the everyday key", SERVICE_IN, a.day, "vault.release", SERVICE.kid, release, "unknown or untrusted key"],
   ["let go with the strong key, which is for other things", SERVICE_IN, a.strong, "vault.release", SERVICE.kid, release, "unknown or untrusted key"],
   ["let go by the kit", SERVICE_IN, kit.strong, "vault.release", SERVICE.kid, release, "unknown or untrusted key"],
   ["let go by a phone that is out", B_OUT, b.release, "vault.release", SERVICE.kid, release, "unknown or untrusted key"],
   ["unlocked with the key for letting go", SERVICE_IN, a.release, "vault.unlock", SERVICE.kid, only, "unknown or untrusted key"],
+  ["a form filled in with the everyday key", SERVICE_IN, a.day, "vault.fill", SERVICE.kid, fill, "unknown or untrusted key"],
+  ["a form filled in with the strong key", SERVICE_IN, a.strong, "vault.fill", SERVICE.kid, fill, "unknown or untrusted key"],
+  ["a form filled in by a phone that is out", B_OUT, b.release, "vault.fill", SERVICE.kid, fill, "unknown or untrusted key"],
   ["for another service", SERVICE_IN, a.release, "vault.release", stranger.strong.kid, release, "not for this device"],
   ["for another vault", SERVICE_IN, a.strong, "vault.unlock", SERVICE.kid, { vault: `v_${"A".repeat(22)}` }, "for another vault"],
 ] as Array<[string, string, Pair, EnvelopeType, string, object, string]>)
@@ -492,6 +515,8 @@ const out = {
   envelopes,
   answers,
   release: { ask: askText, req, from: A.kid, key: toBase64url(partKey) },
+  fill: { ask: fillText, req: fillReq, from: A.kid, value: filledIn },
+  offer: { offer: saveText, req: saveReq, to: A.kid, box: await closeOffer(r3.vault, saveReq, SERVICE.kid, A, typed), value: typed },
 };
 if ((await deviceCode(A.jwk)) === out.code) throw new Error("a vault's code is not its phone's");
 const file = path.join(path.dirname(fileURLToPath(import.meta.url)), "../protocol/vectors/vault.json");
