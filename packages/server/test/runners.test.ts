@@ -17,7 +17,7 @@ import { sweepTempFiles, writeFileAtomic } from "../src/store.ts";
 import { similarText } from "../src/runners/supervisor.ts";
 import { ProjectGenerator } from "../src/runners/generate.ts";
 import { buildInvocation, DEFAULT_RUNNER, OutputParser, splitArgs } from "../src/runners/providers.ts";
-import { asMessage, asRemoteMessage, menuKeys, pasteKeys, promptArgument, readQuestion, RELAY, relayPython, sameFolder, screenText, showTerminalWindow, shq, terminalAppName, terminalScript, windowTitle, ttyOfProcess } from "../src/runners/terminal.ts";
+import { asMessage, asRemoteMessage, menuKeys, pasteKeys, playWindow, promptArgument, readQuestion, RELAY, relayPython, sameFolder, showTerminalWindow, shq, terminalAppName, terminalScript, windowTitle, ttyOfProcess } from "../src/runners/terminal.ts";
 import { spinning, TerminalWindows, type LiveWindow } from "../src/runners/windows.ts";
 import { WINDOW_ASKS, type TaskIssue } from "@aitrack/core";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -2863,6 +2863,17 @@ describe("Terminal runs (computer use)", () => {
     }
   }
 
+  /** What Claude Code draws when the cursor of its menu goes to an option: the sign in front of the two rows. */
+  const pointTo = (drawn: string, option: string): string => {
+    const screen = playWindow(drawn);
+    const rows = Array.from({ length: screen.rows }, (_, y) => screen.row(y));
+    const from = rows.findLastIndex((r) => /^\s*❯ /.test(r));
+    const to = rows.findLastIndex((r) => r.replace(/^[\s❯]*(?:\d+\.\s+)?/, "") === option);
+    const go = (rows: number) => (rows ? `\x1b[${Math.abs(rows)}${rows > 0 ? "B" : "A"}` : "");
+    const column = rows[from]!.indexOf("❯") + 1;
+    return `${go(from - screen.y)}\x1b[${column}G ${go(to - from)}\x1b[${column}G\x1b[38;5;153m❯\x1b[39m${go(screen.y - to)}\x1b[${screen.x + 1}G`;
+  };
+
   /** Stands in for a window's relay: a process for its pid, the relay's marker, and a file that keeps what is typed. */
   const sleepers: ChildProcess[] = [];
   const echoes: ReturnType<typeof setInterval>[] = [];
@@ -2894,7 +2905,7 @@ describe("Terminal runs (computer use)", () => {
             const fresh = keys.slice(seen);
             seen = keys.length;
             const moves = (fresh.match(/\x1b\[B/g)?.length ?? 0) - (fresh.match(/\x1b\[A/g)?.length ?? 0);
-            const q = readQuestion(screenText(drawn()));
+            const q = readQuestion(drawn());
             if (!q) {
               line.keys(fresh);
               draw();
@@ -2902,9 +2913,9 @@ describe("Terminal runs (computer use)", () => {
             }
             if (!moves) return;
             // Lost: Claude Code draws its menu again as it was.
-            if (lost-- > 0) return void writeFileSync(`${ctl}.screen`, drawn() + dialogs.addDirCursor357!);
+            if (lost-- > 0) return void writeFileSync(`${ctl}.screen`, drawn() + pointTo(drawn(), q.options[q.selected]!));
             const at = Math.max(0, Math.min(q.options.length - 1, q.selected + moves));
-            writeFileSync(`${ctl}.screen`, drawn() + `\r\x1b[1C\x1b[2A\x1b[38;5;153m❯\x1b[4G${q.options[at]}\x1b[39m\r\n`);
+            writeFileSync(`${ctl}.screen`, drawn() + pointTo(drawn(), q.options[at]!));
           } catch {
             // Gone.
           }
@@ -2916,8 +2927,9 @@ describe("Terminal runs (computer use)", () => {
       pid: sleeper.pid!,
       typed: () => readFile(`${ctl}.in`, "utf8"),
       show: async (screen) => {
-        writeFileSync(`${ctl}.screen`, drawn() + screen);
-        if (!readQuestion(screenText(drawn()))) draw();
+        // What stood there goes before it asks something, or asks it anew.
+        writeFileSync(`${ctl}.screen`, drawn() + (readQuestion(screen) ? "\x1b[2J\x1b[H" : "") + screen);
+        if (!readQuestion(drawn())) draw();
       },
       line,
       /** Typed in the window by the person: the tracker's pipe does not have it. */
@@ -3905,7 +3917,10 @@ describe("Terminal runs (computer use)", () => {
     const relay = await fakeRelay(opened[0]!.file, { deaf: true });
     let [seen, at, ended] = [0, 0, ""];
     const waiting: string[] = [];
-    const menu = () => writeFileSync(`${relay.ctl}.screen`, `${readFileSync(`${relay.ctl}.screen`, "utf8")}\r\n${["No, exit", "Yes, I trust this folder"].map((o, i) => `${i === at ? "\u276f" : " "} ${o}`).join("\r\n")}\r\n`);
+    const menu = () => {
+      const drawn = readFileSync(`${relay.ctl}.screen`, "utf8");
+      writeFileSync(`${relay.ctl}.screen`, drawn + pointTo(drawn, ["No, exit", "Yes, I trust this folder"][at]!));
+    };
     echoes.push(
       setInterval(() => {
         const keys = readFileSync(`${relay.ctl}.in`, "utf8");
@@ -5303,14 +5318,14 @@ describe("Terminal runs (computer use)", () => {
       "",
       "43",
     ].join("\r\n");
-    const q = readQuestion(screenText(screen));
+    const q = readQuestion(screen);
     expect(q).toMatchObject({ kind: "permission", options: ["Yes", "No"], selected: 0 });
     expect(q!.command).toBe("python3 - <<'EOF'\nopen('a.txt','w').write('x')\nEOF\nnpx prettier --write src && npx vitest run");
     expect(q!.text).toMatch(/^Do you want to proceed\? — python3 - <<'EOF'/);
   });
 
   it("reads Claude Code's questions from its screen", () => {
-    const q = (raw: string) => readQuestion(screenText(raw));
+    const q = (raw: string) => readQuestion(raw);
     expect(q(dialogs.trust!.replace("{{DIR}}", "/Users/me/app"))).toMatchObject({ kind: "trust", folder: "/Users/me/app", options: ["No, exit", "Yes, I trust this folder"], selected: 0 });
     expect(q(dialogs.addDir!.replace("{{OTHER}}", "/Users/me/docs"))).toMatchObject({ kind: "addDir", folder: "/Users/me/docs", options: ["No, exit", "Yes, add it"] });
     // A long folder wraps onto the next line.
@@ -5319,7 +5334,7 @@ describe("Terminal runs (computer use)", () => {
     // Answered: its main screen came after the menu.
     expect(q(dialogs.trust!.replace("{{DIR}}", "/a") + dialogs.afterTrust!)).toBeNull();
     // The pointer moved: only the options are drawn again.
-    expect(q(`${dialogs.trust!.replace("{{DIR}}", "/a")}\x1b[4A\r\n  No, exit\r\n \x1b[38;5;153m❯\x1b[4GYes, I trust this folder\r\n`)?.selected).toBe(1);
+    expect(q(`${dialogs.trust!.replace("{{DIR}}", "/a")}\x1b[4B\r\x1b[4A   No, exit\r\r\n \x1b[38;5;153m❯ \x1b[4GYes, I trust this folder\x1b[m\x1b[2G`)?.selected).toBe(1);
     expect(menuKeys(0, 1)).toBe("\x1b[B");
     expect(menuKeys(2, 0)).toBe("\x1b[A\x1b[A");
     // Words stay as they are; at any other sign a message is led in, so that nothing is a command.
@@ -5349,7 +5364,7 @@ describe("Terminal runs (computer use)", () => {
   });
 
   it("reads the trust question of Claude Code 2.1.357, and the whole folder where its path wraps", () => {
-    const q = (raw: string) => readQuestion(screenText(raw));
+    const q = (raw: string) => readQuestion(raw);
     const at = "/private/tmp/example/people/someone/projects/recorded/h";
     expect(q(dialogs.trust357!.replace("{{DIR}}", "/Users/me/app"))).toMatchObject({ kind: "trust", text: "Trust this folder?", folder: "/Users/me/app", options: ["No, exit", "Yes, I trust this folder"], selected: 0, cursor: true });
     expect(q(dialogs.trustRepository357!.replace("{{DIR}}", "/Users/me/app"))).toMatchObject({ kind: "trust", folder: "/Users/me/app", options: ["No, exit", "Yes, I trust this repository"] });
@@ -5364,6 +5379,94 @@ describe("Terminal runs (computer use)", () => {
     // No path, one cut short, or words that only look like the question: not answered for the person.
     for (const shown of ["this folder", "/Users/me/…/app", ""]) expect(q(dialogs.trust357!.replace("{{DIR}}", shown))?.folder).toBeUndefined();
     expect(q(dialogs.trust357!.replace("Trust this folder?", "Delete it? Trust this folder?").replace("{{DIR}}", "/a"))).toMatchObject({ kind: "other" });
+  });
+
+  const questions = JSON.parse(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "claude-questions.json"), "utf8")) as Record<string, { menu: string; keys: [string, string][] }>;
+  /** What is read after the menu was drawn, and after each key. */
+  const played = (name: string) => {
+    let screen = questions[name]!.menu;
+    return [readQuestion(screen), ...questions[name]!.keys.map(([, drew]) => readQuestion((screen += drew)))];
+  };
+
+  it("tells the options of a chat's question from what is written under them, wherever the cursor is", () => {
+    const explained = played("explained");
+    expect(explained[0]).toMatchObject({ kind: "other", text: "Which colour?", options: ["Blue", "Green", "Red"], explained: ["Pick blue", "Pick green", "Pick red"], selected: 0, cursor: true });
+    // The fourth line takes an answer of one's own: the cursor stops there, but it is nothing to pick.
+    expect(explained.map((q) => q!.stops!.at)).toEqual([0, 1, 2, 3, 3, 2]);
+    expect(played("field").map((q) => q!.options)).toEqual(Array(4).fill(["Blue", "Green"]));
+    const bare = played("bare");
+    expect(bare[0]).toMatchObject({ text: "Go on?", options: ["Yes", "No"], selected: 0 });
+    expect(bare[0]).not.toHaveProperty("explained");
+    // Moving the cursor asks nothing new, though the keys named below the menu change with it.
+    for (const name of ["explained", "wrapped", "bare", "permission", "field"]) expect(new Set(played(name).map((q) => q?.signature)).size, name).toBe(1);
+  });
+
+  it("reads a question, options and explanations of several lines whole", () => {
+    const [q, ...after] = played("wrapped");
+    expect(q!.text).toBe("How should the example page be put online, now that the form is finished and the tests pass on this computer?");
+    // An explanation that begins with a number is no option, and one that is called like an option neither.
+    expect(q!.options).toEqual(["At once, to all visitors, without waiting for the second review of the form", "Later", "Not at all"]);
+    expect(q!.explained![1]).toMatch(/^2\. A number at the start, .* narrow window$/);
+    expect(q!.explained![2]).toBe("Later");
+    expect(after.map((a) => a!.stops!.at)).toEqual([1, 2, 3, 3, 3, 2]);
+  });
+
+  it("follows a question where several options are ticked, and several questions up to their end", () => {
+    const ticked = played("ticked");
+    expect(ticked.map((q) => q!.options)).toEqual([["[ ] Header", "[ ] Footer", "Submit"], ...Array(4).fill(["[✔] Header", "[ ] Footer", "Submit"])]);
+    expect(ticked[0]!.stops).toEqual({ at: 0, options: [0, 1, 3] });
+    expect(ticked.at(-1)).toMatchObject({ selected: 2, stops: { at: 3 } });
+    expect(played("several").map((q) => [q!.text, q!.options, q!.selected])).toEqual([
+      ["Which colour?", ["Blue", "Green"], 0],
+      ["Which colour?", ["Blue", "Green"], 1],
+      ["Which size?", ["Small", "Large"], 0],
+      ["Which size?", ["Small", "Large"], 1],
+      ["Colour: Green · Size: Large", ["Submit answers", "Cancel"], 0],
+    ]);
+  });
+
+  it("reads each option of a permission prompt whole, also in a narrow window", () => {
+    const all = played("permission");
+    expect(all[0]).toMatchObject({ kind: "permission", options: ["Yes", "Yes, and don’t ask again for: curl *", "Yes, and switch to auto mode · auto mode handles these prompts for you", "No"] });
+    expect(all[0]!.command).toMatch(/^curl -s http/);
+    expect(all.map((q) => q!.selected)).toEqual([0, 1, 2, 3, 2]);
+  });
+
+  it("reads no question where the numbers of the options do not follow each other", () => {
+    const menu = (...lines: string[]) => readQuestion(["─".repeat(60), "  Ask · Colour", "", "  Which colour?", ...lines, "", "  enter to select · esc to cancel"].join("\r\n"));
+    expect(menu("  ❯ 1. Blue", "    2. Green")?.options).toEqual(["Blue", "Green"]);
+    expect(menu("  ❯ 1. Blue", "    3. Green")).toBeNull();
+    expect(menu("  ❯ 1. Blue", "    2. Green", "    2. Red")).toBeNull();
+    // A line that belongs to no option is none.
+    expect(menu("  ❯ 1. Blue", "  what is this", "    2. Green")?.options).toEqual(["Blue", "Green"]);
+  });
+
+  it.each([
+    ["explained", 1, "\x1b[B\r"],
+    ["explained", 2, "\x1b[B\x1b[B\r"],
+    ["wrapped", 1, "\x1b[B\r"],
+    ["wrapped", 2, "\x1b[B\x1b[B\r"],
+    ["ticked", 2, "\x1b[B\x1b[B\x1b[B\r"],
+    ["permission", 3, "\x1b[B\x1b[B\x1b[B\r"],
+  ])("puts only what can be picked on the card, and picks it in the window: %s, option %i", { timeout: 20000 }, async (name, option, keys) => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+    const relay = await fakeRelay(opened[0]!.file, { deaf: true });
+    await relay.show(questions[name]!.menu);
+    await waitFor("T3", "blocked", 8000);
+    const t3 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T3");
+    const issue = t3.issues.findIndex((i: { title: string }) => i.title.startsWith(WINDOW_ASKS));
+    const q = readQuestion(questions[name]!.menu)!;
+    expect(t3.issues[issue].choices.map((c: { label: string }) => c.label)).toEqual(q.options);
+    if (name === "explained") expect(t3.issues[issue].detail).toContain("\nBlue: Pick blue\nGreen: Pick green");
+    const picked = call("POST", `/api/projects/${key}/agents/b/window/answer`, { task: "T3", issue, title: t3.issues[issue].title, option });
+    // Claude Code's own drawing, once the arrow keys are there.
+    await until(async () => (await relay.typed()).length > 0);
+    const drew = questions[name]!.keys.filter(([k]) => k === "down").slice(0, keys.split("\x1b").length - 1);
+    await relay.show(drew.map(([, d]) => d).join(""));
+    expect((await picked).status).toBe(201);
+    expect(await relay.typed()).toBe(keys);
   });
 
   it("says yes to the new trust question for the chat's own folder only", { timeout: 20000 }, async () => {
@@ -5409,7 +5512,7 @@ describe("Terminal runs (computer use)", () => {
     expect(await relay.typed()).toBe("\x1b[B");
     expect(await statusOf("T3")).not.toBe("blocked");
     // It goes on and takes the key it was given.
-    await relay.show("\r\x1b[4A   No, exit\r\r\n ❯ \x1b[4GYes, I trust this folder\x1b[2G");
+    await relay.show("\x1b[4B\r\x1b[4A   No, exit\r\r\n ❯ \x1b[4GYes, I trust this folder\x1b[2G");
     await until(async () => (await relay.typed()).includes("\r"), 8000);
     expect(await relay.typed()).toBe("\x1b[B\r");
   });
@@ -5421,7 +5524,7 @@ describe("Terminal runs (computer use)", () => {
     const relay = await fakeRelay(opened[0]!.file, { deaf: true });
     await relay.show(dialogs.trust357!.replace("{{DIR}}", dir));
     await until(async () => (await relay.typed()).includes("\x1b[B"));
-    await relay.show("\r\x1b[4A   No, exit\r\r\n ❯ \x1b[4GYes, I trust this folder\x1b[2G\r\x1b[1A ❯ \x1b[4GNo, exit\r\r\n   Yes, I trust this folder\x1b[2G");
+    await relay.show("\x1b[4B\r\x1b[4A   No, exit\r\r\n ❯ \x1b[4GYes, I trust this folder\x1b[2G\r\x1b[1A ❯ \x1b[4GNo, exit\r\r\n   Yes, I trust this folder\x1b[2G");
     await waitFor("T3", "blocked", 14_000);
     expect(await relay.typed()).toBe("\x1b[B\x1b[B");
   });

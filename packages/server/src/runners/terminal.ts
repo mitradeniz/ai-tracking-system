@@ -1,6 +1,7 @@
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
+import { Screen } from "./inputline.ts";
 
 /**
  * Runs that open in a Terminal window (Claude Code, for computer use).
@@ -736,9 +737,14 @@ export interface WindowQuestion {
   folder?: string;
   /** permission: the command it asks to run, as shown in its box. */
   command?: string;
+  /** What can be picked, without what Claude Code explains under an option, and without its field for an answer of one's own. */
   options: string[];
+  /** What Claude Code explains under each option ("" for none), when it does. */
+  explained?: string[];
   /** The option the cursor is on (the first while none is drawn). */
   selected: number;
+  /** Counted in lines the cursor stops at (that field is one too): where it is, and where each option is. */
+  stops?: { at: number; options: number[] };
   /** Its cursor is drawn: until then (half a second, longer while Claude Code is busy) the menu takes no keys. */
   cursor: boolean;
   /** Same question, same text (the cursor aside). */
@@ -750,13 +756,104 @@ const MAIN_SCREEN = /\/effort\b|shift\+tab to cycle|\? for shortcuts|esc to inte
 export const MENU_END = /enter to (?:confirm|select)|esc to (?:cancel|exit|go back)/i;
 const POINTER = /^❯\s*/;
 
+const RULE = /^[─━╌┄┈-]{8,}$/;
+/** "2. " in front of an option, and the box of one that can be ticked. */
+const NUMBER = /^(\d+)\.\s+(?:\[.\]\s+)?/;
+/** Not an option: Enter does nothing there until something was typed. */
+const FIELD = /^type something(?: else)?\.?$/i;
+
 /**
- * The question Claude Code is asking in its window right now, if any: the last menu on the screen
- * ("❯ No, exit / Yes, I trust this folder / Enter to confirm"), when nothing of its main screen was
- * drawn after it.
+ * The screen a window's output is played on. Claude Code draws only what changes and moves the cursor there, so a
+ * menu is whole only there. Its size does not matter as long as it is not smaller than the window: Claude Code
+ * breaks its lines itself. The output may begin in the middle of what the window shows, with rows below it that
+ * the cursor goes down to: it starts with room on both sides.
  */
-export function readQuestion(text: string): WindowQuestion | null {
-  const lines = text.split("\n");
+export function playWindow(raw: string): Screen {
+  const width = Math.max(0, ...(raw.match(/─{20,}/g) ?? []).map((l) => l.length));
+  const screen = new Screen(300, Math.max(200, width + 1));
+  screen.y = 150;
+  screen.feed(raw);
+  return screen;
+}
+
+interface MenuLine {
+  /** With its box, without its number and the cursor. */
+  label: string;
+  /** What stands under it, up to the next one. */
+  under: string[];
+  /** Where its label begins and its first row ends. */
+  from: number;
+  end: number;
+  pointed: boolean;
+  /** Its box can be ticked. */
+  box: boolean;
+}
+
+/**
+ * The lines of a menu, and what stands above them without an empty line between. Numbered options are told from
+ * what is written under them by their number and where it stands: a text may begin with a number too. Null when
+ * the numbers do not follow each other: nothing is picked in a menu that was not understood.
+ */
+function menuLines(block: string[]): { lead: string[]; menu: MenuLine[]; numbered: boolean } | null {
+  const rows = block.map((row) => {
+    const at = row.search(/\S/);
+    const pointed = POINTER.test(row.slice(at));
+    const from = at + (pointed ? /^❯\s*/.exec(row.slice(at))![0].length : 0);
+    return { row, at, from, pointed, text: row.slice(from), number: Number(NUMBER.exec(row.slice(from))?.[1] ?? 0) };
+  });
+  const line = (r: (typeof rows)[number], mark = 0): MenuLine => ({
+    label: r.text.replace(/^\d+\.\s+/, ""),
+    under: [],
+    from: r.from + mark,
+    end: r.row.length,
+    pointed: r.pointed,
+    box: /^\d+\.\s+\[.\]\s/.test(r.text),
+  });
+  if (rows.filter((r) => r.number).length < 2) return { lead: [], menu: rows.map((r) => line(r)), numbered: false };
+  const column = Math.min(...rows.filter((r) => r.number && !r.pointed).map((r) => r.from));
+  const option = (r: (typeof rows)[number]) => r.number > 0 && (r.from === column || (r.pointed && r.at === column));
+  const first = rows.findIndex(option);
+  const menu: MenuLine[] = [];
+  let last = rows[first]!.number - 1;
+  for (const r of rows.slice(first)) {
+    const above = menu.at(-1);
+    if (option(r)) {
+      if (r.number !== last + 1) return null;
+      last = r.number;
+      menu.push(line(r, NUMBER.exec(r.text)![0].length));
+    } else if (r.from >= above!.from) above!.under.push(r.row.trim());
+    // "Submit", under options that can be ticked. Anything else that stands there is not known, and no option.
+    else if (menu.some((m) => m.box)) menu.push(line(r));
+  }
+  return { lead: rows.slice(0, first).map((r) => r.row.trim()), menu, numbered: true };
+}
+
+/**
+ * An option's whole text, and what explains it. A long one goes on in the next row, where what explains it stands too: it goes on as
+ * long as the next word had no room any more. Where that is not clear the text gets longer, never shorter.
+ */
+function optionText(m: MenuLine, width: number, all: boolean): { text: string; explained: string } {
+  const plain = (rows: string[]) => rows.join(" ").replace(/[\s\ufffd]+/g, " ").trim();
+  let end = m.end;
+  let n = 0;
+  for (; n < m.under.length; n += 1) {
+    const row = m.under[n]!;
+    if (!all && end + 1 + row.split(" ")[0]!.length <= width - 4) break;
+    end = m.from + row.length;
+  }
+  return { text: plain([m.label, ...m.under.slice(0, n)]), explained: plain(m.under.slice(n)) };
+}
+
+/**
+ * The question Claude Code is asking in its window right now, if any, from the window's output: the last menu on
+ * its screen ("❯ No, exit / Yes, I trust this folder / Enter to confirm"), with nothing of its main screen below.
+ */
+export function readQuestion(raw: string): WindowQuestion | null {
+  // Most windows ask nothing: their output is not played for that.
+  if (!MENU_END.test(screenText(raw))) return null;
+  const screen = playWindow(raw);
+  const rows = Array.from({ length: screen.rows }, (_, y) => screen.row(y));
+  const lines = rows.map((l) => l.replace(/\s+/g, " ").trim());
   let end = -1;
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     if (MAIN_SCREEN.test(lines[i]!)) return null;
@@ -770,36 +867,26 @@ export function readQuestion(text: string): WindowQuestion | null {
   let i = end - 1;
   while (i >= 0 && !lines[i]) i -= 1;
   const block: string[] = [];
-  while (i >= 0 && lines[i]) {
-    block.unshift(lines[i]!);
+  while (i >= 0 && lines[i] && !RULE.test(lines[i]!)) {
+    block.unshift(rows[i]!);
     i -= 1;
   }
   // A hint under a long menu ("↑ 2 more lines") is not an option.
   while (block.length && /^[↑↓…]\s*\d+\s+more\b/i.test(block[block.length - 1]!.trim())) block.pop();
   // The question may sit right above numbered options, with no empty line between them
   // ("Do you want to proceed?" / "❯ 1. Yes" / "2. No").
-  const numbered = (l: string) => /^\d+\.\s/.test(l.replace(POINTER, "").trim());
-  const lead: string[] = [];
-  if (block.filter(numbered).length >= 2) while (block.length && !numbered(block[0]!)) lead.push(block.shift()!);
-  if (block.length < 2 || block.length > 9 || block.some((l) => l.length > 120)) return null;
-  const options = block.map((l) => l.replace(POINTER, "").replace(/^\d+\.\s*/, "").trim());
-  let selected = block.findIndex((l) => POINTER.test(l));
-  // What was drawn after the menu (the pointer, and moving it, redraws only the options).
-  const packed = (s: string) => s.replace(/\s+/g, "");
-  for (const l of lines.slice(end + 1)) {
-    if (!POINTER.test(l)) continue;
-    const shown = packed(l.replace(POINTER, "").replace(/^\d+\.\s*/, ""));
-    const k = options.findIndex((o) => packed(o) === shown);
-    if (k >= 0) selected = k;
-  }
-  if (selected < 0 && !options.some((o) => /^(yes|no)\b/i.test(o))) return null;
+  const read = block.length ? menuLines(block) : null;
+  if (!read) return null;
+  const { menu } = read;
+  // A question of several lines has a bar in front of each.
+  const lead = read.lead.map((l) => l.replace(/^│\s*/, "").replace(/\s+/g, " "));
   // The question: the text above the options, back to the line under the menu's top rule.
   const above: string[] = [];
   // Where its first line is, and how wide the window is (the rule goes from side to side).
   let top = i;
   let width = 0;
   for (let j = i; j >= 0 && above.length < 24; j -= 1) {
-    if (/^[─━╌┄┈-]{8,}$/.test(lines[j]!)) {
+    if (RULE.test(lines[j]!)) {
       width = lines[j]!.length;
       break;
     }
@@ -810,6 +897,16 @@ export function readQuestion(text: string): WindowQuestion | null {
   above.push(...lead);
   const all = above.join("\n");
   const title = above[0] ?? "";
+  const permission = /do you want to (?:proceed|make this edit|create|allow)/i.test(all);
+  const texts = menu.map((m) => optionText(m, width, permission || !width));
+  // Its field for an answer of one's own; while the cursor is on it, also by the keys named below.
+  const field = (k: number) => !permission && (FIELD.test(texts[k]!.text.replace(/^\[.\] /, "")) || (menu[k]!.pointed && /ctrl\+g to edit/i.test(lines[end]!)));
+  const places = texts.map((_, k) => k).filter((k) => !field(k));
+  const options = places.map((k) => texts[k]!.text);
+  const explained = places.map((k) => texts[k]!.explained);
+  if (options.length < 2 || options.length > 9 || (!read.numbered && options.some((o) => o.length > 120))) return null;
+  const at = menu.findIndex((m) => m.pointed);
+  if (at < 0 && !options.some((o) => /^(yes|no)\b/i.test(o))) return null;
   let kind: WindowQuestion["kind"] = "other";
   let folder: string | undefined;
   let command: string | undefined;
@@ -825,14 +922,17 @@ export function readQuestion(text: string): WindowQuestion | null {
     // Claude Code 2.1.357. In a git repository it asks about the whole repository, also from a folder or a worktree of it.
     kind = "trust";
     folder = folderUnder(lines, top, width);
-  } else if (/do you want to (?:proceed|make this edit|create|allow)/i.test(all)) {
+  } else if (permission) {
     // A permission prompt: the command it asks to run is in the box under "Run shell command".
     kind = "permission";
     command = commandAbove(lines, i);
   }
+  // The chat's own questions stand under "Ask": one may do without a "?", and at the end of several it shows the answers.
+  const own = kind === "other" && /^Ask\b/.test(title);
   // A menu that asks nothing (a list the person opened with a slash command, say) is not a question.
-  if (kind === "other" && !above.some((l) => /\?/.test(l))) return null;
-  const asked = [...above].reverse().find((l) => /\?\s*$|\?\s*\(/.test(l)) ?? above.find((l) => /\?/.test(l)) ?? above[0] ?? "Claude Code asks";
+  if (kind === "other" && !own && !above.some((l) => /\?/.test(l))) return null;
+  const whole = lead.join(" ");
+  const asked = own ? whole || above.slice(1).join(" · ") || title : /\?/.test(whole) ? whole : [...above].reverse().find((l) => /\?\s*$|\?\s*\(/.test(l)) ?? above.find((l) => /\?/.test(l)) ?? above[0] ?? "Claude Code asks";
   // The account question asks nothing with a "?": its title and who started it and who is signed in now.
   const accountLine = () => {
     const title = above.find((l) => /belongs to another/i.test(l)) ?? "This session belongs to another account";
@@ -853,8 +953,10 @@ export function readQuestion(text: string): WindowQuestion | null {
     ...(folder && { folder }),
     ...(command && { command }),
     options,
-    selected: Math.max(0, selected),
-    cursor: selected >= 0,
+    ...(explained.some(Boolean) && { explained }),
+    selected: Math.max(0, places.indexOf(at)),
+    stops: { at: Math.max(0, at), options: places },
+    cursor: at >= 0,
     signature: `${kind}|${folder ?? ""}|${textLine}|${options.join("|")}`,
   };
 }

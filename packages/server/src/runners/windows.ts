@@ -72,6 +72,8 @@ export interface LiveWindow extends WindowMeta {
    * only a menu drawn anew is asked again.
    */
   sinceAnswer?: string;
+  /** The question answered last. */
+  answeredLast?: string;
   /** How big its screen file was when keys were typed that Claude Code has drawn nothing for: it takes them once it goes on. */
   keysAt?: number;
   /** Arrow keys were typed for a menu whose cursor did not follow: Claude Code may take them later than the next ones. */
@@ -529,25 +531,36 @@ export class TerminalWindows {
     return out;
   }
 
+  private readonly lastRead = new WeakMap<LiveWindow, { tail: string; q: WindowQuestion | null }>();
+
   /** The question on the window's screen now, when it has been still for a moment. */
   question(w: LiveWindow): WindowQuestion | null {
     if (Date.now() - w.changedAt < QUIET_MS) return null;
-    return readQuestion(screenText(w.tail));
+    return this.asks(w, w.tail);
   }
 
   /**
    * Whether the question on its screen is still the one already answered there, drawn before the
-   * answer: Claude Code has not drawn a menu since (moving the cursor redraws only the options).
+   * answer: Claude Code has not drawn a menu since.
    */
   stillShowsAnswered(w: LiveWindow, q: WindowQuestion): boolean {
-    return w.answered.has(q.signature) && w.sinceAnswer !== undefined && !MENU_END.test(screenText(w.sinceAnswer));
+    return w.answeredLast === q.signature && w.sinceAnswer !== undefined && !MENU_END.test(screenText(w.sinceAnswer));
   }
 
   /** The question its screen shows right now, still or not, with what it drew since the last look. */
   shown(w: LiveWindow): WindowQuestion | null {
     const unread = this.unread(w);
     const tail = unread ? (unread.from === 0 && w.offset > 0 ? "" : w.tail) + unread.text : w.tail;
-    return readQuestion(screenText(tail.slice(-TAIL)));
+    return this.asks(w, tail.slice(-TAIL));
+  }
+
+  /** The question in a window's output, read anew only when there is more of it: windows are looked at all the time. */
+  private asks(w: LiveWindow, tail: string): WindowQuestion | null {
+    const last = this.lastRead.get(w);
+    if (last?.tail === tail) return last.q;
+    const q = readQuestion(tail);
+    this.lastRead.set(w, { tail, q });
+    return q;
   }
 
   /** What its screen file holds past what was read (the file starts over when it grows too big). */
@@ -812,11 +825,12 @@ export class TerminalWindows {
     const q = w.question;
     if (!q) throw new Error("It asks nothing in its window now.");
     if (option < 0 || option >= q.options.length) throw new Error("No such option.");
-    // Where the cursor is now, not when the question was read.
+    // Where the cursor is now, not when the question was read. Counted in lines it stops at: not each is an option.
     const cursor = () => {
       const now = this.shown(w);
-      return now?.signature === q.signature && now.cursor ? now.selected : undefined;
+      return now?.signature === q.signature && now.cursor ? (now.stops?.at ?? now.selected) : undefined;
     };
+    const target = q.stops?.options[option] ?? option;
     const failed = (why: string) => {
       // Counted as a try: the same question is tried once more at most, then left to a person.
       w.answered.set(q.signature, (w.answered.get(q.signature) ?? 0) + 1);
@@ -830,10 +844,10 @@ export class TerminalWindows {
     // Enter only once the cursor is on the option: Enter on the first one ("No, exit") would end the
     // session. The keys are typed once: a busy Claude Code takes them later, and a second time would
     // move the cursor on, from the last option back to the first.
-    const there = () => cursor() === option;
+    const there = () => cursor() === target;
     const owed = w.keysOwed === true;
     for (let again = false; ; again = true) {
-      const move = menuKeys(cursor() ?? q.selected, option);
+      const move = menuKeys(cursor() ?? q.stops?.at ?? q.selected, target);
       let moved = true;
       if (move) {
         const size = this.screenSize(w);
@@ -847,8 +861,11 @@ export class TerminalWindows {
       // Those of the try before came after all and moved it on: once more, from where it is now.
       if (!moved || !owed || again || cursor() === undefined) throw failed(`the cursor did not move to "${q.options[option]!}" in its window, so it was not confirmed`);
     }
+    // Moving the cursor may draw the line of keys below the menu again: that is not what it shows after the answer.
+    this.read(w);
     await this.type(w, "\r");
     w.answered.set(q.signature, (w.answered.get(q.signature) ?? 0) + 1);
+    w.answeredLast = q.signature;
     w.sinceAnswer = "";
     w.keysOwed = undefined;
     w.question = undefined;
