@@ -10,6 +10,9 @@ secretGroup = 1
 [[rules.allowlists]]
 description = "Made-up names, and those of build machines."
 regexes = ['''^(?:me|you|a|somebody|someone|zebra|runner|linuxbrew|user|username|name|projects|settings|x\.ts|\.*)$''']
+[[rules.allowlists]]
+description = "No person: the user the app's own setup makes for chats, with the same name on every Mac (docs/chats-user.md)."
+regexes = ['''^aitrack-chats$''']
 
 [[rules]]
 id = "own-server"

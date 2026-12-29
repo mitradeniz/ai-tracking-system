@@ -20,7 +20,8 @@ hub works as before. What it does, with pictures: [the README](../../README.md#-
 | The computers of a project share its plan | `packages/server/src/cloud/plans.ts`, `packages/core/src/plan-merge.ts` | done: changes from all of them go together, also those made without a connection, and what does not is asked ([how](protocol.md#the-plan)). A computer without the project opens it from the hub (`cloud/open-project.ts`, [how](protocol.md#opening-a-project-that-is-not-here)) |
 | The server | `hub/Dockerfile`, `deploy/` | one script for Ubuntu 24.04 behind Caddy; it runs on a server at AWS Lightsail. The way over Tailscale is written and was not tried |
 | Vault: passwords on the phone, and chats that use a secret without seeing it | — | [designed](vault.md), nothing is built |
-| Passkeys, a separate macOS user for chats | — | planned |
+| A separate macOS user for chats | `macos/chats-user` | [designed](../chats-user.md); its programs and setup are there, the app does not use them yet |
+| Passkeys | — | planned |
 
 - Trying it out without a server: [on one computer](deploy.md#trying-it-on-one-computer), with [the test version](../test-version.md)
 - What is left to try on a real phone and a real computer: [the last tries](last-tries.md)
