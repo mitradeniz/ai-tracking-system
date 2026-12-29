@@ -210,6 +210,10 @@ An Android phone has one key for every day and, when the person sets it up, a se
   `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG)`: each use has to be unlocked on its own, for exactly the
   data that is signed. The phone's PIN does not do, so somebody who knows only the PIN cannot sign. They could add
   a fingerprint of their own, and that ends the key (`setInvalidatedByBiometricEnrollment`). It cannot be exported.
+- **On an iPhone the Secure Enclave enforces it.** The key is made with `privateKeyUsage` and `biometryCurrentSet`, for this phone only and only while it is
+  unlocked (`iosApp/iosApp/PersonEnclave.swift`): each signature has its own `LAContext`, which is ended after it; there is no button for the passcode, and another
+  face or finger ends the key. The dialog has little room, so what comes from elsewhere is always read on a page of the app first. A phone that cannot
+  read its key at the moment, because it is locked, never makes a new one over it. Not yet tried on a real iPhone.
 - **What is signed is said** in the system's dialog: the project, the chat, the sort of right, the answer and the command;
   or the device's name and code, what it is, and whether it is strong, for a computer too. What the dialog may have no room for
   is shown whole on a page of the app first (on Android 12 it has one line for all of that and cuts the rest, so there a command is
@@ -500,8 +504,8 @@ The last six stay: they run only while we build, on our own files, and are not i
 - **A review by a security expert** before anybody else's data goes through a hub. So far only an AI chat has reviewed the code
   ([what it left open](#what-the-review-left-open)).
 - **Passkeys** for signing in from a browser on the final domain (`aitrackingsystem.com`).
-- **Strong keys on an iPhone**: the iOS part has a key for it that has never been compiled. On Android they work,
-  see [the phone's two keys](#the-phones-two-keys).
+- **Strong keys on an iPhone** were tried in the simulator only, which has no Secure Enclave and makes no key that asks for a face
+  ([what the code asks of a real one](#the-phones-two-keys)). A real iPhone has to show that no signature comes without the face, and that a new face ends the key.
 - **The hub's word about who let whom in is only shown.** The apps name the devices that go with one by the hub's own list
   (`approvedBy`). A hub that lies there can hide a name from the person; whom the computers stop trusting they go on deciding by the signed
   approvals. *Stop trusting* on a computer names them by that computer's own list, the one that decides it.

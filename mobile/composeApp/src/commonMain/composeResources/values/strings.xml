@@ -525,6 +525,7 @@
     <string name="strong_gone">The fingerprints on this phone changed, so the old key signs nothing any more. Make a new one, and remove the old one on your computer: Settings → Cloud.</string>
     <string name="strong_not_set_up">No fingerprint is set up on this phone. Add one in the phone's settings, then come back.</string>
     <string name="strong_none">This phone has no fingerprint reader that Android counts as safe enough to guard a key. Face unlock on most phones is not.</string>
+    <string name="strong_none_apple">This iPhone cannot ask for Face ID or Touch ID in this app. If you said no to it once, allow it in the iPhone's settings, under this app.</string>
     <string name="strong_without">Without it, these cannot be done from this phone: giving a chat a right, changing its access, deciding what chats prepared, approving a device, removing a device. Do them on your computer. Everything else works.</string>
     <string name="strong_waiting">Now approve this key on your computer</string>
     <string name="strong_waiting_text">On your computer, open Settings → Cloud and type this code. It says that this device asks for a fingerprint each time: tick that box and approve again. It is not the code of the phone itself.</string>

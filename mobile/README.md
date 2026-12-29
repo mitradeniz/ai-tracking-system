@@ -12,8 +12,11 @@
 > changed and taken back, the message being read changed (it looks again and answers the new one), holding a task back
 > for an hour, leaving a task to the manager, writing to a chat whose task is under way, stopping everything
 > (the manager and the chat were stand-ins, no AI). Not seen on the phone
-> itself: the new words of the message that was being read (the computer shows them). All of this was with the debug build; the signed release build was installed and opened on the emulator, and not tried yet with a hub or on a real phone. The fingerprint key too: a long permission given and cancelled, a computer approved and removed. Not tried yet: TalkBack. The iOS part (the iOS targets, `iosMain`, the Swift files) has never been compiled and is
-> off by default (see *Building*).
+> itself: the new words of the message that was being read (the computer shows them). All of this was with the debug build; the signed release build was installed and opened on the emulator, and not tried yet with a hub or on a real phone. The fingerprint key too: a long permission given and cancelled, a computer approved and removed. Not tried yet: TalkBack. The iPhone app was tried in the simulator only (iOS 27.2), in a debug build
+> against a hub of its own and the server of the test version with the example project: pairing, a wrong code refused, the projects, a task, answering a question, the hub going away and coming back,
+> both languages, the light and the dark look, larger type, on its side; the chat with the manager (a stand-in, no AI): changing, taking back, stopping, a message that failed sent again, two images from the
+> library; the key that asks for the person with the simulator's Face ID: made, approved, a permission given, refused with another face, a message sent with it. **Not on a real iPhone**, so neither the
+> Secure Enclave nor a real face, nor a photo from the camera.
 
 What it does now:
 
@@ -106,18 +109,19 @@ What it does now:
 - Live updates over the hub's stream while the app is open, and on Android, when you turn notifications on, while it is
   closed: see *Notifications*.
 
-Not yet, on iOS: the key that asks for the person, and notifications.
+Not yet, on the iPhone: notifications. [What is different there](#on-an-iphone).
 
 ## Layout
 
 | folder | what |
 |--------|------|
-| `shared/` | protocol (base64url, SHA-256, DER → r‖s, envelopes, device id), the hub client (Ktor, server-sent events), the app's state. Platform parts: Android Keystore signer, iOS preferences, HTTP engines |
+| `shared/` | protocol (base64url, SHA-256, DER → r‖s, envelopes, device id), the hub client (Ktor, server-sent events), the app's state. Platform parts: Android Keystore signer, what the iPhone keeps and its fingerprint or face key, HTTP engines |
 | `shared/src/commonTest`, `jvmTest` | tests against the values in `protocol/vectors/` (envelopes, sealed content, the board and its commands): `./gradlew :shared:jvmTest`. What is about time is written with `timed` (`AppModelTest`), so that a busy computer changes nothing |
 | `composeApp/src/androidHostTest` | tests of what needs Android, on the computer with Robolectric (the notifications, the camera's file, the page that gives no screenshot): `./gradlew :composeApp:testAndroidHostTest`. The first run loads Android's own code, about 300 MB |
 | `composeApp/` | the screens (Compose Multiplatform), iOS `MainViewController` |
 | `androidApp/` | the installable Android app: `MainActivity` and the manifest. A module of its own because the Android Gradle plugin 9 no longer builds an app out of a multiplatform module |
-| `iosApp/iosApp/` | the Swift entry and the Secure Enclave signer (CryptoKit) |
+| `iosApp/` | the iPhone app: the Xcode project, the Swift entry, and the three keys in the Secure Enclave (CryptoKit). The rest of the iPhone's own part is Kotlin: `iosMain` in `shared` and `composeApp` |
+| `shared/src/iosTest` | tests of the iPhone's own part, on a simulator: `./gradlew -Paitrack.ios=true :shared:iosSimulatorArm64Test`, which runs the shared tests that need no file of the computer there too |
 
 ![Pairing: the two codes, waiting for the approval, a wrong code, the eye opens](docs/app-pairing.png)
 
@@ -363,13 +367,34 @@ at its source later. Another version is refused until its checksums are there to
 
 The file has what the Android app, its tests and the release build load. The Android build's own tool `aapt2` is another file on each system; those
 for macOS, Linux and Windows are in it for the version used now. After an update of the Android plugin on one system, the first build on
-another asks for step 2 there. Not in it: the iOS targets (step 2 with `-Paitrack.ios=true`), and what does not come through Gradle's libraries, which are the
+another asks for step 2 there. The iPhone app's libraries are in it too; after an update add them with
+`./gradlew -Paitrack.ios=true --write-verification-metadata sha256 :composeApp:linkDebugFrameworkIosSimulatorArm64 :composeApp:iosArm64ResolveResourcesFromDependencies :shared:linkDebugTestIosSimulatorArm64`. Not in it: what does not come through Gradle's libraries, which are the
 Android SDK and the copy of Android that Robolectric loads for the tests. Android Studio's sources and descriptions are let through unchecked, as they never go into the app.
 Gradle itself is checked by `distributionSha256Sum` in `gradle/wrapper/gradle-wrapper.properties`.
 
-**iOS** is behind a Gradle property, as it needs Xcode and a large compiler download:
-`./gradlew -Paitrack.ios=true …` adds the iOS targets. Create the Xcode project with Android Studio's KMP
-wizard (or from JetBrains' template), point its framework build phase at `:composeApp` with that property,
-and add the three Swift files from `iosApp/iosApp/`. The Secure Enclave needs a real iPhone. Installing on
-your own iPhone works with a free Apple ID (the app expires after 7 days); TestFlight, the App Store and
-push notifications need the Apple Developer Program.
+### The iPhone app
+
+It needs a Mac with Apple silicon, Xcode and its iOS simulator. The first build loads Kotlin's compiler for Apple's systems (over 1 GB) and takes several minutes.
+
+- In Xcode: open `mobile/iosApp/iosApp.xcodeproj`, choose a simulator, and run. Xcode has Gradle build the Kotlin part; without a `JAVA_HOME` it takes Android Studio's Java.
+- In a terminal:
+
+  ```sh
+  cd mobile/iosApp
+  xcodebuild -project iosApp.xcodeproj -scheme iosApp -destination "generic/platform=iOS Simulator" build
+  ```
+
+- On your own iPhone: choose your team under *Signing & Capabilities* in Xcode, and run it there. A free Apple ID does (the app expires after 7 days); TestFlight, the App
+  Store and push notifications need the Apple Developer Program. The project names no team: do not commit yours.
+
+The iOS targets are behind a Gradle property (`-Paitrack.ios=true`), so that who builds only the Android app needs neither Xcode nor that compiler.
+The Debug build may reach a hub on the same Mac without https (`Info-Debug.plist`); the Release build may not.
+
+### On an iPhone
+
+- **The key that asks for the person** is in the Secure Enclave and asks for Face ID or Touch ID at each signature; the passcode does not do, and a face or finger added
+  later ends it ([security](../docs/cloud/security.md#the-phones-two-keys)). iOS has room for a line or two in its own dialog, so what comes from elsewhere (a command, a message) is always read on a page of the app first.
+- **No app can forbid a screenshot there.** The picture iOS keeps for the list of recent apps shows nothing of this app, whatever page it was on; opened straight from the app, the list shows the app
+  itself for that moment. On Android the page before a signature cannot be photographed at all.
+- **In a simulator the keys protect nothing**: it has no Secure Enclave of its own, and it makes no key that asks for a face. The app asks for the simulated face itself there, so that the screens can be tried.
+- The texts say *fingerprint* on an iPhone with Face ID too, for now. There are no notifications yet.
