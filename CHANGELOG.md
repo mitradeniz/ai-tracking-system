@@ -110,6 +110,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **The manager can close problems left open on finished tasks.** Asked to clear them, it used to have every step refused with *Not a task waiting for a decision*. Now it sees them when you write to it, and can mark them resolved or ignored; the task stays done, and nothing else is possible on it. To clear what is left on a project, write to its manager once after the update, for example: *close the open problems of the finished tasks*.
+- Steps of the manager refused for the same reason are one line in its chat, with how many and which tasks, and the usual reasons are in your language.
 - **A Terminal window ended from the app is shown as ended.** After *Stop*, *Stop all* or *Close window* its run could go on saying *In a Terminal window* on the task, until the app was started again. The limit of chats at once, the phone and the manager were not misled by it.
 - **A question of Claude Code has only its real options on the task's card**, and each of them can be picked there. What was explained under
   an option used to be offered as an option of its own, and picking it failed; a question with long explanations did not get on the card at

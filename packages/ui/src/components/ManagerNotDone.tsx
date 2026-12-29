@@ -1,5 +1,6 @@
 import type { ManagerRun } from "../api.ts";
 import { useI18n, type Key } from "../i18n.ts";
+import { refusedReason, sameRefusals } from "../model.ts";
 
 /** The manager's actions that have a label of their own. */
 export const ACTIONS = new Set([
@@ -33,7 +34,8 @@ export const ACTIONS = new Set([
 
 /**
  * The steps of a look that could not be carried out, right under its answer: the manager writes its
- * answer before its steps run, so "I started it" may not have happened.
+ * answer before its steps run, so "I started it" may not have happened. Steps refused for the same reason
+ * are one line.
  */
 export function NotDone({ run, className = "" }: { run: ManagerRun; className?: string }) {
   const { t } = useI18n();
@@ -47,11 +49,12 @@ export function NotDone({ run, className = "" }: { run: ManagerRun; className?: 
         {t("mgr_notDone", { n: failed.length })}
       </strong>
       <ul>
-        {failed.map((a, i) => (
+        {sameRefusals(failed).map((g, i) => (
           <li key={i}>
-            {ACTIONS.has(a.type) ? t(`mgr_action_${a.type}` as Key) : a.type}
-            {a.task ? <span className="mono"> {a.task}</span> : null}
-            <span className="muted"> — {a.detail}</span>
+            {ACTIONS.has(g.type) ? t(`mgr_action_${g.type}` as Key) : g.type}
+            {g.n > 1 ? ` · ${t("mgr_steps", { n: g.n })}` : ""}
+            {g.tasks.length > 0 && <span className="mono"> {g.tasks.join(", ")}</span>}
+            <span className="muted"> — {refusedReason(g.detail, t)}</span>
           </li>
         ))}
       </ul>

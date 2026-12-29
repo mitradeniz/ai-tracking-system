@@ -448,6 +448,42 @@ function schemaList(text: string, t: T): string {
   }
 }
 
+/** Why a step of the manager was refused, as the server says it, in the UI language. What is not known here stays as it is. */
+const REFUSALS: Record<string, Key> = {
+  "Not a task waiting for a decision.": "mgr_no_notWaiting",
+  "Finished: only its open problems can be closed.": "mgr_no_finished",
+  "No such open problem.": "mgr_no_problem",
+  "Only one action per task.": "mgr_no_one",
+  "It has open problems; left for the person.": "mgr_no_problems",
+  "A finished task in review is only approved, or left for the person.": "mgr_no_review",
+  "Unknown action.": "mgr_no_unknown",
+  "No task given.": "mgr_no_task",
+  "Unknown task.": "mgr_no_task",
+};
+export function refusedReason(detail: string, t: T): string {
+  const known = REFUSALS[detail];
+  if (known) return t(known);
+  const talks = /^The person talks with (.+) about (\S+) themselves;/.exec(detail);
+  if (talks) return t("mgr_no_yours", { chat: talks[1]!, task: talks[2]! });
+  const held = /^(\S+) waits until (.+?) \(/.exec(detail);
+  if (held) return t("mgr_no_held", { task: held[1]!, when: held[2]! });
+  if (/ needs full authority; left for the person\.$/.test(detail)) return t("mgr_no_authority");
+  return detail;
+}
+
+/** Steps of the same kind refused for the same reason, together: how many, and on which tasks. */
+export function sameRefusals(steps: Array<{ type: string; task?: string; detail: string }>): Array<{ type: string; detail: string; n: number; tasks: string[] }> {
+  const groups = new Map<string, { type: string; detail: string; n: number; tasks: string[] }>();
+  for (const { type, task, detail } of steps) {
+    const id = `${type}\u0000${detail}`;
+    const g = groups.get(id) ?? { type, detail, n: 0, tasks: [] };
+    groups.set(id, g);
+    g.n += 1;
+    if (task && !g.tasks.includes(task)) g.tasks.push(task);
+  }
+  return [...groups.values()];
+}
+
 /** What putting the Terminal windows in order did, in a sentence. */
 export function tidied({ arranged, kept }: { arranged: number; kept: number }, t: T): string {
   if (!arranged) return t(kept ? "tidy_noneKept" : "tidy_none");

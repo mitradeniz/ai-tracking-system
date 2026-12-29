@@ -6,6 +6,7 @@ import { addDevice, Connected, goAlong, LeadNote, newDevice, NoKey, SettingsBrok
 import { useNow } from "../src/components/Info.tsx";
 import { RunEntry } from "../src/components/Manager.tsx";
 import { ManagerChat } from "../src/components/ManagerChat.tsx";
+import { NotDone } from "../src/components/ManagerNotDone.tsx";
 import { Markdown, plainLine, splitReport } from "../src/components/Markdown.tsx";
 import { tasksWithPerson } from "../src/components/PersonControl.tsx";
 import { asksWhileWatching, computeBoard, lastQuestion, PHONE_REPLY, ProjectFileSchema, serializeBoard, WINDOW_ASKS, type TaskIssue, type TaskSnapshot, type TrackEvent } from "@aitrack/core";
@@ -13,10 +14,40 @@ import { waitingNow, type BoardState } from "../../server/src/cloud/board.ts";
 import { AUTOMATION_ASKS, AUTOMATION_REFUSED } from "../../server/src/runners/runs.ts";
 import { ApiError, type CloudDevice, type CloudView, type RunSummary } from "../src/api.ts";
 import { I18nContext, translator, type Lang } from "../src/i18n.ts";
-import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, formatTime, localMessage, managerTalks, modelName, nextLook, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, tidied, type Model, waitNote, windowNotes, vaultState } from "../src/model.ts";
+import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, formatTime, localMessage, managerTalks, modelName, nextLook, modelOption, notesOf, permissionRules, problemsOf, refusedReason, shownStatus, statusClass, statusLabel, tidied, type Model, waitNote, windowNotes, vaultState } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy, windowPick } from "../src/problemActions.ts";
 import { managerAnswersThere, needsYou, needsYouNote, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner, ManagerRun } from "../src/api.ts";
+
+describe("steps of the manager that were refused", () => {
+  const steps = [
+    ...["ui-today", "ios-auth", "ui-today"].map((task) => ({ type: "close", task, ok: false, detail: "Not a task waiting for a decision." })),
+    { type: "reply", task: "T1", ok: false, detail: "Not a task waiting for a decision." },
+    { type: "close", task: "T2", ok: false, detail: "Something new." },
+  ];
+  it("are one line for each reason, with how many and which tasks, in the UI language", () => {
+    const run = { id: "m-1", trigger: "manual", provider: "claude", state: "done", startedAt: "2026-12-30T00:00:00Z", forYou: [], actions: steps } as unknown as ManagerRun;
+    const html = (lang: Lang) => renderToStaticMarkup(createElement(I18nContext.Provider, { value: { t: translator(lang), lang } }, createElement(NotDone, { run })));
+    const lines = html("tr").split("<li>").slice(1).map((l) => l.replace(/<[^>]*>/g, ""));
+    expect(lines).toEqual([
+      "Kapattı · 3 adım: ui-today, ios-auth — görev bir karar beklemiyordu",
+      "Cevap yazdı T1 — görev bir karar beklemiyordu",
+      "Kapattı T2 — Something new.",
+    ].map((l) => l.replace("Cevap yazdı", translator("tr")("mgr_action_reply"))));
+    expect(html("en")).toContain("3 steps:");
+    expect(html("en")).toContain("the task was not waiting for a decision");
+  });
+
+  it("say why in both languages, as far as the reason is known", () => {
+    for (const lang of ["en", "tr"] as const) {
+      const t = translator(lang);
+      expect(refusedReason("Finished: only its open problems can be closed.", t)).toBe(t("mgr_no_finished"));
+      expect(refusedReason("The person talks with b about T3 themselves; it is left alone until they hand it back.", t)).toBe(t("mgr_no_yours", { chat: "b", task: "T3" }));
+      expect(refusedReason("T3 waits until 2026-12-31 10:00 (the person said so); it is left alone until then.", t)).toBe(t("mgr_no_held", { task: "T3", when: "2026-12-31 10:00" }));
+      expect(refusedReason("Sending a task needs full authority; left for the person.", t)).toBe(t("mgr_no_authority"));
+    }
+  });
+});
 
 describe("putting the Terminal windows in order", () => {
   it("says how many, that there is none, and which stayed, in both languages", () => {

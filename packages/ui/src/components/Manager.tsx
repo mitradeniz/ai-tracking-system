@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { managerReviews } from "@aitrack/core";
 import { api, type ManagerApproval, type ManagerProvider, type ManagerRun, type ManagerSettings, type ManagerState } from "../api.ts";
 import { useI18n, type Key } from "../i18n.ts";
-import { agentName, askedOfManager, formatTime, localError, modelName, modelOption, type Model } from "../model.ts";
+import { agentName, askedOfManager, formatTime, localError, type Model, modelName, modelOption, refusedReason } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
 import { NewChatSettings } from "./NewChatSettings.tsx";
@@ -309,7 +309,7 @@ export function RunEntry({ run, projectKey, lang, onOpenTask }: { run: ManagerRu
                   <span className="mono">{a.task}</span>
                 ))}{" "}
               <span className="muted" title={a.skipped ? a.detail : undefined}>
-                {a.skipped ? t("mgr_skippedPerson") : a.detail}
+                {a.skipped ? t("mgr_skippedPerson") : a.ok ? a.detail : refusedReason(a.detail, t)}
               </span>
             </li>
           ))}
