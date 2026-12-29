@@ -971,6 +971,11 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
   route("POST", "/api/projects/:key/agents/:agent/window/show", async (ctx, [key, agent]) => {
     send(ctx.res, 200, await runs().showWindow(key!, decodeURIComponent(agent!)));
   });
+  // Puts the chats' Terminal windows in order (macOS), those of all projects.
+  route("POST", "/api/windows/tidy", async (ctx) => {
+    if (process.platform !== "darwin") throw new HttpError(409, "Putting Terminal windows in order works on macOS only.");
+    send(ctx.res, 200, await runs().tidyWindows());
+  });
   // The person picks an option of the question a chat's Terminal window asks, on the app's card for it.
   route("POST", "/api/projects/:key/agents/:agent/window/answer", async (ctx, [key, agent]) => {
     const { task, issue, title, option } = await readJson(ctx.req);

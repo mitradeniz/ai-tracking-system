@@ -20,6 +20,7 @@ import { agentPath, claudeHasAutoMode, codexHasProfiles, resolveBinary, which } 
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
 import { NotAllowed, type ControlNote, type TerminalControl } from "./control.ts";
 import { asMessage, asRemoteMessage, openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, shq, terminalAppName, terminalScript, ttyOfProcess, windowTitle, type ShownWindow, type WindowQuestion } from "./terminal.ts";
+import { tidy, tidyMac, type Placed as WindowPlace, type TidyMac } from "./tidy.ts";
 import { TerminalWindows, type LeftWindow, type LiveWindow } from "./windows.ts";
 import { NotNow, type ComputersOf, type TogetherState } from "./together.ts";
 import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
@@ -233,6 +234,13 @@ export class ControlError extends HttpError {
   constructor(readonly why: ControlNote) {
     super(why === "asking" ? 409 : 403, why === "asking" ? AUTOMATION_ASKS : AUTOMATION_REFUSED);
   }
+}
+/** Says what went wrong when a terminal app was asked for something; macOS not letting the app do that is an error of its own. */
+function controlFailed(e: unknown): string {
+  if (e instanceof NotAllowed) throw new ControlError(e.why);
+  const message = (e as Error).message;
+  if (/-1743|not authori[sz]ed|not allowed to send/i.test(message)) throw new ControlError("refused");
+  return message;
 }
 /** Nothing more begins by itself on this computer now: as many chats work here as the person wants at once. No fault of the task or its chat. */
 export class ComputerFull extends HttpError {
@@ -631,6 +639,11 @@ export class RunManager extends EventEmitter {
   /** Brings a window to the front by its tty, and finds the tty of a process (macOS; tests replace them). */
   showWindowIn: (app: string, tty: string) => Promise<ShownWindow> = showTerminalWindow;
   ttyOf: (pid: number) => Promise<string | null> = ttyOfProcess;
+  /** Where windows stand and are put (tests: a stand-in). */
+  tidyMac: TidyMac = tidyMac();
+  /** Where windows were put the last time, by their id. */
+  private windowPlaces = new Map<number, WindowPlace>();
+  private tidying: Promise<{ arranged: number; kept: number }> | undefined;
   /** Whether macOS lets the app control the terminal app. Only where a person uses the app: macOS asks them (StartOptions.asksMac). */
   control: TerminalControl | null = null;
   /** The platform Terminal runs are allowed on (macOS); replaced in tests. */
@@ -3057,17 +3070,7 @@ export class RunManager extends EventEmitter {
     const w = this.terminals.of(key, agent);
     if (!w) throw new HttpError(404, "This chat has no open Terminal window.");
     if (process.platform !== "darwin" && this.showWindowIn === showTerminalWindow) throw new HttpError(409, "Bringing a Terminal window to the front works on macOS only.");
-    let tty: string | null = null;
-    for (const kind of ["relay", "pid"] as const) {
-      let pid = NaN;
-      try {
-        pid = Number.parseInt(readFileSync(this.terminals.file(w.run, kind), "utf8").trim(), 10);
-      } catch {
-        continue;
-      }
-      tty = await this.ttyOf(pid);
-      if (tty) break;
-    }
+    const tty = await this.ttyOfWindow(w);
     const app = w.app ?? terminalAppName(this.store.chat(key, agent).terminalApp);
     let shown: ShownWindow;
     try {
@@ -3075,13 +3078,62 @@ export class RunManager extends EventEmitter {
       // Without a tty the app is only opened, which needs no permission.
       shown = await (this.control && tty ? this.control.during(app, show) : show());
     } catch (e) {
-      if (e instanceof NotAllowed) throw new ControlError(e.why);
-      const message = (e as Error).message;
-      if (/-1743|not authori[sz]ed|not allowed to send/i.test(message)) throw new ControlError("refused");
+      const message = controlFailed(e);
       throw new HttpError(500, `Could not bring its window to the front: ${clip(message, 300)}`);
     }
     if (shown === "none") throw new HttpError(404, "Its window was not found in the terminal app; it may have been closed there.");
     return { shown };
+  }
+
+  /** The terminal (tty) a chat's window is on: that of its relay, or of its launcher. */
+  private async ttyOfWindow(w: LiveWindow): Promise<string | null> {
+    for (const kind of ["relay", "pid"] as const) {
+      let pid = NaN;
+      try {
+        pid = Number.parseInt(readFileSync(this.terminals.file(w.run, kind), "utf8").trim(), 10);
+      } catch {
+        continue;
+      }
+      const tty = await this.ttyOf(pid);
+      if (tty) return tty;
+    }
+    return null;
+  }
+
+  /**
+   * Puts the open Terminal windows of the chats in order, of all projects: at the corner each is nearest to, one behind
+   * the other with every title bar in sight. Nothing is typed, no window comes to the front, and those the app did not
+   * open stay. "kept": those in the Dock, on a full screen of their own, or too big to be moved.
+   */
+  tidyWindows(): Promise<{ arranged: number; kept: number }> {
+    this.tidying ??= this.tidyNow().finally(() => (this.tidying = undefined));
+    return this.tidying;
+  }
+
+  private async tidyNow(): Promise<{ arranged: number; kept: number }> {
+    const app = "Terminal";
+    const ours = this.terminals.list().filter((w) => !w.closing && (w.app ?? terminalAppName(this.store.chat(w.key, w.agent).terminalApp)) === app);
+    const ttys = [...new Set((await Promise.all(ours.map((w) => this.ttyOfWindow(w)))).filter((t): t is string => t !== null))];
+    if (!ttys.length) return { arranged: 0, kept: 0 };
+    const work = async () => {
+      // Long enough for the person to answer macOS's question the first time; otherwise Terminal has to answer soon.
+      const { windows, screens, title } = await this.tidyMac.read(ttys, this.control?.note(app) ? 90_000 : 10_000);
+      const free = windows.filter((w) => !w.inDock);
+      const before = (id: number, x: number, y: number) => {
+        const p = this.windowPlaces.get(id);
+        return p && p.x === x && p.y === y ? { corner: p.corner } : {};
+      };
+      const placed = tidy(free.map((w) => ({ ...w, ...before(w.id, w.x, w.y) })), screens, title);
+      this.windowPlaces = new Map(placed.map((p) => [p.id, p]));
+      const arranged = placed.length ? await this.tidyMac.move(placed) : 0;
+      return { arranged, kept: windows.length - placed.length };
+    };
+    try {
+      return await (this.control ? this.control.during(app, work) : work());
+    } catch (e) {
+      controlFailed(e);
+      throw new HttpError(504, "Terminal did not answer in time, so its windows may not all be in order. Try again in a moment.");
+    }
   }
 
   async closeWindow(key: string, agent: string, options: { byPerson?: boolean } = {}): Promise<boolean> {

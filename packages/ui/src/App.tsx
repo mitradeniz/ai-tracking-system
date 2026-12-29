@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, desktop, type Activity, type ProjectSummary } from "./api.ts";
-import { useAppearance, useApplyAppearance } from "./appearance.ts";
+import { onMac, useAppearance, useApplyAppearance } from "./appearance.ts";
 import { AddProjectDialog, AgentDialog, ExportDialog, PasteDialog } from "./components/Dialogs.tsx";
 import { Menu, type MenuItem } from "./components/Menu.tsx";
 import { NewProjectWizard, PlanWithAIDialog } from "./components/NewProject.tsx";
@@ -25,6 +25,7 @@ import { SettingsDialog } from "./components/Settings.tsx";
 import { TaskDrawer } from "./components/TaskDrawer.tsx";
 import { PromptsDialog, TaskEditorDialog } from "./components/TaskEditor.tsx";
 import { TestTag } from "./components/TestTag.tsx";
+import { TidyWindows } from "./components/TidyWindows.tsx";
 import { Tour } from "./components/Tour.tsx";
 import { PlanEditContext, type PlanEditing } from "./editing.ts";
 import { Workspace } from "./components/Workspace.tsx";
@@ -354,6 +355,7 @@ export function App() {
               </svg>
               {!collapsed && t("floating")}
             </button>
+            {onMac() && <TidyWindows compact={collapsed} onDone={(m) => toast(m, "done")} onError={(m) => toast(m, "failed")} />}
             {cloud && (
               <button className="btn" onClick={() => setDialog("computers")} title={t("comp_title")} aria-label={t("comp_title")}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">

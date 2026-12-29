@@ -918,6 +918,8 @@ export const api = {
   answerWindow: (key: string, agent: string, card: { task: string; issue: number; title: string; option: number }) =>
     request<unknown>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/window/answer`, card),
   closeWindow: (key: string, agent: string) => request<{ closed: boolean }>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/window/close`, {}),
+  /** Puts the chats' Terminal windows on this Mac in order, of all projects. "kept": those it left where they were. */
+  tidyWindows: () => request<{ arranged: number; kept: number }>("POST", "/api/windows/tidy", {}),
   showWindow: (key: string, agent: string) => request<{ shown: "shown" | "activated" }>("POST", `/api/projects/${enc(key)}/agents/${enc(agent)}/window/show`, {}),
   stopAll: (key: string) => request<{ stopped: number }>("POST", `/api/projects/${enc(key)}/runs/stop`, {}),
   activeRuns: () => request<{ count: number }>("GET", "/api/runs/active").then((r) => r.count),
