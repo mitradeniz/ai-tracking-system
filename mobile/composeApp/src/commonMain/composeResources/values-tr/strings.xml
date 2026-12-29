@@ -326,6 +326,16 @@
     <string name="task_elsewhere">Başka bilgisayarı bekliyor</string>
     <string name="task_waits_for">Beklediği işler</string>
     <string name="task_held">Şu zamana kadar bekletiliyor</string>
+    <string name="with_you">Sende</string>
+    <string name="with_you_text">Bu görevi %1$s ile kendin yürütüyorsun. Sen bırakana ya da iş bitip yazışman durana kadar yönetici karışmıyor.</string>
+    <string name="with_you_kept">Bu görevi %1$s ile kendin yürütüyorsun. Sen bırakana kadar yönetici karışmıyor.</string>
+    <string name="with_you_since">Şu zamandan beri sende: %1$s</string>
+    <string name="watch_title">Sohbetin beklediği</string>
+    <string name="watch_unsaid">Kendi başlattığı bir iş</string>
+    <string name="watch_until">En geç şu zamana kadar: %1$s. Bitince kendiliğinden devam eder.</string>
+    <string name="watch_open">Bitince kendiliğinden devam eder.</string>
+    <string name="watch_short">Sohbet bekliyor: %1$s</string>
+    <string name="watch_short_until">Sohbet bekliyor (en geç %2$s): %1$s</string>
     <string name="task_changed">Son değişiklik: %1$s</string>
     <string name="later_title">Ne zaman bakalım?</string>
     <string name="later_text">İş o zamana kadar bekletilir.</string>

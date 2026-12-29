@@ -56,6 +56,8 @@ import com.aitrackingsystem.shared.VitalLimit
 import com.aitrackingsystem.shared.Vitals
 import com.aitrackingsystem.shared.Waiting
 import com.aitrackingsystem.shared.WaitingKind
+import com.aitrackingsystem.shared.Watching
+import com.aitrackingsystem.shared.WithPerson
 import com.aitrackingsystem.shared.Writing
 import com.aitrackingsystem.shared.about
 import com.aitrackingsystem.shared.accessKey
@@ -96,7 +98,7 @@ class ExampleActivity : ComponentActivity() {
         val reader = Reader()
         // The system's real dialog, with a key of the example's own that nobody trusts.
         val finger = KeystorePersonKey(this, reader, { wasRead(settings) }, "aitrack-example-person") { personWords(it, settings) }
-        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"), asked("long") != null, asked("access") != "off", finger, asked("info") ?: "doc", asked("refresh"), asked("projects") != null, asked("hub") == "old", asked("requests"))
+        val phone = ExamplePhone(assets.open("phone.json").bufferedReader().readText(), asked("board") ?: "board", asked("away"), asked("strong"), asked("clock"), asked("long") != null, asked("access") != "off", finger, asked("info") ?: "doc", asked("refresh"), asked("projects") != null, asked("hub") == "old", asked("requests"), asked("yours"))
         val drafts = Drafts()
         // --es alerts all|missing: with the notifications' part, everything in place or not.
         val alerts = asked("alerts")?.let { ExampleAlerts(settings, it == "all") }
@@ -125,9 +127,10 @@ private class ExampleAlerts(private val settings: Settings, all: Boolean) : Aler
  * "many": projects of every sort beside it: a large one, one without a task, one where all is done, one whose board has not come.
  * "oldHub" (--es hub old): the hub does not say which devices are connected.
  * "requests": on|off|newer, what chats prepared: one of each sort, none (as without it), or one of a later app.
+ * "yours": on|over, tasks that are with the person and chats that wait for what they started; over: the time of that wait has passed.
  * "access" false: the computer takes no change of a chat's access. "long": the permission is for a command, and the devices have names, that the system's dialog has no room for.
  */
-private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?, private val long: Boolean, access: Boolean, private val finger: PersonKey, info: String, private val refresh: String?, many: Boolean, private val oldHub: Boolean, requests: String?) : Phone {
+private class ExamplePhone(vectors: String, which: String, away: String?, strong: String?, clock: String?, private val long: Boolean, access: Boolean, private val finger: PersonKey, info: String, private val refresh: String?, many: Boolean, private val oldHub: Boolean, requests: String?, yours: String?) : Phone {
     override val state: MutableStateFlow<UiState>
 
     init {
@@ -141,6 +144,7 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
         val board = readBoard(Json.parseToJsonElement(moved))!!.let { b -> if (access) b else b.copy(chats = b.chats.map { it.copy(changes = false) }) }
             // One chat writes with all that a chat's words may have in them.
             .let { b -> b.copy(tasks = b.tasks.map { if (it.id == "T-06") it.copy(last = LAST) else it }, waiting = b.waiting?.map { if (it.task == "T-06") it.copy(detail = DETAIL) else it }) }
+            .let { b -> if (yours == null) b else b.copy(tasks = b.tasks.map { it.yours(now, if (yours == "over") -1 else 25) }) }
         val made = when (info) {
             "none" -> null
             "broken" -> InfoDoc(broken = true)
@@ -155,6 +159,12 @@ private class ExamplePhone(vectors: String, which: String, away: String?, strong
         state = MutableStateFlow(
             UiState(UiState.Stage.Ready, "https://hub.example", "Pixel", "", if (which != "board") projects.take(1) else if (many) projects + sorts(now) else projects, link = if (away == "hub") Link.Lost else Link.Live, clock = Clock.entries.find { it.name.equals(clock, ignoreCase = true) } ?: Clock.Right, seen = now - if (away == null) 0 else 7_200_000, strong = strong?.let(::strongOf), devices = others),
         )
+    }
+
+    private fun BoardTask.yours(now: Long, minutes: Int): BoardTask = when (id) {
+        "T-12" -> copy(withPerson = WithPerson(agent!!, now - 50 * 60_000), watching = Watching("the preview build of the second pull request", now + minutes * 60_000L))
+        "T-06" -> copy(withPerson = WithPerson(agent!!, now - 26 * 3_600_000, kept = true))
+        else -> this
     }
 
     private fun sorts(now: Long): List<ProjectView> {

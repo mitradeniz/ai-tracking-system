@@ -62,6 +62,36 @@ class BoardTest {
         for (none in listOf("null", "7", "\"off\"", "{}", "[]")) assertEquals(emptyList(), away(none), none)
     }
 
+    private fun read(fields: String) = readBoard(Json.parseToJsonElement("""{"v":1,"tasks":[{"id":"A","title":"a","status":"in_progress"$fields}]}"""))!!.tasks.single()
+
+    @Test
+    fun readsThatATaskIsWithThePerson() {
+        fun with(value: String) = read(""","withPerson":$value""").withPerson
+        val since = 1768468080000
+        assertEquals(WithPerson("claude-a", since), with("""{"agent":"claude-a","since":"2026-01-15T09:08:00.000Z"}"""))
+        assertEquals(WithPerson("claude-a", since, kept = true), with("""{"agent":"claude-a","since":"2026-01-15T09:08:00.000Z","kept":true}"""))
+        assertEquals(WithPerson("claude-a", since), with("""{"agent":"claude-a","since":"2026-01-15T09:08:00.000Z","kept":"true"}"""))
+        assertEquals(WithPerson("claude-a"), with("""{"agent":"claude-a","since":"1970-01-01T00:00:00.000Z"}"""), "the computer does not know since when")
+        // What cannot be read leaves the task as it is without it.
+        for (none in listOf("null", "7", "\"claude-a\"", "[]", "{}", """{"agent":"claude-a"}""", """{"agent":"claude-a","since":"soon"}""", """{"agent":7,"since":"2026-01-15T09:08:00.000Z"}""")) {
+            assertEquals(read(""), read(""","withPerson":$none"""), none)
+        }
+    }
+
+    @Test
+    fun readsWhatItsChatWaitsForAndUntilWhen() {
+        fun watch(value: String) = read(""","watching":$value""").watching
+        val until = 1768468080000
+        assertEquals(Watching("CI of the pull request", until), watch("""{"what":"CI of the pull request","until":"2026-01-15T09:08:00.000Z"}"""))
+        assertEquals(Watching("CI"), watch("""{"what":"CI"}"""))
+        assertEquals(Watching("CI"), watch("""{"what":"CI","until":"soon"}"""), "as packages/core/src/phone.ts reads it")
+        assertEquals(Watching(null), watch("""{"what":"what it started"}"""), "the computer's own words for a chat that did not say")
+        assertTrue("|| \"what it started\";" in File(generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "packages/server").exists() }, "packages/server/src/cloud/board.ts").readText())
+        for (none in listOf("null", "7", "\"CI\"", "[]", "{}", """{"what":7}""", """{"what":""}""", """{"until":"2026-01-15T09:08:00.000Z"}""")) assertEquals(read(""), read(""","watching":$none"""), none)
+        assertTrue(Watching("CI", until).still(until - 1) && Watching("CI").still(until))
+        assertFalse(Watching("CI", until).still(until))
+    }
+
     @Test
     fun saysWhatEachChatMayDo() {
         assertEquals(
