@@ -97,8 +97,8 @@ A worktree's commits are written to the `.git` folder of its repository, outside
 
 A chat without a working folder of its own works in the project's **code folder**: `settings.repoPath` (relative to the project file) when the plan sets one, otherwise the git repository the project file is in. Change it under **Project settings → Code folder**. When a plan points at a folder that is not on this computer yet (a repository you have not created or cloned), the board says so and offers to **create the folder** as an empty git repository, choose another folder, or use the plan's own repository.
 
-The chats of a project can also run as [a macOS user of their own](chats-user.md), which cannot open your files. That is off
-unless you turn it on.
+The chats of a project can also run as [a macOS user of their own](chats-user.md), which cannot open your files. The manager and
+the short jobs of that project then run as that user too. It is off unless you turn it on.
 
 ### What the agent is told
 

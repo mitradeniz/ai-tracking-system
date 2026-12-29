@@ -12,7 +12,7 @@ import type { ChatActions } from "./chat-actions.ts";
 import { HttpError, type ProjectManager } from "./manager.ts";
 import { detectProviders } from "./runners/env.ts";
 import { normalizeHook, readPermissionAsk } from "./runners/hooks.ts";
-import { GENERATOR_PROVIDERS, type GeneratorProvider, type ProjectGenerator } from "./runners/generate.ts";
+import { GENERATOR_PROVIDERS, type GeneratorProvider, type ProjectGenerator, type PromptRequest } from "./runners/generate.ts";
 import { splitPrompt, type CoworkSetup } from "./cowork.ts";
 import { applyPlan, checkPlan, integrationPrompt, openNotes, taskFromProposal } from "./proposals.ts";
 import { defaultWorkdir, planFolder, type RunManager } from "./runners/runs.ts";
@@ -392,6 +392,11 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     );
   });
   // Whether the person's computers are ready to work together on the project. Changes nothing.
+  /** Short jobs of a project run as its chats' own macOS user, when they have one. */
+  const asChats = (key: string): Pick<PromptRequest, "own" | "orIn"> => {
+    const own = options.runs?.ownPlaces(key);
+    return own ? { own: own.chats, orIn: own.folders } : {};
+  };
   const cowork = (): CoworkSetup => {
     if (!options.cowork) throw new HttpError(404, "Not found");
     return options.cowork;
@@ -416,6 +421,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
         model: typeof body.model === "string" ? body.model : undefined,
         binary: typeof body.binary === "string" && body.binary ? body.binary : undefined,
         cwd: existsSync(code) ? code : planFolder(filePath),
+        ...asChats(key!),
         // Only the person reads it, on the screen they have in front of them.
         prompt: splitPrompt(project, board, body.language === "en" || body.language === "tr" ? body.language : undefined),
       }),
@@ -743,6 +749,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
         effort: typeof body.effort === "string" ? body.effort : undefined,
         binary: typeof body.binary === "string" && body.binary ? body.binary : undefined,
         cwd: body.cwd,
+        own: options.runs?.ownUserOf(body.cwd),
         input: authoringInput(body.input),
       }),
     );
@@ -898,6 +905,7 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
         effort: typeof body.effort === "string" ? body.effort : undefined,
         binary: typeof body.binary === "string" && body.binary ? body.binary : undefined,
         cwd: planFolder(filePath),
+        ...asChats(key!),
         prompt: integrationPrompt(project, board),
       }),
     );

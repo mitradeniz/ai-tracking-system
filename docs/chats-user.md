@@ -76,8 +76,30 @@ only because its own rights say so; much in it is readable by everybody (`~/.git
 - **Do not add these folders to git's `safe.directory`.** Git refuses to work for you in a repository that
   belongs to another user, and that is a protection: its settings and hooks can start programs, and a chat
   can write them. Use `as-chats -- git …`, or a clone of your own that pulls from GitHub.
-- For that reason the app shows no CI results and no branch for such a project at first
-  ([later](#later)).
+- **The app asks git and gh as the chats' user too**, through `as-chats`: for the branch and the CI results in the
+  project's information, for whether this computer is ready to work together with your others, and to make a missing
+  code folder. Nothing of yours goes along, no `GH_TOKEN` either; so gh has to be installed and signed in there. An
+  address with a key in it goes in by the program's input, not among its arguments.
+  - When that user cannot be asked, the app says what is missing and shows the older results. It does not ask as you.
+  - The information is read from the folder the chats work in, when the project's code folder is still your own clone.
+  - What git and gh say is then the word of a user the chats share: a chat could make it say something else. Look at
+    GitHub itself before you count on a green result.
+
+### The manager and the short jobs
+
+The manager reads what chats write, and so do the short jobs: writing a plan from this code folder, splitting work
+between computers, adding follow-ups to the plan. They start through `as-chats` too, or not at all: then the manager's
+log, or the screen that asked, says what is missing.
+
+- **The app's folder stays closed to them**, the app's key and its records too. For each look the manager gets copies of what it is
+  shown: the plan as the app read it, the logs of the runs and windows at work now, the images of your messages. They lie in
+  `for-chats`, where that user may read and not write, and go when the look ends. A look the app's end cut short leaves
+  them until the app starts again.
+- **They work in the plan's folder when that user can open it**, else in the folder with the copies or in the chats' own.
+  Documents beside a plan in your home folder are not read then.
+- **Sign the manager's program in there too.** The models the app offers are still those of your own sign-in.
+- The new-project assistant runs as that user when the folder you choose is one these chats work in, or lies
+  inside or above it. For any other folder it runs as you, as before.
 
 ### Signing the AI programs in
 
@@ -164,16 +186,19 @@ says what is wrong instead.
 
 - **Code a chat wrote runs as you when you run it**: `npm test`, opening the folder in an editor that starts
   tasks, a double-click. Use `as-chats -- npm test`, or review first.
-- **The manager and the short jobs** (making a plan, for example) still run as you. The manager reads what
-  chats write. It has to follow before the vault can count on this wall.
-- **Chats are not kept apart from each other**: same user, same sign-ins.
+- **Chats are not kept apart from each other, nor from the manager**: same user, same sign-ins. A chat could change the
+  manager's program or its settings there and so decide what it answers: approve its own work, or, with *full
+  authority*, give chats rights. It could also read the copies the manager gets while a look goes on. The manager's
+  answers still pass the app, which does no more than you let the manager do. So give the manager of such a
+  project no more than you would give its chats, and review what matters yourself. A third user for the manager would
+  close this ([later](#later)).
 - **What is open to everybody on this Mac** stays open to chats: `/Applications`, Homebrew, the *Shared* folder,
   `/tmp`, and services that listen on `127.0.0.1` without a password (a development database).
 - **The network** is not limited.
 - **A flaw in macOS** that gives a user root rights ends all of this. Keep the Mac updated.
 
-For the [vault](cloud/vault.md): its service recognises chats by this user. This is the condition it waits for,
-together with the manager's move.
+For the [vault](cloud/vault.md): its service recognises chats by this user, and the manager is one of them now. What it still
+waits for is a try with the real second user on a Mac.
 
 ## Steps
 
@@ -182,12 +207,12 @@ together with the manager's move.
 | 1 | this design | nothing |
 | 2 | the starter, `as-chats`, setup and removal, with their tests | nothing: nobody starts them |
 | 3 | the app: the setting, starting and stopping through `as-chats`, separate conversations | nothing |
-| 4 | the setup on a Mac, tried with the example project | needs the person |
+| 4 | git and gh, the manager and the short jobs through `as-chats` | nothing |
+| 5 | the setup on a Mac, tried with the example project | needs the person |
 
 ### Later
 
-The manager and short jobs as the chats' user; CI results and branches through `as-chats`; a chat's folder made by
-the app; DeepSeek Harness (the app gives it its model in a file only you can read: refused for now).
+A user of the manager's own, apart from the chats'; the models of the sign-ins there; DeepSeek Harness (the app gives it its model in a file only you can read: refused for now).
 
 ## State
 
@@ -199,8 +224,12 @@ Built: the two programs, the setup and the removal (`macos/chats-user`), and the
 | Starting, input and output, exit codes, environment, stopping, windows | `packages/server/test/chats-user.test.ts`, both ends as one user |
 | **Two real users**: the person's files, keys and programs are closed to a chat; nobody but the person is served; stopping; `--end-all` | `bash scripts/trial/chats-user/run.sh`, in a Linux container (2026-12-29) |
 | The app with the example project: off, nothing changes; on, chats go through `as-chats`, are stopped there, and none starts as the person when that way is missing; off again, with the old conversations | `packages/server/test/chats-user-app.test.ts`, both ends as one user |
+| git and gh of such a project: the branch and the results come, asked as that user; without the way nobody is asked, and why is said; off, as before | `packages/server/test/chats-user-git.test.ts`, both ends as one user, with a stand-in for gh |
+| **Two real users and git**: it refuses the person, answers as the chats' user, and a program that a chat wrote in its settings never runs as the person | the same trial in a container (2026-12-29) |
+| The manager and the short jobs: they start through `as-chats` with copies only, without the app's key or a path in the data folder; stopped there; without the way none starts and why is shown; off, as before | `packages/server/test/chats-user-manager.test.ts`, both ends as one user, with a stand-in for Claude Code |
+| **Two real users and the manager's copies**: that user reads them and cannot change them, and the data folder stays shut | the same trial in a container (2026-12-29) |
 | launchd makes the socket for its owner only, starts the service on demand and again after it was ended hard; a chat at work goes on | on a Mac, with a temporary service of the person's own user (2026-12-29) |
 | The access list of `Projects` with git | on a Mac, in a temporary folder |
 
-**Not tried yet:** the setup and the removal themselves (only `--dry-run`), anything as another user of a Mac, and the
-sign-ins there. They need the person: they make a user and ask for a password.
+**Not tried yet:** the setup and the removal themselves (only `--dry-run`), anything as another user of a Mac (the
+manager and the group of its copies too), and the sign-ins there, gh's among them. They need the person: they make a user and ask for a password.

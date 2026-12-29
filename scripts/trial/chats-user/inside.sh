@@ -40,6 +40,23 @@ check "it cannot end the person's programs" "$(as -- sh -c "kill -9 $mine 2>/dev
 check "nor look into them" "$(as -- sh -c "cat /proc/$mine/environ 2>/dev/null || echo refused")" refused
 check "HOME and USER are its own" "$(as -- sh -c 'echo $HOME $USER')" "$(getent passwd chats | cut -d: -f6) chats"
 
+# git, as the app asks it: variables by the input, the program as the chats' user (chats-user.ts, "asking"). The
+# repository is open to the person too, as the access list of Projects has it on a Mac.
+asked() { printf 'GIT_OPTIONAL_LOCKS=0\nMADE_UP=a b\n\n' | me python3 -I /programs/as-chats.py --socket /run/ask/ask --in "$1" -- /bin/sh -c 'while IFS= read -r v && [ -n "$v" ]; do export "$v"; done; exec "$@"' sh "${@:2}"; }
+as -- sh -c 'git init -q -b work repo && cd repo && git remote add origin https://github.com/acme/shop.git && printf "#!/bin/sh\nid -un >> /shared/repo/ran\n" > /shared/repo/watch && chmod 755 /shared/repo/watch && git config core.fsmonitor /shared/repo/watch && chmod -R a+rwX .'
+check "git refuses the person in a repository of the chats" "$(me git -C /shared/repo status 2>&1 | grep -c 'dubious ownership')" 1
+check "asked as the chats' user, it answers" "$(asked / git -C /shared/repo symbolic-ref --short HEAD) $(asked / git -C /shared/repo config --get remote.origin.url)" "work https://github.com/acme/shop.git"
+check "with the variables that came by the input" "$(asked / /usr/bin/env | grep -c '^MADE_UP=a b$')" 1
+asked / git -C /shared/repo status >/dev/null 2>&1
+check "a program a chat wrote in its git settings runs as the chats' user, never as the person" "$(sort -u /shared/repo/ran)" chats
+
+# What the manager is given for a look (chats-user.ts, "give"): the person's folder, open to the chats' group for reading.
+mkdir -p /place/for-chats && chown me:chats /place/for-chats && chmod 2750 /place/for-chats
+me sh -c 'mkdir -m 750 /place/for-chats/look && printf plan > /place/for-chats/look/plan.aitrack && chmod 640 /place/for-chats/look/plan.aitrack'
+check "the manager reads what it is given" "$(as -- cat /place/for-chats/look/plan.aitrack)" plan
+check "and changes nothing of it" "$(as -- sh -c '(echo x >> /place/for-chats/look/plan.aitrack || touch /place/for-chats/look/more || rm -f /place/for-chats/look/plan.aitrack) 2>/dev/null || echo refused')" refused
+check "somebody else cannot read it" "$(setpriv --reuid=other --regid=other --init-groups cat /place/for-chats/look/plan.aitrack 2>/dev/null || echo refused)" refused
+
 chmod 666 /run/ask/ask
 check "somebody else gets nothing, also with the socket open" "$(setpriv --reuid=other --regid=other --init-groups python3 -I /programs/as-chats.py --socket /run/ask/ask -- id -un 2>/dev/null || echo refused)" refused
 check "nor does a chat" "$(as -- python3 -I /programs/as-chats.py --socket /run/ask/ask -- id -un 2>/dev/null || echo refused)" refused
