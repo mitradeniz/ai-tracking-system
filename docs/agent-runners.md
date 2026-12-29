@@ -97,6 +97,9 @@ A worktree's commits are written to the `.git` folder of its repository, outside
 
 A chat without a working folder of its own works in the project's **code folder**: `settings.repoPath` (relative to the project file) when the plan sets one, otherwise the git repository the project file is in. Change it under **Project settings → Code folder**. When a plan points at a folder that is not on this computer yet (a repository you have not created or cloned), the board says so and offers to **create the folder** as an empty git repository, choose another folder, or use the plan's own repository.
 
+The chats of a project can also run as [a macOS user of their own](chats-user.md), which cannot open your files. That is off
+unless you turn it on.
+
 ### What the agent is told
 
 Before the task prompt, the tracker adds a short note: nobody watches the session live, end the final message with the `aitrack-report` block (no HTTP call or report file needed), and stop with status `blocked` and a question when a person must decide. With **Don't wait for plan approval**, the agent goes ahead without waiting for you to approve its plan, but still stops before anything involving payments, legal terms, identity checks, credentials, publishing or deleting data.
@@ -320,6 +323,7 @@ For a Terminal window the tracker opened, the hook finds the task by the window'
 | `GET /api/providers` | installed CLIs, paths, versions, models and effort levels (Claude Code: aliases with `latest` and what they open `now`, versions with `pinned`) |
 | `GET /api/projects/:key/runners` | run settings, recent runs, hook snippets |
 | `POST /api/projects/:key/runners` | `{autoDispatch, maxConcurrent, saving, extraDirs}` |
+| `POST /api/projects/:key/chats-user` | `{on}` — whether its chats run as [a macOS user of their own](chats-user.md) |
 | `POST /api/projects/:key/facts/remove` | `{texts: [...]}` or `{all: true}` — what chats checked (`facts`, with `GET …/runners`) |
 | `POST /api/projects/:key/code-folder` | create the project's code folder (`settings.repoPath`) as an empty git repository when it does not exist |
 | `POST /api/projects/:key/runners/:chat` | `{runner: {provider, workdir, access, session, sessionId, unattended, network, allowedTools, extraArgs, binary, command, model, effort}}` |

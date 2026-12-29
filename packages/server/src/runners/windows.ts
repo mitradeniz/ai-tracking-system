@@ -28,6 +28,8 @@ export interface WindowMeta {
   app?: string;
   /** The model it was opened with, as set for the chat (an alias or a version). */
   asked?: string;
+  /** The home folder "~" stands for in it, when it runs as the chats' own user. */
+  home?: string;
 }
 
 /** A window whose session has ended and that still stands on the screen, as its relay's helper tells. */
@@ -245,7 +247,7 @@ export class TerminalWindows {
   }
 
   save(w: LiveWindow): void {
-    const meta: WindowMeta = { run: w.run, key: w.key, agent: w.agent, task: w.task, sessionId: w.sessionId, workdir: w.workdir, dirs: w.dirs, openedAt: w.openedAt, ...(w.asked && { asked: w.asked }) };
+    const meta: WindowMeta = { run: w.run, key: w.key, agent: w.agent, task: w.task, sessionId: w.sessionId, workdir: w.workdir, dirs: w.dirs, openedAt: w.openedAt, ...(w.asked && { asked: w.asked }), ...(w.home && { home: w.home }) };
     const watch = w.watchUntil !== undefined ? { what: w.watchWhat ?? "what it started", until: w.watchUntil } : undefined;
     try {
       writeFileSync(this.file(w.run, "json"), JSON.stringify({ ...meta, current: w.current, ...(watch && { watch }), ...(w.endAsked && { endAsked: true }) }), { mode: 0o600 });
@@ -593,7 +595,7 @@ export class TerminalWindows {
   answersItself(w: LiveWindow, q: WindowQuestion): boolean {
     if (q.kind !== "trust" && q.kind !== "addDir") return false;
     if (!q.folder) return false;
-    return [w.workdir, ...w.dirs].some((d) => sameFolder(q.folder!, d));
+    return [w.workdir, ...w.dirs].some((d) => sameFolder(q.folder!, d, w.home));
   }
 
   /**

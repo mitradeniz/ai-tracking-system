@@ -3,7 +3,7 @@ import { api, copyText, desktop, LOCK_FIELDS, type ChatRunner, type DetectedProv
 import { RUNLOG_EVENT } from "../hooks.ts";
 import { useI18n, type Key, type T } from "../i18n.ts";
 import { modelLabel } from "@aitrack/core";
-import { activeRun, agentName, computerOf, foreignSession, INSTALL, modelName, modelOption, PROVIDER_LABEL, runnerOf, untilText, type Model } from "../model.ts";
+import { activeRun, agentName, computerOf, foreignSession, INSTALL, localError, modelName, modelOption, PROVIDER_LABEL, runnerOf, untilText, type Model } from "../model.ts";
 import { Dialog } from "./Dialogs.tsx";
 import { InfoTip } from "./Info.tsx";
 import { ShowWindow } from "./ShowWindow.tsx";
@@ -808,6 +808,7 @@ export function AutoDispatch({
         </label>
       )}
       <SavingMode model={model} onError={onError} />
+      <OwnUser model={model} onError={onError} />
       {limits.map((l) => (
         <button
           key={l.cli}
@@ -895,6 +896,31 @@ function FolderList({ value, start, onChange }: { value: string; start?: string;
         )}
       </div>
     </div>
+  );
+}
+
+/** The project's chats run as a macOS user of their own. Shown only where that user is set up, or while it is on. */
+function OwnUser({ model, onError }: { model: Model; onError: (m: string) => void }) {
+  const { t } = useI18n();
+  const settings = model.runners?.settings;
+  const on = settings?.chatsUser === true;
+  const [busy, setBusy] = useState(false);
+  if (!on && !settings?.chatsUserHere) return null;
+  const change = () => {
+    setBusy(true);
+    void api
+      .setChatsUser(model.detail.key, !on)
+      .catch((e: Error) => onError(localError(e.message, t)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <>
+      <button className={`switch small-switch ${on ? "on" : ""}`} role="switch" aria-checked={on} disabled={busy} title={t("own_userHint")} onClick={change}>
+        <span className="knob" aria-hidden="true" />
+        <span>{t("own_user")}</span>
+      </button>
+      <InfoTip text={t("own_userHint")} align="end" />
+    </>
   );
 }
 
