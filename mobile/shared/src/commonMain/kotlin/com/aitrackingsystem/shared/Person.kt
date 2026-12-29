@@ -95,6 +95,12 @@ enum class VaultStep {
     /** A roster: with the service on a Mac, or without it. */
     LetIn, ServiceOut,
 
+    /** On a new phone: what it says of itself, for the one that lets it in. On that one: a roster with the new phone. */
+    AskIn, LetPhone,
+
+    /** A roster on top of two that came after the same one. */
+    JoinLists,
+
     /** An item from which chats may ask for requests from now on, by these rules; or not any more. */
     OpenToChats, CloseToChats,
 
@@ -189,6 +195,9 @@ interface PersonKey {
 
     /** Makes a new one in place of any there was. */
     fun make()
+
+    /** The certificates by which the phone's maker vouches for it, its own first; null: there are none (an iPhone, or a key from before that was asked for). */
+    fun chain(): List<ByteArray>? = null
 
     /**
      * What does not fit into the dialog of "sign" is shown whole before it. On its own, because the time of what is signed runs

@@ -1,6 +1,7 @@
 package com.aitrackingsystem.shared
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
@@ -41,18 +42,27 @@ class KeystoreVaultKeys(private val context: Context, reader: Reader, read: susp
         keyPlaceOf(KeyFactory.getInstance(key.algorithm, "AndroidKeyStore").getKeySpec(key, KeyInfo::class.java).securityLevel) == KeyPlace.Hardware
     }.getOrDefault(false)
 
-    override fun make() = kept {
+    override val proves = true
+
+    override val signers: Set<String>? get() = runCatching {
+        val from = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo!!
+        from.apkContentsSigners.map { s -> Sha256.digest(s.toByteArray()).joinToString("") { "%02x".format(it) } }.toSet()
+    }.getOrNull()
+
+    override fun chain(use: ProvenKey): List<ByteArray>? = store.vouchedChain(if (use == ProvenKey.Open) OPEN else RELEASE)
+
+    override fun make(by: String) = kept {
         forget()
         // 0: each use on its own. The other may be used for a moment after a finger, as it lets go nothing but the secret of a request.
-        made(OPEN, KeyProperties.PURPOSE_AGREE_KEY, 0)
-        made(RELEASE, KeyProperties.PURPOSE_SIGN, 5)
+        vouched(ProvenKey.Open.question(by)) { made(OPEN, KeyProperties.PURPOSE_AGREE_KEY, 0, it) }
+        vouched(ProvenKey.Release.question(by)) { made(RELEASE, KeyProperties.PURPOSE_SIGN, 5, it) }
         if (!allowSoft && !(inHardware(OPEN) && inHardware(RELEASE))) {
             forget()
             throw NoticeException(Say.VaultSoftKey)
         }
     }
 
-    private fun made(alias: String, purpose: Int, seconds: Int) {
+    private fun made(alias: String, purpose: Int, seconds: Int, question: ByteArray?) {
         KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
             initialize(
                 KeyGenParameterSpec.Builder(alias, purpose)
@@ -61,6 +71,7 @@ class KeystoreVaultKeys(private val context: Context, reader: Reader, read: susp
                     .setUserAuthenticationRequired(true)
                     .setUserAuthenticationParameters(seconds, KeyProperties.AUTH_BIOMETRIC_STRONG)
                     .setInvalidatedByBiometricEnrollment(true)
+                    .setAttestationChallenge(question)
                     .build(),
             )
             generateKeyPair()

@@ -1194,7 +1194,7 @@ class StrongTest {
             override fun able() = VaultAble.Ready
             override fun openX963() = pair?.let { x963Of(it.public as ECPublicKey) }
             override fun releaseX963() = openX963()
-            override fun make() { pair = pair() }
+            override fun make(by: String) { pair = pair() }
             override suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray = throw KeyGone()
             override suspend fun release(peerX963: ByteArray, what: Confirm, payload: (ByteArray) -> ByteArray): ByteArray = throw KeyGone()
             override fun forget() { pair = null }

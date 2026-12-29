@@ -35,7 +35,7 @@ class EnclaveVaultKeys(private val key: EnclaveVault, private val words: suspend
     override val soft: Boolean get() = key.soft
     override fun openX963(): ByteArray? = key.openX963()
     override fun releaseX963(): ByteArray? = key.releaseX963()
-    override fun make() {
+    override fun make(by: String) {
         if (!key.make()) throw NoticeException(Say.KeyFailed)
     }
 

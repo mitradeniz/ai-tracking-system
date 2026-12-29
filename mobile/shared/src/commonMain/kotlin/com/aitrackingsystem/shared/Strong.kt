@@ -103,6 +103,8 @@ class Strong(
     /** For the vault only once a computer has let it in: the hub gives a vault to no other. */
     override val vaultJwk: Jwk? get() = if (_view.value.on) signer()?.jwk else null
 
+    override val vaultChain: List<ByteArray>? get() = key.chain()
+
     /** A record of the vault: it goes to the hub with the everyday key, so this asks once and opens no session. */
     override suspend fun vaultRecord(typ: String, body: JsonObject, now: Long, what: Confirm): Envelope = signing(what, session = false) { open().first.statement(typ, body, now, what) }
 

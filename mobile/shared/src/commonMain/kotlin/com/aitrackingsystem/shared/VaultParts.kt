@@ -38,8 +38,17 @@ interface VaultKeys {
     fun openX963(): ByteArray?
     fun releaseX963(): ByteArray?
 
-    /** Makes both in place of any there were. NoticeException VaultSoftKey: they would not be in hardware, and none was kept. */
-    fun make()
+    /** Makes both in place of any there were, for the strong key "by" (its id). NoticeException VaultSoftKey: they would not be in hardware, and none was kept. */
+    fun make(by: String)
+
+    /** This phone's maker can vouch for keys, so another phone wants to see that. Not so an iPhone. */
+    val proves: Boolean get() = false
+
+    /** The certificates of the key that opens, or of the one that lets go; null: as for [PersonKey.chain]. */
+    fun chain(use: ProvenKey): List<ByteArray>? = null
+
+    /** With which certificates this app is signed (SHA-256, hex): the app on another Android phone has to be too. Null: unknown. */
+    val signers: Set<String>? get() = null
 
     /** Asks the person, then one ECDH with the key that opens. NoticeException: they did not confirm. KeyGone: the key is of no use. */
     suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray
@@ -56,6 +65,9 @@ interface VaultKeys {
 interface VaultSigner {
     /** Null: there is none that a computer let in. */
     val vaultJwk: Jwk?
+
+    /** Its certificates, as in [PersonKey.chain]. */
+    val vaultChain: List<ByteArray>? get() = null
     suspend fun vaultRecord(typ: String, body: JsonObject, now: Long, what: Confirm): Envelope
 
     /** An envelope for the service. The everyday key brings it. */
@@ -101,7 +113,19 @@ internal data class VaultNote(
     val fine: List<String> = emptyList(),
     val broken: Boolean = false,
     val split: Boolean = false,
+    /** Which files the lists are in: after two were joined, others than before, so that nothing is written over. */
+    val turn: Int = 0,
+    val aside: List<VaultAside> = emptyList(),
+    /** What this phone said of itself to be let in by another one: until it is in, its keys are not made anew. */
+    val asked: Envelope? = null,
 )
+
+/**
+ * The list of who is in that this phone had before two were joined, with its changes: what was changed only there is still to be brought
+ * over. "waits": of these changes those that no hub had.
+ */
+@Serializable
+internal data class VaultAside(val turn: Int, val waits: List<Envelope>)
 
 /** The kinds of secrets an item can have, one of each. */
 enum class SecretKind(val word: String) { Password("password"), Code("totp"), Api("api"), Note("note") }
@@ -194,6 +218,31 @@ data class VaultEntry(val item: String, val sides: List<VaultSide>, val waits: B
 /** A phone of the vault. "at": when it came in. */
 data class VaultPhone(val kid: String, val own: Boolean, val proven: Boolean, val at: Long)
 
+/** What a new phone says of itself, for the one that lets it in. "until": as long as the hub keeps it; null: that is not known any more. */
+data class VaultAsked(val code: String, val until: Long?)
+
+/** A phone that wants in, found by the code on its screen. "proven": its maker vouches for its keys, and that was checked. */
+data class VaultGuest(val kid: String, val code: String, val proven: Boolean)
+
+/**
+ * Two lists of who is in that came after the same one: this phone's, and the hub's. "here", "there": the phones that are only in one of them,
+ * and go out when they are joined. "changes": so many were made only here. "service", "kit": the one there is goes out too.
+ */
+data class VaultSplit(val can: Can, val here: List<String> = emptyList(), val there: List<String> = emptyList(), val changes: Int = 0, val service: Boolean = false, val kit: Boolean = false) {
+    enum class Can {
+        Yes,
+
+        /** The hub was not asked yet since the app was opened. */
+        Unknown,
+
+        /** This phone is not in the other list: one that is in both has to do it. */
+        NotIn,
+
+        /** A phone that is out in one list went on writing in the other: a hub does not take away what it has. */
+        Late,
+    }
+}
+
 /** The vault's service on a Mac. "at": when it came in. */
 data class VaultService(val kid: String, val at: Long)
 
@@ -203,7 +252,7 @@ data class VaultShown(val item: String, val part: String, val kind: SecretKind, 
 }
 
 /** A recovery kit that has to be saved now: this is the only time it is there. */
-data class FreshKit(val words: List<String>, val text: String) {
+data class FreshKit(val words: List<String>, val text: String, val kid: String) {
     /** Tells its file from those of other kits, and says nothing of it. */
     val mark: String get() = Sha256.digest(text.encodeToByteArray()).copyOf(3).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
 
@@ -265,6 +314,15 @@ data class VaultView(
     /** Changes that the hub does not have yet. "again": they have to be closed anew first, which asks the person. */
     val waiting: Int = 0,
     val again: Boolean = false,
+    /** Of these, changes from before two lists were joined that this phone cannot open. */
+    val stuck: Int = 0,
+    /** Changes that would be lost if another vault, or this one anew, came onto this phone. */
+    val unsent: Int = 0,
+    /** On a new phone: it waits to be let in. On one that is in: the phone that was found. */
+    val asked: VaultAsked? = null,
+    val guest: VaultGuest? = null,
+    /** Only at the stage Split. */
+    val split: VaultSplit? = null,
     /** Items that somebody who is in cannot open yet, and this phone can close for them. "needsKit": it can open none itself, and needs the kit once more. */
     val unclosed: Int = 0,
     val needsKit: Boolean = false,
@@ -300,7 +358,7 @@ data class VaultView(
         /** Something is missing in the history: it goes on, with a warning. */
         Behind,
 
-        /** Two rosters after the same one: nothing is changed any more. */
+        /** Two rosters after the same one: nothing is changed until they are joined. */
         Split,
 
         /** This phone is no member any more, or its keys ended. */
