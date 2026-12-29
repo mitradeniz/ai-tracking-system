@@ -125,6 +125,9 @@ class FakeVaultService(private val crypto: DeviceCrypto, private val hub: FakeVa
     fun request(to: String, ask: String, by: LooseKey = key) = command(to, "vault.request", buildJsonObject { put("ask", ask) }, by)
     fun settled(to: String, req: String, state: String = "denied") = command(to, "vault.settled", buildJsonObject { put("req", req); put("state", state) })
 
+    /** A site's answer had a piece of this item's key in it. Signed anew each time, as the service does it every few minutes. */
+    fun held(to: String, req: String, item: String) = command(to, "vault.settled", buildJsonObject { put("req", req); put("state", "held"); put("item", item) })
+
     private fun answer(e: Envelope): Envelope? {
         val phone = kept.book.newest.body.members.find { m -> m.day?.let(::deviceId) == e.kid } ?: error("not a phone of the vault")
         val said = sealer.verify(e, { phone.day }, kid, listOf("command"), nowMillis()).payload ?: error("a command that does not count")

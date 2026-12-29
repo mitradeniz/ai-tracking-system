@@ -930,6 +930,79 @@ class VaultScreenTest {
         assertFalse(pages.takeAll)
     }
 
+    /** What happened and what to do, with the item's name only while the vault is open; on the first page without a name. */
+    @Test
+    fun anAnswerThatWasHeldBackIsReadOnce() {
+        withService()
+        val item = api.item
+        fun held(req: String) = runBlocking {
+            model.heard(service.held(deviceId(day), service.idOf(req), item))
+            withTimeout(10_000) { model.view.first { v -> service.idOf(req) in v.settled } }
+        }
+        held("one")
+        val s = screen()
+        s.waitFor("the item's name") { s.texts().any { it.startsWith("Example API: a site showed a piece of this key") } }
+        assertTrue(s.texts().any { it.startsWith("If you do not know why, or it happens again, change the key") })
+        s.shot("held-open")
+        s.touch("Lock")
+        s.waitFor("no name") { s.texts().any { it.startsWith("A site showed a piece of one of your keys") } }
+        assertTrue(s.texts().none { "Example API" in it })
+        s.shot("held-locked")
+        held("two")
+        s.waitFor("the second time") { s.texts().any { it.startsWith("This happened 2 times within 30 days. Change the key") } }
+        s.shot("held-again")
+        assertFalse("Got it" in s.texts(), "not before it stands there which item it was")
+        s.touch("Unlock")
+        s.await("Got it")
+        s.touch("Got it")
+        s.waitFor("read") { "Got it" !in s.texts() }
+        // The service says both again.
+        held("one"); held("two")
+        assertEquals(emptyList(), model.view.value.held)
+        assertFalse("Got it" in s.texts())
+    }
+
+    @Test
+    fun anAnswerThatWasHeldBackFitsInLargeType() = heldFits("large", "Got it")
+
+    @Test
+    @Config(qualifiers = "tr-w390dp-h1800dp-mdpi")
+    fun anAnswerThatWasHeldBackFitsInTurkish() = heldFits("tr", "Anladım")
+
+    private fun heldFits(name: String, seen: String) {
+        withService()
+        runBlocking {
+            for (r in listOf("one", "two")) model.heard(service.held(deviceId(day), service.idOf(r), api.item))
+            model.heard(service.held(deviceId(day), service.idOf("three"), "0".repeat(32)))
+            withTimeout(10_000) { model.view.first { it.held.size == 2 } }
+        }
+        val s = screen(large = name == "large")
+        s.await(seen)
+        s.fits(390)
+        s.shot("held-$name")
+        model.lock()
+        s.waitFor("locked") { seen !in s.texts() }
+        s.fits(390)
+        s.shot("held-$name-locked")
+    }
+
+    /** The first page can be seen by whoever looks at the phone, and in the list of recent apps. */
+    @Test
+    fun theFirstPageNamesNoItemOfAnAnswerThatWasHeldBack() {
+        withService()
+        runBlocking {
+            model.heard(service.held(deviceId(day), service.idOf("one"), api.item))
+            withTimeout(10_000) { model.view.first { it.held.isNotEmpty() } }
+        }
+        assertTrue(model.view.value.open)
+        var opened = false
+        val s = Screen(Look.Holo) { VaultNotice(model) { opened = true } }
+        s.await("The vault held back an answer, and your approval ended.")
+        assertTrue(s.texts().none { "Example" in it }, "${s.texts()}")
+        s.touch("Vault")
+        assertTrue(opened)
+    }
+
     @Test
     fun aRequestIsShownWholeAndApprovedOnlyWithTheVaultOpen() {
         withService()

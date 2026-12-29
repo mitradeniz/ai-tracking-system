@@ -865,6 +865,13 @@
     <string name="vault_needs_kit">The recovery was broken off. Open the same page with the same words once more: it goes on where it stopped.</string>
     <string name="vault_kit_used">The vault was opened with the recovery page (%1$s). If that was not you, make a new page and take unknown phones out.</string>
     <string name="vault_kit_was_me">That was me</string>
+    <string name="vault_held">%1$s: a site showed a piece of this key in its answer (%2$s). The answer was held back, the chat got nothing of it, and your approval ended.</string>
+    <string name="vault_held_locked">A site showed a piece of one of your keys in its answer (%1$s). The answer was held back, the chat got nothing of it, and your approval ended. Unlock the vault to see which item it was.</string>
+    <string name="vault_held_unknown">A site showed a piece of one of your keys in its answer (%1$s). The answer was held back, the chat got nothing of it, and your approval ended. This phone does not have the item.</string>
+    <string name="vault_held_once">If you do not know why, or it happens again, change the key: make a new one at the site and put it into the item.</string>
+    <string name="vault_held_often">This happened %1$d times within 30 days. Change the key: make a new one at the site and put it into the item.</string>
+    <string name="vault_held_seen">Got it</string>
+    <string name="vault_held_eye">The vault held back an answer, and your approval ended.</string>
     <string name="vault_change_these">Change these at their sites</string>
     <string name="vault_change_these_text">A phone that is out could open them. Each goes from this list once its password was changed here.</string>
     <string name="vault_not_lost">That phone was not lost</string>
@@ -1016,6 +1023,8 @@
     <string name="vault_rules_close">Close to chats</string>
     <string name="vault_notice_ask">A vault request waits for you</string>
     <string name="vault_notice_ask_text">Open the app to look at it. It is approved only there.</string>
+    <string name="vault_notice_held">The vault held back an answer</string>
+    <string name="vault_notice_held_text">Your approval ended. Open the app to see why and what to do.</string>
     <string name="vault_finger_let_service">Let the service in</string>
     <string name="vault_finger_let_service_text">It learns only what you open to chats.</string>
     <string name="vault_finger_service_out">Take the service out</string>

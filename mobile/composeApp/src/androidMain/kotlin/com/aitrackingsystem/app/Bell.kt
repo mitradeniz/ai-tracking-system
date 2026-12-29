@@ -108,27 +108,46 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
      * the app that they know. It names nothing that is in the vault; on the lock screen it says no more than the others. "looking", "again": as
      * for "follow". With a number of its own, as it is no project's: "follow" does not touch it.
      */
-    suspend fun vault(views: Flow<VaultView>, looking: () -> Boolean, locked: StateFlow<Boolean>, again: Boolean) {
+    suspend fun vault(views: Flow<VaultView>, looking: () -> Boolean, locked: StateFlow<Boolean>, again: Boolean) =
+        news(views, { v -> setOfNotNull(v.kitUsed?.toString()) to (v.kitUsed ?: 0) }, looking, locked, again, VAULT_ID, VAULT, TOLD_KIT, null) { at ->
+            Words(getString(Res.string.vault_notice), getString(Res.string.vault_notice_text, clockText(at)), null, details = true)
+        }
+
+    /**
+     * Tells that the service held back an answer and ended an approval, for as long as it runs: with a sound once for each request, one
+     * notification for all of them, and gone when the person has read it in the app. It names neither item nor site, not even while the phone is
+     * unlocked: that stands in the vault only. "looking", "again": as for "follow".
+     */
+    suspend fun vaultHeld(views: Flow<VaultView>, looking: () -> Boolean, locked: StateFlow<Boolean>, again: Boolean) =
+        news(views, { v -> v.held.flatMapTo(mutableSetOf()) { it.reqs } to (v.held.maxOfOrNull { it.at } ?: 0) }, looking, locked, again, HELD_ID, HELD, TOLD_HELD, Opening.Vault) {
+            Words(getString(Res.string.vault_notice_held), getString(Res.string.vault_notice_held_text), null, details = true)
+        }
+
+    /** What the person has to know once. "of": what there is to know now, by names of its own, and since when; "pref": where those that were told are kept. */
+    private suspend fun news(
+        views: Flow<VaultView>, of: (VaultView) -> Pair<Set<String>, Long>, looking: () -> Boolean, locked: StateFlow<Boolean>, again: Boolean,
+        id: Int, tag: String, pref: String, opening: Opening?, words: suspend (Long) -> Words,
+    ) {
         var restore = again
         // While the vault is still being read from the disk nothing is known of it.
-        combine(views.filter { it.stage != VaultView.Stage.Loading }, locked) { v, hidden -> v.kitUsed to hidden }.distinctUntilChanged().collect { (at, hidden) ->
-            if (at == null) {
-                manager.cancel(VAULT, VAULT_ID)
-                prefs.set(TOLD_KIT, null)
+        combine(views.filter { it.stage != VaultView.Stage.Loading }, locked) { v, hidden -> of(v) to hidden }.distinctUntilChanged().collect { (now, hidden) ->
+            val (all, at) = now
+            if (all.isEmpty()) {
+                manager.cancel(tag, id)
+                prefs.set(pref, null)
                 return@collect
             }
-            val there = manager.activeNotifications.find { it.id == VAULT_ID }?.notification
-            val new = prefs.get(TOLD_KIT) != at.toString()
-            prefs.set(TOLD_KIT, at.toString())
-            // Told before and swiped away, or the app is in front, where it stands in red.
+            val there = manager.activeNotifications.find { it.id == id }?.notification
+            val new = (all - prefs.get(pref)?.split(' ').orEmpty().toSet()).isNotEmpty()
+            prefs.set(pref, all.joinToString(" "))
+            // Told before and swiped away, or the app is in front, where it stands on the first page.
             if (if (new) looking() else there == null && !restore) return@collect
             restore = false
             val channel = if (new) (if (settings.quiet?.holds(minuteOfDay()) == true) SILENT else LOUD) else there?.channelId ?: SILENT
             // One from before would keep the next from making a sound.
-            if (new && there != null) manager.cancel(VAULT, VAULT_ID)
+            if (new && there != null) manager.cancel(tag, id)
             channels()
-            val words = if (hidden) covered() else Words(getString(Res.string.vault_notice), getString(Res.string.vault_notice_text, clockText(at)), null, details = true)
-            manager.notify(VAULT, VAULT_ID, notification(words, channel, at, open(null), VAULT))
+            manager.notify(tag, id, notification(if (hidden) covered() else words(at), channel, at, open(opening), tag))
         }
     }
 
@@ -174,7 +193,7 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
         }
         useLanguage(settings.language)
         for (n in manager.activeNotifications) if (n.id == ID) mine.cover(n.tag, n.notification)
-        else if (n.id == VAULT_ID || n.id == ASKS_ID) manager.notify(n.tag, n.id, notification(covered(), n.notification.channelId, n.notification.`when`, n.notification.contentIntent, n.tag))
+        else if (n.id == VAULT_ID || n.id == ASKS_ID || n.id == HELD_ID) manager.notify(n.tag, n.id, notification(covered(), n.notification.channelId, n.notification.`when`, n.notification.contentIntent, n.tag))
         synchronized(this) { if (turn === mine) turn = null }
     }
 
@@ -215,6 +234,7 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
         manager.cancel(GROUP_ID)
         manager.cancel(VAULT, VAULT_ID)
         manager.cancel(ASKS, ASKS_ID)
+        manager.cancel(HELD, HELD_ID)
         written.clear()
         grouped = 0
     }
@@ -282,6 +302,9 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
         private const val ASKS = "vault-asks"
         private const val TOLD_ASKS = "told.asks"
         private const val MAX_TOLD = 50
+        private const val HELD_ID = 6
+        private const val HELD = "vault-held"
+        private const val TOLD_HELD = "told.held"
         private const val LOUD = "waiting"
         private const val SILENT = "waiting-quiet"
         private const val WATCH = "watch"

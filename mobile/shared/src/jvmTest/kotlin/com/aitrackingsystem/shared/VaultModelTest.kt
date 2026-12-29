@@ -1933,6 +1933,70 @@ class VaultModelTest {
         assertTrue(a.view.asks.none { it.question.req == ask.question.req }, "told once")
     }
 
+    /** The service says it every few minutes for hours, and the app is closed and opened in between: the person reads of each once. */
+    @Test
+    fun anAnswerThatWasHeldBackIsToldOnce() = runBlocking {
+        val (a, s) = withService()
+        val item = a.entry("Example API").item
+        suspend fun TestPhone.after(e: Envelope): VaultView {
+            // What comes after it shows that it was read.
+            val mark = vaultHash("after ${nowMillis()} ${asked.size} ${Math.random()}")
+            model.heard(e); model.heard(s.settled(dayId, mark))
+            return until("read") { mark in it.settled }
+        }
+        val ask = a.asks(s, s.question())
+        val req = ask.question.req
+        // Only by the word of the service, and only of what was held back.
+        val args = buildJsonObject { put("req", req); put("state", "held"); put("item", item) }
+        assertEquals(emptyList(), a.after(s.command(a.dayId, "vault.settled", args, Crypto.looseKey())).held)
+        assertEquals(emptyList(), a.after(s.settled(a.dayId, vaultHash("other"), "expired")).held)
+        // It was approved before, and that was told: this is another thing.
+        a.after(s.settled(a.dayId, req, "approved"))
+        val h = a.after(s.held(a.dayId, req, item)).held.single()
+        assertEquals(HeldBack(item, "Example API", 1, h.at, setOf(req)), h)
+        assertEquals(listOf(h), a.after(s.held(a.dayId, req, item)).held)
+        // Locked: no name.
+        a.model.lock()
+        assertEquals(listOf(h.copy(title = null)), a.view.held)
+        assertEquals(listOf(h.copy(title = null)), a.after(s.held(a.dayId, req, item)).held)
+        // Opened anew: still there, as nobody has read it, and still one.
+        a.restart()
+        assertEquals(listOf(h.copy(title = null)), a.view.held)
+        assertEquals(listOf(h.copy(title = null)), a.after(s.held(a.dayId, req, item)).held)
+        // Read, also while it is locked: it does not come back, whatever is said again.
+        assertTrue(a.model.heldSeen(setOf(req)))
+        assertEquals(emptyList(), a.view.held)
+        assertEquals(emptyList(), a.after(s.held(a.dayId, req, item)).held)
+        a.restart()
+        assertEquals(emptyList(), a.after(s.held(a.dayId, req, item)).held)
+        // Another one of the same item: that is the second time. One that comes while the person reads is not read with it.
+        val (two, three) = vaultHash("two") to vaultHash("three")
+        assertEquals(listOf(2 to setOf(two)), a.after(s.held(a.dayId, two, item)).held.map { it.times to it.reqs })
+        a.after(s.held(a.dayId, three, item))
+        assertTrue(a.model.heldSeen(setOf(two)))
+        assertEquals(listOf(3 to setOf(three)), a.view.held.map { it.times to it.reqs })
+        // One that this phone does not have, and a name that is none: told all the same.
+        assertTrue(a.model.unlock())
+        assertEquals(setOf("Example API", null), a.after(s.held(a.dayId, vaultHash("four"), "0".repeat(32))).held.map { it.title }.toSet())
+        assertTrue(a.after(s.held(a.dayId, vaultHash("five"), "../note")).held.any { it.item == null })
+        // Nothing of an item's name is on the disk.
+        assertTrue(a.files.map.values.none { "Example API" in it })
+    }
+
+    /** No room on the phone: it is told when the service says it again, and nothing else breaks. */
+    @Test
+    fun anAnswerThatWasHeldBackIsToldLaterWhenItCannotBeKept() = runBlocking {
+        val (a, s) = withService()
+        val item = a.entry("Example API").item
+        a.files.fullNote = true
+        a.model.heard(s.held(a.dayId, vaultHash("a"), item))
+        assertEquals(emptyList(), a.until("read") { vaultHash("a") in it.settled }.held)
+        a.files.fullNote = false
+        a.model.heard(s.held(a.dayId, vaultHash("a"), item))
+        assertEquals("Example API", a.until("told") { it.held.isNotEmpty() }.held.single().title)
+        assertEquals(key, a.secret("Example API", SecretKind.Api).secret)
+    }
+
     @Test
     fun aRequestEndsWithTheItemTheServiceOrItsTime() = runBlocking {
         val (a, s) = withService()

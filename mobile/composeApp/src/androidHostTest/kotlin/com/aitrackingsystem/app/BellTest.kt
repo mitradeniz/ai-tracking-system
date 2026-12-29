@@ -12,6 +12,7 @@ import com.aitrackingsystem.shared.AskTarget
 import com.aitrackingsystem.shared.BoardDoc
 import com.aitrackingsystem.shared.ChatRequest
 import com.aitrackingsystem.shared.ComputerView
+import com.aitrackingsystem.shared.HeldBack
 import com.aitrackingsystem.shared.Jwk
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.Need
@@ -241,6 +242,64 @@ class BellTest {
         delay(300)
         assertEquals(emptySet(), there().keys)
         tell.cancelAndJoin()
+    }
+
+    private fun held(vararg reqs: String) = VaultView(stage = VaultView.Stage.Ready, open = true, held = if (reqs.isEmpty()) emptyList() else listOf(HeldBack("i", "Secret shop", reqs.size, 100L + reqs.size, reqs.toSet())))
+
+    /** An answer was held back: a sound once for each request, no word of which item, and on the lock screen like all others. */
+    @Test
+    fun anAnswerThatWasHeldBackIsToldOnce() = runBlocking<Unit> {
+        val scope = CoroutineScope(Dispatchers.Default)
+        val views = MutableStateFlow(held())
+        var looking = false
+        var tell = scope.launch { bell.vaultHeld(views, { looking }, locked, false) }
+        views.value = held("a")
+        until("told") { "vault-held" in there() }
+        val n = there().getValue("vault-held")
+        assertEquals(listOf("The vault held back an answer", "Your approval ended. Open the app to see why and what to do."), n.says().distinct())
+        assertEquals("waiting" to Notification.VISIBILITY_SECRET, n.channelId to n.visibility)
+        assertTrue(n.extras.keySet().none { "Secret shop" in "${n.extras.get(it)}" })
+        locked.value = true
+        until("no details") { there()["vault-held"]?.says() == listOf("Something waits for you") }
+        assertEquals(Notification.VISIBILITY_PUBLIC, there().getValue("vault-held").visibility)
+        locked.value = false
+        until("again") { there()["vault-held"]?.says()?.first() == "The vault held back an answer" }
+
+        // Swiped away: not again for the same, also when the app or the connection started anew.
+        manager.cancelAll()
+        tell.cancelAndJoin()
+        views.value = VaultView()
+        tell = scope.launch { bell.vaultHeld(views, { looking }, locked, false) }
+        views.value = held("a")
+        delay(300)
+        assertEquals(emptySet(), there().keys)
+        // The phone started anew and took it away: back without a sound.
+        tell.cancelAndJoin()
+        tell = scope.launch { bell.vaultHeld(views, { looking }, locked, true) }
+        until("back") { there()["vault-held"]?.channelId == "waiting-quiet" }
+        views.value = held("a", "b")
+        until("the next one") { there()["vault-held"]?.channelId == "waiting" }
+        // Read in the app.
+        views.value = held()
+        until("gone") { there().isEmpty() }
+        // In front of the person it stands on the first page.
+        looking = true
+        views.value = held("c")
+        delay(300)
+        assertEquals(emptySet(), there().keys)
+        tell.cancelAndJoin()
+    }
+
+    /** Nobody is left to hide it when the phone is locked. */
+    @Test
+    fun anAnswerThatWasHeldBackIsCoveredWithTheOthers() = runBlocking<Unit> {
+        val tell = CoroutineScope(Dispatchers.Default).launch { bell.vaultHeld(MutableStateFlow(held("a")), { false }, locked, false) }
+        until("told") { "vault-held" in there() }
+        tell.cancelAndJoin()
+        bell.coverAll(ending = true)
+        assertEquals(listOf("Something waits for you"), there().getValue("vault-held").says())
+        bell.clear()
+        assertEquals(emptySet(), there().keys)
     }
 
     private fun asked(vararg reqs: String) = VaultView(stage = VaultView.Stage.Ready, asks = reqs.mapIndexed { i, r ->

@@ -118,7 +118,13 @@ internal data class VaultNote(
     val aside: List<VaultAside> = emptyList(),
     /** What this phone said of itself to be let in by another one: until it is in, its keys are not made anew. */
     val asked: Envelope? = null,
+    /** Answers that the service held back: each is told once, however often the service says it. */
+    val held: List<HeldNote> = emptyList(),
 )
+
+/** "at": when this phone heard of it. "seen": the person has read it; it stays for a while, as the service says it again for hours. */
+@Serializable
+internal data class HeldNote(val req: String, val item: String?, val at: Long, val seen: Boolean = false)
 
 /**
  * The list of who is in that this phone had before two were joined, with its changes: what was changed only there is still to be brought
@@ -220,6 +226,13 @@ data class VaultPhone(val kid: String, val own: Boolean, val proven: Boolean, va
 
 /** What a new phone says of itself, for the one that lets it in. "until": as long as the hub keeps it; null: that is not known any more. */
 data class VaultAsked(val code: String, val until: Long?)
+
+/**
+ * The service saw a piece of an item's key in a site's answer: the chat got nothing of it, and the approval ended. All of one item that the
+ * person has not read yet. "title": null while the vault is locked, or when this phone has no such item. "times": within 30 days, with those
+ * that were read. "at": the last one.
+ */
+data class HeldBack(val item: String?, val title: String?, val times: Int, val at: Long, val reqs: Set<String>)
 
 /** The phone that this one let in last, and the code to type on it. */
 data class VaultLet(val kid: String, val at: Long, val code: String)
@@ -339,6 +352,8 @@ data class VaultView(
     val hub: VaultHub = VaultHub.Unreached,
     /** Somebody read the vault with the recovery kit, and it was not this phone. */
     val kitUsed: Long? = null,
+    /** Answers that were held back and that the person has not read of: also while it is locked, then without a name. */
+    val held: List<HeldBack> = emptyList(),
     /** Phones that are out and may have been lost, and what they could open that was not changed since. */
     val lost: List<String> = emptyList(),
     val toChange: List<VaultEntry> = emptyList(),
