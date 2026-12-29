@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -173,6 +173,43 @@ describe.skipIf(!hasPython)("a project whose chats run as their own user", () =>
     expect((await call("POST", `/api/runs/${json.id ?? json.run?.id}/stop`, {})).status).toBeLessThan(300);
     await quiet();
     await until(() => !alive(run.pid));
+  });
+
+  it.each([["on", true], ["off", false]] as const)("ends the record of a Terminal window that is stopped, with the setting %s", { timeout: 40_000 }, async (_name, on) => {
+    // The launcher as Terminal would run it, in a terminal of its own: the real relay, and as-chats when it is on.
+    const program = path.join(dir, "claude");
+    await writeFile(program, `#!/bin/sh\ncase "$*" in *--help*|*--version*) exit 0;; esac\necho $$ > ${shq(path.join(dir, "session"))}\nwhile :; do sleep 0.2; done\n`, { mode: 0o755 });
+    let terminal: ChildProcess | undefined;
+    running.runs.terminalPlatform = "darwin";
+    running.runs.pythonHere = () => true;
+    running.runs.windowGapMs = 0;
+    running.runs.openTerminal = async (_app, file) => {
+      terminal = spawn("python3", ["-c", "import pty, sys; pty.spawn(['/bin/bash', sys.argv[1]])", file], { stdio: "ignore" });
+    };
+    await own(on);
+    expect((await call("POST", `/api/projects/${key}/runners/${chat}`, { runner: { provider: "claude", binary: program, workdir: code, terminal: true } })).status).toBe(200);
+    try {
+      expect((await send()).status).toBeLessThan(300);
+      await until(() => existsSync(path.join(dir, "session")), 20_000);
+      // The launcher looks for the relay's Python where a Mac has it.
+      if (process.platform === "darwin") await until(() => running.runs.terminals.of(key, chat)?.relay === true, 20_000);
+      expect(way.went().some((l) => l.includes(program))).toBe(on);
+      const { id, state } = (await runners()).runs[0];
+      expect(state).toBe("terminal");
+      const session = Number(await readFile(path.join(dir, "session"), "utf8"));
+      expect(alive(session)).toBe(true);
+      // The watch over the windows looks once a second: here it comes too late to see the window end.
+      const watch = running.runs as unknown as { windowTicking: boolean };
+      await until(() => !watch.windowTicking);
+      watch.windowTicking = true;
+      expect((await call("POST", `/api/runs/${id}/stop`, {})).status).toBeLessThan(300);
+      await until(() => running.runs.terminals.list().length === 0, 15_000);
+      await until(() => !alive(session));
+      expect((await runners()).runs[0]).toMatchObject({ id, state: "stopped" });
+      expect(running.runs.activeTotal()).toBe(0);
+    } finally {
+      terminal?.kill("SIGKILL");
+    }
   });
 
   it("never starts a chat as the person when the way is not there", async () => {

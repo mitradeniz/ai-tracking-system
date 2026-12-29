@@ -686,6 +686,7 @@ export class RunManager extends EventEmitter {
   ) {
     super();
     this.terminals = new TerminalWindows(path.join(dataDir, "runs", "terminal"));
+    this.terminals.onGone = (w) => this.endRecord(w);
     this.models = new ModelsSeen(path.join(dataDir, "models.json"));
     this.chatsUser = new ChatsUser(dataDir);
     this.managerUser = new ManagerUser(dataDir);
@@ -2506,12 +2507,6 @@ export class RunManager extends EventEmitter {
         if (stands === "waiting") continue;
         const ended = w.closing ? null : { stands: stands === true, never: this.terminals.neverStarted(w), lived: Date.now() - Date.parse(w.openedAt), ...this.terminals.ending(w) };
         this.terminals.drop(w);
-        const run = this.runs.get(w.current);
-        if (run && (run.state === "terminal" || run.state === "waiting")) {
-          run.state = "stopped";
-          run.endedAt = now();
-          this.emit("run", { key: run.key, run: this.summary(run) });
-        }
         // Closed from outside the tracker (by hand, or Claude Code ended): its task does not stay "in progress" with nobody on it.
         if (ended) await this.windowEnded(w, ended);
         this.emit("runners", { key: w.key });
@@ -2635,6 +2630,18 @@ export class RunManager extends EventEmitter {
       }
       await this.cardFor(w, q);
     }
+  }
+
+  /**
+   * A window is gone: the record of the run it showed last is over too. Wherever it ended: when the tracker ends it,
+   * the watch over the windows (tickWindows) mostly does not see it any more.
+   */
+  private endRecord(w: LiveWindow): void {
+    const run = this.runs.get(w.current);
+    if (!run || (run.state !== "terminal" && run.state !== "waiting")) return;
+    run.state = "stopped";
+    run.endedAt = now();
+    this.emit("run", { key: run.key, run: this.summary(run) });
   }
 
   /** Ended windows that still stand: looked for every few seconds, and the board is told when that changes. */

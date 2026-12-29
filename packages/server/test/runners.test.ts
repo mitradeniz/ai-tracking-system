@@ -4204,6 +4204,46 @@ describe("Terminal runs (computer use)", () => {
   });
 
   it.each([
+    ["is stopped", 1, async (run: string): Promise<void> => void (await call("POST", `/api/runs/${run}/stop`, {}))],
+    ["is stopped by the manager", 1, async (run: string): Promise<void> => void running.runs.stop(run, { note: "Not now." })],
+    ["is closed from the app", 1, async (): Promise<void> => void (await call("POST", `/api/projects/${key}/agents/b/window/close`, {}))],
+    ["is stopped with everything", 0, async (): Promise<void> => void (await call("POST", `/api/projects/${key}/runs/stop`, {}))],
+  ] as const)("ends the record of a window that %s, and only that one", { timeout: 30000 }, async (_how, left, ends) => {
+    const opened = catchTerminal();
+    for (const [chat, task] of [["b", "T3"], ["a", "T1"]] as const) {
+      await setRunner(chat, { provider: "claude", access: "full", terminal: true });
+      expect((await call("POST", `/api/projects/${key}/tasks/${task}/run`, {})).status).toBe(201);
+      await fakeRelay(opened.at(-1)!.file);
+      await until(() => running.runs.terminals.of(key, chat)?.relay === true);
+      const session = running.runs.terminals.of(key, chat)!.sessionId;
+      await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go", chat });
+    }
+    type State = { runs: { id: string; agent: string; state: string; endedAt?: string }[]; windows: { agent: string }[] };
+    const state = async (): Promise<State> => (await call("GET", `/api/projects/${key}/runners`)).json;
+    const record = async (chat: string) => (await state()).runs.find((r) => r.agent === chat)!;
+    expect([(await record("b")).state, (await record("a")).state]).toEqual(["terminal", "terminal"]);
+    expect(running.runs.activeTotal()).toBe(2);
+    const told: string[] = [];
+    running.runs.on("run", ({ run }: { run: { agent: string; state: string } }) => told.push(`${run.agent} ${run.state}`));
+    // The watch over the windows looks once a second: here it comes too late to see the window end.
+    const watch = running.runs as unknown as { windowTicking: boolean };
+    await until(() => !watch.windowTicking);
+    watch.windowTicking = true;
+    await ends((await record("b")).id);
+    await until(() => !running.runs.terminals.of(key, "b"));
+    if (left) await waitFor("T3", "blocked");
+    expect(await record("b")).toMatchObject({ state: "stopped", endedAt: expect.any(String) });
+    expect(told).toContain("b stopped");
+    // It holds no place, and the other window's record goes on when it is looked at again.
+    expect(running.runs.activeTotal()).toBe(left);
+    watch.windowTicking = false;
+    await new Promise((r) => setTimeout(r, 1500));
+    expect((await record("a")).state).toBe(left ? "terminal" : "stopped");
+    expect((await state()).windows.map((w) => w.agent)).toEqual(left ? ["a"] : []);
+    if (left) expect((await record("a")).endedAt).toBeUndefined();
+  });
+
+  it.each([
     ["the person closed the window", { window: "closed", code: 129 }],
     ["Terminal did not say whether it stands", { window: "unknown", code: 129 }],
     ["Claude Code was left in order (/exit)", { window: "open", code: 0 }],

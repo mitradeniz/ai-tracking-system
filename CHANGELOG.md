@@ -110,6 +110,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **A Terminal window ended from the app is shown as ended.** After *Stop*, *Stop all* or *Close window* its run could go on saying *In a Terminal window* on the task, until the app was started again. The limit of chats at once, the phone and the manager were not misled by it.
 - **A question of Claude Code has only its real options on the task's card**, and each of them can be picked there. What was explained under
   an option used to be offered as an option of its own, and picking it failed; a question with long explanations did not get on the card at
   all. The explanations are now in the card's text. Also right now: the later options of a permission prompt (such as *No*), which could not
