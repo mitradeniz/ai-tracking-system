@@ -240,7 +240,8 @@ the manager to the chats': the task or the manager's log says what is wrong inst
 - **A flaw in macOS** that gives a user root rights ends all of this. Keep the Mac updated.
 
 For the [vault](cloud/vault.md): its service recognises chats by their user; the manager has another and is none of them.
-What it still waits for is a try with the real users on a Mac.
+**No real secret goes into the vault before the try with the real users on a Mac has passed** ([State](#state)); the review by an
+independent person that the vault waits for comes on top of that.
 
 ## Steps
 
@@ -251,7 +252,7 @@ What it still waits for is a try with the real users on a Mac.
 | 3 | the app: the setting, starting and stopping through `as-chats`, separate conversations | nothing |
 | 4 | git and gh through `as-chats`, the manager and the short jobs away from your user | nothing |
 | 5 | a user of the manager's own, through `as-manager` | nothing |
-| 6 | the setup on a Mac, tried with the example project | needs the person |
+| 6 | the setup on a Mac, tried with the example project | needs the person; [put off](#state) on 2026-12-29 |
 
 ### Later
 
@@ -283,4 +284,15 @@ Built: the two programs, the setup and the removal (`macos/chats-user`), and the
 - the sign-ins there: the manager's program, `git` and `gh`; and a look of the manager with the real program as that user.
   Programs other than Claude Code were not tried as the manager's user at all.
 
+- with the app and the example project, as those users: starting a chat, its report, its Terminal window, stopping it, and
+  turning the setting off again.
+
 They need the person: the setup makes users and asks for a password.
+
+**Put off by the owner on 2026-12-29.** The setup was not run on any Mac: signing in anew and folders of their own should not hold up
+the projects now. `--dry-run` of the setup and of the removal ended without an error on macOS 27.3 and changed nothing. Until the
+try is made:
+
+- leave *Own user* off for real projects; without it chats go on as you, and one with full access can read what you can;
+- **no real secret goes into the [vault](cloud/vault.md)**: that macOS keeps chats out of your files is shown in a container
+  only, not on a Mac.
