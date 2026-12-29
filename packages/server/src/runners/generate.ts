@@ -6,6 +6,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { authoringPrompt, type AuthoringInput } from "@aitrack/core";
 import { HttpError } from "../manager.ts";
+import type { ChatsUser } from "./chats-user.ts";
 import { agentPath, claudeHasOption, resolveBinary } from "./env.ts";
 import { buildInvocation, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ProviderId, type RunUsage } from "./providers.ts";
 
@@ -13,6 +14,9 @@ import { buildInvocation, OutputParser, PROVIDER_INFO, writeInvocationFiles, typ
  * Writes a project plan with an AI CLI installed on this computer (the "Create with AI" step of the
  * new-project wizard). The CLI runs read-only in the project's folder, so it can look at the code
  * but not change it, and answers with the project file as JSON.
+ *
+ * The manager and the other short jobs start here too. Where a project's chats have a macOS user of their own
+ * (docs/chats-user.md), all of them run as that user ("own"): they read what chats wrote. None runs as the person then.
  */
 
 export const GENERATOR_PROVIDERS = ["claude", "codex", "antigravity", "gemini", "copilot", "cursor", "deepseek"] as const;
@@ -26,6 +30,8 @@ export interface GenerateRequest {
   binary?: string;
   /** Folder the CLI runs in, usually the repository the project file goes into. */
   cwd: string;
+  /** The macOS user of the chats that work in this folder, when it is one of their own. */
+  own?: ChatsUser;
   input: AuthoringInput;
 }
 
@@ -65,6 +71,9 @@ export interface PromptRequest {
   effort?: string;
   binary?: string;
   cwd: string;
+  /** Run as this macOS user, the project's chats' own. "orIn": where, when that user cannot open "cwd". */
+  own?: ChatsUser;
+  orIn?: string[];
   prompt: string;
   /** Read-only commands it may run without asking (Claude Code rules, e.g. "Bash(git diff:*)"). */
   readTools?: string[];
@@ -78,7 +87,7 @@ export interface PromptRequest {
    */
   quietMs?: number;
   graceMs?: number;
-  /** More environment for the CLI (no secrets: they would show in the process list). */
+  /** More environment for the CLI (no secrets: with "own" it is among the arguments, which other users can read). */
   env?: Record<string, string>;
   /** Claude Code: stream its output as it is written (thinking included), when the CLI can. */
   partial?: boolean;
@@ -100,7 +109,7 @@ export class ProjectGenerator {
     if (!existsSync(cwd)) {
       // A folder that does not exist yet (it is created with the project file): nothing to read.
       if (req.input.canReadRepository) throw new HttpError(400, `Folder not found: ${cwd}`);
-      cwd = tmpdir();
+      cwd = req.own ? "/tmp" : tmpdir();
     } else if (!statSync(cwd).isDirectory()) throw new HttpError(400, `Not a folder: ${cwd}`);
     if (!req.input.plan.trim() && !req.input.canReadRepository) throw new HttpError(400, "Describe the plan first.");
     const prompt = authoringPrompt(req.input);
@@ -125,7 +134,11 @@ export class ProjectGenerator {
   }
 
   private async launch(req: PromptRequest): Promise<GenerateJob> {
-    const { cwd, prompt } = req;
+    const { prompt, own } = req;
+    const there = own && (await this.placeAs(own, req));
+    const cwd = there?.cwd ?? req.cwd;
+    const addDirs = there?.addDirs ?? req.addDirs?.filter((d) => existsSync(d)) ?? [];
+    const through = own?.through ?? [];
     const invocation = buildInvocation({
       runner: {
         provider: req.provider,
@@ -141,7 +154,7 @@ export class ProjectGenerator {
       prompt,
       cwd,
       newSessionId: randomUUID(),
-      ...(req.addDirs?.length && { addDirs: req.addDirs.filter((d) => existsSync(d)) }),
+      ...(addDirs.length && { addDirs }),
       ...(req.images?.length && { images: req.images }),
     });
     // Claude Code's plan mode answers with a plan instead of the file. In its default mode it may read
@@ -152,12 +165,12 @@ export class ProjectGenerator {
       invocation.args.push("--disallowedTools", "Write", "Edit", "NotebookEdit");
     }
     const envPath = await agentPath();
-    const binary = await resolveBinary(req.provider, invocation.command, req.binary, envPath);
+    const binary = there ? there.binary : await resolveBinary(req.provider, invocation.command, req.binary, envPath);
     if (!binary) {
       throw new HttpError(400, `${PROVIDER_INFO[req.provider].name} was not found. Install it and sign in once in a terminal, or choose "Use another AI".`);
     }
     // Written as it comes, a long thought is output too: silence then means it waits for something.
-    if (req.partial && invocation.format === "claude" && (await claudeHasOption(binary, envPath, "--include-partial-messages"))) {
+    if (req.partial && invocation.format === "claude" && (await claudeHasOption(binary, envPath, "--include-partial-messages", through))) {
       invocation.args.push("--include-partial-messages");
     }
     // Closed while it looked for the program: nobody would read what it writes, or stop it.
@@ -189,12 +202,16 @@ export class ProjectGenerator {
       ...req.env,
     };
     delete env.ELECTRON_RUN_AS_NODE;
+    // as-chats takes these along, and they are a chat's: what the app has of them is not the manager's.
+    if (own) for (const name of Object.keys(env)) if (name.startsWith("AITRACK_")) delete env[name];
+    const more = own && req.env ? ["/usr/bin/env", ...Object.entries(req.env).map(([k, v]) => `${k}=${v}`)] : [];
     const parser = new OutputParser(invocation.format);
     const stderrTail: string[] = [];
     let child: ChildProcess;
     try {
       writeInvocationFiles(invocation);
-      child = spawn(binary, invocation.args, {
+      const [program, ...args] = [...through, ...more, binary, ...invocation.args];
+      child = spawn(program!, args, {
         cwd,
         env,
         stdio: ["pipe", "pipe", "pipe"],
@@ -305,6 +322,20 @@ export class ProjectGenerator {
     child.on("error", (e) => settle(null, (e as Error).message));
     child.on("close", (code) => settle(code));
     return this.view(job);
+  }
+
+  /** Asked before each start, as what that user has may have changed. What is missing is said, and nothing starts as the person. */
+  private async placeAs(own: ChatsUser, req: PromptRequest): Promise<{ cwd: string; addDirs: string[]; binary: string }> {
+    const { name, bin } = PROVIDER_INFO[req.provider];
+    if (req.provider === "deepseek") throw new HttpError(400, "DeepSeek Harness cannot run as the chats' own macOS user yet. Choose another CLI, or turn the setting off for this project.");
+    const wanted = req.binary || bin!;
+    const places = [req.cwd, ...(req.orIn ?? [])];
+    const look = await own.look([wanted], [...new Set([...places, ...(req.addDirs ?? [])])]);
+    const cwd = places.find((d) => look.folders[d]);
+    if (!cwd) throw new HttpError(409, own.refuses(req.cwd, null)!);
+    const binary = look.programs[wanted];
+    if (!binary) throw new HttpError(400, `${name} was not found for the chats' own macOS user (${wanted}). Install it and sign in once as that user (docs/chats-user.md).`);
+    return { cwd, addDirs: (req.addDirs ?? []).filter((d) => look.folders[d]), binary };
   }
 
   get(id: string): GenerateJob {

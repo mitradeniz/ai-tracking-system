@@ -138,7 +138,8 @@ describe("the window for a new project", () => {
     const parts: Array<[text: string, begins: string, others: number]> = [
       // One of createProject has no words of its own: only the problems, tried above.
       [between(manager, "async addProject(", "async removeProject(") + between(manager, "private async replaced(", "\n  }\n"), "new HttpError\\(\\d+, ", 1],
-      [generate, "new HttpError\\(\\d+, ", 0],
+      // One comes from chats-user.ts (tried below).
+      [generate, "new HttpError\\(\\d+, ", 1],
       [core, 'level: "error", path: "", message: ', 0],
     ];
     for (const [text, begins, others] of parts) {
@@ -151,6 +152,8 @@ describe("the window for a new project", () => {
         expect(localError(message, tr), message).not.toBe(localError(message, en));
       }
     }
+    const closed = (await source("server/src/runners/chats-user.ts")).match(/`(The chats' own macOS user cannot open [^`]*)`/)![1]!;
+    expect(localError(closed.replace("${dir}", "/work/shop"), tr)).toMatch(/kullanamıyor: \/work\/shop\. Onun/);
     for (const kept of ["`Stopped after ${MAX_MINUTES} minutes.`", "exited with code ${code}`"]) expect(generate).toContain(kept);
   });
 

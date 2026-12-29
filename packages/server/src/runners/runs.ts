@@ -689,6 +689,20 @@ export class RunManager extends EventEmitter {
     return chats && { chats, folders: this.chatPlaces(key) };
   }
 
+  /** The same for whoever reads this folder: chats with a user of their own work in it, below it, or above it. */
+  ownUserOf(folder: string): ChatsUser | undefined {
+    const at = real(folder);
+    for (const key of this.manager.keys()) {
+      try {
+        const own = this.ownPlaces(key);
+        if (own?.folders.map(real).some((d) => d === at || inside(d, at) || inside(at, d))) return own.chats;
+      } catch {
+        // Its file cannot be read now.
+      }
+    }
+    return undefined;
+  }
+
   /** The folders this project's chats work in; without a chat its code folder. */
   private chatPlaces(key: string): string[] {
     const { filePath, project } = this.manager.context(key);
@@ -790,6 +804,7 @@ export class RunManager extends EventEmitter {
     }
     await this.persistActive();
     await this.sweepOrphans();
+    await this.chatsUser.takeBack().catch((e) => this.emit("warning", e));
     // Limits that were running out when the app quit: wait for the rest, or go on now.
     try {
       const saved = JSON.parse(await readFile(this.limitsFile, "utf8")) as CliLimit[] | { limits?: CliLimit[]; windows?: Record<string, number> };
