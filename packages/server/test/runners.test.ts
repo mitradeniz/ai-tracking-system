@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ProjectFileSchema, serializeProject } from "@aitrack/core";
+import { computeBoard, ProjectFileSchema, serializeProject } from "@aitrack/core";
 import { startServer, type RunningServer } from "../src/index.ts";
 import type { DetectedProvider } from "../src/runners/env.ts";
 import { clearAutoModeCache, helpHasAutoMode, parseAgyModels, parseCodexModels, parseCopilotModels, parseCursorModels } from "../src/runners/env.ts";
@@ -857,6 +857,102 @@ describe("agent runners", () => {
     } finally {
       delete process.env.FAKE_MANAGER_ANSWER;
     }
+  });
+
+  it("closes the open problems of finished tasks, several in one look, and does nothing else on them", { timeout: 40000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    const state = async () => (await call("GET", `/api/projects/${key}/runners`)).json;
+    const look = async (actions: unknown[], text = "bitenlerdeki sorunları kapat") => {
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions, summary: "looked" });
+      const before = (await state()).manager.log.length;
+      await call("POST", `/api/projects/${key}/manager/message`, { text });
+      let m = (await state()).manager;
+      for (let i = 0; i < 250 && !(m.log.length > before && m.log[0]?.state === "done"); i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+        m = (await state()).manager;
+      }
+      return m.log[0].actions as { type: string; task?: string; ok: boolean; detail: string }[];
+    };
+    const told = async () => [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!.stdin;
+    const issues = async (id: string) => ((await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === id).issues as { state?: string }[]).map((i) => i.state ?? "open");
+    const report = (task: string, status: string, titles: string[]) =>
+      call("POST", "/api/report", { task, status, summary: "made", issues: titles.map((title, i) => ({ title, kind: i ? "warning" : "needs-you" })) });
+    try {
+      await report("T1", "done", ["Which size?", "Not tried on a phone"]);
+      await report("T3", "done", ["Send the branch?", "Already sent"]);
+      expect([await statusOf("T1"), await statusOf("T3")]).toEqual(["done", "done"]);
+      // Only by themselves they do not wake the manager.
+      await call("POST", `/api/projects/${key}/runners/a`, { runner: { provider: "codex", binary: FAKE, workdir: dir } });
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "codex", binary: FAKE, fullAuthority: true });
+      const attention = () => (running.supervisor as unknown as { attention: (...a: unknown[]) => unknown[] }).attention(key, running.manager.context(key).board, { enabled: true, fullAuthority: true });
+      expect(attention()).toEqual([]);
+      let actions = await look([
+        { type: "close", task: "T1", issues: [7] },
+        { type: "close", task: "T1", issues: [0, 1], state: "ignored" },
+        { type: "close", task: "T3", issues: [1], state: "resolved" },
+      ]);
+      expect(actions).toMatchObject([
+        { type: "close", ok: false, detail: "No such open problem." },
+        { type: "close", task: "T1", ok: true, detail: "ignored: Which size?; Not tried on a phone" },
+        { type: "close", task: "T3", ok: true, detail: "resolved: Already sent" },
+      ]);
+      expect([await issues("T1"), await issues("T3")]).toEqual([["ignored", "ignored"], ["open", "resolved"]]);
+      // What it was shown: the numbers and titles, and the rule.
+      const prompt = await told();
+      expect(prompt).toMatch(/^- T1 \| One: \[0\] Which size\? · \[1\] Not tried on a phone$/m);
+      expect(prompt).toMatch(/^- T3 \| Three: \[0\] Send the branch\? · \[1\] Already sent$/m);
+      expect(prompt).toContain('"close" is the only action');
+      // Nothing but closing problems is done on them, with full authority too.
+      actions = await look([
+        ...["reply", "approve", "merge", "revise", "choose", "grant", "resend", "wait", "allow"].map((type) => ({ type, task: "T1", text: "x", note: "#5", issue: 0, choice: 0, for: ["T2"] })),
+      ]);
+      expect(actions).toHaveLength(9);
+      expect(actions.map((a) => [a.ok, a.detail])).toEqual(actions.map(() => [false, "Finished: only its open problems can be closed."]));
+      expect([await statusOf("T1"), await statusOf("T3")]).toEqual(["done", "done"]);
+      // Held back until a time, and with a chat at work on it: as before.
+      await running.runs.store.setLater(key, "T3", { at: new Date(Date.now() + 3_600_000).toISOString(), by: "person" });
+      actions = await look([{ type: "close", task: "T3", issues: [0], state: "ignored" }]);
+      expect(actions[0]).toMatchObject({ ok: false, detail: "Not a task waiting for a decision." });
+      expect(await told()).not.toContain("- T3 | Three: [0]");
+      await running.runs.store.setLater(key, "T3", null);
+      const health = running.runs.health.bind(running.runs);
+      running.runs.health = (k) => [...health(k), { run: "r-x", agent: "b", task: "T3", provider: "claude", where: "background", minutes: 1, last: [] }];
+      actions = await look([{ type: "close", task: "T3", issues: [0], state: "ignored" }]);
+      expect(actions[0]).toMatchObject({ ok: false, detail: "Not a task waiting for a decision." });
+      running.runs.health = health;
+      // The person talks with its chat themselves.
+      const yours = running.runs.withPerson.bind(running.runs);
+      running.runs.withPerson = (k) => new Map([...yours(k), ["T3", { agent: "b", since: "2026-01-01T00:00:00Z" }]]) as never;
+      actions = await look([{ type: "close", task: "T3", issues: [0], state: "ignored" }]);
+      expect(actions[0]).toMatchObject({ ok: false, detail: expect.stringMatching(/^The person talks with b about T3 themselves/) });
+      expect(await told()).not.toContain("- T3 | Three: [0]");
+      running.runs.withPerson = yours;
+      expect(await issues("T3")).toEqual(["open", "resolved"]);
+      // One in progress that asks nothing is not touched either.
+      await call("POST", `/api/projects/${key}/events`, { task: "T2", type: "started", agent: "a" });
+      await call("POST", "/api/report", { task: "T2", status: "progress", summary: "going on", issues: [{ title: "Not tried", kind: "warning" }] });
+      actions = await look([{ type: "close", task: "T2", issues: [0], state: "ignored" }]);
+      expect(actions[0]).toMatchObject({ ok: false, detail: "Not a task waiting for a decision." });
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
+  it("shows a limited number of problems of finished tasks, those of the tasks the message names first, and only for a message", async () => {
+    const { managerPrompt, parseAnswer } = await import("../src/runners/supervisor.ts");
+    const many = ProjectFileSchema.parse({ ...project, tasks: Array.from({ length: 70 }, (_, i) => ({ id: `D-${i}`, title: `Done ${i}`, agent: "a", prompts: ["p"] })) });
+    const events = many.tasks.map((t, i) => ({ id: `e${i}`, ts: new Date(Date.now() - 1000 + i).toISOString(), task: t.id, type: "done", issues: [{ title: `First ${i}`, kind: "warning" }, { title: `Second ${i}`, kind: "needs-you" }, { title: "Closed", kind: "error", state: "ignored" }] }));
+    const board = computeBoard(many, events as never);
+    const text = managerPrompt(many, board, [], { enabled: true } as never, ["D-69'daki sorunları kapat"], [], [], { finished: board.tasks });
+    const lines = text.split("\n").filter((l) => /^- D-\d+ \| Done/.test(l));
+    expect(lines).toHaveLength(60);
+    expect(lines[0]).toBe("- D-69 | Done 69: [0] First 69 · [1] Second 69");
+    expect(text).toContain("(20 more of them are not shown;");
+    expect(managerPrompt(many, board, [], { enabled: true } as never)).not.toContain("FINISHED TASKS WITH OPEN PROBLEMS");
+    // Its other steps are limited as before; closing on many tasks is not cut off by that.
+    const actions = [...Array.from({ length: 60 }, (_, i) => ({ type: "close", task: `D-${i}`, issues: [0] })), ...Array.from({ length: 50 }, () => ({ type: "reply", task: "T1", text: "x" }))];
+    const read = parseAnswer(JSON.stringify({ actions })).actions;
+    expect([read.filter((a) => a.type === "close").length, read.filter((a) => a.type === "reply").length]).toEqual([60, 40]);
   });
 
   it("acts with the person's authority only when given: grants what a sandbox kept out, moves a task, takes a duplicate out", { timeout: 30000 }, async () => {
