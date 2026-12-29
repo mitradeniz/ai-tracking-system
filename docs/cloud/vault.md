@@ -7,7 +7,7 @@ The Mac's service is written too, in its own repository, and was tried from end 
 It says what the vault protects from, what is stored and sent, and who may do what. What was decided by the owner is marked *decided*; what the trial of the phones' keys showed, and what
 was not tried, stands [at the end](#what-the-key-trial-showed). Until an independent person who knows Rust and cryptography has reviewed the finished parts, the vault takes made-up secrets only, and the app says so on the screen.
 The chats' own macOS user was [tried on a real Mac](../chats-user.md#state) on 2026-12-29: the person's files are closed to it.
-An AI chat [read all parts as an attacker would](vault-review.md) on 2026-12-30: one important fault is still open. The review by an independent person is still to come.
+An AI chat [read all parts as an attacker would](vault-review.md) on 2026-12-30; what it found is put right. The review by an independent person is still to come.
 
 - [What it is](#what-it-is) · [Threat model](#threat-model) · [Members and keys](#members-and-keys) · [What is stored](#what-is-stored)
 - [Two phones write](#two-phones-write) · [Phones come and go](#phones-come-and-go) · [Recovery](#recovery)
@@ -639,8 +639,10 @@ Kasa 10 (ATS-87). The extension in the person's own browser asks the service, th
 ### What the service's first version does
 
 Kasa 8, 2026-12-29. Beyond what stands here: no redirect is followed, no address in a private network is reached, a chat chooses no header but the body's type, and it gets status, type and up to 200 KB of cleaned text.
-A chat can call itself something else, so after 3 refusals of one item nobody can ask for it for 10 minutes. `vault.settled` says `approved`, `denied` or `expired`. An unlock that was signed before the last lock is refused. A new version of an item ends what was asked or allowed for the old one, and closing it to chats does too; what a phone allowed ends when that phone is taken out. Both hold while a request runs.
+A chat can call itself something else, so after 3 refusals of one item nobody can ask for it for 10 minutes. `vault.settled` says `approved`, `denied`, `expired` or `held`. An unlock that was signed before the last lock is refused. A new version of an item ends what was asked or allowed for the old one, and closing it to chats does too; what a phone allowed ends when that phone is taken out. Both hold while a request runs.
 What the chat sent itself is not taken out of the answer: else `[removed]` would tell it whether a guess at the key is right.
+**Where only a piece of the key is seen, the answer is held back** (*decided*, 2026-12-30; [why](vault-review.md#2-cleaning-an-answer-gave-hints-about-the-key)): the chat hears `failed`, the approval ends, however many times were left, and each phone is sent `vault.settled` with `{req, "state": "held", "item"}`, again every 4 minutes for up to 12 hours.
+A phone goes by `req` and tells the person once. The app does not show it yet.
 Tried with the real hub, a trial phone and a trial site that sends the key back in many forms. **Not tried**: the installation itself, launchd, a caller that really is another macOS user, a real phone, a real API. Another chat read the code as an attacker would and put right what it found (2026-12-29, `docs/design.md` there).
 **That does not count as the independent review**: nobody independent has reviewed it, and it takes made-up keys only until then.
 
@@ -653,7 +655,7 @@ Tried with the real hub, a trial phone and a trial site that sends the key back 
 | `denied`, `expired` | |
 | `locked` | the person locked the vault, or it is not set up |
 | `none` | there is no such item **open to chats**. The same word, after the same time, for one that is personal, in conflict or not there: the service does not know a personal item's name, so it cannot tell |
-| `failed` | anything else. Why is in the service's log only, without secrets |
+| `failed` | anything else, also an answer that was held back. Why is in the service's log only, without secrets |
 
 On the board such a task waits. The vault is **not** a new `kind` in [`waiting`](protocol.md#board): an older phone would show it as a question to be decided. The desktop app shows the state, and cannot approve, add or change anything.
 

@@ -3,16 +3,16 @@
 **Who did this: an AI chat (Claude), not a person, and nobody from outside the project.** It read the code as an attacker would and tried to break it. It does not take the place of the review by an
 independent person who knows Rust and cryptography, which [the design](vault.md) asks for.
 
-**Outcome.** Two important faults, one of them put right, one small one, and a list of limits.
+**Outcome.** Two important faults and one small one, all put right, and a list of limits. The second one was put right after the review, by the chat that wrote the service; the reviewer has not looked at that fix.
 
 | | weight | where | state |
 |---|--------|-------|-------|
 | [1](#1-a-change-of-one-item-could-take-another-one-along) | important: passwords could be lost | phone and service | put right, with tests |
-| [2](#2-an-open-fault-in-the-service) | important | service | **open**; reported to the owner only, until it is put right |
+| [2](#2-cleaning-an-answer-gave-hints-about-the-key) | important: a chat could learn a key | service | put right after the review, with tests |
 | [3](#3-reading-with-a-kit-outlived-the-kit) | low | hub | put right, with a test |
 | [4](#small-things-left-as-they-are) | low | all | written down |
 
-**Recommendation: no real secret goes into the vault yet; the warning in the app stays.** Before that changes: fault 2 is decided and put right, the fixes for 1 and 3 are in the app, the service and the hub that are
+**Recommendation: no real secret goes into the vault yet; the warning in the app stays.** Before that changes: the fixes for 1, 2 and 3 are in the app, the service and the hub that are
 really used, and a person who knows this field has looked at the parts named under [For the person who reviews it next](#for-the-person-who-reviews-it-next). The owner decides.
 
 ## What was read
@@ -20,7 +20,7 @@ really used, and a person who knows this field has looked at the parts named und
 | repository | commit read | fixes on top |
 |------------|-------------|--------------|
 | `ai-tracking-system`, branch `cloud` | `b6c019c` | `f2fa887` (phone), `c5286cb` (hub), branch `task/ATS-90` |
-| the vault's service and browser extension (`aitrack-kasa`, not public) | `7f1fd6b`, branch `review/ATS-87-F2` | `373c95f`, branch `review/ATS-90` |
+| the vault's service and browser extension (`aitrack-kasa`, not public) | `7f1fd6b`, branch `review/ATS-87-F2` | `373c95f`, branch `review/ATS-90`; for 2 `a475a7b`, branch `task/ATS-90-F1` |
 
 - **Design and format**: `vault.md`, `packages/core/src/vault.ts` and `vault-shape.ts`, the list of cases in `protocol/vectors/vault.json`.
 - **Hub**: `hub/envelope/vault.go`, `hub/server/vaults.go`, `vaults_http.go`.
@@ -52,10 +52,16 @@ A hub that lies, together with a phone that was once a member, could get one cou
 - **Proof**: `aChangeOfOneItemTakesNoOtherAlong` (phone, `VaultModelTest`) and `a_change_of_one_item_leaves_the_others_alone` (service, `crates/format/tests/book.rs`) failed before and pass now.
 - **Fix**: what a change replaces is looked up in its own item only. The stored format is the same.
 
-### 2. An open fault in the service
+### 2. Cleaning an answer gave hints about the key
 
-**Important, open, shown with a trial.** It concerns secrets that are open to chats, not personal items. The right answer changes how the service behaves, so the owner decides. What it is and how it was shown went to the owner directly and is not written here,
-as this repository is public. This section is filled in once it is put right.
+**Important, put right on the same day** (ATS-90-F1), shown with a trial. It concerned secrets that are open to chats, not personal items. The service takes the key out of what a site answers. It took out pieces of the key too, and the gaps could tell a chat
+something about a key it must not know.
+
+- **Decided by the owner**: if only a piece of the key is seen in an answer, the chat gets nothing of that answer, the approval ends, and the phone is told. The chat hears `failed`, as for any other failure, and not what was seen. The whole key is still taken out as before.
+- **Proof**: the review's trial is now a test with a made-up key and the real hub. It failed before and passes now. Others hold the answer's text, its type, refusals, answers that come in parts and the encoded forms the service knows to the same rule, and check that the approval is over and the phone is told.
+- **The price**: a request can break off at a site that shows how a key begins.
+- **What is left**: that an answer was held back is itself a small hint. Each one costs an approval by the person, and the phone is told each time. Whoever is told so more than once, or without a reason, should change the key. A short or common password can still be guessed as a whole.
+  The phone app takes this message but does not show it yet.
 
 ### 3. Reading with a kit outlived the kit
 
@@ -107,6 +113,7 @@ Service:
 | hub: `npm run test:hub` | all pass, also with the race detector |
 | format in TypeScript: `vault.test.ts`, `npm run typecheck` | 11 pass, no error |
 | service: `cargo test` with the hub of this branch (`scripts/trial.sh`), `cargo clippy` | 62 pass, no warning |
+| the same after fault 2 was put right (`a475a7b`) | 66 pass, no warning |
 | Rust libraries: `cargo audit`, list of 29 December 2026 | 88 packages, none known |
 | npm packages: `npm audit` | none known |
 | Go: `govulncheck` 1.11.0, list of 16 December 2026 | the hub uses no library. The Go 1.27.3 of this computer has five faults that the hub would reach; [known since 23 December](trial.md#the-packages-2026-12-23), and `hub/Dockerfile` builds with 1.27.5 or newer only |
