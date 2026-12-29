@@ -336,6 +336,8 @@ export class TrustStore {
     const signer = this.keys.get(by);
     if (!signer) return UNKNOWN;
     if (!signer.changesDevices) return NEEDS_STRONG;
+    // It is on the hub for a vault, whose roster says what it may do there. Here it gives no work and reads nothing.
+    if (d.kind === "vault") return "a vault's service";
     // Trusted already (by the person here, or by another key): it stays as it is.
     if (this.keys.has(d.kid)) return "trusted already";
     if (this.gone.has(d.kid)) return "taken out";

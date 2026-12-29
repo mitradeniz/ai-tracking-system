@@ -361,7 +361,8 @@ export type LeadRole = "first" | "backup" | "never";
 export interface CloudDevice {
   kid: string;
   name: string;
-  kind: "node" | "app" | "browser";
+  /** "vault": the vault's service on a Mac. It is on the hub for its vault only, and trusted by no computer. */
+  kind: "node" | "app" | "browser" | "vault";
   state: string;
   me?: boolean;
   /**

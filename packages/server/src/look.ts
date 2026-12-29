@@ -71,7 +71,7 @@ function hubOf(v: CloudView) {
       .filter((d) => d.state !== "revoked")
       .map((d) => ({
         name: d.trusted?.name ?? d.name,
-        kind: d.kind === "node" ? "computer" : "phone",
+        kind: d.kind === "node" ? "computer" : d.kind === "vault" ? "vault" : "phone",
         ...(d.me && { me: true }),
         state: d.state,
         trusted: Boolean(d.me || d.trusted),

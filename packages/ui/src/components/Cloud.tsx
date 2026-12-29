@@ -200,7 +200,8 @@ function Setup({ busy, act }: { busy: boolean; act: Act }) {
 /** Lets the device with this code in; one another computer approved already is trusted here. Returns what to tell the person. */
 export async function addDevice(calls: Pick<typeof api, "cloudApprove" | "cloudTrust">, code: string, says: DeviceSays, t: T): Promise<string> {
   try {
-    return t("cloud_approved", { name: (await calls.cloudApprove(code, says)).name });
+    const d = await calls.cloudApprove(code, says);
+    return t(d.kind === "vault" ? "cloud_approvedVault" : "cloud_approved", { name: d.name });
   } catch (e) {
     // Nobody waits with that code.
     if (e instanceof ApiError && e.status === 404) return t("cloud_trusted", { name: (await calls.cloudTrust(code, says)).name });
@@ -481,8 +482,9 @@ export function SureOut({ what, along, stays = [], busy, onYes, onNo, onRevoke }
 /** The devices apart by what they are; one of a kind this version does not know stands with the phones, as before. */
 const KINDS: Array<[Key, (d: CloudDevice) => boolean]> = [
   ["cloud_computers", (d) => d.kind === "node"],
-  ["cloud_phones", (d) => d.kind !== "node" && d.kind !== "browser"],
+  ["cloud_phones", (d) => d.kind !== "node" && d.kind !== "browser" && d.kind !== "vault"],
   ["cloud_browsers", (d) => d.kind === "browser"],
+  ["cloud_vaults", (d) => d.kind === "vault"],
 ];
 
 /** How many lines of the activity are shown until the person asks for all. */
@@ -535,6 +537,11 @@ function DeviceIcon({ kind }: { kind: CloudDevice["kind"] }) {
           <rect x="3" y="4.5" width="18" height="15" rx="2" />
           <path d="M3 9h18" />
         </>
+      ) : kind === "vault" ? (
+        <>
+          <rect x="4.5" y="10.5" width="15" height="10" rx="2" />
+          <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3M12 14.5v2" />
+        </>
       ) : (
         <>
           <rect x="7" y="2.5" width="10" height="19" rx="2.2" />
@@ -553,7 +560,7 @@ function DeviceCard({ device: d, others, seen, manages, listed, signs, busy, act
   const name = nameOf(d);
   const stays = sure === "untrust" ? staysOnHub(d, others, listed) : [];
   const over = ranOut(d, Date.now());
-  const state = d.state === "revoked" ? t("cloud_state_revoked") : over ? t("cloud_state_ranOut") : d.state === "pending" ? t("cloud_state_pending") : d.trusted ? t("cloud_state_trusted") : t("cloud_state_untrusted");
+  const state = d.state === "revoked" ? t("cloud_state_revoked") : over ? t("cloud_state_ranOut") : d.state === "pending" ? t("cloud_state_pending") : d.trusted ? t("cloud_state_trusted") : t(d.kind === "vault" ? "cloud_state_vault" : "cloud_state_untrusted");
   return (
     <li className={`device-card ${seen?.on ? "on" : ""} ${sure ? "asks" : ""}`}>
       <span className="row device-top">

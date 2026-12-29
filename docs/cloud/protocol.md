@@ -53,10 +53,10 @@ Everything that makes a device do something is an envelope signed by the sender:
 
 | field | meaning |
 |-------|---------|
-| `typ` | `auth`, `command`, `device.trust`, `device.revoke`, `project.remove` |
+| `typ` | `auth`, `command`, `device.trust`, `device.revoke`, `project.remove`; for [the vault](#the-vault) `vault.release`, `vault.unlock`, `vault.read`, `vault.remove` |
 | `jti` | unique id, 16 to 64 of `A–Z a–z 0–9 _ -`: an envelope is accepted once |
 | `iat`, `exp` | epoch milliseconds; at most 5 minutes apart; `iat` at most 1 minute ahead of the verifier's clock |
-| `aud` | who it is for: a device id (`command`), the hub's id (`auth`, `project.remove`), `*` (`device.trust`, `device.revoke`) |
+| `aud` | who it is for: a device id (`command`), the hub's id (`auth`, `project.remove`, `vault.read`, `vault.remove`), the vault's service (`vault.release`, `vault.unlock`), `*` (`device.trust`, `device.revoke`) |
 | `body` | a JSON object |
 
 A verifier checks, in order: shape, that the signer is a key it trusts, that the key matches its id,
@@ -77,8 +77,8 @@ anything else is malformed, for all three:
 Other names than the ones described may be there and are passed over. The body of a `device.revoke`, of a
 `device.trust` and of a `project.remove` is checked with the envelope: `kid` is a device's id; `project` is a
 [project's id](#http-api-prefix-v1); `device` has its `kid`, which is the one its
-key gives, a `jwk` that is a point on the curve, a `name`, a `kind` that is `node`, `app` or `browser`, and
-`strong` as `true`, `false` or not at all. What is missing or of another type is not guessed. The rules are in
+key gives, a `jwk` that is a point on the curve, a `name`, a `kind` that is `node`, `app`, `browser` or `vault`, and
+`strong` as `true`, `false` or not at all (never `true` for a `vault`). What is missing or of another type is not guessed. The rules are in
 `packages/core/src/payload.ts`, `hub/envelope/payload.go` and `Payload.kt`; a change to one is a change to all
 three and to the vectors.
 
@@ -96,6 +96,7 @@ envelope's shape, its signature covers `aitrack-rec-v1.` + `payload`, and its pa
 | `device.enc` | `{enc}`: the signer's encryption key |
 | `key.grant` | `{project, key, to, box}`: the signer's content key of a project, for device `to` |
 | `result` | `{cmd, box}`: how the command with id `cmd` went |
+| `vault.roster`, `vault.change`, `vault.join` | [the vault](#the-vault) |
 | `status` | `{to, box}`: [how the signing computer was doing](#how-a-computer-is-doing) at `iat`, for device `to` |
 
 ## Boxes: for one device
@@ -114,6 +115,7 @@ receiver's encryption key, with this `info`, which is also the additional data:
 | a result `{ok, detail, code?}` | `aitrack-box-v1` | `result:<command jti>` |
 | [how a computer is doing](#how-a-computer-is-doing) | `aitrack-box-v1` | `status` |
 | a content key (32 bytes) | `aitrack-grant-v1` | `<project>\n<key id>` |
+| what is closed in [the vault](#the-vault) | `aitrack-vault-wrap-v1`, `aitrack-vault-release-v1` | [vault.md](vault.md#what-is-stored) |
 
 A box taken out of one message opens in no other: who sent it, to whom and what for are part of its key.
 
@@ -1192,6 +1194,20 @@ and nothing else: with anything in `args` it is `invalid`. The computer knows th
 - A computer refuses an action it does not know. So something new a command should do is a new action, not a
   new argument of an old one.
 
+## The vault
+
+Passwords that only phones open. It has a place of its own on the hub and belongs to no project. Why it is as it is, and what each field means: [vault.md](vault.md#what-is-stored). In short:
+
+- **Who is in it** says a chain of `vault.roster` records, each signed by a phone that the one before has (or once by the recovery kit). Neither the hub's list of devices nor a computer's trust list makes anybody a member.
+- **What happened** says a chain of `vault.change` records for each phone, signed by its *strong* key; each names the items it changes by the SHA-256 of their closed text.
+- **Every reader checks both chains itself**, in the same order and with the same words. A computer's key counts for nothing in them.
+- The four envelopes of the vault have just the fields they need: `{vault}` for `vault.unlock`, `vault.read` and `vault.remove`, and for `vault.release` [the answer to a request](vault.md#messages).
+- **Other names than the described ones are not passed over here**: they make it malformed.
+- **A device of the kind `vault`** is the vault's service on a Mac. It signs in, has a stream, sends and takes commands and reads of its vault what is open to chats. All else the hub refuses it with `403` ([the table](vault.md#the-device-kind-vault)). No computer or phone
+  puts it into its trust list.
+
+The examples that TypeScript, Go and Kotlin hold to, right and wrong ones: `protocol/vectors/vault.json` (made by `scripts/vault-vectors.ts`).
+
 ## HTTP API (prefix `/v1`)
 
 Sign-in gives a session token (12 hours); send it as `Authorization: Bearer <token>`. Keep one session and
@@ -1200,7 +1216,7 @@ once, 30 a minute, shared by all behind the same address), and a device's 21st s
 again only after a `401`; after a `429` wait. A computer that is refused a session asks for none for 5 seconds,
 whoever in the app wants one.
 
-The body of a request is one JSON value in UTF-8. The lists in it, `events` and `grants`, stand there once and hold
+The body of a request is one JSON value in UTF-8. The lists in it, `events`, `grants`, `rosters` and `bodies`, stand there once and hold
 only objects. Anything else is refused with `400`, and nothing of it is saved.
 
 What a computer could not send (a board, the manager's state, events, a key, or its look at the device list) goes
@@ -1213,7 +1229,7 @@ device taken out meanwhile gets none.
 | method and path | who | what |
 |-----------------|-----|------|
 | `GET /health` | anyone | `{ok, hub, version}` |
-| `POST /devices` | anyone (rate limited) | register `{name, kind: node\|app\|browser, jwk, enc, strong?, setupCode?}` (`enc`: its `device.enc` record). A name has at most 80 characters, the record 4 KB. With the setup code (first device only, a computer or a strong key; 409 for others, and the code stays valid): active owner. Otherwise pending until `pairUntil` (10 minutes); 429 when 5 from this address wait, or 20 in all; where a device of this hub is signed in from, only the 5 count. A network of IPv6 (/48) is one address. The body of this and the two below: at most 16 KB |
+| `POST /devices` | anyone (rate limited) | register `{name, kind: node\|app\|browser\|vault, jwk, enc, strong?, setupCode?}` (`enc`: its `device.enc` record). A name has at most 80 characters, the record 4 KB. With the setup code (first device only, a computer or a strong key; 409 for others, and the code stays valid): active owner. Otherwise pending until `pairUntil` (10 minutes); 429 when 5 from this address wait, or 20 in all; where a device of this hub is signed in from, only the 5 count. A network of IPv6 (/48) is one address. The body of this and the two below: at most 16 KB |
 | `POST /auth/challenge` | active device | `{kid}` → `{challenge}` (1 minute) |
 | `POST /auth/session` | active device | `{envelope}` of type `auth` for the hub's id with `{challenge}` → `{token, exp}` |
 | `DELETE /auth/session` | session | sign out: its streams end too |
@@ -1236,6 +1252,7 @@ device taken out meanwhile gets none.
 | `POST /commands/{jti}/result` | target | `{record}`: a `result` record, once |
 | `PUT /status` | session, of a computer | `{records}` (≤ 200): `status` records signed by the session's device, one for each device it trusts, each closed and at most 8 KB. They take the place of all it said before; one for a device that is not active is left out |
 | `GET /status` | session | `{records}`: what each computer said last to this device |
+| `/vaults`, `/vaults/{id}/…` | members, by the vault's roster | [the vault](vault.md#where-vaults-are). An older hub answers `404` |
 | `GET /stream?projects=a,b&after=a:12,b:40` | session | server-sent events (below) |
 
 ### Who is connected
@@ -1313,6 +1330,7 @@ Copies, up to a limit: the computers have the events, and write the documents an
 | documents of a project | 16, with 32 MB of revisions; past that the older revisions go, never the last one of a document. Of all but `plan`, 10 to 100 revisions in any case |
 | all projects together | 1 GB and 400,000 events; the project that takes the most gives first |
 | files that wait to be taken | a day; 50 and 64 MB of one device, 200 and 256 MB in all. Nothing makes room for a new one: the answer is `507` until some are taken |
+| [vaults](vault.md#where-vaults-are) | 20, and 3 made by one phone; of each 1,000 items and 32 MB, 20,000 changes, 500 rosters. Nothing makes room: the answer is `507`. An item that is replaced or deleted is deleted at once. Of a vault that was removed, the signature that removed it (the last 100) |
 | how computers are doing | the last `status` record of each computer for each device, 200 of one computer; in memory only |
 | a device at a time | 8 streams (the oldest ends for a new one), 64 MB of memory for its streams and the requests being answered (`429`; one request alone always passes), 16 MB of commands, 4,000 keys given. What is sent or read counts four times, which is about what the hub needs to check and save it; a stream counts 512 KB, and what waits for it |
 
@@ -1348,6 +1366,7 @@ hands it on to nobody.
 | `device` | `{kid, state, envelope}` approvals and revocations, for computers to check against their own trust |
 | `lease` | `{project, name, holder, until, epoch}` |
 | `status` | `{record}`: [how another computer is doing](#how-a-computer-is-doing), closed for this one. Only to computers |
+| `vault` | `{vault, roster, seq, kit?}`: something is new in [a vault](#the-vault); only to its members |
 | `project` | `{project, state: "removed"}`: it is not on the hub any more. A phone reads the list again; a computer that still has it open makes it anew |
 
 A slow client misses nothing. Events and commands do not wait in the hub's memory: a stream knows how far it is, and

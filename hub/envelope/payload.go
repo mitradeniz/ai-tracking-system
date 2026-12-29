@@ -138,7 +138,8 @@ func halfCharacter(raw []byte) bool {
 	return false
 }
 
-var kinds = map[string]bool{"node": true, "app": true, "browser": true}
+// "vault" is the vault's service on a Mac (docs/cloud/vault.md): no computer and no phone.
+var kinds = map[string]bool{"node": true, "app": true, "browser": true, "vault": true}
 
 // fits tells whether an approval, a revocation or the removal of a project has all it takes, of the right kind: what is missing is not guessed.
 func fits(typ string, body map[string]any) bool {
@@ -155,12 +156,15 @@ func fits(typ string, body map[string]any) bool {
 		_, named := d["name"].(string)
 		kind, _ := d["kind"].(string)
 		if strong, said := d["strong"]; said {
-			if _, ok := strong.(bool); !ok {
+			// A strong key may change devices, whatever its kind: a vault's service never has one.
+			if b, ok := strong.(bool); !ok || (b && kind == "vault") {
 				return false
 			}
 		}
 		id, err := DeviceID(jwkIn(d["jwk"]))
 		return err == nil && id == kid && named && kinds[kind]
+	case TypeVaultRelease, TypeVaultUnlock, TypeVaultRead, TypeVaultRemove:
+		return vaultFits(typ, body)
 	}
 	return true
 }

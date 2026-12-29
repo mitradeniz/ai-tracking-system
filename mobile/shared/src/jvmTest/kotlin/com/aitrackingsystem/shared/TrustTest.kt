@@ -183,6 +183,17 @@ class TrustTest {
     }
 
     @Test
+    fun aVaultsServiceIsNotTrusted() {
+        val trust = paired()
+        // Nor one of a kind that a newer version made up; whoever stands behind them in the list is heard all the same.
+        trust.sync(listOf(listed(mac), listed(tablet, mac.approves(tablet, now - 900, "vault")), listed(stranger, mac.approves(stranger, now - 900, "something new")), listed(macbook, mac.approves(macbook, now - 800, "node"))), now)
+        assertEquals(setOf("Mac mini", "MacBook"), trust.names())
+        trust.hears(tablet.approves(stranger, now - 700), tablet.revokes(mac, now - 600))
+        assertEquals(setOf("Mac mini", "MacBook"), trust.names())
+        assertNull(trust.addByCode(listOf(listed(tablet, kind = "vault")), tablet.code, now))
+    }
+
+    @Test
     fun aPhoneIsNotTakenForTheComputerWhoseCodeIsTyped() {
         val trust = PhoneTrust(prefs, me.sealer)
         assertNull(trust.addByCode(listOf(listed(tablet, kind = "app")), tablet.code, now))

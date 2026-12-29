@@ -24,6 +24,11 @@ targetRules = ["generic-api-key", "jwk-private-key"]
 paths = ['''^protocol/vectors/(?:seal|envelope)\.json$''']
 
 [[allowlists]]
+description = "The vault's test vectors: keys, passwords and closed items that scripts/vault-vectors.ts made up for them. They open nothing else; the file's first line says so."
+targetRules = ["generic-api-key", "jwk-private-key"]
+paths = ['''^protocol/vectors/vault\.json$''']
+
+[[allowlists]]
 description = "The control token the tests start their own server with: the digits and letters in a row."
 targetRules = ["generic-api-key"]
 condition = "AND"

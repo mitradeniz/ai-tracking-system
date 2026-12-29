@@ -59,12 +59,16 @@ private val PROJECT = Regex("^[a-z0-9][a-z0-9-]{0,63}$")
 internal fun isProjectId(s: String): Boolean = PROJECT.matches(s)
 
 private val JTI = Regex("^[A-Za-z0-9_-]{16,64}$")
-private val TYPES = setOf("command", "device.trust", "device.revoke", "project.remove", "auth")
-private val KINDS = setOf("node", "app", "browser")
+private val TYPES = setOf("command", "device.trust", "device.revoke", "project.remove", "auth", "vault.release", "vault.unlock", "vault.read", "vault.remove")
+private val KINDS = setOf("node", "app", "browser", "vault")
+
+internal fun isDeviceId(s: String?): Boolean = s != null && KID.matches(s)
 
 internal fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
 internal fun JsonObject.number(name: String): Long? = (this[name] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
+
+internal fun JsonObject.isTrue(name: String): Boolean = (this[name] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
 
 /** Opens and closes with the phone's own keys. Nothing here throws on bad input: it gives null. */
 class Sealer(private val crypto: DeviceCrypto, val kid: String) {
@@ -79,7 +83,7 @@ class Sealer(private val crypto: DeviceCrypto, val kid: String) {
     }
 
     /** An envelope's shape, or a record's; nothing about its signature. */
-    private fun shaped(e: Envelope): Boolean =
+    internal fun shaped(e: Envelope): Boolean =
         e.v == 1 && e.alg == "ES256" && KID.matches(e.kid) && e.payload.isNotEmpty() && e.payload.length <= Protocol.MAX_PAYLOAD_CHARS && e.sig.length == 86 && listOf(e.payload, e.sig).all { t -> runCatching { Base64Url.decode(t) }.isSuccess }
 
     /** The payload, read without checking the signature: to put envelopes in order, never to act on one. */
@@ -96,9 +100,11 @@ class Sealer(private val crypto: DeviceCrypto, val kid: String) {
                 val strong = d["strong"]
                 val jwk = d["jwk"] as? JsonObject ?: return false
                 (strong == null || strong is JsonPrimitive && !strong.isString && strong.booleanOrNull != null) && d.text("name") != null && d.text("kind") in KINDS &&
+                    // A vault's service has no key that asks for a person, and changes no devices.
+                    !(d.text("kind") == "vault" && d.isTrue("strong")) &&
                     d.text("kid") == runCatching { deviceId(Jwk(jwk.text("kty")!!, jwk.text("crv")!!, jwk.text("x")!!, jwk.text("y")!!)) }.getOrNull()
             }
-            else -> true
+            else -> isVaultBody(p.text("typ"), body)
         }
     }
 
@@ -143,10 +149,18 @@ class Sealer(private val crypto: DeviceCrypto, val kid: String) {
 
     private fun boxInfo(context: String, purpose: String, from: String, to: String, epk: Jwk) = listOf(context, purpose, from, to, epk.x, epk.y).joinToString("\n")
 
-    private fun openBox(context: String, purpose: String, from: String, box: Box): ByteArray? = try {
-        val info = boxInfo(context, purpose, from, kid, box.epk)
+    /** "to" and "agree": whose box it is, and the ECDH with that key; the phone's own, or one of its vault keys (Vault.kt). */
+    internal fun openBox(context: String, purpose: String, from: String, box: Box, to: String = kid, agree: (ByteArray) -> ByteArray = crypto::agree): ByteArray? = try {
+        val info = boxInfo(context, purpose, from, to, box.epk)
         val nonce = Base64Url.decode(box.n)
-        if (nonce.size != 12) null else crypto.aesGcmOpen(Hkdf.key(crypto.agree(x963Of(box.epk)), info), nonce, info.encodeToByteArray(), Base64Url.decode(box.c))
+        if (nonce.size != 12) null else crypto.aesGcmOpen(Hkdf.key(agree(x963Of(box.epk)), info), nonce, info.encodeToByteArray(), Base64Url.decode(box.c))
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Content closed with AES-256-GCM under a header that says what it is. */
+    internal fun openClosed(key: ByteArray, n: String, header: String, c: String): ByteArray? = try {
+        crypto.aesGcmOpen(key, Base64Url.decode(n), header.encodeToByteArray(), Base64Url.decode(c))
     } catch (e: Exception) {
         null
     }

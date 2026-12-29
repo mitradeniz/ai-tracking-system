@@ -187,6 +187,40 @@
       }
     },
     {
+      "name": "approval of a vault's service",
+      "aud": "*",
+      "types": [
+        "device.trust"
+      ],
+      "envelope": {
+        "v": 1,
+        "alg": "ES256",
+        "kid": "d_-sxyiIdb8qMCLU2KbNMK4A",
+        "payload": "eyJ0eXAiOiJkZXZpY2UudHJ1c3QiLCJqdGkiOiJ2YXVsdGFwcHJvdmFsMDAwMDAwMSIsImlhdCI6MTgwMDAwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwMDAwLCJhdWQiOiIqIiwiYm9keSI6eyJkZXZpY2UiOnsia2lkIjoiZF9LY1VTVmMzWlFLaTBqUjdFWEprbmlsIiwibmFtZSI6IlZhdWx0IG9uIHRoZSBNYWMiLCJraW5kIjoidmF1bHQiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiI2VC1XNTZPRzVoNURoLWRxaXdSaXpVcU5wYjU1d0hwSzZnelQ3YmxXVnNZIiwieSI6IksyVWVnQWNIMFZHQ0dRVENITFB0Zkc4cDVDX3dLcXdILVZDN3JNSHlYX1UifX19fQ",
+        "sig": "lSRyr8S9Zwx1d7HxOVK4jyEE2SPEu1-QnN9YfgL7yCjZWTcMN2ZNMHu1qSMiPLQr3w9iuyyCvBXgmPDvAv8rtQ"
+      },
+      "payload": {
+        "typ": "device.trust",
+        "jti": "vaultapproval0000001",
+        "iat": 1800000000000,
+        "exp": 1800000060000,
+        "aud": "*",
+        "body": {
+          "device": {
+            "kid": "d_KcUSVc3ZQKi0jR7EXJknil",
+            "name": "Vault on the Mac",
+            "kind": "vault",
+            "jwk": {
+              "kty": "EC",
+              "crv": "P-256",
+              "x": "6T-W56OG5h5Dh-dqiwRizUqNpb55wHpK6gzT7blWVsY",
+              "y": "K2UegAcH0VGCGQTCHLPtfG8p5C_wKqwH-VC7rMHyX_U"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "revocation",
       "aud": "*",
       "types": [
@@ -1157,6 +1191,21 @@
         "kid": "d_-sxyiIdb8qMCLU2KbNMK4A",
         "payload": "eyJ0eXAiOiJkZXZpY2UudHJ1c3QiLCJqdGkiOiJ2ZWN0b3ItdHJ1c3QtMDAwMDEiLCJpYXQiOjE4MDAwMDAwMDAwMDAsImV4cCI6MTgwMDAwMDA2MDAwMCwiYXVkIjoiKiIsImJvZHkiOnsiZGV2aWNlIjp7ImtpZCI6ImRfS2NVU1ZjM1pRS2kwalI3RVhKa25pbCIsIm5hbWUiOiJUYWJsZXQg8J-TsSIsImtpbmQiOiJOT0RFIiwiandrIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0yNTYiLCJ4IjoiNlQtVzU2T0c1aDVEaC1kcWl3Uml6VXFOcGI1NXdIcEs2Z3pUN2JsV1ZzWSIsInkiOiJLMlVlZ0FjSDBWR0NHUVRDSExQdGZHOHA1Q193S3F3SC1WQzdyTUh5WF9VIn19fX0",
         "sig": "Fm5m_BgSB50yggoUFQFR2lPXn19XNWLlNWgRXCmYurXVtJIx7aEzP-g-HvZICVaG2oiGJr8wn1jUN7Km9kN6ew"
+      },
+      "error": "malformed payload"
+    },
+    {
+      "name": "approval of a vault's service that may change devices",
+      "aud": "*",
+      "types": [
+        "device.trust"
+      ],
+      "envelope": {
+        "v": 1,
+        "alg": "ES256",
+        "kid": "d_-sxyiIdb8qMCLU2KbNMK4A",
+        "payload": "eyJ0eXAiOiJkZXZpY2UudHJ1c3QiLCJqdGkiOiJ2YXVsdGFwcHJvdmFsMDAwMDAwMiIsImlhdCI6MTgwMDAwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwMDAwLCJhdWQiOiIqIiwiYm9keSI6eyJkZXZpY2UiOnsia2lkIjoiZF9LY1VTVmMzWlFLaTBqUjdFWEprbmlsIiwibmFtZSI6IlZhdWx0IG9uIHRoZSBNYWMiLCJraW5kIjoidmF1bHQiLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiI2VC1XNTZPRzVoNURoLWRxaXdSaXpVcU5wYjU1d0hwSzZnelQ3YmxXVnNZIiwieSI6IksyVWVnQWNIMFZHQ0dRVENITFB0Zkc4cDVDX3dLcXdILVZDN3JNSHlYX1UifSwic3Ryb25nIjp0cnVlfX19",
+        "sig": "OWBmjrZ0MsQq06iCdJSTcd1uN5KHA6nkk2z0PBHo5LYOmYbAwc4_YUjaV57ET1MuuuUI8Q50TCXFPY0AqCaMiw"
       },
       "error": "malformed payload"
     },
