@@ -279,6 +279,9 @@ export interface RunnerState {
     extraDirs?: string;
     /** The Terminal window of a finished task closes at the end of its turn (the chat's next task opens a new one). */
     closeDone?: boolean;
+    /** Its chats run as a macOS user of their own; whether that user is set up on this computer. */
+    chatsUser?: boolean;
+    chatsUserHere?: boolean;
     /** Tasks put first for automatic dispatch, in order (none started yet). */
     firstUp?: string[];
     /** How new chats start: the person's template for this project, and the one for all projects. */
@@ -880,6 +883,7 @@ export const api = {
   runners: (key: string) => request<RunnerState>("GET", `/api/projects/${enc(key)}/runners`),
   saveRunnerProject: (key: string, patch: { autoDispatch?: boolean; maxConcurrent?: number; saving?: boolean; extraDirs?: string; closeDone?: boolean }) =>
     request<RunnerState["settings"]>("POST", `/api/projects/${enc(key)}/runners`, patch),
+  setChatsUser: (key: string, on: boolean) => request<RunnerState["settings"]>("POST", `/api/projects/${enc(key)}/chats-user`, { on }),
   removeFacts: (key: string, texts: string[] | "all") =>
     request<{ facts: NonNullable<RunnerState["facts"]> }>("POST", `/api/projects/${enc(key)}/facts/remove`, texts === "all" ? { all: true } : { texts }),
   saveRunner: (key: string, agent: string, runner: Partial<ChatRunner>) =>

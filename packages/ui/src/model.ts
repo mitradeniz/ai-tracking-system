@@ -535,6 +535,17 @@ export function localError(message: string, t: T): string {
   if (m) return t("err_codeFolderMissing", { path: m[1]! });
   m = /^This chat's working folder was not found: (.+)\. Choose another one/.exec(message);
   if (m) return t("err_workdirMissing", { path: m[1]! });
+  // The chats' own macOS user (docs/chats-user.md).
+  if (message.startsWith("The chats' own macOS user is not set up")) return t("err_ownNotSetUp");
+  if (message.startsWith("The chats' own macOS user does not answer") || message.startsWith("The chats' own macOS user is not one of its own")) return t("err_ownNoAnswer");
+  m = /^The chats' own macOS user cannot (?:open|write in) (.+)\. Choose a folder/.exec(message);
+  if (m) return t("err_ownFolder", { path: m[1]! });
+  m = /^The repository in (.+) belongs to you, not to the chats' own macOS user/.exec(message);
+  if (m) return t("err_ownRepository", { path: m[1]! });
+  m = /^(.+) was not found for the chats' own macOS user/.exec(message);
+  if (m) return t("err_ownProgram", { name: m[1]! });
+  if (message.startsWith("DeepSeek Harness cannot run as the chats' own")) return t("err_ownDeepseek");
+  if (message.startsWith("A chat of this project works, or its Terminal window is open")) return t("err_ownBusy");
   m = /^(.+) was not found \(([^)]+)\)\. Install it/.exec(message);
   if (m) {
     const how = INSTALL[m[2]!];

@@ -113,8 +113,8 @@ screen controls everything you can do. Three ways:
    password, and permissions you give there. Not planned.
 3. Another Mac for such chats. Works today, with [several computers](cloud/README.md).
 
-A project with a chat that opens in Terminal can be switched; computer use in that window then does not work,
-and the app says so.
+A project with a chat that opens in Terminal can be switched; computer use does not work in that window then,
+and the window says so.
 
 ### Stopping
 
@@ -143,8 +143,8 @@ which works as root.
    `--dry-run` only shows the commands.
 2. **You** sign the programs in (above).
 3. For one project: clone it into `Projects` with `as-chats -- git clone …`, choose that folder for its
-   chats, and turn on *Chats run as a user of their own*. The app first tries whether the starter answers and the
-   folder opens, and says what is missing. It refuses while a chat of the project works.
+   chats, and turn on *Own user*. The app first tries whether the starter answers and the folder opens, and says what
+   is missing. It refuses while a chat of the project works, and a repository that belongs to you (cloned without `as-chats`).
 4. Try one small task. Then the next project.
 
 Only the app at this Mac changes this setting: not the manager, a chat, another computer or the phone.
@@ -191,12 +191,14 @@ the app; DeepSeek Harness (the app gives it its model in a file only you can rea
 
 ## State
 
-The two programs, the setup and the removal are there (`macos/chats-user`); the app does not use them yet.
+Built: the two programs, the setup and the removal (`macos/chats-user`), and the setting in the app (*Own user*, beside
+*Saving*; `packages/server/src/runners/chats-user.ts`). The switch shows only on a Mac where the setup was run.
 
 | Tried | How |
 |---|---|
 | Starting, input and output, exit codes, environment, stopping, windows | `packages/server/test/chats-user.test.ts`, both ends as one user |
 | **Two real users**: the person's files, keys and programs are closed to a chat; nobody but the person is served; stopping; `--end-all` | `bash scripts/trial/chats-user/run.sh`, in a Linux container (2026-12-29) |
+| The app with the example project: off, nothing changes; on, chats go through `as-chats`, are stopped there, and none starts as the person when that way is missing; off again, with the old conversations | `packages/server/test/chats-user-app.test.ts`, both ends as one user |
 | launchd makes the socket for its owner only, starts the service on demand and again after it was ended hard; a chat at work goes on | on a Mac, with a temporary service of the person's own user (2026-12-29) |
 | The access list of `Projects` with git | on a Mac, in a temporary folder |
 

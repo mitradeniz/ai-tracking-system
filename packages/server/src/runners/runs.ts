@@ -12,7 +12,8 @@ import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, atItsLimit, handsToManager, hel
 import type { Here } from "../cloud/here.ts";
 import type { Wish } from "../cloud/offers.ts";
 import { NotTakenError } from "../cloud/tasks.ts";
-import { chatTokenEnv, HttpError, type ProjectManager } from "../manager.ts";
+import { chatTokenEnv, HttpError, type ChatFiles, type ProjectManager } from "../manager.ts";
+import { ChatsUser, type ChatsLook } from "./chats-user.ts";
 import { agentPath, claudeHasAutoMode, codexHasProfiles, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
 import { NotAllowed, type ControlNote, type TerminalControl } from "./control.ts";
@@ -21,7 +22,7 @@ import { TerminalWindows, type LeftWindow, type LiveWindow } from "./windows.ts"
 import { NotNow, type ComputersOf, type TogetherState } from "./together.ts";
 import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
 import { codexRecordedReset, usageLimit, type UsageLimit } from "./limits.ts";
-import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ModelChoice, type ProviderId, type RunUsage } from "./providers.ts";
+import { buildInvocation, LOCK_OF, OutputParser, PROVIDER_INFO, writeInvocationFiles, type ChatRunner, type Invocation, type LockField, type ModelChoice, type ProviderId, type RunUsage, splitArgs } from "./providers.ts";
 import { gitCommonDir, gitRoot, gitWrites, withoutGit } from "../repo.ts";
 import { writePrivateAtomic } from "../store.ts";
 import { approves, fromTemplate, normalizeRunner, splitDirs, type Fact, type Later, type ProjectPatch, type ProjectRunners, type RunnerStore, type SessionUsage, type Unheard, type WithPerson } from "./store.ts";
@@ -54,6 +55,8 @@ export interface RunSummary {
   denials?: string[];
   /** It was opened in a Terminal window: the person answers it there, hooks tell the board. */
   inTerminal?: boolean;
+  /** It runs as the chats' own macOS user, and so does its conversation (chats-user.ts). */
+  chatsUser?: true;
 }
 
 /** What a run is doing now, as the manager is shown it. */
@@ -349,6 +352,9 @@ export type PublicRunners = Pick<ProjectRunners, "autoDispatch" | "maxConcurrent
   saving: boolean;
   /** The window of a finished task is closed at the end of its turn. */
   closeDone: boolean;
+  /** Its chats run as a macOS user of their own; whether that user is set up on this computer. */
+  chatsUser: boolean;
+  chatsUserHere: boolean;
   /** Tasks put first that no chat has started yet, in order: automatic dispatch gives these first. */
   firstUp: string[];
   /** The person's template for new chats of this project, and the one for all projects. */
@@ -665,6 +671,51 @@ export class RunManager extends EventEmitter {
     super();
     this.terminals = new TerminalWindows(path.join(dataDir, "runs", "terminal"));
     this.models = new ModelsSeen(path.join(dataDir, "models.json"));
+    this.chatsUser = new ChatsUser(dataDir);
+  }
+
+  /** Starts chats as a macOS user of their own, for the projects that have it on. */
+  chatsUser: ChatsUser;
+
+  /** What the chats of this project report with: a user of their own cannot open the person's data folder. */
+  private chatFiles(key: string): ChatFiles | undefined {
+    const { chats } = this.manager;
+    return chats && this.store.project(key).chatsUser ? this.chatsUser.files(chats) : chats;
+  }
+
+  /** The same for what a prompt names. */
+  private promptFiles(key: string): { tell: string; reportCommand: string | undefined } {
+    const files = this.store.project(key).chatsUser ? this.chatFiles(key) : undefined;
+    return files ? { tell: files.tell, reportCommand: this.manager.reportWith(files) } : { tell: tellFile(this.dataDir), reportCommand: this.manager.reportCommand };
+  }
+
+  /**
+   * The person has the chats of a project run as their own user, or no longer. Not while one works: it would lose its
+   * conversation. It is turned on only when that user is there and can use the folder of every chat.
+   */
+  async setChatsUser(key: string, on: boolean): Promise<PublicRunners> {
+    const ctx = this.manager.context(key);
+    const atWork = () => {
+      if ([...this.runs.values()].some((r) => r.key === key && r.state === "running") || this.terminals.list().some((w) => w.key === key && this.terminals.alive(w))) {
+        throw new HttpError(409, "A chat of this project works, or its Terminal window is open. Stop it first, then change this.");
+      }
+    };
+    atWork();
+    if (on) {
+      const chats = Object.entries(this.store.project(key).chats).filter(([, r]) => r.provider !== "manual");
+      const base = defaultWorkdir(ctx.filePath, ctx.project.settings.repoPath);
+      const folders = [...new Set(chats.length ? chats.map(([, r]) => r.workdir || base) : [base])];
+      const look = await this.chatsUser.look([], folders);
+      const wrong = folders.map((dir) => this.chatsUser.refuses(dir, look.folders[dir])).find((why) => why !== undefined);
+      if (wrong) throw new HttpError(409, wrong);
+      if (this.manager.chats) await this.chatsUser.writeFiles(this.manager.chats);
+      // One may have begun meanwhile.
+      atWork();
+    }
+    await this.store.setChatsUser(key, on);
+    this.emit("runners", { key });
+    this.scheduleAuto(key);
+    return { ...this.publicSettings(this.store.project(key)), firstUp: this.firstUp(key) };
   }
 
   private get runsDir(): string {
@@ -927,6 +978,8 @@ export class RunManager extends EventEmitter {
       manager: p.manager,
       saving: p.saving === true,
       closeDone: p.closeDone === true,
+      chatsUser: p.chatsUser === true,
+      chatsUserHere: this.chatsUser.here,
       ...(p.extraDirs && { extraDirs: p.extraDirs }),
       ...(p.newChat && { newChat: p.newChat }),
       ...(all && { newChatAll: all }),
@@ -1525,11 +1578,11 @@ export class RunManager extends EventEmitter {
         sessionPrompt = promptHash;
       }
     }
-    parts.push(runnerPreamble(taskId, runner, project.settings.language === "tr" ? "Turkish" : "English", tellFile(this.dataDir)));
+    parts.push(runnerPreamble(taskId, runner, project.settings.language === "tr" ? "Turkish" : "English", this.promptFiles(key).tell));
     // Saving mode: what other chats already checked, so this one does not check it again.
     const facts = settings.saving === true ? this.store.facts(key) : [];
     if (facts.length) parts.push(factsBlock(facts));
-    parts.push(renderTaskPrompt(project, taskId, { serverUrl: this.manager.serverUrl, reportCommand: this.manager.reportCommand, agentId: agent }));
+    parts.push(renderTaskPrompt(project, taskId, { serverUrl: this.manager.serverUrl, reportCommand: this.promptFiles(key).reportCommand, agentId: agent }));
     // The chat stopped this task until other tasks were done; they are, so it picks up where it stopped.
     if (view.resumes?.length) {
       const done = view.resumes.map((id) => {
@@ -1652,7 +1705,9 @@ export class RunManager extends EventEmitter {
     const task = taskId ?? (holding.length === 1 ? holding[0] : last?.task) ?? holding[0];
     if (!task) throw new HttpError(409, "This chat holds no task to reply about.");
     this.manager.refuseElsewhere(key, task);
-    const sameTask = last?.task === task && last.sessionId ? last.sessionId : undefined;
+    // Each user has conversations of its own: one from before the setting changed is not there.
+    const sameUser = (last?.chatsUser === true) === (this.store.project(key).chatsUser === true);
+    const sameTask = last?.task === task && sameUser && last.sessionId ? last.sessionId : undefined;
     // Saving mode: the task's own conversation; otherwise the chat's one conversation.
     const ownSession = this.store.project(key).saving === true || runner.session === "perTask";
     const lost = this.notHeard(key, task, agentId);
@@ -1751,6 +1806,9 @@ export class RunManager extends EventEmitter {
       );
     }
     const provider = runner.provider as ProviderId;
+    const ownUser = this.store.project(key).chatsUser === true;
+    const files = this.chatFiles(key);
+    if (ownUser && provider === "deepseek") throw new HttpError(400, "DeepSeek Harness cannot run as the chats' own macOS user yet. Choose another CLI for this chat, or turn the setting off for this project.");
     // A chat that opens in a Terminal window: an interactive session the person answers.
     const terminal = provider === "claude" && runner.terminal === true;
     if (terminal && this.terminalPlatform !== "darwin") {
@@ -1763,14 +1821,14 @@ export class RunManager extends EventEmitter {
     // unaware of the other (two copies of the chat, both working on the same branch). A message goes
     // into the open window; one for another conversation ends it first.
     const liveWindow = terminal ? await this.windowFor(key, agent, resume, kind) : undefined;
-    const interactive = terminal ? { interactive: true, ...(this.manager.chats && { settings: trackerHookSettings(this.manager.serverUrl, this.manager.chats) }) } : {};
+    const interactive = terminal ? { interactive: true, ...(files && { settings: trackerHookSettings(this.manager.serverUrl, files) }) } : {};
     let invocation: Invocation;
     const newSessionId = randomUUID();
     // The plan's repository, when the chat works elsewhere: the plan and its docs live there.
     const plan = planFolder(ctx.filePath);
     // DeepSeek's sandbox would let the chat write in that repository's .git too: it gets the folders beside it.
     const addDirs = plan === workdir || !isDir(plan) ? [] : provider === "deepseek" ? withoutGit(plan) : [plan];
-    if (provider === "claude") {
+    if (provider === "claude" && !ownUser) {
       const memory = claudeMemoryDir(workdir);
       if (isDir(memory)) addDirs.push(memory);
     }
@@ -1781,6 +1839,18 @@ export class RunManager extends EventEmitter {
         if (isDir(dir) && !addDirs.includes(dir) && dir !== workdir) addDirs.push(dir);
       }
     }
+    // The chats' own user: asked now, as what it has may have changed, and refused rather than started as the person.
+    const wantedBinary = runner.binary || PROVIDER_INFO[provider].bin || splitArgs(runner.command ?? "")[0];
+    let own: ChatsLook | undefined;
+    const leftOut: string[] = [];
+    if (ownUser) {
+      own = await this.chatsUser.look(wantedBinary ? [wantedBinary] : [], [workdir, ...addDirs]);
+      const why = this.chatsUser.refuses(workdir, own.folders[workdir], runner.access !== "readonly");
+      if (why) throw new HttpError(409, why);
+      for (const dir of [...addDirs]) if (!own.folders[dir]) leftOut.push(...addDirs.splice(addDirs.indexOf(dir), 1));
+      if (this.manager.chats) await this.chatsUser.writeFiles(this.manager.chats);
+    }
+    const through = own ? this.chatsUser.through : [];
     // In a git worktree, commits write to the repository's shared .git folder, outside the working folder: the
     // sandboxes of DeepSeek and Codex let the chat write there only what is named, which is what a commit needs.
     const sandboxed = (provider === "deepseek" || provider === "codex") && runner.access === "edit";
@@ -1792,20 +1862,21 @@ export class RunManager extends EventEmitter {
       throw new HttpError(400, (e as Error).message);
     }
     const envPath = await agentPath();
-    const binary = await resolveBinary(provider, invocation.command, runner.binary, envPath);
+    const binary = own ? (own.programs[wantedBinary ?? ""] ?? null) : await resolveBinary(provider, invocation.command, runner.binary, envPath);
     if (!binary) {
       const name = PROVIDER_INFO[provider].name;
+      if (own) throw new HttpError(400, `${name} was not found for the chats' own macOS user (${wantedBinary ?? invocation.command}). Install it and sign in once as that user (docs/chats-user.md).`);
       throw new HttpError(400, `${name} was not found (${invocation.command}). Install it, sign in once in a terminal, or set the program path in the chat's run settings.`);
     }
     if (process.platform === "win32" && /\.(cmd|bat)$/i.test(binary)) {
       throw new HttpError(400, `Windows: point the program path to the .exe of ${PROVIDER_INFO[provider].name}; .cmd launchers are not supported.`);
     }
-    if (provider === "codex" && git && (await codexHasProfiles(binary, envPath))) {
+    if (provider === "codex" && git && (await codexHasProfiles(binary, envPath, through))) {
       invocation = buildInvocation({ runner, prompt, cwd: workdir, resume, newSessionId, addDirs, git });
     }
     // Claude Code's auto mode: a safety check approves routine steps and blocks risky ones.
     if (provider === "claude" && runner.access === "edit" && runner.autoPermissions !== false && !this.autoOff.has(binary)) {
-      if (await claudeHasAutoMode(binary, envPath)) {
+      if (await claudeHasAutoMode(binary, envPath, through)) {
         invocation = buildInvocation({ runner, prompt, cwd: workdir, resume, newSessionId, addDirs, autoMode: true, ...interactive });
       }
     }
@@ -1851,6 +1922,7 @@ export class RunManager extends EventEmitter {
       ...(input.extra && { extra: input.extra }),
       limitKey: limitKeyOf(runner),
       ...(input.told && { begun: "no" as const }),
+      ...(own && { chatsUser: true as const }),
     };
     // The first run on a CLI after its window reset starts a new 5-hour window.
     const windowStart = this.windows.get(run.limitKey);
@@ -1870,6 +1942,7 @@ export class RunManager extends EventEmitter {
     const name = PROVIDER_INFO[provider].name;
     this.append(run, `▶ ${name} · ${kind === "reply" ? "reply" : `task ${task}`} · ${workdir}`);
     this.append(run, `  ${path.basename(binary)} ${invocation.args.map((a) => (a.trimStart() === prompt ? "<prompt>" : a.length > 80 ? `${a.slice(0, 77)}…` : a)).join(" ")}`);
+    if (own) this.append(run, `  as the macOS user ${own.user}${leftOut.length ? `, which cannot open: ${leftOut.join(", ")}` : ""}`);
     if (invocation.permissionMode === "auto") this.append(run, "  permissions: auto mode (Claude Code approves routine steps itself and blocks risky ones)");
 
     // On the disk before the task is marked: when the app's process ends from here on, also before the program starts,
@@ -1892,7 +1965,7 @@ export class RunManager extends EventEmitter {
       await this.store.setSession(key, agent, invocation.sessionId);
     }
     // In a Terminal window its hooks say when the chat took the text. Until then it is kept: the window may end before.
-    const hears = invocation.interactive === true && this.manager.chats !== undefined;
+    const hears = invocation.interactive === true && files !== undefined;
     readPrompt(run.sessionId, hears);
     if (hears) {
       const { lost } = input;
@@ -1909,8 +1982,8 @@ export class RunManager extends EventEmitter {
       FORCE_COLOR: "0",
       TERM: process.env.TERM && process.env.TERM !== "dumb" ? process.env.TERM : "xterm-256color",
       AITRACK_SERVER: this.manager.serverUrl,
-      ...(this.manager.chats && { AITRACK_CHAT_KEY_FILE: this.manager.chats.keyFile }),
-      ...chatTokenEnv(this.manager.chats, key, agent),
+      ...(files && { AITRACK_CHAT_KEY_FILE: files.keyFile }),
+      ...chatTokenEnv(files, key, agent),
       AITRACK_PROJECT: ctxProject,
       AITRACK_CHAT: agent,
       AITRACK_TASK: task,
@@ -1924,7 +1997,7 @@ export class RunManager extends EventEmitter {
 
     if (invocation.interactive) {
       if (liveWindow) await this.writeToWindow(run, liveWindow, prompt);
-      else await this.handToTerminal(run, invocation, { binary, prompt, path: env.PATH ?? envPath, app: terminalAppName(runner.terminalApp), project: ctxProject, dirs: addDirs, model: runner.model });
+      else await this.handToTerminal(run, invocation, { binary, prompt, path: env.PATH ?? envPath, app: terminalAppName(runner.terminalApp), project: ctxProject, dirs: addDirs, model: runner.model, files, ...(own && { through, home: own.home }) });
       return this.summary(run);
     }
 
@@ -1934,7 +2007,8 @@ export class RunManager extends EventEmitter {
     let child: ChildProcess;
     try {
       writeInvocationFiles(invocation);
-      child = spawn(binary, invocation.args, {
+      const [program, ...args] = [...through, binary, ...invocation.args];
+      child = spawn(program!, args, {
         cwd: workdir,
         env,
         stdio: ["pipe", "pipe", "pipe"],
@@ -2060,7 +2134,7 @@ export class RunManager extends EventEmitter {
   private async handToTerminal(
     run: Run,
     invocation: Invocation,
-    input: { binary: string; prompt: string; path: string; app: string; project: string; dirs: string[]; model?: string },
+    input: { binary: string; prompt: string; path: string; app: string; project: string; dirs: string[]; model?: string; files?: ChatFiles; through?: string[]; home?: string },
   ): Promise<void> {
     const dir = this.terminals.dir;
     const promptFile = path.join(dir, `${run.id}.prompt`);
@@ -2080,15 +2154,16 @@ export class RunManager extends EventEmitter {
           args: invocation.args,
           promptFile,
           path: input.path,
-          env: { AITRACK_SERVER: this.manager.serverUrl, ...(this.manager.chats && { AITRACK_CHAT_KEY_FILE: this.manager.chats.keyFile }), ...chatTokenEnv(this.manager.chats, run.key, run.agent), AITRACK_PROJECT: input.project, AITRACK_CHAT: run.agent, AITRACK_TASK: run.task },
+          env: { AITRACK_SERVER: this.manager.serverUrl, ...(input.files && { AITRACK_CHAT_KEY_FILE: input.files.keyFile }), ...chatTokenEnv(input.files, run.key, run.agent), AITRACK_PROJECT: input.project, AITRACK_CHAT: run.agent, AITRACK_TASK: run.task },
           title: `${run.agent} · task ${run.task}`,
           pidFile: run.pidFile,
           relay: { script: relay, ctl: this.terminals.ctl(run.id) },
+          ...(input.through && { through: input.through }),
         }),
         { mode: 0o700 },
       );
       // Known before it opens: a message that comes while Terminal starts it goes to this window.
-      opened = this.terminals.add({ run: run.id, key: run.key, agent: run.agent, task: run.task, sessionId: run.sessionId, workdir: run.workdir, dirs: input.dirs, openedAt: now(), app: input.app, ...(input.model && { asked: input.model }) });
+      opened = this.terminals.add({ run: run.id, key: run.key, agent: run.agent, task: run.task, sessionId: run.sessionId, workdir: run.workdir, dirs: input.dirs, openedAt: now(), app: input.app, ...(input.model && { asked: input.model }), ...(input.home && { home: input.home }) });
       opened.typed = { text: asMessage(input.prompt), at: Date.now(), run: run.id };
       // Not while Terminal still closes the window that ended a moment ago.
       const wait = this.windowGap();
@@ -3261,8 +3336,8 @@ export class RunManager extends EventEmitter {
       `Your last message reports on task ${names}. That is not what you were sent: what you are at work on is ${task} (“${view.task.title}”), and nothing was reported on it yet. ` +
       `If you have done it already, report on it now; if you have begun, go on where you stopped; otherwise do it now. This is the whole task:\n\n---\n\n` +
       [
-        runnerPreamble(task, this.store.chat(key, agent), project.settings.language === "tr" ? "Turkish" : "English", tellFile(this.dataDir)),
-        renderTaskPrompt(project, task, { serverUrl: this.manager.serverUrl, reportCommand: this.manager.reportCommand, agentId: agent }),
+        runnerPreamble(task, this.store.chat(key, agent), project.settings.language === "tr" ? "Turkish" : "English", this.promptFiles(key).tell),
+        renderTaskPrompt(project, task, { serverUrl: this.manager.serverUrl, reportCommand: this.promptFiles(key).reportCommand, agentId: agent }),
       ].join("\n\n---\n\n");
     const remind = async () => {
       const now = () => this.manager.context(key).board.byId.get(task);

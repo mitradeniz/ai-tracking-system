@@ -81,6 +81,13 @@ export interface ProjectPatch {
   closeDone?: boolean;
 }
 
+/** What is known of the conversations one macOS user has. */
+export interface OtherUser {
+  sessions: Record<string, { sessionId: string; sessionProvider?: string }>;
+  taskSessions?: Record<string, Record<string, string>>;
+  sessionPrompts?: Record<string, { session: string; hash: string }>;
+}
+
 export interface ProjectRunners {
   /** Give the next ready task to a chat as soon as it is free. */
   autoDispatch: boolean;
@@ -108,6 +115,10 @@ export interface ProjectRunners {
   facts?: Fact[];
   /** Folders every chat of the project may use besides its working folder, one absolute path per line. */
   extraDirs?: string;
+  /** Its chats run as a macOS user of their own (chats-user.ts). Only the person sets it, at this computer. */
+  chatsUser?: true;
+  /** The conversations of the user that is not in use now: each user has its own, and they come back with it. */
+  otherUser?: OtherUser;
   /**
    * Tasks put first (by the manager or the person): automatic dispatch gives these to a free chat
    * that can take them before any other ready task, in this order. A task leaves the list when it starts.
@@ -371,6 +382,21 @@ function terminalApp(value: string | undefined): string | undefined {
   return value;
 }
 
+/** Read back as written; what is no conversation's id is left out. */
+function readOtherUser(input: unknown): OtherUser | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  const o = input as Record<string, unknown>;
+  const entries = (v: unknown) => Object.entries(v && typeof v === "object" ? (v as Record<string, unknown>) : {}).map(([k, e]) => [k, (e && typeof e === "object" ? e : {}) as Record<string, unknown>] as const);
+  const id = (v: unknown): v is string => typeof v === "string" && isSessionId(v);
+  const sessions: OtherUser["sessions"] = byName();
+  for (const [chat, e] of entries(o.sessions)) if (id(e.sessionId)) sessions[chat] = { sessionId: e.sessionId, ...(typeof e.sessionProvider === "string" && { sessionProvider: e.sessionProvider }) };
+  const taskSessions: NonNullable<OtherUser["taskSessions"]> = byName();
+  for (const [chat, e] of entries(o.taskSessions)) taskSessions[chat] = byName(Object.fromEntries(Object.entries(e).filter((x): x is [string, string] => id(x[1]))));
+  const sessionPrompts: NonNullable<OtherUser["sessionPrompts"]> = byName();
+  for (const [chat, e] of entries(o.sessionPrompts)) if (id(e.session) && typeof e.hash === "string") sessionPrompts[chat] = { session: e.session, hash: e.hash };
+  return { sessions, ...(Object.keys(taskSessions).length && { taskSessions }), ...(Object.keys(sessionPrompts).length && { sessionPrompts }) };
+}
+
 function normalizeProject(input: unknown): ProjectRunners {
   const o = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   const chats: Record<string, ChatRunner> = byName();
@@ -410,6 +436,7 @@ function normalizeProject(input: unknown): ProjectRunners {
     const map = byName(Object.fromEntries(Object.entries(strings(v)).filter(([, id]) => isSessionId(id))));
     if (Object.keys(map).length) taskSessions[agent] = map;
   }
+  const otherUser = readOtherUser(o.otherUser);
   const sessionUsage: Record<string, SessionUsage> = byName();
   for (const [id, v] of Object.entries(o.sessionUsage && typeof o.sessionUsage === "object" ? (o.sessionUsage as Record<string, unknown>) : {})) {
     const u = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
@@ -441,6 +468,8 @@ function normalizeProject(input: unknown): ProjectRunners {
     ...(Object.keys(promptSeen).length && { promptSeen }),
     ...(o.saving === true && { saving: true }),
     ...(o.closeDone === true && { closeDone: true }),
+    ...(o.chatsUser === true && { chatsUser: true as const }),
+    ...(otherUser && { otherUser }),
     ...(Object.keys(taskSessions).length && { taskSessions }),
     ...(Object.keys(sessionUsage).length && { sessionUsage }),
     ...(facts.length && { facts }),
@@ -909,6 +938,30 @@ export class RunnerStore {
     }
     await this.save();
     return this.facts(key);
+  }
+
+  /** Whether the project's chats run as their own user. Each user's conversations are its own: they change places. */
+  async setChatsUser(key: string, on: boolean): Promise<void> {
+    const p = this.entry(key);
+    if ((p.chatsUser === true) === on) return;
+    const back = p.otherUser;
+    const sessions: OtherUser["sessions"] = byName();
+    for (const [id, chat] of Object.entries(p.chats)) {
+      if (chat.sessionId) sessions[id] = { sessionId: chat.sessionId, ...(chat.sessionProvider && { sessionProvider: chat.sessionProvider }) };
+      const { sessionId: _s, sessionProvider: _p, ...rest } = chat;
+      const was = back?.sessions[id];
+      // A chat that has another CLI by now cannot go on with it.
+      const fits = was && (!was.sessionProvider || was.sessionProvider === chat.provider);
+      p.chats[id] = { ...rest, ...(fits && (was as Pick<ChatRunner, "sessionId" | "sessionProvider">)) };
+    }
+    p.otherUser = { sessions, ...(p.taskSessions && { taskSessions: p.taskSessions }), ...(p.sessionPrompts && { sessionPrompts: p.sessionPrompts }) };
+    if (back?.taskSessions) p.taskSessions = back.taskSessions;
+    else delete p.taskSessions;
+    if (back?.sessionPrompts) p.sessionPrompts = back.sessionPrompts;
+    else delete p.sessionPrompts;
+    if (on) p.chatsUser = true;
+    else delete p.chatsUser;
+    await this.save();
   }
 
   async setSession(key: string, agentId: string, sessionId: string | undefined): Promise<void> {
