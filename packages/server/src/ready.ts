@@ -12,6 +12,7 @@ import type { ProjectManager } from "./manager.ts";
 import { PRIVATE_DIR } from "./private.ts";
 import { ask, program, remoteOf, type Programs } from "./project-info/github.ts";
 import { gitRoot } from "./repo.ts";
+import type { ChatsUser } from "./runners/chats-user.ts";
 import { agentPath, parseAgyModels, resolveBinary } from "./runners/env.ts";
 import { PROVIDER_INFO, type ChatRunner } from "./runners/providers.ts";
 import { defaultWorkdir } from "./runners/runs.ts";
@@ -77,7 +78,10 @@ const NO_RIGHT = /denied|not granted|authentication failed|invalid (?:username|c
  */
 async function mayPush(to: string, git: string, programs: Programs): Promise<YesNo> {
   if (!remoteOf(to)) return "no";
-  const at = await mkdtemp(path.join(programs.away, "push-"));
+  // The chats' own user makes one of its own: it cannot open the app's folder.
+  const made = programs.as && (await ask("/usr/bin/mktemp", ["-d"], "/", programs)).out.trim();
+  if (programs.as && !(made && path.isAbsolute(made))) return "unknown";
+  const at = made || (await mkdtemp(path.join(programs.away, "push-")));
   try {
     const own = (args: string[], more: Record<string, string> = {}) => ask(git, ["-c", "core.hooksPath=/dev/null", ...args], at, programs, { GIT_DIR: at, ...NO_QUESTIONS, ...more });
     const by = Object.fromEntries(["AUTHOR", "COMMITTER"].flatMap((who) => [[`GIT_${who}_NAME`, "check"], [`GIT_${who}_EMAIL`, "check@localhost"]]));
@@ -92,7 +96,8 @@ async function mayPush(to: string, git: string, programs: Programs): Promise<Yes
     if (said.ok) return "yes";
     return OFFLINE.test(said.err) ? "unknown" : NO_RIGHT.test(said.err) ? "no" : "unknown";
   } finally {
-    await rm(at, { recursive: true, force: true }).catch(() => undefined);
+    if (programs.as) await ask("/bin/rm", ["-rf", "--", at], "/", programs);
+    else await rm(at, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
@@ -102,7 +107,7 @@ async function signedIn(runner: ChatRunner, searchPath: string, programs: Progra
   const bin = PROVIDER_INFO[provider]?.bin;
   // The person's own command: only they know what it needs.
   if (!bin) return "unknown";
-  const file = await resolveBinary(provider, runner.binary || bin, runner.binary, searchPath);
+  const file = programs.as ? programs.as.look.programs[runner.binary || bin] : await resolveBinary(provider, runner.binary || bin, runner.binary, searchPath);
   if (!file) return "missing";
   const say = (...args: string[]) => ask(file, args, programs.away, { ...programs, path: searchPath }, NO_QUESTIONS);
   switch (provider) {
@@ -135,6 +140,8 @@ async function signedIn(runner: ChatRunner, searchPath: string, programs: Progra
 export interface ReadinessOptions {
   /** Where git and the chats' programs are looked for (tests). */
   path?: () => Promise<string>;
+  /** The macOS user of a project's chats, where they have one of their own: git and their programs are asked as that user. */
+  chatsUser?: (key: string) => ChatsUser | undefined;
 }
 
 /** Looks whether this computer is ready, once at a time for each project. */
@@ -174,11 +181,22 @@ export class Readiness {
     const away = path.join(this.dataDir, "ready");
     await mkdir(away, { recursive: true, mode: PRIVATE_DIR });
     const searchPath = await (this.options.path ?? agentPath)();
-    const programs: Programs = { path: searchPath, away, signal: AbortSignal.any([this.closing.signal, AbortSignal.timeout(MOST_MS)]), timeout: ONE_MS };
-
     const places = [...new Set(runners.length ? runners.map(([, r]) => r.workdir || base) : [base])];
+    let programs: Programs = { path: searchPath, away, signal: AbortSignal.any([this.closing.signal, AbortSignal.timeout(MOST_MS)]), timeout: ONE_MS };
+    const own = this.options.chatsUser?.(key);
+    if (own) {
+      const wanted = runners.flatMap(([, r]) => r.binary || PROVIDER_INFO[r.provider as keyof typeof PROVIDER_INFO]?.bin || []);
+      try {
+        programs = { ...programs, away: "/", as: { chats: own, look: await own.look([...new Set(["git", ...wanted])], places) } };
+      } catch (e) {
+        // Nobody else is asked in its place: what the person could do says nothing of these chats.
+        this.manager.emit("warning", e);
+        const folders = await Promise.all(places.map(async (p) => ({ lacks: (await isDir(p)) ? ("unknown" as const) : ("noFolder" as const) })));
+        return { folders, push: "unknown", chats: runners.map(([chat]) => ({ chat, signIn: "unknown" })), ...enoughRoom(await new Meter((await isDir(base)) ? base : this.dataDir).look()) };
+      }
+    }
     // A git that lies in the project itself is not started.
-    const git = await program("git", gitRoot(base) ?? base, searchPath);
+    const git = await program("git", gitRoot(base) ?? base, programs);
     // Chats that use the same program with the same account are asked about once.
     const asked = new Map<string, Promise<SignIn>>();
     const signIn = (r: ChatRunner) => {

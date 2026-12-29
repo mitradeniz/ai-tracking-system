@@ -129,7 +129,7 @@ export function runErrorText(run: ManagerRun, t: ReturnType<typeof useI18n>["t"]
     return t("look_stoppedRun");
   }
   if (run.stalled) return t("look_stalledRun");
-  return run.error;
+  return run.error && localError(run.error, t);
 }
 
 /** The last steps of a look that did not end well: what it was doing. */
