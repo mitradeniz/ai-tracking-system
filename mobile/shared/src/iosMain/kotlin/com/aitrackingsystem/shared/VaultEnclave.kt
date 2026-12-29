@@ -36,13 +36,16 @@ class EnclaveVaultKeys(private val key: EnclaveVault, private val words: suspend
         if (!key.make()) throw NoticeException(Say.KeyFailed)
     }
 
-    override suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray = asked(words(what), key::stop) { reason, cancel, done -> key.agree(peerX963, reason, cancel, done) }
+    override suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray = asked(what, words(what), key::stop) { reason, cancel, done -> key.agree(peerX963, reason, cancel, done) }
     override fun forget() = key.forget()
 }
 
-/** Waits for the system's dialog. Touch ID's has room for a few lines, and cuts by itself: all of it was read, or is this phone's own. */
-internal suspend fun asked(words: PersonWords, stop: () -> Unit, ask: (reason: String, cancel: String, done: (ByteArray?, SignTrouble?) -> Unit) -> Unit): ByteArray {
-    val reason = listOfNotNull(words.title, words.subtitle, words.lead).joinToString("\n")
+/**
+ * Waits for the system's dialog. Touch ID's has room for a few lines, and cuts by itself: all of it was read, or is this phone's own.
+ * iOS writes these lines into its log: of the vault it gets what is done, and not the name of the item, which the app's page shows.
+ */
+internal suspend fun asked(what: Confirm, words: PersonWords, stop: () -> Unit, ask: (reason: String, cancel: String, done: (ByteArray?, SignTrouble?) -> Unit) -> Unit): ByteArray {
+    val reason = if (what is Confirm.Vault) words.title else listOfNotNull(words.title, words.subtitle, words.lead).joinToString("\n")
     return suspendCancellableCoroutine { waiting ->
         waiting.invokeOnCancellation { stop() }
         ask(reason, words.cancel) { bytes, trouble ->

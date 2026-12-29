@@ -1,5 +1,6 @@
 package com.aitrackingsystem.app
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -226,9 +227,9 @@ fun ago(at: Long): String = if (LocalNow.current - at < 60_000) stringResource(R
 
 /** A screen that scrolls: with large type everything can be reached. */
 @Composable
-fun Scrolling(gap: Int = 16, center: Boolean = false, content: @Composable ColumnScope.() -> Unit) =
+fun Scrolling(gap: Int = 16, center: Boolean = false, at: ScrollState = rememberScrollState(), content: @Composable ColumnScope.() -> Unit) =
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().verticalScroll(at).padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(gap.dp), horizontalAlignment = if (center) Alignment.CenterHorizontally else Alignment.Start, content = content,
     )
 

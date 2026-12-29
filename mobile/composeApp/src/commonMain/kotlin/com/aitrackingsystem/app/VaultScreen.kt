@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -115,8 +116,11 @@ fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: 
     Box(Modifier.fillMaxSize().pointerInput(model) { awaitPointerEventScope { while (true) { awaitPointerEvent(PointerEventPass.Initial); model.touched() } } }) {
         // Each page from its top. Choosing a file locks the vault: what is asked for then stays as it was.
         val steady = v.fresh != null || v.found != null || pages.page == VaultPages.Page.Kit
-        key(pages.page, v.fresh != null, v.found != null, steady || v.open) {
-            Scrolling {
+        key(pages.page, v.fresh != null, v.found != null && v.fresh == null, steady || v.open) {
+            val at = rememberScrollState()
+            // It stands at the top, and the button that was pressed may be far below.
+            LaunchedEffect(v.problem) { if (v.problem != null) at.animateScrollTo(0) }
+            Scrolling(at = at) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     BackTo(stringResource(if (pages.page == VaultPages.Page.List && v.found == null) Res.string.back else Res.string.vault)) { up() }
                     if (v.open && v.fresh == null) PlainButton(stringResource(Res.string.vault_lock)) { model.lock() }

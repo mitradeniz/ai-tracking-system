@@ -64,7 +64,7 @@ class EnclavePersonKey(private val key: EnclaveKey, private val reader: Reader, 
         val all = words(what)
         if (!all.own && wasRead != all) show(what)
         wasRead = null
-        return asked(all, key::stop) { reason, cancel, done -> key.sign(data, reason, cancel, done) }
+        return asked(what, all, key::stop) { reason, cancel, done -> key.sign(data, reason, cancel, done) }
     }
 
     override fun forget() = key.forget()
