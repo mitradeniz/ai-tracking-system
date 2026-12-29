@@ -75,6 +75,23 @@ export function promptArgument(prompt: string): string {
 /** A text as one argument of a command line that is not read as an option. */
 export const asArgument = (text: string): string => (text.startsWith("-") ? ` ${text}` : text);
 
+/** The longest that each part of a window's title gets: the task's id stays in sight. */
+const TITLE_PROJECT = 32;
+const TITLE_TASK = 24;
+const TITLE_WORDS = 48;
+
+/**
+ * What a chat's window is called: "<project> · <task's id> <its title>". One plain line: nothing in it is a
+ * key, a sequence for the terminal, or turns the direction of the text.
+ */
+export function windowTitle(project: string, task: string, title: string): string {
+  const part = (text: string, most: number) => {
+    const letters = [...text.replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim()];
+    return letters.length > most ? `${letters.slice(0, most - 1).join("").trimEnd()}…` : letters.join("");
+  };
+  return `${part(project, TITLE_PROJECT)} · ${part(task, TITLE_TASK)} ${part(title, TITLE_WORDS)}`.trim();
+}
+
 export interface TerminalScript {
   /** Folder the session works in. */
   cwd: string;
@@ -178,10 +195,11 @@ function relayLines(relay: { script: string; ctl: string }, program: string, arg
  * when the CLI ends. Closing the window ends the CLI. In Terminal it learns which window is its own while
  * the CLI runs and keeps that in <ctl>.window ("id 123"). Once the CLI has ended it writes there whether that
  * window still stands ("open", "closed", "unknown"), and closes it (only a window of one tab, with nothing
- * running in it any more). <ctl>.stuck is there while Terminal takes nothing of what the CLI shows, and
+ * running in it any more). In Terminal the window's title is what the tracker writes to <ctl>.title, with the sign
+ * of the CLI's own title behind it (see Titles). <ctl>.stuck is there while Terminal takes nothing of what the CLI shows, and
  * <ctl>.left while a window whose session ended could not be closed.
  */
-export const RELAY = String.raw`import json, os, pty, select, signal, struct, subprocess, sys, termios, threading, time, tty, fcntl
+export const RELAY = String.raw`import json, os, pty, re, select, signal, struct, subprocess, sys, termios, threading, time, tty, fcntl
 
 # How long Terminal may take to answer once.
 ANSWER_S = 10
@@ -331,12 +349,77 @@ def leave_window(ctl, wid, name):
             pass
         os._exit(0)
 
+class Titles:
+    # Which project and task a window is on stands first in its title: the tracker writes it to <ctl>.title, anew for
+    # each task. The chat's program sets titles too, all the time. Of those only the sign in front is kept, behind
+    # ours (Claude Code: at work, or waiting); its words may be about a task long over. Only what goes to the window
+    # is changed, never the record. Without the file, and in another app than Terminal, nothing is.
+    SET = re.compile(rb"\x1b\][012];([^\x07\x18\x1a\x1b]*)(?:\x07|\x1b\\)")
+    # One that has begun and whose end has not been read yet. It waits for the rest, up to a length no title has.
+    BEGUN = re.compile(rb"\x1b(?:\](?:[012](?:;[^\x07\x18\x1a\x1b]{0,4096}\x1b?)?)?)?\Z")
+    # A sequence or a letter that has begun: nothing may be put in there.
+    INSIDE = re.compile(rb"(?:\x1b(?:[ -/]*|\[[0-?]*[ -/]*|[\]PX^_][^\x07\x18\x1a\x1b]*\x1b?)|[\xc0-\xf7]|[\xe0-\xf7][\x80-\xbf]|[\xf0-\xf7][\x80-\xbf]{2})\Z")
+
+    def __init__(self, ctl):
+        self.file = ctl + ".title"
+        self.on = os.environ.get("TERM_PROGRAM") == "Apple_Terminal" and os.isatty(1)
+        self.text, self.sign, self.was, self.next, self.due = "", "", None, 0, False
+        self.held = self.tail = b""
+
+    def look(self):
+        if not self.on or time.monotonic() < self.next:
+            return
+        self.next = time.monotonic() + 0.5
+        try:
+            now = os.stat(self.file)
+            now = (now.st_ino, now.st_mtime_ns)
+            if now == self.was:
+                return
+            with open(self.file, "rb") as f:
+                text = f.read(2000).decode("utf-8", "replace")
+        except OSError:
+            return
+        self.was = now
+        # Whatever is in the file: letters, never a key or a sequence.
+        self.text, self.due = "".join(c for c in text if c.isprintable())[:200], True
+
+    def line(self):
+        if not self.text:
+            return b""
+        self.due = False
+        return ("\x1b]0;%s\x07" % (self.text + (" · " + self.sign if self.sign else ""))).encode("utf-8", "replace")
+
+    def theirs(self, m):
+        first = m.group(1).decode("utf-8", "replace").split(" ")[0]
+        self.sign = first if 0 < len(first) <= 2 and first.isprintable() and not any(c.isalnum() for c in first) else ""
+        return self.line()
+
+    def through(self, data):
+        # What goes to the window of what the chat shows.
+        if not self.on:
+            return data
+        if self.text:
+            data = self.held + data
+            begun = self.BEGUN.search(data)
+            cut = begun.start() if begun else len(data)
+            data, self.held = self.SET.sub(self.theirs, data[:cut]), data[cut:]
+        self.tail = (self.tail + data)[-8192:]
+        return data
+
+    def new(self):
+        # A new title of ours, as soon as nothing is in the middle of a sequence.
+        return self.line() if self.due and not self.held and not self.INSIDE.search(self.tail) else b""
+
+    def rest(self):
+        data, self.held = self.held, b""
+        return data
+
 class Shown:
     # What the chat shows, on its way to the window. Terminal may stop taking it: the relay does not wait
     # for it then, so messages, keys and the end of the session still go through. All of it is in
     # <ctl>.screen already; what the window missed is made good by having the chat draw itself anew.
-    def __init__(self, ctl, redraw):
-        self.mark, self.redraw = ctl + ".stuck", redraw
+    def __init__(self, ctl, redraw, titles):
+        self.mark, self.redraw, self.titles = ctl + ".stuck", redraw, titles
         self.wait, self.missed, self.told, self.took = b"", False, False, time.monotonic()
         # Opened anew: "does not wait" would otherwise hold for the shell's terminal too.
         try:
@@ -363,7 +446,7 @@ class Shown:
         elif len(self.wait) + len(data) > SHOWN_MAX and self.stalled():
             # Goes on with the newest, from a line or a sequence that is whole, and out of one that was cut.
             starts = [i for i in (data.find(b"\n"), data.find(b"\x1b")) if i >= 0]
-            self.wait, self.missed, data = b"\x18\x1b\\\x1b[0m", True, data[min(starts):] if starts else b""
+            self.wait, self.missed, data = b"\x18\x1b\\\x1b[0m" + self.titles.line(), True, data[min(starts):] if starts else b""
         self.wait += data
         self.draw()
 
@@ -480,7 +563,12 @@ def main():
     typed = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
     keep = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
     screen = open(ctl + ".screen", "ab", buffering=0, opener=private)
-    shown = Shown(ctl, redraw)
+    titles = Titles(ctl)
+    shown = Shown(ctl, redraw, titles)
+    titles.look()
+    if titles.text:
+        # Terminal puts the folder the window was opened in before each title, which is not the chat's: in this window none.
+        shown.add(b"\x1b]7;\x07" + titles.new())
     sources = [typed] + ([0] if tty_in else [])
     pending = b""
     try:
@@ -493,6 +581,10 @@ def main():
             if shown.fd in writable and shown.wait:
                 shown.draw()
             shown.tell()
+            titles.look()
+            title = titles.new()
+            if title:
+                shown.add(title)
             if back and time.monotonic() - back[0] >= (0.4 if back[1] else DRAWN_S):
                 back.clear()
                 resize()
@@ -514,7 +606,9 @@ def main():
                 screen.write(data)
                 if back:
                     back[1] = True
-                shown.add(data)
+                data = titles.through(data)
+                if data:
+                    shown.add(data)
             if 0 in ready:
                 data = os.read(0, 4096)
                 if data:
@@ -534,6 +628,8 @@ def main():
                 except OSError:
                     pending = b""
     finally:
+        if titles.held:
+            shown.add(titles.rest())
         shown.finish()
         if saved is not None:
             try:

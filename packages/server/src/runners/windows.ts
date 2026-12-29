@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, openSync, readdirSync, readFileSync, renameSync, readSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { holdsMessage, inputLine, Screen, type InputLine } from "./inputline.ts";
 import { asMessage, LINE_KEYS, MENU_END, menuKeys, pasteKeys, pidAlive, readQuestion, redrawTty, sameFolder, screenText, ttyOfProcess, ttySize, type WindowQuestion, type WindowSize } from "./terminal.ts";
@@ -256,6 +256,18 @@ export class TerminalWindows {
     }
   }
 
+  /** What a window is called from now on. Its relay reads it; a window without one keeps the title it has. */
+  setTitle(run: string, title: string): void {
+    const file = this.file(run, "title");
+    try {
+      // At once: the relay never reads half of it.
+      writeFileSync(`${file}.new`, title, { mode: 0o600 });
+      renameSync(`${file}.new`, file);
+    } catch {
+      // Only the title: the window works without it.
+    }
+  }
+
   /** What it watches (a gate, a build it started), kept with the window so a restart knows it too. */
   setWatch(w: LiveWindow, watch?: { what: string; until: number }): void {
     w.watchWhat = watch?.what;
@@ -276,13 +288,13 @@ export class TerminalWindows {
     // launcher or prompt that never ran.
     const known = new Set(names.map((n) => n.slice(0, -5)));
     for (const name of all) {
-      const m = /^(r-[\w-]+)\.(pid|screen|exit|command|prompt|relay|in|window|stuck)$/.exec(name);
+      const m = /^(r-[\w-]+)\.(pid|screen|exit|command|prompt|relay|in|window|stuck|title)$/.exec(name);
       if (!m || known.has(m[1]!)) continue;
       const file = path.join(this.dir, name);
       try {
         const old = Date.now() - statSync(file).mtimeMs > 24 * 3600_000;
         // A launcher or prompt that never ran, and the relay files of a window long gone.
-        if ((m[2] === "command" || m[2] === "prompt" || m[2] === "relay" || m[2] === "in" || m[2] === "window") && !old) continue;
+        if ((m[2] === "command" || m[2] === "prompt" || m[2] === "relay" || m[2] === "in" || m[2] === "window" || m[2] === "title") && !old) continue;
         if (m[2] !== "command" && m[2] !== "prompt" && this.running(m[1]!)) continue;
         unlinkSync(file);
       } catch {
@@ -453,7 +465,7 @@ export class TerminalWindows {
   }
 
   cleanup(run: string): void {
-    for (const ext of ["json", "pid", "screen", "in", "relay", "exit", "window", "stuck", "command", "prompt"]) {
+    for (const ext of ["json", "pid", "screen", "in", "relay", "exit", "window", "stuck", "title", "command", "prompt"]) {
       try {
         unlinkSync(this.file(run, ext));
       } catch {

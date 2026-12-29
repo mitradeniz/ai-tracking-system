@@ -19,7 +19,7 @@ import { ManagerUser } from "./manager-user.ts";
 import { agentPath, claudeHasAutoMode, codexHasProfiles, resolveBinary, which } from "./env.ts";
 import { hookSnippets, idleNotice, trackerHookSettings, type HookSignal, type PermissionAsk } from "./hooks.ts";
 import { NotAllowed, type ControlNote, type TerminalControl } from "./control.ts";
-import { asMessage, asRemoteMessage, openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, shq, terminalAppName, terminalScript, ttyOfProcess, type ShownWindow, type WindowQuestion } from "./terminal.ts";
+import { asMessage, asRemoteMessage, openInTerminal, promptArgument, RELAY, relayPython, showTerminalWindow, shq, terminalAppName, terminalScript, ttyOfProcess, windowTitle, type ShownWindow, type WindowQuestion } from "./terminal.ts";
 import { TerminalWindows, type LeftWindow, type LiveWindow } from "./windows.ts";
 import { NotNow, type ComputersOf, type TogetherState } from "./together.ts";
 import { conversationFile, lastModel, ModelsSeen, size } from "./models.ts";
@@ -2233,6 +2233,7 @@ export class RunManager extends EventEmitter {
       // Known before it opens: a message that comes while Terminal starts it goes to this window.
       opened = this.terminals.add({ run: run.id, key: run.key, agent: run.agent, task: run.task, sessionId: run.sessionId, workdir: run.workdir, dirs: input.dirs, openedAt: now(), app: input.app, ...(input.model && { asked: input.model }), ...(input.home && { home: input.home }) });
       opened.typed = { text: asMessage(input.prompt), at: Date.now(), run: run.id };
+      this.nameWindow(opened);
       // Not while Terminal still closes the window that ended a moment ago.
       const wait = this.windowGap();
       if (wait > 0) {
@@ -2316,6 +2317,16 @@ export class RunManager extends EventEmitter {
     this.scheduleAuto(w.key);
   }
 
+  /** Says in a window's title which task of which project it is on. */
+  private nameWindow(w: LiveWindow): void {
+    try {
+      const { project, board } = this.manager.context(w.key);
+      this.terminals.setTitle(w.run, windowTitle(project.project.name, w.task, board.byId.get(w.task)?.task.title ?? ""));
+    } catch {
+      // The project is no longer open: the window keeps its title.
+    }
+  }
+
   /** Writes a message (a reply, or the next task) into the chat's open Terminal window. */
   private async writeToWindow(run: Run, w: LiveWindow, prompt: string): Promise<void> {
     const typedBefore = w.typed;
@@ -2358,6 +2369,7 @@ export class RunManager extends EventEmitter {
     }
     w.task = run.task;
     w.current = run.id;
+    this.nameWindow(w);
     this.setBusy(w, true);
     w.sentAt = Date.now();
     this.terminals.save(w);
