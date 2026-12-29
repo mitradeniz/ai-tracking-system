@@ -129,10 +129,10 @@ fun DevicesPanel(state: UiState, model: Phone) = Panel {
 
 @Composable
 private fun Device(d: DeviceView, present: Presence?, free: Boolean, model: Phone) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    val name = if (d.known) d.name else stringResource(Res.string.device_unknown)
+    val name = if (d.known) d.name else stringResource(if (d.vault) Res.string.device_vault else Res.string.device_unknown)
     Text(name, color = Look.current.colors.strong)
     if (present != null) PresenceLine(present)
-    Small(stringResource(if (!d.known) Res.string.device_unknown_text else if (d.computer) Res.string.device_computer else if (d.strong) Res.string.device_strong else Res.string.device_phone))
+    Small(stringResource(if (d.vault) Res.string.device_vault_text else if (!d.known) Res.string.device_unknown_text else if (d.computer) Res.string.device_computer else if (d.strong) Res.string.device_strong else Res.string.device_phone))
     Code(d.code, 15.sp)
     Sure(
         stringResource(Res.string.device_take_out), { lines(stringResource(if (d.computer) Res.string.device_take_out_computer else Res.string.device_take_out_text, name), alongText(d.along, d.stranded)) },

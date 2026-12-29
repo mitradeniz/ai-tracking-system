@@ -8,6 +8,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,9 +17,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import kotlin.concurrent.Volatile
 
 /**
@@ -29,12 +35,12 @@ import kotlin.concurrent.Volatile
  *
  * "day": the phone's everyday key, which brings things to the hub. "hubNow": the connection, null while the phone has none;
  * "hubUrl": what stands in the kit. "idle": how long it stays unlocked without a touch, "showing": how long a secret is shown,
- * "keeping": how long the words of a new kit stay without a touch, also behind the lock (ms).
+ * "keeping": how long the words of a new kit stay without a touch, also behind the lock, "patience": how long the service has to answer (ms).
  */
 class VaultModel(
     private val crypto: DeviceCrypto, private val day: Jwk, private val signer: VaultSigner, private val keys: VaultKeys, private val files: VaultFiles,
     private val hubNow: () -> Hub?, private val hubUrl: () -> String, private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val kits: VaultKits = VaultKits(crypto, Sealer(crypto, deviceId(day)), dispatcher), private val idle: Long = 120_000, private val showing: Long = 30_000, private val keeping: Long = 300_000, private val clock: () -> Long = ::nowMillis,
+    private val kits: VaultKits = VaultKits(crypto, Sealer(crypto, deviceId(day)), dispatcher), private val idle: Long = 120_000, private val showing: Long = 30_000, private val keeping: Long = 300_000, private val patience: Long = 20_000, private val clock: () -> Long = ::nowMillis,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val sealer = Sealer(crypto, deviceId(day))
@@ -73,6 +79,15 @@ class VaultModel(
     private var fade: Job? = null
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
+    /** What came for the vault, in its order. */
+    private val incoming = Channel<Envelope>(64, BufferOverflow.DROP_OLDEST)
+    private var asks = listOf<VaultQuestion>()
+    private var settled = listOf<String>()
+
+    /** When something came last from a device that is not the service. */
+    private var strange = 0L
+    private var expiry: Job? = null
+
     /** The look at the hub that goes on. Each of its steps is kept as it is done, so it can be broken off at any place. */
     @Volatile private var syncing: Job? = null
     private var again: Job? = null
@@ -89,6 +104,7 @@ class VaultModel(
                 load()
                 show()
             }
+            launch { for (e in incoming) turn.withLock { if (taken(e)) show() } }
             var tries = 0
             for (x in wake) {
                 scope.launch {
@@ -194,7 +210,7 @@ class VaultModel(
     private fun side(v: VaultVersion, u: Unlocked): VaultSide? {
         val b = body(v.ver) ?: return null
         val text = u.texts.getOrPut(v.ver) { u.keys[b.list.key]?.let { reader.title(book.newest.vault, b, it) }?.let(VaultText::of) ?: return null }
-        return VaultSide(v.ver, v.by, v.at, text, SecretKind.entries.mapNotNull { k -> b.parts.find { it.kind == k.word }?.let { k to it.id } }.toMap())
+        return VaultSide(v.ver, v.by, v.at, text, SecretKind.entries.mapNotNull { k -> b.parts.find { it.kind == k.word }?.let { k to it.id } }.toMap(), open = text.chats != null && cards(b).isNotEmpty())
     }
 
     /** Whether everybody who is in could open this part. */
@@ -219,8 +235,11 @@ class VaultModel(
         val outs = if (book.empty) emptyList() else book.newest.body.gone.map { it.kid }.filter { book.wasPhone(it) && it !in note.fine }
         val since = outs.mapNotNull { book.goneAt(it) }.maxOrNull()
         val last = book.changes.maxByOrNull { it.at }
+        overdue()
         _view.update { v ->
             v.copy(
+                service = service()?.let { m -> VaultService(m.kid, book.rosters.first { it.member(m.kid) != null }.at) }, code = if (book.empty) "" else reader.code(book.rosterRecords.first()),
+                asks = asks.map { asked(it, u) }, settled = settled.toSet(),
                 stage = stage, able = keys.able(), signer = signer.vaultJwk != null, signerUsed = (opened?.book ?: book.takeIf { !it.empty })?.let(::used) == true, unsure = note.sent != null && own() == null, soft = keys.soft, open = u != null, items = entries, count = counts.size,
                 phones = if (book.empty) emptyList() else phones(book), tried = if (book.empty) null else kitNow()?.tried,
                 waiting = note.waits.size, again = stale && note.waits.isNotEmpty(), unclosed = left.size - shut.size, needsKit = note.recovering && shut.isNotEmpty(), shut = entries.filter { e -> shut.any { it.item == e.item } },
@@ -255,7 +274,7 @@ class VaultModel(
     /** Does it, one after the other, and says what went wrong. Null: it was not done. */
     private suspend fun <T : Any> doing(work: suspend () -> T?): T? {
         touched()
-        _view.update { it.copy(problem = null) }
+        _view.update { it.copy(problem = null, said = null) }
         // A slow hub does not make the person wait: it is looked at again afterwards.
         val broken = syncing?.takeIf { it.isActive }?.also { it.cancel() }
         if (broken != null) look()
@@ -324,6 +343,7 @@ class VaultModel(
         sizes.clear()
         hubSays = VaultHub.Unreached
         stale = false
+        asks = emptyList()
         _view.update { it.copy(fresh = null) }
         true
     } ?: false
@@ -341,7 +361,9 @@ class VaultModel(
         opened = null
         hide?.cancel()
         watch?.cancel()
-        _view.update { it.copy(open = false, items = emptyList(), toChange = emptyList(), shown = null, found = null) }
+        // What is asked stays, without what the phone knows of the item.
+        fun closed(a: VaultAsk) = VaultAsk(a.question, if (a.state == AskState.Closed || a.state == AskState.Changed) a.state else AskState.Locked)
+        _view.update { it.copy(open = false, items = emptyList(), toChange = emptyList(), shown = null, found = null, said = null, asks = it.asks.map(::closed)) }
     }
 
     /** The person did something on its screens. */
@@ -490,6 +512,25 @@ class VaultModel(
     private fun title(item: String, u: Unlocked, text: VaultText) = writer.title(book.newest.vault, item, u.keys.getValue(book.newest.body.list.id), text.json())
     private fun cards(b: VaultItem) = b.card.filter { c -> book.newest.member(c.to)?.role == "service" }
 
+    /** What a service learns of an item that is open to chats, as it is from now on. Null: there is nothing to ask for. */
+    private fun card(item: String, to: VaultMember, text: VaultText, parts: List<VaultPart>): VaultCard? {
+        val rules = text.chats ?: return null
+        val part = parts.find { it.kind == SecretKind.Api.word } ?: return null
+        val said = buildJsonObject {
+            put("title", text.title)
+            if (text.account.isNotEmpty()) put("account", text.account)
+            put("part", part.id)
+        }
+        return writer.card(book.newest.vault, item, member().kid, to, JsonObject(said + rules.json()))
+    }
+
+    /** A chat asks by the title: it has to fit into a card, and no other item that is open has the same. */
+    private fun askable(item: String, title: String, u: Unlocked) {
+        if (!fitsCard(title)) throw NoticeException(Say.VaultTooLong)
+        fun plain(t: String) = t.trim().lowercase()
+        if (book.items.any { i -> i != item && book.counting(i).any { v -> side(v, u)?.let { it.open && plain(it.text.title) == plain(title) } == true } }) throw NoticeException(Say.VaultSameTitle)
+    }
+
     /** Adds an item, or changes one. True: it is kept on this phone. */
     suspend fun save(draft: VaultDraft): Boolean = doing {
         mayWrite()
@@ -513,8 +554,12 @@ class VaultModel(
         still(u)
         val wrote = was?.let { titleOf(it.ver, u) }
         val changed = if (draft.secrets.isNotEmpty() || wrote == null) now else wrote.changed
-        val text = VaultText(draft.title.trim(), draft.account.trim(), draft.sites, wrote?.apps.orEmpty(), draft.tags, changed)
-        val body = VaultItem(1, item, title(item, u, text), SecretKind.entries.mapNotNull { k -> parts.find { it.kind == k.word } }, old?.let(::cards).orEmpty())
+        // It stays open to chats for whom it was, by the same rules, and only while it has a key for them.
+        val services = old?.let(::cards).orEmpty().map { book.newest.member(it.to)!! }
+        val chats = wrote?.chats?.takeIf { services.isNotEmpty() && parts.any { it.kind == SecretKind.Api.word } }
+        val text = VaultText(draft.title.trim(), draft.account.trim(), draft.sites, wrote?.apps.orEmpty(), draft.tags, changed, chats)
+        if (chats != null) askable(item, text.title, u)
+        val body = VaultItem(1, item, title(item, u, text), SecretKind.entries.mapNotNull { k -> parts.find { it.kind == k.word } }, services.mapNotNull { card(item, it, text, parts) })
         commit(listOf(entry(item, if (draft.item == null) emptyList() else book.open(item).map { it.ver }, body)), Confirm.Vault(VaultStep.Save, text.title))
         true
     } ?: false
@@ -542,7 +587,10 @@ class VaultModel(
         true
     } ?: false
 
-    /** Of an item that two phones changed at once: "ver" counts from now on. "both": the others stay, each as an item of its own. */
+    /**
+     * Of an item that two phones changed at once: "ver" counts from now on. "both": the others stay, each as an item of its own. If they
+     * do not say the same of chats, it is closed to them: one phone may just have closed it, and opening has a page of its own.
+     */
     suspend fun choose(item: String, ver: String, both: Boolean): Boolean = doing {
         mayWrite()
         val u = ensureOpen()
@@ -555,10 +603,13 @@ class VaultModel(
             val id = writer.newId()
             val b = body(o.ver)!!
             val parts = b.parts.map { p -> writer.part(book.newest, id, member().kid, p.kind, secret(item, p, open(item, p) ?: throw NoticeException(Say.VaultBroken)).json(p.kind)) }
-            entry(id, emptyList(), VaultItem(1, id, title(id, u, titleOf(o.ver, u)), parts, emptyList()))
+            // Another item, which nobody opened to chats.
+            entry(id, emptyList(), VaultItem(1, id, title(id, u, titleOf(o.ver, u).copy(chats = null)), parts, emptyList()))
         }
         val b = body(ver)!!
-        val chosen = entry(item, book.open(item).map { it.ver }, VaultItem(1, item, title(item, u, titleOf(ver, u)), carried(item, b.parts), cards(b)))
+        val same = all.map { titleOf(it.ver, u).chats }.distinct().size == 1
+        val text = titleOf(ver, u).let { if (same) it else it.copy(chats = null) }
+        val chosen = entry(item, book.open(item).map { it.ver }, VaultItem(1, item, title(item, u, text), carried(item, b.parts), if (same) cards(b) else emptyList()))
         still(u)
         commit(listOf(chosen) + entries, Confirm.Vault(VaultStep.Choose, titleOf(ver, u).title))
         true
@@ -655,6 +706,240 @@ class VaultModel(
         book = before
         look()
         stale = false
+        true
+    } ?: false
+
+    // --- chats ---------------------------------------------------------------------------------
+
+    private fun service(): VaultMember? = if (book.empty || own() == null) null else book.newest.body.members.find { it.role == "service" }
+
+    /** From now on chats may ask for requests with this item by these rules; "rules" null: not any more. Its secret is not opened for that. */
+    suspend fun openToChats(item: String, ver: String, rules: ChatRules?): Boolean = doing {
+        mayWrite()
+        val u = ensureOpen()
+        if (book.counting(item).singleOrNull()?.ver != ver) throw NoticeException(Say.VaultChanged)
+        val b = body(ver) ?: throw NoticeException(Say.VaultBroken)
+        val text = titleOf(ver, u).copy(chats = rules)
+        val to = service()
+        if (rules != null) {
+            if (to == null || rules.wrong != null || item == note.trial || b.parts.none { it.kind == SecretKind.Api.word }) throw NoticeException(Say.VaultRules)
+            askable(item, text.title, u)
+        }
+        val parts = carried(item, b.parts)
+        val body = VaultItem(1, item, title(item, u, text), parts, listOfNotNull(to?.let { card(item, it, text, parts) }))
+        commit(listOf(entry(item, book.open(item).map { it.ver }, body)), Confirm.Vault(if (rules == null) VaultStep.CloseToChats else VaultStep.OpenToChats, text.title, where = rules?.hosts?.joinToString(", ")))
+        true
+    } ?: false
+
+    /** The next roster with other services in it. No key is new: a service has none of those. */
+    private suspend fun publishService(members: List<VaultMember>, gone: List<VaultGone>, step: VaultStep, h: Hub?) {
+        val b = book.newest.body
+        val body = next(members, gone, b.list.copy(grants = emptyList()), b.sweep.copy(grants = emptyList()))
+        publish(signer.vaultRecord("vault.roster", json(body), clock(), Confirm.Vault(step)), h)
+        look()
+    }
+
+    /**
+     * Lets the service in whose code the person read on their Mac. The code is made of all it says of itself, so the hub can put nobody in
+     * its place. What it gets is told by the person, for each item: nothing yet.
+     */
+    suspend fun letServiceIn(code: String): Boolean = doing {
+        mayWrite()
+        val typed = parseDeviceCode(code) ?: throw NoticeException(Say.VaultNoJoin)
+        val h = current() ?: throw NoticeException(Say.HubOld)
+        if (service() != null) throw NoticeException(Say.VaultChanged)
+        val join = h.vaultJoins().firstOrNull { reader.code(it) == typed }?.let { reader.join(it, clock()).value }?.takeIf { it.role == "service" } ?: throw NoticeException(Say.VaultNoJoin)
+        val m = VaultMember(deviceId(join.jwk), "service", join.jwk, join.open)
+        if (book.newest.body.gone.any { it.kid == m.kid }) throw NoticeException(Say.VaultServiceOut)
+        publishService(book.newest.body.members + m, emptyList(), VaultStep.LetIn, h)
+        true
+    } ?: false
+
+    /** From then on it learns nothing of the vault, and nothing it asks counts. */
+    suspend fun takeServiceOut(): Boolean = doing {
+        val h = current()
+        val m = service() ?: throw NoticeException(Say.VaultChanged)
+        publishService(book.newest.body.members - m, listOf(VaultGone(m.kid, 0)), VaultStep.ServiceOut, h)
+        true
+    } ?: false
+
+    /** Something the hub brought for this phone: it counts only when the service of the newest roster signed it for the vault. */
+    fun heard(command: Envelope) {
+        incoming.trySend(command)
+    }
+
+    private fun taken(e: Envelope): Boolean {
+        val from = service() ?: return false
+        // It may have been let in by another phone just now: the service asks again after some minutes.
+        val now = clock()
+        if (from.kid != e.kid) {
+            // Any device of the hub can send one: it makes this phone look once a minute, not each time.
+            if (now - strange >= STRANGE_MS) { strange = now; look() }
+            return false
+        }
+        val body = sealer.verify(e, { from.jwk }, sealer.kid, listOf("command"), now).payload?.get("body") as? JsonObject ?: return false
+        val box = runCatching { json.decodeFromJsonElement<Box>(body.getValue("box")) }.getOrNull() ?: return false
+        val c = sealer.unbox("command", e.kid, box) as? JsonObject ?: return false
+        val args = c["args"] as? JsonObject
+        if (args == null || c.keys != setOf("vault", "action", "args") || c.text("vault") != book.newest.vault) return false
+        when (c.text("action")) {
+            "vault.request" -> {
+                val q = VaultQuestion.of(args.text("ask") ?: return false, book.newest.vault, e.kid, now) ?: return false
+                if (q.req in settled || asks.size >= MOST_ASKS || asks.any { it.req == q.req }) return false
+                asks = (asks + q).sortedBy { it.at }
+            }
+            "vault.settled" -> over(args.text("req")?.takeIf(::isHash) ?: return false)
+            // Of a newer service, or not for a phone.
+            else -> return false
+        }
+        return true
+    }
+
+    /** It waits no more, and does not come back. */
+    private fun over(req: String) {
+        asks = asks.filter { it.req != req }
+        settled = (settled - req + req).takeLast(100)
+    }
+
+    /** The item is not any more what was asked for: it was changed, closed to chats, deleted, or is in conflict. Not when this phone has not read of it yet. */
+    private fun replaced(q: VaultQuestion) = book.knows(q.item, q.ver) && book.counting(q.item).singleOrNull()?.ver != q.ver
+
+    /**
+     * Takes away what ran out, was asked by a service that is not in any more, or for an item as it is no more: the service ends those by
+     * itself and tells nobody. Looks again when the next one runs out.
+     */
+    private fun overdue() {
+        val now = clock()
+        val from = service()?.kid
+        for (q in asks) if (q.until <= now || q.from != from || replaced(q)) over(q.req)
+        expiry?.cancel()
+        expiry = asks.minOfOrNull { it.until }?.let { until ->
+            scope.launch {
+                delay((until - now).coerceAtLeast(1))
+                turn.withLock { show() }
+            }
+        }
+    }
+
+    /** A question held against this phone's own copy of the item, with the same rules as the service. */
+    private fun asked(q: VaultQuestion, u: Unlocked?): VaultAsk {
+        val all = book.counting(q.item)
+        val b = all.singleOrNull()?.takeIf { it.ver == q.ver }?.let { body(it.ver) }
+        val text = if (b == null || u == null) null else runCatching { titleOf(q.ver, u) }.getOrNull()
+        fun says(state: AskState, single: Boolean = false) = VaultAsk(q, state, text?.title, text?.account, single)
+        if (all.isEmpty()) return says(AskState.Closed)
+        if (b == null) return says(AskState.Changed)
+        if (b.card.none { it.to == q.from } || b.parts.none { it.id == q.part && it.kind == SecretKind.Api.word }) return says(AskState.Closed)
+        if (u == null) return says(AskState.Locked)
+        val rules = text?.chats ?: return says(AskState.Closed)
+        val single = rules.oneByOne(q.target)
+        return says(if (!rules.allows(q.target) || single && q.scope.count > 1) AskState.Outside else AskState.Fits, single)
+    }
+
+    /** Tells the service, with the everyday key, and waits for what it says. */
+    private suspend fun tell(to: VaultMember, action: String, args: JsonObject = JsonObject(emptyMap())) {
+        val h = hubNow() ?: throw NoticeException(Say.Unreachable)
+        val jti = h.vaultCommand(to, book.newest.vault, action, args)
+        var wait = 200L
+        val said = withTimeoutOrNull(patience) {
+            while (true) {
+                delay(wait)
+                wait = (wait * 3 / 2).coerceAtMost(2_000)
+                val r = try {
+                    h.result(jti)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                } ?: continue
+                val record = runCatching { json.decodeFromJsonElement<Envelope>(r.getValue("record")) }.getOrNull()
+                sealer.openResult(record, to.jwk, jti, clock())?.let { return@withTimeoutOrNull it }
+            }
+            @Suppress("UNREACHABLE_CODE")
+            null
+        } ?: throw NoticeException(Say.VaultServiceSilent)
+        if (!said.ok) throw NoticeException(if (codeOf(said) == "gone") Say.VaultAskGone else Say.VaultAskRefused)
+    }
+
+    private fun question(req: String): Pair<VaultQuestion, VaultMember> {
+        val q = asks.find { it.req == req && it.until > clock() } ?: throw NoticeException(Say.VaultAskGone)
+        return q to (service()?.takeIf { it.kid == q.from } ?: throw NoticeException(Say.VaultAskGone))
+    }
+
+    /** Tells the service what the person said to a request. Answered elsewhere, or run out: it goes from the screen too. */
+    private suspend fun answer(q: VaultQuestion, to: VaultMember, action: String, args: JsonObject, what: VaultSaid.What) {
+        try {
+            tell(to, action, args)
+        } catch (e: NoticeException) {
+            if (e.say == Say.VaultAskGone) over(q.req)
+            throw e
+        }
+        over(q.req)
+        _view.update { it.copy(said = VaultSaid(what, q.target.host)) }
+    }
+
+    /**
+     * Lets the secret go for this one request: "count" times at most, and never more than was asked for. One confirmation opens the secret's
+     * key, closes it for the request and signs that. Only with the vault open: the person has seen which account it is.
+     */
+    suspend fun approve(req: String, count: Long): Boolean = doing {
+        mayWrite()
+        val u = unlocked ?: throw NoticeException(Say.VaultLocked)
+        val (q, to) = question(req)
+        val a = asked(q, u)
+        if (a.state != AskState.Fits || count !in 1..q.scope.count) throw NoticeException(Say.VaultAskGone)
+        val m = member()
+        val vault = book.newest.vault
+        val part = body(q.ver)!!.parts.first { it.id == q.part }
+        val box = reader.boxOf(part, m.kid) ?: throw NoticeException(Say.VaultBroken)
+        var payload = ""
+        val what = Confirm.Vault(VaultStep.Approve, a.title, count.toInt(), where = "${q.target.method} ${q.target.host}")
+        val sig = keys.release(x963Of(box.epk), what) { shared ->
+            val key = reader.partKey(vault, q.item, part, m.kid) { shared } ?: throw NoticeException(Say.VaultBroken)
+            val body = buildJsonObject {
+                put("vault", vault)
+                put("req", q.req)
+                put("item", q.item)
+                put("ver", q.ver)
+                put("part", q.part)
+                putJsonObject("scope") {
+                    put("count", count)
+                    put("seconds", q.scope.seconds)
+                }
+                put("box", json.encodeToJsonElement(Box.serializer(), writer.release(vault, q, m.kid, key)))
+            }
+            key.fill(0)
+            payload = envelopePayload(crypto, "vault.release", to.kid, body, clock(), 60_000)
+            (Protocol.CONTEXT + payload).encodeToByteArray()
+        }
+        // Locked while the person was asked: what was signed goes nowhere.
+        still(u)
+        val release = m.release!!
+        val signed = Envelope(kid = deviceId(release), payload = payload, sig = signatureText(sig))
+        if (sealer.verify(signed, { release }, to.kid, listOf("vault.release"), clock()).payload == null) throw NoticeException(Say.VaultBroken)
+        answer(q, to, "vault.answer", buildJsonObject { put("envelope", json.encodeToJsonElement(Envelope.serializer(), signed)) }, VaultSaid.What.Approved)
+        true
+    } ?: false
+
+    /** No finger for a no, and none to unlock the vault first. */
+    suspend fun deny(req: String): Boolean = doing {
+        val (q, to) = question(req)
+        answer(q, to, "vault.deny", buildJsonObject { put("req", req) }, VaultSaid.What.Denied)
+        true
+    } ?: false
+
+    /** Ends all that chats asked for or were allowed, and takes nothing new. Asks for no finger. */
+    suspend fun lockService(): Boolean = doing {
+        tell(service() ?: throw NoticeException(Say.VaultChanged), "vault.lock")
+        _view.update { it.copy(said = VaultSaid(VaultSaid.What.Locked)) }
+        true
+    } ?: false
+
+    suspend fun unlockService(): Boolean = doing {
+        val to = service() ?: throw NoticeException(Say.VaultChanged)
+        val env = signer.vaultEnvelope("vault.unlock", to.kid, buildJsonObject { put("vault", book.newest.vault) }, clock(), Confirm.Vault(VaultStep.ServiceOn))
+        tell(to, "vault.unlock", buildJsonObject { put("envelope", json.encodeToJsonElement(Envelope.serializer(), env)) })
+        _view.update { it.copy(said = VaultSaid(VaultSaid.What.Unlocked)) }
         true
     } ?: false
 
@@ -1151,5 +1436,9 @@ class VaultModel(
         const val NOTE = "note"
         const val BODY = "b-"
         const val AT_ONCE = 100
+
+        /** The service itself lets chats have five open. */
+        const val MOST_ASKS = 20
+        const val STRANGE_MS = 60_000L
     }
 }

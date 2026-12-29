@@ -144,7 +144,7 @@ On Android, off until you say yes to the app's one question (or in the settings)
 app keeps its own connection to your hub and shows the notifications itself.
 
 - **What you get.** One notification for each thing that waits for you: a chat's question or another task that needs you, and what a chat
-  prepared. One more when somebody opened [the vault](#the-vault) with its recovery page: it names nothing of what is in it, and a tap opens the app. A tap on the others opens the task, or the project's page at the request. Nothing can be answered or approved on the notification itself. Each is told once, also
+  prepared. One more when somebody opened [the vault](#the-vault) with its recovery page, and one when a chat asks to use a secret of it: they name nothing of what is in it or asked, and a tap opens the app. A tap on the others opens the task, or the project's page at the request. Nothing can be answered or approved on the notification itself. Each is told once, also
   when the app or the phone started anew in between (`shared/…/Told.kt`; the phone keeps their ids and nothing of what they say), and not when
   you have the app open. When it is settled, here or elsewhere, its notification goes; only its own board says so, for a request the computer where it waits: one of a project that the hub does
   not name (any more) stays. One that opens a project may move to another project's page; it is not told again for that. After a restart of the phone, or an
@@ -197,7 +197,8 @@ What it is and protects from, and what its first version leaves out: [vault.md](
 
 - `VaultModel` (what a person does, what goes to the hub), `VaultBook` (which rosters and changes count), `Vault` (the closed format, held to `protocol/vectors/vault.json`), `VaultKit` with `Argon2` (the recovery page), `Totp`, `Passwords`: all in `shared`, the same on both phones.
 - Of the phone itself: `VaultKeys` (`KeystoreVaultKeys.kt`; `VaultEnclave.swift`), `VaultFiles` (a folder in no backup), `BigMemory` (Argon2id takes 256 MiB, outside the app's heap on Android).
-- `shared/src/vaultTest` has a stand-in for the hub, which `jvmTest` of `shared` and the screen tests of `composeApp` share. With `AITRACK_SHOTS=<folder>` those tests write pictures of the screens, as the emulator's are black.
+- What chats ask for: `VaultAsk` (the question, the rules and what cannot be approved; the same as the service's `card.rs`), `VaultChats` in `composeApp` (the request, the service, the rules before and after). [What it does and what was tried](../docs/cloud/vault.md#on-the-phone-that-approves).
+- `shared/src/vaultTest` has a stand-in for the hub and one for the vault's service, which `jvmTest` of `shared` and the screen tests of `composeApp` share. With `AITRACK_SHOTS=<folder>` those tests write pictures of the screens, as the emulator's are black.
 - The kit's six words come from the large word list of the Electronic Frontier Foundation, *EFF's New Wordlists for Random Passphrases* (Joseph Bonneau, July 2016), <https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases>, licensed under [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/), unchanged but for the layout.
 
 ## Looks and the eye
@@ -416,4 +417,4 @@ The Debug build may reach a hub on the same Mac without https (`Info-Debug.plist
 - **In a simulator the keys protect nothing**: it has no Secure Enclave of its own, and it makes no key that asks for a face. The app asks for the simulated face itself there, so that the screens can be tried.
 - **The texts name what the iPhone has**: *Face ID* or *Touch ID* where the Android app says *fingerprint*. Such a text has a second one in `strings.xml`, with `_apple` at the end of its name and
   `%9$s` where the name goes; `Words.kt` picks it for every screen, and `TextsTest` fails when one is missing. About another device the app says *a face or a finger*, as it does not know which.
-- There are no notifications yet, so neither when somebody uses the vault's recovery page: the app says it when it is opened.
+- There are no notifications: the app has no connection while it is closed, and push needs a paid Apple account. So neither when somebody uses the vault's recovery page, **nor when a chat asks to use a secret of the vault**: both are there when the app is opened.

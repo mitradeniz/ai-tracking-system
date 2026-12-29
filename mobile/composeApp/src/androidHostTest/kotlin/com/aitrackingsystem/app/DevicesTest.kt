@@ -89,4 +89,14 @@ class DevicesTest {
         assertEquals(listOf("Computers", "Mac mini"), words(said().copy(devices = listOf(own, mini))).heads())
         assertEquals(emptyList(), words(said().copy(devices = listOf(own))).heads())
     }
+
+    /** Nobody vouches for a vault's service: it is no unknown device that one has to worry about, and no phone either. */
+    @Test
+    fun aVaultsServiceIsNamedAsOne() {
+        val service = DeviceView("v", "", "VVVV-VVVV-VVVV-VVV1", computer = false, strong = false, known = false, vault = true)
+        val w = words(state.copy(devices = listOf(own, phone, service, stranger)))
+        assertEquals(listOf("Phones", "Tablet", "Others", "Unknown device"), w.heads())
+        val at = w.indexOf("Vault service on a Mac")
+        assertTrue(at > w.indexOf("Others") && w[at + 1].startsWith("So it says itself. It reaches no project"), w.toString())
+    }
 }

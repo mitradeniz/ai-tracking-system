@@ -126,10 +126,19 @@ class EnclavePersonKeyTest {
                 told += reason
                 if (told.size == 1) done(peerX963, null) else done(null, SignTrouble.KeyGone)
             }
+            override fun release(peerX963: ByteArray, reason: String, cancel: String, payload: (ByteArray) -> ByteArray?, done: (ByteArray?, SignTrouble?) -> Unit) {
+                told += reason
+                payload(peerX963.copyOf()).let { done(it, if (it == null) SignTrouble.Failed else null) }
+            }
             override fun stop() = Unit
             override fun forget() = Unit
         }
         val keys = EnclaveVaultKeys(vault, words)
+        // What goes wrong while it is made comes back as itself, and never goes through Swift.
+        assertContentEquals(data + data, keys.release(data, Confirm.Vault(VaultStep.Approve, "Example shop")) { it + it })
+        assertEquals(Say.VaultBroken, assertFailsWith<NoticeException> { keys.release(data, Confirm.Vault(VaultStep.Approve, "Example shop")) { throw NoticeException(Say.VaultBroken) } }.say)
+        assertEquals(listOf("Save an item", "Save an item"), told)
+        told.clear()
         assertContentEquals(data, keys.agree(data, Confirm.Vault(VaultStep.Show, "Example shop")))
         assertFailsWith<KeyGone> { keys.agree(data, Confirm.Vault(VaultStep.Show, "Example shop")) }
         assertEquals(listOf("Save an item", "Save an item"), told)

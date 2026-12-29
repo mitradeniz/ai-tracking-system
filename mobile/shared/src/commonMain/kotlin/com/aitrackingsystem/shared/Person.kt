@@ -53,9 +53,9 @@ sealed interface Confirm {
 
     /**
      * What the vault does with one of the keys that ask (docs/cloud/vault.md). "title": of the one item it is about; "count": how many
-     * items, when they are several; "names": the phones that go.
+     * items, when they are several, or how many requests; "names": the phones that go. "where": method and address of a request.
      */
-    data class Vault(val step: VaultStep, val title: String? = null, val count: Int = 0, val names: List<String> = emptyList()) : Confirm
+    data class Vault(val step: VaultStep, val title: String? = null, val count: Int = 0, val names: List<String> = emptyList(), val where: String? = null) : Confirm
 
     /** The key takes itself out, and with it the devices it let in. */
     data class TurnOff(val along: List<DeviceView> = emptyList()) : Confirm
@@ -85,6 +85,18 @@ enum class VaultStep {
 
     /** What waited to go out is closed anew, as who is in the vault has changed meanwhile. */
     Again,
+
+    /** A roster: with the service on a Mac, or without it. */
+    LetIn, ServiceOut,
+
+    /** An item from which chats may ask for requests from now on, by these rules; or not any more. */
+    OpenToChats, CloseToChats,
+
+    /** Lets the secret of one item go for one request of a chat. */
+    Approve,
+
+    /** The service may take requests again. */
+    ServiceOn,
 }
 
 /** What the person confirms with an answer, made from what the board says. */
