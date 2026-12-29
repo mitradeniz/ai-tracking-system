@@ -393,9 +393,9 @@ class VaultScreenTest {
 
     /** The settings with this vault; what was pressed there stands in "went". */
     private val went = java.util.concurrent.CopyOnWriteArrayList<String>()
-    private fun settings(state: UiState = UiState(stage = UiState.Stage.Ready, link = Link.Live, name = "Phone"), vault: VaultModel? = model, large: Boolean = false): Screen {
+    private fun settings(state: UiState = UiState(stage = UiState.Stage.Ready, link = Link.Live, name = "Phone"), vault: VaultModel? = model, large: Boolean = false, told: Boolean = true): Screen {
         val phone = java.lang.reflect.Proxy.newProxyInstance(Phone::class.java.classLoader, arrayOf(Phone::class.java)) { self, m, args ->
-            when (m.name) { "getVault" -> vault; "leave" -> true.also { went += "removed" }; "watchPresence" -> Unit; "equals" -> self === args[0]; "hashCode" -> 1; "toString" -> "a phone"; else -> error(m.name) }
+            when (m.name) { "getVault" -> vault; "leave" -> (told || args[0] == true).also { went += if (args[0] == true) "removed here" else "removed" }; "watchPresence" -> Unit; "equals" -> self === args[0]; "hashCode" -> 1; "toString" -> "a phone"; else -> error(m.name) }
         } as Phone
         val kept = Settings(object : Prefs {
             override fun get(key: String): String? = null
@@ -482,6 +482,23 @@ class VaultScreenTest {
         s.waitFor("free") { !s.off("Yes, remove it") }
         s.touch("Yes, remove it")
         s.waitFor("gone") { "left" in went }
+    }
+
+    /** The hub could not be told: before the phone is deleted here alone, the same stands there. */
+    @Test
+    fun theWarningStaysWhenTheHubCannotBeTold() {
+        unfinished()
+        val s = settings(told = false)
+        s.touch("Remove this phone")
+        s.await("Yes, remove it")
+        s.touch("I know that nobody may be able to open the vault again.")
+        s.waitFor("free") { !s.off("Yes, remove it") }
+        s.touch("Yes, remove it")
+        s.waitFor("not told") { "Yes, remove it" !in s.texts() && "Cancel" in s.texts() }
+        assertEquals(listOf("removed"), went.toList())
+        assertTrue(s.texts().any { "The keys on this phone may be the only ones" in it })
+        assertTrue("Finish the recovery" in s.texts())
+        assertTrue(model.view.value.unsure)
     }
 
     /** The hub took the phone out: the recovery cannot be finished on it, so it does not lead there. */

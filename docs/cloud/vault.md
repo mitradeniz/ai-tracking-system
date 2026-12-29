@@ -755,13 +755,15 @@ The other ways out:
 
 | What happens | The vault on this phone |
 |---|---|
-| The hub, a computer or another phone takes this phone out; or the device that let it in is taken out, and this phone with it | copy and keys stay, but the hub gives this phone nothing more, and a recovery cannot be finished on it. The app deletes nothing by itself. Only *Remove this phone* does, and then says: first open the vault with page and words on another phone |
+| The hub, a computer or another phone takes this phone out; or the device that let it in is taken out, and this phone with it | copy and keys stay, but the hub gives this phone nothing more, and a recovery cannot be finished on it. The app deletes nothing by itself. Only *Remove this phone* does. When the keys here may be the only ones, it then says to open the vault with page and words on another phone first |
 | The hub cannot be told | nothing goes, until the person deletes it *on this phone only*; the same words stand there |
 | The key that signs is turned off, or taken out by somebody else | the copy stays, but does not open any more, also not with a new key: page and words are needed. A recovery that was not finished is lost with it. Turning it off here says both before |
 | A new fingerprint or face, or all removed | the system ends the keys. The app cannot ask before, and says it afterwards |
 | The app is deleted, or its data | all goes. The app cannot say anything before (iOS keeps the keys, the app deletes them at its next start) |
 
 Keys that were left without a vault count as a recovery that was not finished, too: they come from nothing else.
+
+Tried on an Android emulator with a trial hub and made-up data: no vault, a vault, a page not tried, a recovery whose answer was thrown away (*Finish the recovery*, and the same page opened the vault), and a phone taken out at the computer, there removed knowingly. Not tried: a real phone, a screen reader, and, outside a test, removing the phone while the hub cannot be told.
 
 **When the page was used** the start screen and the vault say so in red, until the person says that it was them. On Android a notification comes too, also while the app is closed: *Your vault's recovery page was used*, and when. It names nothing of what is in the vault; on the lock screen it says *Something waits for you*, like all others. A tap
 opens the app. It rings once for each use, in the quiet hours without a sound. **It does not come** when notifications are off in the app; when the phone was not connected and was taken out before it was again, as the hub then gives it nothing of the vault any more (the vault's screen says that); and when the hub keeps it to
