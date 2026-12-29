@@ -151,7 +151,7 @@ own key is a file of the same user. With a Developer ID certificate this is wort
   over (sign in, send commands, try what it may not) the log takes 30 entries of a kind at once and then one a minute,
   each with how many were left out (`more`); approvals and revocations are always written.
 - Limits: request size (16 KB without a session, else 1 MB, events 4 MB, documents 8 MB), 500 events or 200 keys per
-  request, read entry by entry and no further than that, 128 KB per event,
+  request, read entry by entry and no further than that, 128 KB per event, 200 items and 8 MB per change of a vault,
   6,000 events of a device at once and 3,000 a minute,
   images 8 MB, a day at most and 200 at a time,
   rate limits per address (open endpoints) and per device, 200 waiting commands from one device to another,
@@ -182,6 +182,22 @@ own key is a file of the same user. With a Developer ID certificate this is wort
   Whose account waits for a limit is said to nobody, only the program's name.
 - **Only a computer manages a project and writes its documents.** A phone does not get the lead, nor does its asking
   count as another computer that waits. Which device is a computer is what the one that let it in signed.
+
+## The vault on the hub
+
+[The vault](vault.md) is the first thing on the hub that is no copy of a computer's: it is the phones'. So far the hub's part and the format are there, and no app uses them. What was built against, each with a test (`hub/server/vaults_test.go`,
+`protocol/vectors/vault.json`):
+
+- **A computer's key opens and changes nothing there.** A chat that runs as the person can sign with it, and may let a device in at the hub. For the vault that makes nobody a member: a roster counts by a phone's *strong* key or not at all, and a computer that a roster calls
+  a phone gets nothing from the hub.
+- **Somebody with a phone's everyday key** can fetch what is closed and bring what the strong key signed. They sign no change, no roster and no removal.
+- **A phone that was taken out** of the vault or off the hub, with either of its keys, gets nothing more and writes nothing more, also when another device brings what it signed. What it could open before, it may still know.
+- **The vault's service** (kind `vault`) is refused by name everywhere but at its vault: it lets nobody in, gets no key to a project and hears of none. Computers and phones do not trust it. Of an item that is not open to chats it learns that there is one, not its text.
+- **A hub that was taken over** can hold things back, delete them and see who is in, how many items there are, their sizes in steps and when they change. Whatever it changes or makes up is refused by each reader. That the newest changes are missing shows only with the next one.
+- **What is replaced is deleted** from the hub's disk before the answer. A snapshot of the server has it for as long as that is kept, closed.
+- **One who finds the recovery kit** needs a phone that is in at the hub, and reading with it is told to all phones, also later.
+- **Left open**: whoever has a computer's key can still take a phone off the hub's list of devices, so that it no longer reaches the vault there. Nothing is lost by it: the phone has its copy. A hub can call the service something else than `vault` when the person lets it in;
+  [the service has to look](vault.md#the-device-kind-vault).
 
 ## The phone's two keys
 

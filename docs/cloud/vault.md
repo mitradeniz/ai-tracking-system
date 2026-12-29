@@ -1,14 +1,14 @@
 # Vault: design
 
-**State: a design of 2026-12-29. Nothing of it is built.** It says what the vault protects from, what is stored and sent, and who may do what.
-What was decided by the owner is marked *decided*. What depends on the trial of the phones' key hardware is marked **[A1]** to **[A7]** and
-listed under [Assumptions](#assumptions-that-wait-for-the-key-trial); the format is fixed only when they are settled. Until an independent person who knows
-Rust and cryptography has reviewed the finished parts, the vault takes made-up secrets only, and the app says so on the screen.
+**State, 2026-12-29: the stored format and the hub's part are built, the rest is a design.** Built: [what is stored](#what-is-stored) with its examples (`protocol/vectors/vault.json`) in
+TypeScript (`packages/core/src/vault.ts`), Go (`hub/envelope/vault.go`) and Kotlin (`Vault.kt`, which reads and opens but does not write yet), and [the hub](#the-hub) (`hub/server/vaults.go`).
+No app uses it yet. It says what the vault protects from, what is stored and sent, and who may do what. What was decided by the owner is marked *decided*; what the trial of the phones' keys showed, and what
+was not tried, stands [at the end](#what-the-key-trial-showed). Until an independent person who knows Rust and cryptography has reviewed the finished parts, the vault takes made-up secrets only, and the app says so on the screen.
 
 - [What it is](#what-it-is) · [Threat model](#threat-model) · [Members and keys](#members-and-keys) · [What is stored](#what-is-stored)
 - [Two phones write](#two-phones-write) · [Phones come and go](#phones-come-and-go) · [Recovery](#recovery)
 - [The hub](#the-hub) · [A chat uses a secret](#a-chat-uses-a-secret) · [States](#states)
-- [Rules and where they hold](#rules-and-where-they-hold) · [Attacks to try](#attacks-to-try) · [Assumptions](#assumptions-that-wait-for-the-key-trial) · [Open decisions](#open-decisions) · [Order of work](#order-of-work)
+- [Rules and where they hold](#rules-and-where-they-hold) · [Attacks to try](#attacks-to-try) · [The key trial](#what-the-key-trial-showed) · [Open decisions](#open-decisions) · [Order of work](#order-of-work)
 
 ## What it is
 
@@ -50,8 +50,8 @@ The secrets (passwords, API keys, TOTP secrets, notes); which sites and accounts
 | **A chat in its own macOS user** | talk to the service's socket, ask for anything, say it is another chat, write misleading reasons, ask again and again | the answer has fixed words; what the phone shows comes from the item, not from the chat; each use needs the phone; limits on open requests | what a site does with an approved request; who asks is only a claim, and shown as one |
 | **The AI that manages a project** | answer questions for the person | requests of the vault are not questions of the board, and no answer but the phone's counts | |
 | **A phone that was taken out** | keep all it had, ask the hub for more, sign as before | the hub gives it nothing; what is written afterwards is not closed for it; what it signs after its last counted change is refused | **what it could open before, it may still know**: those secrets have to be changed at the site ([list](#a-phone-is-lost-or-taken-out)) |
-| **Somebody with the locked phone** | read its storage | items open only with a key that stays in the phone's hardware and asks for its person at every use, or for some seconds **[A1]** | |
-| **Somebody with the phone and its PIN** | add a fingerprint of their own | that ends both keys of the vault on this phone, for good: it opens and signs nothing any more | they see what the unlocked app shows without a finger: that there is a vault, not what is in it |
+| **Somebody with the locked phone** | read its storage | items open only with a key that stays in the phone's hardware and asks for its person at every use | |
+| **Somebody with the phone and its PIN** | add a fingerprint of their own | that ends the keys of the vault on this phone, for good (seen on Android 16; other versions [not tried](#what-the-key-trial-showed)): it opens and signs nothing any more | they see what the unlocked app shows without a finger: that there is a vault, not what is in it |
 | **Somebody who finds the recovery kit** | try to open it | it is closed with words the app made (about 77 bits), through Argon2id; without a device that is in at the hub it has nothing to open | kit *and* words together are the vault. The other phones say so when a kit is used |
 | **A website or app that looks like another** | get a password filled in | the address must match exactly; nothing is filled into a frame of another site | the person can still copy a password and paste it anywhere |
 | **Whoever controls what is installed on the Mac** | put another program in the service's place, or show a password window that is not the system's | [the installer's rules](#the-service-on-the-mac) | |
@@ -90,23 +90,34 @@ A **vault** has members. Who is one is written in its [roster](#the-roster), and
 | key | where | asks for the person | in the vault it |
 |-----|-------|---------------------|-----------------|
 | everyday key (P-256, exists) | Keystore / Secure Enclave | never | brings closed content to and from the hub; reads a request; declines and locks |
-| *strong* key (P-256, signs, exists) | Keystore / Secure Enclave | at every signature | signs changes, rosters and approvals. Its device id is the member's id |
-| **vault key** (new) | Keystore / Secure Enclave, hardware only | **[A1]** | opens what is closed for this member, and nothing else |
+| *strong* key (P-256, signs, exists) | Keystore / Secure Enclave | at every signature | signs changes and rosters, unlocks and removes. Its device id is the member's id |
+| **vault key** `open` (P-256, new) | Keystore / Secure Enclave, hardware only | at every use | opens what is closed for this member, and nothing else |
+| **release key** `release` (P-256, signs, new) | Keystore / Secure Enclave, hardware only | with the same finger that opened the secret, for a moment | signs `vault.release`, and nothing else |
 
-- **Why a new key.** The phone's present key for opening asks for nobody, and on Android 12 it is in the app's memory ([why](security.md#android-12-the-encryption-key-is-in-the-app)).
+- **Why a release key.** Approving a request opens a secret and signs. With the *strong* key that would be two confirmations, or the *strong* key would have to stay open for a moment, and then it could sign more than the
+  person saw. The release key may stay open for that moment, as it can only let go the secret of a request. So the *strong* key's signature under a `vault.release` does not count, and the release key's counts under nothing else.
+- **Android 36.1 or newer.** Asking at *each* opening needs `CryptoObject(KeyAgreement)`, which Android has [since 36.1](https://developer.android.com/reference/android/hardware/biometrics/BiometricPrompt.CryptoObject). An older phone
+  gets no vault, and the app says so; the rest of the app goes on there. Unlocking the screen does not open these keys.
+
+- **Why a new key to open.** The phone's present key for opening asks for nobody, and on Android 12 it is in the app's memory ([why](security.md#android-12-the-encryption-key-is-in-the-app)).
 - **A key in software is refused**, unlike the phone's other keys: the vault is not set up on such a phone, and the app says why.
-- Both keys that ask for the person end when a fingerprint or face is added to the phone, or all are removed. The app says so beforehand, and what to do [then](#a-new-fingerprint-or-face).
+- All three keys that ask for the person end when a fingerprint or face is added to the phone, or all are removed. The app says so beforehand, and what to do [then](#a-new-fingerprint-or-face).
 - PIN and pattern do not do instead of the finger.
 
 ### The other keys
 
 | key | made | held |
 |-----|------|------|
-| part key (32 random bytes) | for each secret of an item, anew whenever that secret changes | only closed, for each phone and the kit |
-| list key (32 random bytes) | with the vault, and anew when a phone goes | closed, for each phone and the kit |
+| part key (32 random bytes) | for each secret of an item, anew whenever that secret changes | only closed: for each phone, the kit and the sweep key |
+| list key (32 random bytes) | with the vault, and anew when a phone or the kit goes | closed, for each phone and the kit |
+| sweep key (P-256, opens) | with the vault, and anew when a phone goes | its private half closed, for each phone |
 | kit's two keys (P-256: one signs, one opens) | on the phone, when the kit is made | in the kit only |
 | service's two keys (P-256) | by the service | its own folder, 0600, of its own system user |
 | request key (P-256, one pair for each request) | by the service | its memory only |
+
+**The sweep key** is there because the vault key asks at every use: letting in a second phone would ask once for each secret. Every part key is closed for the sweep key too, and one confirmation opens its private half. It is used for
+three things only: closing the secrets for a new phone, for a new kit, and moving to a new phone. The dialog says that all of the vault is opened. The kit does not hold it: after a recovery the new phone closes the parts anew with
+the kit's key.
 
 No new method: P-256, HKDF-SHA256, AES-256-GCM, ECDSA and the shapes of [records, boxes and envelopes](protocol.md#records) as they are, with contexts of their own.
 Argon2id for the kit is the one addition.
@@ -123,6 +134,9 @@ hold for them and for bodies: names in small letters, whole numbers, no name twi
 | `vault.change` | a phone's strong key | which items have which new body |
 | `vault.join` | the one who wants in | its keys, before it is a member ([how](#a-second-phone)) |
 
+**A name that is not described here makes a roster, a change, a body, a join or an envelope of the vault malformed**, unlike in [other records](protocol.md#envelope): it may be a limit that a newer version set, or something
+that somebody forgot to close. What is new gets another `v`.
+
 Four new envelope types go with them, as they make somebody do something and must end: `vault.release` and `vault.unlock` (for the service), `vault.read` and `vault.remove` (for the hub).
 Records and envelopes of these types are refused by what is there today, and nobody sends them there.
 
@@ -134,29 +148,34 @@ Records and envelopes of these types are refused by what is there today, and nob
 {
   "v": 1, "vault": "v_…", "n": 3, "prev": "<hash of roster 2>",
   "members": [
-    {"kid": "d_…", "role": "phone", "jwk": {}, "day": {}, "open": {"alg": "p256", "key": {}}, "proof": "hardware"},
+    {"kid": "d_…", "role": "phone", "jwk": {}, "day": {}, "release": {}, "open": {"alg": "p256", "key": {}}, "proof": "hardware"},
     {"kid": "d_…", "role": "kit", "jwk": {}, "open": {"alg": "p256", "key": {}}, "tried": 1800000000000},
     {"kid": "d_…", "role": "service", "jwk": {}, "open": {"alg": "p256", "key": {}}}
   ],
   "gone": [{"kid": "d_…", "last": 41}],
-  "list": "<id of the list key that new items use>",
-  "grants": [{"key": "<list key id>", "to": "d_…", "by": "d_…", "box": {}}]
+  "list": {"id": "<32 hex>", "grants": [{"to": "d_…", "box": {}}]},
+  "sweep": {"id": "<32 hex>", "key": {}, "grants": [{"to": "d_…", "box": {}}]}
 }
 ```
 
 - **`vault`** is `v_` and the first 22 characters of the hash of the first roster, which has no `vault`, no `prev` and `n` 1. So an id cannot be given to another vault.
-- **`jwk`** is the key the member signs with; `kid` must be [its id](protocol.md#keys-and-device-ids). `day` is a phone's everyday key: what it signs counts only for declining and locking.
-- **`open`** is what secrets are closed for. `alg` is `p256`; `rsa3072` is kept free for phones whose hardware cannot do it **[A2]**. The algorithm belongs to the member, not to the vault, so an
-  iPhone and an Android phone can differ.
+- **`jwk`** is the key the member signs with; `kid` must be [its id](protocol.md#keys-and-device-ids). `day` is a phone's everyday key: what it signs counts only for declining and locking. `release` signs `vault.release` only.
+  All public keys in a roster are different ones: one key does one thing for one member.
+- **`open`** is what secrets are closed for. `alg` is `p256`, and nothing else is taken: an iPhone's chip has no RSA, and an Android phone that could do only that gets no vault.
 - **A chain**: each names the hash of the one before. A member goes by the newest it has, never back to a smaller `n`. A roster counts when it is signed by a `phone` of the one before, or by its `kit` within [these limits](#recovery).
-- **`gone`**: phones that were taken out, each with the number of its last change that counts (0: none). What it signs after that is refused, whenever it says that it was written; so is what it had
-  written without a connection and never sent. Its id never comes back: a phone that is let in again has made new keys, as at the hub.
-- **`grants`**: list keys, each in a [box](protocol.md#boxes-for-one-device) with the context `aitrack-vault-wrap-v1` and the purpose `<vault>\nlist\n<key id>`. Only the new ones: earlier
-  rosters have the others. A new phone or kit gets all of them, a service none.
-- **`proof`**: `hardware` when the phone's maker vouched for its keys and that was checked, `word` when only the person did **[A5]**.
+- **`gone`**: whoever was taken out; a phone with the number of its last change that counts (0: none), a kit or service with 0. What a phone signs after that is refused, whenever it says that it was written; so is what it had
+  written without a connection and never sent. The id never comes back: a phone that is let in again has made new keys, as at the hub. At most 32 in the life of a vault; then a new vault is made.
+- **`list`, `sweep`**: the ids of the keys that count now, and for the sweep key its public half. **`grants`** gives them out, each in a [box](protocol.md#boxes-for-one-device) with the context `aitrack-vault-wrap-v1`, from whoever signs
+  the roster, with the purpose `list\n<id>` or `sweep\n<id>`. The vault is not in the purpose: its id is made of the first roster, which has these boxes in it. The roster's signature ties them to the vault.
+- **One box has the whole ring**: all list keys so far (or all private halves of sweep keys), the newest first, each as its 16-byte id and 32 bytes. So one opening gives them all, however many phones have gone.
+- **Who gets them**: phones and the kit the list keys, phones the sweep keys, a service neither. When a key is new, everybody who may have it; else only who came in with this roster. The list key has to be new when a phone or a kit goes, the
+  sweep key when a phone goes, and both in a roster by the kit or with `also`. An id is used once.
+- **Who stays, stays as they were**: no key of a member changes, only `tried` of the kit may grow.
+- **`proof`**: `hardware` when the phone's maker vouched for its keys and that was checked, `word` when only the person did. The other phones show the second as *not proven*.
 - At most 8 members: 5 phones, 1 kit, 2 services. No names in it: they are in the closed list of each phone.
 - **Two rosters after the same one** (only a lying hub, or two people at the same moment, can bring that about; an honest hub takes the first): the vault is `split`. Nothing is changed or approved until a phone
-  signs a roster on top of both (`also`: the hash of the other), with only the members that **both** have. Whoever is missing then is let in again with its code.
+  signs a roster on top of both (`also`: the hash of the other), with only the members that **both** have. Whoever is missing then is let in again with its code. A hub that
+  has later changes of a phone that is out than such a roster counts refuses it (`409`): then the vault goes to a hub without them, or a new one is made.
 
 ### A change
 
@@ -177,8 +196,8 @@ Records and envelopes of these types are refused by what is there today, and nob
 - **`same: true`** on an entry: only who can open it has changed, not what is in it (a new phone).
 - **One signature for up to 200 items**, so that taking in 600 passwords asks for three fingerprints and not for 600.
 
-A reader takes a change when: the signer is a `phone` in the roster it names, and that roster is in the chain; the signature fits; `n` follows the last one of that phone and `prev` is its hash; it is not
-past the `last` of a phone that is gone. It takes a body when its hash is the `ver` of a change that it took.
+Two entries of one change never name the same body. A reader takes a change when: the signer is a `phone` in the roster it names, and that roster is in the chain; the signature fits; it is not past the `last` of a phone
+that is gone; `n` follows the last one of that phone and `prev` is its hash. It takes a body when its hash is the `ver` of a change that it took.
 
 ### A body
 
@@ -198,9 +217,9 @@ past the `last` of a phone that is gone. It takes a body when its hash is the `v
 
 | section | what is in it | who opens it |
 |---------|---------------|--------------|
-| `list` | title, account, sites, app ids, tags, which kinds of parts there are, when each was changed; filled up to steps of 1 KB | phones, once the vault was unlocked (one confirmation for as long as it is open) |
+| `list` | title, account, sites, app ids, tags, which kinds of parts there are, when each was changed; filled up to steps of 1 KB with `fill` | phones, once the vault was unlocked (one confirmation for as long as it is open) |
 | `parts` | one secret each: `password`, `api`, `totp` or `note`; filled up to steps of 256 bytes. At most 8 | a phone, with a confirmation; the kit |
-| `card` | **only when the item is open to chats**: title, account, allowed hosts, methods and paths, the header the key goes into, limits | the service |
+| `card` | **only when the item is open to chats**: title, account, allowed hosts, methods and paths, the header the key goes into, limits; filled up to steps of 256 bytes | the service |
 
 AES-256-GCM, with a new 12-byte nonce each time and this additional data:
 
@@ -209,14 +228,14 @@ aitrack-vault-v1\nlist\n<vault>\n<item>\n<list key id>\n<n>
 aitrack-vault-v1\npart\n<vault>\n<item>\n<part id>\n<kind>\n<by>\n<n>
 ```
 
-- **A wrap** is the part key in a box for one member: context `aitrack-vault-wrap-v1`, purpose `<vault>\n<item>\n<part id>`, from `by`. The purpose of a card's box is `<vault>\n<item>\ncard`.
-- **A wrap for anybody but the phones and the kit of the roster that the change names makes the body invalid.** So no phone can be brought to close a secret for the service, by mistake or by a changed app, without the others noticing.
+- **A wrap** is the part key in a box for one member, or for the sweep key (`to` is its id then): context `aitrack-vault-wrap-v1`, purpose `<vault>\n<item>\n<part id>`, from `by`. The purpose of a card's box is `<vault>\n<item>\ncard`.
+- **A wrap for anybody but the phones and the kit of the roster that the change names, and the sweep keys up to then, makes the body invalid.** So does a `list` that is not closed with that roster's list key, and a card for anybody but a service. So no phone can be brought to close a secret for the service, by mistake or by a changed app, without the others noticing.
 - **A part that did not change is taken over as it is**, with its `id` and `by`, and its wraps but for those of members that are gone: they are left out, which needs no key. So changing a title opens no secret. That is why a part is tied to vault, item and its own id, and the
   *version* only through the hash in the signed change.
 - **A secret that changes** is a new part: new `id`, new key, new nonce.
 - **Closing needs no secret key**, only the members' public ones: adding an item takes a signature and never opens anything else.
 - A password's part may keep up to 5 earlier ones (`old`, each with the day it ended), for the site that did not take the new one. The person can clear them.
-- A body has at most 32 KB. Recovery codes of a site are not taken; the app says why (they would undo the second factor).
+- `text` has at most 32,768 characters. Recovery codes of a site are not taken; the app says why (they would undo the second factor).
 
 ### On the phone
 
@@ -258,11 +277,11 @@ Phones write without asking each other, also without a connection. The rule:
 Both directions, with the codes people know from [pairing](protocol.md#keys-and-device-ids) (80 bits, worked out by each from the keys themselves):
 
 1. The new phone is in at the hub like any phone, with its strong key.
-2. It signs a `vault.join` record, `{role, day, open, proof?}`, with its strong key, puts it on the hub for 10 minutes, and shows its **vault code**: the first 80 bits of the hash of that record, written like a device's code. So none
+2. It signs a `vault.join` record, `{v, role, jwk, day, release, open, proof?}` (`proof`: the certificates of its three new or strong keys, `{jwk, release, open}`; a service has neither `day` nor `release`), with its strong key, puts it on the hub for 10 minutes, and shows its **vault code**: the first 80 bits of the hash of that record, written like a device's code. So none
    of its keys can be exchanged on the way.
-3. The person types that code on the first phone. It finds the record at the hub, works the code out itself, compares, checks the signature, and the proof **[A5]**.
+3. The person types that code on the first phone. It finds the record at the hub, works the code out itself, compares, checks the signature, and the proof.
 4. The first phone shows the vault's code (the first 80 bits of the first roster's hash). The person types it on the new phone. So the new one cannot be led into another vault.
-5. The first phone opens the part keys, closes each for the new phone too, and signs the roster and the changes. Many openings for one confirmation: **[A3]**.
+5. The first phone opens the part keys, closes each for the new phone too, and signs the roster and the changes. One confirmation opens the [sweep key](#the-other-keys), and with it all of them.
 
 A computer cannot do any of it, nor can its key: approving a device at the hub makes nobody a member.
 
@@ -285,7 +304,7 @@ A hub that works together with the lost phone can go on giving it what it had, a
 
 ### A new fingerprint or face
 
-Added on the phone, it ends the strong key and the vault key there. This is meant: whoever knows the PIN could have added theirs. For the vault that phone is a new one: let it in with the other phone, or with the kit.
+Added on the phone, it ends the strong key, the vault key and the release key there. This is meant: whoever knows the PIN could have added theirs. For the vault that phone is a new one: let it in with the other phone, or with the kit.
 The app warns before, names the kit, and says what happened after. Closed content stays on the phone, so nothing is lost with a kit.
 
 ### The service is taken out
@@ -297,7 +316,7 @@ Taken off the hub, it reads nothing any more; the items stay, as they are the ph
 
 One of two ways has to have worked before the vault is `ready`:
 
-- **The kit.** Two P-256 keys, closed with AES-256-GCM under a key from Argon2id (RFC 9106; 256 MiB, 3 passes **[A6]**; 16 random bytes of salt) over **six words that the app picks at random** from a list of 7,776 (about 77 bits).
+- **The kit.** Two P-256 keys, closed with AES-256-GCM under a key from Argon2id (RFC 9106; 256 MiB, 3 passes, [not measured yet](#what-the-key-trial-showed); 16 random bytes of salt) over **six words that the app picks at random** from a list of 7,776 (about 77 bits).
   A page to print with a QR code, or a file; the words are written down by hand and kept elsewhere. It has the vault's id, the hub's address, and the numbers of the last changes of that day.
   Never sent to the hub, a computer's vault folder or a cloud folder by the app. Nobody can reset the words.
 - **A second phone.** It has opened a secret by itself. The app still recommends the kit: two phones can be in the same bag.
@@ -328,47 +347,50 @@ Projects' [documents](protocol.md#documents-a-computer-publishes) do not fit: th
 
 | method and path | who | what |
 |-----------------|-----|------|
-| `POST /v1/vaults` | the phone whose strong key signed it, in a session of that or its everyday key | `{roster}`: the first one. At most 3 made by one device, 20 in all |
-| `GET /v1/vaults` | session | the ids of those the device is a member of |
-| `GET /v1/vaults/{id}/rosters?after=` | member | the chain |
-| `POST /v1/vaults/{id}/rosters` | a phone of it, or the kit after `vault.read` | `{roster}`; `409` when `prev` is not the last one |
+| `POST /v1/vaults` | a phone in the last of these rosters | `{rosters}`: a new vault from its first one, or all of them at a hub that lost it. At most 3 made by one phone, 20 in all |
+| `GET /v1/vaults` | session | `{vaults: [{vault, roster, seq}]}` of those the device is a member of: the numbers of the newest roster and the last change |
+| `GET /v1/vaults/{id}/rosters?after=` | member | `{rosters, last, kit?}`, in pages; `kit`: when somebody read the vault with the kit last (the hub's word) |
+| `POST /v1/vaults/{id}/rosters` | a phone of it, before or after these | `{rosters}` (≤ 200), each on top of the one before; those that are there are passed over. `409 {roster}` when they do not follow the newest, `409 {kid, last}` when one takes a phone out before its last change that is here |
 | `GET /v1/vaults/{id}/changes?after=` | member | `{changes: [{seq, record}], last}`, in pages |
-| `POST /v1/vaults/{id}/changes` | a phone of it | `{record, bodies: [{ver, text}]}`: all or nothing; the same record again is no second one; `409` when its roster is not the newest; `400` when a body is missing or one too many |
+| `POST /v1/vaults/{id}/changes` | the phone that signed it | `{record, bodies: [{ver, text}]}`: all or nothing; the same record again is no second one; `409` when its roster is not the newest or a change before it is missing; `400` when a body is missing or one too many |
+| the same, with `again: true` | any phone of it | a change that was taken once, for a hub that went back or lost it: its roster may be an older one, and bodies that were replaced since may be missing |
 | `GET /v1/vaults/{id}/bodies/{ver}` | a phone; the service only one with a card for it | `{text}`; `404` for the service also when there is one without a card |
-| `POST /v1/vaults/joins` | an active device | `{record}`: its `vault.join`, one at a time, for 10 minutes |
-| `GET /v1/vaults/joins` | a phone of any vault | those that wait |
-| `POST /v1/vaults/{id}/read` | an active device | `{envelope}` of type `vault.read`, by the kit's key: reading for 15 minutes |
-| `DELETE /v1/vaults/{id}` | a phone of it | `{envelope}` of type `vault.remove`, by a strong key |
+| `POST /v1/vaults/joins` | an active device | `{record}`: its `vault.join`, one at a time, for 10 minutes, 20 in all |
+| `GET /v1/vaults/joins` | a phone of any vault | `{records}`: those that wait |
+| `POST /v1/vaults/{id}/read` | an active phone | `{envelope}` of type `vault.read`, by the kit's key: this device reads for 15 minutes. The members hear of it |
+| `POST /v1/vaults/{id}/remove` | a phone of it | `{envelope}` of type `vault.remove`, by its strong key. From then on `410 {envelope}`, so that no other phone brings the vault back unasked |
 
 - **A phone counts by either key.** The everyday key has the stream and a session without a finger; it carries only what is closed and signed already. With the strong key alone, each look at the hub would ask for the person.
-- **The hub goes by the roster it has**, and by its device list on top: both must let a device in. No member relies on the hub having done so.
+- **The hub goes by the roster it has**, and by its device list on top: both must let a device in. A phone is in while both its keys are, the strong one as *strong*; a computer that a roster calls a phone is none. No member relies on the hub having done so.
+- **What does not count is refused with a word for it** (`why`: `malformed`, `roster`, `signer`, `signature`, `late`, `order`, `members`, `keys`, `hash`, `item`, `wraps`, looked at in this order), the same in all three languages.
 - **An older hub** answers `404`: the vault works on the phone alone, and the app says that the hub needs an update before it is anywhere else.
-- A stream event `vault` `{vault, roster, seq}` tells members that there is something new.
-- **Limits**: 1,000 items and 32 MB of bodies a vault, 32 KB a body, 200 items a change, 20,000 changes. Past them `507`, and nothing that is there goes. The phone says it at 80 %.
+- A stream event `vault` `{vault, roster, seq, kit?}` tells members that there is something new; `kit: true` that it was opened with the recovery kit.
+- **Limits**: 1,000 items and 32 MB of bodies a vault, 32 KB a body, 200 items a change, 20,000 changes, 500 rosters, 16 MB of both, and 32 MB of both in all vaults. Past them `507`, and nothing that is there goes; deleting items goes on. The phone says it at 80 %.
 
 ### Deleting
 
-- **A body that is replaced or deleted is removed from the hub's disk** when the change is taken, before the answer. Changes stay: they hold ids, hashes and times, no content.
+- **A body that is replaced or deleted is removed from the hub's disk** when the change is taken, before the answer. What a crash leaves goes when the hub starts. Changes stay: they hold ids, hashes and times, no content.
 - Phones delete theirs when they read the change. One that is off keeps it until then.
 - **Snapshots of the server keep it longer**: [seven days](deploy.md#backups) on Lightsail, else as long as the person's own backups. It is closed there too. A disk may also keep what was deleted for a while.
   So deleting is tidying up. **A secret that must stop working is changed at the site**; the app says this when an item is deleted.
-- **After going back to a snapshot** the hub has old rosters and changes. Phones know newer ones and send them again; each is signed by its writer, so any phone may bring it. A phone that was taken out is in the hub's list again until it is taken out once more.
+- **After going back to a snapshot** the hub has old rosters and changes. Phones know newer ones and send them again; each is signed by its writer, so any phone may bring it (`again`). A phone that came in after the snapshot sends all rosters from the first. A phone that was taken out is in the hub's list again until it is taken out once more.
 
 ### The device kind `vault`
 
-The Mac's service is a device of a new kind, not `node`: a `node` may let devices in and gets the keys to projects.
+The Mac's service is a device of a new kind, not `node`: a `node` may let devices in and gets the keys to projects. The hub opens each address to it by name; whatever is added later is closed to it.
 
 | | `vault` |
 |---|---|
 | sign in, stream, send and take commands | yes |
 | let devices in or take them out | no, except itself |
 | register or be approved as `strong` | **no**: refused by hub, computer and phone, as *strong* alone would let it change devices |
-| lead, documents, events, `status`, content keys | no |
+| projects, lead, documents, events, files, `status`, content keys | no: neither to give nor to get |
+| be in the trust list of a computer or phone | **no**: the hub lets it in, by a code the person types on a computer. It gives no work and reads nothing |
 | be the first device, with the setup code | no |
 
-- It is named in every list of kinds: `hub/server/server.go`, `hub/envelope/payload.go`, `packages/core/src/cloud.ts`, `Seal.kt`. `Device.ChangesDevices` in `hub/server/store.go` is *computer or strong* today and has to exclude it by name.
-- **Whatever is not a computer is taken for a phone in some places** (`packages/server/src/look.ts`, `cloud/admin.ts`, `Cloud.tsx`). There it gets a group of its own.
-- **Older apps** take an approval of an unknown kind for malformed: they do not know the service and lose nothing else, as each approval is checked by itself. A test has to show it.
+- **A hub can call it something else.** One that says `app` for it would have the person trust it like a phone. So the service reads the approval that it got, and stops when that says another kind. (Not built: the service's own work.)
+- In Settings → Cloud it has a group of its own. The phone cannot let it in yet: its pages would call it a phone.
+- **Older apps** take an approval of a kind they do not know for malformed: they do not know the service and lose nothing else, as each approval is checked by itself.
 - A phone's vault needs no new kind.
 
 ### What the hub sees
@@ -396,7 +418,7 @@ Service and phone use [commands](protocol.md#commands) as they are; in the box s
 |--------|-----------|------|
 | `vault.request` | service → each phone | `{ask}` |
 | `vault.settled` | service → each phone | `{req, state}`: it was answered elsewhere, or ran out; the notification goes |
-| `vault.answer` | phone → service | `{envelope}` of type `vault.release`, signed by the strong key |
+| `vault.answer` | phone → service | `{envelope}` of type `vault.release`, signed by the release key |
 | `vault.deny` | phone → service | `{req}`; the everyday key does |
 | `vault.lock` | phone → service | none; the everyday key does |
 | `vault.unlock` | phone → service | `{envelope}` of type `vault.unlock`, signed by the strong key |
@@ -423,10 +445,10 @@ Service and phone use [commands](protocol.md#commands) as they are; in the box s
 {"vault": "v_…", "req": "…", "item": "…", "ver": "…", "part": "…", "scope": {"count": 1, "seconds": 120}, "box": {}}
 ```
 
-`box` is the part key for the request's `epk`: context `aitrack-vault-release-v1`, purpose `<vault>\n<req>\n<part id>`, from the strong key's id to the service's. The phone opens its own wrap, closes the key again for this one request, and signs.
+`box` is the part key for the request's `epk`: context `aitrack-vault-release-v1`, purpose `<vault>\n<req>\n<part id>`, from the member's id (its strong key's) to the service's. The phone opens its own wrap, closes the key again for this one request, and signs.
 
-- **An envelope in an envelope**, because the hub takes a command only in a session of the key that signed it. The everyday key carries it, so approving asks for no extra sign-in. How many confirmations are left, one or two: **[A4]**.
-- **The service checks, in this order**: the envelope's rules; that the signer is a `phone` in the newest roster it knows; that `req` waits; that vault, item, version and part are those of the request; that the scope is not wider; the time. Then it writes `running` to the disk, **before** anything is done.
+- **An envelope in an envelope**, because the hub takes a command only in a session of the key that signed it. The everyday key carries it, so approving asks for no extra sign-in. One confirmation is left: it opens the secret, and the release key signs in the same moment.
+- **The service checks, in this order**: the envelope's rules; that the signer is the release key of a `phone` in the newest roster it knows; that `req` waits; that vault, item, version and part are those of the request; that the scope is not wider; the time. Then it writes `running` to the disk, **before** anything is done.
 - **A TOTP secret is never released.** For a sign-in later on, the phone sends the code of the moment instead of a key. A personal item is never released to a request of a chat: the phone has no such button.
 - **Two phones answer**: the first answer that arrives counts, the other phone hears `gone`.
 - A wider scope (*these paths, 20 requests, 15 minutes at most*) is chosen on the phone, never proposed as already chosen. `DELETE`, and paths marked in the card, are asked for one by one. The service then keeps the part key in memory until the scope ends, it is locked, or it restarts.
@@ -489,7 +511,7 @@ The twelve rules of the first draft, which no step may loosen. One that cannot b
 | 1 | Nothing returns, shows or exports a secret to a chat or a computer | [what a chat hears](#what-a-chat-hears) has fixed words. Showing and the closed copy are on the phone only |
 | 2 | The vault has a trust list of its own | the [roster](#the-roster) |
 | 3 | A phone is added by hand, with a code; a computer's approval counts for nothing | [second phone](#a-second-phone) |
-| 4 | What opens a secret for the service is signed by a *strong* key | `vault.release`; the everyday key only declines and locks |
+| 4 | What opens a secret for the service is signed by a key that asks for the person | `vault.release`, by the [release key](#a-phones-keys), which is for that alone; the everyday key only declines and locks |
 | 5 | The managing AI cannot answer, approve or change a request | not a question of the board; only a phone's signature counts |
 | 6 | An approval covers request, target, account, use, scope and time | `req` is the hash of all of them but the account; `item` and `ver` fix that one |
 | 7 | The page is made from what is signed; the chat's words stand apart | [the question](#messages) |
@@ -514,6 +536,7 @@ Each step tests its own; made-up secrets only. After every run the made-up secre
 | hub | keep an approval, send it twice, put it on another request | refused: id, times, `req` |
 | hub's disk | look for a deleted or replaced body | not there |
 | computer's key | sign a roster, a change, a release; approve a phone and have it read the vault | refused, `403` |
+| release key | sign a change, a roster, an unlock; approve a device | refused |
 | `vault` device | approve a device, register as *strong*, take the lead, write a document, ask for a personal body | refused, `404` for the last |
 | everyday key | sign a change, a roster, a release, an unlock | refused |
 | phone that is out | read; write with the old roster; write with an old date | refused, also by members that get it from the hub |
@@ -526,27 +549,28 @@ Each step tests its own; made-up secrets only. After every run the made-up secre
 | service | end it at every step | [States](#states): nothing is done twice |
 | browser, later | similar address, form in a frame, changed page | nothing is filled in |
 
-## Assumptions that wait for the key trial
+## What the key trial showed
 
-The trial of the phones' keys (Kasa 2, ATS-79) runs at the same time. Whoever builds the hub's part settles these first and changes this document. None was measured here.
+Kasa 2 (ATS-79), 2026-12-29, with made-up data only: emulators with Android 12 and 16 (36.1), the iPhone simulator, and the security chip of a Mac.
 
-| | assumed | if it is not so |
-|---|---------|-----------------|
-| **A1** | The vault key is ECDH P-256 in hardware on both systems and opens the same box. iPhone: Secure Enclave, current fingers or face only. Android 13 and newer: Keystore, open for a few seconds after a class 3 confirmation, and ended by a new fingerprint. (Asking at *each* agreement needs `CryptoObject(KeyAgreement)`, which Android's reference lists [since 36.1](https://developer.android.com/reference/android/hardware/biometrics/BiometricPrompt.CryptoObject); it is taken where it is there) | Android uses `rsa3072` wraps, RSA-OAEP with SHA-256, asked for at each use. The format has the place for it: `alg` of the member. If neither stays in hardware, that phone gets no vault |
-| **A2** | Android 12 is possible with `rsa3072`. ECDH there loses [places of the Keystore](security.md#android-12-the-encryption-key-is-in-the-app) at each use on some phones | the vault needs Android 13, and the app says so. The rest of the app goes on with 12 |
-| **A3** | One confirmation opens many wraps in a row: for a new phone, a new kit, moving. The dialog says that all of the vault is opened | where each opening asks (RSA): a further P-256 pair, the *sweep key*. Each part key is closed for it too; its private half is closed for each phone, is opened by one confirmation for just these three uses, and is new after a phone goes |
-| **A4** | Approving a request takes at most two confirmations: open, sign | with one: better. With three: the way through the everyday key is wrong somewhere, look again |
-| **A5** | Android can prove where a key is and what it asks for (key attestation), and the first phone and the service can check that. An iPhone cannot prove it for a key of this sort: Apple attests [keys made for App Attest](https://developer.apple.com/documentation/devicecheck/dcappattestservice). The strong keys that phones have today were made without asking for a proof; the vault then needs a new one | see [open decision 1](#open-decisions) |
-| **A6** | Argon2id with 256 MiB runs on the phones that count | 64 MiB, 3 passes, 4 lanes, the smaller of the two choices in [RFC 9106](https://www.rfc-editor.org/rfc/rfc9106#section-4). Never less: then the kit is made on a stronger phone. The numbers stand in the kit |
-| **A7** | Without a paid Apple account the vault itself works on an iPhone. Filling in for other apps, and notifications while the app is closed, may not | copying from the app stays, and what is missing is said there |
+| | question | answer |
+|---|----------|--------|
+| **A1** | One format that both systems open in hardware? | ECDH P-256 and the same box, among Android, the simulator, the Mac's chip and `seal.ts`. Asked at each use on Android 36.1 and newer. No RSA: an iPhone's chip has none |
+| **A2** | Older Android? | no vault before 36.1 |
+| **A3** | One confirmation for many openings? | not with a key that asks each time: hence the [sweep key](#the-other-keys) |
+| **A4** | Confirmations for an approval? | one, with a [release key](#a-phones-keys) of its own |
+| **A5** | Can a phone prove where its keys are? | Android's key attestation says level, times, the question and the app; the emulator's has no root of Google's and is refused, as it should be. An iPhone has nothing like it: `proof: word`, shown as *not proven* |
+| **A6** | Argon2id with 256 MiB? | not measured. If a phone cannot: 64 MiB, 3 passes, 4 lanes, the smaller choice of [RFC 9106](https://www.rfc-editor.org/rfc/rfc9106#section-4), and never less. The numbers stand in the kit |
+| **A7** | Without a paid Apple account? | from Apple's table, not tried: sharing between the app's parts works; filling in for other apps, notifications while the app is closed and App Attest do not; the app is installed anew every 7 days |
 
-Simulator and emulator do not count for A1 to A5: they have no such hardware.
+**Not tried**: a real Android phone or iPhone, StrongBox, a face as the key and how often an iPhone asks, Android 13 to 16.0, what a new finger does on Android 12, Argon2id. Emulator and simulator have no such hardware, so **Kasa 5
+(ATS-82) tries it on real phones before anybody keeps a secret there**. The stored format does not depend on what is left, but for the one that this would show an Android phone cannot do it at all: that phone gets no vault.
 
 ## Open decisions
 
 For the owner. Until there is an answer, the recommendation holds.
 
-1. **Phones that cannot prove their key.** The first draft refuses them; every iPhone would be one **[A5]**. *Recommended*: Android has to prove it. An iPhone is let in on the person's word, given with the code, and the vault shows *not proven* beside it (`proof: word`).
+1. **Phones that cannot prove their key.** The first draft refuses them; every iPhone would be one. *Recommended*: Android has to prove it. An iPhone is let in on the person's word, given with the code, and the vault shows *not proven* beside it (`proof: word`).
 2. **What the kit is.** *Recommended*: a page and six words, kept apart, as described. The other way: only a longer code to write down, with the closed keys on the hub. Easier to keep, but one paper less between a finder and the vault, and the first draft keeps the kit off the hub.
 3. **How many Macs with a service.** *Recommended*: one at first. The format has room for two.
 4. **Attached to a sign-in later**: how a session is handed to a chat, and what becomes of the `needs-sign-in` label. Not needed before that work begins.
@@ -557,13 +581,13 @@ Decided before: the service is in its own repository, under Apache-2.0; hub, pho
 
 | step | builds | needs from here |
 |------|--------|-----------------|
-| Kasa 2 (ATS-79) | nothing; measures | settles A1 to A7 |
-| Kasa 4 (ATS-81) | hub, record types, `protocol/vectors/vault.json` in Go, TypeScript and Kotlin; kind `vault` | [What is stored](#what-is-stored), [The hub](#the-hub). First brings this document in line with Kasa 2 |
-| Kasa 5 (ATS-82) | the phone's vault and recovery | everything but the service |
+| Kasa 2 (ATS-79) | nothing; measured | done: [what it showed](#what-the-key-trial-showed) |
+| Kasa 4 (ATS-81) | hub, record types, `protocol/vectors/vault.json` in Go, TypeScript and Kotlin; kind `vault` | [What is stored](#what-is-stored), [The hub](#the-hub). Done |
+| Kasa 5 (ATS-82) | the phone's vault and recovery; closing and signing in `Vault.kt`; the keys on real phones | everything but the service |
 | Kasa 6 (ATS-83) | filling in on the phone, taking in a CSV | exact match of address or app |
-| Kasa 7 (ATS-84) | chats as a macOS user of their own | before the service |
+| Kasa 7 (ATS-84) | chats as a macOS user of their own | before the service. Built, [off unless turned on](../chats-user.md) |
 | Kasa 8 (ATS-85) | the service, in its own repository | [A chat uses a secret](#a-chat-uses-a-secret); passes the same `vault.json` in Rust |
-| Kasa 9 (ATS-86) | approving on the phone, the state on the desktop | [Messages](#messages), [States](#states) |
+| Kasa 9 (ATS-86) | approving on the phone, letting the service in there, the state on the desktop | [Messages](#messages), [States](#states) |
 | Kasa 10 (ATS-87) | filling in the Mac's browser | `use: "fill"` |
 
 When a part is built, its format moves to [protocol.md](protocol.md) and what stays as a risk to [security.md](security.md); this document keeps the reasons.
