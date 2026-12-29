@@ -225,5 +225,6 @@ data class VaultAsk(val question: VaultQuestion, val state: AskState, val title:
 
 /** What came of the last thing the person said to the service. */
 data class VaultSaid(val what: What, val host: String? = null) {
-    enum class What { Approved, Denied, Locked, Unlocked }
+    /** "Filled": it went to the browser. "Kept": the browser's new password is in the vault. "Ended": what the browser asked was answered elsewhere, taken back or ran out. */
+    enum class What { Approved, Denied, Locked, Unlocked, Filled, Kept, Ended }
 }

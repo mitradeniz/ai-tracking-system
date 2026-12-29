@@ -253,6 +253,10 @@ data class VaultView(
     val code: String = "",
     /** What chats ask for now, the oldest first: also while it is locked. */
     val asks: List<VaultAsk> = emptyList(),
+    /** What the person's browser on the Mac asks for now, the oldest first: also while it is locked. */
+    val browser: List<BrowserAsk> = emptyList(),
+    /** One of these offers, opened. */
+    val offered: OpenOffer? = null,
     /** Requests that were here and wait no more (their ids). */
     val settled: Set<String> = emptySet(),
     val said: VaultSaid? = null,
@@ -302,6 +306,9 @@ data class VaultView(
         /** This phone is no member any more, or its keys ended. */
         Out,
     }
+
+    /** All that waits for the person's yes, chats' and the browser's, with when it was asked. */
+    val wanted: Map<String, Long> get() = asks.associate { it.question.req to it.question.at } + browser.associate { it.req to it.at }
 
     /** Whether an item can be written. */
     val writes: Boolean get() = open && (stage == Stage.Ready || stage == Stage.Behind)

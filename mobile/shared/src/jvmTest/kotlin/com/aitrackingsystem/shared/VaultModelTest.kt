@@ -1232,7 +1232,7 @@ class VaultModelTest {
         for (e in listOf(
             s.request(a.dayId, good, stranger), s.request(a.dayId, good, a.member!!), s.request(a.dayId, good, a.day), s.request(s.kid, good), s.command(a.dayId, "vault.request", args, vault = "v_" + "A".repeat(22)),
             s.command(a.dayId, "vault.answer", args), s.command(a.dayId, "vault.request", JsonObject(args + ("x" to JsonPrimitive(1)))), s.request(a.dayId, good).copy(sig = "A".repeat(86)),
-            // Filling in a browser is another use, which this version does not know: it is not shown as anything else.
+            // Filling in a browser is another use, with a question of its own: half of one and half of the other is neither.
             s.request(a.dayId, s.question(over = mapOf("use" to JsonPrimitive("fill")))), s.request(a.dayId, s.question(over = mapOf("limit" to JsonPrimitive(1)))),
         )) a.model.heard(e)
         val ask = a.asks(s, good)
@@ -1315,6 +1315,224 @@ class VaultModelTest {
         assertEquals(VaultSaid(VaultSaid.What.Locked), a.view.said)
         assertEquals(listOf(VaultStep.ServiceOn), a.took { assertTrue(a.model.unlockService(), "${a.view}") })
         assertEquals(listOf(true, false), s.locks.toList())
+    }
+
+    // --- the person's browser ----------------------------------------------------------------------
+
+    private val shopPassword = "made-up-password-1"
+    private val codes = Totp.of("JBSWY3DPEHPK3PXP", 6, 30)!!
+
+    private suspend fun TestPhone.site(title: String, site: String, password: String = shopPassword, code: Boolean = false): VaultEntry {
+        val secrets = mapOf(SecretKind.Password to VaultSecret(password)) + if (code) mapOf(SecretKind.Code to VaultSecret(codes.secret)) else emptyMap()
+        assertTrue(model.save(VaultDraft(null, null, title, "me@example.com", listOf(site), emptyList(), secrets)), "$view")
+        return entry(title)
+    }
+    private val VaultEntry.ver get() = sides.single().ver
+
+    private suspend fun TestPhone.browses(s: FakeVaultService, ask: String): BrowserAsk {
+        model.heard(s.request(dayId, ask))
+        return until("asked") { v -> v.browser.any { it.req == vaultHash(ask) } }.browser.first { it.req == vaultHash(ask) }
+    }
+    private suspend fun TestPhone.offers(s: FakeVaultService, offer: Pair<String, JsonObject>): BrowserAsk {
+        model.heard(s.command(dayId, "vault.offer", offer.second))
+        return until("offered") { v -> v.browser.any { it.req == offer.first } }.browser.first { it.req == offer.first }
+    }
+
+    @Test
+    fun aFormOfTheBrowserGetsThePasswordOfExactlyItsAddress() = runBlocking {
+        val (a, s) = withService()
+        val shop = a.site("Shop", "https://shop.example.com/login", code = true)
+        val alike = listOf("https://www.shop.example.com", "https://shop.example.com.evil.example", "https://shop.example.com:8443", "http://shop.example.com", "https://me@shop.example.com", "https://example.com").mapIndexed { i, x -> a.site("Alike $i", x) }
+        val ask = s.form()
+        val q = a.browses(s, ask)
+        assertEquals("shop.example.com" to codeOfHash(Sha256.digest(ask.encodeToByteArray())).take(4), q.host to q.code)
+        assertEquals(emptyList(), a.view.asks, "it is no request of a chat")
+        assertEquals(listOf(shop.item), a.view.items.isFor(q.place, true).map { it.item })
+        // Not by another way either, whatever the screen offers.
+        for (x in alike + a.entry("Example API") + a.entry("Trial")) assertFalse(a.model.fillForm(q.req, x.item, x.ver, false))
+        assertFalse(a.model.fillForm(q.req, shop.item, alike.first().ver, false))
+        assertEquals(emptyList(), s.heard.toList())
+
+        a.asked.clear()
+        assertTrue(a.model.fillForm(q.req, shop.item, shop.ver, false), "${a.view}")
+        assertEquals(listOf(Confirm.Vault(VaultStep.FillBrowser, "Shop", where = "shop.example.com · ${q.code}")), a.asked.toList())
+        assertEquals(mapOf("account" to "me@example.com", "secret" to shopPassword), s.filled.single().mapValues { it.value.jsonPrimitive.content })
+        assertEquals(VaultSaid(VaultSaid.What.Filled, "shop.example.com"), a.view.said)
+        assertEquals(emptyList(), a.view.browser)
+        // Once: neither again, nor when the hub brings it again.
+        assertFalse(a.model.fillForm(q.req, shop.item, shop.ver, false))
+        assertEquals(Say.VaultAskGone, a.view.problem)
+        a.model.heard(s.request(a.dayId, ask))
+
+        // With the code of the moment: the one more confirmation is for that, and what makes the codes is not in it.
+        val next = a.browses(s, s.form())
+        assertEquals(listOf(next), a.view.browser)
+        assertEquals(listOf(VaultStep.FillCode, VaultStep.FillBrowser), a.took { assertTrue(a.model.fillForm(next.req, shop.item, shop.ver, true), "${a.view}") })
+        val sent = s.filled.last()
+        assertEquals(setOf("account", "secret", "code"), sent.keys)
+        assertTrue(sent.text("code") in listOf(0, 30_000).map { codes.code(nowMillis() - it) })
+        assertFalse(codes.secret in "$sent")
+        for (text in a.files.map.values + hub.sent) for (word in listOf(shopPassword, codes.secret, "shop.example.com")) assertFalse(word in text)
+        // An item without one sends none.
+        val plain = a.site("Plain", "https://plain.example.com")
+        val third = a.browses(s, s.form("plain.example.com"))
+        assertFalse(a.model.fillForm(third.req, plain.item, plain.ver, true))
+        assertEquals(2, s.filled.size)
+    }
+
+    @Test
+    fun aFormIsRefusedRunsOutOrEndsElsewhere() = runBlocking {
+        val (a, s) = withService()
+        val shop = a.site("Shop", "https://shop.example.com")
+        // A no needs no finger and no open vault; a yes needs both.
+        a.model.lock()
+        val q = a.browses(s, s.form())
+        assertFalse(a.model.fillForm(q.req, shop.item, shop.ver, false))
+        assertEquals(Say.VaultLocked, a.view.problem)
+        assertEquals(emptyList(), a.took { assertTrue(a.model.deny(q.req), "${a.view}") })
+        assertEquals(listOf("vault.deny") to VaultSaid(VaultSaid.What.Denied, "shop.example.com"), s.heard.toList() to a.view.said)
+        assertEquals(emptyList(), a.view.browser)
+
+        assertTrue(a.model.unlock())
+        val short = a.browses(s, s.form(over = mapOf("until" to JsonPrimitive(nowMillis() + 1_500))))
+        a.until("run out") { v -> v.browser.isEmpty() && short.req in v.settled && v.said == VaultSaid(VaultSaid.What.Ended, "shop.example.com") }
+        assertFalse(a.model.fillForm(short.req, shop.item, shop.ver, false))
+        // It runs out while the person is asked: their yes comes too late.
+        val late = a.browses(s, s.form(over = mapOf("until" to JsonPrimitive(nowMillis() + 1_500))))
+        a.answer = { if (it.step == VaultStep.FillBrowser) Thread.sleep(1_700) }
+        assertFalse(a.model.fillForm(late.req, shop.item, shop.ver, false))
+        assertEquals(Say.VaultAskGone, a.view.problem)
+        // Locked behind that question, or not confirmed: nothing goes.
+        a.answer = { if (it.step == VaultStep.FillBrowser) a.model.lock() }
+        val next = a.browses(s, s.form())
+        assertFalse(a.model.fillForm(next.req, shop.item, shop.ver, false))
+        assertTrue(a.model.unlock())
+        a.answer = { throw NoticeException(Say.NotConfirmed) }
+        assertFalse(a.model.fillForm(next.req, shop.item, shop.ver, false))
+        a.answer = {}
+        assertEquals(listOf(next), a.view.browser)
+        // The page went, says the service, and nobody else can say so.
+        a.model.heard(s.command(a.dayId, "vault.settled", buildJsonObject { put("req", next.req); put("state", "expired") }, Crypto.looseKey()))
+        a.model.heard(s.settled(a.dayId, next.req, "expired"))
+        a.until("ended") { v -> v.browser.isEmpty() && v.said?.what == VaultSaid.What.Ended }
+        assertEquals(listOf("vault.deny"), s.heard.toList())
+        // The item was changed meanwhile, or the service is out.
+        val last = a.browses(s, s.form())
+        assertTrue(a.change(a.entry("Shop"), "Shop 2"))
+        assertFalse(a.model.fillForm(last.req, shop.item, shop.ver, false))
+        assertTrue(a.model.takeServiceOut())
+        assertEquals(emptyList(), a.view.browser)
+        assertEquals(emptyList(), s.filled.toList())
+    }
+
+    @Test
+    fun aQuestionOfTheBrowserThatIsNotPlainIsNotShown() = runBlocking {
+        val (a, s) = withService()
+        fun n(x: Long) = JsonPrimitive(x)
+        fun t(x: String) = JsonPrimitive(x)
+        val now = nowMillis()
+        val wrong = listOf(
+            mapOf("host" to t("shop.example.com:8443")), mapOf("host" to t("Shop.example.com")), mapOf("host" to t("localhost")), mapOf("host" to t("127.0.0.1")), mapOf("host" to t("shop.example.com/login")), mapOf("host" to null),
+            mapOf("item" to t("0".repeat(32))), mapOf("epk" to null), mapOf("v" to n(2)), mapOf("roster" to n(0)), mapOf("use" to t("save")), mapOf("use" to t("api")), mapOf("vault" to t("v_" + "A".repeat(22))),
+            mapOf("until" to n(now - 1)), mapOf("until" to n(now + 10 * 60_000)), mapOf("at" to n(now + 60 * 60_000), "until" to n(now + 61 * 60_000)),
+        )
+        for (x in wrong) a.model.heard(s.request(a.dayId, s.form(over = x)))
+        val stranger = Crypto.looseKey()
+        val (req, offer) = s.offer(a.kid)
+        for (e in listOf(
+            s.request(a.dayId, s.form(), stranger), s.request(a.dayId, s.form(), a.member!!), s.command(a.dayId, "vault.offer", offer, stranger), s.command(a.dayId, "vault.offer", JsonObject(offer - "box")), s.command(a.dayId, "vault.request", JsonObject(offer - "box")),
+            s.command(a.dayId, "vault.offer", JsonObject(offer + ("x" to n(1)))), s.command(a.dayId, "vault.offer", s.offer(a.kid, over = mapOf("until" to n(now + 60 * 60_000))).second), s.command(a.dayId, "vault.offer", s.offer(a.kid, over = mapOf("epk" to t("x"))).second),
+        )) a.model.heard(e)
+        val good = a.browses(s, s.form())
+        assertEquals(listOf(good), a.view.browser)
+        assertEquals(emptyList(), a.view.asks)
+        assertTrue(a.offers(s, req to offer).code.length == 4)
+        assertEquals(setOf(good.req, req), a.view.wanted.keys)
+        // One question is not answered as if it were the other.
+        val shop = a.site("Shop", "https://shop.example.com")
+        assertFalse(a.model.fillForm(req, shop.item, shop.ver, false))
+        assertFalse(a.model.openOffer(good.req))
+        assertFalse(a.model.approve(good.req, 1))
+        assertEquals(emptyList(), s.heard.toList())
+    }
+
+    @Test
+    fun aNewPasswordOfTheBrowserIsOpenedAndKeptByThePersonOnly() = runBlocking {
+        val (a, s) = withService()
+        val o = a.offers(s, s.offer(a.kid, "new@example.com", "made-up-new-1"))
+        // Nothing of what is in it is there before the person opens it.
+        assertNull(a.view.offered)
+        assertFalse(a.model.keepOffer(o.req, "Shop"))
+        assertEquals(listOf(Confirm.Vault(VaultStep.OpenOffer, where = "shop.example.com · ${o.code}")), run { a.asked.clear(); assertTrue(a.model.openOffer(o.req), "${a.view}"); a.asked.toList() })
+        assertEquals(OpenOffer(o.req, "new@example.com"), a.view.offered)
+        assertFalse("made-up-new-1" in "${a.view}")
+        // Behind the lock it is closed again.
+        a.model.lock()
+        assertNull(a.view.offered)
+        assertFalse(a.model.keepOffer(o.req, "Shop"))
+        assertTrue(a.model.unlock())
+        assertFalse(a.model.keepOffer(o.req, "Shop"))
+        assertNull(a.view.offered)
+        assertTrue(a.model.openOffer(o.req))
+        assertEquals(listOf(VaultStep.Save), a.took { assertTrue(a.model.keepOffer(o.req, "Shop"), "${a.view}") })
+        assertEquals(listOf(o.req) to VaultSaid(VaultSaid.What.Kept, "shop.example.com"), s.saved.toList() to a.view.said)
+        assertEquals(null to emptyList(), a.view.offered to a.view.browser)
+        val e = a.entry("Shop")
+        assertEquals("new@example.com" to listOf("https://shop.example.com"), e.text.account to e.text.sites)
+        assertTrue(a.model.reveal(e.item, e.ver, SecretKind.Password))
+        assertEquals("made-up-new-1", a.view.shown!!.secret.secret)
+
+        // Over an item: only of exactly this address, with the account that was typed, and the password before it stays beside it.
+        val other = a.site("Other", "https://www.shop.example.com")
+        val again = a.offers(s, s.offer(a.kid, "changed@example.com", "made-up-new-2"))
+        assertTrue(a.model.openOffer(again.req))
+        assertFalse(a.model.keepOffer(again.req, "", other.item to other.ver))
+        assertEquals(emptyList(), s.saved.drop(1))
+        a.model.hideShown()
+        assertEquals(listOf(VaultStep.Keep, VaultStep.Save), a.took { assertTrue(a.model.keepOffer(again.req, "", e.item to e.ver), "${a.view}") })
+        val changed = a.entry("Shop")
+        assertEquals(e.item to "changed@example.com", changed.item to changed.text.account)
+        assertTrue(a.model.reveal(changed.item, changed.ver, SecretKind.Password))
+        assertEquals("made-up-new-2" to listOf("made-up-new-1"), a.view.shown!!.secret.let { it.secret to it.old.map { x -> x.secret } })
+        for (text in a.files.map.values + hub.sent) for (word in listOf("made-up-new", "changed@example.com")) assertFalse(word in text)
+    }
+
+    @Test
+    fun anOfferIsForThisPhoneAndEndsWithItsTimeOrAnotherAnswer() = runBlocking {
+        val (a, s) = withService()
+        // Closed for something else, or with something in it that has no place there: it does not open.
+        for (x in listOf(s.offer(a.kid, purpose = "fill"), s.offer(a.kid, value = mapOf("code" to "123456")), s.offer(a.kid, secret = ""), s.offer(a.kid, account = "a\nb"))) {
+            val q = a.offers(s, x)
+            assertFalse(a.model.openOffer(q.req))
+            assertEquals(Say.VaultBroken to null, a.view.problem to a.view.offered)
+            assertTrue(a.model.deny(q.req), "${a.view}")
+        }
+        val (elsewhere, mine) = s.offer(a.kid) to s.offer(a.kid)
+        val q = a.offers(s, elsewhere)
+        a.offers(s, mine)
+        assertTrue(a.model.openOffer(q.req))
+        // The box of the one is not taken for the other.
+        val mixed = s.offer(a.kid)
+        a.offers(s, mixed.first to JsonObject(mixed.second + ("box" to mine.second.getValue("box"))))
+        assertFalse(a.model.openOffer(mixed.first))
+        assertEquals(q.req, a.view.offered?.req)
+        a.model.heard(s.settled(a.dayId, q.req, "approved"))
+        a.until("kept elsewhere") { v -> v.offered == null && v.browser.none { it.req == q.req } }
+        assertFalse(a.model.keepOffer(q.req, "Shop"))
+        assertEquals(emptyList(), s.saved.toList())
+        // Kept here, though the service says nothing or that it is too late: it is not kept a second time.
+        val n = a.view.count
+        assertTrue(a.model.openOffer(mine.first))
+        s.says = { "refused" }
+        assertTrue(a.model.keepOffer(mine.first, "Shop"), "${a.view}")
+        assertEquals(Say.VaultAskRefused to VaultSaid(VaultSaid.What.Kept, "shop.example.com"), a.view.problem to a.view.said)
+        assertFalse(a.model.keepOffer(mine.first, "Shop"))
+        assertEquals(n + 1, a.view.count)
+        s.says = { "right" }
+        val short = a.offers(s, s.offer(a.kid, over = mapOf("until" to JsonPrimitive(nowMillis() + 1_500))))
+        assertTrue(a.model.openOffer(short.req))
+        a.until("run out") { v -> v.offered == null && v.browser.none { it.req == short.req } }
+        assertFalse(a.model.keepOffer(short.req, "Shop"))
     }
 
     /** Two phones: one closes the item to chats, the other changed it without knowing. Until the person chose nobody gets anything. */

@@ -70,6 +70,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
@@ -181,6 +183,12 @@ class VaultScreenTest {
     private fun Screen.touchFirst(name: String) {
         fun under(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::under)
         nodes().first { n -> SemanticsActions.OnClick in n.config && under(n).any { u -> u.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == name } } }.config[SemanticsActions.OnClick].action!!.invoke().let(::assertTrue)
+    }
+
+    /** One of the choices, and not the item of the same name in the list under them. */
+    private fun Screen.pick(name: String) {
+        fun under(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::under)
+        nodes().first { n -> SemanticsProperties.Selected in n.config && under(n).any { u -> u.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == name } } }.config[SemanticsActions.OnClick].action!!.invoke().let(::assertTrue)
     }
 
     private fun Screen.await(text: String) = waitFor(text) { text in texts() }
@@ -675,6 +683,163 @@ class VaultScreenTest {
         s.waitFor("declined") { s.texts().any { it.startsWith("Rejected: api.example.com.") } }
         assertEquals("vault.deny", service.heard.last())
         assertEquals(2, service.got.size)
+    }
+
+    // --- the person's browser ------------------------------------------------------------------
+
+    private fun browses(host: String = "shop.example.com", over: Map<String, JsonElement?> = emptyMap()) = runBlocking {
+        withTimeout(10_000) { model.view.first { !it.busy } }
+        val ask = service.form(host, over)
+        model.heard(service.request(deviceId(day), ask))
+        withTimeout(10_000) { model.view.first { v -> v.browser.any { it.req == service.idOf(ask) } } }.browser.first { it.req == service.idOf(ask) }
+    }
+    private fun offers(account: String = "me@example.com", secret: String = "made-up-new-1", host: String = "shop.example.com") = runBlocking {
+        withTimeout(10_000) { model.view.first { !it.busy } }
+        val (req, offer) = service.offer(model.view.value.phones.single().kid, account, secret, host)
+        model.heard(service.command(deviceId(day), "vault.offer", offer))
+        withTimeout(10_000) { model.view.first { v -> v.browser.any { it.req == req } } }.browser.first { it.req == req }
+    }
+    private fun add(title: String, site: String, account: String = "me@example.com") = runBlocking {
+        assertTrue(model.save(VaultDraft(null, null, title, account, listOf(site), emptyList(), mapOf(SecretKind.Password to VaultSecret("made-up-$title")))))
+    }
+
+    /** Address and code first, also while it is locked; then only what is for exactly this address. */
+    @Test
+    fun aFormOfTheBrowserIsFilledInAfterAYes() {
+        withService()
+        add("Lookalike", "https://www.shop.example.com")
+        model.lock()
+        val s = screen()
+        s.await("Unlock")
+        val q = browses()
+        s.await("Your browser asks for a password")
+        for (t in listOf("shop.example.com", q.code, "The same address and code stand in your browser. If yours are different, reject it.", "Unlock the vault to see whether something in it is for this address.")) assertTrue(t in s.texts(), "$t in ${s.texts()}")
+        assertTrue(s.texts().none { it == "Fill in" || "me@example.com" in it || it == "Example shop" })
+        assertTrue(s.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        s.shot("form-locked")
+        s.touchFirst("Unlock")
+        s.await("What is filled in")
+        val card = s.texts().let { it.subList(it.indexOf("Your browser asks for a password"), it.indexOf("Reject")) }
+        assertTrue("Example shop" in card && "me@example.com" in card && "Lookalike" !in card, "$card")
+        s.shot("form-one")
+        s.touch("Fill in")
+        s.await("Sent to your browser: shop.example.com.")
+        assertEquals(mapOf("account" to "me@example.com", "secret" to SECRET), service.filled.single().mapValues { it.value.jsonPrimitive.content })
+        assertTrue("Your browser asks for a password" !in s.texts())
+
+        // The code goes along only when the person says so.
+        browses()
+        s.await("Send the one-time code of this moment too")
+        s.touch("Send the one-time code of this moment too")
+        s.waitFor("twice") { s.texts().any { it.startsWith("Filling in asks for your fingerprint twice") } }
+        s.shot("form-code")
+        s.touch("Fill in")
+        s.waitFor("the code") { service.filled.size == 2 }
+        assertEquals(setOf("account", "secret", "code"), service.filled.last().keys)
+        s.waitFor("no more work") { !model.view.value.busy }
+
+        // Of several none is chosen before.
+        add("Shop at work", "https://shop.example.com", "work@example.com")
+        browses()
+        s.await("work@example.com")
+        assertTrue(SemanticsProperties.Disabled in s.button("Fill in").config)
+        s.shot("form-several")
+        s.pick("work@example.com")
+        s.waitFor("picked") { SemanticsProperties.Disabled !in s.button("Fill in").config }
+        s.touch("Fill in")
+        s.waitFor("the third") { service.filled.size == 3 }
+        assertEquals("work@example.com", service.filled.last().getValue("account").jsonPrimitive.content)
+    }
+
+    @Test
+    fun anAddressThatIsOnlyLikeItGetsNothingAndCanOnlyBeRejected() {
+        withService()
+        val s = screen()
+        s.await("Example shop")
+        browses("shop.example.com.evil.example")
+        s.await("There is nothing in the vault for exactly this place, so nothing is filled in.")
+        assertTrue("shop.example.com.evil.example" in s.texts())
+        assertTrue(s.texts().none { it == "Fill in" || it == "What is filled in" })
+        s.shot("form-nothing")
+        s.touch("Reject")
+        s.await("Rejected: shop.example.com.evil.example. Nothing was sent.")
+        assertEquals(listOf("vault.deny"), service.heard.toList())
+        s.waitFor("no more work") { !model.view.value.busy }
+        // The person waits in front of it: it says that it ended.
+        browses(over = mapOf("until" to JsonPrimitive(nowMillis() + 2_000)))
+        s.await("Your browser asks for a password")
+        s.await("Your browser's request for shop.example.com has ended.")
+        assertTrue("Your browser asks for a password" !in s.texts())
+        assertEquals(0, service.filled.size)
+    }
+
+    @Test
+    fun aNewPasswordOfTheBrowserIsKeptWhereThePersonSays() {
+        withService()
+        val s = screen()
+        s.await("Example shop")
+        val q = offers("new@example.com", host = "new.example.com")
+        s.await("Your browser offers a new password")
+        assertTrue(listOf("new.example.com", q.code).all { it in s.texts() } && s.texts().none { "new@example.com" in it || "made-up-new" in it })
+        s.shot("offer")
+        s.touch("Open the offer")
+        s.await("new@example.com")
+        assertTrue(s.texts().none { "made-up-new" in it }, "the password itself is not shown")
+        // Nothing in the vault is for it, so there is nothing to choose.
+        assertTrue("Where to keep it" !in s.texts())
+        s.shot("offer-new")
+        s.write("Name", "New shop")
+        s.touch("Keep it")
+        s.await("Kept in the vault: new.example.com.")
+        s.await("New shop")
+        assertEquals(listOf(q.req), service.saved.toList())
+        assertEquals("new@example.com" to listOf("https://new.example.com"), model.view.value.items.single { it.text.title == "New shop" }.text.let { it.account to it.sites })
+        s.waitFor("no more work") { !model.view.value.busy }
+
+        val again = offers("other@example.com", "made-up-new-2")
+        s.await("Open the offer")
+        s.touch("Open the offer")
+        s.await("Where to keep it")
+        assertTrue(SemanticsProperties.Disabled in s.button("Keep it").config, "the person says where")
+        s.pick("Example shop")
+        s.await("The account of the item changes to other@example.com.")
+        s.shot("offer-over")
+        s.touch("Keep it")
+        s.waitFor("kept") { again.req in service.saved }
+        s.waitFor("no more work") { !model.view.value.busy }
+        val e = model.view.value.items.single { it.text.title == "Example shop" }
+        assertEquals("other@example.com", e.text.account)
+        runBlocking { assertTrue(model.reveal(e.item, e.sides.single().ver, SecretKind.Password)) }
+        assertEquals("made-up-new-2" to listOf(SECRET), model.view.value.shown!!.secret.let { x -> x.secret to x.old.map { it.secret } })
+    }
+
+    /** On another page of the vault the person is told, and in large letters and Turkish all of it is there. */
+    @Test
+    @Config(sdk = [35], qualifiers = "tr-w390dp-h2400dp-mdpi")
+    fun theBrowsersCardsFitInTurkishAndLarge() {
+        withService()
+        add("Shop at work", "https://shop.example.com", "someone.with.a.long.name@example.com")
+        val s = screen(large = true)
+        browses()
+        s.await("Tarayıcın bir şifre istiyor")
+        s.pick("Example shop")
+        s.await("Şu anki tek kullanımlık kodu da gönder")
+        s.fits(390)
+        s.shot("form-tr-large")
+        s.touch("Reddet")
+        s.await("Reddedildi: shop.example.com. Hiçbir şey gönderilmedi.")
+        val q = offers("new@example.com")
+        s.await("Öneriyi aç")
+        runBlocking { assertTrue(model.openOffer(q.req)) }
+        s.await("Nereye saklansın")
+        s.pick("Example shop")
+        s.await("Kaydın hesabı şu olur: new@example.com")
+        s.fits(390)
+        s.shot("offer-tr-large")
+        pages.page = VaultPages.Page.About
+        s.await("Kasada bir istek seni bekliyor.")
+        s.touch("İsteğe bak")
+        s.await("Tarayıcın yeni bir şifre öneriyor")
     }
 
     /** What chats may ask for: the old value and the new one beside each other, and nothing is opened by filling it in. */

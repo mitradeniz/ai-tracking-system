@@ -408,6 +408,7 @@ internal fun noticeText(say: Say) = when (say) {
     Say.VaultRules -> Res.string.say_vault_rules
     Say.VaultSameTitle -> Res.string.say_vault_same_title
     Say.VaultAskGone -> Res.string.say_vault_ask_gone
+    Say.VaultNotForForm -> Res.string.say_vault_not_for_form
     Say.VaultAskRefused -> Res.string.say_vault_ask_refused
     Say.VaultServiceSilent -> Res.string.say_vault_service_silent
     Say.Failed -> Res.string.say_failed

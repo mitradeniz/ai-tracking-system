@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import com.aitrackingsystem.shared.AskScope
 import com.aitrackingsystem.shared.AskState
+import com.aitrackingsystem.shared.BrowserAsk
 import com.aitrackingsystem.shared.AskTarget
 import com.aitrackingsystem.shared.BoardDoc
 import com.aitrackingsystem.shared.ChatRequest
@@ -291,6 +292,11 @@ class BellTest {
         tell = scope.launch { bell.vaultAsks(views, { looking }, locked) }
         views.value = asked("c")
         until("back") { there()["vault-asks"]?.channelId == "waiting-quiet" }
+        // What the person's browser asks for is told in the same words.
+        views.value = VaultView(stage = VaultView.Stage.Ready, browser = listOf(BrowserAsk.Form("d", "d", "secret-shop.example.com", 200, 9_000, Jwk(x = "x", y = "y"))))
+        until("the browser") { there()["vault-asks"]?.channelId == "waiting" }
+        assertEquals("A vault request waits for you", there().getValue("vault-asks").says().first())
+        assertTrue(there().getValue("vault-asks").extras.let { x -> x.keySet().none { "secret-shop" in "${x.get(it)}" } })
         tell.cancelAndJoin()
         bell.clear()
         assertEquals(emptySet(), there().keys)

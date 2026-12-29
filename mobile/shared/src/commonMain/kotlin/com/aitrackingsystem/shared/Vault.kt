@@ -242,6 +242,7 @@ internal fun isVaultBody(typ: String?, b: JsonObject): Boolean = when (typ) {
 private const val CONTENT = "aitrack-vault-v1"
 private const val WRAP = "aitrack-vault-wrap-v1"
 private const val RELEASE = "aitrack-vault-release-v1"
+private const val OFFER = "aitrack-vault-offer-v1"
 
 /** What each thing is closed for: said the same way when it is closed (VaultWriter) and when it is opened (VaultReader). */
 private fun ringPurpose(sweep: Boolean, id: String) = "${if (sweep) "sweep" else "list"}\n$id"
@@ -395,6 +396,10 @@ class VaultReader(private val sealer: Sealer) {
     fun part(vault: String, item: String, part: VaultPart, key: ByteArray): JsonObject? =
         unfilled(sealer.openClosed(key, part.n, partHeader(vault, item, part.id, part.kind, part.by, part.n), part.c))
 
+    /** A new password that the service closed for this phone, and for this one offer. */
+    internal fun offer(vault: String, q: BrowserAsk.Offer, me: String, agree: (ByteArray) -> ByteArray): Login? =
+        Login.of(unfilled(sealer.openBox(OFFER, wrapPurpose(vault, q.req, "save"), q.from, q.box, me, agree)))
+
     /** What was closed is read as strictly as what is signed; "fill" only makes it longer. */
     private fun unfilled(plain: ByteArray?): JsonObject? = plain?.let { Payload.read(Base64Url.encode(it)) }?.let { JsonObject(it - "fill") }
 
@@ -451,6 +456,9 @@ class VaultWriter(private val sealer: Sealer, private val crypto: DeviceCrypto) 
 
     /** The key of one secret, closed for one request of the service and for nothing else. "from": the member, not its key for this. */
     fun release(vault: String, q: VaultQuestion, from: String, key: ByteArray): Box = sealer.closeBox(RELEASE, wrapPurpose(vault, q.req, q.part), from, q.from, q.epk, key)
+
+    /** What goes into one form of the browser, closed for that question and for nothing else. "from": as above. */
+    internal fun fill(vault: String, q: BrowserAsk.Form, from: String, login: Login): Box = sealer.closeBox(RELEASE, wrapPurpose(vault, q.req, "fill"), from, q.from, q.epk, filled(login.json(), 256))
 
     /** A body as it is sent and named: its text, and the hash of that. */
     fun text(body: VaultItem): Pair<String, String> {

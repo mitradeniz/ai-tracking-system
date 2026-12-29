@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.AskScope
 import com.aitrackingsystem.shared.AskState
+import com.aitrackingsystem.shared.BrowserAsk
 import com.aitrackingsystem.shared.ChatRules
 import com.aitrackingsystem.shared.SecretKind
 import com.aitrackingsystem.shared.VaultAsk
@@ -45,12 +46,14 @@ import com.aitrackingsystem.shared.parseDeviceCode
 import org.jetbrains.compose.resources.StringResource
 
 /*
- * What the vault has to do with chats: their requests, which the person approves here and nowhere else; the service on the Mac that
+ * What the vault has to do with chats and with the service on the Mac: the chats' requests, which the person approves here and nowhere else; the service on the Mac that
  * makes them; and for which requests of an item they may ask.
  */
 
 @Composable
 internal fun Vaulted.Asks() {
+    // The person sits in front of the browser, and a form waits two minutes only.
+    for (q in v.browser) key(q.req) { if (q is BrowserAsk.Form) FormCard(q) else OfferCard(q) }
     for (a in v.asks) key(a.question.req) { AskCard(a) }
 }
 
@@ -70,7 +73,7 @@ private fun scopeText(count: Long, s: AskScope) = if (count == 1L) stringResourc
 
 /** A part of what is approved, letter for letter. */
 @Composable
-private fun Exact(name: StringResource, value: String, note: String? = null, size: Int = 15) = Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+internal fun Exact(name: StringResource, value: String, note: String? = null, size: Int = 15) = Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
     Small(stringResource(name))
     Text(value, color = Look.current.colors.strong, fontSize = size.sp, fontFamily = monoFont(), style = LocalTextStyle.current.copy(fontFeatureSettings = PLAIN))
     note?.let { Text(it, color = Look.current.colors.strong) }
@@ -142,6 +145,9 @@ internal fun Said(s: VaultSaid) = Panel(Modifier.semantics { liveRegion = LiveRe
         when (s.what) {
             VaultSaid.What.Approved -> stringResource(Res.string.vault_said_approved, s.host.orEmpty())
             VaultSaid.What.Denied -> stringResource(Res.string.vault_said_denied, s.host.orEmpty())
+            VaultSaid.What.Filled -> stringResource(Res.string.vault_said_filled, s.host.orEmpty())
+            VaultSaid.What.Kept -> stringResource(Res.string.vault_said_kept, s.host.orEmpty())
+            VaultSaid.What.Ended -> stringResource(Res.string.vault_said_ended, s.host.orEmpty())
             VaultSaid.What.Locked -> stringResource(Res.string.vault_said_locked)
             VaultSaid.What.Unlocked -> stringResource(Res.string.vault_said_unlocked)
         },
