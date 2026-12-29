@@ -67,6 +67,9 @@ function systemTheme(): "dark" | "light" {
   return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
 }
 
+/** Whether the app runs on a Mac, in its own window or in a browser. */
+export const onMac = (): boolean => (desktop?.platform ? desktop.platform === "darwin" : /mac/i.test(navigator.platform));
+
 /** Marks the document with what the desktop shell provides (platform, translucent window). */
 export function markDesktop(): void {
   const root = document.documentElement;

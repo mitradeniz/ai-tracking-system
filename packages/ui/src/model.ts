@@ -448,6 +448,12 @@ function schemaList(text: string, t: T): string {
   }
 }
 
+/** What putting the Terminal windows in order did, in a sentence. */
+export function tidied({ arranged, kept }: { arranged: number; kept: number }, t: T): string {
+  if (!arranged) return t(kept ? "tidy_noneKept" : "tidy_none");
+  return kept ? t("tidy_doneKept", { n: arranged, kept }) : t("tidy_done", { n: arranged });
+}
+
 /** Errors the tracker explains in English, shown in the UI language. */
 /** DeepSeek's one-shot mode reads its key from the environment or ~/.dsh/.env only, not from its web app. */
 const DEEPSEEK_NO_KEY = /MISSING_CREDENTIAL[\s\S]*deepseek|no API key for provider route "deepseek/i;
@@ -458,6 +464,7 @@ export function localError(message: string, t: T): string {
   if (message.startsWith("macOS does not let the app control the terminal app.")) return t("err_automation");
   if (message.startsWith("macOS asks on this computer's screen whether the app may control")) return t("err_automationAsks");
   if (message.startsWith("Its window was not found in the terminal app")) return t("err_windowGone");
+  if (message.startsWith("Terminal did not answer in time")) return t("err_tidyLate");
   if (message === "This chat has no open Terminal window.") return t("err_noWindow");
   if (message.startsWith("This is not the question the chat's Terminal window asks now")) return t("err_notWindowCard");
   if (message.startsWith("Its Terminal window no longer asks this") || message === "This chat's Terminal window asks nothing now.") return t("err_windowAnswered");

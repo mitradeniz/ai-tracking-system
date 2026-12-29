@@ -3599,6 +3599,47 @@ describe("Terminal runs (computer use)", () => {
     expect(refused.json.error).toMatch(/^macOS does not let the app control the terminal app/);
   });
 
+  it.skipIf(process.platform !== "darwin")("puts the chats' Terminal windows in order, and only those", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    const mac = running.runs.tidyMac;
+    const read: string[][] = [];
+    const moved: number[][] = [];
+    const windows = [
+      { id: 7, x: 1100, y: 200, w: 860, h: 499, inDock: false },
+      { id: 8, x: 1150, y: 90, w: 860, h: 499, inDock: false },
+      { id: 9, x: 300, y: 90, w: 860, h: 499, inDock: true },
+    ];
+    running.runs.tidyMac = {
+      read: async (ttys) => (read.push(ttys), await new Promise((r) => setTimeout(r, 300)), { windows, screens: [{ x: 0, y: 39, w: 2056, h: 1236 }], title: 32 }),
+      move: async (placed) => (moved.push(...placed.map((p) => [p.id, p.x, p.y])), placed.length),
+    };
+    const tidyUp = (token = true) => call("POST", "/api/windows/tidy", {}, token);
+    try {
+      expect((await tidyUp(false)).status).toBe(401);
+      // No chat has a window: Terminal is not even asked.
+      expect((await tidyUp()).json).toEqual({ arranged: 0, kept: 0 });
+      expect(read).toEqual([]);
+      await setRunner("b", { provider: "claude", access: "full", terminal: true });
+      await call("POST", `/api/projects/${key}/tasks/T3/run`, {});
+      const relay = await fakeRelay(opened[0]!.file);
+      running.runs.ttyOf = async (pid) => (pid === relay.pid ? "/dev/ttys009" : null);
+      const typed = await relay.typed();
+      // Pressed twice: done once.
+      expect((await Promise.all([tidyUp(), tidyUp()])).map((r) => r.json)).toEqual(Array(2).fill({ arranged: 2, kept: 1 }));
+      expect(read).toEqual([["/dev/ttys009"]]);
+      expect(moved).toEqual([[7, 1172, 73], [8, 1196, 39]]);
+      expect(await relay.typed()).toBe(typed);
+      // Terminal does not answer, and macOS does not allow it: said so, and the app goes on.
+      running.runs.tidyMac = { ...running.runs.tidyMac, read: () => Promise.reject(new Error("Command failed: osascript")) };
+      const late = await tidyUp();
+      expect([late.status, late.json.error]).toEqual([504, expect.stringMatching(/^Terminal did not answer in time/)]);
+      running.runs.tidyMac = { ...running.runs.tidyMac, read: () => Promise.reject(new Error("Not authorized to send Apple events to Terminal. (-1743)")) };
+      expect((await tidyUp()).status).toBe(403);
+    } finally {
+      running.runs.tidyMac = mac;
+    }
+  });
+
   it("has macOS ask when a chat gets Terminal windows, and says in the app what waits or was refused", { timeout: 20000 }, async () => {
     const opened = catchTerminal();
     let says: Allowed = "asks";

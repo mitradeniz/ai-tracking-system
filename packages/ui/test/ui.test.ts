@@ -13,10 +13,23 @@ import { waitingNow, type BoardState } from "../../server/src/cloud/board.ts";
 import { AUTOMATION_ASKS, AUTOMATION_REFUSED } from "../../server/src/runners/runs.ts";
 import { ApiError, type CloudDevice, type CloudView, type RunSummary } from "../src/api.ts";
 import { I18nContext, translator, type Lang } from "../src/i18n.ts";
-import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, formatTime, localMessage, managerTalks, modelName, nextLook, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, type Model, waitNote, windowNotes, vaultState } from "../src/model.ts";
+import { askedIn, askedOfManager, atWork, buildModel, cardNote, clockNote, closedIssuesOf, cloudNotes, localError, localReason, explainStep, foreignSession, formatTime, localMessage, managerTalks, modelName, nextLook, modelOption, notesOf, permissionRules, problemsOf, shownStatus, statusClass, statusLabel, tidied, type Model, waitNote, windowNotes, vaultState } from "../src/model.ts";
 import { choiceReply, continueAfterAllow, continueAfterPermission, permissionGrant, settledBy, windowPick } from "../src/problemActions.ts";
 import { managerAnswersThere, needsYou, needsYouNote, waitingForYou } from "../src/waiting.ts";
 import type { ChatRunner, ManagerRun } from "../src/api.ts";
+
+describe("putting the Terminal windows in order", () => {
+  it("says how many, that there is none, and which stayed, in both languages", () => {
+    for (const lang of ["en", "tr"] as const) {
+      const t = translator(lang);
+      expect(tidied({ arranged: 0, kept: 0 }, t)).toBe(t("tidy_none"));
+      expect(tidied({ arranged: 0, kept: 2 }, t)).toBe(t("tidy_noneKept"));
+      expect(tidied({ arranged: 3, kept: 0 }, t)).toMatch(/3$/);
+      expect(tidied({ arranged: 3, kept: 1 }, t)).toMatch(/3\..*1$/);
+      expect(localError("Terminal did not answer in time, so its windows may not all be in order. Try again in a moment.", t)).toBe(t("err_tidyLate"));
+    }
+  });
+});
 
 describe("a chat's Terminal window on the board", () => {
   it("says that it looks frozen, or is over and still open, and nothing of one that is quiet or asks", () => {
