@@ -122,6 +122,23 @@ async function waitFor(task: string, status: string, timeout = 8000): Promise<vo
   throw new Error(`${task} stayed ${last}, expected ${status}`);
 }
 
+/**
+ * The manager's first look with full authority, when it has ended, and what it was told. Not the next one in the log:
+ * the manager also looks by itself, and a look that began before it had the authority does without.
+ */
+async function lookWithAuthority(): Promise<{ run: any; prompt: string }> {
+  let found: { run: any; prompt: string } | undefined;
+  await until(async () => {
+    const prompts = (await invocations()).map((i) => i.stdin).filter((p) => p.includes("You are the manager"));
+    const n = prompts.findIndex((p) => p.includes("FULL AUTHORITY"));
+    // The log has the newest look first; each look starts its CLI once.
+    const run = n < 0 ? undefined : (await call("GET", `/api/projects/${key}/runners`)).json.manager.log.at(-1 - n);
+    if (run?.state === "done") found = { run, prompt: prompts[n]! };
+    return Boolean(found);
+  }, 15000);
+  return found!;
+}
+
 async function until(check: () => Promise<boolean> | boolean, ms = 6000): Promise<void> {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -876,16 +893,18 @@ describe("agent runners", () => {
       expect(plain).toContain("[needs permission (read from the problem): network]");
       expect(plain).not.toContain("FULL AUTHORITY");
 
+      // It looks once more before it has the authority: that changes nothing, and is not the look waited for below.
+      await call("POST", `/api/projects/${key}/manager/run`, {});
+      state = await looks(2);
+      expect(state.log[0].actions.map((a: { type: string; ok: boolean }) => `${a.type}:${a.ok}`)).toEqual(["grant:false", "drop:false", "assign:false"]);
+
       // With full authority it does them; the chat goes on in its conversation.
       process.env.FAKE_SCENARIO = "done";
       const on = await call("POST", `/api/projects/${key}/manager`, { fullAuthority: true });
       expect(on.json.settings).toMatchObject({ fullAuthority: true });
-      state = await looks(2);
-      const run = state.log[0];
+      const { run, prompt } = await lookWithAuthority();
       expect(run.actions.map((a: { type: string; ok: boolean }) => `${a.type}:${a.ok}`)).toEqual(["grant:true", "drop:true", "assign:true"]);
       expect(run.actions[0].detail).toBe("network");
-      const prompt = [...(await invocations())].reverse().find((i) => i.stdin.includes("You are the manager"))!.stdin;
-      expect(prompt).toContain("FULL AUTHORITY");
       expect(prompt).toContain('{"type":"grant"');
       // It remembers its last looks: what it was refused before.
       expect(prompt).toContain("YOUR RECENT LOOKS");
@@ -904,6 +923,54 @@ describe("agent runners", () => {
       expect(detail.events.some((e: { message?: string }) => e.message === "Manager: moved to a — Agent A has the browser")).toBe(true);
     } finally {
       delete process.env.FAKE_MANAGER_ANSWER;
+    }
+  });
+
+  it("looks again when the person gives it full authority, or a rule, while it is looking", { timeout: 30000 }, async () => {
+    process.env.FAKE_FORMAT = "codex";
+    process.env.FAKE_SCENARIO = "sandbox";
+    process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [{ type: "grant", task: "T1" }], summary: "T1 needs the network." });
+    const manager = async () => (await call("GET", `/api/projects/${key}/runners`)).json.manager;
+    const prompts = async () => (await invocations()).map((i) => i.stdin).filter((p) => p.includes("You are the manager"));
+    /** The manager's next look waits until it is let go. */
+    const held = (name: string) => {
+      process.env.FAKE_UNTIL = path.join(dir, name);
+      return () => writeFileSync(path.join(dir, name), "");
+    };
+    try {
+      await setRunner("a", { provider: "codex" });
+      await call("POST", `/api/projects/${key}/tasks/T1/run`, {});
+      await waitFor("T1", "blocked");
+      const first = held("first");
+      await call("POST", `/api/projects/${key}/manager`, { enabled: true, provider: "codex", binary: FAKE });
+      await until(async () => (await prompts()).length === 1);
+      // The look going on began without the authority, and ends without it.
+      process.env.FAKE_SCENARIO = "done";
+      delete process.env.FAKE_UNTIL;
+      await call("POST", `/api/projects/${key}/manager`, { fullAuthority: true });
+      expect((await manager()).running).toBe(true);
+      first();
+      const { run } = await lookWithAuthority();
+      expect(run.actions).toMatchObject([{ type: "grant", ok: true, detail: "network" }]);
+      expect((await manager()).log.at(-1).actions).toMatchObject([{ type: "grant", ok: false }]);
+      await waitFor("T1", "done");
+
+      // The same for a rule: the look going on has not read it.
+      await until(async () => !(await manager()).running);
+      process.env.FAKE_MANAGER_ANSWER = JSON.stringify({ actions: [], summary: "Nothing to do." });
+      await running.manager.addEvent(key, { type: "dispatched", task: "T3", agent: "b" }, "runner");
+      const second = held("second");
+      const before = (await prompts()).length;
+      await running.manager.addEvent(key, { type: "blocked", task: "T3", agent: "b", reason: "Which colour?" }, "hook");
+      await until(async () => (await prompts()).length === before + 1);
+      delete process.env.FAKE_UNTIL;
+      await call("POST", `/api/projects/${key}/manager/notes`, { text: "Colours are always blue." });
+      second();
+      await until(async () => (await prompts()).length === before + 2);
+      expect((await prompts()).slice(before).map((p) => p.includes("Colours are always blue."))).toEqual([false, true]);
+    } finally {
+      delete process.env.FAKE_MANAGER_ANSWER;
+      delete process.env.FAKE_UNTIL;
     }
   });
 
