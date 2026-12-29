@@ -417,7 +417,7 @@ More: [docs/cloud/security.md](docs/cloud/security.md) · [the protocol](docs/cl
 | **A real phone** | A Xiaomi with Android 12 and a real server: pairing, answering, writing to the manager with an image, stopping, changing networks, notifications with the phone locked, giving a permission with the fingerprint. [The whole list](mobile/README.md). |
 | **When things go wrong** | [Eleven scenarios](docs/cloud/trial.md) with a real hub: it dies, the computer sleeps, clocks are wrong, the network is slow, a disk is full, a command comes twice. |
 | **Not tried** | Two real Macs on one project. A computer with Windows or Linux on the hub, beyond the automatic tests. A Mac that really sleeps (the trial stands in for it). The way over Tailscale. The phone app with a screen reader, and its use of the battery over a night. The signed release build with a real hub and on a real phone (the phone above had a debug build), and `release.sh` on Linux. |
-| **Not there yet** | An iPhone app: its code has never been compiled. |
+| **Not there yet** | The iPhone app on a real iPhone: it builds and was tried in the simulator only. |
 
 ## 🧭 How it works
 

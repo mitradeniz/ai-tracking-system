@@ -5,18 +5,15 @@ import ComposeApp
 /// The phone's encryption key in the Secure Enclave, another key than the one it signs with, and the
 /// cryptography the protocol needs (CryptoKit). See Envelope.kt (DeviceCrypto).
 final class SecureEnclaveCrypto: NSObject, DeviceCrypto {
+    static let tag = "aitrack-device-enc"
     private let key: SecureEnclave.P256.KeyAgreement.PrivateKey
 
-    init(tag: String = "aitrack-device-enc") throws {
-        if let saved = Keychain.read(tag), let k = try? SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: saved) {
-            key = k
+    init(tag: String = SecureEnclaveCrypto.tag) throws {
+        if let saved = try Keychain.read(tag) {
+            key = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: saved)
         } else {
-            var error: Unmanaged<CFError>?
-            guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage], &error) else {
-                throw error!.takeRetainedValue() as Error
-            }
-            key = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access)
-            Keychain.write(tag, key.dataRepresentation)
+            key = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: accessControl([.privateKeyUsage]))
+            try Keychain.write(tag, key.dataRepresentation)
         }
         super.init()
     }

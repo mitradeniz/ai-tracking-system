@@ -513,6 +513,7 @@
     <string name="strong_gone">Bu telefondaki parmak izleri değişti; eski anahtar artık hiçbir şey imzalamaz. Yenisini oluştur, eskisini bilgisayarında Ayarlar → Bulut'tan kaldır.</string>
     <string name="strong_not_set_up">Bu telefonda kayıtlı parmak izi yok. Telefonun ayarlarından ekleyip buraya dön.</string>
     <string name="strong_none">Bu telefonda Android'in bir anahtarı koruyacak kadar güvenli saydığı parmak izi okuyucu yok. Çoğu telefonun yüz tanıması da yeterli sayılmaz.</string>
+    <string name="strong_none_apple">Bu iPhone bu uygulamada Face ID ya da Touch ID isteyemiyor. Daha önce izin vermediysen iPhone ayarlarında bu uygulamanın altından aç.</string>
     <string name="strong_without">Bu anahtar olmadan şunlar bu telefondan yapılamaz: sohbete hak vermek, erişimini değiştirmek, sohbetlerin hazırladıklarına karar vermek, cihaz onaylamak, cihaz kaldırmak. Bunları bilgisayarında yap. Geri kalan her şey çalışır.</string>
     <string name="strong_waiting">Şimdi bu anahtarı bilgisayarında onayla</string>
     <string name="strong_waiting_text">Bilgisayarında Ayarlar → Bulut'u aç ve bu kodu yaz. Cihazın her seferinde parmak izi istediğini söyler: o kutuyu işaretleyip yeniden onayla. Bu, telefonun kendi kodu değil.</string>
