@@ -940,6 +940,12 @@ export function createHttpServer(manager: ProjectManager, options: HttpOptions =
     ]);
     send(ctx.res, 200, saved);
   });
+  // Whether its chats run as a macOS user of their own. A route of its own: neither the manager nor a chat has it.
+  route("POST", "/api/projects/:key/chats-user", async (ctx, [key]) => {
+    const body = await readJson(ctx.req);
+    if (typeof body.on !== "boolean") throw new HttpError(400, "Say on: true or false.");
+    send(ctx.res, 200, await runs().setChatsUser(key!, body.on));
+  });
   // Facts chats reported that are wrong or out of date: by their text, or all of them.
   route("POST", "/api/projects/:key/facts/remove", async (ctx, [key]) => {
     const body = await readJson(ctx.req);

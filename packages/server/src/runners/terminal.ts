@@ -97,6 +97,8 @@ export interface TerminalScript {
    * tracker can read the window and type into it. Used when Python 3 is on this Mac.
    */
   relay?: { script: string; ctl: string };
+  /** What starts the CLI, for the chats' own user (chats-user.ts). The window and the relay stay the person's. */
+  through?: string[];
 }
 
 /** The launcher: goes to the folder, reads and deletes the prompt, then starts the CLI in its place. */
@@ -104,6 +106,7 @@ export function terminalScript(s: TerminalScript): string {
   const exports = Object.entries(s.env)
     .filter(([name]) => /^[A-Z_][A-Z0-9_]*$/.test(name))
     .map(([name, value]) => `export ${name}=${shq(value)}`);
+  const program = [...(s.through ?? []), s.binary].map(shq).join(" ");
   return [
     "#!/bin/bash",
     `# Opened by AI Tracking System (${s.title.replace(/[\r\n]/g, " ")}). It deletes itself; safe to delete.`,
@@ -117,7 +120,7 @@ export function terminalScript(s: TerminalScript): string {
     `printf '\\033]0;%s\\007' ${shq(`AI Tracking System · ${s.title}`)}`,
     `echo ${shq(`AI Tracking System · ${s.title}`)}`,
     `echo ${shq("An interactive Claude Code session: answer it here; the board follows it.")}`,
-    `echo ${shq("Computer use: the first time in this folder, type /mcp, pick computer-use and choose Enable.")}`,
+    `echo ${shq(s.through ? "This chat runs as a macOS user of its own: it cannot use your screen." : "Computer use: the first time in this folder, type /mcp, pick computer-use and choose Enable.")}`,
     ...(s.relay
       ? [`echo ${shq("The tracker answers Claude Code's questions about this chat's own folders and writes its next messages here; you can type here too.")}`]
       : [`echo ${shq("If an earlier window of this chat is still open, close it: one session can use the computer at a time.")}`]),
@@ -125,8 +128,8 @@ export function terminalScript(s: TerminalScript): string {
     "echo",
     // exec keeps this process id: it is the session's while the window is open.
     ...(s.pidFile ? [`(umask 077; echo $$ > ${shq(s.pidFile)})`] : []),
-    ...(s.relay ? relayLines(s.relay, s.binary, s.args) : []),
-    `exec ${shq(s.binary)} "$PROMPT" ${s.args.map(shq).join(" ")}`,
+    ...(s.relay ? relayLines(s.relay, program, s.args) : []),
+    `exec ${program} "$PROMPT" ${s.args.map(shq).join(" ")}`,
     "",
   ].join("\n");
 }
@@ -159,12 +162,12 @@ export function relayPython(
  * Starts the CLI through the relay when Python 3 is here: Homebrew's, or Apple's when the command
  * line tools are installed (without them /usr/bin/python3 only offers to install them).
  */
-function relayLines(relay: { script: string; ctl: string }, binary: string, args: string[]): string[] {
+function relayLines(relay: { script: string; ctl: string }, program: string, args: string[]): string[] {
   return [
     'PY=""',
     `for c in ${PYTHONS.join(" ")}; do [ -x "$c" ] && PY="$c" && break; done`,
     `if [ -z "$PY" ] && [ -x ${APPLE_PYTHON} ] && xcode-select -p >/dev/null 2>&1; then PY=${APPLE_PYTHON}; fi`,
-    `if [ -n "$PY" ] && [ -f ${shq(relay.script)} ] && "$PY" -c 'import pty, select, termios, tty, fcntl' >/dev/null 2>&1; then exec "$PY" ${shq(relay.script)} ${shq(relay.ctl)} -- ${shq(binary)} "$PROMPT" ${args.map(shq).join(" ")}; fi`,
+    `if [ -n "$PY" ] && [ -f ${shq(relay.script)} ] && "$PY" -c 'import pty, select, termios, tty, fcntl' >/dev/null 2>&1; then exec "$PY" ${shq(relay.script)} ${shq(relay.ctl)} -- ${program} "$PROMPT" ${args.map(shq).join(" ")}; fi`,
   ];
 }
 

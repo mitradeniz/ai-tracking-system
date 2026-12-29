@@ -162,8 +162,12 @@ export async function allText(dir: string, read = (file: string) => readFile(fil
   }
 }
 
-/** Builds the hub into a folder and starts it there. "openLimit" (for a device's requests too) 0: the hub's own limits, as it runs for real. */
-export async function startHub(dir: string, openLimit = 1000) {
+/**
+ * Builds the hub into a folder and starts it there. "openLimit": how many requests it takes at once from one address,
+ * and from one device; 0: the hub's own limits, as it runs for real. Otherwise far above what a test sends: one file
+ * starts the same computer 14 times in half a minute, about 4300 requests, and a fast machine went over 1000 with them.
+ */
+export async function startHub(dir: string, openLimit = 10_000) {
   const bin = path.join(dir, "aitrack-hub");
   const data = path.join(dir, "hub");
   // "pipe": what the compiler says is in the error, also in a worker of the test run.
