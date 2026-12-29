@@ -842,6 +842,8 @@ computers tell each other in `marks` of the document above (`packages/core/src/m
 - **In which order**: a computer writes this document before the events and the plan that go out after it, and the reader reads it before it takes in events
   (other than `progress` and `note`) or a new plan. Else a task that was let go for tomorrow would be free there before that is known. A computer
   that begins to manage a project reads it first, and one that gives a project away has written it.
+- **How often it is read**: with each connection; when the hub names it as changed; that of the writer before events or a new plan; and all of them before
+  this computer manages the project. Not again only because all is looked at: the hub limits how much a device may ask, and there is one for each project and computer.
 - **Limits of a reader**: the first 1000 entries of each kind; one with an unknown shape, a task id that is none, a time more than 367 days ahead or an `n` above
   2^52 is left out. Notes are cleaned like all words, going out and coming in. An older version ignores `marks` and `watching`; what it says itself stays on it.
 

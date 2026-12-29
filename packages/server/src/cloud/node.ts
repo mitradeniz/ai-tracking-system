@@ -1387,6 +1387,10 @@ const EMPTY_MANAGER = { v: 1, enabled: false, running: false, log: [], left: [] 
 export class CloudNode {
   private stopped = false;
   private abort: AbortController | null = null;
+  /** The others' documents about their chats (project and computer) that were read since the connection began and that the hub did not name as changed since. They are not read again only because all are looked at: a hub counts what is asked of it. */
+  private readonly heard = new Set<string>();
+  /** The revision of each plan before which its writer's document was read. */
+  private readonly heardPlan = new Map<string, number>();
   /** The writing of this computer's document about its chats, by project: one at a time. */
   private readonly saying = new Map<string, Promise<void>>();
   /** Ends the wait before the next connection. */
@@ -1571,7 +1575,7 @@ export class CloudNode {
     this.watchLead();
     const take = this.actions.others && (async (at: string, events: TrackEvent[]): Promise<unknown> => {
       // What only tells how a chat gets on lets nothing begin.
-      if (events.some((e) => e.type !== "progress" && e.type !== "note")) for (const p of this.projects().own) if (p.key === at) await this.heardFirst(p.hubId);
+      if (events.some((e) => e.type !== "progress" && e.type !== "note")) for (const p of this.projects().own) if (p.key === at) await this.heardFirst(p.hubId, new Set(events.map((e) => e.origin)));
       return this.actions.others!(at, events);
     });
     const reader = (this.reader = new HubReader(this.client, key, this.trust, this.keys));
@@ -1582,7 +1586,10 @@ export class CloudNode {
       read: async (p, rev) => {
         const r = await reader.plan(p, rev);
         // A task may be new in it that is put off until a time.
-        if (r && rev === undefined && r.by !== key.kid) await this.heardFirst(p);
+        if (r && rev === undefined && r.by !== key.kid && this.heardPlan.get(p) !== r.rev) {
+          await this.heardFirst(p, new Set([r.by]));
+          this.heardPlan.set(p, r.rev);
+        }
         return r;
       },
       seal: async (p, seq, body) => sealContent(key.sign, key.kid, await this.contentKey(p, true), p, "doc:plan", { at: Date.now(), seq, body }),
@@ -1908,7 +1915,7 @@ export class CloudNode {
     // It manages from now on: first it reads what the others did up to this moment. A task that another computer began at
     // the word of the one before is among that (takeTask).
     if ((this.connected ? this.lead.leads(hubId) : this.lead.holds(hubId)) && this.others?.computers().length) {
-      this.caught.delete(hubId);
+      this.readAnew(hubId);
       if (this.connected) void this.takeAll();
       // The hub is there again, before the time for the next connection: it is read with that.
       else this.goOn();
@@ -2023,6 +2030,7 @@ export class CloudNode {
     await this.answersAgain();
     // The board gives the key too, but another computer may be the one that publishes it.
     for (const p of keys) await this.attempt(`${p.hubId}/keys`, () => this.contentKey(p.hubId)); // The plan's goes with the plan.
+    this.heard.clear();
     await this.takeAll();
     await this.takeAsks(asks.map((p) => p.hubId));
     await this.pushAll();
@@ -2175,6 +2183,12 @@ export class CloudNode {
     return JSON.stringify(this.projects().own.map((p) => this.others?.missing(p.hubId)));
   }
 
+  /** All that the others did and said in a project is read again: the hub may not have told of the newest yet. */
+  private readAnew(hubId: string): void {
+    this.caught.delete(hubId);
+    for (const which of this.heard) if (which.startsWith(`${hubId} `)) this.heard.delete(which);
+  }
+
   /** The other computers trusted here. When they are not the same as before, all projects are looked at again. */
   private computersNow(): string {
     const now = (this.others?.computers() ?? []).join();
@@ -2212,7 +2226,13 @@ export class CloudNode {
 
   /** Reads what the chats on the other computers ask in these projects, or on one of them. Done when all of it was read. */
   private takeAsks(projects: string[], computer?: string): Promise<void> {
-    for (const p of projects) for (const kid of this.others?.computers() ?? []) if (computer === undefined || computer === kid) this.unread.add(`${p} ${kid}`);
+    for (const p of projects) {
+      for (const kid of this.others?.computers() ?? []) {
+        const which = `${p} ${kid}`;
+        if (computer === kid) this.heard.delete(which);
+        if (computer === undefined || computer === kid) this.unread.add(which);
+      }
+    }
     return (this.reading ??= this.takeEachAsk());
   }
 
@@ -2222,12 +2242,15 @@ export class CloudNode {
       let some = false;
       for (const which of this.unread) {
         this.unread.delete(which);
+        if (this.heard.has(which)) continue;
         const [hubId, kid] = which.split(" ") as [string, string];
         // With each connection all is read.
         if (!this.connected || this.stopped || !this.projects().own.some((p) => p.hubId === hubId) || (await this.goesOut(hubId)) !== true) continue;
         await this.attempt(`${hubId}/${ASKS}`, async () => {
           await this.tell(hubId);
           some = (await this.takeChats(hubId, kid)) || some;
+          // Not when it was named again meanwhile.
+          if (!this.unread.has(which)) this.heard.add(which);
         });
       }
       // On the screen here; with that the board goes out too, for the phone, when this computer manages the project.
@@ -2247,12 +2270,26 @@ export class CloudNode {
   }
 
   /**
-   * What was said about the tasks, before something is taken in that may let one begin here. Whoever wrote that told the
-   * hub of this first, so what is read now has it.
+   * What was said about the tasks, before something is taken in that may let one begin here. Whoever wrote that ("by")
+   * told the hub of this first, with all it had heard itself, so what is read now has it. Without "by": of all of them.
    */
-  private async heardFirst(hubId: string): Promise<void> {
+  private async heardFirst(hubId: string, by?: ReadonlySet<string | undefined>): Promise<void> {
     let some = false;
-    if (this.asks) for (const kid of this.others?.computers() ?? []) some = (await this.takeChats(hubId, kid)) || some;
+    for (const kid of (this.asks && this.others?.computers()) ?? []) {
+      const which = `${hubId} ${kid}`;
+      // What somebody wrote may be here before the hub's word that their document changed.
+      if (by ? !by.has(kid) : this.heard.has(which)) continue;
+      // Named while it is read: it stays to be read again.
+      this.unread.delete(which);
+      this.heard.delete(which);
+      try {
+        some = (await this.takeChats(hubId, kid)) || some;
+      } catch (e) {
+        this.unread.add(which);
+        throw e;
+      }
+      if (!this.unread.has(which)) this.heard.add(which);
+    }
     if (some && !this.stopped) this.onComputers();
   }
 
@@ -2569,7 +2606,7 @@ export class CloudNode {
       trusted: (kid) => this.trust.get(kid),
       anew: async (p, file, from) => {
         // It does not manage it by what it knew then.
-        this.caught.delete(p);
+        this.readAnew(p);
         await this.plans?.anew(p, projectKey(file), from);
       },
       over: (p) => this.outgoing.over(p),
@@ -2823,6 +2860,7 @@ export class CloudNode {
         this.retryIn = RETRY_MS;
         await this.answersAgain();
         for (const jti of this.asking.keys()) void this.answered(jti);
+        this.heard.clear();
         await this.takeAll();
         await this.leadTick();
         void this.fleet?.connected();
@@ -3001,7 +3039,10 @@ export class CloudNode {
     await this.takeAll();
     if (this.computers) await this.pushAll();
     // What one asks that was taken out is not shown any more.
-    if (this.asks?.forget()) this.onComputers();
+    if (this.asks?.forget()) {
+      this.heard.clear();
+      this.onComputers();
+    }
     // Who is new hears how this computer is doing, and who is out does not any more.
     void this.fleet?.tick();
     await this.takeAsks(this.projects().own.map((p) => p.hubId));

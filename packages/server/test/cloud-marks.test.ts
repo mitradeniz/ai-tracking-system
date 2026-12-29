@@ -281,6 +281,26 @@ describe.skipIf(!go)("what was said about the tasks counts on every computer", (
     expect([says(one), says(two)]).toEqual([same, same]);
   });
 
+  it("asks the hub for what another computer said only when that may be new: named as changed, or before it manages", { timeout: 120_000 }, async () => {
+    await both("Asked");
+    await one.app!.runs.holdUntil(one.key, "T-1", at(HOUR), "person");
+    await until(() => held(two, "T-1") !== undefined, 15_000);
+    await new Promise((r) => setTimeout(r, 4000));
+    const reads = () => lines[1]!.count(`GET /v1/projects/${PROJECT}/docs/${chatsName(one.kid)}`);
+    // All is looked at again, and that document is as it was.
+    lines[1]!.clear();
+    await two.app!.cloud!.trustChanged();
+    expect(reads()).toBe(0);
+    await one.app!.runs.holdUntil(one.key, "T-2", at(HOUR), "person");
+    await until(() => held(two, "T-2") !== undefined, 15_000);
+    expect(reads()).toBeGreaterThan(0);
+    // The hub's word of the newest one may still be on its way when this one takes over: it asks by itself.
+    await quit(one);
+    lines[1]!.clear();
+    await leads(two);
+    expect(reads()).toBeGreaterThan(0);
+  });
+
   it("says nothing of this computer's settings, and counts only while its computer is trusted; an old document changes nothing", { timeout: 120_000 }, async () => {
     await both("Closed");
     await auto(two);
