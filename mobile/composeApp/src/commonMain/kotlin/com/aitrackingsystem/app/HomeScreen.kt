@@ -33,7 +33,6 @@ import com.aitrackingsystem.shared.RingPart
 import com.aitrackingsystem.shared.UiState
 import com.aitrackingsystem.shared.ringOf
 import org.jetbrains.compose.resources.pluralStringResource
-import org.jetbrains.compose.resources.stringResource
 
 /** The tasks of every project, as the eye shows them. */
 fun UiState.ring(): List<RingPart> = projects.flatMap { ringOf(it.board?.tasks.orEmpty(), it.board?.needsPerson.orEmpty()) }

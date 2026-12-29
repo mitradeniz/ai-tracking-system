@@ -31,7 +31,6 @@ import com.aitrackingsystem.shared.nowMillis
 import com.aitrackingsystem.shared.partOf
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
-import org.jetbrains.compose.resources.stringResource
 
 private val known = setOf("waiting", "ready", "dispatched", "in_progress", "blocked", "review", "done", "failed", "watching", "needs_you")
 

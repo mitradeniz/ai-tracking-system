@@ -11,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.aitrackingsystem.app.res.*
-import org.jetbrains.compose.resources.stringResource
 
 /** The phone does not give its keys: without them there is no app. It is tried again when the app is opened again. */
 @Composable

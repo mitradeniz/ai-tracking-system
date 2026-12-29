@@ -26,7 +26,6 @@ import com.aitrackingsystem.shared.about
 import com.aitrackingsystem.shared.called
 import com.aitrackingsystem.shared.seenText
 import org.jetbrains.compose.resources.StringResource
-import org.jetbrains.compose.resources.stringResource
 
 /** What happens when the person approves it; the first argument is the computer, the second the folder. The card and the page before the fingerprint say the same. */
 fun requestWords(r: ChatRequest): Pair<StringResource, List<String>> = when (r.action) {

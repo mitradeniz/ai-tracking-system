@@ -31,7 +31,6 @@ import com.aitrackingsystem.shared.busyKey
 import com.aitrackingsystem.shared.parts
 import com.aitrackingsystem.shared.plainLine
 import org.jetbrains.compose.resources.StringResource
-import org.jetbrains.compose.resources.stringResource
 
 /** What waits for the person, on the eye's screen: answered here, or a step away from its task. */
 @Composable

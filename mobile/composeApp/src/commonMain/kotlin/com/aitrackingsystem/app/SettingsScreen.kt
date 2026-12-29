@@ -45,7 +45,6 @@ import com.aitrackingsystem.shared.UiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun SettingsScreen(state: UiState, model: Phone, settings: Settings, onLeft: (() -> Unit)?, alerts: Alerts?, keys: (() -> KeyPlaces)?, computers: () -> Unit = {}, back: () -> Unit) = Scrolling(gap = 20) {

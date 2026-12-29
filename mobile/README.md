@@ -397,4 +397,6 @@ The Debug build may reach a hub on the same Mac without https (`Info-Debug.plist
 - **No app can forbid a screenshot there.** The picture iOS keeps for the list of recent apps shows nothing of this app, whatever page it was on; opened straight from the app, the list shows the app
   itself for that moment. On Android the page before a signature cannot be photographed at all.
 - **In a simulator the keys protect nothing**: it has no Secure Enclave of its own, and it makes no key that asks for a face. The app asks for the simulated face itself there, so that the screens can be tried.
-- The texts say *fingerprint* on an iPhone with Face ID too, for now. There are no notifications yet.
+- **The texts name what the iPhone has**: *Face ID* or *Touch ID* where the Android app says *fingerprint*. Such a text has a second one in `strings.xml`, with `_apple` at the end of its name and
+  `%9$s` where the name goes; `Words.kt` picks it for every screen, and `TextsTest` fails when one is missing. About another device the app says *a face or a finger*, as it does not know which.
+- There are no notifications yet.

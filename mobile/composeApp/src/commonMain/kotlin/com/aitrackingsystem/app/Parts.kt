@@ -62,7 +62,6 @@ import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.nowMillis
 import org.jetbrains.compose.resources.pluralStringResource
-import org.jetbrains.compose.resources.stringResource
 
 /** The pieces the screens are made of, with the design's sizes. Heights are the least: large type makes them grow. */
 

@@ -70,7 +70,6 @@ import com.aitrackingsystem.shared.ringOf
 import com.aitrackingsystem.shared.shownId
 import com.aitrackingsystem.shared.talksOf
 import org.jetbrains.compose.resources.pluralStringResource
-import org.jetbrains.compose.resources.stringResource
 
 fun ProjectView.ring() = ringOf(board?.tasks.orEmpty(), board?.needsPerson.orEmpty())
 

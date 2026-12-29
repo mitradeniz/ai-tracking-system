@@ -14,7 +14,6 @@ import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.PersonWords
 import com.aitrackingsystem.shared.Reader
-import org.jetbrains.compose.resources.stringResource
 
 /** All of what is about to be signed, over the whole app. The way on is under it, so the person comes past every word. */
 @Composable
