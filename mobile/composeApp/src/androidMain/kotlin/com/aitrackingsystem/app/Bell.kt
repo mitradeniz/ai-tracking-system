@@ -133,14 +133,14 @@ class Bell(private val context: Context, private val prefs: Prefs, private val s
     }
 
     /**
-     * Tells that a chat asks for something of the vault, for as long as it runs: with a sound once for each request, one notification for all
+     * Tells that a chat or the person's browser asks for something of the vault, for as long as it runs: with a sound once for each request, one notification for all
      * of them, and gone when none waits any more. It names nothing at all, not even while the phone is unlocked: address, account and
      * reason stand in the app only, and only there it is approved. The service asks again every few minutes, so one that was told before the app
      * started anew comes back without a sound.
      */
     suspend fun vaultAsks(views: Flow<VaultView>, looking: () -> Boolean, locked: StateFlow<Boolean>) {
         var known = emptySet<String>()
-        combine(views.filter { it.stage != VaultView.Stage.Loading }, locked) { v, hidden -> v.asks.associate { it.question.req to it.question.at } to hidden }.distinctUntilChanged().collect { (asks, hidden) ->
+        combine(views.filter { it.stage != VaultView.Stage.Loading }, locked) { v, hidden -> v.wanted to hidden }.distinctUntilChanged().collect { (asks, hidden) ->
             val come = asks.keys - known
             known = asks.keys
             if (asks.isEmpty()) return@collect manager.cancel(ASKS, ASKS_ID)
