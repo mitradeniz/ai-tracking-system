@@ -500,6 +500,14 @@ func (s *Store) AddRosters(id string, records []envelope.Envelope, kid string, n
 	for i, r := range chain[had:] {
 		v.take(r, span{off + at[i].off, at[i].n})
 	}
+	// Reading with a kit ends with that kit: a new one is made because somebody else may have the old one.
+	if had > 0 {
+		for _, m := range chain[had-1].Members {
+			if m.Role == envelope.RoleKit && v.newest().Member(m.Kid) == nil {
+				clear(v.readers)
+			}
+		}
+	}
 	s.vaults.all[id] = v
 	news := v.news()
 	for kid := range before { // also who was taken out: there it finds nothing any more
