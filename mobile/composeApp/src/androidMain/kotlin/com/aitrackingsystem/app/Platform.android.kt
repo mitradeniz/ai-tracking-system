@@ -16,12 +16,17 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
+import com.aitrackingsystem.app.res.Res
+import com.aitrackingsystem.app.res.strong_none
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import org.jetbrains.compose.resources.StringResource
 
 actual val phoneModel: String get() = Build.MODEL ?: "Android"
+
+actual val strongNone: StringResource get() = Res.string.strong_none
 
 actual fun clockText(epochMs: Long): String {
     fun day(ms: Long) = Calendar.getInstance().apply { timeInMillis = ms }.let { it.get(Calendar.YEAR) to it.get(Calendar.DAY_OF_YEAR) }
@@ -62,6 +67,10 @@ fun useLanguage(tag: String?): LocaleList {
     val locales = if (tag == null) Resources.getSystem().configuration.locales else LocaleList(Locale.forLanguageTag(tag))
     LocaleList.setDefault(locales)
     return locales
+}
+
+actual fun speakIn(tag: String?) {
+    useLanguage(tag)
 }
 
 @Composable

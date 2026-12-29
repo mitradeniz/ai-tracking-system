@@ -6,7 +6,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 /** A picture the person chose, read and made ready to send when it is asked for: JPEG or PNG, upright, at most MAX_IMAGE_SIDE long. Null: it cannot be read. */
 typealias Picked = suspend () -> ByteArray?
 
-/** Where pictures come from. Neither needs a permission: the system's own screens hand over what the person picked. */
+/** Where pictures come from: the system's own screens hand over what the person picked. Only an iPhone's camera asks for a permission. */
 class Photos(
     /** The system's photo picker, for at most that many. */
     val pick: (room: Int) -> Unit,

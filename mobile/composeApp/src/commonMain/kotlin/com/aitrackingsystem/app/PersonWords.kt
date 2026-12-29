@@ -8,7 +8,7 @@ import org.jetbrains.compose.resources.getString
 
 /** What the phone's own dialog says beside the fingerprint: what is being signed, not only that something is. */
 suspend fun personWords(what: Confirm, settings: Settings): PersonWords {
-    useLanguage(settings.language)
+    speakIn(settings.language)
     val cancel = getString(Res.string.cancel)
     return when (what) {
         Confirm.SetUp -> PersonWords(getString(Res.string.finger_set_up), text = getString(Res.string.finger_set_up_text), cancel = cancel, own = true)
@@ -76,6 +76,6 @@ private suspend fun along(devices: List<DeviceView>, stranded: Boolean = false):
 
 /** In the dialog, when all of it was on a page before. */
 suspend fun wasRead(settings: Settings): String {
-    useLanguage(settings.language)
+    speakIn(settings.language)
     return getString(Res.string.finger_read)
 }
