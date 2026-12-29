@@ -621,6 +621,10 @@ itself. **On the iPhone there is no notification**: the app has no connection wh
 **Tried** with made-up data, the real hub and the **computer off**: Android 16 (36.1) in the emulator and iOS 27.2 in the simulator, each of the things named above; a change without the hub, sent later; two phones that changed the same item; recovery from nothing but page and words
 on an emptied Android phone and an emptied iPhone, and an Android phone's page opened on the iPhone, and the other way round, there with the hub's answer to the recovery thrown away and the button pressed again; wrong words, a wrong order and a page that was replaced: refused. On Android a new fingerprint: the keys end, the app says so, the kit brings the vault back. Android 15: no vault, and the app says why.
 
+**Tried for a recovery that was not finished** (ATS-82-F1), with the real hub and an Android phone (36.1) in the emulator: the answer thrown away, the app closed and opened, *Set up a vault* pressed with the hub off and with the hub on. Both times nothing was set up, and the same page and words then opened the
+vault with its item. Then the page was used on an iPhone in the simulator while the Android app was in the background: the notification came; on the locked screen it had no details, it stayed after the app's process was ended, and went with *That was me*. **Not tried**: real phones, the quiet hours and the reminder on a
+device (both in tests only), and an iPhone whose recovery was not finished.
+
 **The made-up secrets were searched for** in logs, the app's files, clipboard, keyboard, list of recent apps, saved states and the hub's data, as text, UTF-16, hex and base64. They were in none of the app's or the hub's. Two things were found and put right on the iPhone: going straight to the list of
 recent apps showed the open secret, and iOS wrote the *name* of an item into its log, as it was among the words for Face ID. What the person pastes into a field of *another* app is that app's and the keyboard's: Android's keyboard kept such a word.
 
