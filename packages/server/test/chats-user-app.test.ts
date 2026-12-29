@@ -1,6 +1,6 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import { startServer, type RunningServer } from "../src/index.ts";
 import { ChatsUser } from "../src/runners/chats-user.ts";
 import { shq, terminalScript } from "../src/runners/terminal.ts";
 import { TerminalWindows } from "../src/runners/windows.ts";
+import { hasPython, startWay, type Way } from "./chats-way.ts";
 
 /**
  * A project whose chats run as a macOS user of their own (docs/chats-user.md), with the example project. Both users
@@ -18,7 +19,6 @@ import { TerminalWindows } from "../src/runners/windows.ts";
 process.env.AITRACK_NO_LOGIN_SHELL = "1";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../../..");
-const python = spawnSync("python3", ["-c", "import sys; sys.exit(sys.version_info < (3, 9))"]).status === 0;
 const TOKEN = "0123456789abcdef0123456789abcdef";
 const me = process.getuid?.() ?? -1;
 
@@ -26,7 +26,7 @@ let dir: string;
 let place: string;
 let code: string;
 let running: RunningServer;
-let starter: ChildProcess;
+let way: Way;
 let key: string;
 let seen: string;
 
@@ -67,7 +67,7 @@ process.stdin.on("data", (c) => (stdin += c)).on("end", () => {
 });
 `;
 
-describe.skipIf(!python || process.platform === "win32")("a project whose chats run as their own user", () => {
+describe.skipIf(!hasPython)("a project whose chats run as their own user", () => {
   let chat: string;
   let tasks: string[];
 
@@ -76,17 +76,14 @@ describe.skipIf(!python || process.platform === "win32")("a project whose chats 
     place = path.join(dir, "place");
     code = path.join(dir, "code");
     seen = path.join(dir, "seen");
-    await mkdir(path.join(place, "for-chats"), { recursive: true });
     await mkdir(code);
     await writeFile(path.join(dir, "agent"), AGENT(seen), { mode: 0o755 });
-    await writeFile(path.join(place, "as-chats"), `#!/bin/sh\nexec python3 -I ${shq(path.join(root, "macos/chats-user/as-chats.py"))} --socket ${shq(path.join(place, "ask"))} "$@"\n`, { mode: 0o755 });
-    starter = spawn("python3", ["-I", path.join(root, "macos/chats-user/starter.py"), String(me), "--listen", path.join(place, "ask"), "--myself"], { stdio: "inherit" });
-    await until(() => existsSync(path.join(place, "ask")));
+    way = await startWay(dir);
     const file = path.join(dir, "landing-page.aitrack");
     await copyFile(path.join(root, "examples/landing-page.aitrack"), file);
     running = await startServer({ port: 0, dataDir: path.join(dir, "data"), projects: [file], watch: false, controlToken: TOKEN, ownCaller: async () => true });
     // The person has another id here, as both ends are one user.
-    running.runs.chatsUser = new ChatsUser(path.join(dir, "data"), place, me + 1);
+    way.use(running.runs, path.join(dir, "data"));
     key = running.manager.list()[0]!.key;
     const board = (await call("GET", `/api/projects/${key}`)).json;
     const ready = board.board.tasks.filter((t: any) => t.status === "ready");
@@ -96,7 +93,7 @@ describe.skipIf(!python || process.platform === "win32")("a project whose chats 
   });
   afterEach(async () => {
     await running.close();
-    starter.kill("SIGKILL");
+    way.stop();
     await rm(dir, { recursive: true, force: true, maxRetries: 5 });
   });
 
@@ -180,10 +177,9 @@ describe.skipIf(!python || process.platform === "win32")("a project whose chats 
 
   it("never starts a chat as the person when the way is not there", async () => {
     await own(true);
-    starter.kill("SIGKILL");
-    await rm(path.join(place, "ask"), { force: true });
+    await way.breaks();
     expect(await send()).toMatchObject({ status: 409, json: { error: expect.stringContaining("does not answer") } });
-    await rename(path.join(place, "as-chats"), path.join(place, "gone"));
+    await way.breaks(true);
     expect(await send()).toMatchObject({ status: 409, json: { error: expect.stringContaining("not set up") } });
     // Not with a user that is the person after all, either.
     running.runs.chatsUser = new ChatsUser(path.join(dir, "data"), place, me);
@@ -227,6 +223,15 @@ describe.skipIf(!python || process.platform === "win32")("a project whose chats 
     running.runs.chatsUser = new ChatsUser(path.join(dir, "data"), path.join(dir, "nowhere"), me + 1);
     expect(await own(true)).toMatchObject({ status: 409, json: { error: expect.stringContaining("not set up") } });
     expect((await runners()).settings).toMatchObject({ chatsUser: false, chatsUserHere: false });
+    // Nor where the manager's is, or cannot read what the chats do.
+    way.use(running.runs, path.join(dir, "data"));
+    const { managerUser } = running.runs;
+    const look = managerUser.look.bind(managerUser);
+    managerUser.look = async (programs, folders) => ({ ...(await look(programs, folders)), folders: {} });
+    expect(await own(true)).toMatchObject({ status: 409, json: { error: expect.stringContaining(`The manager's own macOS user cannot open ${code}`) } });
+    await way.manager.breaks(true);
+    expect(await own(true)).toMatchObject({ status: 409, json: { error: expect.stringMatching(/^The manager's own macOS user is not set up/) } });
+    expect((await runners()).settings.chatsUser).toBe(false);
   });
 
   it("refuses a repository that belongs to the person: git would follow for them what a chat writes in it", () => {

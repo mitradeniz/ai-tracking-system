@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -5,12 +6,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/index.ts";
+import { ManagerUser } from "../src/runners/manager-user.ts";
 import { hasPython, startWay, type Way } from "./chats-way.ts";
 
 /**
  * The manager and the short jobs of a project whose chats have a macOS user of their own (docs/chats-user.md): they start
- * as that user, are given no more than they need, and none of them starts as the person when that cannot be. Both users
- * are this one here.
+ * as another one, are given no more than they need, and none of them starts as the person or as the chats when that cannot
+ * be. All users are this one here; that they are kept apart is tried with real ones (scripts/trial/chats-user).
  */
 process.env.AITRACK_NO_LOGIN_SHELL = "1";
 const example = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../examples/landing-page.aitrack");
@@ -112,7 +114,7 @@ describe.skipIf(!hasPython)("the manager and the short jobs of a project whose c
     await mkdir(path.dirname(file));
     await copyFile(example, file);
     app = await startServer({ port: 0, dataDir: data, projects: [file], watch: false, controlToken: TOKEN, ownCaller: async () => true, managerProviders: async () => [], managerRetryMs: [WAIT] });
-    app.runs.chatsUser = way.user(data);
+    way.use(app.runs, data);
     key = app.manager.list()[0]!.key;
     const ready = app.manager.context(key).board.tasks.find((t) => t.status === "ready")!;
     [task, chat] = [ready.task.id, ready.task.agent];
@@ -144,7 +146,7 @@ describe.skipIf(!hasPython)("the manager and the short jobs of a project whose c
       // Nothing it is told or started with names the data folder.
       expect(start!.stdin + start!.args.join("\n")).not.toContain(data);
       const { ".": folder, ...files } = start!.given!;
-      expect(folder!.text.startsWith(path.join(way.place, "for-chats") + path.sep)).toBe(true);
+      expect(folder!.text.startsWith(path.join(way.place, "for-manager") + path.sep)).toBe(true);
       const log = Object.keys(files).find((n) => n.endsWith(".log"))!;
       expect(Object.keys(files).sort()).toEqual([image, log, "plan.aitrack"].sort());
       expect(files[log]!.text).toContain("words of the chat");
@@ -166,15 +168,18 @@ describe.skipIf(!hasPython)("the manager and the short jobs of a project whose c
 
   it("the manager starts not at all while the way is missing, and why is shown; off again, it starts as the person", async () => {
     await own(true);
-    await way.breaks();
+    await way.manager.breaks();
     const look = await say("look");
-    expect(look).toMatchObject({ state: "failed", error: expect.stringContaining("does not answer") });
+    expect(look).toMatchObject({ state: "failed", error: expect.stringMatching(/^The manager's own macOS user does not answer/) });
     expect(starts()).toHaveLength(0);
     // Nothing of the look lies about.
-    expect(existsSync(app.runs.chatsUser.given(key))).toBe(false);
-    await way.breaks(true);
-    expect((await say("look once more")).error).toContain("not set up");
+    expect(existsSync(app.runs.managerUser.given(key))).toBe(false);
+    await way.manager.breaks(true);
+    expect((await say("look once more")).error).toMatch(/^The manager's own macOS user is not set up/);
     expect(starts()).toHaveLength(0);
+    // The chats' user is there all the while, and nothing of the manager's went to it.
+    expect((await app.runs.chatsUser.look([], [code])).folders[code]).toBe("write");
+    expect(way.went().join("\n")).not.toContain(claude);
     await own(false);
     expect((await say("and now")).state).toBe("done");
     expect(starts().map((s) => s.parent)).toEqual([process.pid]);
@@ -190,7 +195,7 @@ describe.skipIf(!hasPython)("the manager and the short jobs of a project whose c
     expect(look!.stdin).toContain(path.join(data, "manager", "images", key, image));
     expect(look!.args.join("\n")).toContain(path.join(data, "runs"));
     expect(look!.cwd).toBe(path.join(dir, "plan"));
-    expect(way.went()).toEqual([]);
+    expect([...way.went(), ...way.manager.went()]).toEqual([]);
   }, WAIT);
 
   it("the person stops a look there", async () => {
@@ -203,7 +208,7 @@ describe.skipIf(!hasPython)("the manager and the short jobs of a project whose c
     expect((await project("manager/stop")).status).toBe(202);
     await until(() => app.supervisor.state(key).log[0]!.state === "stopped");
     await until(() => !alive(start!.pid));
-    expect(existsSync(app.runs.chatsUser.given(key))).toBe(false);
+    expect(existsSync(app.runs.managerUser.given(key))).toBe(false);
   }, WAIT);
 
   it("short jobs start as that user, or not at all", async () => {
@@ -217,16 +222,23 @@ describe.skipIf(!hasPython)("the manager and the short jobs of a project whose c
     // Whoever plans a project in another folder does it as before.
     expect((await job(await wizard(path.join(dir, "plan")))).state).toBe("done");
     expect(starts()[4]!.parent).toBe(process.pid);
-    expect(await project("cowork/suggest", { provider: "deepseek", binary: claude })).toMatchObject({ status: 400, json: { error: expect.stringMatching(/^DeepSeek Harness cannot run as the chats' own/) } });
-    expect(await project("cowork/suggest", { provider: "claude", binary: "/no/such" })).toMatchObject({ status: 400, json: { error: expect.stringContaining("was not found for the chats' own macOS user") } });
-    await way.breaks();
+    expect(await project("cowork/suggest", { provider: "deepseek", binary: claude })).toMatchObject({ status: 400, json: { error: expect.stringMatching(/^DeepSeek Harness cannot run as the manager's own/) } });
+    expect(await project("cowork/suggest", { provider: "claude", binary: "/no/such" })).toMatchObject({ status: 400, json: { error: expect.stringContaining("was not found for the manager's own macOS user") } });
+    for (const s of starts().slice(0, 4)) {
+      // Not in a folder a chat can write in, whose settings would count; it is told where to look.
+      expect(s.cwd.startsWith(path.join(way.place, "for-manager") + path.sep)).toBe(true);
+      expect(s.args.join(" ")).toContain("--setting-sources user");
+      expect(s.stdin).toMatch(/^You are started in an empty folder\. .* is \//);
+    }
+    expect(way.went().join("\n")).not.toContain(claude);
+    await way.manager.breaks();
     for (const r of await Promise.all(jobs())) expect(r).toMatchObject({ status: 409, json: { error: expect.stringContaining("does not answer") } });
     expect(starts()).toHaveLength(5);
   }, WAIT);
 
   it("works in a folder that user can open, when the plan's is closed to it", async () => {
     await own(true);
-    const user = app.runs.chatsUser;
+    const user = app.runs.managerUser;
     const look = user.look.bind(user);
     user.look = async (programs, folders) => {
       const said = await look(programs, folders);
@@ -234,12 +246,13 @@ describe.skipIf(!hasPython)("the manager and the short jobs of a project whose c
       return said;
     };
     expect((await say("look")).state).toBe("done");
-    expect(starts()[0]!.cwd).toBe(user.given(key));
+    expect(starts()[0]!.cwd).toBe(await user.desk());
+    expect(starts()[0]!.stdin).toContain(`is ${user.given(key)}: read there`);
     expect(starts()[0]!.args).not.toContain(path.join(dir, "plan"));
   }, WAIT);
 
   it("is given no file a chat could have put a link in the place of, and an ended app leaves none", async () => {
-    const user = app.runs.chatsUser;
+    const user = app.runs.managerUser;
     await writeFile(path.join(dir, "secret"), "made up");
     const { filePath } = app.manager.context(key);
     await rm(filePath);
@@ -251,5 +264,80 @@ describe.skipIf(!hasPython)("the manager and the short jobs of a project whose c
     expect(await readFile(path.join(user.given(key), "out"), "utf8")).toBe("x");
     await user.takeBack();
     expect(existsSync(user.given(key))).toBe(false);
+  }, WAIT);
+
+  it("gets the chats' commits in a repository of its own, and nothing else of theirs", async () => {
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+    const git = (at: string, ...args: string[]) => {
+      const r = spawnSync("git", ["-C", at, "-c", "user.name=a", "-c", "user.email=a@example.com", ...args], { encoding: "utf8", env });
+      expect(r.status, r.stderr).toBe(0);
+      return r.stdout.trim();
+    };
+    const commit = async (text: string) => {
+      await writeFile(path.join(code, "file"), text);
+      git(code, "add", "file");
+      git(code, "commit", "-q", "-m", text);
+      return git(code, "rev-parse", "HEAD");
+    };
+    git(code, "init", "-q", "-b", "main");
+    const user = app.runs.managerUser;
+    const look = user.look.bind(user);
+    user.look = async (programs, folders) => ({ ...(await look(programs, folders)), home: path.join(dir, "home") });
+    const carry = (...folders: string[]) => user.histories(key, app.runs.chatsUser, folders);
+    expect(await carry(code, dir)).toEqual({ has: [], lacks: [{ dir: code, why: "it has no commit yet" }, { dir, why: expect.stringContaining("not in a git repository") }] });
+
+    const one = await commit("one");
+    // An address of two lines does not pass for something else either.
+    git(code, "config", "remote.origin.url", "https://someone:made-up@github.com/acme/shop.git\n/elsewhere");
+    git(code, "config", "core.fsmonitor", path.join(dir, "planted"));
+    await writeFile(path.join(code, ".git/hooks/reference-transaction"), "#!/bin/sh\n", { mode: 0o755 });
+    git(code, "branch", "a");
+    const tree = path.join(dir, "chats", "tree");
+    git(code, "worktree", "add", "-q", "--detach", tree);
+    const first = await carry(code, tree);
+    expect(first).toMatchObject({ lacks: [], has: [{ repo: "github.com/acme/shop", folders: [{ dir: code, branch: "main", commit: one }, { dir: tree, commit: one }] }] });
+    const { at } = first.has[0]!;
+    expect(at.startsWith(path.join(dir, "home", "Repositories", key) + path.sep)).toBe(true);
+    expect(git(at, "log", "--format=%s")).toBe("one");
+    // Neither their settings nor their hooks; of the address no key.
+    expect(readFileSync(path.join(at, "config"), "utf8")).not.toMatch(/made-up|fsmonitor|remote/);
+    expect(JSON.stringify(first)).not.toContain("made-up");
+    expect(existsSync(path.join(at, "hooks/reference-transaction"))).toBe(false);
+
+    // Later only what is new; a branch that went goes, and one takes its place.
+    git(code, "branch", "-D", "a");
+    git(code, "checkout", "-q", "-b", "a/b");
+    const two = await commit("two");
+    const before = way.went().filter((l) => l.includes("pack-objects")).length;
+    expect((await carry(code)).has).toEqual([{ at, repo: "github.com/acme/shop", folders: [{ dir: code, branch: "a/b", commit: two }] }]);
+    expect(git(at, "for-each-ref", "--format=%(refname) %(objectname)").split("\n")).toEqual([`refs/heads/a/b ${two}`, `refs/heads/main ${one}`]);
+    expect(git(at, "diff", "main...a/b")).toContain("+two");
+    expect(way.went().filter((l) => l.includes("pack-objects"))).toHaveLength(before + 1);
+    await carry(code);
+    expect(way.went().filter((l) => l.includes("pack-objects"))).toHaveLength(before + 1);
+
+    // The manager is told where they are, and may read there.
+    await own(true);
+    expect((await say("look")).state).toBe("done");
+    const [start] = starts();
+    expect(start!.stdin).toContain(`- ${at} (for gh: -R github.com/acme/shop): ${code} is on a/b (${two.slice(0, 12)})`);
+    expect(start!.args).toContain(at);
+    // Only these, only there, and none that writes a file.
+    const allowed = start!.args.filter((a) => /^Bash\((?:cd|git)/.test(a));
+    expect(allowed).toEqual(["log", "diff", "show"].map((c) => `Bash(git -C ${at} ${c}:*)`));
+    expect(start!.args[start!.args.indexOf("--disallowedTools") + 4]).toBe("Bash(*--output*)");
+    // Without git for the chats' user it looks all the same, and knows what it lacks.
+    const chats = app.runs.chatsUser;
+    const theirs = chats.look.bind(chats);
+    chats.look = async (programs, folders) => ({ ...(await theirs(programs, folders)), programs: {} });
+    expect((await say("again")).state).toBe("done");
+    expect(starts()[1]!.stdin).toContain(`Without their history, so say what you could not check: ${code} (git was not found for the chats' own macOS user)`);
+  }, WAIT);
+
+  it("is not the chats' user under another name", async () => {
+    await own(true);
+    app.runs.managerUser = new ManagerUser(data, way.place, -1);
+    expect((await say("look")).error).toMatch(/^The manager's own macOS user is not one of its own/);
+    expect(starts()).toHaveLength(0);
   }, WAIT);
 });

@@ -27,6 +27,8 @@ off, nothing changes. What is built and what was tried is in [State](#state).
  Terminal ─ relay ───> as-chats ══ socket ══> (launchd)
 ```
 
+The manager has a [third user](#the-manager-and-the-short-jobs), reached the same way.
+
 Two small programs (`macos/chats-user`), both owned by root, so neither you nor a chat changes them by accident:
 
 - **The starter** is a launchd service that runs as `aitrack-chats` (never as root). It takes a
@@ -87,19 +89,55 @@ only because its own rights say so; much in it is readable by everybody (`~/.git
 
 ### The manager and the short jobs
 
-The manager reads what chats write, and so do the short jobs: writing a plan from this code folder, splitting work
-between computers, adding follow-ups to the plan. They start through `as-chats` too, or not at all: then the manager's
-log, or the screen that asked, says what is missing.
+The manager reads what chats write and then decides: it approves work, answers questions and, with *full authority*,
+gives chats rights. The short jobs read the same: writing a plan from this code folder, splitting work between computers,
+adding follow-ups to the plan. If they shared a user with the chats, a chat could change the manager's program, its
+settings or the files it is given, and have its own work approved. So they run as a **third user**, `aitrack-manager`:
 
-- **The app's folder stays closed to them**, the app's key and its records too. For each look the manager gets copies of what it is
-  shown: the plan as the app read it, the logs of the runs and windows at work now, the images of your messages. They lie in
-  `for-chats`, where that user may read and not write, and go when the look ends. A look the app's end cut short leaves
-  them until the app starts again.
-- **They work in the plan's folder when that user can open it**, else in the folder with the copies or in the chats' own.
-  Documents beside a plan in your home folder are not read then.
-- **Sign the manager's program in there too.** The models the app offers are still those of your own sign-in.
+```
+ you ── as-chats ───> starter ──> the chats            (aitrack-chats)
+  └──── as-manager ─> starter ──> manager, short jobs  (aitrack-manager)
+```
+
+It is the same starter a second time, with a socket of its own that only you can open. Neither user can ask the
+other's, sign in as it, or end its programs.
+
+| | the chats' folders in `Projects` | what the manager is given | the manager's home: program, settings, sign-in | your files, the app's folder and key |
+|---|---|---|---|---|
+| a chat | read and write | nothing | nothing | nothing |
+| the manager | **read only** | read only | its own | nothing |
+
+- **Without that way nothing starts.** Neither you nor the chats' user takes its place: the manager's log, or the screen
+  that asked, says what is missing. *Own user* can be turned on only when both users are there.
+- **For each look the manager gets copies of what it is shown**: the plan as the app read it, the logs of the runs and
+  windows at work now, the images of your messages. They lie in `for-manager`, where it may read and not write and the
+  chats see nothing, and go when the look ends. A look the app's end cut short leaves them until the app starts again.
+- **It never starts in a folder a chat can write in.** An AI program takes settings from the folder it starts in, and some of
+  them start programs. So it starts in an empty folder in `for-manager` and is told where the code lies. Claude Code
+  would also take skills, commands and agents from the folders it may read: it is started with its own user's settings
+  alone (`--setting-sources user`).
+- **It reads the plan's folder when that user can open it.** Documents beside a plan in your home folder are not read.
 - The new-project assistant runs as that user when the folder you choose is one these chats work in, or lies
   inside or above it. For any other folder it runs as you, as before.
+
+**git.** The manager looks at commits before it approves. git refuses to work for it in the chats' repositories, as it
+refuses for you, and `safe.directory` would undo a protection. So the app carries the history over:
+
+1. The chats' user is asked which branches there are, and packs the commits that the manager does not have yet
+   (`git pack-objects`).
+2. The app passes that pack on, and the manager's user takes it into a bare repository of its own, in its home
+   (`git index-pack`, `git update-ref`). This is what git does with everything it fetches: the pack is data, each object's
+   name is computed again from its content, and it may not be larger than 1 GB.
+3. The manager works there with `git log`, `git diff` and `git show` alone, and is told which folder is at which commit.
+
+No setting, hook or attribute of the chats' repository is read as the manager. Of its address the manager is told
+only the host and the name, for `gh`. What is **not** in the copy is work that is not
+committed: the manager reads those files as they are, but has no `git status` or `git diff` for them. When a history cannot be
+carried over, the manager is told so and why, and looks without it.
+
+**Considered and refused:** `safe.directory` for the manager (a chat's settings would run programs as the manager);
+setting `GIT_DIR`, which skips git's question and has the same effect; having the chats' user answer `git diff` for the
+manager (a chat could make it say what it likes); a clone from GitHub alone (it does not have what is not pushed).
 
 ### Signing the AI programs in
 
@@ -109,7 +147,8 @@ Sign-ins are kept per user, so each program is signed in once more, by you, in a
 "/Library/Application Support/AITracking/as-chats" -- /bin/zsh -l
 ```
 
-This opens a shell as the chats' user. Install the programs that live in a home folder there (Claude Code does),
+This opens a shell as the chats' user; `as-manager` in its place opens one as the manager's, which needs only the
+manager's program, and `gh` if it is to look at pull requests (a token that can only read is enough). Install the programs that live in a home folder there (Claude Code does),
 then sign in to each. It has no browser: open the address it prints in yours. The chats' user has no
 login Keychain, so a program keeps its sign-in in a file in that home folder, which other chats can read.
 
@@ -160,45 +199,48 @@ which works as root.
    bash macos/chats-user/setup.command
    ```
 
-   It makes the group and the hidden user `aitrack-chats` (no password: nobody can log in as it), its home and
-   `Projects`, and installs the two programs and the launchd service. Running it again repairs.
-   `--dry-run` only shows the commands.
-2. **You** sign the programs in (above).
+   It makes the hidden users `aitrack-chats` and `aitrack-manager`, each with a group of its own (no password: nobody
+   can log in as them), their homes and `Projects`, and installs the programs and a launchd service for each. At the end it
+   tries that neither can open your files or the other's, and that the manager can read in `Projects` and not write.
+   Running it again repairs; on a Mac set up before the manager had its own user it adds that one, and opens what lies in
+   `Projects` to it for reading. `--dry-run` only shows the commands.
+2. **You** sign the programs in (above), the manager's as the manager's user.
 3. For one project: clone it into `Projects` with `as-chats -- git clone …`, choose that folder for its
-   chats, and turn on *Own user*. The app first tries whether the starter answers and the folder opens, and says what
+   chats, and turn on *Own user*. The app first tries whether both starters answer and the folder opens to both users, and says what
    is missing. It refuses while a chat of the project works, and a repository that belongs to you (cloned without `as-chats`).
 4. Try one small task. Then the next project.
 
 Only the app at this Mac changes this setting: not the manager, a chat, another computer or the phone.
 
-**If something is missing, no chat starts.** A project with this on never falls back to your user: the task
-says what is wrong instead.
+**If something is missing, no chat starts, and no manager.** A project with this on never falls back to your user, nor
+the manager to the chats': the task or the manager's log says what is wrong instead.
 
 ## Taking it back
 
 - **For a project:** turn the setting off and choose the old folder again. The old conversations go on.
   Push or copy what is in the clone first.
-- **For the Mac:** `bash macos/chats-user/remove.command`. It ends everything of that user and removes the
-  service, the programs, the user and the group. **It keeps the home folder** with the code, gives it to you,
-  and names it: deleting it is your decision.
+- **For the Mac:** `bash macos/chats-user/remove.command`. It ends everything of both users and removes the
+  services, the programs, the users and their groups. **It keeps the home folders**, one with the code, both with sign-ins,
+  gives them to you, and names them: deleting them is your decision.
 
 ## What stays open
 
 - **Code a chat wrote runs as you when you run it**: `npm test`, opening the folder in an editor that starts
   tasks, a double-click. Use `as-chats -- npm test`, or review first.
-- **Chats are not kept apart from each other, nor from the manager**: same user, same sign-ins. A chat could change the
-  manager's program or its settings there and so decide what it answers: approve its own work, or, with *full
-  authority*, give chats rights. It could also read the copies the manager gets while a look goes on. The manager's
-  answers still pass the app, which does no more than you let the manager do. So give the manager of such a
-  project no more than you would give its chats, and review what matters yourself. A third user for the manager would
-  close this ([later](#later)).
+- **Chats are not kept apart from each other**: same user, same sign-ins.
+- **The manager can still be talked into something.** A chat cannot change the manager's program, its settings or what it
+  is given, but the manager reads what the chats write: their reports, their files, their commits. A clever text there
+  may mislead it. It is told that this is no instruction, it starts with rules that only let it look, and the app does no
+  more than you let the manager do. Review what matters yourself.
+- **What the manager reads may leave with its answer**, as with any AI program: also the files in `Projects`, which a chat
+  may have put there.
 - **What is open to everybody on this Mac** stays open to chats: `/Applications`, Homebrew, the *Shared* folder,
   `/tmp`, and services that listen on `127.0.0.1` without a password (a development database).
 - **The network** is not limited.
 - **A flaw in macOS** that gives a user root rights ends all of this. Keep the Mac updated.
 
-For the [vault](cloud/vault.md): its service recognises chats by this user, and the manager is one of them now. What it still
-waits for is a try with the real second user on a Mac.
+For the [vault](cloud/vault.md): its service recognises chats by their user; the manager has another and is none of them.
+What it still waits for is a try with the real users on a Mac.
 
 ## Steps
 
@@ -207,17 +249,18 @@ waits for is a try with the real second user on a Mac.
 | 1 | this design | nothing |
 | 2 | the starter, `as-chats`, setup and removal, with their tests | nothing: nobody starts them |
 | 3 | the app: the setting, starting and stopping through `as-chats`, separate conversations | nothing |
-| 4 | git and gh, the manager and the short jobs through `as-chats` | nothing |
-| 5 | the setup on a Mac, tried with the example project | needs the person |
+| 4 | git and gh through `as-chats`, the manager and the short jobs away from your user | nothing |
+| 5 | a user of the manager's own, through `as-manager` | nothing |
+| 6 | the setup on a Mac, tried with the example project | needs the person |
 
 ### Later
 
-A user of the manager's own, apart from the chats'; the models of the sign-ins there; DeepSeek Harness (the app gives it its model in a file only you can read: refused for now).
+The models of the sign-ins there; DeepSeek Harness (the app gives it its model in a file only you can read: refused for now).
 
 ## State
 
 Built: the two programs, the setup and the removal (`macos/chats-user`), and the setting in the app (*Own user*, beside
-*Saving*; `packages/server/src/runners/chats-user.ts`). The switch shows only on a Mac where the setup was run.
+*Saving*; `packages/server/src/runners/chats-user.ts`, `manager-user.ts`). The switch shows only on a Mac where the setup was run.
 
 | Tried | How |
 |---|---|
@@ -226,10 +269,18 @@ Built: the two programs, the setup and the removal (`macos/chats-user`), and the
 | The app with the example project: off, nothing changes; on, chats go through `as-chats`, are stopped there, and none starts as the person when that way is missing; off again, with the old conversations | `packages/server/test/chats-user-app.test.ts`, both ends as one user |
 | git and gh of such a project: the branch and the results come, asked as that user; without the way nobody is asked, and why is said; off, as before | `packages/server/test/chats-user-git.test.ts`, both ends as one user, with a stand-in for gh |
 | **Two real users and git**: it refuses the person, answers as the chats' user, and a program that a chat wrote in its settings never runs as the person | the same trial in a container (2026-12-29) |
-| The manager and the short jobs: they start through `as-chats` with copies only, without the app's key or a path in the data folder; stopped there; without the way none starts and why is shown; off, as before | `packages/server/test/chats-user-manager.test.ts`, both ends as one user, with a stand-in for Claude Code |
-| **Two real users and the manager's copies**: that user reads them and cannot change them, and the data folder stays shut | the same trial in a container (2026-12-29) |
+| The manager and the short jobs: they start through `as-manager` with copies only, in an empty folder, without the app's key or a path in the data folder; stopped there; without the way none starts and why is shown; the commits carried over, later only the new ones; off, as before | `packages/server/test/chats-user-manager.test.ts`, all as one user, with a stand-in for Claude Code |
+| **Three real users**, with the app itself: a chat cannot write or read the manager's program, settings, copies or starting folder, nor end it; the manager reads the chats' folders and commits and changes nothing, and opens neither the data folder nor the app's key; its service ended, it does not start as anybody else | the same trial in a container, `manager.ts` (2026-12-29); access lists of Linux in the place of those of macOS, and a stand-in for Claude Code |
+| What Claude Code (2.1.358) takes from a folder it may read: skills, commands and agents, and none of them with `--setting-sources user`; that it runs `git -C` in the manager's repository, and refuses it elsewhere | the real program, as one user (2026-12-29) |
 | launchd makes the socket for its owner only, starts the service on demand and again after it was ended hard; a chat at work goes on | on a Mac, with a temporary service of the person's own user (2026-12-29) |
 | The access list of `Projects` with git | on a Mac, in a temporary folder |
 
-**Not tried yet:** the setup and the removal themselves (only `--dry-run`), anything as another user of a Mac (the
-manager and the group of its copies too), and the sign-ins there, gh's among them. They need the person: they make a user and ask for a password.
+**Not tried on a real Mac yet:**
+
+- the setup, its repair of an older one, and the removal themselves (only `--dry-run`);
+- anything as another user of a Mac: the chats, the manager, two launchd services side by side, the group of the copies;
+- the access list that lets the manager read in `Projects` and not write, also for clones made before it;
+- the sign-ins there: the manager's program, `git` and `gh`; and a look of the manager with the real program as that user.
+  Programs other than Claude Code were not tried as the manager's user at all.
+
+They need the person: the setup makes users and asks for a password.

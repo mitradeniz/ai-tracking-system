@@ -70,7 +70,7 @@ esac`);
     await mkdir(path.dirname(file));
     await copyFile(example, file);
     app = await startServer({ port: 0, dataDir: path.join(dir, "data"), projects: [file], watch: false, controlToken: TOKEN, ownCaller: async () => true, projectInfo: { path: async () => bin }, ready: { path: async () => bin } });
-    app.runs.chatsUser = way.user(path.join(dir, "data"), { git: realGit, gh: path.join(dir, "theirs/gh") });
+    way.use(app.runs, path.join(dir, "data"), { git: realGit, gh: path.join(dir, "theirs/gh") });
     key = app.manager.list()[0]!.key;
     const chat = app.manager.context(key).project.agents[0]!.id;
     expect((await call("POST", `/api/projects/${key}/runners/${chat}`, { runner: { provider: "codex", workdir: code } })).status).toBe(200);
