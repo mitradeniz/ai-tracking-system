@@ -97,7 +97,7 @@ describe.skipIf(!python || process.platform === "win32")("a project whose chats 
   afterEach(async () => {
     await running.close();
     starter.kill("SIGKILL");
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
   });
 
   const send = () => call("POST", `/api/projects/${key}/tasks/${tasks[0]}/run`, {});

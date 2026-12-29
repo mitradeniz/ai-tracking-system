@@ -76,8 +76,14 @@ only because its own rights say so; much in it is readable by everybody (`~/.git
 - **Do not add these folders to git's `safe.directory`.** Git refuses to work for you in a repository that
   belongs to another user, and that is a protection: its settings and hooks can start programs, and a chat
   can write them. Use `as-chats -- git …`, or a clone of your own that pulls from GitHub.
-- For that reason the app shows no CI results and no branch for such a project at first
-  ([later](#later)).
+- **The app asks git and gh as the chats' user too**, through `as-chats`: for the branch and the CI results in the
+  project's information, for whether this computer is ready to work together with your others, and to make a missing
+  code folder. Nothing of yours goes along, no `GH_TOKEN` either; so gh has to be installed and signed in there. An
+  address with a key in it goes in by the program's input, not among its arguments.
+  - When that user cannot be asked, the app says what is missing and shows the older results. It does not ask as you.
+  - The information is read from the folder the chats work in, when the project's code folder is still your own clone.
+  - What git and gh say is then the word of a user the chats share: a chat could make it say something else. Look at
+    GitHub itself before you count on a green result.
 
 ### Signing the AI programs in
 
@@ -186,7 +192,7 @@ together with the manager's move.
 
 ### Later
 
-The manager and short jobs as the chats' user; CI results and branches through `as-chats`; a chat's folder made by
+The manager and short jobs as the chats' user; a chat's folder made by
 the app; DeepSeek Harness (the app gives it its model in a file only you can read: refused for now).
 
 ## State
@@ -199,8 +205,10 @@ Built: the two programs, the setup and the removal (`macos/chats-user`), and the
 | Starting, input and output, exit codes, environment, stopping, windows | `packages/server/test/chats-user.test.ts`, both ends as one user |
 | **Two real users**: the person's files, keys and programs are closed to a chat; nobody but the person is served; stopping; `--end-all` | `bash scripts/trial/chats-user/run.sh`, in a Linux container (2026-12-29) |
 | The app with the example project: off, nothing changes; on, chats go through `as-chats`, are stopped there, and none starts as the person when that way is missing; off again, with the old conversations | `packages/server/test/chats-user-app.test.ts`, both ends as one user |
+| git and gh of such a project: the branch and the results come, asked as that user; without the way nobody is asked, and why is said; off, as before | `packages/server/test/chats-user-git.test.ts`, both ends as one user, with a stand-in for gh |
+| **Two real users and git**: it refuses the person, answers as the chats' user, and a program that a chat wrote in its settings never runs as the person | the same trial in a container (2026-12-29) |
 | launchd makes the socket for its owner only, starts the service on demand and again after it was ended hard; a chat at work goes on | on a Mac, with a temporary service of the person's own user (2026-12-29) |
 | The access list of `Projects` with git | on a Mac, in a temporary folder |
 
 **Not tried yet:** the setup and the removal themselves (only `--dry-run`), anything as another user of a Mac, and the
-sign-ins there. They need the person: they make a user and ask for a password.
+sign-ins there, gh's among them. They need the person: they make a user and ask for a password.

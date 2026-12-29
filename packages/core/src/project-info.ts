@@ -145,6 +145,9 @@ export const ProjectInfoSchema = z.object({
     repo: name.optional(),
     /** Missing: the results are of this collection. */
     problem: z.enum(RUNS_PROBLEMS).optional().catch("failed"),
+    /** git and gh were asked as the chats' own macOS user (docs/chats-user.md). "why": that user could not be asked, with "problem". Both stay on this computer. */
+    chatsUser: z.boolean().optional(),
+    why: z.string().min(1).max(2000).optional().catch(undefined),
     /** When the results were read. With "problem" it is an earlier time. */
     at: time.optional(),
     branches: boundedList(BranchRunsSchema, 2),
