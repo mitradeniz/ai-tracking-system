@@ -704,7 +704,7 @@ class VaultModel(
             stale = false
             hubSays = VaultHub.Unreached
             unlockedWith(listOf(list))
-            freshen(kit)
+            freshen(page(kit))
         } catch (e: Exception) {
             if (book.empty) keys.forget()
             throw e
@@ -713,13 +713,17 @@ class VaultModel(
         true
     } ?: false
 
-    /** Closes a kit with new words, to be saved. */
-    private suspend fun freshen(kit: VaultKit) {
+    /** Closes a kit with new words. */
+    private suspend fun page(kit: VaultKit): FreshKit {
         val words = kits.words()
         val seen = book.newest.body.members.filter { it.role == "phone" }.mapNotNull { m -> book.place(m.kid)?.let { VaultSeen(m.kid, it.n, it.hash) } }
         val text = kits.close(kit, words, book.newest.vault, hubUrl(), book.newest, seen, clock())
+        return FreshKit(words, text)
+    }
+
+    /** Shows it, to be saved. */
+    private fun freshen(fresh: FreshKit) {
         touched()
-        val fresh = FreshKit(words, text)
         _view.update { it.copy(fresh = fresh) }
         fade?.cancel()
         fade = scope.launch {
@@ -806,9 +810,13 @@ class VaultModel(
         val record = signer.vaultRecord("vault.roster", json(next(members, b.members.filter { it.role == "kit" }.map { VaultGone(it.kid, 0) }, VaultList(list.first().id, ringFor(false, list, m.kid, members)), b.sweep.copy(grants = emptyList()))), clock(), Confirm.Vault(VaultStep.NewKit))
         publish(record, h)
         unlockedOn(u, list)
-        // The old one is out: the new one is there to be saved even when what follows is broken off.
-        freshen(kit)
-        closeAll(open)
+        // The old one is out: the new one is there to be saved after all questions, also when closing is broken off.
+        val fresh = page(kit)
+        try {
+            closeAll(open)
+        } finally {
+            freshen(fresh)
+        }
         true
     } ?: false
 
@@ -958,11 +966,15 @@ class VaultModel(
         madeFor = null
         hubSays = VaultHub.Same
         cleared()
-        // The new one is there to be saved even when what follows is broken off.
-        o.fresh?.takeIf { f -> book.newest.member(f.kid) != null }?.let { freshen(it) }
-        ensureOpen()
-        closeAll { item, p -> reader.partKey(book.newest.vault, item, p, kit.kid, agree) }
-        if (note.recovering) noted(note.copy(recovering = false))
+        val fresh = o.fresh?.takeIf { f -> book.newest.member(f.kid) != null }?.let { page(it) }
+        try {
+            ensureOpen()
+            closeAll { item, p -> reader.partKey(book.newest.vault, item, p, kit.kid, agree) }
+            if (note.recovering) noted(note.copy(recovering = false))
+        } finally {
+            // Also when this was broken off: the page that opened the vault opens it no more for anybody else.
+            fresh?.let { freshen(it) }
+        }
         look()
         true
     } ?: false

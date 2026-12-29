@@ -608,7 +608,7 @@ Kasa 5 (ATS-82), 2026-12-29. In the app for Android and iPhone: set up, add, fin
 - Keys in software are taken in the debug build on an emulator and in the simulator only, and the screen says so.
 
 **Tried** with made-up data, the real hub and the **computer off**: Android 16 (36.1) in the emulator and iOS 27.2 in the simulator, each of the things named above; a change without the hub, sent later; two phones that changed the same item; recovery from nothing but page and words
-on an emptied Android phone and an emptied iPhone, and an Android phone's page opened on the iPhone; wrong words, a wrong order and a page that was replaced: refused. On Android a new fingerprint: the keys end, the app says so, the kit brings the vault back. Android 15: no vault, and the app says why.
+on an emptied Android phone and an emptied iPhone, and an Android phone's page opened on the iPhone, and the other way round, there with the hub's answer to the recovery thrown away and the button pressed again; wrong words, a wrong order and a page that was replaced: refused. On Android a new fingerprint: the keys end, the app says so, the kit brings the vault back. Android 15: no vault, and the app says why.
 
 **The made-up secrets were searched for** in logs, the app's files, clipboard, keyboard, list of recent apps, saved states and the hub's data, as text, UTF-16, hex and base64. They were in none of the app's or the hub's. Two things were found and put right on the iPhone: going straight to the list of
 recent apps showed the open secret, and iOS wrote the *name* of an item into its log, as it was among the words for Face ID. What the person pastes into a field of *another* app is that app's and the keyboard's: Android's keyboard kept such a word.
