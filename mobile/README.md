@@ -71,6 +71,9 @@ What it does now:
   up to three such notices stand one below the other: "done" for one does not cover that nothing is known of another. An answer that comes
   later also says when the request was made, and is shown as long as you have asked for nothing else or its "not known" still
   stands; six minutes after the request none is taken any more.
+- **With you, and what a chat waits for**: when you work on a task with its chat yourself, its card says *With you*, and its page since when and how long the manager leaves
+  it alone. When the chat waits for something it started (CI, a deploy), the card and the page say what for, and until when at the latest if the computer knows. Once that time
+  has passed nothing is said of it any more, also while the app is open. A computer that writes neither changes nothing on the screens.
 - **What each chat may do**, from the project's menu (the three dots): read only, edit files or full access, as the computer's board says. *Change* is there only
   when the computer's `policy.json` names `access.set` ([how](../docs/cloud/protocol.md#a-chats-access)) and this phone has its fingerprint key; a chat run by hand or
   with a command of its own has no such setting. What the chat does now goes on with the old access.
@@ -217,6 +220,7 @@ from before, from after), `--es away hub|computer`, `--es clock ahead|behind`, `
 `--es keys hardware|software|unknown|phone` (where the keys are; two with a comma: the one that signs, the one that opens; `phone`: where the app's own are),
 `--es projects many` (four more projects: a large one, one without a task, one that is done, one whose board has not come),
 `--es access off` (the computer takes no change of a chat's access), `--es requests on|newer` (what chats prepared: one of each sort, or one of a later app),
+`--es yours on|over` (tasks that are with you and a chat that waits for what it started; `over`: that wait's time has passed),
 `--es info doc|empty|newer|broken|none` (what came of the project info) and `--es refresh InfoSlow` (why *Update* fails, a name of `Say`; without it, it works),
 `--es strong none|notsetup|off|waiting|on|doubt|gone` (the fingerprint key; `on` opens the system's real dialog, with a key of the
 example's own) and `--es long yes` (words that the dialog has no room for).
@@ -224,6 +228,10 @@ example's own) and `--es long yes` (words that the dialog has no room for).
 ```sh
 adb shell am start -S -n com.aitrackingsystem.app/.ExampleActivity --es language tr --es board board
 ```
+
+With `--es yours on`, the card and the page of a task that is with you and whose chat waits for a build:
+
+![A task's card with "With you" and what its chat waits for, and the same in sentences on the task's page](docs/app-with-you.png)
 
 The chat with the manager in it:
 

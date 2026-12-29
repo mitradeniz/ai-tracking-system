@@ -334,6 +334,16 @@
     <string name="task_elsewhere">It waits for another computer</string>
     <string name="task_waits_for">It waits for</string>
     <string name="task_held">Held back until</string>
+    <string name="with_you">With you</string>
+    <string name="with_you_text">You work on this task with %1$s yourself. The manager leaves it alone until you hand it over, or until the work is finished and you write no more.</string>
+    <string name="with_you_kept">You work on this task with %1$s yourself. The manager leaves it alone until you hand it over.</string>
+    <string name="with_you_since">With you since: %1$s</string>
+    <string name="watch_title">The chat waits for</string>
+    <string name="watch_unsaid">Something it started</string>
+    <string name="watch_until">Until %1$s at the latest. It goes on by itself when that is done.</string>
+    <string name="watch_open">It goes on by itself when that is done.</string>
+    <string name="watch_short">The chat waits for: %1$s</string>
+    <string name="watch_short_until">The chat waits (until %2$s): %1$s</string>
     <string name="task_changed">Last change: %1$s</string>
     <string name="later_title">When shall it come back?</string>
     <string name="later_text">The task is held back until then.</string>
