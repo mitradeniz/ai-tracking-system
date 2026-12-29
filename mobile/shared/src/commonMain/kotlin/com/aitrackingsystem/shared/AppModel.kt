@@ -564,7 +564,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                         _state.update { it.copy(link = Link.Live) }
                     }
                     onEvent(h, e)
-                    awake.stay(AFTER)
+                    // The vault reads by itself, and the person may have to be told of what it finds.
+                    awake.stay(if (e.name == "vault" || e.name == "hello" && vault?.view?.value?.phones?.isNotEmpty() == true) VAULT_READS else AFTER)
                 }
                 silent.cancel()
                 reading.cancel()
@@ -1396,6 +1397,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
         /** Kept awake after something was done, for what is shown because of it. */
         const val AFTER = 3_000L
         const val TICK_READS = 3_000L
+        const val VAULT_READS = 10_000L
         const val COMPUTER_CHECK = 15_000L
         /** A registration waits ten minutes on the hub. */
         const val STRONG_WAIT = 60_000L

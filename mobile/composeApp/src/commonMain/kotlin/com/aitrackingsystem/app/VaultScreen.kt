@@ -55,6 +55,7 @@ import com.aitrackingsystem.shared.FoundVault
 import com.aitrackingsystem.shared.FreshKit
 import com.aitrackingsystem.shared.KitWords
 import com.aitrackingsystem.shared.PasswordRule
+import com.aitrackingsystem.shared.Say
 import com.aitrackingsystem.shared.SecretKind
 import com.aitrackingsystem.shared.Totp
 import com.aitrackingsystem.shared.UiState
@@ -192,14 +193,19 @@ private fun Vaulted.Begin(settings: () -> Unit) {
     }
     if (able != null) return Panel { Text(stringResource(able), color = Look.current.colors.strong) }
     if (NoSigner(settings)) return
-    val open = @Composable { Do(Res.string.vault_recover, main = out) { model.dismissProblem(); pages.page = VaultPages.Page.Kit } }
-    if (out) open()
+    if (v.unsure) Warn(stringResource(Res.string.vault_unsure))
+    val first = out || v.unsure
+    val open = @Composable { Do(Res.string.vault_recover, main = first) { model.dismissProblem(); pages.page = VaultPages.Page.Kit } }
+    if (first) open()
     Panel {
         Text(stringResource(if (out) Res.string.vault_anew_text else Res.string.vault_make_text))
         Small(stringResource(Res.string.vault_ends))
-        Do(Res.string.vault_make, main = !out) { model.setUp() }
+        Do(Res.string.vault_make, main = !first) {
+            // Nothing was set up, as this phone may be in a vault already: there the page helps, and the reason stands above it.
+            if (!model.setUp() && model.view.value.problem.let { it == Say.VaultThere || it == Say.VaultUnsure }) pages.page = VaultPages.Page.Kit
+        }
     }
-    if (!out) open()
+    if (!first) open()
 }
 
 /** Whether the key that signs is missing, or was in this vault before; then it says so, and leads to where another one is made. */
@@ -313,6 +319,9 @@ private fun Vaulted.Locked() {
     }
 }
 
+/** Twice a year: a page that cannot be found any more, or words that were forgotten, are noticed while the phone is still there. */
+private const val TRY_AGAIN_MS = 182 * 24 * 3_600_000L
+
 /** What the person has to know of the vault as a whole, on its list and before it is unlocked. Without a recovery that was tried everything can be looked at, and nothing written. */
 @Composable
 private fun Vaulted.Marks() {
@@ -325,6 +334,12 @@ private fun Vaulted.Marks() {
     if (v.stage == VaultView.Stage.Setup) Panel(edge = Look.current.colors.warn) {
         Text(stringResource(Res.string.vault_untried), color = Look.current.colors.strong)
         LineButton(stringResource(Res.string.vault_untried_try), Modifier.fillMaxWidth(), !v.busy) { pages.forgetKit(); pages.page = VaultPages.Page.Kit }
+    }
+    v.tried?.let {
+        if (v.stage == VaultView.Stage.Ready && nowMillis() - it > TRY_AGAIN_MS) Panel(edge = Look.current.colors.warn) {
+            Text(stringResource(Res.string.vault_try_due, clockText(it)), color = Look.current.colors.strong)
+            LineButton(stringResource(Res.string.vault_kit_again), Modifier.fillMaxWidth(), !v.busy) { pages.forgetKit(); pages.page = VaultPages.Page.Kit }
+        }
     }
     if (v.stage == VaultView.Stage.Split) Warn(stringResource(Res.string.vault_split))
     if (v.stage == VaultView.Stage.Behind) Warn(stringResource(Res.string.vault_behind, v.missing.map { nameOf(it) }.joinToString(", ").ifEmpty { stringResource(Res.string.vault_behind_hub) }))

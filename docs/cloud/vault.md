@@ -338,7 +338,8 @@ to do it again. TOTP secrets are parts like others, so they come back too.
 5. The new phone opens the part keys with the kit's key and closes them for itself and the new kit. The new kit is printed and tried at once; the old page is of no use any more.
 6. The list of secrets to change is shown, as above.
 
-- **Phones that are still in are told**: *the vault was opened with the recovery kit*. That is how a found kit shows.
+- **Phones that are still in are told**: *the vault was opened with the recovery kit*. That is how a found kit shows. On Android also by a notification while the app is closed; [its limits](#what-the-phones-first-version-does).
+- **The answer to a recovery can get lost**: the hub has taken the roster, nobody but the new phone may be in, and that phone does not know it. So its keys are the only ones, and are not made anew before the hub was asked. The phone notes the vault on its disk before it sends the roster, and the same page and words go on, also after the app was closed.
 - **The hub is lost**: any phone sends its copy to a new hub. **Hub and all phones lost**: only what was saved. The app offers to keep a closed copy of the vault next to the kit, and says from when it is.
 - **Kit and all phones lost**: nothing opens the vault, by design.
 
@@ -604,8 +605,18 @@ Kasa 5 (ATS-82), 2026-12-29. In the app for Android and iPhone: set up, add, fin
 - **A second phone comes in with the kit**, not with the two codes: on it, *Open with a recovery page*, and take the tick from the phone that stays. So there is a new kit after it, and `vault.join` is not used. Android's proof is not asked for either: **every phone is `proof: word`**, shown as *not proven*.
 - **The kit is always needed**: a second phone alone does not make the vault `ready`. While a new page is untried everything can be looked at, and nothing written.
 - **Two rosters after the same one** (`split`) are noticed and stop all writing. Joining them is not built.
-- Not built: removing the vault at the hub, the closed copy next to the kit, the QR code, the reminder to try the page twice a year, a notification when the kit was used (the vault and the start screen say so), and taking the phone off by itself when it is off the hub's list.
+- Not built: removing the vault at the hub, the closed copy next to the kit, the QR code, and taking the phone off by itself when it is off the hub's list.
 - Keys in software are taken in the debug build on an emulator and in the simulator only, and the screen says so.
+
+**A new vault never takes the keys of one that this phone is in** (ATS-82-F1). Before *Set up a vault*, or a recovery of another vault, makes new keys, the hub is asked for the vaults that this phone is in, and each is checked as always. If the keys here are in one, nothing is set up; the app says why and opens the
+page's screen. If the hub cannot be reached and a recovery was sent, or there are keys without a vault, nothing is set up either. Without keys nothing can be lost, and a first vault needs no hub. Whoever has lost page and words by then cannot open that vault any more; with a new signing key (Settings) a new
+one can be set up. A hub that lies can only keep the person from a new vault with this, or say that a recovery never arrived.
+
+**When the page was used** the start screen and the vault say so in red, until the person says that it was them. On Android a notification comes too, also while the app is closed: *Your vault's recovery page was used*, and when. It names nothing of what is in the vault; on the lock screen it says *Something waits for you*, like all others. A tap
+opens the app. It rings once for each use, in the quiet hours without a sound. **It does not come** when notifications are off in the app; when the phone was not connected and was taken out before it was again, as the hub then gives it nothing of the vault any more (the vault's screen says that); and when the hub keeps it to
+itself. **On the iPhone there is no notification**: the app has no connection while it is closed, and push needs a paid Apple account (A7). There it is said when the app is opened.
+
+**Twice a year** (182 days after the page was tried last) the vault asks to try it again. That is on its own screen only, and no notification.
 
 **Tried** with made-up data, the real hub and the **computer off**: Android 16 (36.1) in the emulator and iOS 27.2 in the simulator, each of the things named above; a change without the hub, sent later; two phones that changed the same item; recovery from nothing but page and words
 on an emptied Android phone and an emptied iPhone, and an Android phone's page opened on the iPhone, and the other way round, there with the hub's answer to the recovery thrown away and the button pressed again; wrong words, a wrong order and a page that was replaced: refused. On Android a new fingerprint: the keys end, the app says so, the kit brings the vault back. Android 15: no vault, and the app says why.

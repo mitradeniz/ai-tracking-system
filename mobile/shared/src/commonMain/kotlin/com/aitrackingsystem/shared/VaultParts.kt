@@ -81,6 +81,11 @@ internal data class VaultNote(
     val kitMine: Boolean = false,
     /** A recovery put this phone in and was broken off before all was closed for it: the same page goes on with it. */
     val recovering: Boolean = false,
+    /**
+     * The vault for which this phone's keys were made in a recovery that was sent and whose outcome is not known: the hub may have taken it,
+     * and then nobody else may be in. So they are not made anew, also not after the app was closed.
+     */
+    val sent: String? = null,
     /** The item with which the kit was tried. */
     val trial: String? = null,
     /** Phones that are out but were not lost: nothing has to be changed because of them. */
@@ -195,6 +200,8 @@ data class VaultView(
     val signer: Boolean = false,
     /** That key was in this vault before, or stands in it with keys that ended: it never comes back, another one has to be made first. */
     val signerUsed: Boolean = false,
+    /** A recovery was sent from this phone and nobody knows yet whether it arrived: the same page and words go on with it. */
+    val unsure: Boolean = false,
     /** Of keys that are not in hardware (an emulator): made for trying, and said on the screen. */
     val soft: Boolean = false,
     val open: Boolean = false,

@@ -907,4 +907,117 @@ class VaultModelTest {
         assertNotNull(a.view.fresh)
         Unit
     }
+
+    /** "b" has sent its recovery, the hub took it, and the answer got lost: nobody but "b" is in now, and "b" does not know it. */
+    private suspend fun lost(): Pair<TestPhone, FreshKit> {
+        val a = TestPhone()
+        val kit = a.begin()
+        a.add("Shop")
+        a.look { it.waiting == 0 }
+        val b = TestPhone()
+        assertTrue(b.model.openKit(kit.text, kit.words))
+        hub.loses = { it.endsWith("/rosters") }
+        assertFalse(b.model.recover(setOf(a.kid)))
+        hub.loses = { false }
+        return b to kit
+    }
+
+    private suspend fun TestPhone.opensWith(kit: FreshKit) {
+        assertTrue(model.openKit(kit.text, kit.words), "$view")
+        assertTrue(model.recover(emptySet()), "$view")
+        assertEquals(SECRET, secret("Shop").secret)
+    }
+
+    @Test
+    fun aNewVaultDoesNotTakeTheKeysOfARecoveryWhoseAnswerWasLost() = runBlocking {
+        val (b, kit) = lost()
+        val keys = b.keys.openX963()
+        b.model.dropKit()
+        assertTrue(b.view.unsure)
+        assertFalse(b.model.setUp())
+        assertEquals(Say.VaultThere, b.view.problem)
+        assertContentEquals(keys, b.keys.openX963())
+        assertEquals(1, hub.vaults.size)
+        b.opensWith(kit)
+    }
+
+    @Test
+    fun aRecoveryWhoseAnswerWasLostIsRememberedByAnAppThatWasClosed() = runBlocking {
+        val (b, kit) = lost()
+        val keys = b.keys.openX963()
+        b.online = false
+        b.restart()
+        // Nobody can say now whether it arrived.
+        assertTrue(b.view.unsure)
+        assertFalse(b.model.setUp())
+        assertEquals(Say.VaultUnsure, b.view.problem)
+        assertContentEquals(keys, b.keys.openX963())
+        b.online = true
+        assertFalse(b.model.setUp())
+        assertContentEquals(keys, b.keys.openX963())
+        b.restart()
+        b.opensWith(kit)
+        assertFalse(b.view.unsure)
+    }
+
+    /** Without the note too (an app from before it, or a phone that was full): keys without a vault are from a recovery. */
+    @Test
+    fun keysWithoutAVaultAreSparedAlsoWhenNothingWasNoted() = runBlocking {
+        val (b, kit) = lost()
+        val keys = b.keys.openX963()
+        b.files.clear()
+        b.online = false
+        b.restart()
+        assertFalse(b.model.setUp())
+        assertEquals(Say.VaultUnsure, b.view.problem)
+        b.online = true
+        assertFalse(b.model.setUp())
+        assertEquals(Say.VaultThere, b.view.problem)
+        assertContentEquals(keys, b.keys.openX963())
+        b.opensWith(kit)
+    }
+
+    /** A page of another vault makes keys too. */
+    @Test
+    fun aRecoveryOfAnotherVaultDoesNotTakeThemEither() = runBlocking {
+        val (b, kit) = lost()
+        val other = TestPhone().begin()
+        val keys = b.keys.openX963()
+        assertTrue(b.model.openKit(other.text, other.words), "${b.view}")
+        assertFalse(b.model.recover(emptySet()))
+        assertEquals(Say.VaultThere, b.view.problem)
+        assertContentEquals(keys, b.keys.openX963())
+        b.opensWith(kit)
+    }
+
+    /** The hub says that it did not arrive: then a new vault takes nothing from anybody, and the page still counts. */
+    @Test
+    fun afterARecoveryThatNeverArrivedANewVaultCanBeSetUp() = runBlocking {
+        val a = TestPhone()
+        val kit = a.begin()
+        a.add("Shop")
+        a.look { it.waiting == 0 }
+        val b = TestPhone()
+        assertTrue(b.model.openKit(kit.text, kit.words))
+        hub.down = true
+        assertFalse(b.model.recover(setOf(a.kid)))
+        assertFalse(b.model.setUp())
+        assertEquals(Say.VaultUnsure, b.view.problem)
+        hub.down = false
+        assertTrue(b.model.setUp(), "${b.view}")
+        assertFalse(b.view.unsure)
+        val (c, _) = recovered(kit)
+        assertEquals(SECRET, c.secret("Shop").secret)
+    }
+
+    /** A phone that never had one does not need the hub for its first. */
+    @Test
+    fun aFirstVaultNeedsNoHub() = runBlocking {
+        val a = TestPhone()
+        a.online = false
+        a.until { it.stage == VaultView.Stage.None }
+        assertTrue(a.model.setUp(), "${a.view}")
+        assertNotNull(a.view.fresh)
+        Unit
+    }
 }
