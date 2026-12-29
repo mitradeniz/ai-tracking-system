@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { createInterface } from "node:readline";
-import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, atItsLimit, handsToManager, heldElsewhere, inTheWay, limitReason, limitsSaid, needsSignIn, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, placedOn, readyInOrder, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, shareOut, STOPPED_BY_PERSON, waitsForPerson, WINDOW_ANSWER, WINDOW_ASKS, withinAccess, withoutReports, withoutTrailing, worksTogether, type AgentView, type Answered, type AskedThere, type AwayWait, type Board, type Marks, type Placed, type PlaceWhy, type Report, type Shared, type TaskCommandArgs, type TaskIssue, type TaskView, type VitalLimit, type WatchedThere } from "@aitrack/core";
+import { APP_CLOSED, APP_HAD_CLOSED, asksStatus, atItsLimit, handsToManager, heldElsewhere, inTheWay, limitReason, limitsSaid, needsSignIn, parseLimitReason, parseReports, permissionVerdict, PHONE_REPLY, placedOn, readyInOrder, renderBootstrapPrompt, renderTaskPrompt, REPLY_SENT, shareOut, STOPPED_BY_PERSON, waitsForPerson, waitsForVault, watchKind, WINDOW_ANSWER, WINDOW_ASKS, withinAccess, withoutReports, withoutTrailing, worksTogether, type AgentView, type Answered, type AskedThere, type AwayWait, type Board, type Marks, type Placed, type PlaceWhy, type Report, type Shared, type TaskCommandArgs, type TaskIssue, type TaskView, type VitalLimit, type WatchedThere } from "@aitrack/core";
 import type { Here } from "../cloud/here.ts";
 import type { Wish } from "../cloud/offers.ts";
 import { NotTakenError } from "../cloud/tasks.ts";
@@ -574,6 +574,7 @@ export function runnerPreamble(taskId: string, runner: ChatRunner, language = "E
     `- Solve what you can yourself before asking. Find missing facts with read-only commands (the folders, git, this computer, running services). When a choice is low-risk and easy to undo, take the sensible option, say so in the summary and carry on.${tell ? ` How this app itself is set up, here or, with --computer <name>, on another computer of the person (hub, open projects, chats): ${shq(tell)} look. What you may set up in it for the person: ${shq(tell)} do list.` : ""}`,
     `- When you wait for something you started that runs by itself (a CI gate, a build, a deploy, a long test run), do not stop to ask whether to wait: wait for it with a monitor or a background command that tells you when it ends, and go on then. If your turn ends while it still runs, end with an aitrack-report of status "progress" whose summary starts with "Watching:" and says what you wait for: the task stays in progress instead of waiting for a reply.`,
     `- If, while you watch something like that, you also need an approval or a decision now (a green pull request to merge, a choice between options), do not wait for the watch to end to ask: keep the "progress" report whose summary starts with "Watching:", and add the question as one "needs-you" issue with "choices", your recommendation first. Whoever answers writes into this session, and the watch goes on.`,
+    `- When \`aitrack-kasa\` answers \`"state":"waiting"\`, the person decides on their phone, and nobody can approve it on a computer: do not ask for it here. Run \`aitrack-kasa wait <id>\` in the background, and if your turn ends before it does, start the summary with "Watching: vault approval".`,
     `- Do not stop for something another chat will provide (images, a reference pack, an API that is not merged) or a check that cannot run here: use a placeholder or a mock, finish the task, and list the rest under "followUps" with the task it needs in "after". They become proposed tasks.`,
     `- If your permissions or the sandbox refuse a step, do not stop for it: find another way or finish the rest without it, and list it under "issues" with "permission" (see PERMISSIONS below) so the person can allow it for you. Do not ask the person to run it for you.`,
     `- Report status "blocked" only for what you cannot decide or do yourself: a choice between real alternatives, or something only a person can do. Put one clear question in ${language} in "reason", and give each decision as one "needs-you" issue with "choices", your recommendation first.`,
@@ -4254,8 +4255,9 @@ export class RunManager extends EventEmitter {
     if (signal.event === "stop") {
       this.answered(key, task, agent);
       const found = signal.message ? this.reportFrom(signal.message, task) : null;
-      // "Watching: the person's test" is waiting for the person, not watching: it is for them to see.
-      const report = found?.status === "progress" && waitsForPerson(found.summary)
+      // "Watching: the person's test" is waiting for the person, not watching: it is for them to see. An approval in
+      // their vault is given on the phone, and no answer here helps the chat: it goes on watching.
+      const report = found?.status === "progress" && watchKind(found.summary) !== "vault" && waitsForPerson(found.summary)
         ? { ...found, status: "blocked" as const, reason: clip((found.summary ?? "").replace(/^\s*watching:\s*/i, ""), 4000) || "Waiting for your reply." }
         : found;
       // A conversation the person holds with the chat: its turn's end answers them.
@@ -4286,7 +4288,7 @@ export class RunManager extends EventEmitter {
       // It ended its turn while something it started still runs (a gate, a monitor), and it asks the
       // person nothing: it watches, it does not wait for a reply. Not when it answers the person, or
       // says it waits for them (a server it started in the background runs on meanwhile).
-      if ((status === "dispatched" || status === "in_progress") && watch && watch.until > Date.now() && watch.task === task && !yours && !asksPerson(signal.message) && !waitsForPerson(signal.message)) {
+      if ((status === "dispatched" || status === "in_progress") && watch && watch.until > Date.now() && watch.task === task && !yours && !asksPerson(signal.message) && (waitsForVault(watch.what) || !waitsForPerson(signal.message))) {
         const at = new Date(watch.until).toTimeString().slice(0, 5);
         await this.manager.addEvent(key, { type: "progress", task, agent, message: clip(`Watching: ${watch.what} (until ${at}).${signal.message ? ` ${signal.message}` : ""}`, 4000) }, "hook");
         this.watching(signal.sessionId, key, watch);

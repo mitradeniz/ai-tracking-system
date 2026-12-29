@@ -915,7 +915,8 @@ a {
   color: var(--muted);
   border-color: var(--edge-strong, var(--edge));
 }
-/* An older "Watching" that waits for the person. */
+/* An approval that the person gives on their phone; and an older "Watching" that waits for the person. */
+.pill.watching.w-vault,
 .pill.watching.w-person {
   color: var(--needs, #f0b44c);
   border-color: var(--needs-line, rgba(240, 180, 76, 0.6));

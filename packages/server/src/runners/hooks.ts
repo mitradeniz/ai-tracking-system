@@ -4,6 +4,7 @@
  * forwards its input.
  */
 
+import { VAULT_WATCH } from "@aitrack/core";
 import type { ChatFiles } from "../manager.ts";
 import { shq } from "./terminal.ts";
 
@@ -58,6 +59,9 @@ export function watchOf(name: string | undefined, input: unknown): HookSignal["w
     }
   }
   const clamp = (n: number | undefined, d: number) => Math.min(180, Math.max(1, Math.round(n ?? d)));
+  // It waits until the person approves on their phone what it asked of their vault: said so, however the chat describes it.
+  const asksVault = /(?:^|[\s/'"])aitrack-kasa['"]?\s+(?:api|wait|again)\b/.test(pick("command") ?? "");
+  if (asksVault && (name === "Monitor" || (name === "Bash" && o.run_in_background === true))) return { what: VAULT_WATCH, minutes: clamp(minutes, 60) };
   if (name === "Monitor") return { what: (pick("description", "prompt", "command", "pattern") ?? "a monitor").slice(0, 200), minutes: clamp(minutes, 30) };
   if (name === "Bash" && o.run_in_background === true) {
     // Its description, or the command's first line (a wait loop can be long).
