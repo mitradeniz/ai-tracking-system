@@ -15,11 +15,14 @@ internal enum class VaultLoss {
     /** Its copy and its keys: the recovery page brings them back. */
     Copy,
 
-    /** The same, but the newest page was not tried yet, and may not even have been saved. */
+    /** The same, but the newest page was not tried yet, and may not even have been seen: a recovery whose answer got lost can be completed by itself. */
     Untried,
 
     /** A recovery was not finished: these may be the only keys that the vault has. */
-    OnlyKeys,
+    OnlyKeys;
+
+    /** Nobody may be able to open the vault afterwards: who goes on says first that they know. */
+    val grave: Boolean get() = this == Untried || this == OnlyKeys
 }
 
 internal fun lossOf(v: VaultView?): VaultLoss = when {
@@ -41,6 +44,6 @@ internal fun viewOf(vault: VaultModel?): VaultView? {
 internal fun lossText(v: VaultView?, refused: Boolean, key: Boolean = false): String = when (lossOf(v)) {
     VaultLoss.None -> ""
     VaultLoss.Copy -> stringResource(if (key) Res.string.loss_key else Res.string.loss_copy)
-    VaultLoss.Untried -> stringResource(if (key) Res.string.loss_key else Res.string.loss_copy) + "\n" + stringResource(Res.string.loss_untried)
+    VaultLoss.Untried -> stringResource(if (key) Res.string.loss_key else Res.string.loss_copy) + "\n" + stringResource(Res.string.loss_untried) + " " + stringResource(if (refused) Res.string.loss_only_refused else Res.string.loss_untried_try)
     VaultLoss.OnlyKeys -> stringResource(Res.string.loss_only) + " " + stringResource(if (refused) Res.string.loss_only_refused else Res.string.loss_only_finish)
 } + if (v != null && v.waiting > 0 && lossOf(v) != VaultLoss.None) "\n" + stringResource(Res.string.loss_waits, v.waiting) else ""

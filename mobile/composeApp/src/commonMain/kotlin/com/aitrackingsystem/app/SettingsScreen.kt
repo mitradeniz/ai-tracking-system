@@ -154,8 +154,8 @@ private fun Remove(model: Phone, strong: Boolean, along: List<DeviceView>, refus
         // The hub gives the vault to no phone that it refuses, so there it leads nowhere.
         if (!refused && loss == VaultLoss.OnlyKeys) MainButton(stringResource(Res.string.loss_finish), Modifier.fillMaxWidth(), onClick = vault)
         if (!refused && loss == VaultLoss.Untried) MainButton(stringResource(Res.string.vault_untried_try), Modifier.fillMaxWidth(), onClick = vault)
-        if (loss == VaultLoss.OnlyKeys) Check(stringResource(Res.string.loss_known), known) { known = it }
-        LineButton(stringResource(if (untold) Res.string.set_remove_here else Res.string.set_remove_yes), Modifier.fillMaxWidth(), enabled = !busy && v?.busy != true && v?.stage != VaultView.Stage.Loading && (loss != VaultLoss.OnlyKeys || known), ink = bad) {
+        if (loss.grave) Check(stringResource(Res.string.loss_known), known) { known = it }
+        LineButton(stringResource(if (untold) Res.string.set_remove_here else Res.string.set_remove_yes), Modifier.fillMaxWidth(), enabled = !busy && v?.busy != true && v?.stage != VaultView.Stage.Loading && (!loss.grave || known), ink = bad) {
             busy = true
             scope.launch {
                 if (model.leave(hereOnly = untold)) onLeft() else untold = true

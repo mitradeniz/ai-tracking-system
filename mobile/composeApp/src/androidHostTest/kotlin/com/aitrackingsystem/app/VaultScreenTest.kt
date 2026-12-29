@@ -436,9 +436,17 @@ class VaultScreenTest {
         model.kitSaved()
         val s = settings()
         s.touch("Remove this phone")
-        s.waitFor("what goes") { s.texts().any { it.endsWith("Its newest recovery page was not tried yet. Try it first.") } }
+        s.waitFor("what goes") { s.texts().any { it.endsWith("If you do not have that page, the keys on this phone may be the only ones. Try it first, or make a new one.") } }
+        s.shot("loss-untried")
+        assertTrue(s.off("Yes, remove it"))
         s.touch("Try the recovery page")
         assertEquals(listOf("to the vault"), went.toList())
+        // Where the hub does not take the phone, neither can be done.
+        settings(UiState(stage = UiState.Stage.Ready, link = Link.Refused, name = "Phone")).run {
+            touch("Remove this phone")
+            waitFor("another phone") { texts().any { it.endsWith("Delete nothing before the page and the words opened the vault on another phone.") } }
+            assertTrue("Try the recovery page" !in texts())
+        }
     }
 
     /** These may be the only keys: it is said, the way to finish it is there, and only who knows it takes the phone out. */
@@ -482,7 +490,7 @@ class VaultScreenTest {
         unfinished()
         val s = settings(UiState(stage = UiState.Stage.Ready, link = Link.Refused, name = "Phone"))
         s.touch("Remove this phone")
-        s.waitFor("the warning") { s.texts().any { "Delete nothing before the same page and words opened the vault on another phone." in it } }
+        s.waitFor("the warning") { s.texts().any { "Delete nothing before the page and the words opened the vault on another phone." in it } }
         s.shot("loss-refused")
         assertTrue("Finish the recovery" !in s.texts())
         assertTrue(s.off("Yes, remove it"))

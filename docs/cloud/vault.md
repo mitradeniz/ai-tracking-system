@@ -747,8 +747,8 @@ one can be set up. A hub that lies can only keep the person from a new vault wit
 **Taking the phone out ends its vault** (ATS-82-F1-F1). *Remove this phone* deletes the vault's copy and keys here, together with the pairing: a key that signs is let in once and never again. The question before it says so.
 
 - **A vault whose page was tried**: it goes from this phone, and page and words bring it back. Changes that the hub does not have yet are counted: they are lost.
-- **The newest page was not tried**: that too, and *Try the recovery page* leads there.
-- **A recovery was not finished**: the keys here may be the only ones. Shown in a test: after the pairing went, page and words opened that vault nowhere any more (the hub had taken the recovery, so the page was used up). *Finish the recovery* leads to the page and the words. Who removes the phone all the same ticks first that nobody may be able to open the vault again.
+- **The newest page was not tried**: the keys here may be the only ones as well, when the person does not have that page. *Try the recovery page* leads there, and to a new one. This is also where a recovery ends whose answer got lost on a phone that still had its old copy: tried on an emulator, the app then finds by itself that it is in, but its new page was never shown.
+- **A recovery was not finished**: the keys here may be the only ones. Shown in a test: after the pairing went, page and words opened that vault nowhere any more (the hub had taken the recovery, so the page was used up). *Finish the recovery* leads to the page and the words. In both cases who removes the phone all the same ticks first that nobody may be able to open the vault again.
 - **No vault**: the question is as it was.
 
 The other ways out:
