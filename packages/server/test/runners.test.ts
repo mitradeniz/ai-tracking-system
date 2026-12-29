@@ -1,4 +1,4 @@
-import { closeSync, constants as fsConstants, existsSync, openSync, readFileSync, readSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, constants as fsConstants, existsSync, openSync, readFileSync, readSync, writeFileSync, writeSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
@@ -17,7 +17,7 @@ import { sweepTempFiles, writeFileAtomic } from "../src/store.ts";
 import { similarText } from "../src/runners/supervisor.ts";
 import { ProjectGenerator } from "../src/runners/generate.ts";
 import { buildInvocation, DEFAULT_RUNNER, OutputParser, splitArgs } from "../src/runners/providers.ts";
-import { asMessage, asRemoteMessage, menuKeys, pasteKeys, promptArgument, readQuestion, RELAY, relayPython, sameFolder, screenText, showTerminalWindow, shq, terminalAppName, terminalScript, ttyOfProcess } from "../src/runners/terminal.ts";
+import { asMessage, asRemoteMessage, menuKeys, pasteKeys, promptArgument, readQuestion, RELAY, relayPython, sameFolder, screenText, showTerminalWindow, shq, terminalAppName, terminalScript, windowTitle, ttyOfProcess } from "../src/runners/terminal.ts";
 import { spinning, TerminalWindows, type LiveWindow } from "../src/runners/windows.ts";
 import { WINDOW_ASKS, type TaskIssue } from "@aitrack/core";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -5516,7 +5516,7 @@ else:
 `;
   /** What never comes ends a test; a busy computer only takes longer. */
   const LONG = 30_000;
-  async function inTerminal(cli: string, answerS = 10, waits = "[0, 1, 2, 4, 8, 15]", files: Record<string, string> = {}) {
+  async function inTerminal(cli: string, answerS = 10, waits = "[0, 1, 2, 4, 8, 15]", files: Record<string, string> = {}, app = "Apple_Terminal") {
     const work = await mkdtemp(path.join(tmpdir(), "aitrack-own-"));
     const at = (name: string) => path.join(work, name);
     const quick = { "ANSWER_S = 10": `ANSWER_S = ${answerS}`, "STUCK_S = 10": "STUCK_S = 3", "LEFT_S = 30": "LEFT_S = 1", "[0, 1, 2, 4, 8, 15]": waits };
@@ -5536,7 +5536,7 @@ else:
     await chmod(at("cli.sh"), 0o755);
     await writeFile(at("windows"), "");
     await writeFile(at("r-1.json"), "{}");
-    const child = spawn(python!, [at("driver.py"), work, python!, at("relay.py"), at("r-1"), at("cli.sh")], { stdio: "ignore", env: { ...process.env, PATH: `${work}:${process.env.PATH}`, TERM_PROGRAM: "Apple_Terminal" } });
+    const child = spawn(python!, [at("driver.py"), work, python!, at("relay.py"), at("r-1"), at("cli.sh")], { stdio: "ignore", env: { ...process.env, PATH: `${work}:${process.env.PATH}`, TERM_PROGRAM: app } });
     sleepers.push(child);
     const over = new Promise((r) => child.on("close", r));
     await until(() => existsSync(at("tty")), LONG);
@@ -5651,12 +5651,145 @@ while True:
                 out = out[os.write(1, out):]
         open(work + "/wrote-%d" % (n // 15000), "w").close()
 `;
-  const drawing = () => inTerminal(`exec ${shq(python!)} "$(dirname "$0")/draws.py"`, 10, "[0, 1, 2, 4, 8, 15]", { "draws.py": DRAWS });
+  const drawing = (title?: string) => inTerminal(`exec ${shq(python!)} "$(dirname "$0")/draws.py"`, 10, "[0, 1, 2, 4, 8, 15]", { "draws.py": DRAWS, ...(title && { "r-1.title": title }) });
   const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `line ${String(from + i).padStart(6, "0")} of what the chat shows here`);
   const shownLines = (text: string) => text.match(/line \d{6} of what the chat shows here/g) ?? [];
 
+  /** Stands in for a CLI that writes the pieces of the file "say", each on its own; "ü" and a title may be cut anywhere. */
+  const SAYS = String.raw`import json, os, time, tty
+work = os.path.dirname(os.path.abspath(__file__))
+tty.setraw(0)
+n = 0
+while not os.path.exists(work + "/go"):
+    if os.path.exists(work + "/say"):
+        pieces = json.load(open(work + "/say"))
+        os.unlink(work + "/say")
+        for p in pieces:
+            os.write(1, bytes.fromhex(p))
+            time.sleep(0.15)
+        n += 1
+        open(work + "/said-%d" % n, "w").close()
+    time.sleep(0.02)
+`;
+  const saying = async (title?: string, app?: string) => {
+    const t = await inTerminal(`exec ${shq(python!)} "$(dirname "$0")/says.py"`, 10, "[0, 1, 2, 4, 8, 15]", { "says.py": SAYS, ...(title !== undefined && { "r-1.title": title }) }, app);
+    let n = 0;
+    return {
+      ...t,
+      says: async (...pieces: (string | Buffer)[]) => {
+        n += 1;
+        const until1 = n;
+        await t.write("say", JSON.stringify(pieces.map((p) => Buffer.from(p as string).toString("hex"))));
+        await until(() => existsSync(t.at(`said-${until1}`)), LONG);
+      },
+    };
+  };
+  const called = (title: string) => `\x1b]0;${title}\x07`;
+
+  it.skipIf(!python)("puts project and task first in the window's title, and changes nothing else of what the chat shows", { timeout: 60000 }, async () => {
+    const t = await saying("Örnek · T3 Çığ gibi");
+    await until(() => t.read("seen") === `\x1b]7;\x07${called("Örnek · T3 Çığ gibi")}`, LONG);
+    const start = t.read("seen");
+    // Whole, cut in the middle of a letter, right after its first byte, before its end, and ended in the other way.
+    const cut = (text: string, ...at: number[]) => [0, ...at].map((from, i) => Buffer.from(text).subarray(from, at[i]));
+    const wait = called("✳ Three wishes");
+    const own = (sign: string) => called(`Örnek · T3 Çığ gibi${sign && ` · ${sign}`}`);
+    await t.says("a", wait, "b", ...cut(wait, 1), ...cut(wait, 5, 9), "c", ...cut("\x1b]2;◐ Working\x1b\\d", 14, 15), called("Claude Code"), called(""));
+    const drawn = `a${own("✳")}b${own("✳")}${own("✳")}c${own("◐")}d${own("")}${own("")}`;
+    await until(() => t.read("seen") === start + drawn, LONG);
+    // Links, colours, a letter cut in two and another sequence that begins alike go through as they are.
+    const others = ["\x1b]8;;https://example.com\x1b\\x\x1b]8;;\x07", ...cut("ğ\x1b[31mü", 1, 4, 8), ...cut("\x1b]11;?\x07", 3), "\x1b[2J"];
+    await t.says(...others);
+    const plain = Buffer.concat(others.map((o) => Buffer.from(o as string))).toString();
+    await until(() => t.read("seen") === start + drawn + plain, LONG);
+    // One that never ends is not waited for, and the last piece of the session is not lost.
+    const endless = `\x1b]0;${"x".repeat(5000)}`;
+    await t.says(endless, "\x07", "z\x1b]0;half");
+    await t.ends();
+    await t.over;
+    expect(t.read("seen")).toBe(`${start}${drawn}${plain}${endless}\x07z\x1b]0;half`);
+    // The record has what the chat's program wrote, to the byte.
+    expect(t.read("r-1.screen")).toBe(`a${wait}b${wait}${wait}c\x1b]2;◐ Working\x1b\\d${called("Claude Code")}${called("")}${plain}${endless}\x07z\x1b]0;half`);
+    await t.clean();
+  });
+
+  it.skipIf(!python)("takes the next task's title at once, but never inside a sequence or a letter", { timeout: 60000 }, async () => {
+    const t = await saying("Demo · T3 Three");
+    await t.says(called("✳ Three"));
+    for (const [n, [begun, rest]] of ([["\x1b[3", "1mred"], [Buffer.from("ğ").subarray(0, 1), Buffer.from("ğ").subarray(1)], ["\x1b]8;;https://exa", "mple.com\x07"], [Buffer.from("👍").subarray(0, 3), Buffer.from("👍").subarray(3)], ["\x1b", "[0m"]] as [string | Buffer, string | Buffer][]).entries()) {
+      await t.says(begun);
+      const before = t.read("seen").length;
+      await t.write("r-1.title", `Demo · N${n} Next`);
+      await new Promise((r) => setTimeout(r, 1800));
+      expect(t.read("seen").length).toBe(before);
+      await t.says(rest);
+      await until(() => t.read("seen").endsWith(called(`Demo · N${n} Next · ✳`)), LONG);
+    }
+    expect(t.read("seen").replace(/\x1b\]0;[^\x07]*\x07/g, "")).toBe("\x1b]7;\x07\x1b[31mredğ\x1b]8;;https://example.com\x07👍\x1b[0m");
+    // Quiet for long: the title comes all the same.
+    await t.write("r-1.title", "Demo · T9 Quiet");
+    await until(() => t.read("seen").endsWith(called("Demo · T9 Quiet · ✳")), LONG);
+    await t.ends();
+    await t.over;
+    await t.clean();
+  });
+
+  it.skipIf(!python)("takes no key and no sequence from a title, and leaves titles alone without one or in another app", { timeout: 60000 }, async () => {
+    const theirs = called("✳ Three");
+    const t = await saying("De\x1b]0;x\x07mo\n\x1b[6n · T3\u009b5n\u202e rm -rf\r");
+    await until(() => t.read("seen") !== "", LONG);
+    await t.says(called("\x9d\x01 x"), theirs);
+    await until(() => t.read("seen").endsWith("✳\x07"), LONG);
+    const clean = "De]0;xmo[6n · T35n rm -rf";
+    expect(t.read("seen")).toBe(`\x1b]7;\x07${called(clean)}${called(clean)}${called(`${clean} · ✳`)}`);
+    await t.ends();
+    await t.over;
+    await t.clean();
+    for (const [title, app] of [[undefined, undefined], ["Demo · T3 Three", "iTerm.app"]] as const) {
+      const t = await saying(title, app);
+      await t.says("a", theirs, "\x1b]0;half");
+      await until(() => t.read("seen") === `a${theirs}\x1b]0;half`, LONG);
+      await t.ends();
+      await t.over;
+      await t.clean();
+    }
+  });
+
+  it("names a window in one plain line that begins with the project and the task", () => {
+    expect(windowTitle("Örnek proje", "ATS-88", "Çığ, ağaç ve 👍")).toBe("Örnek proje · ATS-88 Çığ, ağaç ve 👍");
+    expect(windowTitle("a\x1b]0;b\x07", "T\n1", "x\u202ey\u2028 $(id) `id` %s\r\u009b")).toBe("a ]0;b · T 1 x y $(id) `id` %s");
+    const long = windowTitle("p".repeat(200), "T1", "👍".repeat(200));
+    expect(long).toBe(`${"p".repeat(31)}… · T1 ${"👍".repeat(47)}…`);
+    expect(windowTitle("Demo", "T1", "")).toBe("Demo · T1");
+  });
+
+  it("gives a window the title of its task, and of the next one written into it", { timeout: 20000 }, async () => {
+    const opened = catchTerminal();
+    await setRunner("b", { provider: "claude", access: "full", terminal: true });
+    const session = (await call("POST", `/api/projects/${key}/tasks/T3/run`, {})).json.sessionId as string;
+    const relay = await fakeRelay(opened[0]!.file);
+    const title = () => readFileSync(`${relay.ctl}.title`, "utf8");
+    expect(title()).toBe("Demo · T3 Three");
+    expect(statSync(`${relay.ctl}.title`).mode & 0o777).toBe(0o600);
+    // The launcher, which also opens the window without Python, is as it was: nothing of a task's title is in it.
+    expect(opened[0]!.script).toContain("printf '\\033]0;%s\\007' 'AI Tracking System · b · task T3'");
+    expect(opened[0]!.script).not.toContain("Three");
+    await hook({ hook_event_name: "UserPromptSubmit", session_id: session, cwd: dir, prompt: "go" });
+    await hook({ hook_event_name: "Stop", session_id: session, cwd: dir, last_assistant_message: "Which one?" });
+    await waitFor("T3", "blocked");
+    const w = running.runs.terminals.of(key, "b")!;
+    expect((await running.runs.reply(key, "b", "Now this one.", "T1", { auto: true })).state).toBe("terminal");
+    expect(opened).toHaveLength(1);
+    expect(w.task).toBe("T1");
+    expect(title()).toBe(windowTitle("Demo", "T1", running.manager.context(key).board.byId.get("T1")!.task.title));
+    // It goes with the window.
+    await call("POST", `/api/projects/${key}/agents/b/window/close`, {});
+    await until(() => !existsSync(`${relay.ctl}.json`));
+    expect(existsSync(`${relay.ctl}.title`)).toBe(false);
+  });
+
   it.skipIf(!python)("goes on when the terminal takes nothing: messages, keys and closing work, and the screen is right again after", { timeout: 180_000 }, async () => {
-    const t = await drawing();
+    const t = await drawing("Demo · T3 Three");
     await until(() => t.read("r-1.relay") !== "" && existsSync(t.at("r-1.in")), LONG);
     await t.write("hold", "");
     await t.write("write", "");
@@ -5678,6 +5811,8 @@ while True:
     await until(() => /drawn 41\r\n[^]*drawn 40\r\n$/.test(t.read("seen")), LONG);
     expect(shownLines(t.read("seen")).length).toBeLessThan(15000);
     expect(shownLines(t.read("seen")).at(-1)).toBe(lines(15000, 15000)[0]);
+    // What was left out may have had its title: that is said again.
+    expect(t.read("seen")).toContain(`\x1b[0m${called("Demo · T3 Three")}`);
     await until(() => !existsSync(t.at("r-1.stuck")), LONG);
     // Told to end while it takes nothing: it ends all the same, as nothing takes "hold" away before that.
     await t.write("hold", "");
