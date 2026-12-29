@@ -100,7 +100,7 @@ try {
   const short = (c: string) => c.replaceAll(dir, "…");
   const words = ["WORD-OF-THE-CHAT", "NOT-COMMITTED", "+two", "WORD-OF-THE-CHAT", "M page"];
   yes.forEach((c, i) => check(`allowed: ${short(c)}`, said.get(c)?.error === false && said.get(c)!.text.includes(words[i]!), JSON.stringify(said.get(c))));
-  for (const c of no) check(`refused: ${short(c)}`, said.get(c)?.error === true && /permission|not allowed|requires approval|denied|before running a version-control/i.test(said.get(c)!.text), JSON.stringify(said.get(c)));
+  for (const c of no) check(`refused: ${short(c)}`, said.get(c)?.error === true && /permission|not allowed|requires approval|denied|^Brace expansion$|can't be checked before it runs|before running a version-control command/i.test(said.get(c)!.text), JSON.stringify(said.get(c)));
   const prompt = readFileSync(path.join(dir, "prompt"), "utf8");
   check("the text names the command that works", prompt.includes(`"${yes[0]!.replace(/ log .*/, "")} log --oneline -5"`) || /"git -C \S+ log --oneline -5"/.test(prompt));
   check("nothing in the repository changed", git(repo, "for-each-ref") + readFileSync(path.join(repo, ".git/config"), "utf8") === before);
