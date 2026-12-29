@@ -29,6 +29,7 @@ import {
   type TaskIssue,
   type TaskView,
   type Waiting,
+  type WatchedThere,
 } from "@aitrack/core";
 import { HttpError, type ProjectManager } from "../manager.ts";
 import { applyPlan, chatsTable, notesTable, openNotes, PLAN_RULES, PLAN_SHAPE, proposalsTable } from "../proposals.ts";
@@ -890,6 +891,7 @@ export class Supervisor extends EventEmitter {
         withPerson: Object.fromEntries(this.runs.withPerson(key)),
         glancing: Object.fromEntries(this.runs.glancing(key)),
         elsewhere: Object.fromEntries(board.tasks.filter((v) => heldElsewhere(v.runtime)).map((v) => [v.task.id, this.runs.computer(key, v.runtime.computer!).name ?? ""])),
+        watches: this.runs.watchedThere(key, board),
         away: Object.keys(this.runs.away(key)),
         running: this.runs.health(key),
         ...(effective.fullAuthority && { inspect: settings.provider === "claude" ? ("commands" as const) : ("sandbox" as const) }),
@@ -2531,6 +2533,8 @@ export interface PromptContext {
   glancing?: Record<string, { agent: string; until: number }>;
   /** Tasks a chat on another computer has, with that computer's name ("" when it is not known). */
   elsewhere?: Record<string, string>;
+  /** What the chats of those watch, and until when. */
+  watches?: Record<string, WatchedThere>;
   /** Ready tasks that go to a chat on another computer as soon as one takes them. */
   away?: string[];
   /** The runs going on now. */
@@ -2714,6 +2718,7 @@ function planText(
   elsewhere: Record<string, string> = {},
   away: string[] = [],
   asking: ReadonlySet<string> = new Set(),
+  watches: Record<string, WatchedThere> = {},
 ): string {
   return project.tasks
     .map((t) => {
@@ -2728,6 +2733,7 @@ function planText(
         at >= 0 ? `FIRST #${at + 1}` : "",
         l ? `LATER: held back until ${localTime(l.at)} (${l.by}${heldWords(l, 80)})` : "",
         t.id in elsewhere ? `ON ANOTHER COMPUTER${elsewhere[t.id] ? ` (${clip(elsewhere[t.id]!, 60)})` : ""}: its chat works on it there, and only that computer moves it on; ${asking.has(t.id) ? "answer what it asks (under ATTENTION), and do nothing else on it" : "do nothing on it"}` : "",
+        watches[t.id] ? `WATCHING there what it started: ${JSON.stringify(clip(watches[t.id]!.what, 120))}${watches[t.id]!.until ? `, until ${localTime(watches[t.id]!.until!)}` : ""}; it goes on by itself and is not stuck` : "",
         away.includes(t.id) && !(t.id in elsewhere) ? "FOR ANOTHER COMPUTER: no chat here can take it now; the app sends it to one of the person's other computers when a chat there is free" : "",
         phone?.tasks.has(t.id) ? "PHONE WORDS: the newest the person said here came without their fingerprint" : "",
         withPerson[t.id] ? `WITH THE PERSON: they talk with ${withPerson[t.id]!.agent} about it themselves` : "",
@@ -3185,6 +3191,6 @@ CHATS (id | name | role${context.chats?.length ? " | CLI · model · effort · a
 ${chatsText(project, context.chats)}
 ${context.options?.length ? `\nCLI OPTIONS (models and efforts each CLI takes; "default" is the CLI's own)\n${context.options.join("\n")}\n` : ""}
 TASKS OF THE PLAN (id | title | chat | status | depends on | marks)
-${planText(project, board, context.firstUp, context.later, context.withPerson, context.glancing, context.phone, context.elsewhere, context.away, new Set(attention.filter((a) => a.there).map((a) => a.view.task.id)))}
+${planText(project, board, context.firstUp, context.later, context.withPerson, context.glancing, context.phone, context.elsewhere, context.away, new Set(attention.filter((a) => a.there).map((a) => a.view.task.id)), context.watches)}
 `;
 }

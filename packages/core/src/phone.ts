@@ -143,6 +143,10 @@ export const PhoneTaskSchema = z.object({
   at: time.optional(),
   /** Held back until a time. */
   later: z.object({ at: time, by: z.enum(["person", "manager"]).catch("person"), note: z.string().optional() }).optional(),
+  /** The person works on it with its chat themselves: the manager leaves it alone. "kept": until they hand it back, whatever becomes of it. */
+  withPerson: z.object({ agent: z.string(), since: time, kept: z.literal(true).optional().catch(undefined) }).optional().catch(undefined),
+  /** Its chat watches what it started (CI, a deploy, a command) and goes on by itself: what, and until when at most, if that is known. */
+  watching: z.object({ what: z.string(), until: time.optional().catch(undefined) }).optional().catch(undefined),
   /** The device id of the computer its chat is on, when that is not the one that wrote the board. */
   computer: z.string().optional(),
   /** Why it is ready and waits for another computer, one entry for each. Missing: it does not, or the computer's app is older. */
