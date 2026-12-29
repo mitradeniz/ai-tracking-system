@@ -56,6 +56,11 @@ import com.aitrackingsystem.shared.VaultModel
 import com.aitrackingsystem.shared.VaultSecret
 import com.aitrackingsystem.shared.VaultSigner
 import com.aitrackingsystem.shared.VaultView
+import com.aitrackingsystem.shared.FakeMaker
+import com.aitrackingsystem.shared.RosterBody
+import com.aitrackingsystem.shared.VaultHub
+import com.aitrackingsystem.shared.VaultJoin
+import com.aitrackingsystem.shared.VaultOpenKey
 import com.aitrackingsystem.shared.deviceCode
 import com.aitrackingsystem.shared.deviceId
 import com.aitrackingsystem.shared.jwkOf
@@ -75,11 +80,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.runner.RunWith
@@ -146,7 +153,7 @@ class VaultScreenTest {
             override fun able() = able
             override fun openX963() = open?.publicX963
             override fun releaseX963() = release?.publicX963
-            override fun make() { open = Loose.looseKey(); release = Loose.looseKey() }
+            override fun make(by: String) { open = Loose.looseKey(); release = Loose.looseKey() }
             override suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray = if (declines) throw NoticeException(Say.NotConfirmed) else Loose.looseAgree((open ?: throw KeyGone()).half, peerX963)
             override suspend fun release(peerX963: ByteArray, what: Confirm, payload: (ByteArray) -> ByteArray): ByteArray = FakeVaultService.release(Loose, open ?: throw KeyGone(), release!!, peerX963, payload)
             override fun forget() { open = null; release = null }
@@ -307,6 +314,118 @@ class VaultScreenTest {
         pages.aged(now + 6 * 60_000)
         assertEquals(null, pages.form)
         assertEquals(VaultPages.Page.List, pages.page)
+    }
+
+    /** Another phone, of which only its keys are there: what it signs is made here. */
+    private class Other(val maker: FakeMaker? = null) {
+        val strong = Loose.looseKey()
+        val jwk = jwkOf(strong.publicX963)
+        private val more = List(3) { jwkOf(Loose.looseKey().publicX963) }
+
+        fun signed(typ: String, body: JsonObject): Envelope = recordPayload(typ, body, nowMillis()).let { Envelope(kid = deviceId(jwk), payload = it, sig = signatureText(Loose.looseSign(strong.half, (Protocol.RECORD_CONTEXT + it).encodeToByteArray()))) }
+        val join = signed("vault.join", Json.encodeToJsonElement(VaultJoin.serializer(), VaultJoin(1, "phone", jwk, VaultOpenKey("p256", more[0]), more[1], more[2], maker?.proof(jwk, more[0], more[2]))).jsonObject)
+    }
+
+    @Test
+    fun anotherPhoneIsLetInByItsCode() {
+        ready()
+        val s = screen()
+        s.await("Example shop")
+        s.touch("Phones and recovery")
+        s.await("Let another phone in")
+        s.touch("Let another phone in")
+        s.await("Find the phone")
+        assertTrue(SemanticsProperties.Disabled in s.button("Find the phone").config)
+        assertFalse(s.texts().any { it.startsWith("2.") }, "nobody was let in yet")
+        // An emulator, or something made up: there is nothing to say yes to.
+        val bad = Other(FakeMaker())
+        hub.joins += bad.join
+        s.write("Code that the new phone shows", hub.reader.code(bad.join))
+        s.yes("Find the phone")
+        s.waitFor("the refusal") { s.texts().any { it.startsWith("This phone was not let in") } }
+        assertFalse("Let it in" in s.texts())
+        s.shot("phone-refused")
+        // One that proves nothing, as an iPhone: only when the person says what it is.
+        val other = Other()
+        hub.joins += other.join
+        s.write("Code that the new phone shows", hub.reader.code(other.join).lowercase().replace("-", " "))
+        s.yes("Find the phone")
+        s.await("Let it in")
+        assertTrue(s.texts().any { "does not prove where its keys are" in it })
+        assertTrue(SemanticsProperties.Disabled in s.button("Let it in").config)
+        s.shot("phone-found")
+        s.touch("It is an iPhone, it is mine, and I read the code on it myself")
+        s.yes("Let it in")
+        s.waitFor("two phones") { model.view.value.phones.size == 2 && "Find the phone" in s.texts() }
+        assertEquals(VaultView.Stage.Ready, model.view.value.stage)
+        assertNotNull(model.view.value.tried, "the page from before still counts")
+        s.waitFor("the code for the new phone") { model.view.value.let!!.code in s.texts() }
+        assertEquals(other.join.kid, model.view.value.let!!.kid)
+        s.shot("phone-code")
+        s.touch("Vault")
+        s.waitFor("the list of phones") { "Phones in the vault" in s.texts() }
+        s.shot("phones")
+    }
+
+    @Test
+    fun thisPhoneAsksToComeIn() {
+        val s = screen()
+        s.await("My vault is on another phone")
+        s.touch("My vault is on another phone")
+        s.await("Show the code")
+        s.shot("join")
+        s.touch("Show the code")
+        s.await("Come in")
+        val code = model.view.value.asked!!.code
+        assertTrue(code in s.texts())
+        assertEquals(code, hub.reader.code(hub.joins.single()))
+        s.shot("join-code")
+        s.write("Code that your other phone shows", "0000-1111-2222-3333")
+        s.yes("Come in")
+        s.waitFor("not yet") { s.texts().any { it.startsWith("The other phone has not let this one in yet") } }
+        s.touch("Do not come in")
+        s.await("Set up a vault")
+        assertEquals(null, model.view.value.asked)
+    }
+
+    @Test
+    fun twoListsAreShownAndJoined() {
+        ready()
+        val other = Other()
+        hub.joins += other.join
+        runBlocking {
+            assertTrue(model.findPhone(hub.reader.code(other.join)))
+            assertTrue(model.letPhoneIn(), "${model.view.value.problem}")
+            withTimeout(10_000) { model.view.first { it.waiting == 0 && it.unclosed == 0 && it.hub == VaultHub.Same } }
+            // The hub goes back to before, and there the other phone signs something else.
+            val before = hub.vaults.toMap()
+            assertTrue(model.newKit())
+            model.kitSaved()
+            assertTrue(model.save(VaultDraft(null, null, "x", "", emptyList(), emptyList(), emptyMap())).not())
+            model.look()
+            withTimeout(10_000) { model.view.first { it.waiting == 0 && it.hub == VaultHub.Same } }
+            hub.vaults.clear()
+            hub.vaults.putAll(before)
+            val was = hub.vaults.values.single().book.newest
+            val b = was.body
+            val next = b.copy(
+                n = b.n + 1, vault = was.vault, prev = was.hash, members = b.members.map { if (it.role == "kit") it.copy(tried = it.tried!! + 1) else it },
+                list = b.list.copy(grants = emptyList()), sweep = b.sweep.copy(grants = emptyList()),
+            )
+            hub.vaults.values.single().book.take(other.signed("vault.roster", Json.encodeToJsonElement(RosterBody.serializer(), next).jsonObject), nowMillis()).let { assertEquals(null, it) }
+        }
+        val s = screen()
+        s.await("Join the lists")
+        assertTrue(s.texts().any { it.startsWith("The recovery page is not in both lists") })
+        s.shot("split")
+        s.touch("Join the lists")
+        s.await("Yes, join them")
+        s.shot("split-sure")
+        s.yes("Yes, join them")
+        s.waitFor("joined") { model.view.value.stage == VaultView.Stage.Setup && model.view.value.phones.size == 2 && !model.view.value.busy }
+        assertEquals(3, model.view.value.count)
+        s.waitFor("no second list any more") { "Join the lists" !in s.texts() }
+        s.shot("joined")
     }
 
     /** Nobody unlocks for it: the words are typed before there is a vault here. */

@@ -142,6 +142,6 @@ class EnclavePersonKeyTest {
         assertContentEquals(data, keys.agree(data, Confirm.Vault(VaultStep.Show, "Example shop")))
         assertFailsWith<KeyGone> { keys.agree(data, Confirm.Vault(VaultStep.Show, "Example shop")) }
         assertEquals(listOf("Save an item", "Save an item"), told)
-        assertEquals(Say.KeyFailed, assertFailsWith<NoticeException> { keys.make() }.say)
+        assertEquals(Say.KeyFailed, assertFailsWith<NoticeException> { keys.make("d_x") }.say)
     }
 }

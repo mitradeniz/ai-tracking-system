@@ -115,6 +115,7 @@ fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: 
             v.found != null -> model.dropKit()
             pages.page == VaultPages.Page.List -> back()
             pages.page == VaultPages.Page.Kit -> { pages.forgetKit(); pages.page = if (v.open && v.stage != VaultView.Stage.Out) VaultPages.Page.About else VaultPages.Page.List }
+            pages.page == VaultPages.Page.Another -> { model.dropPhone(); pages.code = ""; pages.page = VaultPages.Page.About }
             pages.page == VaultPages.Page.Rules -> { pages.rules = null; pages.page = if (pages.item == null) VaultPages.Page.List else VaultPages.Page.Item }
             pages.page == VaultPages.Page.Form -> { pages.form = null; pages.page = if (pages.item == null) VaultPages.Page.List else VaultPages.Page.Item }
             pages.page == VaultPages.Page.Take -> { pages.taken = null; pages.forgetTake(); pages.page = VaultPages.Page.List }
@@ -165,6 +166,7 @@ private fun Vaulted.Body(settings: () -> Unit) {
         fresh != null -> SaveKit(fresh)
         found != null -> Found(found, settings)
         pages.page == VaultPages.Page.Kit && (v.stage == VaultView.Stage.None || v.stage == VaultView.Stage.Out) -> KitForm(stringResource(Res.string.vault_open_text), stringResource(Res.string.vault_open_yes)) { text, words -> model.openKit(text, words) }
+        (v.stage == VaultView.Stage.None || v.stage == VaultView.Stage.Out) && v.signer && (v.asked != null || pages.page == VaultPages.Page.Join) -> Joining()
         v.stage == VaultView.Stage.None || v.stage == VaultView.Stage.Out -> Begin(settings)
         v.needsKit -> KitForm(stringResource(Res.string.vault_needs_kit), stringResource(Res.string.vault_open_yes)) { text, words -> model.openKit(text, words) }
         v.stage == VaultView.Stage.Setup && (v.count == 0 || pages.page == VaultPages.Page.Kit) -> TryFirst()
@@ -174,6 +176,7 @@ private fun Vaulted.Body(settings: () -> Unit) {
         pages.page == VaultPages.Page.Take -> Take()
         !v.open -> Locked()
         pages.page == VaultPages.Page.About -> About()
+        pages.page == VaultPages.Page.Another -> Another()
         pages.page == VaultPages.Page.Chats -> Chats()
         pages.page == VaultPages.Page.Fills -> Fills()
         pages.page == VaultPages.Page.Rules && pages.rules != null -> Rules(pages.rules!!)
@@ -211,6 +214,7 @@ private fun Vaulted.Begin(settings: () -> Unit) {
     val first = out || v.unsure
     val open = @Composable { Do(Res.string.vault_recover, main = first) { model.dismissProblem(); pages.page = VaultPages.Page.Kit } }
     if (first) open()
+    Do(Res.string.vault_join) { model.dismissProblem(); pages.code = ""; pages.page = VaultPages.Page.Join }
     Panel {
         Text(stringResource(if (out) Res.string.vault_anew_text else Res.string.vault_make_text))
         Small(stringResource(Res.string.vault_ends))
@@ -356,11 +360,15 @@ private fun Vaulted.Marks() {
             LineButton(stringResource(Res.string.vault_kit_again), Modifier.fillMaxWidth(), !v.busy) { pages.forgetKit(); pages.page = VaultPages.Page.Kit }
         }
     }
-    if (v.stage == VaultView.Stage.Split) Warn(stringResource(Res.string.vault_split))
+    if (v.stage == VaultView.Stage.Split) TwoLists()
     if (v.stage == VaultView.Stage.Behind) Warn(stringResource(Res.string.vault_behind, v.missing.map { nameOf(it) }.joinToString(", ").ifEmpty { stringResource(Res.string.vault_behind_hub) }))
     if (v.again) Panel(edge = Look.current.colors.warn) {
         Text(stringResource(Res.string.vault_again, v.waiting), color = Look.current.colors.strong)
         Do(Res.string.vault_again_yes) { model.again() }
+    }
+    if (v.stuck > 0) Panel(edge = Look.current.colors.warn) {
+        Text(stringResource(Res.string.vault_stuck, v.stuck), color = Look.current.colors.strong)
+        if (!v.again) Sure(stringResource(Res.string.vault_stuck_forget), { stringResource(Res.string.vault_stuck_text) }, stringResource(Res.string.vault_stuck_yes), !v.busy) { model.forgetStuck() }
     }
     v.full?.let { Warn(stringResource(if (it.room) Res.string.vault_full_items else Res.string.vault_full_history, it.percent)) }
     if (v.unclosed > 0) Panel(edge = Look.current.colors.warn) {
@@ -627,6 +635,7 @@ private fun Vaulted.About() {
             Member(p)
             HorizontalDivider(color = Look.current.colors.line)
         }
+        LineButton(stringResource(Res.string.vault_let_phone), Modifier.fillMaxWidth(), v.writes && !v.busy) { model.dismissProblem(); pages.code = ""; pages.page = VaultPages.Page.Another }
         Small(stringResource(Res.string.vault_second))
         Small(stringResource(Res.string.vault_ends))
     }

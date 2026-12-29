@@ -262,6 +262,9 @@ class VaultReader(private val sealer: Sealer) {
     /** The code of a "vault.join" record, or of a vault (by its first roster): what a person reads on one screen and types on the other. */
     fun code(record: Envelope): String = codeOfHash(Sha256.digest(record.payload.encodeToByteArray()))
 
+    /** Whether a roster is on top of two others. Said by nobody that counts yet. */
+    fun joins(roster: Envelope): Boolean = bodyOf(roster, "vault.roster")?.text("also") != null
+
     /** What a record says before anybody looked at its signature: to find out whose it has to be. */
     private fun bodyOf(e: Envelope, typ: String): JsonObject? =
         (if (sealer.shaped(e)) Payload.read(e.payload) else null)?.takeIf { it.text("typ") == typ && it.number("iat") != null }?.get("body") as? JsonObject

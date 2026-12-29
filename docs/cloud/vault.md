@@ -178,7 +178,7 @@ Records and envelopes of these types are refused by what is there today, and nob
 - At most 8 members: 5 phones, 1 kit, 2 services. No names in it: they are in the closed list of each phone.
 - **Two rosters after the same one** (only a lying hub, or two people at the same moment, can bring that about; an honest hub takes the first): the vault is `split`. Nothing is changed or approved until a phone
   signs a roster on top of both (`also`: the hash of the other), with only the members that **both** have. Whoever is missing then is let in again with its code. A hub that
-  has later changes of a phone that is out than such a roster counts refuses it (`409`): then the vault goes to a hub without them, or a new one is made.
+  has later changes of a phone that is out than such a roster counts refuses it (`409`): then the vault goes to a hub without them, or a new one is made. [How the app does it](#two-lists-are-joined).
 
 ### A change
 
@@ -271,6 +271,20 @@ Phones write without asking each other, also without a connection. The rule:
   confirmation. So a password written on a train is not closed for a phone that was taken out that morning.
 - **Where the hub's order matters**: nowhere for items. For rosters the first one counts, and the second is made again on top of it.
 
+### Two lists are joined
+
+The hub's list is the one that goes on; the phone's own is `also`. **The person decides**, on a phone that is in both, after they read which phones are in one of them only, how many changes are only here, and whether the recovery page or the service goes out.
+
+1. The phone reads the hub's whole chain beside its own, checks it like its own, and changes nothing yet.
+2. It signs the roster on top of both: the members that both have, a new list key, a new sweep key, and of whoever is out the last change that the hub has.
+3. **Whoever goes out takes nothing along.** What such a phone changed or deleted in the hub's list may be meant to harm: a phone that was taken out can go on with the old list, together with a hub that hides that from it, and let in one of its own. So what the phone had of these items is written again beside it, and the person chooses. The app says before how many there are. What such a phone says about "brought already" or "only closed anew" is not believed. Where an honest phone that goes out had only closed items anew, they stand there twice, too: one more choice, but nothing lost.
+4. **What was only in the phone's list is written again**, signed anew, on top of what the hub has. Such a change also names in `over` the form it had before, so that another phone with the same old list sees that it was brought already. Where both sides changed the same item, it is `in conflict`, and the person chooses.
+5. Another phone goes over to the joined list by itself, and brings what only it had, when the newest roster it knows is one of the two that were joined. One that was behind sees two lists, and the person joins them there once more. The old chain stays in its files until nothing of it is missing.
+
+- **Nothing is dropped silently.** A change that a phone cannot open (its key went out with the old list, or it is broken) does not keep the others back. It is counted on the screen until another phone brings it, or the person gives it up.
+- **The page is not in both lists**: the vault is `setup` again until a new one was made and tried.
+- **It cannot be done** on a phone that is not in the hub's list, or when the hub has later changes of a phone that would go out. The app says which. Everything can still be looked at there.
+
 ## Phones come and go
 
 ### The first phone
@@ -287,10 +301,21 @@ Both directions, with the codes people know from [pairing](protocol.md#keys-and-
 2. It signs a `vault.join` record, `{v, role, jwk, day, release, open, proof?}` (`proof`: the certificates of its three new or strong keys, `{jwk, release, open}`; a service has neither `day` nor `release`), with its strong key, puts it on the hub for 10 minutes, and shows its **vault code**: the first 80 bits of the hash of that record, written like a device's code. So none
    of its keys can be exchanged on the way.
 3. The person types that code on the first phone. It finds the record at the hub, works the code out itself, compares, checks the signature, and the proof.
-4. The first phone shows the vault's code (the first 80 bits of the first roster's hash). The person types it on the new phone. So the new one cannot be led into another vault.
-5. The first phone opens the part keys, closes each for the new phone too, and signs the roster and the changes. One confirmation opens the [sweep key](#the-other-keys), and with it all of them.
+4. The first phone opens the part keys, closes each for the new phone too, and signs the roster and the changes. One confirmation opens the [sweep key](#the-other-keys), and with it all of them.
+5. The first phone then shows the code of **the roster with which it let the new one in** (the first 80 bits of its hash), and the person types it on the new phone. Through `prev` it stands for the whole list up to there. So the new phone can be led neither into another vault, nor into a list of the same vault that a phone which is out went on with. The vault's own code, that of the first roster, would fit such a list too; it is for the service only.
 
-A computer cannot do any of it, nor can its key: approving a device at the hub makes nobody a member.
+A computer cannot do any of it, nor can its key: approving a device at the hub makes nobody a member. **The recovery page stays as it is**: nothing of it is used, and it opens what the new phone writes too.
+
+**What the proof has to say** (`KeyProof.kt`; checked by the phone that lets the other in, also by an iPhone). For each of the three keys the certificates have to follow each other up to one of Google's roots, whose hashes stand in the app (RSA and *Key Attestation CA1* of <https://android.googleapis.com/attestation/root>, read on 2026-12-29; the third there is for keys of another kind). The first one, and only that, says of the key:
+
+- it is this one, made on the phone, in its secure hardware, for this app and signed as this app is (an iPhone cannot tell the second);
+- it was asked for with `aitrack-vault-key-v1`, `strong`, `open` or `release`, and for the last two the id of the strong key, a line each: so no key passes for another one, or for another phone's;
+- it is used with a finger only, the first two at each use, the release key for 5 seconds;
+- the phone is locked and started a system that its maker or its owner signed.
+
+**A proof that is wrong is always refused**, whatever the person says. An emulator's has no root of Google's. **Without a proof** the person is asked: only an iPhone cannot have one. The app cannot tell whether that is true, so the question says it, and the vault shows *not proven* for good. The app on Android does not ask to come in without a proof.
+
+**Not looked at**: Google's list of revoked certificates, as that is a question to Google whenever a phone is let in; and the dates in the certificates, as a key stays where it is after they ran out.
 
 ### A phone is replaced
 
@@ -734,9 +759,9 @@ Kasa 5 (ATS-82), 2026-12-29. In the app for Android and iPhone: set up, add, fin
 
 **Different from this design, or left out for now:**
 
-- **A second phone comes in with the kit**, not with the two codes: on it, *Open with a recovery page*, and take the tick from the phone that stays. So there is a new kit after it, and `vault.join` is not used. Android's proof is not asked for either: **every phone is `proof: word`**, shown as *not proven*.
 - **The kit is always needed**: a second phone alone does not make the vault `ready`. While a new page is untried everything can be looked at, and nothing written.
-- **Two rosters after the same one** (`split`) are noticed and stop all writing. Joining them is not built.
+- **A phone can still come in with the kit**, as before: that uses the page up, and no proof is asked for. An emulator, or an Android phone whose key was made before the app asked for a proof, comes in only this way; the second one can also make its key anew in the settings.
+- *Move to a new phone* is not one way in the app: let the new one in, then take the old one out.
 - Not built: removing the vault at the hub, the closed copy next to the kit, the QR code, and taking the phone off by itself when it is off the hub's list.
 - Keys in software are taken in the debug build on an emulator and in the simulator only, and the screen says so.
 
@@ -777,6 +802,11 @@ on an emptied Android phone and an emptied iPhone, and an Android phone's page o
 **Tried for a recovery that was not finished** (ATS-82-F1), with the real hub and an Android phone (36.1) in the emulator: the answer thrown away, the app closed and opened, *Set up a vault* pressed with the hub off and with the hub on. Both times nothing was set up, and the same page and words then opened the
 vault with its item. Then the page was used on an iPhone in the simulator while the Android app was in the background: the notification came; on the locked screen it had no details, it stayed after the app's process was ended, and went with *That was me*. **Not tried**: real phones, the quiet hours and the reminder on a
 device (both in tests only), and an iPhone whose recovery was not finished.
+
+**Tried for the second phone and the two lists** (ATS-82-F2), with the real hub, made-up data, an Android phone (36.1) in the emulator and an iPhone in the simulator: the iPhone came in with the two codes, after the question and three confirmations on the first phone, and opened a password; a wrong code on either phone was refused; the old page and its words still opened the vault afterwards.
+The emulator asked to come into the iPhone's vault with the proof that Android made for it, and was refused. Then the hub was put back to an older copy and each phone made a new page and an item while the other could not see it. The Android phone said so and joined the lists; the iPhone went over to the joined list by itself; both then had all items and could write. When the hub was put back while a phone still had everything, that phone filled it again and no second list came about.
+After a second reading of the code the code for the new phone and the joining were made stricter (what phones that go out changed comes back; the code is that of the roster with the new phone in it). The way in was then tried again with the same kinds of devices: the app shows that code only after it let the phone in, a wrong one was refused, with the right one the iPhone was in and showed both items' names, and the old page still opened the vault. **In tests only** since then: opening a password on the second phone, the refused proof of an emulator, joining two lists, and a phone that is out together with a hub that lies.
+The proof check says the same on Android's and Apple's side for 18 chains of real phones that Google publishes: 12 lead to Google's roots and are refused, as they were made for other apps and other uses. In a look past the question it read lock, system, use and app of each of them as they are. **Not tried**: a proof made by a real phone for this app, so whether every maker's phone gives one that passes is open; a real iPhone; more than three phones with two lists (three in a test).
 
 **The made-up secrets were searched for** in logs, the app's files, clipboard, keyboard, list of recent apps, saved states and the hub's data, as text, UTF-16, hex and base64. They were in none of the app's or the hub's. Two things were found and put right on the iPhone: going straight to the list of
 recent apps showed the open secret, and iOS wrote the *name* of an item into its log, as it was among the words for Face ID. What the person pastes into a field of *another* app is that app's and the keyboard's: Android's keyboard kept such a word.

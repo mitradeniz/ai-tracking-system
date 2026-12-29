@@ -90,6 +90,8 @@ class VaultBook(private val reader: VaultReader) {
     /** Whether this phone has read of this version of the item, whatever became of it. */
     fun knows(item: String, ver: String): Boolean = versions[ver]?.item == item
 
+    fun version(ver: String): VaultVersion? = versions[ver]
+
     /** All that no change has taken the place of yet. What replaces the item names all of these. */
     fun open(item: String): List<VaultVersion> = byItem[item].orEmpty().filter { it.ver !in replaced }
 

@@ -20,7 +20,7 @@ import com.aitrackingsystem.shared.VaultSecret
  * whoever fetches a password from another app comes back to what they had begun.
  */
 class VaultPages {
-    enum class Page { List, Item, Form, About, Kit, Chats, Rules, Take, Fills }
+    enum class Page { List, Item, Form, About, Kit, Chats, Rules, Take, Fills, Join, Another }
 
     var page by mutableStateOf(Page.List)
     var item by mutableStateOf<String?>(null)
@@ -28,7 +28,7 @@ class VaultPages {
     var rules by mutableStateOf<RulesForm?>(null)
     var typed by mutableStateOf("")
 
-    /** The code of the service, as it is typed. */
+    /** The code of the service, of a phone or of the vault, as it is typed. */
     var code by mutableStateOf("")
 
     /** The page of a kit that was opened, and its words as they are typed. */

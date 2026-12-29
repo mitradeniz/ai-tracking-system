@@ -128,6 +128,14 @@ class FakeVaultHub(crypto: DeviceCrypto) : Transport {
         if (path == "v1/auth/challenge") return HttpAnswer(200, """{"challenge":"c"}""")
         if (path == "v1/auth/session") return HttpAnswer(200, """{"token":"${Json.decodeFromJsonElement<Envelope>(o.getValue("envelope")).kid}"}""")
         if (old) return no(404)
+        if (path == "v1/vaults/joins" && method == "POST") {
+            val e = Json.decodeFromJsonElement<Envelope>(o.getValue("record"))
+            reader.join(e, nowMillis()).error?.let { return no(400, it) }
+            if (body!!.length > 32 * 1024) return no(400)
+            joins.removeIf { it.kid == e.kid }
+            joins += e
+            return HttpAnswer(200, "{}")
+        }
         if (path == "v1/vaults/joins") return HttpAnswer(200, buildJsonObject { put("records", JsonArray(joins.map(::e))) }.toString())
         if (path == "v1/commands") {
             val env = Json.decodeFromJsonElement<Envelope>(o.getValue("envelope"))

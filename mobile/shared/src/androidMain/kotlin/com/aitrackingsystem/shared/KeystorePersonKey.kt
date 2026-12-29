@@ -34,21 +34,25 @@ class KeystorePersonKey(
 
     override fun make() = kept {
         store.deleteEntry(alias)
-        KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
-            initialize(
-                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-                    .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-                    .setDigests(KeyProperties.DIGEST_SHA256)
-                    .setUserAuthenticationRequired(true)
-                    // 0: each use on its own, not for some seconds after one.
-                    .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
-                    .setInvalidatedByBiometricEnrollment(true)
-                    .build(),
-            )
-            generateKeyPair()
-            Unit
+        vouched(ProvenKey.Strong.question()) { question ->
+            KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
+                initialize(
+                    KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+                        .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                        .setDigests(KeyProperties.DIGEST_SHA256)
+                        .setUserAuthenticationRequired(true)
+                        // 0: each use on its own, not for some seconds after one.
+                        .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+                        .setInvalidatedByBiometricEnrollment(true)
+                        .setAttestationChallenge(question)
+                        .build(),
+                )
+                generateKeyPair()
+            }
         }
     }
+
+    override fun chain(): List<ByteArray>? = store.vouchedChain(alias)
 
     override suspend fun sign(data: ByteArray, what: Confirm): ByteArray {
         val signature = Signature.getInstance("SHA256withECDSA")

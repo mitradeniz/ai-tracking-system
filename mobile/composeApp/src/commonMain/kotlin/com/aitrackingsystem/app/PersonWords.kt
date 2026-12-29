@@ -103,6 +103,9 @@ private suspend fun vaultWords(what: Confirm.Vault, cancel: String): PersonWords
         VaultStep.TakeOut -> Res.string.vault_finger_take_out to null
         VaultStep.Again -> Res.string.vault_finger_again to getString(Res.string.vault_finger_again_text, what.count)
         VaultStep.LetIn -> Res.string.vault_finger_let_service to getString(Res.string.vault_finger_let_service_text)
+        VaultStep.AskIn -> Res.string.vault_finger_ask_in to getString(Res.string.vault_finger_ask_in_text)
+        VaultStep.LetPhone -> Res.string.vault_finger_let_phone to getString(Res.string.vault_finger_let_phone_text)
+        VaultStep.JoinLists -> Res.string.vault_finger_join to getString(Res.string.vault_finger_join_text)
         VaultStep.ServiceOut -> Res.string.vault_finger_service_out to null
         // The names of the addresses are plain by the rules of the card.
         VaultStep.OpenToChats -> Res.string.vault_finger_to_chats to what.where

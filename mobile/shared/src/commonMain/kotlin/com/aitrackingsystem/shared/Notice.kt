@@ -222,6 +222,24 @@ enum class Say {
     /** The service was taken out of this vault before: with the same keys it does not come back. */
     VaultServiceOut,
 
+    /** No phone with this code wants into the vault now; or it is in, or was in with the same keys, which never come back; or five are in. */
+    VaultNoPhone, VaultPhoneIn, VaultPhonesFull,
+
+    /** That phone is in, with just these keys: only the code of the vault is still to be typed on it. */
+    VaultPhoneThere,
+
+    /** What another Android phone brought to show where its keys are does not hold; or this one has nothing of the kind to show. */
+    VaultProofBad, VaultNoProof,
+
+    /** On the new phone: no other one has let it in yet; or the code that was typed is not that of the vault it was let into. */
+    VaultNotLetIn, VaultOtherVault,
+
+    /** While this phone waited to be let in, another one did that: only the vault's code is missing. */
+    VaultIsIn,
+
+    /** Two lists of who is in cannot be joined by this phone. */
+    VaultNotJoined,
+
     /** What chats may ask for with an item cannot be so. */
     VaultRules,
 

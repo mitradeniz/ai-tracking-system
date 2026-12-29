@@ -6,6 +6,7 @@ import java.security.Key
 import java.security.KeyFactory
 import java.security.KeyStore
 import java.security.PrivateKey
+import java.security.ProviderException
 
 /** What the Android Keystore says of a key (KeyInfo.securityLevel). */
 fun keyPlaceOf(securityLevel: Int): KeyPlace = when (securityLevel) {
@@ -30,3 +31,16 @@ fun keystorePlaces(kept: Prefs): KeyPlaces {
         opens = if (LockedKey.isIn(kept)) KeyPlace.Software else place(SEALING_KEY) ?: KeyPlace.Unknown,
     )
 }
+
+/**
+ * Makes a key that the phone's maker vouches for ([KeyProofs]). Where the phone cannot do that now (it may have to fetch something from
+ * its maker for it) the key is made without: it is as good, and only cannot be proven to another phone.
+ */
+internal fun vouched(question: ByteArray, make: (question: ByteArray?) -> Unit) = try {
+    make(question)
+} catch (e: ProviderException) {
+    make(null)
+}
+
+/** The certificates of a key that was made so; null: it only has the one that it signed itself. */
+internal fun KeyStore.vouchedChain(alias: String): List<ByteArray>? = runCatching { getCertificateChain(alias)?.map { it.encoded } }.getOrNull()?.takeIf { it.size > 1 }

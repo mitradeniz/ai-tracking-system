@@ -179,6 +179,11 @@ class Hub(private val baseUrl: String, private val hubId: String, private val si
         return (said as? JsonObject)?.number("seq") ?: throw HubException(502)
     }
 
+    /** Says for ten minutes that this phone wants into a vault: what its strong key signed. */
+    suspend fun putJoin(record: Envelope) {
+        call("POST", "v1/vaults/joins", wrapped("record", record))
+    }
+
     /** Those who want into a vault now, each with what it signed itself. Whose code the person typed is found by whoever asks. */
     suspend fun vaultJoins(): List<Envelope> = envelopes(call("GET", "v1/vaults/joins"), "records")
 
