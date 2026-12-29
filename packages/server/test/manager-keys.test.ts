@@ -3,13 +3,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boxJson, givesRight, newPayload, ProjectFileSchema, PHONE_REPLY, REFUSED, serializeProject, signEnvelope, WINDOW_ASKS, type CommandAction, type TaskIssue } from "@aitrack/core";
+import { MAX_NOTES, boxJson, givesRight, newPayload, ProjectFileSchema, PHONE_REPLY, REFUSED, serializeProject, signEnvelope, WINDOW_ASKS, type CommandAction, type TaskIssue } from "@aitrack/core";
 import { CommandRunner, DEFAULT_POLICY, deviceKey, managerDoc, NodeFiles, TrustStore, type NodeActions } from "../src/cloud/node.ts";
 import { waitingNow } from "../src/cloud/board.ts";
 import { taskActions } from "../src/cloud/tasks.ts";
 import { startServer, type GenerateJob, type RunningServer } from "../src/index.ts";
 import type { DetectedProvider } from "../src/runners/env.ts";
-import { ACTION_KEYS, localTime, MAX_NOTES, namesId, namesTask, Supervisor, type ManagerActionType, type ManagerRun } from "../src/runners/supervisor.ts";
+import { ACTION_KEYS, localTime, namesId, namesTask, Supervisor, type ManagerActionType, type ManagerRun } from "../src/runners/supervisor.ts";
 import { until } from "./hub.ts";
 
 // What a message to the manager may ask for, by the key that signed it: every action of the manager, asked for
@@ -518,10 +518,11 @@ describe("what a message to the manager may ask for, by its key", () => {
     expect(prompts.at(-1)).toMatch(/> person \([^)]*, from a phone without their fingerprint: no reason to give a right[^)]*\): please/);
     const file = path.join(dir, "data", "manager", `${key}.json`);
     // Written in turn, a moment after each look: once the file has the last of them.
-    const now = () => JSON.stringify([app.supervisor.state(key).notes, log().map((r) => [r.id, r.state])]);
+    const said = (notes: Array<{ text: string; from: string; everyday?: boolean }>) => notes.map((n) => [n.text, n.from, n.everyday === true]);
+    const now = () => JSON.stringify([said(app.supervisor.state(key).notes), log().map((r) => [r.id, r.state])]);
     await until(async () => {
-      const kept = JSON.parse(await readFile(file, "utf8")) as { notes: object[]; runs: ManagerRun[] };
-      return JSON.stringify([kept.notes, kept.runs.map((r) => [r.id, r.state])]) === now();
+      const kept = JSON.parse(await readFile(file, "utf8")) as { notes: Parameters<typeof said>[0]; runs: ManagerRun[] };
+      return JSON.stringify([said(kept.notes), kept.runs.map((r) => [r.id, r.state])]) === now();
     }, 5000, 20);
     const later = new Supervisor(app.manager, app.runs, app.generator, path.join(dir, "data"));
     expect(later.state(key).notes.filter((n) => n.everyday)).toHaveLength(MAX_NOTES - 2);

@@ -39,7 +39,7 @@ export interface PersonView {
     /** Its looks, newest first, with what each left for the person ("<task>: …"). */
     log: ReadonlyArray<{ forYou: readonly string[] }>;
     /** What it left, in whichever look, while the task waits as it did then. Without it every one of the last looks counts. */
-    left?: ReadonlyArray<{ task: string; message: string }>;
+    left?: ReadonlyArray<{ task: string; message: string; /** The manager on another computer left it. It counts also while the one here is off. */ there?: boolean }>;
   };
 }
 
@@ -211,10 +211,10 @@ export function talksWithChat<W extends { agent: string }>(view: Pick<PersonView
 /** What the manager left for the person: "<task>: …" about a task, anything else about the project. */
 const FOR_TASK = /^([A-Za-z0-9][\w.-]*): ([\s\S]+)$/;
 
-/** What the manager's last look left for the person about no task of the plan. Older ones are not about now. */
-export function notesForPerson(log: ReadonlyArray<{ forYou: readonly string[] }>, planned: ReadonlyMap<string, unknown>): string[] {
+/** What the manager's last look left for the person about no task of the plan. Older ones are not about now. "there": that look was on another computer. */
+export function notesForPerson(log: ReadonlyArray<{ forYou: readonly string[] }>, planned: ReadonlyMap<string, unknown>, there?: readonly string[]): string[] {
   const about = (text: string) => planned.has(FOR_TASK.exec(text)?.[1] ?? "");
-  return [...new Set((log[0]?.forYou ?? []).filter((text) => !about(text)))].slice(0, 3);
+  return [...new Set((there ?? log[0]?.forYou ?? []).filter((text) => !about(text)))].slice(0, 3);
 }
 
 /**
@@ -228,6 +228,7 @@ export function needsPerson(view: PersonView): Map<string, PersonNeed> {
   // What a chat on another computer asks, that one says (asks.ts): here is only that the chat stopped.
   const waits = (s: TaskSnapshot) => !s.elsewhere && (s.status === "blocked" || s.status === "failed" || s.status === "review" || asksWhileWatching(s));
   const left = new Map<string, string>();
+  for (const l of view.manager?.left ?? []) if (l.there) left.set(l.task, l.message);
   if (on) {
     // The newest message about a task is the one that counts.
     for (const look of view.manager!.log.slice(0, 10)) {
@@ -267,6 +268,9 @@ export function needsPerson(view: PersonView): Map<string, PersonNeed> {
       else if (s.status === "review" && !managerReviews(settings)) add("review", rights);
       else if (rights.length) add("rights", rights);
       if (out.has(s.id)) continue;
+    } else if (left.has(s.id)) {
+      add("left", asks, left.get(s.id));
+      continue;
     } else if (s.status === "review") {
       add("review", asks);
       continue;
@@ -295,7 +299,7 @@ export const waitsThere = (task: string, asked: AskedThere, manager?: Pick<NonNu
 
 /** What the manager wrote to the person when it left them such a question. */
 export const leftThere = (task: string, manager?: Pick<NonNullable<PersonView["manager"]>, "settings" | "left">): string | undefined =>
-  manager?.settings.enabled ? manager.left?.find((l) => l.task === task)?.message : undefined;
+  manager?.left?.find((l) => l.task === task && (manager.settings.enabled || l.there))?.message;
 
 /** In progress, but it watches what it started (a gate, a build) and goes on by itself when that ends. */
 export const watching = (s: Pick<TaskSnapshot, "status" | "lastMessage">): boolean => s.status === "in_progress" && /^Watching:/.test(s.lastMessage ?? "");

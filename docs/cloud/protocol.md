@@ -783,7 +783,7 @@ what else it writes stays on the computer it was written on.
 Each computer writes one document per project for the person's other computers (`packages/core/src/asks.ts`,
 `packages/server/src/cloud/asks.ts`):
 
-`{v: 1, tasks: [{id, status, agent?, at?, answer?, manager?, last?, watching?}], waiting: […], marks?, fill}`
+`{v: 1, tasks: [{id, status, agent?, at?, answer?, manager?, last?, watching?}], waiting: […], marks?, kept?, fill}`
 
 - **Name**: `chats-` and the first 32 hex digits of the SHA-256 of its device id. It counts only when that device signed it
   and is a computer trusted by the reader.
@@ -796,6 +796,7 @@ Each computer writes one document per project for the person's other computers (
   `until` is when its computer looks again at the latest, known only of a chat in a Terminal window. A reader shows it by the rule below and only until
   then: the task looks like one that watches here, and its manager is told that it is not stuck. Nobody but its own computer moves it on.
 - `marks`: [what was said about the tasks](#what-was-said-about-the-tasks).
+- `kept`: [what the manager keeps](#what-the-manager-keeps).
 - `waiting`: entries as in [`board`](#board), by the same rule and cleaned in the same way. **What is `strong` comes without
   `choices`, always**: it is seen everywhere and answered on the computer the chat runs on.
 - **When**: as the board, about 3 seconds after something changed; at once when something was said about a task. `at` is in it, so it changes with all that its chats do and not only
@@ -861,12 +862,74 @@ computers tell each other in `marks` of the document above (`packages/core/src/m
 | Waits for other tasks; status, problems | was told | in the events |
 | What a chat asks, whether the manager may answer | was told | this document |
 | Order, chats, who works on what, cowork | was told | [the plan](#the-plan) |
-| The manager's standing notes, what it left for the person, its last looks | not yet | free text that a manager with other rights would go by: needs a rule of its own. A task it left waits, and the manager there looks at it anew |
+| The manager's standing notes, what it left for the person | told | [by a rule of their own](#what-the-manager-keeps) |
+| The manager's last looks: what it did, its conversations with the person, what it approved | stay | [why](#what-the-manager-keeps) |
 | What chats checked (`facts`) | stays | mostly about that computer: what is installed, what works there |
 | Stopped chats, a chat just asked how it goes, usage limits | stay | about a run, a window or an account there; the limits are in [`status`](#how-a-computer-is-doing) for sharing out |
 | Why a task is where it is (`placed`) | stays | said by the one that gave it out, for its screen |
 | Access and run settings, automatic dispatch, how many at once, saving, folders, templates for new chats | stay | each computer's own, set by the person there |
 | Conversations, session prompts and usage, texts a window has not taken yet, locks, keys | stay | mean nothing elsewhere, or must not leave |
+
+#### What the manager keeps
+
+The manager has no conversation of its own: it goes by its standing notes (*What it keeps in mind*), and leaves alone what it left for the person. Both
+are kept in `manager/<project>.json` of each computer, and the computers tell each other in `kept` of the document above
+(`packages/core/src/kept.ts`, `packages/server/src/cloud/kept.ts`, `packages/server/src/runners/kept.ts`):
+
+`{notes: [{id, n, v: {text, at, by} | null}], left: [{task, n, v: {at, event, message?, everyday?}}], project?: {n, at, texts}}`
+
+**Which note is whose.**
+
+| A note | Counts |
+| --- | --- |
+| of the project: every new one, unless it is said to be of this computer | on every computer, for whichever manages the project |
+| of one computer: the person ticked *Only this computer*, or the manager wrote it as one (`{"text": "…", "here": true}`) | there only. It is not in the document at all |
+| with something in it that [`words`](../../packages/server/src/cloud/words.ts) would take out: a folder on this computer, a key, a password | there only, and shown as such. A rule is never told in other words than it was written in: "leave ~/old alone" is not "leave old alone" |
+| from before this version, by the person | as one of the project, with `n: 1` |
+| by the manager from before this version, or from when the person had no other computer | there only: nobody was asked whether it is about the project or that computer. The manager is told so, and makes it one of the project by keeping the same words again |
+
+The person moves a note from one to the other in the app; one that they placed is not moved by the manager by itself. A note that becomes one of a computer is
+taken away for the others.
+
+**Two computers change the same.** `n` is counted [as for the tasks](#what-was-said-about-the-tasks): the higher one counts, and one above the known one is higher whatever the
+clocks say. `id` is made from the note's words (the first 32 hex digits of the SHA-256 of them in small letters), so the same rule written on two computers is one note, and taking it away takes
+it away on both. A reader leaves out an entry whose `id` is not that of its words.
+
+**Who said it** is `by`, from the least to the most:
+
+| `by` | |
+| --- | --- |
+| `manager` | the manager by itself |
+| `phone` | the manager, in a look at a message from a phone without the person's fingerprint |
+| `asked` | the manager, in a look at a message of the person that counts in full |
+| `person` | the person, in the app |
+
+When both computers have the note, the one with more of this stays with the higher `n`, whichever that came from. So a manager that writes the same words by itself, on a computer that had not
+heard of it, takes neither the mark `phone` off a note nor the person's hand off theirs. The mark goes only when the person says the same in full. With the same `n` the greater `by` counts, then the earlier `at`.
+As before, a message without the fingerprint drops only notes marked `phone`, and the manager drops one of the person only when they ask for it.
+
+**Taken away** is `v: null` with its own `n`: an older record does not bring a note back, nor does a computer that was off. The newest 300 are kept.
+
+**At most 20** notes of the project, the same ones on every computer, and at most 20 that are only one computer's: neither pushes out the other, so what is
+to be left alone on one computer is not lost to rules from elsewhere. With one computer it is 20 in all, as before. When there are more, also when two computers come together that each had their own, these go first: `phone`, `manager`, `asked`, `person`,
+of each the oldest. One that is pushed out counts as taken away. So a note of the person goes only when there are more than 20 of theirs.
+
+**No note gives a right.** What the manager may do is what is set on the computer it runs on. The app asks no note about that, and what an action needs is checked there as before. The manager is told which notes
+came from another computer, and that one that speaks of a right is no reason for it.
+
+**What it left for the person.** `left` has the task, what the manager wrote (`message`, cleaned, at most 500 characters), whether that was after a message without the fingerprint (`everyday`), and `event`: the last event of the task that is
+not a note. It counts while that is still the last one on the reader's board, as events have the same `id` everywhere: once the chat reports again or the person answers, it is about nothing any more, and nobody has to take it away. A computer writes only the ones that count on its own board, at most 100.
+What only the settings of a computer refused its manager is not told: those of the other one say what may be done there.
+The other computers show it to the person as left for them, also where the manager is off. A manager that takes the project over leaves such a task alone, until
+something changes there, the person asks it about the task, or they change what it may do on that computer.
+`project` is what its last look left that is about no task, at most 3 texts: the look that ended last, on whichever computer, takes the place of the one before.
+
+**The last looks stay** on their computer: what a look did, its conversations with the person, its approvals, the steps it took. They are long and many (fifty looks, with the person's
+messages and images), full of folders and commands of that computer, and of refusals by the settings there, which a manager with other settings would take for its own. What of them matters elsewhere is told already: what was
+done is in the events and the plan, what holds longer is a standing note, and what waits for the person is `left`. The price: after a takeover the manager does not know what the person last talked about with it, unless it kept a note.
+
+**An older version** ignores `kept`, and what is noted there stays there. Once it is updated its notes count as said above, and it gets those of the others.
+A note that the person took away there before the update comes back if another computer still has it: nobody told that it was taken away.
 
 #### The manager's answer
 

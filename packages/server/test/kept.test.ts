@@ -1,0 +1,196 @@
+import { describe, expect, it } from "vitest";
+import { MAX_NOTES, type Kept } from "@aitrack/core";
+import { cleanKept, keptDoc, noteId, tellable } from "../src/cloud/kept.ts";
+import { KeptByManager } from "../src/runners/kept.ts";
+
+const NONE = () => undefined;
+const texts = (k: KeptByManager) => k.list().map((n) => n.text);
+/** What one tells the other, by way of the document. */
+const tell = (from: KeptByManager, to: KeptByManager, event: (task: string) => string | undefined = NONE) => to.take(cleanKept(JSON.parse(JSON.stringify(keptDoc(from.tells(event)) ?? { notes: [], left: [] })) as Kept));
+const restart = (k: KeptByManager) => new KeptByManager(JSON.parse(JSON.stringify(k.file())) as object);
+
+describe("the manager's notes on two computers", () => {
+  it("a note counts on both, one that is taken away stays away, also for a computer that was off", () => {
+    const [one, two] = [new KeptByManager(), new KeptByManager()];
+    one.add("PR work goes to A", "person");
+    one.add("The API is frozen", "manager", false);
+    tell(one, two);
+    expect(two.list()).toEqual(one.list().map((n) => ({ ...n, there: true })));
+    const off = restart(two);
+    expect(two.drop("pr work goes to a")).toBe(true);
+    tell(two, one);
+    expect(texts(one)).toEqual(["The API is frozen"]);
+    // The one that was off comes with its old record, and is told.
+    tell(off, one);
+    tell(off, two);
+    tell(one, off);
+    expect([one, two, off].map(texts)).toEqual([["The API is frozen"], ["The API is frozen"], ["The API is frozen"]]);
+    // Written again, it is there again everywhere; and nothing goes back and forth then.
+    two.add("PR work goes to A", "person");
+    tell(two, one);
+    expect(texts(one)).toContain("PR work goes to A");
+    for (const [a, b] of [[one, two], [two, one], [restart(one), two]] as const) expect(tell(a, b)).toEqual({ notes: false, left: false });
+  });
+
+  it("one that is only this computer's, or could not be told as it stands, is never told", () => {
+    const [one, two] = [new KeptByManager(), new KeptByManager()];
+    one.add("Docker here serves live sites: never restart it", "person", true);
+    one.add("Leave /Users/somebody/kestane alone", "person");
+    one.add("The token=findik123456 is for tests", "manager", false);
+    one.add("Docs live in docs/guide", "manager", false);
+    expect(one.list().map((n) => n.here === true)).toEqual([true, true, true, false]);
+    const doc = JSON.stringify(keptDoc(one.tells(NONE)));
+    for (const word of ["Docker", "kestane", "findik", "alone"]) expect(doc).not.toContain(word);
+    tell(one, two);
+    expect(texts(two)).toEqual(["Docs live in docs/guide"]);
+    // Moved here it goes there; moved back it comes back.
+    one.place("Docs live in docs/guide", true);
+    tell(one, two);
+    expect([texts(two), restart(one).list().at(-1)!.here]).toEqual([[], true]);
+    one.place("Docs live in docs/guide", false);
+    one.place("Leave /Users/somebody/kestane alone", false);
+    tell(one, two);
+    expect(texts(two)).toEqual(["Docs live in docs/guide"]);
+    // The manager does not move by itself what the person placed.
+    expect(one.add("Docker here serves live sites: never restart it", "manager", false)).toBe(false);
+    expect(one.add("Docs live in docs/guide", "manager", true)).toBe(false);
+    // The same rule for the project, from there: one note here, and still the person's.
+    two.add("Docker here serves live sites: never restart it", "manager", false);
+    tell(two, one);
+    expect(one.list().filter((n) => n.text.startsWith("Docker"))).toEqual([{ text: "Docker here serves live sites: never restart it", at: expect.any(String), from: "person" }]);
+  });
+
+  it("the mark of a phone goes along, and only the person's word in full takes it off, wherever that is", () => {
+    const [one, two] = [new KeptByManager(), new KeptByManager()];
+    one.add("Agent C writes the docs", "phone", false);
+    // The manager on the second one thinks of the same by itself, before it has heard of it.
+    two.add("Agent C writes the docs", "manager", false);
+    tell(one, two);
+    tell(two, one);
+    expect([one, two].map((k) => k.list()[0]!.everyday)).toEqual([true, true]);
+    expect(restart(two).list()[0]!.everyday).toBe(true);
+    expect(two.add("agent c writes the docs", "manager", false)).toBe(false);
+    expect(two.add("agent c writes the docs", "asked", false)).toBe(true);
+    tell(two, one);
+    expect([one, two].map((k) => k.list()[0]!.everyday)).toEqual([undefined, undefined]);
+    // The person's own is not made less by a message without the fingerprint on a computer that did not know of it.
+    one.add("No force push", "person");
+    two.add("No force push", "phone", false);
+    tell(two, one);
+    tell(one, two);
+    expect([one, two].map((k) => k.list().at(-1))).toEqual([expect.objectContaining({ from: "person" }), expect.objectContaining({ from: "person" })]);
+    expect([one, two].map((k) => k.list().at(-1)!.everyday)).toEqual([undefined, undefined]);
+  });
+
+  it("stays at 20 for the project on both, the same ones, and keeps those of one computer besides", () => {
+    const [one, two] = [new KeptByManager(), new KeptByManager()];
+    for (let i = 0; i < 12; i += 1) one.add(`Rule ${i} of the person`, "person");
+    for (let i = 0; i < 15; i += 1) two.add(`Fact ${i} of the manager`, "manager", false);
+    for (let i = 0; i < 25; i += 1) two.add(`Only here ${i}`, "person", true);
+    const own = two.list().filter((n) => n.here);
+    expect(own).toHaveLength(MAX_NOTES);
+    for (let i = 0; i < 2; i += 1) {
+      tell(one, two);
+      tell(two, one);
+    }
+    const project = (k: KeptByManager) => k.list().filter((n) => !n.here).map((n) => n.text).sort();
+    expect(project(one)).toHaveLength(MAX_NOTES);
+    expect(project(two)).toEqual(project(one));
+    expect(project(one).filter((t) => t.startsWith("Rule"))).toHaveLength(12);
+    expect(project(one)).not.toContain("Fact 0 of the manager");
+    expect(two.list().filter((n) => n.here)).toEqual(own);
+    // What was pushed out does not come back when there is room again.
+    one.drop("Fact 14 of the manager");
+    tell(one, two);
+    tell(two, one);
+    expect([project(one), project(two)].map((l) => l.length)).toEqual([MAX_NOTES - 1, MAX_NOTES - 1]);
+    // The manager by itself pushes out none of the person's.
+    const full = new KeptByManager();
+    for (let i = 0; i < MAX_NOTES; i += 1) full.add(`Rule ${i}`, "person");
+    expect(full.add("One more", "manager", false)).toBe(false);
+    expect(full.add("Mine", "person")).toBe(true);
+    expect(texts(full)).not.toContain("Rule 0");
+  });
+
+  it("while the person has one computer: 20 in all, and the manager's do not go to one that comes later", () => {
+    const [one, two] = [new KeptByManager(), new KeptByManager()];
+    for (let i = 0; i < 5; i += 1) one.add(`Rule ${i}`, "person", undefined, true);
+    for (let i = 0; i < 30; i += 1) one.add(`Fact ${i}`, i % 2 ? "manager" : "phone", undefined, true);
+    expect(one.list()).toHaveLength(MAX_NOTES);
+    expect(texts(one).slice(0, 5)).toEqual([0, 1, 2, 3, 4].map((i) => `Rule ${i}`));
+    tell(one, two);
+    expect(texts(two)).toEqual([0, 1, 2, 3, 4].map((i) => `Rule ${i}`));
+    // There was another one, and it is gone: they do not all go at once.
+    for (let i = 0; i < MAX_NOTES; i += 1) one.add(`More ${i}`, "person", false);
+    const n = one.list().length;
+    one.add("The last one", "person", undefined, true);
+    expect([n > MAX_NOTES + 1, one.list().length >= n - 1, texts(one).includes("The last one")]).toEqual([true, true, true]);
+  });
+
+  it("notes from before this version: the person's are the project's, the manager's stay until it keeps them again", () => {
+    const old = { notes: [{ text: "PR work goes to A", at: "2026-12-01T10:00:00.000Z", from: "person" }, { text: "Node 24 is installed", at: "2026-12-02T10:00:00.000Z", from: "manager" }, { text: "C writes the docs", at: "2026-12-03T10:00:00.000Z", from: "manager", everyday: true }, { text: "  " }, 5] };
+    const [one, two] = [new KeptByManager(old), new KeptByManager(old)];
+    expect(one.list().map((n) => n.here === true)).toEqual([false, true, true]);
+    expect(tell(one, two)).toEqual({ notes: false, left: false });
+    expect(one.add("Node 24 is installed", "manager")).toBe(false);
+    expect(one.add("Node 24 is installed", "manager", false)).toBe(true);
+    // Nor does a message without the fingerprint make its own a rule for the others.
+    expect(one.add("C writes the docs", "phone", false)).toBe(false);
+    expect(one.add("C writes the docs", "manager", false)).toBe(true);
+    const three = new KeptByManager();
+    tell(one, three);
+    expect(three.list().map((n) => [n.text, n.everyday])).toEqual([["PR work goes to A", undefined], ["Node 24 is installed", undefined], ["C writes the docs", true]]);
+    // An older version finds its notes in the file, and what it does not know there does no harm.
+    expect((one.file().notes as Array<{ text: string; from: string }>).map((n) => [n.text, n.from])).toEqual([["PR work goes to A", "person"], ["Node 24 is installed", "manager"], ["C writes the docs", "manager"]]);
+    for (const broken of [{ kept: 5 }, { kept: { gone: [1], left: [null, {}], project: { n: "1" } } }, { notes: {} }]) expect(new KeptByManager(broken).list()).toEqual([]);
+  });
+
+  it("takes no note whose words were changed or are not those of its id", () => {
+    const at = "2026-12-01T10:00:00.000Z";
+    const v = (text: string) => ({ text, at, by: "person" as const });
+    const good = { id: noteId("No force push"), n: 5, v: v("No force push") };
+    const said = cleanKept({ notes: [good, { ...good, id: noteId("Other") }, { id: noteId("See /Users/somebody/x"), n: 5, v: v("See /Users/somebody/x") }], left: [] });
+    expect(said.notes).toEqual([good]);
+    expect([tellable("Use packages/core first"), tellable("Use ~/old/core first")]).toEqual([true, false]);
+  });
+});
+
+describe("what was left for the person on two computers", () => {
+  it("counts there while the task stands as it did, and is not told once something happened", () => {
+    const [one, two] = [new KeptByManager(), new KeptByManager()];
+    let last = "e-1";
+    one.leave("T-1", { event: "e-1", message: "Which colour? See /Users/somebody/site/colours.md", everyday: true });
+    tell(one, two, () => last);
+    expect(two.leftThere("T-1", "e-1")).toMatchObject({ message: "Which colour? See colours.md", everyday: true });
+    expect([one.leftThere("T-1", "e-1"), two.leftThere("T-1", "e-2"), two.leftThere("T-1", undefined)]).toEqual([undefined, undefined, undefined]);
+    // The manager may do more there now: it looks again, and the person still sees it.
+    expect([two.lookAgain(), two.lookAgain(), restart(two).leftThere("T-1", "e-1")?.again]).toEqual([true, false, true]);
+    // Left again there, that counts on the first one.
+    two.leave("T-1", { event: "e-1", message: "Red or blue?" });
+    tell(two, one, () => last);
+    expect([one.leftThere("T-1", "e-1")?.message, two.leftThere("T-1", "e-1")]).toEqual(["Red or blue?", undefined]);
+    last = "e-2";
+    expect(keptDoc(two.tells(() => last))).toBeUndefined();
+  });
+
+  it("stays its own on the computer that left it, when the other one tells it back without the folder in it", () => {
+    const [one, two] = [new KeptByManager(), new KeptByManager()];
+    one.leave("T-1", { event: "e-1", message: "Which colour? See /Users/somebody/site/colours.md" });
+    one.leaveProject(["Renew the domain, see /Users/somebody/domains.txt"]);
+    const event = () => "e-1";
+    tell(one, two, event);
+    expect(tell(two, one, event)).toEqual({ notes: false, left: false });
+    expect([one.leftThere("T-1", "e-1"), one.projectThere(), two.projectThere()]).toEqual([undefined, undefined, ["Renew the domain, see domains.txt"]]);
+    expect(one.leaveProject(["Renew the domain, see /Users/somebody/domains.txt"])).toBe(false);
+  });
+
+  it("about no task: the look that ended last, on whichever computer, takes the place of the one before", () => {
+    const [one, two] = [new KeptByManager(), new KeptByManager()];
+    expect([one.leaveProject([]), one.leaveProject(["Renew the domain"]), one.leaveProject(["Renew the domain"])]).toEqual([false, true, false]);
+    tell(one, two);
+    expect([one.projectThere(), two.projectThere()]).toEqual([undefined, ["Renew the domain"]]);
+    expect(two.leaveProject([])).toBe(true);
+    tell(two, one);
+    expect([one.projectThere(), two.projectThere()]).toEqual([[], undefined]);
+  });
+});

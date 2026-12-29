@@ -56,15 +56,17 @@ function FirstUp({ projectKey, tasks, onOpenTask, onError }: { projectKey: strin
 }
 
 /** What the manager keeps across its looks; the person adds rules and removes what no longer holds. */
-function ManagerNotes({ projectKey, notes, onError }: { projectKey: string; notes: NonNullable<ManagerState["notes"]>; onError: (m: string) => void }) {
+function ManagerNotes({ projectKey, notes, shares, onError }: { projectKey: string; notes: NonNullable<ManagerState["notes"]>; shares: boolean; onError: (m: string) => void }) {
   const { t } = useI18n();
   const [draft, setDraft] = useState("");
+  const [onlyHere, setOnlyHere] = useState(false);
   const add = async () => {
     const text = draft.trim();
     if (!text) return;
     try {
-      await api.addManagerNote(projectKey, text);
+      await api.addManagerNote(projectKey, text, shares ? onlyHere : undefined);
       setDraft("");
+      setOnlyHere(false);
     } catch (e) {
       onError((e as Error).message);
     }
@@ -75,7 +77,7 @@ function ManagerNotes({ projectKey, notes, onError }: { projectKey: string; note
         <span>
           {t("mgr_notes")} · {notes.length}
         </span>
-        <InfoTip text={t("mgr_notesHint")} />
+        <InfoTip text={shares ? `${t("mgr_notesHint")} ${t("mgr_notesShared")}` : t("mgr_notesHint")} />
       </h3>
       {notes.length === 0 ? (
         <p className="small muted">{t("mgr_notesNone")}</p>
@@ -85,6 +87,12 @@ function ManagerNotes({ projectKey, notes, onError }: { projectKey: string; note
             <li key={n.text}>
               <span className="grow">{n.text}</span>
               <span className="small muted">{t(n.from === "person" ? "mgr_noteYou" : "mgr_noteManager")} · {n.at.slice(0, 10)}</span>
+              {shares && (
+                <label className="check small muted" title={t("mgr_noteHereHint")}>
+                  <input type="checkbox" checked={n.here === true} onChange={(e) => void api.placeManagerNote(projectKey, n.text, e.target.checked).catch((err: Error) => onError(err.message))} />
+                  {t("mgr_noteHere")}
+                </label>
+              )}
               <button
                 className="icon-btn"
                 title={t("facts_remove")}
@@ -108,6 +116,12 @@ function ManagerNotes({ projectKey, notes, onError }: { projectKey: string; note
             if (e.key === "Enter" && !e.nativeEvent.isComposing) void add();
           }}
         />
+        {shares && (
+          <label className="check small" title={t("mgr_noteHereHint")}>
+            <input type="checkbox" checked={onlyHere} onChange={(e) => setOnlyHere(e.target.checked)} />
+            {t("mgr_noteHere")}
+          </label>
+        )}
         <button className="btn small" disabled={!draft.trim()} onClick={() => void add()}>
           {t("mgr_noteAdd")}
         </button>
@@ -117,9 +131,10 @@ function ManagerNotes({ projectKey, notes, onError }: { projectKey: string; note
 }
 
 /** What the manager left for the person in its recent runs, newest first, once each. */
-function leftForYou(log: ManagerRun[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
+function leftForYou({ log, left, leftThere }: ManagerState): string[] {
+  // What the manager on another computer left, and still waits as it did then, is newer than what was left here.
+  const out = [...(left ?? []).filter((l) => l.there && l.message).map((l) => `${l.task}: ${l.message}`), ...(leftThere ?? [])];
+  const seen = new Set(out);
   for (const run of log) {
     for (const item of run.forYou) {
       if (seen.has(item)) continue;
@@ -335,7 +350,7 @@ export function ManagerDialog({
   if (!state || !draft) return null;
   const on = state.settings.enabled;
   const models = providers?.find((p) => p.id === draft.provider)?.models ?? [];
-  const forYou = leftForYou(state.log);
+  const forYou = leftForYou(state);
   const manualChats = (model.detail.project?.agents ?? []).filter((a) => (model.runners?.settings.chats[a.id]?.provider ?? "manual") === "manual");
   const authority = Boolean(draft.fullAuthority);
   // The person reviews finished work themselves: the manager neither approves nor sends back, whatever its authority.
@@ -532,7 +547,7 @@ export function ManagerDialog({
           </ul>
         </section>
       )}
-      <ManagerNotes projectKey={key} notes={state.notes ?? []} onError={onError} />
+      <ManagerNotes projectKey={key} notes={state.notes ?? []} shares={state.shares === true} onError={onError} />
       <FirstUp projectKey={key} tasks={model.runners?.settings.firstUp ?? []} onOpenTask={onOpenTask} onError={onError} />
       <SettingsChanges changes={state.changes ?? []} nameOf={(chat) => agentName(model, chat)} />
       {(state.approvals?.length ?? 0) > 0 && (
