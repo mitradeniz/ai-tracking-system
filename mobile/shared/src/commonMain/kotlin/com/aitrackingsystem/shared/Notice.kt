@@ -231,6 +231,9 @@ enum class Say {
     /** A request that was answered elsewhere, ran out, or does not fit any more. */
     VaultAskGone,
 
+    /** The item's account or password is no single line, or longer than a form takes. */
+    VaultNotForForm,
+
     /** The service on the Mac did not take the answer; or nothing was heard of it. */
     VaultAskRefused, VaultServiceSilent,
 

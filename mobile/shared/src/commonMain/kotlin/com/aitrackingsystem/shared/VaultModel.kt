@@ -83,6 +83,10 @@ class VaultModel(
     /** What came for the vault, in its order. */
     private val incoming = Channel<Envelope>(64, BufferOverflow.DROP_OLDEST)
     private var asks = listOf<VaultQuestion>()
+    private var browser = listOf<BrowserAsk>()
+
+    /** The offer that the person opened, in clear: until it is kept or refused, runs out, or the vault is locked. */
+    @Volatile private var offered: Pair<String, Login>? = null
     private var settled = listOf<String>()
 
     /** When something came last from a device that is not the service. */
@@ -240,7 +244,7 @@ class VaultModel(
         _view.update { v ->
             v.copy(
                 service = service()?.let { m -> VaultService(m.kid, book.rosters.first { it.member(m.kid) != null }.at) }, code = if (book.empty) "" else reader.code(book.rosterRecords.first()),
-                asks = asks.map { asked(it, u) }, settled = settled.toSet(),
+                asks = asks.map { asked(it, u) }, browser = browser, offered = v.offered?.takeIf { it.req == offered?.first }, settled = settled.toSet(),
                 stage = stage, able = keys.able(), signer = signer.vaultJwk != null, signerUsed = (opened?.book ?: book.takeIf { !it.empty })?.let(::used) == true, unsure = note.sent != null && own() == null, soft = keys.soft, open = u != null, items = entries, count = counts.size,
                 phones = if (book.empty) emptyList() else phones(book), tried = if (book.empty) null else kitNow()?.tried,
                 waiting = note.waits.size, again = stale && note.waits.isNotEmpty(), unclosed = left.size - shut.size, needsKit = note.recovering && shut.isNotEmpty(), shut = entries.filter { e -> shut.any { it.item == e.item } },
@@ -345,6 +349,7 @@ class VaultModel(
         hubSays = VaultHub.Unreached
         stale = false
         asks = emptyList()
+        browser = emptyList()
         _view.update { it.copy(fresh = null) }
         true
     } ?: false
@@ -360,11 +365,13 @@ class VaultModel(
     private fun cleared() {
         unlocked = null
         opened = null
+        offered = null
         hide?.cancel()
         watch?.cancel()
         // What is asked stays, without what the phone knows of the item.
         fun closed(a: VaultAsk) = VaultAsk(a.question, if (a.state == AskState.Closed || a.state == AskState.Changed) a.state else AskState.Locked)
-        _view.update { it.copy(open = false, items = emptyList(), toChange = emptyList(), shown = null, found = null, said = null, asks = it.asks.map(::closed)) }
+        // That a question of the browser ended stays: it names only the address, which stood there while locked, too.
+        _view.update { it.copy(open = false, items = emptyList(), toChange = emptyList(), shown = null, found = null, said = it.said?.takeIf { s -> s.what == VaultSaid.What.Ended }, offered = null, asks = it.asks.map(::closed)) }
     }
 
     /** The person did something on its screens. */
@@ -550,6 +557,11 @@ class VaultModel(
 
     /** Adds an item, or changes one. True: it is kept on this phone. */
     suspend fun save(draft: VaultDraft): Boolean = doing {
+        write(draft)
+        true
+    } ?: false
+
+    private suspend fun write(draft: VaultDraft) {
         mayWrite()
         val u = ensureOpen()
         val now = clock()
@@ -578,8 +590,7 @@ class VaultModel(
         if (chats != null) askable(item, text.title, u)
         val body = VaultItem(1, item, title(item, u, text), SecretKind.entries.mapNotNull { k -> parts.find { it.kind == k.word } }, services.mapNotNull { card(item, it, text, parts) })
         commit(listOf(entry(item, if (draft.item == null) emptyList() else book.open(item).map { it.ver }, body)), Confirm.Vault(VaultStep.Save, text.title))
-        true
-    } ?: false
+    }
 
     /**
      * Adds many new items, a hundred with each signature, so that the person is asked as seldom as can be. Those that were signed stay, also
@@ -842,20 +853,45 @@ class VaultModel(
         if (args == null || c.keys != setOf("vault", "action", "args") || c.text("vault") != book.newest.vault) return false
         when (c.text("action")) {
             "vault.request" -> {
-                val q = VaultQuestion.of(args.text("ask") ?: return false, book.newest.vault, e.kid, now) ?: return false
+                val ask = args.text("ask") ?: return false
+                BrowserAsk.form(ask, book.newest.vault, e.kid, now)?.let { return comes(it) }
+                val q = VaultQuestion.of(ask, book.newest.vault, e.kid, now) ?: return false
                 if (q.req in settled || asks.size >= MOST_ASKS || asks.any { it.req == q.req }) return false
                 asks = (asks + q).sortedBy { it.at }
             }
-            "vault.settled" -> over(args.text("req")?.takeIf(::isHash) ?: return false)
+            // A question of another use: a form in the person's browser. One reader does not know the other's.
+            "vault.offer" -> {
+                val sealed = runCatching { json.decodeFromJsonElement<Box>(args.getValue("box")) }.getOrNull() ?: return false
+                if (args.keys != setOf("offer", "box")) return false
+                return comes(BrowserAsk.offer(args.text("offer") ?: return false, sealed, book.newest.vault, e.kid, now))
+            }
+            "vault.settled" -> {
+                val req = args.text("req")?.takeIf(::isHash) ?: return false
+                // The person may be looking at it, and at the browser, which says why.
+                browser.find { it.req == req }?.let(::ended)
+                over(req)
+            }
             // Of a newer service, or not for a phone.
             else -> return false
         }
         return true
     }
 
+    private fun comes(q: BrowserAsk?): Boolean {
+        if (q == null || q.req in settled || browser.size >= MOST_BROWSER || browser.any { it.req == q.req }) return false
+        browser = (browser + q).sortedBy { it.at }
+        // What came of the one before is not to stand over this one.
+        _view.update { it.copy(said = null) }
+        return true
+    }
+
+    private fun ended(q: BrowserAsk) = _view.update { it.copy(said = VaultSaid(VaultSaid.What.Ended, q.host)) }
+
     /** It waits no more, and does not come back. */
     private fun over(req: String) {
         asks = asks.filter { it.req != req }
+        browser = browser.filter { it.req != req }
+        if (offered?.first == req) offered = null
         settled = (settled - req + req).takeLast(100)
     }
 
@@ -870,8 +906,12 @@ class VaultModel(
         val now = clock()
         val from = service()?.kid
         for (q in asks) if (q.until <= now || q.from != from || replaced(q)) over(q.req)
+        for (q in browser) if (q.until <= now || q.from != from) {
+            if (q.from == from) ended(q)
+            over(q.req)
+        }
         expiry?.cancel()
-        expiry = asks.minOfOrNull { it.until }?.let { until ->
+        expiry = (asks.map { it.until } + browser.map { it.until }).minOrNull()?.let { until ->
             scope.launch {
                 delay((until - now).coerceAtLeast(1))
                 turn.withLock { show() }
@@ -925,15 +965,15 @@ class VaultModel(
     }
 
     /** Tells the service what the person said to a request. Answered elsewhere, or run out: it goes from the screen too. */
-    private suspend fun answer(q: VaultQuestion, to: VaultMember, action: String, args: JsonObject, what: VaultSaid.What) {
+    private suspend fun answer(req: String, host: String, to: VaultMember, action: String, args: JsonObject, what: VaultSaid.What) {
         try {
             tell(to, action, args)
         } catch (e: NoticeException) {
-            if (e.say == Say.VaultAskGone) over(q.req)
+            if (e.say == Say.VaultAskGone) over(req)
             throw e
         }
-        over(q.req)
-        _view.update { it.copy(said = VaultSaid(what, q.target.host)) }
+        over(req)
+        _view.update { it.copy(said = VaultSaid(what, host)) }
     }
 
     /**
@@ -946,15 +986,10 @@ class VaultModel(
         val (q, to) = question(req)
         val a = asked(q, u)
         if (a.state != AskState.Fits || count !in 1..q.scope.count) throw NoticeException(Say.VaultAskGone)
-        val m = member()
         val vault = book.newest.vault
         val part = body(q.ver)!!.parts.first { it.id == q.part }
-        val box = reader.boxOf(part, m.kid) ?: throw NoticeException(Say.VaultBroken)
-        var payload = ""
-        val what = Confirm.Vault(VaultStep.Approve, a.title, count.toInt(), where = "${q.target.method} ${q.target.host}")
-        val sig = keys.release(x963Of(box.epk), what) { shared ->
-            val key = reader.partKey(vault, q.item, part, m.kid) { shared } ?: throw NoticeException(Say.VaultBroken)
-            val body = buildJsonObject {
+        val signed = letGo(u, to, q.item, part, "vault.release", Confirm.Vault(VaultStep.Approve, a.title, count.toInt(), where = "${q.target.method} ${q.target.host}")) { from, key ->
+            buildJsonObject {
                 put("vault", vault)
                 put("req", q.req)
                 put("item", q.item)
@@ -964,25 +999,130 @@ class VaultModel(
                     put("count", count)
                     put("seconds", q.scope.seconds)
                 }
-                put("box", json.encodeToJsonElement(Box.serializer(), writer.release(vault, q, m.kid, key)))
+                put("box", json.encodeToJsonElement(Box.serializer(), writer.release(vault, q, from, key)))
             }
-            key.fill(0)
-            payload = envelopePayload(crypto, "vault.release", to.kid, body, clock(), 60_000)
+        }
+        answer(q.req, q.target.host, to, "vault.answer", signed, VaultSaid.What.Approved)
+        true
+    } ?: false
+
+    /** One confirmation opens the key of this one secret, and signs what "body" makes of it: for the service, as its answer. "from": this phone's id. */
+    private suspend fun letGo(u: Unlocked, to: VaultMember, item: String, part: VaultPart, typ: String, what: Confirm, body: (from: String, key: ByteArray) -> JsonObject): JsonObject {
+        val m = member()
+        val vault = book.newest.vault
+        val box = reader.boxOf(part, m.kid) ?: throw NoticeException(Say.VaultBroken)
+        var payload = ""
+        val sig = keys.release(x963Of(box.epk), what) { shared ->
+            val key = reader.partKey(vault, item, part, m.kid) { shared } ?: throw NoticeException(Say.VaultBroken)
+            val made = try {
+                body(m.kid, key)
+            } finally {
+                key.fill(0)
+            }
+            payload = envelopePayload(crypto, typ, to.kid, made, clock(), 60_000)
             (Protocol.CONTEXT + payload).encodeToByteArray()
         }
         // Locked while the person was asked: what was signed goes nowhere.
         still(u)
         val release = m.release!!
         val signed = Envelope(kid = deviceId(release), payload = payload, sig = signatureText(sig))
-        if (sealer.verify(signed, { release }, to.kid, listOf("vault.release"), clock()).payload == null) throw NoticeException(Say.VaultBroken)
-        answer(q, to, "vault.answer", buildJsonObject { put("envelope", json.encodeToJsonElement(Envelope.serializer(), signed)) }, VaultSaid.What.Approved)
-        true
-    } ?: false
+        if (sealer.verify(signed, { release }, to.kid, listOf(typ), clock()).payload == null) throw NoticeException(Say.VaultBroken)
+        return buildJsonObject { put("envelope", json.encodeToJsonElement(Envelope.serializer(), signed)) }
+    }
 
     /** No finger for a no, and none to unlock the vault first. */
     suspend fun deny(req: String): Boolean = doing {
-        val (q, to) = question(req)
-        answer(q, to, "vault.deny", buildJsonObject { put("req", req) }, VaultSaid.What.Denied)
+        val (host, to) = if (browser.any { it.req == req }) wanted<BrowserAsk>(req).let { (q, to) -> q.host to to } else question(req).let { (q, to) -> q.target.host to to }
+        answer(req, host, to, "vault.deny", buildJsonObject { put("req", req) }, VaultSaid.What.Denied)
+        true
+    } ?: false
+
+    // --- the person's browser ----------------------------------------------------------------------
+
+    private inline fun <reified T : BrowserAsk> wanted(req: String): Pair<T, VaultMember> {
+        val q = browser.find { it.req == req && it.until > clock() } as? T ?: throw NoticeException(Say.VaultAskGone)
+        return q to (service()?.takeIf { it.kid == q.from } ?: throw NoticeException(Say.VaultAskGone))
+    }
+
+    /** The one body that counts of an item that is for exactly this page; anything else is not filled in, nor written over from there. */
+    private fun fitting(q: BrowserAsk, item: String, ver: String, u: Unlocked): Pair<VaultItem, VaultText> {
+        val e = book.counting(item).singleOrNull()?.takeIf { it.ver == ver && item != note.trial } ?: throw NoticeException(Say.VaultChanged)
+        val text = titleOf(e.ver, u)
+        if (!text.isFor(q.place)) throw NoticeException(Say.VaultChanged)
+        return (body(e.ver) ?: throw NoticeException(Say.VaultBroken)) to text
+    }
+
+    /**
+     * Sends the account and password of an item into the one form that asked. Only of an item for exactly its address, and only with the vault
+     * open: the person has seen what goes. "code": the one-time code of the moment too, which takes a confirmation of its own; what makes the
+     * codes stays here.
+     */
+    suspend fun fillForm(req: String, item: String, ver: String, code: Boolean): Boolean = doing {
+        mayWrite()
+        val u = unlocked ?: throw NoticeException(Say.VaultLocked)
+        val (q, to) = wanted<BrowserAsk.Form>(req)
+        val (b, text) = fitting(q, item, ver, u)
+        fun part(kind: SecretKind) = b.parts.find { it.kind == kind.word } ?: throw NoticeException(Say.VaultChanged)
+        val password = part(SecretKind.Password)
+        val maker = if (!code) null else part(SecretKind.Code).let { p -> secret(item, p, partKey(item, p, Confirm.Vault(VaultStep.FillCode, text.title, where = q.host, code = q.code))) }?.let { Totp.of(it.secret, it.digits, it.period) ?: throw NoticeException(Say.VaultBroken) }
+        still(u)
+        val signed = letGo(u, to, item, password, "vault.fill", Confirm.Vault(VaultStep.FillBrowser, text.title, where = q.host, code = q.code)) { from, key ->
+            // The person took longer than it waits: then nothing goes.
+            if (q.until <= clock()) throw NoticeException(Say.VaultAskGone)
+            val login = Login(text.account, secret(item, password, key).secret, maker?.code(clock()))
+            if (!login.fits) throw NoticeException(Say.VaultNotForForm)
+            buildJsonObject {
+                put("vault", book.newest.vault)
+                put("req", q.req)
+                put("box", json.encodeToJsonElement(Box.serializer(), writer.fill(book.newest.vault, q, from, login)))
+            }
+        }
+        answer(req, q.host, to, "vault.answer", signed, VaultSaid.What.Filled)
+        true
+    } ?: false
+
+    /** Opens a new password that the browser offers, and shows for which account it is. */
+    suspend fun openOffer(req: String): Boolean = doing {
+        mayWrite()
+        val u = unlocked ?: throw NoticeException(Say.VaultLocked)
+        val (q, _) = wanted<BrowserAsk.Offer>(req)
+        val m = member()
+        val shared = keys.agree(x963Of(q.box.epk), Confirm.Vault(VaultStep.OpenOffer, where = q.host, code = q.code))
+        val login = reader.offer(book.newest.vault, q, m.kid) { shared } ?: throw NoticeException(Say.VaultBroken)
+        still(u)
+        offered = req to login
+        _view.update { it.copy(offered = OpenOffer(req, login.account)) }
+        // Locked between the two: then it was not cleared by that.
+        if (unlocked !== u) {
+            offered = null
+            _view.update { it.copy(offered = null) }
+        }
+        true
+    } ?: false
+
+    /**
+     * Keeps the offer that was opened: as a new item with this title, or as the new password of the item "over" (its id and version), which
+     * has to be for exactly this address. The one before it stays beside it. Then the service hears that it is done.
+     */
+    suspend fun keepOffer(req: String, title: String, over: Pair<String, String>? = null): Boolean = doing {
+        val u = unlocked ?: throw NoticeException(Say.VaultLocked)
+        val (q, to) = wanted<BrowserAsk.Offer>(req)
+        val login = offered?.takeIf { it.first == req }?.second ?: throw NoticeException(Say.VaultAskGone)
+        val password = mapOf(SecretKind.Password to VaultSecret(login.secret))
+        write(
+            if (over == null) VaultDraft(null, null, title.ifBlank { q.host }, login.account, listOf("https://${q.host}"), emptyList(), password)
+            // The password belongs to the account that was typed with it.
+            else fitting(q, over.first, over.second, u).second.let { VaultDraft(over.first, over.second, it.title, login.account.ifEmpty { it.account }, it.sites, it.tags, password) },
+        )
+        // From here on it is kept, whatever the service says: it is not asked for once more.
+        over(req)
+        _view.update { it.copy(said = VaultSaid(VaultSaid.What.Kept, q.host)) }
+        show()
+        try {
+            tell(to, "vault.saved", buildJsonObject { put("req", req) })
+        } catch (e: NoticeException) {
+            if (e.say != Say.VaultAskGone) _view.update { it.copy(problem = e.say) }
+        }
         true
     } ?: false
 
@@ -1500,6 +1640,7 @@ class VaultModel(
 
         /** The service itself lets chats have five open. */
         const val MOST_ASKS = 20
+        const val MOST_BROWSER = 8
         const val STRANGE_MS = 60_000L
     }
 }

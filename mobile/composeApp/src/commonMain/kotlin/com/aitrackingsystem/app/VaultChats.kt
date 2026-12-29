@@ -15,6 +15,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.AskScope
 import com.aitrackingsystem.shared.AskState
+import com.aitrackingsystem.shared.BrowserAsk
 import com.aitrackingsystem.shared.ChatRules
 import com.aitrackingsystem.shared.SecretKind
 import com.aitrackingsystem.shared.VaultAsk
@@ -42,17 +44,33 @@ import com.aitrackingsystem.shared.VaultSaid
 import com.aitrackingsystem.shared.VaultSide
 import com.aitrackingsystem.shared.exactText
 import com.aitrackingsystem.shared.parseDeviceCode
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.StringResource
 
 /*
- * What the vault has to do with chats: their requests, which the person approves here and nowhere else; the service on the Mac that
+ * What the vault has to do with chats and with the service on the Mac: the chats' requests, which the person approves here and nowhere else; the service on the Mac that
  * makes them; and for which requests of an item they may ask.
  */
 
 @Composable
 internal fun Vaulted.Asks() {
-    for (a in v.asks) key(a.question.req) { AskCard(a) }
+    val calm = calm(v.wanted.keys, v.said, v.problem, v.open, v.offered, v.items)
+    // The person sits in front of the browser, and a form waits two minutes only.
+    for (q in v.browser) key(q.req) { if (q is BrowserAsk.Form) FormCard(q, calm) else OfferCard(q, calm) }
+    for (a in v.asks) key(a.question.req) { AskCard(a, calm) }
 }
+
+/** Whether none of this changed for a moment. Until then no yes is taken: a request that comes just now may have slid under the finger. */
+@Composable
+private fun calm(vararg what: Any?): Boolean {
+    var calm by remember(*what) { mutableStateOf(false) }
+    LaunchedEffect(*what) {
+        delay(CALM_MS)
+        calm = true
+    }
+    return calm
+}
+private const val CALM_MS = 1_000L
 
 /** What the site is usually asked to do; the word of the request stands beside it. */
 private fun actionWord(method: String) = when (method) {
@@ -70,7 +88,7 @@ private fun scopeText(count: Long, s: AskScope) = if (count == 1L) stringResourc
 
 /** A part of what is approved, letter for letter. */
 @Composable
-private fun Exact(name: StringResource, value: String, note: String? = null, size: Int = 15) = Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+internal fun Exact(name: StringResource, value: String, note: String? = null, size: Int = 15) = Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
     Small(stringResource(name))
     Text(value, color = Look.current.colors.strong, fontSize = size.sp, fontFamily = monoFont(), style = LocalTextStyle.current.copy(fontFeatureSettings = PLAIN))
     note?.let { Text(it, color = Look.current.colors.strong) }
@@ -81,7 +99,7 @@ private fun Exact(name: StringResource, value: String, note: String? = null, siz
  * its own heading. The account is only known while the vault is open, and only then it can be approved.
  */
 @Composable
-private fun Vaulted.AskCard(a: VaultAsk) = Panel(edge = Look.current.colors.warn) {
+private fun Vaulted.AskCard(a: VaultAsk, calm: Boolean) = Panel(edge = Look.current.colors.warn) {
     val c = Look.current.colors
     val q = a.question
     var count by remember { mutableStateOf(1L) }
@@ -129,7 +147,7 @@ private fun Vaulted.AskCard(a: VaultAsk) = Panel(edge = Look.current.colors.warn
     val decline = @Composable { m: Modifier -> LineButton(stringResource(Res.string.request_reject), m, !v.busy, edge = c.main) { start { model.deny(q.req) } } }
     if (fits || a.state == AskState.Locked) Pairs(2) { i, m ->
         if (i == 1) decline(m)
-        else if (fits) MainButton(stringResource(Res.string.choice_approve), m, !v.busy && v.writes) { start { model.approve(q.req, count) } }
+        else if (fits) MainButton(stringResource(Res.string.choice_approve), m, calm && !v.busy && v.writes) { start { model.approve(q.req, count) } }
         else MainButton(stringResource(Res.string.vault_unlock), m, !v.busy) { start { model.unlock() } }
     } else decline(Modifier.fillMaxWidth())
     Small(listOfNotNull(if (fits) stringResource(Res.string.vault_ask_finger) else null, stringResource(Res.string.vault_ask_until, clockText(q.until))).joinToString(" "))
@@ -142,6 +160,9 @@ internal fun Said(s: VaultSaid) = Panel(Modifier.semantics { liveRegion = LiveRe
         when (s.what) {
             VaultSaid.What.Approved -> stringResource(Res.string.vault_said_approved, s.host.orEmpty())
             VaultSaid.What.Denied -> stringResource(Res.string.vault_said_denied, s.host.orEmpty())
+            VaultSaid.What.Filled -> stringResource(Res.string.vault_said_filled, s.host.orEmpty())
+            VaultSaid.What.Kept -> stringResource(Res.string.vault_said_kept, s.host.orEmpty())
+            VaultSaid.What.Ended -> stringResource(Res.string.vault_said_ended, s.host.orEmpty())
             VaultSaid.What.Locked -> stringResource(Res.string.vault_said_locked)
             VaultSaid.What.Unlocked -> stringResource(Res.string.vault_said_unlocked)
         },

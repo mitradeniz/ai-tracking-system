@@ -189,4 +189,38 @@ class VaultTest {
         val fill = Base64Url.encode(Base64Url.decode(r.str("ask")).decodeToString().replace("\"use\":\"api\"", "\"use\":\"fill\"").encodeToByteArray())
         assertNull(VaultQuestion.of(fill, vaultId, kid("service"), now))
     }
+
+    /** A form of the browser and a new password it offers, by the same examples: read, answered and opened as on the other side. */
+    @Test
+    fun theBrowsersQuestionsAreReadAndAnsweredAsOnTheOtherSide() {
+        val vaultId = v.str("vault")
+        val f = v.obj("fill")
+        val q = assertNotNull(BrowserAsk.form(f.str("ask"), vaultId, kid("service"), now))
+        assertEquals(listOf(f.str("req"), "shop.example.com", codeOfHash(Base64Url.decode(f.str("req"))).take(4)), listOf(q.req, q.host, q.code))
+        assertNull(VaultQuestion.of(f.str("ask"), vaultId, kid("service"), now), "it is no request of a chat")
+        assertNull(BrowserAsk.form(v.obj("release").str("ask"), vaultId, kid("service"), now), "nor is one a form")
+        assertNull(BrowserAsk.form(f.str("ask"), vaultId, kid("service"), q.until))
+        assertNull(BrowserAsk.form(f.str("ask"), "v_AAAAAAAAAAAAAAAAAAAAAA", kid("service"), now))
+        fun opened(box: Box, req: String = q.req, what: String = "fill") = sealer.openBox("aitrack-vault-release-v1", "$vaultId\n$req\n$what", kid("phone"), box, kid("service"), ecdh(Base64Url.decode(v.obj("keys").obj("request").str("d"))))
+        fun said(plain: ByteArray?) = Json.parseToJsonElement(plain!!.decodeToString()).jsonObject.let { JsonObject(it - "fill") }
+        val theirs = v.obj("envelopes").all("valid").first { it.str("name") == "a form filled in" }.record("envelope")
+        val body = Json.parseToJsonElement(Base64Url.decode(theirs.payload).decodeToString()).jsonObject.obj("body")
+        assertEquals(f.obj("value"), said(opened(Json.decodeFromJsonElement(body.getValue("box")))))
+        val ours = VaultWriter(sealer, NoKeys).fill(vaultId, q, kid("phone"), f.obj("value").let { Login(it.str("account"), it.str("secret"), it.str("code")) })
+        assertEquals(f.obj("value"), said(opened(ours)))
+        assertEquals(0, opened(ours)!!.size % 256)
+        assertNull(opened(ours, vaultHash("another form")))
+        assertNull(opened(ours, what = "save"))
+
+        val o = v.obj("offer")
+        val box: Box = Json.decodeFromJsonElement(o.getValue("box"))
+        val offer = assertNotNull(BrowserAsk.offer(o.str("offer"), box, vaultId, kid("service"), now))
+        assertEquals(o.str("req") to "shop.example.com", offer.req to offer.host)
+        assertNull(BrowserAsk.offer(f.str("ask"), box, vaultId, kid("service"), now))
+        assertNull(BrowserAsk.form(o.str("offer"), vaultId, kid("service"), now))
+        val open = opens("phone")
+        assertEquals(o.obj("value"), VaultReader(sealer).offer(vaultId, offer, kid("phone"), open)?.json())
+        assertNull(VaultReader(sealer).offer("v_AAAAAAAAAAAAAAAAAAAAAA", offer, kid("phone"), open))
+        assertNull(VaultReader(sealer).offer(vaultId, offer.copy(req = f.str("req")), kid("phone"), open))
+    }
 }

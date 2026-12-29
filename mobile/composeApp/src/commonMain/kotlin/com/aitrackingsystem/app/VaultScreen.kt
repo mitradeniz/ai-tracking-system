@@ -155,8 +155,8 @@ private fun Vaulted.Body(settings: () -> Unit) {
     val fresh = v.fresh
     val found = v.found
     val entry = v.items.find { it.item == pages.item }
-    // What a chat asks for stands on the list, and before the vault is unlocked. Whoever is elsewhere is told, and stays there.
-    if (v.asks.isNotEmpty() && v.open && fresh == null && found == null && pages.page != VaultPages.Page.List && pages.page != VaultPages.Page.Kit) Panel(edge = Look.current.colors.warn) {
+    // What a chat or the browser asks for stands on the list, and before the vault is unlocked. Whoever is elsewhere is told, and stays there.
+    if (v.wanted.isNotEmpty() && v.open && fresh == null && found == null && pages.page != VaultPages.Page.List && pages.page != VaultPages.Page.Kit) Panel(edge = Look.current.colors.warn) {
         Text(stringResource(Res.string.vault_asks_wait), color = Look.current.colors.strong)
         LineButton(stringResource(Res.string.vault_asks_open), Modifier.fillMaxWidth()) { model.hideShown(); pages.page = VaultPages.Page.List }
     }
@@ -648,7 +648,7 @@ private fun Vaulted.Member(p: VaultPhone) = Column(verticalArrangement = Arrange
 fun VaultNotice(model: VaultModel, open: () -> Unit) {
     val v by model.view.collectAsState()
     // No word of what it is about: that stands in the vault, whose page no picture shows.
-    if (v.asks.isNotEmpty()) Panel(edge = Look.current.colors.warn) {
+    if (v.wanted.isNotEmpty()) Panel(edge = Look.current.colors.warn) {
         Text(stringResource(Res.string.vault_asks_wait), color = Look.current.colors.strong)
         LineButton(stringResource(Res.string.vault_asks_open), Modifier.fillMaxWidth(), onClick = open)
     }

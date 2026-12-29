@@ -69,7 +69,7 @@ fun HomeScreen(state: UiState, desk: Desk, ask: @Composable () -> Unit = {}) {
         }
         val ring = state.ring()
         val you = ring.count { it == RingPart.You }
-        val (title, line) = headline(state, ring, you, requests.size + (desk.phone.vault?.view?.collectAsState()?.value?.asks?.size ?: 0))
+        val (title, line) = headline(state, ring, you, requests.size + (desk.phone.vault?.view?.collectAsState()?.value?.wanted?.size ?: 0))
         // It says the headline and not the ring's own words: those would say that nothing waits when that is not known.
         Box(Modifier.fillMaxWidth(), Alignment.Center) {
             Eye(

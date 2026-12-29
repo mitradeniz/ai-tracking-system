@@ -55,7 +55,7 @@ sealed interface Confirm {
      * What the vault does with one of the keys that ask (docs/cloud/vault.md). "title": of the one item it is about; "count": how many
      * items, when they are several, or how many requests; "names": the phones that go. "where": method and address of a request.
      */
-    data class Vault(val step: VaultStep, val title: String? = null, val count: Int = 0, val names: List<String> = emptyList(), val where: String? = null) : Confirm
+    data class Vault(val step: VaultStep, val title: String? = null, val count: Int = 0, val names: List<String> = emptyList(), val where: String? = null, val code: String? = null) : Confirm
 
     /** The key takes itself out, and with it the devices it let in. */
     data class TurnOff(val along: List<DeviceView> = emptyList()) : Confirm
@@ -100,6 +100,12 @@ enum class VaultStep {
 
     /** Lets the secret of one item go for one request of a chat. */
     Approve,
+
+    /** Opens one password for a form in the Mac's browser and signs that; before it, the secret that makes the one-time code, for the code of the moment. */
+    FillBrowser, FillCode,
+
+    /** Opens a new password that the browser offers. */
+    OpenOffer,
 
     /** The service may take requests again. */
     ServiceOn,
