@@ -2,6 +2,7 @@
 
 Newest first. Plan and decisions: docs/cloud/README.md; the person's plan notes are outside the repo.
 
+- **A chat's question has only its real options on the card, and each can be picked** (ATS-88-F1; [how](../agent-runners.md)): the menu is read from the window's drawn screen, with recordings of Claude Code 2.1.358 as test data. Tried with the example project in a real window.
 - **A chat's Terminal window says first which project and task it is on** (ATS-88; [how](../agent-runners.md)): the relay puts it in the place of Claude Code's own title, on the way to the window only. Tried with the example project, real windows and Claude Code 2.1.358.
 - **The desktop says when a chat waits for the vault, and how the service is** (ATS-86; `packages/core/src/watch.ts`: `waitsForVault`, `packages/ui/src/model.ts`: `vaultState`): a kind of *watching* and no new state or `waiting` kind, so other computers and older phones go on as before. It cannot approve.
 - **The try of the chats' own macOS user on a real Mac is put off** (ATS-84-F2; [what was not tried](../chats-user.md#state)): the owner does not want sign-ins and folders to hold up the projects now. The setup was not run, only its `--dry-run`. No real secret goes into the vault before that try has passed.
