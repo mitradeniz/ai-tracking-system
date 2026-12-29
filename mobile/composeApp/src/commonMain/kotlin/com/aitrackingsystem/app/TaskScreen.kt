@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
@@ -53,6 +54,13 @@ fun TaskScreen(view: ProjectView, task: BoardTask, state: UiState, desk: Desk) =
     }
     val asks = board?.waiting.orEmpty().filter { it.task == task.id }
     for (w in asks) WaitingPanel(view, w, task, state, desk)
+    task.withPerson?.let { w ->
+        val who = board?.chat(w.agent) ?: w.agent
+        Fact(stringResource(Res.string.with_you), *listOfNotNull(stringResource(if (w.kept) Res.string.with_you_kept else Res.string.with_you_text, who), w.since?.let { stringResource(Res.string.with_you_since, clockText(it)) }).toTypedArray())
+    }
+    task.watching?.takeIf { it.still(LocalNow.current) }?.let { w ->
+        Fact(stringResource(Res.string.watch_title), w.what ?: stringResource(Res.string.watch_unsaid), w.until?.let { stringResource(Res.string.watch_until, clockText(it)) } ?: stringResource(Res.string.watch_open))
+    }
     task.later?.let { l -> epochMs(l.at)?.let { Fact(stringResource(Res.string.task_held), listOfNotNull(clockText(it), l.note).joinToString("\n")) } }
     // A question says it already.
     if (task.reason != null && asks.none { it.question == task.reason }) Heard(stringResource(Res.string.task_reason)) { Reasoned(task.reason!!) }
@@ -106,6 +114,17 @@ fun reasonWords(text: String): Pair<StringResource?, List<Any>> = when (val r = 
     Reason.YourReply -> Res.string.reason_reply to emptyList()
     is Reason.Limit -> Res.string.reason_limit to listOf(r.cli, clockText(r.until))
     is Reason.Own -> null to emptyList()
+}
+
+/** On a task's card and its line in the list: that it is with the person, and what its chat waits for while that counts. Nothing for all others. */
+@Composable
+fun TaskMarks(t: BoardTask) {
+    if (t.withPerson != null) Text(stringResource(Res.string.with_you), color = Look.current.colors.strong, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    t.watching?.takeIf { it.still(LocalNow.current) }?.let { w ->
+        val what = w.what ?: stringResource(Res.string.watch_unsaid)
+        // The time first: a long text is cut at its end.
+        Text(w.until?.let { stringResource(Res.string.watch_short_until, what, clockText(it)) } ?: stringResource(Res.string.watch_short, what), color = Look.current.colors.soft, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 /** Why a ready task waits for another computer. "short": for the task's line in the list. */

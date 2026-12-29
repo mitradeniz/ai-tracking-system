@@ -77,6 +77,10 @@ data class BoardTask(
     val computer: String? = null,
     /** Why it is ready and waits for another computer, one for each. Empty: it does not, or this computer cannot say so. */
     @Transient val away: List<AwayWait> = emptyList(),
+    /** The person works on it with its chat themselves. Null: they do not, or this computer does not say. */
+    @Transient val withPerson: WithPerson? = null,
+    /** What its chat waits for. To be shown only while it counts: see "still". */
+    @Transient val watching: Watching? = null,
     /** The commands that do something for it now. Null: a computer from before they were told, which writes no "waiting" either. */
     val can: Set<String>? = null,
 ) {
@@ -91,6 +95,15 @@ enum class AwayWhy(val wire: String) {
 
 /** One computer that a ready task waits for. "why" null: a reason this version does not know. "until": epoch ms. */
 data class AwayWait(val why: AwayWhy?, val name: String? = null, val until: Long? = null)
+
+/** The manager leaves the task to the person. "since": epoch ms, null when the computer does not know. "kept": until they hand it back, whatever becomes of it. */
+data class WithPerson(val agent: String, val since: Long? = null, val kept: Boolean = false)
+
+/** The chat waits for something it started (CI, a deploy) and goes on by itself. "what" null: it did not say. "until": epoch ms, at the latest. */
+data class Watching(val what: String?, val until: Long? = null) {
+    /** Once the time is over nobody here knows whether it still waits. */
+    fun still(now: Long): Boolean = until == null || until > now
+}
 
 /** Held back until a time. */
 @Serializable
@@ -183,7 +196,24 @@ private fun readTask(e: JsonElement): BoardTask? {
     val t = json.decodeFromJsonElement<BoardTask>(e)
     if (!taskId.matches(t.id) || (t.at != null && epochMs(t.at) == null) || (t.later != null && epochMs(t.later.at) == null)) return null
     // Read on its own: one that cannot be read does not take the task with it.
-    return t.copy(can = t.can?.intersect(TASK_ACTIONS), reason = seen(t.reason), away = readable((e as JsonObject)["away"], ::readAway).orEmpty())
+    val o = e as JsonObject
+    return t.copy(can = t.can?.intersect(TASK_ACTIONS), reason = seen(t.reason), away = readable(o["away"], ::readAway).orEmpty(), withPerson = readWithPerson(o["withPerson"]), watching = readWatching(o["watching"]))
+}
+
+private fun readWithPerson(e: JsonElement?): WithPerson? {
+    val o = e as? JsonObject ?: return null
+    val since = word(o["since"])?.let(::epochMs) ?: return null
+    // The computer writes 1970 when it does not know since when.
+    return WithPerson(seen(word(o["agent"])) ?: return null, since.takeIf { it > 0 }, (o["kept"] as? JsonPrimitive)?.let { !it.isString && it.content == "true" } == true)
+}
+
+/** What the computer writes when the chat did not say what it waits for (watchOf in packages/server/src/cloud/board.ts). */
+private const val UNSAID = "what it started"
+
+private fun readWatching(e: JsonElement?): Watching? {
+    val o = e as? JsonObject ?: return null
+    val what = seen(word(o["what"])) ?: return null
+    return Watching(what.takeIf { it != UNSAID }, word(o["until"])?.let(::epochMs))
 }
 
 private fun readAway(e: JsonElement): AwayWait? {
