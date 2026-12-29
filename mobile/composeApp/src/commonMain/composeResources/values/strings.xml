@@ -452,6 +452,16 @@
     <string name="set_remove_yes">Yes, remove it</string>
     <string name="set_remove_untold">The hub could not be told, so nothing was removed. You can delete it on this phone only; then remove it on your computer too: Settings → Cloud.</string>
     <string name="set_remove_here">Delete on this phone only</string>
+    <string name="loss_copy">The vault goes from this phone too, with its keys. To get it back you need its recovery page and the words. Without them, and without another phone in it, nobody can open it again.</string>
+    <string name="loss_key">Without this key the vault on this phone does not open any more. To get it back you need its recovery page and the words. Without them, and without another phone in it, nobody can open it again.</string>
+    <string name="loss_untried">Its newest recovery page was not tried yet, and older pages open nothing any more. If you do not have that page, the keys on this phone may be the only ones.</string>
+    <string name="loss_untried_try">Try it first, or make a new one.</string>
+    <string name="loss_only">A recovery of the vault on this phone was not finished. The keys on this phone may be the only ones: if they go now, maybe nobody can open the vault again, not even with the page.</string>
+    <string name="loss_only_finish">Finish the recovery first, with the same page and the same words.</string>
+    <string name="loss_only_refused">The hub does not take this phone any more, so this cannot be put right here. Delete nothing before the page and the words opened the vault on another phone.</string>
+    <string name="loss_waits">Changes that the hub does not have yet are lost: %1$d.</string>
+    <string name="loss_finish">Finish the recovery</string>
+    <string name="loss_known">I know that nobody may be able to open the vault again.</string>
     <!-- What the app tells the person -->
     <string name="say_https">The hub's address must start with https://</string>
     <string name="say_not_a_code">That is not a code. Type the 16 characters your computer shows under Settings → Cloud.</string>

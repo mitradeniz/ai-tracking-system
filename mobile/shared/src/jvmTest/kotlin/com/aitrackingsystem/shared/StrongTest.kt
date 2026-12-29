@@ -1176,6 +1176,45 @@ class StrongTest {
         assertEquals(Say.NotConfirmed, app.wait("told") { it.notice != null }.notice!!.say)
     }
 
+    /** What the hub says takes nothing of the vault off the phone; only the person does. */
+    @Test
+    fun aPhoneThatTheHubTookOutKeepsItsVaultUntilThePersonRemovesIt() = runBlocking {
+        val kept = ConcurrentHashMap(mapOf("note" to "{}"))
+        val files = object : VaultFiles {
+            override fun read(name: String) = kept[name]
+            override fun write(name: String, text: String) { kept[name] = text }
+            override fun add(name: String, line: String) { kept.merge(name, line + "\n") { a, b -> a + b } }
+            override fun delete(name: String) { kept.remove(name) }
+            override fun names() = kept.keys.toList()
+            override fun clear() = kept.clear()
+        }
+        val keys = object : VaultKeys {
+            @Volatile var pair: KeyPair? = pair()
+            override val soft = false
+            override fun able() = VaultAble.Ready
+            override fun openX963() = pair?.let { x963Of(it.public as ECPublicKey) }
+            override fun releaseX963() = openX963()
+            override fun make() { pair = pair() }
+            override suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray = throw KeyGone()
+            override suspend fun release(peerX963: ByteArray, what: Confirm, payload: (ByteArray) -> ByteArray): ByteArray = throw KeyGone()
+            override fun forget() { pair = null }
+        }
+        withKey().close()
+        fun again() = AppModel(phone, phone, prefs, hub, patience = 5_000, person = finger, vaultKeys = keys, vaultFiles = files).also { models += it }
+        val out = hub.devices.getValue(EnvelopeSigner(phone, phone).kid)
+        out.state = "revoked"
+        val app = again()
+        app.wait("refused") { it.away == Away.Refused }
+        // Keys without a vault are of a recovery that was not finished.
+        withTimeout(5_000) { app.vault!!.view.first { it.unsure } }
+        assertEquals(UiState.Stage.Ready, app.state.value.stage)
+        assertNotNull(keys.pair)
+        assertEquals(setOf("note"), kept.keys.toSet())
+        assertTrue(app.leave(hereOnly = false))
+        assertNull(keys.pair)
+        assertTrue(kept.isEmpty())
+    }
+
     @Test
     fun turnsOffAndLeavesWithBothKeys() = runBlocking {
         val app = withKey()

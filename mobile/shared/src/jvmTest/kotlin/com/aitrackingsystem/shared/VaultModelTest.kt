@@ -987,6 +987,42 @@ class VaultModelTest {
         b.opensWith(kit)
     }
 
+    /** What the settings have to say before the pairing goes: these keys were the only ones. */
+    @Test
+    fun withThePairingTheOnlyKeysOfAnUnfinishedRecoveryGo() = runBlocking {
+        val (b, kit) = lost()
+        // As AppModel.leave does it.
+        b.model.close(forget = true)
+        assertNull(b.keys.openX963())
+        assertEquals(emptyMap(), b.files.map.toMap())
+        val c = TestPhone()
+        val opened = c.model.openKit(kit.text, kit.words)
+        assertFalse(opened && c.model.recover(emptySet()), "${c.view}")
+        assertEquals(Say.VaultOldKit, c.view.problem)
+    }
+
+    /** What is not there any more cannot be lost: a new finger ended the keys. */
+    @Test
+    fun withoutItsKeysARecoveryIsNotCalledUnfinished() = runBlocking {
+        val (b, _) = lost()
+        assertTrue(b.view.unsure)
+        b.keys.forget()
+        b.restart()
+        withTimeout(5_000) { b.model.view.first { it.stage != VaultView.Stage.Loading } }
+        assertFalse(b.view.unsure)
+    }
+
+    /** The key that signs is the other half: with a new one the same page helps no more. */
+    @Test
+    fun withoutItsSigningKeyAnUnfinishedRecoveryIsLostToo() = runBlocking {
+        val (b, kit) = lost()
+        b.member = Crypto.looseKey()
+        b.restart()
+        val opened = b.model.openKit(kit.text, kit.words)
+        assertFalse(opened && b.model.recover(emptySet()), "${b.view}")
+        assertEquals(Say.VaultOldKit, b.view.problem)
+    }
+
     /** A page of another vault makes keys too. */
     @Test
     fun aRecoveryOfAnotherVaultDoesNotTakeThemEither() = runBlocking {

@@ -441,6 +441,16 @@
     <string name="set_remove_yes">Evet, kaldır</string>
     <string name="set_remove_untold">Hub'a haber verilemedi, hiçbir şey kaldırılmadı. İstersen yalnız bu telefondan sil; sonra bilgisayarında da Ayarlar → Bulut'tan kaldır.</string>
     <string name="set_remove_here">Yalnız bu telefondan sil</string>
+    <string name="loss_copy">Kasa da anahtarlarıyla birlikte bu telefondan silinir. Geri almak için kurtarma sayfası ve kelimeler gerekir. Bunlar yoksa ve kasada başka telefon da yoksa onu bir daha kimse açamaz.</string>
+    <string name="loss_key">Bu anahtar olmadan bu telefondaki kasa artık açılmaz. Geri almak için kurtarma sayfası ve kelimeler gerekir. Bunlar yoksa ve kasada başka telefon da yoksa onu bir daha kimse açamaz.</string>
+    <string name="loss_untried">En yeni kurtarma sayfası henüz denenmedi, eski sayfalar da artık hiçbir şeyi açmaz. O sayfa sende yoksa bu telefondaki anahtarlar tek anahtarlar olabilir.</string>
+    <string name="loss_untried_try">Önce onu dene ya da yeni bir sayfa yap.</string>
+    <string name="loss_only">Bu telefonda kasanın kurtarması yarım kaldı. Bu telefondaki anahtarlar tek anahtarlar olabilir: şimdi silinirse kasayı bir daha kimse açamayabilir, kurtarma sayfasıyla bile.</string>
+    <string name="loss_only_finish">Önce aynı sayfa ve aynı kelimelerle kurtarmayı bitir.</string>
+    <string name="loss_only_refused">Hub bu telefonu artık kabul etmiyor, bu yüzden bu iş burada düzeltilemez. Sayfa ve kelimeler kasayı başka bir telefonda açmadan hiçbir şeyi silme.</string>
+    <string name="loss_waits">Hub'a henüz gitmemiş değişiklikler kaybolur: %1$d.</string>
+    <string name="loss_finish">Kurtarmayı bitir</string>
+    <string name="loss_known">Kasayı bir daha kimsenin açamayabileceğini biliyorum.</string>
     <string name="say_https">Hub adresi https:// ile başlamalı.</string>
     <string name="say_not_a_code">Bu bir kod değil. Bilgisayarının Ayarlar → Bulut'ta gösterdiği 16 karakteri yaz.</string>
     <string name="say_own_code">Bu, telefonun kendi kodu. Bilgisayarındakini yaz.</string>
