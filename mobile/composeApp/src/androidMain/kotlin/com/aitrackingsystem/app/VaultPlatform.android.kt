@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import com.aitrackingsystem.shared.CSV_BYTES
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -62,6 +63,7 @@ private class Picking {
     var text: String? = null
     var done: (Boolean) -> Unit = {}
     var read: (String?) -> Unit = {}
+    var table: (ByteArray?) -> Unit = {}
 }
 
 /** Longer is no page of a kit. */
@@ -90,8 +92,15 @@ actual fun rememberKitFiles(): KitFiles {
             })
         }
     }
-    return remember(save, open) {
-        KitFiles({ name, text, done -> now.text = text; now.done = done; save.launch(name) }, { read -> now.read = read; open.launch(arrayOf("text/plain", "application/octet-stream")) })
+    val table = rememberLauncherForActivityResult(OpenDocument()) { uri: Uri? ->
+        if (uri != null) off { now.table(withContext(Dispatchers.IO) { runCatching { context.contentResolver.openInputStream(uri)!!.use { it.readNBytes(CSV_BYTES + 1) } }.getOrNull() }) }
+    }
+    return remember(save, open, table) {
+        KitFiles({ name, text, done -> now.text = text; now.done = done; save.launch(name) }, { read -> now.read = read; open.launch(arrayOf("text/plain", "application/octet-stream")) }) { read ->
+            now.table = read
+            // Whatever a file browser takes such a table for.
+            table.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "application/octet-stream"))
+        }
     }
 }
 

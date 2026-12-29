@@ -68,13 +68,14 @@ import com.aitrackingsystem.shared.VaultShown
 import com.aitrackingsystem.shared.VaultSide
 import com.aitrackingsystem.shared.VaultView
 import com.aitrackingsystem.shared.nowMillis
+import com.aitrackingsystem.shared.packageIn
 import com.aitrackingsystem.shared.search
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 
 /** What the parts of the vault's screen share. "nameOf": what a phone is called, by its id. */
-internal class Vaulted(val model: VaultModel, val v: VaultView, val pages: VaultPages, val nameOf: @Composable (String) -> String, val copy: (String) -> Unit, val files: KitFiles, val start: (suspend () -> Unit) -> Unit)
+internal class Vaulted(val model: VaultModel, val v: VaultView, val pages: VaultPages, val nameOf: @Composable (String) -> String, val copy: (String) -> Unit, val files: KitFiles, val filler: Filler?, val start: (suspend () -> Unit) -> Unit)
 
 /** The person is here: the vault stays open, and what they have begun stays. */
 internal fun Vaulted.touched() {
@@ -87,7 +88,7 @@ internal fun Vaulted.touched() {
  * in what the system saves of the app (no rememberSaveable here).
  */
 @Composable
-fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: () -> Unit, back: () -> Unit) {
+fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: () -> Unit, filler: Filler? = rememberFiller(), back: () -> Unit) {
     Unpictured()
     val v by model.view.collectAsState()
     val scope = rememberCoroutineScope()
@@ -95,18 +96,18 @@ fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: 
     val nameOf = @Composable { kid: String ->
         if (v.phones.any { it.kid == kid && it.own }) stringResource(Res.string.vault_here) else state.devices.find { it.kid == kid && it.known }?.name ?: stringResource(Res.string.vault_a_phone)
     }
-    val x = Vaulted(model, v, pages, nameOf, rememberSecretCopy(), rememberKitFiles()) { work ->
+    val x = Vaulted(model, v, pages, nameOf, rememberSecretCopy(), rememberKitFiles(), filler) { work ->
         // What it says next is not to stand behind the keyboard.
         focus.clearFocus()
         scope.launch { work() }
     }
     var pictured by remember { mutableStateOf(false) }
     val watched = watchedScreen {
-        pictured = v.shown != null || v.fresh != null || pages.form != null || pages.kitWords.isNotEmpty()
+        pictured = v.shown != null || v.fresh != null || pages.form != null || pages.take != null || pages.kitWords.isNotEmpty()
         model.hideShown()
     }
     LaunchedEffect(model) { model.look() }
-    LaunchedEffect(v.open) { if (!v.open) pages.typed = "" }
+    LaunchedEffect(v.open) { if (!v.open) pages.locked() }
     fun up() {
         model.dismissProblem()
         model.hideShown()
@@ -116,6 +117,7 @@ fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: 
             pages.page == VaultPages.Page.Kit -> { pages.forgetKit(); pages.page = if (v.open && v.stage != VaultView.Stage.Out) VaultPages.Page.About else VaultPages.Page.List }
             pages.page == VaultPages.Page.Rules -> { pages.rules = null; pages.page = if (pages.item == null) VaultPages.Page.List else VaultPages.Page.Item }
             pages.page == VaultPages.Page.Form -> { pages.form = null; pages.page = if (pages.item == null) VaultPages.Page.List else VaultPages.Page.Item }
+            pages.page == VaultPages.Page.Take -> { pages.taken = null; pages.forgetTake(); pages.page = VaultPages.Page.List }
             else -> { pages.item = null; pages.page = VaultPages.Page.List }
         }
     }
@@ -123,7 +125,7 @@ fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: 
     // Every touch keeps it open for a while longer.
     Box(Modifier.fillMaxSize().pointerInput(model, pages) { awaitPointerEventScope { while (true) { awaitPointerEvent(PointerEventPass.Initial); x.touched() } } }) {
         // Each page from its top. Choosing a file locks the vault: what is asked for then stays as it was.
-        val steady = v.fresh != null || v.found != null || pages.page == VaultPages.Page.Kit
+        val steady = v.fresh != null || v.found != null || pages.page == VaultPages.Page.Kit || pages.page == VaultPages.Page.Take
         key(pages.page, v.fresh != null, v.found != null && v.fresh == null, steady || v.open) {
             val at = rememberScrollState()
             // It stands at the top, and the button that was pressed may be far below.
@@ -168,9 +170,12 @@ private fun Vaulted.Body(settings: () -> Unit) {
         v.stage == VaultView.Stage.Setup && (v.count == 0 || pages.page == VaultPages.Page.Kit) -> TryFirst()
         // Also while it is locked: choosing the file locks it, and trying the page asks for the finger by itself.
         pages.page == VaultPages.Page.Kit -> TryKit(Res.string.vault_try_again_text)
+        // As above: what was picked waits there.
+        pages.page == VaultPages.Page.Take -> Take()
         !v.open -> Locked()
         pages.page == VaultPages.Page.About -> About()
         pages.page == VaultPages.Page.Chats -> Chats()
+        pages.page == VaultPages.Page.Fills -> Fills()
         pages.page == VaultPages.Page.Rules && pages.rules != null -> Rules(pages.rules!!)
         pages.page == VaultPages.Page.Form && pages.form != null -> Form(pages.form!!)
         pages.page == VaultPages.Page.Item && entry != null -> Item(entry)
@@ -389,6 +394,8 @@ private fun Vaulted.All() {
         }
     }
     if (v.toChange.isNotEmpty()) ToChange()
+    LineButton(stringResource(Res.string.fill), Modifier.fillMaxWidth()) { model.dismissProblem(); pages.page = VaultPages.Page.Fills }
+    LineButton(stringResource(Res.string.vault_take), Modifier.fillMaxWidth(), v.writes) { model.dismissProblem(); pages.page = VaultPages.Page.Take }
     LineButton(stringResource(Res.string.vault_chats), Modifier.fillMaxWidth()) { model.dismissProblem(); pages.page = VaultPages.Page.Chats }
     LineButton(stringResource(Res.string.vault_about), Modifier.fillMaxWidth()) { pages.page = VaultPages.Page.About }
 }
@@ -461,9 +468,11 @@ private fun Vaulted.Item(e: VaultEntry) {
 
 @Composable
 private fun Vaulted.Side(e: VaultEntry, s: VaultSide) {
-    if (s.text.account.isNotEmpty() || s.text.sites.isNotEmpty() || s.text.tags.isNotEmpty()) Panel {
+    if (s.text.account.isNotEmpty() || s.text.sites.isNotEmpty() || s.text.apps.isNotEmpty() || s.text.tags.isNotEmpty()) Panel {
         Fact(Res.string.vault_account, s.text.account)
+        if (s.text.account.isNotEmpty()) PlainButton(stringResource(Res.string.vault_copy_account)) { copy(s.text.account); touched() }
         Fact(Res.string.vault_sites, s.text.sites.joinToString("\n"))
+        Fact(Res.string.vault_apps, s.text.apps.joinToString("\n", transform = ::packageIn))
         Fact(Res.string.vault_tags, s.text.tags.joinToString(", "))
     }
     for ((kind, part) in s.parts) Panel {
@@ -537,6 +546,7 @@ private fun Vaulted.Form(f: VaultForm) {
     Field(f.title, { typed { f.title = it } }, stringResource(Res.string.vault_title), Modifier.fillMaxWidth(), stringResource(Res.string.vault_title_hint), keys = PRIVATE)
     Field(f.account, { typed { f.account = it } }, stringResource(Res.string.vault_account), Modifier.fillMaxWidth(), keys = PRIVATE)
     Field(f.sites, { typed { f.sites = it } }, stringResource(Res.string.vault_sites), Modifier.fillMaxWidth(), stringResource(Res.string.vault_sites_hint), keys = PRIVATE)
+    AppsOf(f)
     for (kind in SecretKind.entries) Part(f, kind)
     if (f.will(SecretKind.Password) && f.will(SecretKind.Code)) Warn(stringResource(Res.string.vault_one_factor))
     Field(f.tags, { typed { f.tags = it } }, stringResource(Res.string.vault_tags), Modifier.fillMaxWidth(), stringResource(Res.string.vault_tags_hint), keys = PRIVATE)

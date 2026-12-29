@@ -201,6 +201,9 @@ enum class Say {
     /** More than an item holds. */
     VaultTooLong,
 
+    /** More items than a vault holds. */
+    VaultNoRoom,
+
     /** What was opened is no recovery kit; or the words do not open it. */
     VaultNoKit, VaultWrongWords,
 

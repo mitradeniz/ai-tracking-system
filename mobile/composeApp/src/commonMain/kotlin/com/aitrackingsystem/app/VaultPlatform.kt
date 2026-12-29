@@ -8,12 +8,17 @@ expect fun rememberSecretCopy(): (String) -> Unit
 
 internal const val CLIP_MS = 30_000L
 
-/** Where the person keeps the page of the recovery kit: they pick the place, the app never does. */
+/** The files of the person that the vault writes or reads: the page of the recovery kit, and a table of passwords. They pick the place, the app never does. */
 class KitFiles(
     /** Asks where to, and writes it there. "done": whether it was. */
     val save: (name: String, text: String, done: (Boolean) -> Unit) -> Unit,
     /** Asks which one, and reads it. Null: none was picked, or it could not be read. */
     val open: (read: (String?) -> Unit) -> Unit,
+    /**
+     * Asks for the file of another password manager and reads it where it is, without making a copy. Not called when none was picked;
+     * null: it could not be read. At most one byte more than CSV_BYTES.
+     */
+    val table: (read: (ByteArray?) -> Unit) -> Unit,
 )
 
 @Composable

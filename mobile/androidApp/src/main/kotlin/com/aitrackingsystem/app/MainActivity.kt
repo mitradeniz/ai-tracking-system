@@ -86,6 +86,8 @@ class TrackerApp : Application() {
     fun show(on: Boolean) {
         visible = on
         model.foreground(on)
+        // The screen, which would do it, is not drawn any more.
+        if (!on) drafts.vault.locked()
     }
 
     /** "action": what the system just told about the screen. */

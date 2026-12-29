@@ -1342,4 +1342,96 @@ class VaultModelTest {
         assertTrue(b.model.choose(both.item, both.sides.single { it.text.chats != null }.ver, both = true), "${b.view}")
         assertTrue(b.view.items.none { x -> x.sides.any { it.open || it.text.chats != null } })
     }
+
+    @Test
+    fun aFilesItemsGoInWithOneQuestionForAHundred() = runBlocking {
+        val a = TestPhone()
+        val kit = a.begin()
+        a.add("Was here")
+        val before = a.view.count
+        fun drafts(n: Int, note: String = "") = (1..n).map { CsvLine("Item $it", "me", listOf("https://s$it.example.com"), password = "made-up-$it", note = note).draft() }
+        assertEquals(listOf(VaultStep.TakeIn, VaultStep.TakeIn), a.took { assertEquals(TakenIn(130, emptyList()), a.model.takeIn(drafts(130))) })
+        assertEquals(listOf<Int?>(100, 30), a.asked.map { it.count })
+        a.until("sent") { it.count == before + 130 && it.waiting == 0 }
+        assertEquals("made-up-77", a.secret("Item 77").secret)
+        assertTrue(a.view.items.none { it.sides.single().open })
+        // The other phone opens them too, and nothing of them is in clear at the hub or on the disk.
+        val (b, _) = recovered(kit)
+        assertEquals("made-up-130", b.secret("Item 130").secret)
+        assertTrue(a.files.map.values.none { "made-up-7" in it || "s77.example" in it })
+
+        // One that is too long is named and left out. The rest is in.
+        val long = drafts(1).single().let { d -> d.copy(title = "Long", secrets = d.secrets + (SecretKind.Note to VaultSecret("x".repeat(40_000)))) }
+        assertEquals(TakenIn(1, listOf("Long")), a.model.takeIn(listOf(long, drafts(1).single().copy(title = "Short"))))
+        // More than the hub takes: none of them, and nobody is asked.
+        assertEquals(emptyList(), a.took { assertEquals(0, a.model.takeIn(drafts(900)).taken) })
+        assertEquals(Say.VaultNoRoom, a.view.problem)
+    }
+
+    @Test
+    fun whatWasSignedBeforeANoStays() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        val before = a.view.count
+        val drafts = (1..150).map { CsvLine("Item $it", password = "made-up-$it").draft() }
+        var n = 0
+        a.answer = { if (it.step == VaultStep.TakeIn && ++n == 2) throw NoticeException(Say.NotConfirmed) }
+        // One too long among those that were declined is not done with either.
+        val long = drafts[120].copy(secrets = mapOf(SecretKind.Note to VaultSecret("x".repeat(40_000))))
+        assertEquals(TakenIn(100, emptyList()), a.model.takeIn(drafts.take(120) + long + drafts.drop(121)))
+        assertEquals(Say.NotConfirmed, a.view.problem)
+        assertEquals(before + 100, a.view.count)
+        // Locked while the person is asked: nothing is taken in after it.
+        a.answer = { if (it.step == VaultStep.TakeIn) throw NoticeException(Say.NotConfirmed) }
+        a.model.lock()
+        assertEquals(0, a.model.takeIn(drafts.takeLast(50)).taken)
+        assertEquals(before + 100, a.view.count)
+    }
+
+    @Test
+    fun aPasswordIsFilledInOnlyAtItsPlaceAndAfterAYes() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        val e = a.add("Shop")
+        val here = FillPlace.Site("shop.example.com", "com.android.chrome")
+        val ver = e.sides.single().ver
+        a.model.lock()
+        // Opened, and once more for the one password. It is in no view.
+        assertEquals(listOf(VaultStep.Unlock, VaultStep.Fill), a.took { a.model.fill(e.item, ver, here, true)!!.let { assertEquals("me@example.com" to SECRET, it.account to it.password) } })
+        assertEquals("shop.example.com", a.asked.last().where)
+        assertNull(a.view.shown)
+        assertFalse(SECRET in a.view.toString())
+        assertEquals(emptyList(), a.took { assertNull(a.model.fill(e.item, ver, here, false)!!.password) })
+        // The engine itself looks at the place, whatever the screen offered: nobody is asked.
+        for (no in listOf(FillPlace.Site("www.shop.example.com", here.app), FillPlace.App("com.example.shop", emptySet()))) {
+            assertEquals(emptyList(), a.took { assertNull(a.model.fill(e.item, ver, no, true)) })
+            assertEquals(Say.VaultChanged, a.view.problem)
+        }
+        // A no, a lock while the person is asked, and a version that does not count any more.
+        a.answer = { if (it.step == VaultStep.Fill) throw NoticeException(Say.NotConfirmed) }
+        assertNull(a.model.fill(e.item, ver, here, true))
+        a.answer = { if (it.step == VaultStep.Fill) a.model.lock() }
+        assertNull(a.model.fill(e.item, ver, here, true))
+        assertEquals(Say.VaultLocked, a.view.problem)
+        a.answer = {}
+        assertTrue(a.model.unlock())
+        assertTrue(a.change(a.entry("Shop"), title = "Shop 2"))
+        assertNull(a.model.fill(e.item, ver, here, true))
+        // Only what is for it is offered, and never the trial.
+        assertEquals(listOf("Shop 2"), a.view.items.isFor(here, true).map { it.text.title })
+    }
+
+    @Test
+    fun appsOfAnItemStayUnlessTheyAreChanged() = runBlocking {
+        val a = TestPhone()
+        a.begin()
+        val app = "android://${"A".repeat(85)}Q@com.example.shop"
+        assertTrue(a.model.save(VaultDraft(null, null, "Shop", "me", emptyList(), emptyList(), mapOf(SecretKind.Password to VaultSecret(SECRET)), listOf(app))))
+        assertTrue(a.change(a.entry("Shop"), title = "Shop 2"))
+        assertEquals(listOf(app), a.entry("Shop 2").text.apps)
+        val e = a.entry("Shop 2")
+        assertEquals(SECRET, a.model.fill(e.item, e.sides.single().ver, FillPlace.App("com.example.shop", setOf(app)), true)?.password)
+        assertTrue(a.model.save(VaultDraft(e.item, e.sides.single().ver, "Shop 2", "me", emptyList(), emptyList(), emptyMap(), emptyList())))
+        assertEquals(emptyList(), a.entry("Shop 2").text.apps)
+    }
 }
