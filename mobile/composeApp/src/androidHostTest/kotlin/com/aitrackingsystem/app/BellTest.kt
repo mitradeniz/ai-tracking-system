@@ -290,6 +290,15 @@ class BellTest {
         tell.cancelAndJoin()
     }
 
+    @Test
+    @Config(qualifiers = "tr")
+    fun anAnswerThatWasHeldBackIsToldInTurkish() = runBlocking<Unit> {
+        val tell = CoroutineScope(Dispatchers.Default).launch { bell.vaultHeld(MutableStateFlow(held("a")), { false }, locked, false) }
+        until("told") { "vault-held" in there() }
+        assertEquals(listOf("Kasa bir cevabı kesti", "Onayın bitti. Nedenini ve ne yapacağını görmek için uygulamayı aç."), there().getValue("vault-held").says().distinct())
+        tell.cancelAndJoin()
+    }
+
     /** Nobody is left to hide it when the phone is locked. */
     @Test
     fun anAnswerThatWasHeldBackIsCoveredWithTheOthers() = runBlocking<Unit> {
