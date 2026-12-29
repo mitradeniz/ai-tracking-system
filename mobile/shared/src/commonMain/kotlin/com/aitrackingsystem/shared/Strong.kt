@@ -33,12 +33,13 @@ data class StrongView(val stage: Stage, val able: Biometry, val code: String = "
 
 /**
  * A device the hub lets in. The code is made from its key. Its name and what it is come from this phone's own list, where a
- * device that this phone trusts has signed them. "known" false: it is not in that list, and the hub's word for it is not repeated.
+ * device that this phone trusts has signed them. "known" false: it is not in that list, and the hub's word for it is not repeated,
+ * but that it is a vault's service ("vault"): no device vouches for one, and it is trusted with nothing here.
  * "own": one of this phone's two keys. "along": the devices that go with it when this phone's fingerprint key takes it out, as they
  * were let in through it; the phone itself can be one of them. "stranded": then nobody would be left to let the phone in again.
  */
 data class DeviceView(
-    val kid: String, val name: String, val code: String, val computer: Boolean, val strong: Boolean, val own: Boolean = false, val known: Boolean = true,
+    val kid: String, val name: String, val code: String, val computer: Boolean, val strong: Boolean, val own: Boolean = false, val known: Boolean = true, val vault: Boolean = false,
     val along: List<DeviceView> = emptyList(), val stranded: Boolean = false,
 )
 
@@ -104,6 +105,8 @@ class Strong(
 
     /** A record of the vault: it goes to the hub with the everyday key, so this asks once and opens no session. */
     override suspend fun vaultRecord(typ: String, body: JsonObject, now: Long, what: Confirm): Envelope = signing(what, session = false) { open().first.statement(typ, body, now, what) }
+
+    override suspend fun vaultEnvelope(typ: String, aud: String, body: JsonObject, now: Long, what: Confirm): Envelope = signing(what, session = false) { open().first.envelope(typ, aud, body, now, what) }
 
     /** What it was called when it was made. */
     val name: String? get() = prefs.get(NAME)

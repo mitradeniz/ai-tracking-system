@@ -238,10 +238,10 @@ class Sealer(private val crypto: DeviceCrypto, val kid: String) {
         null
     }
 
-    /** The body of a command envelope: closed for the computer it is for. */
-    fun commandBody(to: String, toEnc: Jwk, project: String, action: String, args: JsonObject): JsonObject {
+    /** The body of a command envelope: closed for the computer it is for. "about": what "project" is the id of; with the vault's service "vault". */
+    fun commandBody(to: String, toEnc: Jwk, project: String, action: String, args: JsonObject, about: String = "project"): JsonObject {
         val command = buildJsonObject {
-            put("project", project)
+            put(about, project)
             put("action", action)
             if (args.isNotEmpty()) put("args", args)
         }

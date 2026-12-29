@@ -99,6 +99,13 @@ private suspend fun vaultWords(what: Confirm.Vault, cancel: String): PersonWords
         VaultStep.NewKit -> Res.string.vault_finger_new_kit to getString(Res.string.vault_finger_new_kit_text)
         VaultStep.TakeOut -> Res.string.vault_finger_take_out to null
         VaultStep.Again -> Res.string.vault_finger_again to getString(Res.string.vault_finger_again_text, what.count)
+        VaultStep.LetIn -> Res.string.vault_finger_let_service to getString(Res.string.vault_finger_let_service_text)
+        VaultStep.ServiceOut -> Res.string.vault_finger_service_out to null
+        // The names of the addresses are plain by the rules of the card.
+        VaultStep.OpenToChats -> Res.string.vault_finger_to_chats to what.where
+        VaultStep.CloseToChats -> Res.string.vault_finger_from_chats to null
+        VaultStep.Approve -> Res.string.vault_finger_approve to getString(Res.string.vault_finger_approve_text, what.where.orEmpty(), what.count)
+        VaultStep.ServiceOn -> Res.string.vault_finger_service_on to null
     }
     val about = (what.title ?: what.names.joinToString(", ").ifEmpty { null })?.let(::seenText)?.replace(Regex("\\s+"), " ")?.let { if (it.length > 28) it.take(27).trimEnd() + "…" else it }
     return PersonWords(getString(title), about, text = text, cancel = cancel, own = true)

@@ -74,10 +74,10 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 
 /** What the parts of the vault's screen share. "nameOf": what a phone is called, by its id. */
-private class Vaulted(val model: VaultModel, val v: VaultView, val pages: VaultPages, val nameOf: @Composable (String) -> String, val copy: (String) -> Unit, val files: KitFiles, val start: (suspend () -> Unit) -> Unit)
+internal class Vaulted(val model: VaultModel, val v: VaultView, val pages: VaultPages, val nameOf: @Composable (String) -> String, val copy: (String) -> Unit, val files: KitFiles, val start: (suspend () -> Unit) -> Unit)
 
 /** The person is here: the vault stays open, and what they have begun stays. */
-private fun Vaulted.touched() {
+internal fun Vaulted.touched() {
     model.touched()
     pages.touched(nowMillis())
 }
@@ -114,6 +114,7 @@ fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: 
             v.found != null -> model.dropKit()
             pages.page == VaultPages.Page.List -> back()
             pages.page == VaultPages.Page.Kit -> { pages.forgetKit(); pages.page = if (v.open && v.stage != VaultView.Stage.Out) VaultPages.Page.About else VaultPages.Page.List }
+            pages.page == VaultPages.Page.Rules -> { pages.rules = null; pages.page = if (pages.item == null) VaultPages.Page.List else VaultPages.Page.Item }
             pages.page == VaultPages.Page.Form -> { pages.form = null; pages.page = if (pages.item == null) VaultPages.Page.List else VaultPages.Page.Item }
             else -> { pages.item = null; pages.page = VaultPages.Page.List }
         }
@@ -138,6 +139,7 @@ fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: 
                 v.problem?.let {
                     Panel(Modifier.semantics { liveRegion = LiveRegionMode.Polite }.clickable(onClickLabel = stringResource(Res.string.say_close)) { model.dismissProblem() }, edge = Look.current.colors.bad) { Text(stringResource(noticeText(it)), color = Look.current.colors.strong) }
                 }
+                v.said?.let { Said(it) }
                 if (v.busy) Small(stringResource(Res.string.vault_working), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 if (pictured) Panel(Modifier.clickable(onClickLabel = stringResource(Res.string.say_close)) { pictured = false }, edge = Look.current.colors.bad) { Text(stringResource(Res.string.vault_pictured), color = Look.current.colors.strong) }
                 if (watched) Text(stringResource(Res.string.vault_watched), color = Look.current.colors.strong) else x.Body(settings)
@@ -151,6 +153,11 @@ private fun Vaulted.Body(settings: () -> Unit) {
     val fresh = v.fresh
     val found = v.found
     val entry = v.items.find { it.item == pages.item }
+    // What a chat asks for stands on the list, and before the vault is unlocked. Whoever is elsewhere is told, and stays there.
+    if (v.asks.isNotEmpty() && v.open && fresh == null && found == null && pages.page != VaultPages.Page.List && pages.page != VaultPages.Page.Kit) Panel(edge = Look.current.colors.warn) {
+        Text(stringResource(Res.string.vault_asks_wait), color = Look.current.colors.strong)
+        LineButton(stringResource(Res.string.vault_asks_open), Modifier.fillMaxWidth()) { model.hideShown(); pages.page = VaultPages.Page.List }
+    }
     when {
         v.stage == VaultView.Stage.Loading -> Small(stringResource(Res.string.vault_working))
         fresh != null -> SaveKit(fresh)
@@ -163,6 +170,8 @@ private fun Vaulted.Body(settings: () -> Unit) {
         pages.page == VaultPages.Page.Kit -> TryKit(Res.string.vault_try_again_text)
         !v.open -> Locked()
         pages.page == VaultPages.Page.About -> About()
+        pages.page == VaultPages.Page.Chats -> Chats()
+        pages.page == VaultPages.Page.Rules && pages.rules != null -> Rules(pages.rules!!)
         pages.page == VaultPages.Page.Form && pages.form != null -> Form(pages.form!!)
         pages.page == VaultPages.Page.Item && entry != null -> Item(entry)
         else -> All()
@@ -170,11 +179,11 @@ private fun Vaulted.Body(settings: () -> Unit) {
 }
 
 @Composable
-private fun Warn(text: String) = Panel(edge = Look.current.colors.warn, padding = PaddingValues(12.dp)) { Small(text, color = Look.current.colors.strong) }
+internal fun Warn(text: String) = Panel(edge = Look.current.colors.warn, padding = PaddingValues(12.dp)) { Small(text, color = Look.current.colors.strong) }
 
 /** A button whose work goes on for as long as the screen is there; none while something else of the vault is done. */
 @Composable
-private fun Vaulted.Do(text: StringResource, enabled: Boolean = true, main: Boolean = false, work: suspend () -> Unit) {
+internal fun Vaulted.Do(text: StringResource, enabled: Boolean = true, main: Boolean = false, work: suspend () -> Unit) {
     val m = Modifier.fillMaxWidth()
     if (main) MainButton(stringResource(text), m, enabled && !v.busy) { start(work) } else LineButton(stringResource(text), m, enabled && !v.busy) { start(work) }
 }
@@ -247,7 +256,7 @@ private fun Vaulted.SaveKit(kit: FreshKit) {
 }
 
 @Composable
-private fun Check(text: String, on: Boolean, change: (Boolean) -> Unit) =
+internal fun Check(text: String, on: Boolean, change: (Boolean) -> Unit) =
     Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Checkbox, onValueChange = change).heightIn(min = 48.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         val c = Look.current.colors
         Box(Modifier.size(24.dp).border(2.dp, if (on) c.main else c.soft, RoundedCornerShape(5.dp)), Alignment.Center) { if (on) Icon(Icons.Check, null, Modifier.size(16.dp), tint = c.main) }
@@ -310,6 +319,7 @@ private fun Vaulted.Found(f: FoundVault, settings: () -> Unit) {
 
 @Composable
 private fun Vaulted.Locked() {
+    Asks()
     Marks()
     Panel {
         Text(stringResource(Res.string.vault_locked), color = Look.current.colors.strong, fontWeight = FontWeight.Bold)
@@ -366,6 +376,7 @@ private fun hubWords(v: VaultView): String = when (v.hub) {
 
 @Composable
 private fun Vaulted.All() {
+    Asks()
     Marks()
     if (v.hub != VaultHub.Same || v.waiting > 0) Small(hubWords(v), color = if (v.hub == VaultHub.Same || v.hub == VaultHub.Unreached) Look.current.colors.soft else Look.current.colors.warn)
     Field(pages.typed, { pages.typed = it; touched() }, stringResource(Res.string.vault_search), Modifier.fillMaxWidth(), placeholder = stringResource(Res.string.vault_search), labelShown = false, keys = PRIVATE)
@@ -378,10 +389,11 @@ private fun Vaulted.All() {
         }
     }
     if (v.toChange.isNotEmpty()) ToChange()
+    LineButton(stringResource(Res.string.vault_chats), Modifier.fillMaxWidth()) { model.dismissProblem(); pages.page = VaultPages.Page.Chats }
     LineButton(stringResource(Res.string.vault_about), Modifier.fillMaxWidth()) { pages.page = VaultPages.Page.About }
 }
 
-private fun Vaulted.open(e: VaultEntry) {
+internal fun Vaulted.open(e: VaultEntry) {
     model.dismissProblem()
     pages.item = e.item
     pages.page = VaultPages.Page.Item
@@ -393,6 +405,7 @@ private fun Vaulted.Entry(e: VaultEntry) = Row(Modifier.fillMaxWidth().clickable
         Text(e.text.title, color = Look.current.colors.strong, fontWeight = FontWeight.Medium)
         if (e.text.account.isNotEmpty()) Small(e.text.account)
         if (e.conflict) Small(stringResource(Res.string.vault_conflict), color = Look.current.colors.warn)
+        if (!e.conflict && e.sides.any { it.open }) Small(stringResource(Res.string.vault_open_items))
         if (e.waits) Small(stringResource(Res.string.vault_waits))
         if (e.trial) Small(stringResource(Res.string.vault_trial_item))
     }
@@ -419,7 +432,8 @@ private fun kindName(k: SecretKind) = when (k) {
 @Composable
 private fun Vaulted.Item(e: VaultEntry) {
     Title(e.text.title, 24.sp)
-    Small(stringResource(Res.string.vault_personal))
+    // In conflict it is closed to chats until the person chose.
+    Small(stringResource(if (!e.conflict && e.sides.single().open) Res.string.vault_is_open else Res.string.vault_personal))
     e.deletedBy?.let { Warn(stringResource(Res.string.vault_deleted_there, nameOf(it))) }
     if (e.conflict) {
         Warn(stringResource(Res.string.vault_choose_text))
@@ -433,6 +447,7 @@ private fun Vaulted.Item(e: VaultEntry) {
         return
     }
     Side(e, e.sides.single())
+    ToChats(e, e.sides.single())
     LineButton(stringResource(Res.string.vault_edit), Modifier.fillMaxWidth(), v.writes && !v.busy) { model.hideShown(); pages.form = VaultForm(e); pages.page = VaultPages.Page.Form }
     Panel {
         Text(stringResource(Res.string.vault_history), Modifier.semantics { heading() }, color = Look.current.colors.strong, fontWeight = FontWeight.Bold)
@@ -458,7 +473,7 @@ private fun Vaulted.Side(e: VaultEntry, s: VaultSide) {
 }
 
 @Composable
-private fun Fact(name: StringResource, value: String) {
+internal fun Fact(name: StringResource, value: String) {
     if (value.isEmpty()) return
     Column {
         Small(stringResource(name))
@@ -496,7 +511,7 @@ private fun Vaulted.Shown(shown: VaultShown, e: VaultEntry, s: VaultSide) {
 // --- writing one -------------------------------------------------------------------------------
 
 /** No keyboard learns from it or completes it. */
-private val PRIVATE = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done)
+internal val PRIVATE = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done)
 
 /** What is typed in such a field can be pasted in, but not copied out: only the button for it knows to empty the clipboard again. */
 private class PasteOnly(private val of: TextToolbar) : TextToolbar {
@@ -516,7 +531,7 @@ private fun Secret(value: String, change: (String) -> Unit, label: String, lines
 private fun Vaulted.Form(f: VaultForm) {
     fun typed(work: () -> Unit) { work(); touched() }
     Title(if (f.entry == null) stringResource(Res.string.vault_new) else f.entry.text.title, 24.sp)
-    Small(stringResource(Res.string.vault_personal))
+    Small(stringResource(if (f.entry?.sides?.singleOrNull()?.open == true) Res.string.vault_is_open else Res.string.vault_personal))
     Small(stringResource(Res.string.vault_not_these))
     Field(f.title, { typed { f.title = it } }, stringResource(Res.string.vault_title), Modifier.fillMaxWidth(), stringResource(Res.string.vault_title_hint), keys = PRIVATE)
     Field(f.account, { typed { f.account = it } }, stringResource(Res.string.vault_account), Modifier.fillMaxWidth(), keys = PRIVATE)
@@ -580,7 +595,7 @@ private fun Vaulted.Maker(f: VaultForm) = Column(Modifier.fillMaxWidth(), Arrang
 // --- phones and recovery -----------------------------------------------------------------------
 
 @Composable
-private fun Part(title: StringResource, content: @Composable ColumnScope.() -> Unit) = Panel {
+internal fun Part(title: StringResource, content: @Composable ColumnScope.() -> Unit) = Panel {
     Text(stringResource(title), Modifier.semantics { heading() }, color = Look.current.colors.strong, fontWeight = FontWeight.Bold)
     content()
 }
@@ -621,6 +636,11 @@ private fun Vaulted.Member(p: VaultPhone) = Column(verticalArrangement = Arrange
 @Composable
 fun VaultNotice(model: VaultModel, open: () -> Unit) {
     val v by model.view.collectAsState()
+    // No word of what it is about: that stands in the vault, whose page no picture shows.
+    if (v.asks.isNotEmpty()) Panel(edge = Look.current.colors.warn) {
+        Text(stringResource(Res.string.vault_asks_wait), color = Look.current.colors.strong)
+        LineButton(stringResource(Res.string.vault_asks_open), Modifier.fillMaxWidth(), onClick = open)
+    }
     val at = v.kitUsed ?: return
     Panel(edge = Look.current.colors.bad) {
         Text(stringResource(Res.string.vault_kit_used, clockText(at)), color = Look.current.colors.strong)

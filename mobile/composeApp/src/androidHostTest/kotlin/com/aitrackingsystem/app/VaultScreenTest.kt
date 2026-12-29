@@ -21,11 +21,13 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.shared.BigMemory
+import com.aitrackingsystem.shared.ChatRules
 import com.aitrackingsystem.shared.Confirm
 import com.aitrackingsystem.shared.DeviceSigner
 import com.aitrackingsystem.shared.Envelope
 import com.aitrackingsystem.shared.EnvelopeSigner
 import com.aitrackingsystem.shared.FakeVaultHub
+import com.aitrackingsystem.shared.FakeVaultService
 import com.aitrackingsystem.shared.Hub
 import com.aitrackingsystem.shared.JcaCrypto
 import com.aitrackingsystem.shared.KeyGone
@@ -43,6 +45,7 @@ import com.aitrackingsystem.shared.VaultModel
 import com.aitrackingsystem.shared.VaultSecret
 import com.aitrackingsystem.shared.VaultSigner
 import com.aitrackingsystem.shared.VaultView
+import com.aitrackingsystem.shared.deviceCode
 import com.aitrackingsystem.shared.deviceId
 import com.aitrackingsystem.shared.jwkOf
 import com.aitrackingsystem.shared.nowMillis
@@ -61,6 +64,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -75,7 +82,7 @@ private const val SECRET = "Made-up-4711"
 class VaultScreenTest {
     private object Loose : JcaCrypto() {
         override fun encPublicKeyX963() = own.publicX963
-        override fun agree(peerX963: ByteArray): ByteArray = error("opens nothing of a vault")
+        override fun agree(peerX963: ByteArray): ByteArray = looseAgree(own.half, peerX963)
         private val own = looseKey()
     }
 
@@ -108,6 +115,11 @@ class VaultScreenTest {
                 val payload = recordPayload(typ, body, now)
                 return Envelope(kid = deviceId(vaultJwk!!), payload = payload, sig = signatureText(Loose.looseSign(signs!!.half, (Protocol.RECORD_CONTEXT + payload).encodeToByteArray())))
             }
+            override suspend fun vaultEnvelope(typ: String, aud: String, body: JsonObject, now: Long, what: Confirm): Envelope = EnvelopeSigner(object : DeviceSigner {
+                override val requiresPerson = false
+                override fun publicKeyX963() = signs!!.publicX963
+                override fun sign(data: ByteArray) = Loose.looseSign(signs!!.half, data)
+            }, Loose).sign(typ, aud, body, now)
         }, object : VaultKeys {
             private var open: LooseKey? = null
             private var release: LooseKey? = null
@@ -117,6 +129,7 @@ class VaultScreenTest {
             override fun releaseX963() = release?.publicX963
             override fun make() { open = Loose.looseKey(); release = Loose.looseKey() }
             override suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray = Loose.looseAgree((open ?: throw KeyGone()).half, peerX963)
+            override suspend fun release(peerX963: ByteArray, what: Confirm, payload: (ByteArray) -> ByteArray): ByteArray = FakeVaultService.release(Loose, open ?: throw KeyGone(), release!!, peerX963, payload)
             override fun forget() { open = null; release = null }
         }, object : VaultFiles {
             private val map = ConcurrentHashMap<String, String>()
@@ -407,6 +420,173 @@ class VaultScreenTest {
             page(VaultPages.Page.Item, "item")
             page(VaultPages.Page.Form, "form")
             page(VaultPages.Page.About, "about")
+        }
+    }
+
+    // --- chats ---------------------------------------------------------------------------------
+
+    private val service by lazy { FakeVaultService(Loose, hub, jwkOf(Loose.encPublicKeyX963())) }
+
+    /** The item that chats may ask for, with the service in the vault. */
+    private fun withService(open: Boolean = true) = runBlocking {
+        ready()
+        assertTrue(model.letServiceIn(service.join()), "${model.view.value.problem}")
+        assertTrue(model.save(VaultDraft(null, null, "Example API", "me@example.com", listOf("https://api.example.com/docs"), emptyList(), mapOf(SecretKind.Api to VaultSecret("made-up-api-key-1")))))
+        if (open) assertTrue(model.openToChats(api.item, api.sides.single().ver, ChatRules(listOf("api.example.com"), listOf("GET", "POST"), listOf("/v1/"), "Authorization", "Bearer ")))
+        withTimeout(10_000) { model.view.first { it.waiting == 0 } }
+    }
+    private val api get() = model.view.value.items.single { it.text.title == "Example API" }
+
+    private fun asks(ask: String) = runBlocking {
+        model.heard(service.request(deviceId(day), ask))
+        withTimeout(10_000) { model.view.first { v -> v.asks.any { it.question.req == service.idOf(ask) } } }
+    }
+
+    private fun withSent(then: () -> Unit) {
+        runBlocking { withTimeout(10_000) { model.view.first { it.waiting == 0 } } }
+        then()
+    }
+
+    /** Address and action first, what the chat says of itself apart from them and after them, and no account while the vault is locked. */
+    @Test
+    fun aRequestIsShownWholeAndApprovedOnlyWithTheVaultOpen() {
+        withService()
+        model.lock()
+        val s = screen()
+        s.await("Unlock")
+        asks(service.question("POST", "/v1/things?a=1", 3, mapOf("body" to buildJsonObject { put("type", "application/json"); put("text", "{\"a\":\u202e1}") })))
+        s.await("api.example.com")
+        val locked = s.texts()
+        for (t in listOf("POST /v1/things?a=1", "Sends or creates something", "{\"a\":⟨U+202E⟩1}", "writer · project landing-page · task LP-3", "“I need the list of things.”", "Open the vault to see whose account this is.")) assertTrue(t in locked, "$t in $locked")
+        assertTrue(locked.none { "Example API" in it || "me@example.com" in it || it == "Approve" })
+        val at = listOf("api.example.com", "POST /v1/things?a=1", "Who it says it is", "writer · project landing-page · task LP-3", "The chat says this of itself. Nobody has checked it.", "Why, in the chat's words", "“I need the list of things.”").map(locked::indexOf)
+        assertEquals(at.sorted(), at)
+        assertTrue(s.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        s.shot("ask-locked")
+        s.touchFirst("Unlock")
+        s.await("Example API · me@example.com")
+        s.shot("ask")
+        // Once is chosen, whatever the chat asked for.
+        s.touch("Approve")
+        s.waitFor("the word of the service") { s.texts().any { it.startsWith("Approved: api.example.com.") } }
+        assertEquals(listOf("made-up-api-key-1" to 1L), service.got.toList())
+        assertTrue("A chat asks to use a secret" !in s.texts())
+        // What the screen began goes on in the thread that "asks" holds.
+        s.waitFor("no more work") { !model.view.value.busy }
+
+        asks(service.question(count = 3))
+        s.await("Up to 3 times within 2 min, just this request")
+        s.touch("Up to 3 times within 2 min, just this request")
+        s.touch("Approve")
+        s.waitFor("the second") { service.got.size == 2 }
+        assertEquals(3L, service.got.last().second)
+        s.waitFor("no more work") { !model.view.value.busy }
+
+        asks(service.question(path = "/v2/other"))
+        s.await("This is not among the requests you allowed for this item. You can only reject it.")
+        assertTrue("Approve" !in s.texts())
+        s.shot("ask-outside")
+        s.waitFor("no more work") { !model.view.value.busy }
+        s.touch("Reject")
+        s.waitFor("declined") { s.texts().any { it.startsWith("Rejected: api.example.com.") } }
+        assertEquals("vault.deny", service.heard.last())
+        assertEquals(2, service.got.size)
+    }
+
+    /** What chats may ask for: the old value and the new one beside each other, and nothing is opened by filling it in. */
+    @Test
+    fun openingAnItemToChatsShowsWhatWasAndWhatWillBe() {
+        withService(open = false)
+        val s = screen()
+        s.await("Example API")
+        s.touch("Example API")
+        s.await("Open to chats…")
+        assertTrue("Personal: no chat sees it or knows that it is there." in s.texts())
+        s.touch("Open to chats…")
+        s.await("What changes")
+        // The address comes from the item's site; which paths there, the person says.
+        assertEquals("api.example.com", pages.rules!!.hosts)
+        assertTrue(SemanticsProperties.Disabled in s.button("Open to chats").config)
+        s.write("Paths; with / at the end, all below it too", "v1")
+        s.await("A path begins with / and has no special signs.")
+        s.write("Paths; with / at the end, all below it too", "/v1/")
+        s.waitFor("a rule that can be") { SemanticsProperties.Disabled !in s.button("Open to chats").config }
+        for (t in listOf("Now", "After", "Closed", "May ask, you approve", "Authorization: Bearer •••")) assertTrue(t in s.texts(), t)
+        s.shot("rules-new")
+        assertEquals(emptyList(), service.cards())
+        s.touch("Open to chats")
+        s.waitFor("open") { s.texts().any { it.startsWith("Open to chats: they may ask") } }
+        withSent { assertEquals("/v1/", service.cards().single().second.getValue("paths").jsonArray.single().jsonPrimitive.content) }
+
+        s.touch("Change what chats may ask for")
+        s.await("What changes")
+        assertTrue(SemanticsProperties.Disabled in s.button("Save the change").config, "nothing changed yet")
+        s.touch("DELETE · Deletes something")
+        s.await("GET, DELETE")
+        assertTrue("GET" in s.texts())
+        s.shot("rules-change")
+        s.touch("Save the change")
+        s.await("Close to chats…")
+        s.touch("Close to chats…")
+        s.await("What changes")
+        s.shot("rules-close")
+        s.touch("Close to chats")
+        s.await("Personal: no chat sees it or knows that it is there.")
+        withSent { assertEquals(emptyList(), service.cards()) }
+    }
+
+    @Test
+    fun theServiceIsLetInWithItsCode() {
+        ready()
+        val s = screen()
+        s.await("Chats and the service on your Mac")
+        s.touch("Chats and the service on your Mac")
+        s.await("Let the service in")
+        assertTrue(SemanticsProperties.Disabled in s.button("Let the service in").config)
+        s.write("Code of the service", deviceCode(service.jwk))
+        s.waitFor("a code") { SemanticsProperties.Disabled !in s.button("Let the service in").config }
+        s.touch("Let the service in")
+        s.waitFor("the refusal") { !model.view.value.busy && s.texts().any { it.startsWith("Nobody with this code waits.") } }
+        s.write("Code of the service", service.join())
+        s.waitFor("a code again") { SemanticsProperties.Disabled !in s.button("Let the service in").config }
+        s.touch("Let the service in")
+        s.await("No item is open to chats.")
+        assertTrue(model.view.value.code in s.texts())
+        s.shot("service")
+        assertEquals("", pages.code)
+        s.waitFor("no more work") { SemanticsProperties.Disabled !in s.button("Lock the service").config }
+        s.touch("Lock the service")
+        s.await("The service is locked. It takes no requests until you unlock it.")
+        s.waitFor("no more work") { SemanticsProperties.Disabled !in s.button("Unlock the service").config }
+        s.touch("Unlock the service")
+        s.await("The service is unlocked and takes requests again.")
+        assertEquals(listOf(true, false), service.locks.toList())
+        s.waitFor("no more work") { SemanticsProperties.Disabled !in s.button("Take the service out").config }
+        s.touch("Take the service out")
+        s.await("Yes, take it out")
+        s.touch("Yes, take it out")
+        s.await("Let the service in")
+        assertEquals(null, model.view.value.service)
+    }
+
+    /** In Turkish and in large type nothing of it is cut away or missing. */
+    @Test
+    @Config(qualifiers = "tr-w390dp-h2400dp-mdpi")
+    fun aRequestInTurkishAndInLargeType() {
+        withService()
+        asks(service.question(count = 3))
+        val s = screen(large = true)
+        s.await("Bir sohbet gizli bir bilgi kullanmak istiyor")
+        for (t in listOf("api.example.com", "GET /v1/things", "Okur", "Example API · me@example.com", "Bir kez, 2 dk içinde", "En çok 3 kez, 2 dk içinde, yalnız bu istek", "writer · proje landing-page · görev LP-3", "Onayla", "Reddet")) assertTrue(t in s.texts(), "$t in ${s.texts()}")
+        s.fits(390)
+        s.shot("ask-tr-large")
+        pages.rules = RulesForm(api.item, api.sides.single().ver, "Example API", api.text.chats, emptyList())
+        for ((page, name) in listOf(VaultPages.Page.Rules to "rules", VaultPages.Page.Chats to "service")) {
+            pages.page = page
+            var frames = 0
+            s.waitFor(name) { ++frames > 10 }
+            s.fits(390)
+            s.shot("$name-tr-large")
         }
     }
 }

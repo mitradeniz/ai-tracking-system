@@ -81,7 +81,7 @@ class StrongTest {
         override fun set(key: String, value: String?) { if (value == null) map.remove(key) else map[key] = value }
     }
 
-    private class Device(val jwk: Jwk, val kind: String, val strong: Boolean, val enc: JsonElement, @Volatile var name: String, @Volatile var state: String) {
+    private class Device(val jwk: Jwk, @Volatile var kind: String, val strong: Boolean, val enc: JsonElement, @Volatile var name: String, @Volatile var state: String) {
         @Volatile var approval: Envelope? = null
         @Volatile var revocation: Envelope? = null
         @Volatile var approvedBy: String? = null
@@ -1128,6 +1128,10 @@ class StrongTest {
         assertEquals(DeviceView(macSigner.kid, "Mac mini", macSigner.code, computer = true, strong = false), devices.getValue(macSigner.kid).copy(along = emptyList(), stranded = false))
         assertEquals(DeviceView(padSigner.kid, "Pad", padSigner.code, computer = false, strong = false), devices[padSigner.kid])
         assertEquals(DeviceView(oddSigner.kid, "", oddSigner.code, computer = false, strong = false, known = false), devices[oddSigner.kid])
+        // Only that one is a vault's service is said, as nobody vouches for such a one; it is still not among those that this phone knows.
+        hub.devices.getValue(oddSigner.kid).kind = "vault"
+        hub.stream.trySend(HubEvent("device", "{}"))
+        assertFalse(app.wait("the service") { s -> s.devices.any { it.vault } }.devices.single { it.vault }.known)
         // What a screen says it is does not count when it is taken out.
         assertTrue(app.takeOut(devices.getValue(padSigner.kid).copy(name = "something else")))
         assertEquals(Confirm.TakeOut("Pad", padSigner.code, computer = false), finger.asked.last())

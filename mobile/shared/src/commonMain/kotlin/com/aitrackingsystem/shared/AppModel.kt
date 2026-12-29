@@ -565,7 +565,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                     }
                     onEvent(h, e)
                     // The vault reads by itself, and the person may have to be told of what it finds.
-                    awake.stay(if (e.name == "vault" || e.name == "hello" && vault?.view?.value?.phones?.isNotEmpty() == true) VAULT_READS else AFTER)
+                    awake.stay(if (e.name == "vault" || e.name == "command" || e.name == "hello" && vault?.view?.value?.phones?.isNotEmpty() == true) VAULT_READS else AFTER)
                 }
                 silent.cancel()
                 reading.cancel()
@@ -692,7 +692,7 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
                     kid == envelopes.kid -> DeviceView(kid, plainName(_state.value.name), code, computer = false, strong = false, own = true)
                     kid == strong?.kid -> DeviceView(kid, plainName(strong?.name.orEmpty()), code, computer = false, strong = true, own = true)
                     t != null -> DeviceView(kid, t.name, code, t.computer, strong = t.changesDevices && !t.computer)
-                    else -> DeviceView(kid, "", code, computer = false, strong = false, known = false)
+                    else -> DeviceView(kid, "", code, computer = false, strong = false, known = false, vault = d.kind == "vault")
                 }
             }.getOrNull()
         }
@@ -915,6 +915,8 @@ class AppModel(signer: DeviceSigner, crypto: DeviceCrypto, private val prefs: Pr
             }
             // Something new in the vault, or somebody opened it with the recovery kit.
             "vault" -> vault?.look()
+            // Only the vault's service sends a phone commands: whether it was that one, the vault finds out.
+            "command" -> runCatching { json.decodeFromJsonElement<Envelope>(data.getValue("envelope")) }.getOrNull()?.let { vault?.heard(it) }
             // The first word of each stream.
             "hello" -> vault?.look().also { if (lock.withLock { waiting().isNotEmpty() }) scope.launch { missedResults(h) } }
             "lease" -> if (text(data, "name") == "lead") computerIs(text(data, "project") ?: return, !text(data, "holder").isNullOrEmpty())

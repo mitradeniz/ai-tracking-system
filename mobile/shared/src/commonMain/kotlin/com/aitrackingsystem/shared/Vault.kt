@@ -133,12 +133,12 @@ private fun <T> once(names: List<T>) = names.toSet().size == names.size
 private fun JsonObject.named(list: String, name: String): List<String> = (getValue(list) as JsonArray).map { (it as JsonObject).text(name)!! }
 
 private fun isVaultId(s: String?) = s != null && ID.matches(s)
-private fun isHex(s: String?) = s != null && HEX.matches(s)
+internal fun isHex(s: String?) = s != null && HEX.matches(s)
 private fun isBytes(s: String?) = !s.isNullOrEmpty() && runCatching { Base64Url.decode(s) }.isSuccess
-private fun isHash(s: String?) = s?.length == 43 && isBytes(s)
+internal fun isHash(s: String?) = s?.length == 43 && isBytes(s)
 private fun isNonce(s: String?) = s?.length == 16 && isBytes(s)
 
-private fun keyIn(e: JsonElement?): Jwk? {
+internal fun keyIn(e: JsonElement?): Jwk? {
     val o = e.has("kty crv x y") ?: return null
     return Jwk(o.text("kty") ?: return null, o.text("crv") ?: return null, o.text("x") ?: return null, o.text("y") ?: return null).takeIf { it.valid() }
 }
@@ -241,6 +241,7 @@ internal fun isVaultBody(typ: String?, b: JsonObject): Boolean = when (typ) {
 
 private const val CONTENT = "aitrack-vault-v1"
 private const val WRAP = "aitrack-vault-wrap-v1"
+private const val RELEASE = "aitrack-vault-release-v1"
 
 /** What each thing is closed for: said the same way when it is closed (VaultWriter) and when it is opened (VaultReader). */
 private fun ringPurpose(sweep: Boolean, id: String) = "${if (sweep) "sweep" else "list"}\n$id"
@@ -443,6 +444,13 @@ class VaultWriter(private val sealer: Sealer, private val crypto: DeviceCrypto) 
         val more = if (key == null) emptyList() else opens.filter { o -> kept.none { it.to == o.first } }.map { (to, jwk) -> VaultGrant(to, sealer.closeBox(WRAP, wrapPurpose(roster.vault, item, part.id), part.by, to, jwk, key)) }
         return part.copy(wraps = kept + more)
     }
+
+    /** What the service may know of an item that is open to chats. No secret is in it. */
+    fun card(vault: String, item: String, by: String, to: VaultMember, value: JsonObject): VaultCard =
+        VaultCard(to.kid, by, sealer.closeBox(WRAP, wrapPurpose(vault, item, "card"), by, to.kid, to.open.key, filled(value, 256)))
+
+    /** The key of one secret, closed for one request of the service and for nothing else. "from": the member, not its key for this. */
+    fun release(vault: String, q: VaultQuestion, from: String, key: ByteArray): Box = sealer.closeBox(RELEASE, wrapPurpose(vault, q.req, q.part), from, q.from, q.epk, key)
 
     /** A body as it is sent and named: its text, and the hash of that. */
     fun text(body: VaultItem): Pair<String, String> {

@@ -4,7 +4,7 @@ import LocalAuthentication
 import ComposeApp
 
 /// The vault's keys (EnclaveVault in shared/src/iosMain): one opens, by one ECDH for each yes to Face ID or Touch ID; the other lets a
-/// secret go to a computer, for which a later version of the app uses it. A face or finger added later ends both.
+/// secret go for one request of a chat, with the same yes. A face or finger added later ends both.
 final class VaultEnclave: NSObject, EnclaveVault {
     private static let open = "aitrack-vault-open"
     private static let release = "aitrack-vault-release"
@@ -51,6 +51,20 @@ final class VaultEnclave: NSObject, EnclaveVault {
     }
 
     func agree(peerX963: KotlinByteArray, reason: String, cancel: String, done: @escaping (KotlinByteArray?, SignTrouble?) -> Void) {
+        asked(peerX963, reason, cancel, done) { secret, _ in kotlinBytes(secret) }
+    }
+
+    func release(peerX963: KotlinByteArray, reason: String, cancel: String, payload: @escaping (KotlinByteArray) -> KotlinByteArray?, done: @escaping (KotlinByteArray?, SignTrouble?) -> Void) {
+        asked(peerX963, reason, cancel, done) { secret, context in
+            guard let saved = try Keychain.read(Self.release), let data = payload(kotlinBytes(secret)) else { return nil }
+            // The context said yes a moment ago, and ends right after this: the key does not ask once more.
+            let key = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: saved, authenticationContext: context)
+            return kotlinBytes(try key.signature(for: swiftData(data)).rawRepresentation)
+        }
+    }
+
+    /// Asks once, then "work" with what the key that opens agrees on. Nil of it: failed.
+    private func asked(_ peerX963: KotlinByteArray, _ reason: String, _ cancel: String, _ done: @escaping (KotlinByteArray?, SignTrouble?) -> Void, _ work: @escaping (Data, LAContext) throws -> KotlinByteArray?) {
         guard let peer = try? P256.KeyAgreement.PublicKey(x963Representation: swiftData(peerX963)) else { return done(nil, .failed) }
         let context = BiometricAsk.once(cancel)
         asking = context
@@ -60,7 +74,8 @@ final class VaultEnclave: NSObject, EnclaveVault {
             do {
                 guard let key = try self.opener(context) else { return done(nil, .keygone) }
                 let secret = try key.sharedSecretFromKeyAgreement(with: peer)
-                done(kotlinBytes(secret.withUnsafeBytes { Data($0) }), nil)
+                let made = try work(secret.withUnsafeBytes { Data($0) }, context)
+                done(made, made == nil ? .failed : nil)
             } catch {
                 done(nil, BiometricAsk.trouble(error, who: Self.who))
             }

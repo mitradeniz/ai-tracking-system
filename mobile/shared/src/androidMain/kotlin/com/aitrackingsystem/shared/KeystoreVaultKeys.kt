@@ -10,6 +10,7 @@ import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
+import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import javax.crypto.KeyAgreement
@@ -74,6 +75,23 @@ class KeystoreVaultKeys(private val context: Context, reader: Reader, read: susp
         return kept {
             unlocked.doPhase(ecPublicKey(peerX963), true)
             unlocked.generateSecret()
+        }
+    }
+
+    /** The finger that unlocks the one ECDH also lets the other key sign, for the few seconds after it: "make" says so for that key. */
+    override suspend fun release(peerX963: ByteArray, what: Confirm, payload: (shared: ByteArray) -> ByteArray): ByteArray {
+        val shared = agree(peerX963, what)
+        val data = try {
+            payload(shared)
+        } finally {
+            shared.fill(0)
+        }
+        return kept {
+            Signature.getInstance("SHA256withECDSA").run {
+                initSign(store.getKey(RELEASE, null) as? PrivateKey ?: throw KeyGone())
+                update(data)
+                sign()
+            }
         }
     }
 

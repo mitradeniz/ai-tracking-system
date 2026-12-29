@@ -18,6 +18,7 @@ import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
 import java.security.spec.ECPrivateKeySpec
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -159,5 +160,33 @@ class VaultTest {
         val wrong = v.obj("envelopes").all("invalid")
         assertTrue(wrong.size >= 10)
         for (c in wrong) assertEquals(c.str("error"), check(c).error, c.str("name"))
+    }
+
+    /** The request of the examples: what the phone shows of it, and that what it lets go opens with the request's own key and is for nothing else. */
+    @Test
+    fun aRequestIsReadAndAnsweredAsOnTheOtherSide() {
+        val r = v.obj("release")
+        val vaultId = v.str("vault")
+        val q = assertNotNull(VaultQuestion.of(r.str("ask"), vaultId, kid("service"), now))
+        assertEquals(r.str("req"), q.req)
+        assertEquals(r.str("from"), kid("phone"))
+        assertEquals(listOf("GET", "api.example.com", "/v1/things"), listOf(q.target.method, q.target.host, q.target.path))
+        assertEquals(listOf("example", "one", "T-1", "made up"), listOf(q.project, q.chat, q.task, q.why))
+        assertEquals(1L to 120L, q.scope.count.toLong() to q.scope.seconds.toLong())
+        assertNull(VaultQuestion.of(r.str("ask"), "v_AAAAAAAAAAAAAAAAAAAAAA", kid("service"), now))
+        assertNull(VaultQuestion.of(r.str("ask"), vaultId, kid("service"), q.until))
+        val key = Base64Url.decode(r.str("key"))
+        fun opened(box: Box, req: String = q.req) = sealer.openBox("aitrack-vault-release-v1", "$vaultId\n$req\n${q.part}", kid("phone"), box, kid("service"), ecdh(Base64Url.decode(v.obj("keys").obj("request").str("d"))))
+        // As the computer's side closed it, and as this phone does.
+        val theirs = v.obj("envelopes").all("valid").first { it.str("name") == "one secret let go" }.record("envelope")
+        val body = Json.parseToJsonElement(Base64Url.decode(theirs.payload).decodeToString()).jsonObject.obj("body")
+        assertEquals(q.req, body.str("req"))
+        assertContentEquals(key, opened(Json.decodeFromJsonElement(body.getValue("box"))))
+        val ours = VaultWriter(sealer, NoKeys).release(vaultId, q, kid("phone"), key)
+        assertContentEquals(key, opened(ours))
+        assertNull(opened(ours, vaultHash("another request")))
+        // A form of the browser is another use: this version shows none.
+        val fill = Base64Url.encode(Base64Url.decode(r.str("ask")).decodeToString().replace("\"use\":\"api\"", "\"use\":\"fill\"").encodeToByteArray())
+        assertNull(VaultQuestion.of(fill, vaultId, kid("service"), now))
     }
 }

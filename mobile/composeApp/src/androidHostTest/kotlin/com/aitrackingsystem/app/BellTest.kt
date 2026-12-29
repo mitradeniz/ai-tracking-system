@@ -5,9 +5,13 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import com.aitrackingsystem.shared.AskScope
+import com.aitrackingsystem.shared.AskState
+import com.aitrackingsystem.shared.AskTarget
 import com.aitrackingsystem.shared.BoardDoc
 import com.aitrackingsystem.shared.ChatRequest
 import com.aitrackingsystem.shared.ComputerView
+import com.aitrackingsystem.shared.Jwk
 import com.aitrackingsystem.shared.Link
 import com.aitrackingsystem.shared.Need
 import com.aitrackingsystem.shared.Prefs
@@ -16,7 +20,9 @@ import com.aitrackingsystem.shared.RequestAction
 import com.aitrackingsystem.shared.RequestBy
 import com.aitrackingsystem.shared.ShownRequest
 import com.aitrackingsystem.shared.UiState
+import com.aitrackingsystem.shared.VaultAsk
 import com.aitrackingsystem.shared.VaultEntry
+import com.aitrackingsystem.shared.VaultQuestion
 import com.aitrackingsystem.shared.VaultSide
 import com.aitrackingsystem.shared.VaultText
 import com.aitrackingsystem.shared.VaultView
@@ -234,5 +240,59 @@ class BellTest {
         delay(300)
         assertEquals(emptySet(), there().keys)
         tell.cancelAndJoin()
+    }
+
+    private fun asked(vararg reqs: String) = VaultView(stage = VaultView.Stage.Ready, asks = reqs.mapIndexed { i, r ->
+        VaultAsk(VaultQuestion(r, "d", "i", "v", "p", AskTarget("GET", "secret-shop.example.com", "/v1/hidden"), null, AskScope(1, 120), "landing-page", "writer", "LP-3", "the reason", Jwk(x = "x", y = "y"), 100L + i, 9_000), AskState.Fits, "Secret shop", "me@example.com")
+    })
+
+    /** Of what a chat asks for with a secret nothing is told, on the lock screen or off it; and nothing in the notification approves it. */
+    @Test
+    fun aRequestForASecretIsToldWithoutAWordOfIt() = runBlocking<Unit> {
+        val scope = CoroutineScope(Dispatchers.Default)
+        val views = MutableStateFlow(asked())
+        var looking = false
+        var tell = scope.launch { bell.vaultAsks(views, { looking }, locked) }
+        views.value = asked("a")
+        until("told") { "vault-asks" in there() }
+        val n = there().getValue("vault-asks")
+        assertEquals(listOf("A vault request waits for you", "Open the app to look at it. It is approved only there."), n.says().distinct())
+        assertEquals("waiting", n.channelId)
+        assertEquals(Notification.VISIBILITY_SECRET, n.visibility)
+        assertTrue(n.actions.isNullOrEmpty())
+        val all = n.extras.keySet().joinToString { "${n.extras.get(it)}" }
+        for (word in listOf("secret-shop", "hidden", "Secret shop", "me@example.com", "writer", "landing-page", "LP-3", "the reason")) assertTrue(word !in all, word)
+        locked.value = true
+        until("no details") { there()["vault-asks"]?.says() == listOf("Something waits for you") }
+        assertTrue(there().getValue("vault-asks").actions.isNullOrEmpty())
+        locked.value = false
+        until("again") { there()["vault-asks"]?.says()?.first() == "A vault request waits for you" }
+
+        // Swiped away: only another one brings it back.
+        manager.cancelAll()
+        locked.value = true
+        delay(300)
+        assertEquals(emptySet(), there().keys)
+        views.value = asked("a", "b")
+        until("the next one") { there()["vault-asks"]?.channelId == "waiting" }
+        locked.value = false
+        views.value = asked()
+        until("settled") { there().isEmpty() }
+        // While the person looks at the app it is on its first page.
+        looking = true
+        views.value = asked("c")
+        delay(300)
+        assertEquals(emptySet(), there().keys)
+
+        // The app started anew, and the service asks for the same again: it is there, without a sound.
+        looking = false
+        tell.cancelAndJoin()
+        views.value = asked()
+        tell = scope.launch { bell.vaultAsks(views, { looking }, locked) }
+        views.value = asked("c")
+        until("back") { there()["vault-asks"]?.channelId == "waiting-quiet" }
+        tell.cancelAndJoin()
+        bell.clear()
+        assertEquals(emptySet(), there().keys)
     }
 }

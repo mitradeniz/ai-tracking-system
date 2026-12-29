@@ -25,7 +25,7 @@ enum class VaultAble {
 }
 
 /**
- * The two keys that the vault has of its own on this phone: one opens, one lets a secret go for a request (not used yet). Both are in
+ * The two keys that the vault has of its own on this phone: one opens, one lets a secret go for a request of a chat. Both are in
  * the phone's hardware, ask for the person, and end when a finger or face is added. docs/cloud/vault.md, "A phone's keys".
  */
 interface VaultKeys {
@@ -43,6 +43,12 @@ interface VaultKeys {
 
     /** Asks the person, then one ECDH with the key that opens. NoticeException: they did not confirm. KeyGone: the key is of no use. */
     suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray
+
+    /**
+     * Asks the person once, then both keys do their part: the ECDH with the one that opens, and the other one signs what "payload" makes of
+     * it (raw or DER). What is signed is made only then, as its time is short. The same exceptions as "agree".
+     */
+    suspend fun release(peerX963: ByteArray, what: Confirm, payload: (shared: ByteArray) -> ByteArray): ByteArray
     fun forget()
 }
 
@@ -51,6 +57,9 @@ interface VaultSigner {
     /** Null: there is none that a computer let in. */
     val vaultJwk: Jwk?
     suspend fun vaultRecord(typ: String, body: JsonObject, now: Long, what: Confirm): Envelope
+
+    /** An envelope for the service. The everyday key brings it. */
+    suspend fun vaultEnvelope(typ: String, aud: String, body: JsonObject, now: Long, what: Confirm): Envelope
 }
 
 /** Where the closed copy is: a folder of the app that no backup takes. Unlike Prefs it says when something could not be written. */
@@ -97,19 +106,23 @@ internal data class VaultNote(
 /** The kinds of secrets an item can have, one of each. */
 enum class SecretKind(val word: String) { Password("password"), Code("totp"), Api("api"), Note("note") }
 
-/** What a list shows of an item. "changed": when one of its secrets was changed last. */
-data class VaultText(val title: String, val account: String = "", val sites: List<String> = emptyList(), val apps: List<String> = emptyList(), val tags: List<String> = emptyList(), val changed: Long = 0) {
+/**
+ * What a list shows of an item. "changed": when one of its secrets was changed last. "chats": for which requests chats may ask with it; the
+ * same as in the card, which only the service can open. Null: it is personal.
+ */
+data class VaultText(val title: String, val account: String = "", val sites: List<String> = emptyList(), val apps: List<String> = emptyList(), val tags: List<String> = emptyList(), val changed: Long = 0, val chats: ChatRules? = null) {
     internal fun json(): JsonObject = buildJsonObject {
         put("title", title)
         put("account", account)
         for ((name, list) in listOf("sites" to sites, "apps" to apps, "tags" to tags)) putJsonArray(name) { list.forEach { add(it) } }
         put("changed", changed)
+        chats?.let { put("chats", it.json()) }
     }
 
     internal companion object {
         fun of(o: JsonObject): VaultText {
             fun list(name: String) = (o[name] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
-            return VaultText(o.text("title").orEmpty(), o.text("account").orEmpty(), list("sites"), list("apps"), list("tags"), o.number("changed") ?: 0)
+            return VaultText(o.text("title").orEmpty(), o.text("account").orEmpty(), list("sites"), list("apps"), list("tags"), o.number("changed") ?: 0, ChatRules.of(o["chats"] as? JsonObject))
         }
     }
 }
@@ -146,8 +159,11 @@ data class VaultSecret(val secret: String, val digits: Int = 6, val period: Int 
  */
 data class VaultDraft(val item: String?, val ver: String?, val title: String, val account: String, val sites: List<String>, val tags: List<String>, val secrets: Map<SecretKind, VaultSecret?>)
 
-/** One of the bodies that count for an item. "parts": the kinds of its secrets with the id of each. "by": who wrote it. */
-data class VaultSide(val ver: String, val by: String, val at: Long, val text: VaultText, val parts: Map<SecretKind, String>)
+/**
+ * One of the bodies that count for an item. "parts": the kinds of its secrets with the id of each. "by": who wrote it. "open": the service
+ * that is in now has a card for it, so chats may ask for requests with it, unless it is in conflict.
+ */
+data class VaultSide(val ver: String, val by: String, val at: Long, val text: VaultText, val parts: Map<SecretKind, String>, val open: Boolean = false)
 
 /** "waits": it is only on this phone yet. "sides": more than one when two phones changed it at once. "deletedBy": who deleted it without knowing of the change. */
 data class VaultEntry(val item: String, val sides: List<VaultSide>, val waits: Boolean, val deletedBy: String?, val history: List<VaultPast>, val trial: Boolean) {
@@ -157,6 +173,9 @@ data class VaultEntry(val item: String, val sides: List<VaultSide>, val waits: B
 
 /** A phone of the vault. "at": when it came in. */
 data class VaultPhone(val kid: String, val own: Boolean, val proven: Boolean, val at: Long)
+
+/** The vault's service on a Mac. "at": when it came in. */
+data class VaultService(val kid: String, val at: Long)
 
 /** One secret on the screen until "until". */
 data class VaultShown(val item: String, val part: String, val kind: SecretKind, val secret: VaultSecret, val until: Long) {
@@ -209,6 +228,14 @@ data class VaultView(
     val items: List<VaultEntry> = emptyList(),
     val count: Int = 0,
     val phones: List<VaultPhone> = emptyList(),
+    val service: VaultService? = null,
+    /** The vault's own code, typed at the service: so that it cannot be led into another vault. */
+    val code: String = "",
+    /** What chats ask for now, the oldest first: also while it is locked. */
+    val asks: List<VaultAsk> = emptyList(),
+    /** Requests that were here and wait no more (their ids). */
+    val settled: Set<String> = emptySet(),
+    val said: VaultSaid? = null,
     /** When the kit was tried; null: not yet. */
     val tried: Long? = null,
     /** Changes that the hub does not have yet. "again": they have to be closed anew first, which asks the person. */

@@ -18,6 +18,9 @@ interface EnclaveVault {
 
     /** One ECDH with the key that opens. "done" is called once, on any thread, with one of both. */
     fun agree(peerX963: ByteArray, reason: String, cancel: String, done: (ByteArray?, SignTrouble?) -> Unit)
+
+    /** The same, and with the same yes the other key signs (raw) what "payload" makes of the ECDH; null of it: nothing is signed. */
+    fun release(peerX963: ByteArray, reason: String, cancel: String, payload: (ByteArray) -> ByteArray?, done: (ByteArray?, SignTrouble?) -> Unit)
     fun stop()
     fun forget()
 }
@@ -37,6 +40,27 @@ class EnclaveVaultKeys(private val key: EnclaveVault, private val words: suspend
     }
 
     override suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray = asked(what, words(what), key::stop) { reason, cancel, done -> key.agree(peerX963, reason, cancel, done) }
+
+    override suspend fun release(peerX963: ByteArray, what: Confirm, payload: (shared: ByteArray) -> ByteArray): ByteArray {
+        // Nothing thrown may go through Swift: it would end the app.
+        var wrong: Exception? = null
+        val made = { shared: ByteArray ->
+            try {
+                payload(shared)
+            } catch (e: Exception) {
+                wrong = e
+                null
+            } finally {
+                shared.fill(0)
+            }
+        }
+        return try {
+            asked(what, words(what), key::stop) { reason, cancel, done -> key.release(peerX963, reason, cancel, made, done) }
+        } catch (e: NoticeException) {
+            throw wrong ?: e
+        }
+    }
+
     override fun forget() = key.forget()
 }
 

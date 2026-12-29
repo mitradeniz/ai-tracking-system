@@ -39,7 +39,9 @@ class VaultModelTest {
     private object Crypto : JcaCrypto() {
         private val own = looseKey()
         override fun encPublicKeyX963() = own.publicX963
-        override fun agree(peerX963: ByteArray): ByteArray = error("the phone's encryption key opens nothing of a vault")
+        /** The phone's encryption key opens nothing of a vault: only what its service sends. */
+        @Volatile var opens = false
+        override fun agree(peerX963: ByteArray): ByteArray = if (opens) looseAgree(own.half, peerX963) else error("the phone's encryption key opens nothing of a vault")
     }
 
     private class MapFiles : VaultFiles {
@@ -78,6 +80,12 @@ class VaultModelTest {
                 val payload = recordPayload(typ, body, now)
                 return Envelope(kid = deviceId(jwkOf(k.publicX963)), payload = payload, sig = signatureText(Crypto.looseSign(k.half, (Protocol.RECORD_CONTEXT + payload).encodeToByteArray())))
             }
+            override suspend fun vaultEnvelope(typ: String, aud: String, body: JsonObject, now: Long, what: Confirm): Envelope {
+                val k = member ?: throw NoticeException(Say.VaultNoSigner)
+                ask(what)
+                val payload = envelopePayload(Crypto, typ, aud, body, now, 60_000)
+                return Envelope(kid = deviceId(jwkOf(k.publicX963)), payload = payload, sig = signatureText(Crypto.looseSign(k.half, (Protocol.CONTEXT + payload).encodeToByteArray())))
+            }
         }
         val keys = object : VaultKeys {
             @Volatile var open: LooseKey? = null
@@ -88,6 +96,7 @@ class VaultModelTest {
             override fun releaseX963() = release?.publicX963
             override fun make() { open = Crypto.looseKey(); release = Crypto.looseKey() }
             override suspend fun agree(peerX963: ByteArray, what: Confirm): ByteArray { val k = open ?: throw KeyGone(); ask(what); return Crypto.looseAgree(k.half, peerX963) }
+            override suspend fun release(peerX963: ByteArray, what: Confirm, payload: (ByteArray) -> ByteArray): ByteArray { val k = open ?: throw KeyGone(); ask(what); return FakeVaultService.release(Crypto, k, release!!, peerX963, payload) }
             override fun forget() { open = null; release = null }
         }
         private val everyday = object : DeviceSigner {
@@ -104,7 +113,8 @@ class VaultModelTest {
         private val showFor = showing
         private val keepFor = keeping
         // The numbers of a real kit are tried in VaultPartsTest; here the smaller ones, so that this is not slow.
-        private fun start() = VaultModel(Crypto, jwkOf(day.publicX963), signer, keys, files, { link.takeIf { online } }, { "https://hub.example.com" }, Dispatchers.Default, VaultKits(Crypto, sealer, Dispatchers.Default, listOf(64 * 1024)), idleFor, showFor, keepFor)
+        @Volatile var patience = 5_000L
+        private fun start() = VaultModel(Crypto, jwkOf(day.publicX963), signer, keys, files, { link.takeIf { online } }, { "https://hub.example.com" }, Dispatchers.Default, VaultKits(Crypto, sealer, Dispatchers.Default, listOf(64 * 1024)), idleFor, showFor, keepFor, patience)
         @Volatile var model = start()
         val view get() = model.view.value
         val kid get() = signer.vaultJwk!!.let(::deviceId)
@@ -1019,5 +1029,316 @@ class VaultModelTest {
         assertTrue(a.model.setUp(), "${a.view}")
         assertNotNull(a.view.fresh)
         Unit
+    }
+
+    // --- chats ---------------------------------------------------------------------------------
+
+    private val rules = ChatRules(listOf("api.example.com"), listOf("GET", "POST", "DELETE"), listOf("/v1/"), "Authorization", "Bearer ", listOf("/v1/pay/"))
+    private val key = "made-up-api-key-1"
+
+    private suspend fun TestPhone.api(title: String = "Example API"): VaultEntry = add(title, mapOf(SecretKind.Api to VaultSecret(key)))
+    private suspend fun TestPhone.opened(title: String = "Example API", r: ChatRules? = rules) = entry(title).let { e -> model.openToChats(e.item, e.sides.single().ver, r) }
+    private val TestPhone.dayId get() = deviceId(jwkOf(day.publicX963))
+
+    /** A phone with a vault, the service in it, and one item that chats may ask for. */
+    private suspend fun withService(): Pair<TestPhone, FakeVaultService> {
+        Crypto.opens = true
+        val a = TestPhone()
+        a.begin()
+        val s = FakeVaultService(Crypto, hub, jwkOf(Crypto.encPublicKeyX963()))
+        assertTrue(a.model.letServiceIn(s.join()), "${a.view}")
+        a.api()
+        assertTrue(a.opened(), "${a.view}")
+        a.look("sent") { it.waiting == 0 && it.hub == VaultHub.Same }
+        return a to s
+    }
+
+    private suspend fun TestPhone.asks(s: FakeVaultService, ask: String): VaultAsk {
+        model.heard(s.request(dayId, ask))
+        val req = vaultHash(ask)
+        return until("asked") { v -> v.asks.any { it.question.req == req } }.asks.first { it.question.req == req }
+    }
+
+    @Test
+    fun theServiceComesInWithItsCodeOnlyAndLearnsNothingByItself() = runBlocking {
+        Crypto.opens = true
+        val a = TestPhone()
+        a.begin()
+        a.api()
+        val s = FakeVaultService(Crypto, hub, jwkOf(Crypto.encPublicKeyX963()))
+        assertFalse(a.model.letServiceIn("nothing"))
+        assertEquals(Say.VaultNoJoin, a.view.problem)
+        // Without a service nothing can be opened to chats.
+        assertFalse(a.opened())
+        assertEquals(Say.VaultRules, a.view.problem)
+        val code = s.join()
+        val stranger = FakeVaultService(Crypto, hub, jwkOf(Crypto.encPublicKeyX963()))
+        stranger.join()
+        assertFalse(a.model.letServiceIn(deviceCode(s.jwk)), "the code of a key alone is not that of what it says")
+        assertEquals(listOf(VaultStep.LetIn), a.took { assertTrue(a.model.letServiceIn(code.lowercase()), "${a.view}") })
+        a.look("in") { it.service?.kid == s.kid }
+        assertEquals(VaultReader(Sealer(Crypto, s.kid)).code(hub.vaults.values.single().book.rosterRecords.first()), a.view.code)
+        assertEquals(emptyList(), s.cards(), "nothing is open to chats before the person says so")
+        assertFalse(a.model.letServiceIn(stranger.join()), "one Mac")
+        // A phone does not come in this way: the page and the words do that.
+        a.restart()
+        assertEquals(s.kid, a.view.service?.kid)
+
+        assertEquals(listOf(VaultStep.ServiceOut), a.took { assertTrue(a.model.takeServiceOut(), "${a.view}") })
+        assertNull(a.view.service)
+        assertFalse(a.model.letServiceIn(s.join()))
+        assertEquals(Say.VaultServiceOut, a.view.problem)
+        assertTrue(a.model.letServiceIn(stranger.join()), "${a.view}")
+        assertFalse(a.model.letServiceIn(FakeVaultService(Crypto, hub, jwkOf(Crypto.encPublicKeyX963())).join("service")))
+    }
+
+    @Test
+    fun anItemIsOpenedToChatsByItsRulesAndStaysAsThePersonSaid() = runBlocking {
+        val (a, s) = withService()
+        val (item, card) = s.cards().single()
+        val part = item.parts.single().id
+        assertEquals(setOf("title", "account", "part", "hosts", "methods", "paths", "header", "prefix", "once"), card.keys)
+        assertEquals(listOf("Example API", "me@example.com", part), listOf("title", "account", "part").map { card.text(it) })
+        assertEquals(rules, ChatRules.of(JsonObject(card - listOf("title", "account", "part"))))
+        assertEquals(rules to true, a.entry("Example API").sides.single().let { it.text.chats to it.open })
+        assertFalse(a.entry("Trial").sides.single().open)
+        // Nothing of it asks for the secret; the title goes along, and a new key takes the place of the old one in the card.
+        assertEquals(listOf(VaultStep.OpenToChats), a.took { assertTrue(a.opened(r = rules.copy(methods = listOf("GET")))) })
+        assertEquals(listOf(VaultStep.Save), a.took { assertTrue(a.change(a.entry("Example API"), "Another name", mapOf(SecretKind.Api to VaultSecret("made-up-api-key-2")))) })
+        a.look("sent") { it.waiting == 0 }
+        s.cards().single().let { (i, c) ->
+            assertEquals(listOf("Another name", i.parts.single().id), listOf(c.text("title"), c.text("part")))
+            assertNotEquals(part, i.parts.single().id)
+            assertEquals(listOf("GET"), ChatRules.of(JsonObject(c - listOf("title", "account", "part")))!!.methods)
+        }
+        // Chats ask by the title, so no two of them have the same.
+        a.api()
+        assertTrue(a.change(a.entry("Example API"), " another NAME"))
+        assertFalse(a.opened("another NAME"))
+        assertEquals(Say.VaultSameTitle, a.view.problem)
+        assertFalse(a.model.openToChats(a.entry("another NAME").item, a.entry("another NAME").sides.single().ver, rules.copy(hosts = listOf("localhost"))))
+        assertEquals(Say.VaultRules, a.view.problem)
+        assertTrue(a.model.delete(a.entry("another NAME").item, a.entry("another NAME").sides.map { it.ver }))
+        // Closed again, or without a key: no card is left, and it does not come back by itself.
+        assertEquals(listOf(VaultStep.CloseToChats), a.took { assertTrue(a.opened("Another name", null)) })
+        a.look("sent") { it.waiting == 0 }
+        assertEquals(emptyList(), s.cards())
+        assertNull(a.entry("Another name").text.chats)
+        assertTrue(a.opened("Another name"))
+        assertTrue(a.change(a.entry("Another name"), secrets = mapOf(SecretKind.Api to null, SecretKind.Note to VaultSecret("made-up note"))))
+        assertNull(a.entry("Another name").text.chats)
+        a.look("sent") { it.waiting == 0 }
+        assertEquals(emptyList(), s.cards())
+        assertTrue(a.change(a.entry("Another name"), secrets = mapOf(SecretKind.Api to VaultSecret(key))))
+        a.look("sent") { it.waiting == 0 }
+        assertEquals(emptyList(), s.cards())
+    }
+
+    /** Another service that comes in later gets nothing that was open for the one before it. */
+    @Test
+    fun whatWasOpenForOneServiceIsNotForTheNext() = runBlocking {
+        val (a, _) = withService()
+        assertTrue(a.model.takeServiceOut())
+        assertFalse(a.entry("Example API").sides.single().open)
+        val next = FakeVaultService(Crypto, hub, jwkOf(Crypto.encPublicKeyX963()))
+        assertTrue(a.model.letServiceIn(next.join()), "${a.view}")
+        assertFalse(a.entry("Example API").sides.single().open)
+        assertTrue(a.change(a.entry("Example API"), "Example API 2"))
+        a.look("sent") { it.waiting == 0 }
+        assertEquals(emptyList(), next.cards())
+        assertTrue(a.opened("Example API 2"))
+        a.look("sent") { it.waiting == 0 }
+        assertEquals(1, next.cards().size)
+    }
+
+    @Test
+    fun oneConfirmationLetsTheSecretGoForOneRequest() = runBlocking {
+        val (a, s) = withService()
+        val ask = a.asks(s, s.question())
+        assertEquals(AskState.Fits, ask.state)
+        assertEquals("Example API" to "me@example.com", ask.title to ask.account)
+        assertEquals(listOf("landing-page", "writer", "LP-3", "I need the list of things."), ask.question.run { listOf(project, chat, task, why) })
+        a.asked.clear()
+        assertTrue(a.model.approve(ask.question.req, 1), "${a.view}")
+        assertEquals(listOf(Confirm.Vault(VaultStep.Approve, "Example API", 1, where = "GET api.example.com")), a.asked.toList())
+        assertEquals(listOf(key to 1L), s.got.toList())
+        assertEquals(emptyList(), a.view.asks)
+        assertEquals(VaultSaid(VaultSaid.What.Approved, "api.example.com"), a.view.said)
+        // It is over, also when the hub brings the same question again.
+        a.model.heard(s.request(a.dayId, Base64Url.encode("x".encodeToByteArray())))
+        assertFalse(a.model.approve(ask.question.req, 1))
+        assertEquals(Say.VaultAskGone, a.view.problem)
+        assertTrue(ask.question.req in a.view.settled)
+        // No secret, title or word of the request is in what the phone keeps or the hub got.
+        for (text in a.files.map.values + hub.sent) for (word in listOf(key, "Example API", "api.example.com", "list of things")) assertFalse(word in text)
+    }
+
+    @Test
+    fun aWiderScopeIsChosenAndNeverMoreThanWasAskedFor() = runBlocking {
+        val (a, s) = withService()
+        val three = a.asks(s, s.question(count = 3))
+        assertFalse(a.model.approve(three.question.req, 4))
+        assertTrue(a.model.approve(three.question.req, 3), "${a.view}")
+        val again = a.asks(s, s.question(count = 3))
+        assertTrue(a.model.approve(again.question.req, 1), "${a.view}")
+        assertEquals(listOf(3L, 1L), s.got.map { it.second })
+        // What is approved one by one is not asked for by a good service, and not shown as if it could be by this phone.
+        for (q in listOf(s.question("DELETE", count = 2), s.question(path = "/v1/PAY/1", count = 2))) a.asks(s, q).let {
+            assertEquals(AskState.Outside, it.state)
+            assertFalse(a.model.approve(it.question.req, 1))
+        }
+        assertTrue(a.asks(s, s.question("DELETE")).single)
+        assertEquals(2, s.got.size)
+    }
+
+    @Test
+    fun whileLockedARequestSaysNoAccountAndIsOnlyDeclined() = runBlocking {
+        val (a, s) = withService()
+        a.model.lock()
+        val ask = a.asks(s, s.question())
+        assertEquals(AskState.Locked, ask.state)
+        assertNull(ask.title)
+        assertFalse(a.model.approve(ask.question.req, 1))
+        assertEquals(Say.VaultLocked, a.view.problem)
+        assertEquals(emptyList(), a.took { assertTrue(a.model.deny(ask.question.req), "${a.view}") })
+        assertEquals(listOf("vault.deny"), s.heard.toList())
+        assertEquals(emptyList(), s.got.toList())
+        assertEquals(emptyList(), a.view.asks)
+
+        val next = a.asks(s, s.question())
+        assertTrue(a.model.unlock())
+        a.until("the account") { v -> v.asks.single().let { it.state == AskState.Fits && it.title == "Example API" } }
+        // Locked behind the question to the person: what they said yes to goes nowhere.
+        a.answer = { if (it.step == VaultStep.Approve) a.model.lock() }
+        assertFalse(a.model.approve(next.question.req, 1))
+        a.answer = {}
+        assertEquals(AskState.Locked, a.view.asks.single().state)
+        assertNull(a.view.asks.single().title)
+        assertEquals(emptyList(), s.got.toList())
+        // Not confirmed: nothing goes, and it waits on.
+        assertTrue(a.model.unlock())
+        a.answer = { throw NoticeException(Say.NotConfirmed) }
+        assertFalse(a.model.approve(next.question.req, 1))
+        assertEquals(listOf("vault.deny"), s.heard.toList())
+        assertEquals(1, a.view.asks.size)
+    }
+
+    @Test
+    fun onlyTheServiceOfTheVaultIsHeard() = runBlocking {
+        val (a, s) = withService()
+        val good = s.question()
+        val stranger = Crypto.looseKey()
+        val args = buildJsonObject { put("ask", good) }
+        for (e in listOf(
+            s.request(a.dayId, good, stranger), s.request(a.dayId, good, a.member!!), s.request(a.dayId, good, a.day), s.request(s.kid, good), s.command(a.dayId, "vault.request", args, vault = "v_" + "A".repeat(22)),
+            s.command(a.dayId, "vault.answer", args), s.command(a.dayId, "vault.request", JsonObject(args + ("x" to JsonPrimitive(1)))), s.request(a.dayId, good).copy(sig = "A".repeat(86)),
+            // Filling in a browser is another use, which this version does not know: it is not shown as anything else.
+            s.request(a.dayId, s.question(over = mapOf("use" to JsonPrimitive("fill")))), s.request(a.dayId, s.question(over = mapOf("limit" to JsonPrimitive(1)))),
+        )) a.model.heard(e)
+        val ask = a.asks(s, good)
+        assertEquals(listOf(ask), a.view.asks)
+        // The same once more, as the service sends it every few minutes.
+        a.model.heard(s.request(a.dayId, good))
+        // By this phone's own copy of the item, whatever the service says of it.
+        fun state(over: Map<String, JsonElement?>, path: String = "/v1/things") = runBlocking { a.asks(s, s.question(path = path, over = over)).state }
+        assertEquals(AskState.Outside, state(mapOf("host" to JsonPrimitive("api.example.com.evil.example"))))
+        assertEquals(AskState.Outside, state(mapOf("method" to JsonPrimitive("PUT"))))
+        assertEquals(AskState.Outside, state(emptyMap(), "/v2/things"))
+        assertEquals(AskState.Closed, state(mapOf("part" to JsonPrimitive("0".repeat(32)))))
+        assertEquals(AskState.Closed, state(mapOf("item" to JsonPrimitive("0".repeat(32)))))
+        assertEquals(AskState.Changed, state(mapOf("ver" to JsonPrimitive("A".repeat(43)))))
+        val trial = a.entry("Trial")
+        assertEquals(AskState.Closed, state(mapOf("item" to JsonPrimitive(trial.item), "ver" to JsonPrimitive(trial.sides.single().ver), "part" to JsonPrimitive(trial.sides.single().parts.values.single()))))
+        for (x in a.view.asks.filter { it.state != AskState.Fits }) assertFalse(a.model.approve(x.question.req, 1))
+        assertEquals(emptyList(), s.got.toList())
+        // Settled elsewhere, by the word of the service only.
+        a.model.heard(s.command(a.dayId, "vault.settled", buildJsonObject { put("req", ask.question.req); put("state", "denied") }, stranger))
+        a.model.heard(s.settled(a.dayId, vaultHash("x")))
+        assertTrue(a.until("the other one") { vaultHash("x") in it.settled }.asks.any { it.question.req == ask.question.req })
+        a.model.heard(s.settled(a.dayId, ask.question.req))
+        a.until("settled") { v -> v.asks.none { it.question.req == ask.question.req } && ask.question.req in v.settled }
+        a.model.heard(s.request(a.dayId, good))
+        a.asks(s, s.question())
+        assertTrue(a.view.asks.none { it.question.req == ask.question.req }, "told once")
+    }
+
+    @Test
+    fun aRequestEndsWithTheItemTheServiceOrItsTime() = runBlocking {
+        val (a, s) = withService()
+        val short = a.asks(s, s.question(over = mapOf("until" to JsonPrimitive(nowMillis() + 1_500))))
+        a.until("run out") { v -> v.asks.isEmpty() && short.question.req in v.settled }
+        val ask = a.asks(s, s.question())
+        assertTrue(a.change(a.entry("Example API"), "Changed"))
+        assertEquals(emptyList(), a.view.asks)
+        assertTrue(ask.question.req in a.view.settled)
+        assertFalse(a.model.approve(ask.question.req, 1))
+        a.look("sent") { it.waiting == 0 }
+        val closed = a.asks(s, s.question())
+        assertEquals(AskState.Fits, closed.state)
+        assertTrue(a.opened("Changed", null))
+        assertEquals(emptyList(), a.view.asks)
+        assertTrue(a.opened("Changed"))
+        a.look("sent") { it.waiting == 0 }
+        a.asks(s, s.question())
+        assertTrue(a.model.takeServiceOut())
+        assertEquals(emptyList(), a.view.asks)
+        a.model.heard(s.request(a.dayId, "x"))
+        assertEquals(emptyList(), s.got.toList())
+    }
+
+    @Test
+    fun whatTheServiceDoesNotTakeIsNotSaidToBeDone() = runBlocking {
+        val (a, s) = withService()
+        val ask = a.asks(s, s.question())
+        s.says = { "refused" }
+        assertFalse(a.model.approve(ask.question.req, 1))
+        assertEquals(Say.VaultAskRefused to 1, a.view.problem to a.view.asks.size)
+        a.model.close()
+        a.patience = 700
+        a.restart()
+        assertTrue(a.model.unlock())
+        a.look("connected") { it.hub == VaultHub.Same }
+        val next = a.asks(s, s.question())
+        s.says = { null }
+        assertFalse(a.model.deny(next.question.req))
+        assertEquals(Say.VaultServiceSilent to 1, a.view.problem to a.view.asks.size)
+        assertNull(a.view.said)
+        s.says = { "gone" }
+        assertFalse(a.model.approve(next.question.req, 1))
+        assertEquals(Say.VaultAskGone to 0, a.view.problem to a.view.asks.size)
+        a.online = false
+        assertFalse(a.model.lockService())
+        assertEquals(Say.Unreachable, a.view.problem)
+        a.online = true
+        s.says = { "right" }
+        assertEquals(emptyList(), a.took { assertTrue(a.model.lockService(), "${a.view}") })
+        assertEquals(VaultSaid(VaultSaid.What.Locked), a.view.said)
+        assertEquals(listOf(VaultStep.ServiceOn), a.took { assertTrue(a.model.unlockService(), "${a.view}") })
+        assertEquals(listOf(true, false), s.locks.toList())
+    }
+
+    /** Two phones: one closes the item to chats, the other changed it without knowing. Until the person chose nobody gets anything. */
+    @Test
+    fun inConflictItIsClosedToChats() = runBlocking {
+        val (a, s) = withService()
+        val b = recovered(a.model.let { assertTrue(it.newKit(), "${a.view}"); a.view.fresh!!.also { _ -> a.model.kitSaved() } }).first
+        a.look("both") { it.phones.size == 2 && it.hub == VaultHub.Same }
+        if (!a.view.open) assertTrue(a.model.unlock())
+        val e = b.entry("Example API")
+        assertTrue(e.sides.single().open, "the rules came to the other phone too")
+        a.online = false
+        assertTrue(a.opened(r = null), "${a.view}")
+        assertTrue(b.change(e, "Example API b"), "${b.view}")
+        b.look("sent") { it.waiting == 0 }
+        val ask = b.asks(s, s.question())
+        a.online = true
+        a.look("sent") { it.waiting == 0 && it.hub == VaultHub.Same }
+        b.look("conflict") { v -> v.items.any { it.conflict } }
+        assertTrue(b.view.asks.none { it.question.req == ask.question.req })
+        assertFalse(b.model.approve(ask.question.req, 1))
+        val both = b.view.items.single { it.conflict }
+        // The copy that is kept beside the chosen one is nobody's to ask for.
+        assertTrue(b.model.choose(both.item, both.sides.single { it.text.chats == null }.ver, both = true), "${b.view}")
+        assertTrue(b.view.items.none { x -> x.sides.any { it.open || it.text.chats != null } })
     }
 }

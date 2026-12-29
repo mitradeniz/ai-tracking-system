@@ -55,7 +55,10 @@ class Watcher : Service() {
             val model = app.model
             val again = app.startedAnew()
             scope.launch { app.bell.follow(model.state, { app.visible }, app.locked, again) }
-            model.vault?.let { v -> scope.launch { app.bell.vault(v.view, { app.visible }, app.locked, again) } }
+            model.vault?.let { v ->
+                scope.launch { app.bell.vault(v.view, { app.visible }, app.locked, again) }
+                scope.launch { app.bell.vaultAsks(v.view, { app.visible }, app.locked) }
+            }
             scope.launch {
                 model.state.map { it.link }.distinctUntilChanged().collect { getSystemService(NotificationManager::class.java).notify(Bell.WATCH_ID, app.bell.watching(it)) }
             }

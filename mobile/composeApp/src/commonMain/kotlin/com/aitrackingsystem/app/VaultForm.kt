@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.aitrackingsystem.shared.ChatRules
 import com.aitrackingsystem.shared.PasswordRule
 import com.aitrackingsystem.shared.SecretKind
 import com.aitrackingsystem.shared.Totp
@@ -17,12 +18,16 @@ import com.aitrackingsystem.shared.VaultSecret
  * whoever fetches a password from another app comes back to what they had begun.
  */
 class VaultPages {
-    enum class Page { List, Item, Form, About, Kit }
+    enum class Page { List, Item, Form, About, Kit, Chats, Rules }
 
     var page by mutableStateOf(Page.List)
     var item by mutableStateOf<String?>(null)
     var form by mutableStateOf<VaultForm?>(null)
+    var rules by mutableStateOf<RulesForm?>(null)
     var typed by mutableStateOf("")
+
+    /** The code of the service, as it is typed. */
+    var code by mutableStateOf("")
 
     /** The page of a kit that was opened, and its words as they are typed. */
     var kitText by mutableStateOf<String?>(null)
@@ -45,7 +50,9 @@ class VaultPages {
         page = Page.List
         item = null
         form = null
+        rules = null
         typed = ""
+        code = ""
         forgetKit()
     }
 
@@ -56,6 +63,36 @@ class VaultPages {
 
     private companion object {
         const val KEPT = 5 * 60_000L
+    }
+}
+
+/**
+ * For which requests chats may ask with an item, as it is being written. "was": the rules that count now; null: it is personal.
+ * "close": it is to be closed to them, so nothing is written.
+ */
+class RulesForm(val item: String, val ver: String, val title: String, val was: ChatRules?, sites: List<String>, val close: Boolean = false) {
+    // Of an item that was personal only its own sites are filled in: what chats may do there, the person says.
+    var hosts by mutableStateOf((was?.hosts ?: sites.map(::hostOf).filter { it.isNotEmpty() }.distinct()).joinToString("\n"))
+    var methods by mutableStateOf(was?.methods?.toSet() ?: setOf("GET"))
+    var paths by mutableStateOf(was?.paths.orEmpty().joinToString("\n"))
+    var once by mutableStateOf(was?.once.orEmpty().joinToString("\n"))
+    var bearer by mutableStateOf(was == null || was.header == HEADER && was.prefix == BEARER)
+    var header by mutableStateOf(was?.header.orEmpty())
+    var prefix by mutableStateOf(was?.prefix.orEmpty())
+
+    val will: ChatRules?
+        get() = if (close) null else ChatRules(words(hosts).map(::hostOf).distinct(), ChatRules.Methods.filter { it in methods }, words(paths).distinct(), if (bearer) HEADER else header.trim(), if (bearer) BEARER else prefix, words(once).distinct())
+    val wrong: ChatRules.Field? get() = will?.wrong
+    val ready: Boolean get() = wrong == null && will != was
+
+    private fun words(s: String) = s.split(Regex("\\s+")).filter { it.isNotEmpty() }
+
+    /** An address may be pasted whole: only where it goes counts here. A port or a name before "@" stays in it, and is refused then. */
+    private fun hostOf(s: String) = s.trim().substringAfter("://").substringBefore('/').lowercase()
+
+    companion object {
+        const val HEADER = "Authorization"
+        const val BEARER = "Bearer "
     }
 }
 
