@@ -763,7 +763,7 @@ The other ways out:
 
 Keys that were left without a vault count as a recovery that was not finished, too: they come from nothing else.
 
-Tried on an Android emulator with a trial hub and made-up data: no vault, a vault, a page not tried, a recovery whose answer was thrown away (*Finish the recovery*, and the same page opened the vault), and a phone taken out at the computer, there removed knowingly. Not tried: a real phone, a screen reader, and, outside a test, removing the phone while the hub cannot be told.
+Tried on an Android emulator with a trial hub and made-up data: no vault, a vault, a page not tried, a recovery whose answer was thrown away (*Finish the recovery*, and the same page opened the vault), and a phone taken out at the computer, there removed knowingly. On an iPhone simulator: the page not tried, and the recovery whose answer was thrown away, finished with the same page. Not tried: a real phone, a screen reader, and, outside a test, removing the phone while the hub cannot be told.
 
 **When the page was used** the start screen and the vault say so in red, until the person says that it was them. On Android a notification comes too, also while the app is closed: *Your vault's recovery page was used*, and when. It names nothing of what is in the vault; on the lock screen it says *Something waits for you*, like all others. A tap
 opens the app. It rings once for each use, in the quiet hours without a sound. **It does not come** when notifications are off in the app; when the phone was not connected and was taken out before it was again, as the hub then gives it nothing of the vault any more (the vault's screen says that); and when the hub keeps it to
