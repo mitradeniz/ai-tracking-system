@@ -159,7 +159,7 @@ shut "$as" "the chats' user" "$HOME" "$HOME/Documents" "$HOME/.ssh" "$HOME/.aitr
 shut "$mgr" "the manager's user" "$HOME" "$HOME/Documents" "$HOME/.ssh" "$HOME/.aitrack" "$HOME/Library/Keychains" "$CHATS_HOME" "$DIR/for-chats"
 try="$CHATS_HOME/Projects/.setup-try"
 "$as" --in "$CHATS_HOME/Projects" -- /bin/sh -c 'echo ok > .setup-try' && cat "$try" >/dev/null || stop "you and the chats' user cannot share $CHATS_HOME/Projects."
-[ "$("$mgr" --in / -- /bin/cat "$try")" = ok ] || stop "the manager's user cannot read what lies in $CHATS_HOME/Projects."
+[ "$(says "$mgr" /bin/cat "$try")" = ok ] || stop "the manager's user cannot read what lies in $CHATS_HOME/Projects."
 said="$(yes_or_no "$mgr" '{ echo no >> "$1" || rm -f "$1" || touch "$1-2"; } 2>/dev/null' "$try")" || stop "whether the manager's user can change what lies in $CHATS_HOME/Projects $UNSURE"
 [ "$said" = no ] || stop "the manager's user can change what lies in $CHATS_HOME/Projects. Take it back with remove.command."
 rm "$try"

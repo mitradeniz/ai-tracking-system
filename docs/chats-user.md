@@ -222,13 +222,17 @@ the manager to the chats': the task or the manager's log says what is wrong inst
   Push or copy what is in the clone first.
 - **For the Mac:** `bash macos/chats-user/remove.command`. It ends everything of both users and removes the
   services, the programs, the users and their groups. **It keeps the home folders**, one with the code, both with sign-ins,
-  gives them to you, and names them: deleting them is your decision.
+  gives them to you, and names them: deleting them is your decision. It needs `sudo`, as `/Users` belongs to root:
+  `sudo rm -rf /Users/aitrack-chats /Users/aitrack-manager`. Sign the programs out before the removal (`claude auth logout` in each).
 
 ## What stays open
 
 - **Code a chat wrote runs as you when you run it**: `npm test`, opening the folder in an editor that starts
   tasks, a double-click. Use `as-chats -- npm test`, or review first.
 - **Chats are not kept apart from each other**: same user, same sign-ins.
+- **What your account at the AI provider can reach comes along with the sign-in.** Signed in with your Claude account, a chat of the
+  other user started with the connectors of that account too (seen on a Mac). macOS keeps your files from it, not what a connector
+  opens, mail or documents for example. Turn off there what chats should not reach.
 - **The manager can still be talked into something.** A chat cannot change the manager's program, its settings or what it
   is given, but the manager reads what the chats write: their reports, their files, their commits. A clever text there
   may mislead it. It is told that this is no instruction, it starts with rules that only let it look, and the app does no
@@ -241,8 +245,8 @@ the manager to the chats': the task or the manager's log says what is wrong inst
 - **A flaw in macOS** that gives a user root rights ends all of this. Keep the Mac updated.
 
 For the [vault](cloud/vault.md): its service recognises chats by their user; the manager has another and is none of them.
-**No real secret goes into the vault before the try with the real users on a Mac has passed** ([State](#state)); the review by an
-independent person that the vault waits for comes on top of that.
+The try with the real users on a Mac has shown that the person's files are closed to them ([State](#state)). **No real secret goes into the
+vault before an independent person has reviewed it.**
 
 ## Steps
 
@@ -253,7 +257,7 @@ independent person that the vault waits for comes on top of that.
 | 3 | the app: the setting, starting and stopping through `as-chats`, separate conversations | nothing |
 | 4 | git and gh through `as-chats`, the manager and the short jobs away from your user | nothing |
 | 5 | a user of the manager's own, through `as-manager` | nothing |
-| 6 | the setup on a Mac, tried with the example project | needs the person; [put off](#state) on 2026-12-29 |
+| 6 | the setup on a Mac, tried with the example project | done, [with what is left out](#state) |
 
 ### Later
 
@@ -277,23 +281,31 @@ Built: the two programs, the setup and the removal (`macos/chats-user`), and the
 | launchd makes the socket for its owner only, starts the service on demand and again after it was ended hard; a chat at work goes on | on a Mac, with a temporary service of the person's own user (2026-12-29) |
 | The access list of `Projects` with git | on a Mac, in a temporary folder |
 
-**Not tried on a real Mac yet:**
+**On a real Mac** (macOS 27.3, 2026-12-29, ATS-84-F2-F1), with the two users the setup made, the example project, a tracker of its
+own started from the source, and Claude Code 2.1.358 signed in for each user by the person:
 
-- the setup, its repair of an older one, and the removal themselves (only `--dry-run`);
-- anything as another user of a Mac: the chats, the manager, two launchd services side by side, the group of the copies;
-- the access list that lets the manager read in `Projects` and not write, also for clones made before it;
-- the sign-ins there: the manager's program, `git` and `gh`; and a look of the manager with the real program as that user.
-  Programs other than Claude Code were not tried as the manager's user at all.
+| Tried | What was seen |
+|---|---|
+| The setup | made both users, repaired itself when it was run again, ended with *Done.* The first two runs stopped at its checks, for faults of the setup: it waited too short, and did not understand an answer in a Terminal window. Both are put right |
+| The person's files | home folder, Documents, `.ssh`, `.aitrack` with the app's key, and Keychains are closed to both users, and each one's folders to the other |
+| `Projects` | the person and the chats write there; the manager reads, and can neither change, add nor remove a file |
+| A chat with full access | ran as `aitrack-chats`; every folder of the person's it tried was closed. Its report arrived, also one by the `tell` command, which it cannot change |
+| Stopping | the chat and the command it had started were gone after a second. The setting cannot be turned off while a chat works |
+| A window | the script of the window, in a terminal without the Terminal app: the chat did its task and reported; stopped from the tracker, and with its terminal ended hard, nothing of it was left |
+| The manager | looked as `aitrack-manager` with full authority, in its empty folder: read the chat's file and the last commit from its own copy of the history; its copies were gone afterwards |
+| git and gh | git as the chats' user, also to GitHub; without a sign-in for gh the app says so |
+| The removal | users, groups, services and programs were gone, no process of theirs was left, and everything in the two home folders belonged to the person |
+| Off again | the next chat ran as the person in a folder of the person's; on once more, the chats' user had its own conversation back |
 
-- with the app and the example project, as those users: starting a chat, its report, its Terminal window, stopping it, and
-  turning the setting off again.
+**The first window of a new user** shows Claude Code's own welcome: a choice of colours and its security notes. Somebody has to press
+Enter twice there; it does not come again.
 
-They need the person: the setup makes users and asks for a password.
+**Not tried on a real Mac:**
 
-**Put off by the owner on 2026-12-29.** The setup was not run on any Mac: signing in anew and folders of their own should not hold up
-the projects now. `--dry-run` of the setup and of the removal ended without an error on macOS 27.3 and changed nothing. Until the
-try is made:
+- a window in the Terminal app, with *Show window* and tidying; the switch in the app's own page (the call behind it was used);
+- gh signed in: check results, pull requests; pushing;
+- Codex and other programs as one of these users; the short jobs; the sign-ins after they have run out;
+- a project with work in it, and clones made before the manager had a user of its own.
 
-- leave *Own user* off for real projects; without it chats go on as you, and one with full access can read what you can;
-- **no real secret goes into the [vault](cloud/vault.md)**: that macOS keeps chats out of your files is shown in a container
-  only, not on a Mac.
+**No real secret goes into the [vault](cloud/vault.md) yet**: the review by an independent person is still to come. *Own user* is on for
+no real project, and the owner had the two users taken off that Mac again after the try.

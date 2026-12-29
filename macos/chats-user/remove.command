@@ -5,6 +5,7 @@ set -euo pipefail
 DRY=0; [ "${1:-}" = --dry-run ] && DRY=1
 cd "$(dirname "$0")"
 . ./names.sh
+. ./wait.sh
 begin
 
 say "Turn the setting off in the app for every project first; a project that has it on starts no chat and no manager afterwards."
@@ -14,7 +15,7 @@ agree "Go on?"
 
 # The services first, so that nothing starts anew. Then the users' programs.
 for label in "$CHATS_LABEL" "$MANAGER_LABEL"; do
-  if launchctl print "system/$label" >/dev/null 2>&1; then root launchctl bootout "system/$label"; fi
+  end_service "system/$label" || say "$label did not end within $WAIT seconds; it is ended with its user's programs."
   root rm -f "$(plist_of "$label")"
 done
 for id in $CHATS_ID $MANAGER_ID; do
@@ -31,7 +32,8 @@ root rm -rf "$DIR/for-chats" "$DIR/for-manager"
 root rmdir "$DIR" || say "$DIR holds something else and stays."
 for home in "$CHATS_HOME" "$MANAGER_HOME"; do
   if [ -d "$home" ] && [ ! -L "$home" ]; then
-    root chown -R -P "$PERSON_ID:$(id -g)" "$home"
+    # One file that stays theirs must not leave the users behind.
+    root chown -R -P "$PERSON_ID:$(id -g)" "$home" || say "Some of what lies in $home could not be given to you."
     root chmod 700 "$home"
   fi
 done
