@@ -31,7 +31,7 @@ export interface History {
  * What the manager may run there without asking (Claude Code rules). It refuses "cd <folder> && git …" whatever the rules
  * say, so the folder is named in the command; and each rule holds for this one repository, not for a chat's.
  */
-export const historyTools = ({ has }: Histories): string[] => has.flatMap(({ at }) => ["log", "diff", "show"].map((c) => `Bash(git -C ${at} ${c}:*)`));
+export const historyTools = ({ has }: Histories, commands = ["log", "diff", "show"]): string[] => has.flatMap(({ at }) => commands.map((c) => `Bash(git -C ${at} ${c}:*)`));
 
 export interface Histories {
   has: History[];

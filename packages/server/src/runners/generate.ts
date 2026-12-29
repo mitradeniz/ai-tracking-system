@@ -78,6 +78,8 @@ export interface PromptRequest {
   prompt: string;
   /** Read-only commands it may run without asking (Claude Code rules, e.g. "Bash(git diff:*)"). */
   readTools?: string[];
+  /** Commands it may not run, whatever else allows them (the same rules). */
+  notTools?: string[];
   /** More folders it may read. */
   addDirs?: string[];
   /** Images that belong to the prompt (their paths are in it): for a CLI that takes them with the prompt (Codex). */
@@ -170,7 +172,8 @@ export class ProjectGenerator {
       invocation.args.push("--disallowedTools", "Write", "Edit", "NotebookEdit");
       // Skills, commands and agents in the chats' folders would be taken from every folder it may read.
       // And "git log --output" writes a file: its own settings must not come from what a chat had it write.
-      if (own) invocation.args.push("Bash(*--output*)", "--setting-sources", "user");
+      const refused = [...new Set([...(own ? ["Bash(*--output*)"] : []), ...(req.notTools ?? [])])];
+      invocation.args.push(...refused, ...(own ? ["--setting-sources", "user"] : []));
     }
     const envPath = await agentPath();
     const binary = there ? there.binary : await resolveBinary(req.provider, invocation.command, req.binary, envPath);

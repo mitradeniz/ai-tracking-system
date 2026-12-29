@@ -1059,7 +1059,9 @@ describe("agent runners", () => {
       const args = manager.args.join(" ");
       expect(args).toContain("Bash(ps:*)");
       expect(args).toContain("Bash(docker ps:*)");
-      expect(args).toContain("Bash(git status:*)");
+      // git only where the app says, never by the settings of a folder a chat works in.
+      expect(manager.args.slice(0, manager.args.indexOf("--disallowedTools")).join(" ")).not.toMatch(/Bash\(git (?!-C )/);
+      expect(manager.args.slice(manager.args.indexOf("--disallowedTools"))).toEqual(expect.arrayContaining(["Bash(git status:*)", "Bash(*--output*)"]));
       expect(manager.args).toContain(path.join(dir, "data", "runs"));
       await waitFor("T1", "blocked");
       const t1 = (await call("GET", `/api/projects/${key}`)).json.board.tasks.find((t: { id: string }) => t.id === "T1");
