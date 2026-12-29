@@ -149,7 +149,7 @@ Records and envelopes of these types are refused by what is there today, and nob
 - **`open`** is what secrets are closed for. `alg` is `p256`; `rsa3072` is kept free for phones whose hardware cannot do it **[A2]**. The algorithm belongs to the member, not to the vault, so an
   iPhone and an Android phone can differ.
 - **A chain**: each names the hash of the one before. A member goes by the newest it has, never back to a smaller `n`. A roster counts when it is signed by a `phone` of the one before, or by its `kit` within [these limits](#recovery).
-- **`gone`**: phones that were taken out, each with the number of its last change that counts. What it signs after that is refused, whenever it says that it was written; so is what it had
+- **`gone`**: phones that were taken out, each with the number of its last change that counts (0: none). What it signs after that is refused, whenever it says that it was written; so is what it had
   written without a connection and never sent. Its id never comes back: a phone that is let in again has made new keys, as at the hub.
 - **`grants`**: list keys, each in a [box](protocol.md#boxes-for-one-device) with the context `aitrack-vault-wrap-v1` and the purpose `<vault>\nlist\n<key id>`. Only the new ones: earlier
   rosters have the others. A new phone or kit gets all of them, a service none.
@@ -210,8 +210,8 @@ aitrack-vault-v1\npart\n<vault>\n<item>\n<part id>\n<kind>\n<by>\n<n>
 ```
 
 - **A wrap** is the part key in a box for one member: context `aitrack-vault-wrap-v1`, purpose `<vault>\n<item>\n<part id>`, from `by`. The purpose of a card's box is `<vault>\n<item>\ncard`.
-- **A wrap for anybody but the roster's phones and kit makes the body invalid.** So no phone can be brought to close a secret for the service, by mistake or by a changed app, without the others noticing.
-- **A part that did not change is taken over as it is**, with its `id`, `by` and wraps: changing a title opens no secret. That is why a part is tied to vault, item and its own id, and the
+- **A wrap for anybody but the phones and the kit of the roster that the change names makes the body invalid.** So no phone can be brought to close a secret for the service, by mistake or by a changed app, without the others noticing.
+- **A part that did not change is taken over as it is**, with its `id` and `by`, and its wraps but for those of members that are gone: they are left out, which needs no key. So changing a title opens no secret. That is why a part is tied to vault, item and its own id, and the
   *version* only through the hash in the signed change.
 - **A secret that changes** is a new part: new `id`, new key, new nonce.
 - **Closing needs no secret key**, only the members' public ones: adding an item takes a signature and never opens anything else.
