@@ -1338,7 +1338,8 @@ class VaultModelTest {
         assertFalse(b.model.approve(ask.question.req, 1))
         val both = b.view.items.single { it.conflict }
         // The copy that is kept beside the chosen one is nobody's to ask for.
-        assertTrue(b.model.choose(both.item, both.sides.single { it.text.chats == null }.ver, both = true), "${b.view}")
+        // The one that is open is chosen, but the other phone says that it is closed: it does not open again by the way.
+        assertTrue(b.model.choose(both.item, both.sides.single { it.text.chats != null }.ver, both = true), "${b.view}")
         assertTrue(b.view.items.none { x -> x.sides.any { it.open || it.text.chats != null } })
     }
 }

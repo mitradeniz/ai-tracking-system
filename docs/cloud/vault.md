@@ -487,10 +487,10 @@ There is one service at a time.
 
 - The rules stand twice: in the service's `card`, and as `chats` in the closed `list`, `{hosts, methods, paths, header, prefix?, once?}`. A phone cannot open the service's box, and has to know the rules to hold a request against them and to write the card anew. A name in it that a phone does not know: for that phone the item is not open.
 - The card is written anew with every change of title, account, rules or key. It goes when the API key is taken out of the item, when the item is closed to chats, and with the service. A new service gets nothing that was open for the one before it.
-- Two open items cannot have the same title, as the service finds them by it. The copy that *keep both* makes is personal. The trial item of the recovery cannot be opened.
+- Two open items cannot have the same title, as the service finds them by it. The copy that *keep both* makes is personal. When two phones changed an item and do not say the same about chats, whichever the person chooses is closed to chats: one phone may just have closed it. The trial item of the recovery cannot be opened.
 
 **What a request shows**, in this order: the address; method, path and query letter for letter, and in a word what the method does; the body, all of it; title and account from this phone's own copy; how often. Below a line, apart: chat, project and task **as the chat says**, with *nobody has checked it*, and its reason in quotation marks.
-What cannot be seen in a text (a mark that turns the direction of writing, for one) is named by its number.
+What cannot be seen in a text (a mark that turns the direction of writing, for one) is named by its number, a long blank by its length, and a line with letters written from the right keeps the order in which it is sent.
 
 - While the vault is locked, address, action, scope and the chat's claims are there, title and account are not. Then there is only *Unlock* and *Reject*.
 - *Approve* takes one confirmation. *Reject* takes none. *Once* is chosen beforehand; what the chat asked for beyond that has to be picked. `DELETE` and the paths under `once` are always approved one by one.
@@ -505,7 +505,9 @@ What cannot be seen in a text (a mark that turns the direction of writing, for o
 
 **Tried** with made-up secrets, the real hub, the real service and its real client, Android 16 in the emulator and iOS 27.2 in the simulator: letting the service in, opening an item, approving with the simulated finger and face (one confirmation, and the key was in the site's request but not in the chat's answer), rejecting, asking again
 after that, three uses and no fourth, a request with a body, a request outside the rules, one for a personal item, a locked vault, a request that came while the app was closed. On Android also: the notification in the open, on the locked screen and after the app's process was ended, locking and unlocking the service, closing the item while
-a request waits, taking the service out. The made-up key was in no log.
+a request waits, taking the service out. The made-up key was in no log of the app.
+**Read by another chat's agent as an attacker would** (from the code only): nothing by which a chat, the hub or a computer's key gets a secret for anything but what was approved. Five smaller faults, put right with tests: an item closed to chats could open again when a conflict was settled; long blanks, letters from the right, stacked accents and the font's joined signs could
+hide or change the look of a body; any device of the hub could make the phone read the vault again and again. The sixth is the service's: its `main` takes paths (`%41`) that the phone does not show, so such requests fill its places unseen until the vault is locked. The fix waits there on the branch `task/ATS-85-F3`; **it has to be in before the service is installed**.
 **Not tried**: a real phone, so no real finger or face that opens two keys at once; two phones that answer the same request with the real service (in tests only); the installed service, a real API, the quiet hours, TalkBack and VoiceOver. **Forms in the browser** (`use: "fill"`) are not shown by this version: it takes them for unknown.
 
 ### Filling in the Mac's browser

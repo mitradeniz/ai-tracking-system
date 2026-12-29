@@ -116,4 +116,19 @@ class VaultAskTest {
         assertEquals("{\"ş\": \"İ 🙂\"}\n  x", exactText("{\"ş\": \"İ 🙂\"}\n  x"))
         assertEquals("a⟨U+202E⟩b⟨U+200B⟩⟨U+000D⟩\n⟨U+0000⟩⟨U+00A0⟩⟨U+E0041⟩⟨U+FEFF⟩⟨U+D800⟩", exactText("a\u202Eb\u200B\r\n\u0000\u00A0\uDB40\uDC41\uFEFF\uD800"))
     }
+
+    /** What would hide a part of a body, or put it into another order, does not. */
+    @Test
+    fun nothingOfABodyIsPushedAwayOrTurnedAround() {
+        assertEquals("a⟨U+000A ×3000⟩\nb", exactText("a" + "\n".repeat(3000) + "b"))
+        assertEquals("a⟨U+000A ×4, U+0020 ×40, U+0009 ×1⟩\nb", exactText("a\n\n\n\n" + " ".repeat(40) + "\tb"))
+        assertEquals("a⟨U+0020 ×25⟩b", exactText("a" + " ".repeat(25) + "b"))
+        // As a body is written to be read.
+        val body = "{\n" + " ".repeat(24) + "\"a\": 1,\n\n  \"b\": 2\n}"
+        assertEquals(body, exactText(body))
+        // Numbers after a letter that is written from the right would change places: the line is held in its order.
+        assertEquals("1\n\u202D[\"\u05D0\", 100, 5]\n2", exactText("1\n[\"\u05D0\", 100, 5]\n2"))
+        assertEquals("e\u0301\u0301\u0301⟨U+0301⟩⟨U+0301⟩x", exactText("e" + "\u0301".repeat(5) + "x"))
+        assertEquals("e\u0301\u0301\u0301x", fewMarks("e" + "\u0301".repeat(500) + "x"))
+    }
 }

@@ -790,6 +790,7 @@
     <string name="vault_delete_text">It goes from all your phones. A password that must stop working has to be changed at its site too.</string>
     <string name="vault_personal">Personal: no chat sees it or knows that it is there.</string>
     <string name="vault_choose_text">Two of your phones changed this without knowing of each other. Nothing was lost: look at both, then choose.</string>
+    <string name="vault_choose_chats">They do not say the same about chats. Whichever you choose is closed to chats; you can open it again after that.</string>
     <string name="vault_choose_this">Use this one</string>
     <string name="vault_choose_both">Use this one, keep the others as items of their own</string>
     <string name="vault_side">%1$s, %2$s</string>

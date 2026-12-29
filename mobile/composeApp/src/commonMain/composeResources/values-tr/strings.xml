@@ -778,6 +778,7 @@
     <string name="vault_delete_text">Bütün telefonlarından gider. Geçersiz olması gereken bir şifreyi sitesinde de değiştir.</string>
     <string name="vault_personal">Kişisel: hiçbir sohbet bunu görmez, varlığını da bilmez.</string>
     <string name="vault_choose_text">İki telefonun bunu birbirinden habersiz değiştirdi. Hiçbiri kaybolmadı: ikisine de bak, sonra seç.</string>
+    <string name="vault_choose_chats">Sohbetler için ikisi aynı şeyi söylemiyor. Hangisini seçersen seç, sohbetlere kapalı olur; sonra yeniden açabilirsin.</string>
     <string name="vault_choose_this">Bunu kullan</string>
     <string name="vault_choose_both">Bunu kullan, ötekileri ayrı kayıt yap</string>
     <string name="vault_side">%1$s, %2$s</string>

@@ -437,6 +437,7 @@ private fun Vaulted.Item(e: VaultEntry) {
     e.deletedBy?.let { Warn(stringResource(Res.string.vault_deleted_there, nameOf(it))) }
     if (e.conflict) {
         Warn(stringResource(Res.string.vault_choose_text))
+        if (e.sides.map { it.text.chats }.distinct().size > 1) Small(stringResource(Res.string.vault_choose_chats))
         for (s in e.sides) {
             Small(stringResource(Res.string.vault_side, nameOf(s.by), clockText(s.at)), Modifier.semantics { heading() })
             Text(s.text.title, color = Look.current.colors.strong)

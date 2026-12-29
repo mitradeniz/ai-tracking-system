@@ -12,6 +12,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -71,7 +72,7 @@ private fun scopeText(count: Long, s: AskScope) = if (count == 1L) stringResourc
 @Composable
 private fun Exact(name: StringResource, value: String, note: String? = null, size: Int = 15) = Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
     Small(stringResource(name))
-    Text(value, color = Look.current.colors.strong, fontSize = size.sp, fontFamily = monoFont())
+    Text(value, color = Look.current.colors.strong, fontSize = size.sp, fontFamily = monoFont(), style = LocalTextStyle.current.copy(fontFeatureSettings = PLAIN))
     note?.let { Text(it, color = Look.current.colors.strong) }
 }
 
@@ -93,7 +94,7 @@ private fun Vaulted.AskCard(a: VaultAsk) = Panel(edge = Look.current.colors.warn
     q.body?.let { b ->
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Small(stringResource(Res.string.vault_ask_body, b.type))
-            Text(exactText(b.text), color = c.strong, fontSize = 13.sp, fontFamily = monoFont())
+            Text(exactText(b.text), color = c.strong, fontSize = 13.sp, fontFamily = monoFont(), style = LocalTextStyle.current.copy(fontFeatureSettings = PLAIN))
         }
     }
     val title = a.title

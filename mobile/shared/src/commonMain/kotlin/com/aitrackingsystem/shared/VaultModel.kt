@@ -83,6 +83,9 @@ class VaultModel(
     private val incoming = Channel<Envelope>(64, BufferOverflow.DROP_OLDEST)
     private var asks = listOf<VaultQuestion>()
     private var settled = listOf<String>()
+
+    /** When something came last from a device that is not the service. */
+    private var strange = 0L
     private var expiry: Job? = null
 
     /** The look at the hub that goes on. Each of its steps is kept as it is done, so it can be broken off at any place. */
@@ -584,7 +587,10 @@ class VaultModel(
         true
     } ?: false
 
-    /** Of an item that two phones changed at once: "ver" counts from now on. "both": the others stay, each as an item of its own. */
+    /**
+     * Of an item that two phones changed at once: "ver" counts from now on. "both": the others stay, each as an item of its own. If they
+     * do not say the same of chats, it is closed to them: one phone may just have closed it, and opening has a page of its own.
+     */
     suspend fun choose(item: String, ver: String, both: Boolean): Boolean = doing {
         mayWrite()
         val u = ensureOpen()
@@ -601,7 +607,9 @@ class VaultModel(
             entry(id, emptyList(), VaultItem(1, id, title(id, u, titleOf(o.ver, u).copy(chats = null)), parts, emptyList()))
         }
         val b = body(ver)!!
-        val chosen = entry(item, book.open(item).map { it.ver }, VaultItem(1, item, title(item, u, titleOf(ver, u)), carried(item, b.parts), cards(b)))
+        val same = all.map { titleOf(it.ver, u).chats }.distinct().size == 1
+        val text = titleOf(ver, u).let { if (same) it else it.copy(chats = null) }
+        val chosen = entry(item, book.open(item).map { it.ver }, VaultItem(1, item, title(item, u, text), carried(item, b.parts), if (same) cards(b) else emptyList()))
         still(u)
         commit(listOf(chosen) + entries, Confirm.Vault(VaultStep.Choose, titleOf(ver, u).title))
         true
@@ -763,8 +771,12 @@ class VaultModel(
     private fun taken(e: Envelope): Boolean {
         val from = service() ?: return false
         // It may have been let in by another phone just now: the service asks again after some minutes.
-        if (from.kid != e.kid) return false.also { look() }
         val now = clock()
+        if (from.kid != e.kid) {
+            // Any device of the hub can send one: it makes this phone look once a minute, not each time.
+            if (now - strange >= STRANGE_MS) { strange = now; look() }
+            return false
+        }
         val body = sealer.verify(e, { from.jwk }, sealer.kid, listOf("command"), now).payload?.get("body") as? JsonObject ?: return false
         val box = runCatching { json.decodeFromJsonElement<Box>(body.getValue("box")) }.getOrNull() ?: return false
         val c = sealer.unbox("command", e.kid, box) as? JsonObject ?: return false
@@ -1427,5 +1439,6 @@ class VaultModel(
 
         /** The service itself lets chats have five open. */
         const val MOST_ASKS = 20
+        const val STRANGE_MS = 60_000L
     }
 }

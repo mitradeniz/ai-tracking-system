@@ -154,7 +154,7 @@ data class VaultQuestion(
             val body = if ("body" !in o) null else (o["body"] as? JsonObject)?.takeIf { it.keys == setOf("type", "text") }?.let { AskBody(it.text("type") ?: return null, it.text("text") ?: return null) } ?: return null
             if (body != null && (target.method !in listOf("POST", "PUT", "PATCH") || !TYPE.matches(body.type) || '/' !in body.type || body.text.encodeToByteArray().size > BODY_BYTES)) return null
             val by = (o["by"] as? JsonObject)?.takeIf { it.keys == setOf("project", "chat", "task") } ?: return null
-            fun said(from: JsonObject, name: String, most: Int): String? = from.text(name)?.let(::seenText)?.replace(Regex("\\s+"), " ")?.take(most)
+            fun said(from: JsonObject, name: String, most: Int): String? = from.text(name)?.let(::seenText)?.let(::fewMarks)?.replace(Regex("\\s+"), " ")?.take(most)
             val (at, until) = (o.number("at") ?: return null) to (o.number("until") ?: return null)
             if (at > now + Protocol.CLOCK_SKEW_MS || until <= now || until <= at || until - at > MOST_MS) return null
             return VaultQuestion(
@@ -165,17 +165,41 @@ data class VaultQuestion(
     }
 }
 
+/** A sign that is drawn onto the letter before it. No script needs more than three on one letter; hundreds of them draw over the lines above. */
+private fun Char.isMark() = category == CharCategory.NON_SPACING_MARK || category == CharCategory.ENCLOSING_MARK
+private const val MARKS = 3
+
+/** What a chat says, without the marks that would draw over what stands around it. */
+internal fun fewMarks(s: String): String {
+    var marks = 0
+    return s.filter { c -> marks = if (c.isMark()) marks + 1 else 0; marks <= MARKS }
+}
+
+/** A blank that would push what comes after it out of sight. */
+private val LONG_BLANK = Regex("[ \t\n]{4,}")
+private fun String.fromRight() = any { it in '\u0590'..'\u08FF' || it in '\uFB1D'..'\uFDFF' || it in '\uFE70'..'\uFEFF' || it in '\uD802'..'\uD803' || it in '\uD83A'..'\uD83B' }
+
 /**
  * A text letter for letter, with what cannot be seen in it named by its number: a request's body is a part of what is approved, so nothing
- * of it is left out and nothing turns the rest around.
+ * of it is left out and nothing turns the rest around. A long blank is given as what it is made of. Lines with letters that are written
+ * from the right are held in the order in which they are sent: such a letter would change the places of the numbers after it.
  */
-fun exactText(s: String): String = buildString {
+fun exactText(s: String): String = named(s).replace(LONG_BLANK) { m ->
+    fun some(c: Char, name: String) = m.value.count { it == c }.takeIf { it > 0 }?.let { "$name \u00D7$it" }
+    val lines = m.value.count { it == '\n' }
+    if (lines <= 3 && m.value.length - lines <= 24) m.value
+    else listOfNotNull(some('\n', "U+000A"), some(' ', "U+0020"), some('\t', "U+0009")).joinToString(", ", "\u27E8", "\u27E9") + if (lines > 0) "\n" else ""
+}.split('\n').joinToString("\n") { if (it.fromRight()) "\u202D$it" else it }
+
+private fun named(s: String): String = buildString {
     var i = 0
+    var marks = 0
     while (i < s.length) {
         val far = s[i].isHighSurrogate() && s.getOrNull(i + 1)?.isLowSurrogate() == true
         val sign = s.substring(i, i + if (far) 2 else 1)
         i += sign.length
-        if (sign == "\n" || sign == " " || seenText("a${sign}b") == "a${sign}b") append(sign)
+        marks = if (sign[0].isMark()) marks + 1 else 0
+        if (marks <= MARKS && (sign == "\n" || sign == " " || seenText("a${sign}b") == "a${sign}b")) append(sign)
         else append("\u27E8U+").append((if (far) 0x10000 + ((sign[0].code - 0xD800) shl 10) + (sign[1].code - 0xDC00) else sign[0].code).toString(16).uppercase().padStart(4, '0')).append("\u27E9")
     }
 }

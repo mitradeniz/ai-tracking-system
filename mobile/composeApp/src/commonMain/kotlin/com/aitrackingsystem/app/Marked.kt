@@ -54,7 +54,7 @@ import com.aitrackingsystem.shared.Span
 import com.aitrackingsystem.shared.marksOf
 
 /** Each letter of code by itself: this font draws "--" as one line. */
-private const val PLAIN = "\"liga\" 0, \"calt\" 0"
+internal const val PLAIN = "\"liga\" 0, \"calt\" 0"
 
 /** What the manager or a chat wrote, with its headings, bold words, lists, quotes, code, tables and links (marksOf). */
 @Composable
