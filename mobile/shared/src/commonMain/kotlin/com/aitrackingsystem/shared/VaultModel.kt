@@ -51,7 +51,7 @@ class VaultModel(
     private var hubSays = VaultHub.Unreached
     /** Something waits that was closed for others than who is in now. */
     private var stale = false
-    private var opened: OpenedVault? = null
+    @Volatile private var opened: OpenedVault? = null
     private var ended = false
 
     /** The list keys by their id, and the titles they opened. Each unlocking is another object: what was begun before a lock does not go on after it. */
@@ -147,6 +147,12 @@ class VaultModel(
         return (if (book.empty) null else book.newest.member(me ?: return null))?.takeIf { it.role == "phone" && it.open.key == jwkOf(open) && it.day == day }
     }
 
+    /** This phone is in, with the keys it has now. */
+    private fun here(b: VaultBook): Boolean = me?.let { b.newest.member(it) }?.let { it.open.key == keys.openX963()?.let(::jwkOf) } == true
+
+    /** Its key that signs was in it before, or is still named there beside keys that ended. */
+    private fun used(b: VaultBook): Boolean = me.let { id -> id != null && !here(b) && (b.newest.member(id) != null || b.newest.body.gone.any { it.kid == id }) }
+
     private fun kitNow(): VaultMember? = book.newest.body.members.find { it.role == "kit" }
 
     private fun stage(): VaultView.Stage = when {
@@ -187,7 +193,7 @@ class VaultModel(
         val last = book.changes.maxByOrNull { it.at }
         _view.update { v ->
             v.copy(
-                stage = stage, able = keys.able(), signer = signer.vaultJwk != null, soft = keys.soft, open = u != null, items = entries, count = counts.size,
+                stage = stage, able = keys.able(), signer = signer.vaultJwk != null, signerUsed = (opened?.book ?: book.takeIf { !it.empty })?.let(::used) == true, soft = keys.soft, open = u != null, items = entries, count = counts.size,
                 phones = if (book.empty) emptyList() else phones(book), tried = if (book.empty) null else kitNow()?.tried,
                 waiting = note.waits.size, again = stale && note.waits.isNotEmpty(), unclosed = left.size, needsKit = left.any { x -> body(x.ver)!!.parts.any { p -> !whole(p) && !opensHere(p) } },
                 missing = if (book.empty) emptyList() else book.missing(), last = last?.let { VaultPast(it.by, it.at, false) }, hub = hubSays, kitUsed = note.kitNew,
@@ -290,12 +296,13 @@ class VaultModel(
 
     // --- locked and unlocked -------------------------------------------------------------------
 
-    /** At once, whatever goes on: nothing in clear is left. A kit that was not saved yet stays until it is. */
+    /** At once, whatever goes on: nothing in clear is left, nor a kit that was opened. One that was not saved yet stays until it is. */
     fun lock() {
         unlocked = null
+        opened = null
         hide?.cancel()
         watch?.cancel()
-        _view.update { it.copy(open = false, items = emptyList(), toChange = emptyList(), shown = null) }
+        _view.update { it.copy(open = false, items = emptyList(), toChange = emptyList(), shown = null, found = null) }
     }
 
     /** The person did something on its screens. */
@@ -305,6 +312,11 @@ class VaultModel(
 
     private fun unlockedWith(all: List<VaultKey>): Unlocked = Unlocked(all.associateBy { it.id }).also {
         unlocked = it
+        overseen()
+    }
+
+    /** Locked by itself when the person does nothing for a while. */
+    private fun overseen() {
         touched()
         watch?.cancel()
         watch = scope.launch {
@@ -775,14 +787,15 @@ class VaultModel(
         }
         // The kit says what there was on its day: a hub that shows less holds something back, or went back to an older copy.
         if (all.rosters.none { it.hash == opened.hash } || opened.seen.any { s -> all.changes.none { it.hash == s.hash } }) throw NoticeException(Say.VaultOldHistory)
-        val inside = signer.vaultJwk?.let { j -> all.newest.member(deviceId(j)) }
-        if (inside == null && all.newest.member(opened.kit.kid)?.role != "kit") throw NoticeException(Say.VaultOldKit)
+        val inside = here(all)
+        if (!inside && all.newest.member(opened.kit.kid)?.role != "kit") throw NoticeException(Say.VaultOldKit)
         val counts = all.items.flatMap { all.counting(it) }
         val texts = all.items.flatMap { all.open(it) }.mapNotNull { v -> h.vaultBody(opened.vault, v.ver)?.takeIf { reader.hash(it) == v.ver }?.let { v.ver to it } }.toMap()
         if (counts.any { it.ver !in texts }) all.broken = true
         this.opened = OpenedVault(opened, all, texts)
         val last = all.changes.maxByOrNull { it.at }
-        _view.update { v -> v.copy(found = FoundVault(opened.vault, opened.at, counts.map { it.item }.distinct().size, last?.at, last?.by, phones(all), inside != null, if (!book.empty && book.newest.vault == opened.vault && inside == null) note.waits.size else 0)) }
+        _view.update { v -> v.copy(found = FoundVault(opened.vault, opened.at, counts.map { it.item }.distinct().size, last?.at, last?.by, phones(all), inside, if (!book.empty && book.newest.vault == opened.vault && !inside) note.waits.size else 0)) }
+        overseen()
         true
     } ?: false
 
@@ -799,15 +812,13 @@ class VaultModel(
         val o = opened ?: throw NoticeException(Say.VaultNoKit)
         val h = hubNow() ?: throw NoticeException(Say.Unreachable)
         val jwk = signer.vaultJwk ?: throw NoticeException(Say.VaultNoSigner)
-        val kid = deviceId(jwk)
-        val known = o.book.newest.member(kid)
         val kit = o.kit.kit
         val agree = { peer: ByteArray -> crypto.looseAgree(kit.open.half, peer) }
-        val here = known != null && known.open.key == keys.openX963()?.let(::jwkOf)
+        val here = here(o.book)
         var fresh: VaultKit? = null
         if (!here) {
             // An id that was in never comes back.
-            if (known != null || o.book.newest.body.gone.any { it.kid == kid }) throw NoticeException(Say.VaultSignerUsed)
+            if (used(o.book)) throw NoticeException(Say.VaultSignerUsed)
             val was = o.book.rosters.last { reader.boxOf(it, false, kit.kid) != null }
             val rings = reader.ring(was, false, kit.kid, agree) ?: throw NoticeException(Say.VaultBroken)
             made()

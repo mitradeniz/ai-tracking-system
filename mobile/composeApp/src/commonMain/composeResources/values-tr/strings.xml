@@ -806,6 +806,8 @@
     <string name="vault_second">Başka bir telefon kurtarma sayfasıyla girer: sayfayı orada aç ve bu telefonu kalacak olarak bırak.</string>
     <string name="vault_kit">Kurtarma sayfası</string>
     <string name="vault_kit_tried">Son deneme: %1$s</string>
+    <string name="vault_untried">En yeni kurtarma sayfası henüz denenmedi. Her şeye bakabilirsin; sayfa denenene kadar ekleme ve değiştirme kapalı. Sayfayı başka telefon yaptıysa orada dene.</string>
+    <string name="vault_untried_try">Kurtarma sayfasını dene</string>
     <string name="vault_kit_again">Yeniden dene</string>
     <string name="vault_kit_new">Yeni sayfa yap</string>
     <string name="vault_kit_new_text">Eski sayfa ve kelimeleri bundan sonra yazılanları açamaz.</string>
@@ -816,7 +818,7 @@
     <string name="vault_hub_unreached">Hub'a şu an ulaşılamıyor. Kasa çalışır; değişiklikler sonra gider.</string>
     <string name="vault_hub_old">Hub'ın kasayı bilmeyen eski bir sürüm: her şey yalnız bu telefonda. Hub'ı güncelle.</string>
     <string name="vault_hub_full">Hub'da kasa için yer kalmadı. Değişiklikler bu telefonda duruyor; gereksizleri sil.</string>
-    <string name="vault_hub_refused">Hub kasayı artık bu telefona vermiyor. Başka bir telefon onu çıkarmış olabilir.</string>
+    <string name="vault_hub_refused">Hub kasayı artık bu telefona vermiyor. Başka bir telefon onu çıkarmış olabilir. Burada değiştirdiğin kimseye ulaşmaz.</string>
     <string name="vault_forget">Kasayı bu telefondan kaldır</string>
     <string name="vault_forget_text">Bu telefondaki kopya ve anahtarlar gider. Hub ve öteki telefonlardaki kalır. Kurtarma sayfası ya da başka telefon yoksa kasayı kimse açamaz. Geri dönmek için bu telefona önce yeni parmak izi anahtarı gerekir.</string>
     <string name="vault_forget_text_apple">Bu iPhone'daki kopya ve anahtarlar gider. Hub ve öteki telefonlardaki kalır. Kurtarma sayfası ya da başka telefon yoksa kasayı kimse açamaz. Geri dönmek için bu iPhone'a önce yeni %9$s anahtarı gerekir.</string>

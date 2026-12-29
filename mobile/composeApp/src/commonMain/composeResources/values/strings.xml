@@ -818,6 +818,8 @@
     <string name="vault_second">Another phone comes in with the recovery page: open it there, and leave this phone ticked as staying.</string>
     <string name="vault_kit">Recovery page</string>
     <string name="vault_kit_tried">Last tried: %1$s</string>
+    <string name="vault_untried">The newest recovery page has not been tried yet. You can look at everything; nothing can be added or changed until it was tried. If another phone made the page, try it there.</string>
+    <string name="vault_untried_try">Try the recovery page</string>
     <string name="vault_kit_again">Try it again</string>
     <string name="vault_kit_new">Make a new page</string>
     <string name="vault_kit_new_text">The old page and its words then open nothing that is written from now on.</string>
@@ -828,7 +830,7 @@
     <string name="vault_hub_unreached">The hub cannot be reached now. The vault works; changes go later.</string>
     <string name="vault_hub_old">Your hub is an older one without vaults: everything is on this phone alone. Update the hub.</string>
     <string name="vault_hub_full">The hub has no more room for the vault. Changes stay on this phone; delete what you do not need.</string>
-    <string name="vault_hub_refused">The hub does not give this phone the vault any more. Another phone may have taken it out.</string>
+    <string name="vault_hub_refused">The hub does not give this phone the vault any more. Another phone may have taken it out. What you change here reaches nobody.</string>
     <string name="vault_forget">Remove the vault from this phone</string>
     <string name="vault_forget_text">The copy and the keys on this phone go. The hub and other phones keep theirs. Without the recovery page or another phone nobody opens it again. To come back, this phone first needs a new fingerprint key.</string>
     <string name="vault_forget_text_apple">The copy and the keys on this iPhone go. The hub and other phones keep theirs. Without the recovery page or another phone nobody opens it again. To come back, this iPhone first needs a new %9$s key.</string>

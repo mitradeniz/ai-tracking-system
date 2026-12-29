@@ -190,6 +190,8 @@ data class VaultView(
     val able: VaultAble = VaultAble.Ready,
     /** The key that signs is there, and a computer let it in. */
     val signer: Boolean = false,
+    /** That key was in this vault before, or stands in it with keys that ended: it never comes back, another one has to be made first. */
+    val signerUsed: Boolean = false,
     /** Of keys that are not in hardware (an emulator): made for trying, and said on the screen. */
     val soft: Boolean = false,
     val open: Boolean = false,

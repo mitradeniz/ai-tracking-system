@@ -591,15 +591,23 @@ class VaultModelTest {
         a.answer = { throw KeyGone() }
         assertFalse(a.model.reveal(a.entry("Not sent yet").item, a.entry("Not sent yet").sides.single().ver, SecretKind.Password))
         assertEquals(Say.KeyGone, a.view.problem)
-        a.member = null
         a.answer = {}
-        a.look { it.stage == VaultView.Stage.Out && !it.open }
+        // The key that signs is told of it only when it is used: until then the app says that it has to be made anew.
+        a.look("out") { it.stage == VaultView.Stage.Out && !it.open && it.signerUsed }
+        a.member = null
+        a.look("no signer") { !it.signer && !it.signerUsed }
         assertFalse(a.model.unlock())
         // Set up anew, and let in by a computer again.
         a.member = Crypto.looseKey()
         a.online = true
         assertTrue(a.model.openKit(kit.text, kit.words), "${a.view}")
         assertEquals(0, a.view.found!!.unsent)
+        assertFalse(a.view.found!!.inside || a.view.signerUsed)
+        // The app left the front: the opened page is not kept for later.
+        a.model.lock()
+        assertNull(a.view.found)
+        assertFalse(a.model.recover(emptySet()))
+        assertTrue(a.model.openKit(kit.text, kit.words), "${a.view}")
         assertTrue(a.model.recover(a.view.found!!.phones.map { it.kid }.toSet()), "${a.view}")
         assertEquals(SECRET, a.secret("Not sent yet").secret)
     }

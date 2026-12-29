@@ -257,6 +257,34 @@ class VaultScreenTest {
         assertEquals(VaultPages.Page.List, pages.page)
     }
 
+    /** Another phone may have made it: this one is not kept from its passwords meanwhile. */
+    @Test
+    fun withANewPageThatWasNotTriedOnlyLookingIsPossible() {
+        ready()
+        assertTrue(runBlocking { model.newKit() })
+        val s = screen()
+        s.await("Six words")
+        val kit = assertNotNull(model.view.value.fresh)
+        model.kitSaved()
+        s.await("Try the recovery page")
+        assertTrue(SemanticsProperties.Disabled in s.button("Add").config)
+        s.shot("untried")
+        s.touch("Example shop")
+        s.await("Edit")
+        assertTrue(SemanticsProperties.Disabled in s.button("Edit").config)
+        s.touchFirst("Show")
+        s.await(SECRET)
+        pages.page = VaultPages.Page.List
+        s.await("Try the recovery page")
+        s.touch("Try the recovery page")
+        s.await("Try it")
+        pages.kitText = kit.text
+        s.write("The six words", kit.words.joinToString(" "))
+        s.waitFor("both there") { SemanticsProperties.Disabled !in s.button("Try it").config }
+        s.touch("Try it")
+        s.waitFor("ready again") { "Try the recovery page" !in s.texts() && "Add" in s.texts() && SemanticsProperties.Disabled !in s.button("Add").config }
+    }
+
     @Test
     fun aPhoneThatCannotSaysWhy() {
         for ((can, says) in listOf(VaultAble.NoFinger to "Set up a fingerprint", VaultAble.TooOld to "December 2025 update", VaultAble.None to "nothing that could guard")) {

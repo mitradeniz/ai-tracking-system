@@ -25,6 +25,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -100,19 +101,23 @@ fun VaultScreen(model: VaultModel, pages: VaultPages, state: UiState, settings: 
     SystemBack(v.found != null || (v.fresh == null && pages.page != VaultPages.Page.List)) { up() }
     // Every touch keeps it open for a while longer.
     Box(Modifier.fillMaxSize().pointerInput(model) { awaitPointerEventScope { while (true) { awaitPointerEvent(PointerEventPass.Initial); model.touched() } } }) {
-        Scrolling {
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                BackTo(stringResource(if (pages.page == VaultPages.Page.List && v.found == null) Res.string.back else Res.string.vault)) { up() }
-                if (v.open && v.fresh == null) PlainButton(stringResource(Res.string.vault_lock)) { model.lock() }
+        // Each page from its top. Choosing a file locks the vault: what is asked for then stays as it was.
+        val steady = v.fresh != null || v.found != null || pages.page == VaultPages.Page.Kit
+        key(pages.page, v.fresh != null, v.found != null, steady || v.open) {
+            Scrolling {
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    BackTo(stringResource(if (pages.page == VaultPages.Page.List && v.found == null) Res.string.back else Res.string.vault)) { up() }
+                    if (v.open && v.fresh == null) PlainButton(stringResource(Res.string.vault_lock)) { model.lock() }
+                }
+                if (pages.page == VaultPages.Page.List || v.fresh != null || !v.open) Title(stringResource(Res.string.vault), 28.sp)
+                Warn(stringResource(Res.string.vault_trial_only))
+                if (v.soft) Warn(stringResource(Res.string.vault_soft))
+                v.problem?.let {
+                    Panel(Modifier.semantics { liveRegion = LiveRegionMode.Polite }.clickable(onClickLabel = stringResource(Res.string.say_close)) { model.dismissProblem() }, edge = Look.current.colors.bad) { Text(stringResource(noticeText(it)), color = Look.current.colors.strong) }
+                }
+                if (v.busy) Small(stringResource(Res.string.vault_working), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                x.Body(settings)
             }
-            if (pages.page == VaultPages.Page.List || v.fresh != null || !v.open) Title(stringResource(Res.string.vault), 28.sp)
-            Warn(stringResource(Res.string.vault_trial_only))
-            if (v.soft) Warn(stringResource(Res.string.vault_soft))
-            v.problem?.let {
-                Panel(Modifier.semantics { liveRegion = LiveRegionMode.Polite }.clickable(onClickLabel = stringResource(Res.string.say_close)) { model.dismissProblem() }, edge = Look.current.colors.bad) { Text(stringResource(noticeText(it)), color = Look.current.colors.strong) }
-            }
-            if (v.busy) Small(stringResource(Res.string.vault_working), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            x.Body(settings)
         }
     }
 }
@@ -129,9 +134,10 @@ private fun Vaulted.Body(settings: () -> Unit) {
         pages.page == VaultPages.Page.Kit && (v.stage == VaultView.Stage.None || v.stage == VaultView.Stage.Out) -> KitForm(stringResource(Res.string.vault_open_text), stringResource(Res.string.vault_open_yes)) { text, words -> model.openKit(text, words) }
         v.stage == VaultView.Stage.None || v.stage == VaultView.Stage.Out -> Begin(settings)
         v.needsKit -> KitForm(stringResource(Res.string.vault_needs_kit), stringResource(Res.string.vault_open_yes)) { text, words -> model.openKit(text, words) }
-        v.stage == VaultView.Stage.Setup -> TryFirst()
-        !v.open -> Locked()
+        v.stage == VaultView.Stage.Setup && (v.count == 0 || pages.page == VaultPages.Page.Kit) -> TryFirst()
+        // Also while it is locked: choosing the file locks it, and trying the page asks for the finger by itself.
         pages.page == VaultPages.Page.Kit -> TryKit(Res.string.vault_try_again_text)
+        !v.open -> Locked()
         pages.page == VaultPages.Page.About -> About()
         pages.page == VaultPages.Page.Form && pages.form != null -> Form(pages.form!!)
         pages.page == VaultPages.Page.Item && entry != null -> Item(entry)
@@ -162,10 +168,7 @@ private fun Vaulted.Begin(settings: () -> Unit) {
         VaultAble.None -> Res.string.vault_none
     }
     if (able != null) return Panel { Text(stringResource(able), color = Look.current.colors.strong) }
-    if (!v.signer) return Panel {
-        Text(stringResource(Res.string.vault_signer), color = Look.current.colors.strong)
-        LineButton(stringResource(Res.string.vault_to_settings), Modifier.fillMaxWidth(), onClick = settings)
-    }
+    if (NoSigner(settings)) return
     val open = @Composable { Do(Res.string.vault_recover, main = out) { model.dismissProblem(); pages.page = VaultPages.Page.Kit } }
     if (out) open()
     Panel {
@@ -174,6 +177,17 @@ private fun Vaulted.Begin(settings: () -> Unit) {
         Do(Res.string.vault_make, main = !out) { model.setUp() }
     }
     if (!out) open()
+}
+
+/** Whether the key that signs is missing, or was in this vault before; then it says so, and leads to where another one is made. */
+@Composable
+private fun Vaulted.NoSigner(settings: () -> Unit): Boolean {
+    if (v.signer && !v.signerUsed) return false
+    Panel {
+        Text(stringResource(if (v.signer) Res.string.say_vault_signer_used else Res.string.vault_signer), color = Look.current.colors.strong)
+        LineButton(stringResource(Res.string.vault_to_settings), Modifier.fillMaxWidth(), onClick = settings)
+    }
+    return true
 }
 
 /** The only time the words and the page are there. */
@@ -197,6 +211,7 @@ private fun Vaulted.SaveKit(kit: FreshKit) {
     }
     MainButton(stringResource(Res.string.vault_try), Modifier.fillMaxWidth(), written && saved == true) {
         pages.forgetKit()
+        if (v.count > 0) pages.page = VaultPages.Page.Kit
         model.kitSaved()
     }
 }
@@ -249,10 +264,7 @@ private fun Vaulted.Found(f: FoundVault, settings: () -> Unit) {
         Small(stringResource(Res.string.vault_found_page, clockText(f.kitAt)))
         if (f.unsent > 0) Text(stringResource(Res.string.vault_found_unsent, f.unsent), color = Look.current.colors.warn)
     }
-    if (!v.signer) return Panel {
-        Text(stringResource(Res.string.vault_signer), color = Look.current.colors.strong)
-        LineButton(stringResource(Res.string.vault_to_settings), Modifier.fillMaxWidth(), onClick = settings)
-    }
+    if (NoSigner(settings)) return
     Panel {
         if (f.inside) Text(stringResource(Res.string.vault_found_inside)) else {
             Text(stringResource(Res.string.vault_which_gone))
@@ -272,11 +284,12 @@ private fun Vaulted.Locked() {
     Panel {
         Text(stringResource(Res.string.vault_locked), color = Look.current.colors.strong, fontWeight = FontWeight.Bold)
         Small(stringResource(Res.string.vault_locked_count, v.count))
+        if (v.hub == VaultHub.Old || v.hub == VaultHub.Full || v.hub == VaultHub.Refused) Text(hubWords(v), color = Look.current.colors.warn)
         Do(Res.string.vault_unlock, main = true) { model.unlock() }
     }
 }
 
-/** What the person has to know of the vault as a whole, on its list and before it is unlocked. */
+/** What the person has to know of the vault as a whole, on its list and before it is unlocked. Without a recovery that was tried everything can be looked at, and nothing written. */
 @Composable
 private fun Vaulted.Marks() {
     v.kitUsed?.let {
@@ -284,6 +297,10 @@ private fun Vaulted.Marks() {
             Text(stringResource(Res.string.vault_kit_used, clockText(it)), color = Look.current.colors.strong)
             Do(Res.string.vault_kit_was_me) { model.kitUseSeen() }
         }
+    }
+    if (v.stage == VaultView.Stage.Setup) Panel(edge = Look.current.colors.warn) {
+        Text(stringResource(Res.string.vault_untried), color = Look.current.colors.strong)
+        LineButton(stringResource(Res.string.vault_untried_try), Modifier.fillMaxWidth(), !v.busy) { pages.forgetKit(); pages.page = VaultPages.Page.Kit }
     }
     if (v.stage == VaultView.Stage.Split) Warn(stringResource(Res.string.vault_split))
     if (v.stage == VaultView.Stage.Behind) Warn(stringResource(Res.string.vault_behind, v.missing.map { nameOf(it) }.joinToString(", ").ifEmpty { stringResource(Res.string.vault_behind_hub) }))
@@ -534,7 +551,7 @@ private fun Vaulted.About() {
     v.last?.let { Small(stringResource(Res.string.vault_last, clockText(it.at), nameOf(it.by))) }
     Part(Res.string.vault_kit) {
         v.tried?.let { Text(stringResource(Res.string.vault_kit_tried, clockText(it))) }
-        LineButton(stringResource(Res.string.vault_kit_again), Modifier.fillMaxWidth()) { pages.forgetKit(); pages.page = VaultPages.Page.Kit }
+        LineButton(stringResource(if (v.tried == null) Res.string.vault_untried_try else Res.string.vault_kit_again), Modifier.fillMaxWidth()) { pages.forgetKit(); pages.page = VaultPages.Page.Kit }
         Sure(stringResource(Res.string.vault_kit_new), { stringResource(Res.string.vault_kit_new_text) }, stringResource(Res.string.vault_kit_new_yes), !v.busy && v.writes) { model.newKit().also { if (it) pages.page = VaultPages.Page.List } }
     }
     Part(Res.string.vault_phones) {
