@@ -3,12 +3,12 @@
 **Who did this: an AI chat (Claude), not a person, and nobody from outside the project.** It read the code as an attacker would and tried to break it. It does not take the place of the review by an
 independent person who knows Rust and cryptography, which [the design](vault.md) asks for.
 
-**Outcome.** Two important faults and one small one, all put right, and a list of limits. The second one was put right after the review, by the chat that wrote the service; the reviewer has not looked at that fix.
+**Outcome.** Two important faults and one small one, all put right, and a list of limits. The second one was put right after the review, by the chat that wrote the service. The reviewer then [tried to get past that fix](#the-fix-for-2-tried-again): it holds, and four faults beside it are put right.
 
 | | weight | where | state |
 |---|--------|-------|-------|
 | [1](#1-a-change-of-one-item-could-take-another-one-along) | important: passwords could be lost | phone and service | put right, with tests |
-| [2](#2-cleaning-an-answer-gave-hints-about-the-key) | important: a chat could learn a key | service | put right after the review, with tests |
+| [2](#2-cleaning-an-answer-gave-hints-about-the-key) | important: a chat could learn a key | service | put right after the review, with tests; [tried again](#the-fix-for-2-tried-again) by the reviewer |
 | [3](#3-reading-with-a-kit-outlived-the-kit) | low | hub | put right, with a test |
 | [4](#small-things-left-as-they-are) | low | all | written down |
 
@@ -20,7 +20,7 @@ really used, and a person who knows this field has looked at the parts named und
 | repository | commit read | fixes on top |
 |------------|-------------|--------------|
 | `ai-tracking-system`, branch `cloud` | `b6c019c` | `f2fa887` (phone), `c5286cb` (hub), branch `task/ATS-90` |
-| the vault's service and browser extension (`aitrack-kasa`, not public) | `7f1fd6b`, branch `review/ATS-87-F2` | `373c95f`, branch `review/ATS-90`; for 2 `a475a7b`, branch `task/ATS-90-F1` |
+| the vault's service and browser extension (`aitrack-kasa`, not public) | `7f1fd6b`, branch `review/ATS-87-F2` | `373c95f`, branch `review/ATS-90`; for 2 `a475a7b`, branch `task/ATS-90-F1`; for what was found beside it `725b4b0`, branch `review/ATS-90-F1-F1`, which has all the others in it |
 
 - **Design and format**: `vault.md`, `packages/core/src/vault.ts` and `vault-shape.ts`, the list of cases in `protocol/vectors/vault.json`.
 - **Hub**: `hub/envelope/vault.go`, `hub/server/vaults.go`, `vaults_http.go`.
@@ -63,6 +63,25 @@ something about a key it must not know.
 - **What is left**: that an answer was held back is itself a small hint. Each one costs an approval by the person, and the phone is told each time. Whoever is told so more than once, or without a reason, should change the key. A short or common password can still be guessed as a whole.
   The phone app shows it once for each time, with the item's name while the vault is open, and advises the same (ATS-90-F1-F2, [how](vault.md#what-the-services-first-version-does)).
 
+#### The fix for 2, tried again
+
+On the same day the reviewer read the fix (`clean.rs` and `desk.rs` at `284877f`) and tried to get past it, with made-up keys only, partly with the real hub (ATS-90-F1-F1).
+
+| tried | result |
+|-------|--------|
+| guesses written at the site before, in the answer's text, its type, refusals and answers in parts | held back |
+| the key and pieces of it as JSON, HTML, URL, base64 and hex, also one in another | held back or taken out; **a key with spaces was missed where a form writes them as `+`**: put right |
+| other headers | a chat hears nothing of them, so they tell nothing |
+| twelve calls at the same moment under one approval | one more request was made, held back, and the approval was over for all of them |
+| whether the phone hears of it | yes, each time |
+| how long an answer takes | **a right guess that the chat sent itself took up to eighty times as long as a wrong one**, with the same answer and no word to the phone: put right |
+| long answers | **up to seven letters of the key could stand where an answer is cut**: put right |
+| keys of an unusual form | **a Basic key without a name or without a password ended the service**, before anything was sent: put right |
+| 285,000 random texts, the old cleaning against the new | no crash; 19 differ, each looked at and explained by the changes |
+
+Weights: the time is important, as it was a second way to what finding 2 is about, though slower; the other three are low. Each has a test that failed before. What a chat hears, the limits and the format are as they were.
+The time was compared on this computer, in a test and in a trial with the real hub; a difference too small to show there is not ruled out.
+
 ### 3. Reading with a kit outlived the kit
 
 **Low, put right.** Whoever shows the recovery kit may read the closed vault for 15 minutes. When the person made a new kit in that time, because somebody else had the old one, that reader could go on until the 15 minutes were over.
@@ -92,7 +111,7 @@ Service:
 
 ### Not proven
 
-- That the time a wrong word, key or code takes tells something. Not measured.
+- That the time a wrong word, key or code takes tells something. Not measured, but for [cleaning an answer](#the-fix-for-2-tried-again).
 - That the iPhone's and Android's key stores behave as their makers say. There was no real phone here.
 - That no copy of a secret stays in memory. Kotlin, Swift and the libraries of the service make copies that cannot all be wiped; the code wipes its own.
 
@@ -114,6 +133,7 @@ Service:
 | format in TypeScript: `vault.test.ts`, `npm run typecheck` | 11 pass, no error |
 | service: `cargo test` with the hub of this branch (`scripts/trial.sh`), `cargo clippy` | 62 pass, no warning |
 | the same after fault 2 was put right (`a475a7b`) | 66 pass, no warning |
+| the same after the fix was tried again (`725b4b0`) | 71 pass, no warning |
 | Rust libraries: `cargo audit`, list of 29 December 2026 | 88 packages, none known |
 | npm packages: `npm audit` | none known |
 | Go: `govulncheck` 1.11.0, list of 16 December 2026 | the hub uses no library. The Go 1.27.3 of this computer has five faults that the hub would reach; [known since 23 December](trial.md#the-packages-2026-12-23), and `hub/Dockerfile` builds with 1.27.5 or newer only |
