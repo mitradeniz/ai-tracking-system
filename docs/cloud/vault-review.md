@@ -61,7 +61,7 @@ something about a key it must not know.
 - **Proof**: the review's trial is now a test with a made-up key and the real hub. It failed before and passes now. Others hold the answer's text, its type, refusals, answers that come in parts and the encoded forms the service knows to the same rule, and check that the approval is over and the phone is told.
 - **The price**: a request can break off at a site that shows how a key begins.
 - **What is left**: that an answer was held back is itself a small hint. Each one costs an approval by the person, and the phone is told each time. Whoever is told so more than once, or without a reason, should change the key. A short or common password can still be guessed as a whole.
-  The phone app takes this message but does not show it yet.
+  The phone app shows it once for each time, with the item's name while the vault is open, and advises the same (ATS-90-F1-F2, [how](vault.md#what-the-services-first-version-does)).
 
 ### 3. Reading with a kit outlived the kit
 

@@ -270,6 +270,7 @@ class VaultModel(
                 waiting = note.waits.size + apart.size - stuck, again = stale && note.waits.isNotEmpty() || apart.size > stuck, stuck = stuck, unsent = if (stage == VaultView.Stage.Out) note.waits.size + apart.size else 0,
                 let = let(), asked = note.asked?.let { VaultAsked(reader.code(it), askedUntil) }, split = if (stage == VaultView.Stage.Split) splitNow() else null, unclosed = left.size - shut.size, needsKit = note.recovering && shut.isNotEmpty(), shut = entries.filter { e -> shut.any { it.item == e.item } },
                 missing = if (book.empty) emptyList() else book.missing(), last = last?.let { VaultPast(it.by, it.at, false) }, hub = hubSays, kitUsed = note.kitNew,
+                held = if (stage == VaultView.Stage.None || stage == VaultView.Stage.Out) emptyList() else heldNow(entries),
                 lost = outs, toChange = if (since == null) emptyList() else entries.filter { e -> e.sides.any { it.parts.isNotEmpty() && it.text.changed < since } },
                 shown = v.shown?.takeIf { u != null }, full = if (book.empty) null else full(counts.size),
             )
@@ -406,7 +407,7 @@ class VaultModel(
         // What is asked stays, without what the phone knows of the item.
         fun closed(a: VaultAsk) = VaultAsk(a.question, if (a.state == AskState.Closed || a.state == AskState.Changed) a.state else AskState.Locked)
         // That a question of the browser ended stays: it names only the address, which stood there while locked, too.
-        _view.update { it.copy(open = false, items = emptyList(), toChange = emptyList(), shown = null, found = null, guest = null, said = it.said?.takeIf { s -> s.what == VaultSaid.What.Ended }, offered = null, asks = it.asks.map(::closed)) }
+        _view.update { it.copy(open = false, items = emptyList(), toChange = emptyList(), shown = null, found = null, guest = null, said = it.said?.takeIf { s -> s.what == VaultSaid.What.Ended }, offered = null, asks = it.asks.map(::closed), held = it.held.map { h -> h.copy(title = null) }) }
     }
 
     /** The person did something on its screens. */
@@ -1014,12 +1015,42 @@ class VaultModel(
                 // The person may be looking at it, and at the browser, which says why.
                 browser.find { it.req == req }?.let(::ended)
                 over(req)
+                if (args.text("state") == "held") hold(req, args.text("item")?.takeIf(::isHex), now)
             }
             // Of a newer service, or not for a phone.
             else -> return false
         }
         return true
     }
+
+    /** Noted on the disk first: the service says it every few minutes for hours, and the app may be closed in between. */
+    private fun hold(req: String, item: String?, now: Long) {
+        if (note.held.any { it.req == req }) return
+        val still = note.held.filter { !it.seen || now - it.at < HELD_MS }
+        // Those that were read go first.
+        val stay = still.sortedWith(compareBy({ it.seen }, { -it.at })).take(MOST_HELD - 1).toSet()
+        try {
+            noted(note.copy(held = still.filter { it in stay } + HeldNote(req, item, now)))
+        } catch (e: NoticeException) {
+            // No room on the phone: told when the service says it again.
+            mended()
+        }
+    }
+
+    /** What goes along when this phone comes into the same vault anew. */
+    private fun heldOf(vault: String) = if (!book.empty && book.newest.vault == vault) note.held else emptyList()
+
+    private fun heldNow(entries: List<VaultEntry>): List<HeldBack> = note.held.groupBy { it.item }.mapNotNull { (item, all) ->
+        val new = all.filter { !it.seen }.ifEmpty { return@mapNotNull null }
+        val last = new.maxOf { it.at }
+        HeldBack(item, entries.find { it.item == item }?.sides?.first()?.text?.title, all.count { last - it.at < HELD_MS }, last, new.map { it.req }.toSet())
+    }.sortedByDescending { it.at }
+
+    /** The person has read of these; one that came meanwhile stays. */
+    suspend fun heldSeen(reqs: Set<String>): Boolean = doing {
+        noted(note.copy(held = note.held.map { if (it.req in reqs) it.copy(seen = true) else it }))
+        true
+    } ?: false
 
     private fun comes(q: BrowserAsk?): Boolean {
         if (q == null || q.req in settled || browser.size >= MOST_BROWSER || browser.any { it.req == q.req }) return false
@@ -1569,7 +1600,7 @@ class VaultModel(
         if (into.isEmpty()) throw NoticeException(Say.VaultNotLetIn)
         val all = into.find { b -> reader.code(b.rosterRecords[b.rosters.indexOfFirst { it.member(kid) != null }]) == typed } ?: throw NoticeException(Say.VaultOtherVault)
         // That the kit was used before this phone came is no news for it.
-        val n = VaultNote(kit = h.vaultRosters(all.newest.vault, all.newest.body.n).kit ?: 0)
+        val n = VaultNote(kit = h.vaultRosters(all.newest.vault, all.newest.body.n).kit ?: 0, held = heldOf(all.newest.vault))
         kept {
             // The note last: until then it says that this phone waits, and the same code goes on with it.
             for (f in files.names()) if (f != NOTE) files.delete(f)
@@ -1835,7 +1866,7 @@ class VaultModel(
         }
         // Gone on with what was broken off, this phone has its own copy, and maybe something in it that waits.
         if (book.empty || book.newest.vault != o.kit.vault || !here(book)) {
-            val n = VaultNote(kitMine = true, recovering = true, broken = o.book.broken)
+            val n = VaultNote(kitMine = true, recovering = true, broken = o.book.broken, held = heldOf(o.kit.vault))
             kept {
                 files.clear()
                 for ((ver, text) in o.texts) files.write(BODY + ver, text)
@@ -2080,6 +2111,10 @@ class VaultModel(
         const val MOST_ASKS = 20
         const val MOST_BROWSER = 8
         const val STRANGE_MS = 60_000L
+
+        /** Of answers that were held back: the service says each for up to 12 hours. */
+        const val MOST_HELD = 200
+        const val HELD_MS = 30 * 24 * 3_600_000L
 
         /** So long the hub keeps what a new phone says of itself. */
         const val JOIN_MS = 10 * 60_000L

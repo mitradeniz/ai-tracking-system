@@ -853,6 +853,13 @@
     <string name="vault_needs_kit">Kurtarma yarıda kaldı. Aynı sayfayı aynı kelimelerle bir kez daha aç: kaldığı yerden sürer.</string>
     <string name="vault_kit_used">Kasa kurtarma sayfasıyla açıldı (%1$s). Sen değilsen yeni sayfa yap ve tanımadığın telefonları çıkar.</string>
     <string name="vault_kit_was_me">Bendim</string>
+    <string name="vault_held">%1$s: bir site, cevabında bu anahtarın bir parçasını gösterdi (%2$s). Cevap kesildi, sohbet ondan hiçbir şey almadı ve onayın bitti.</string>
+    <string name="vault_held_locked">Bir site, cevabında anahtarlarından birinin bir parçasını gösterdi (%1$s). Cevap kesildi, sohbet ondan hiçbir şey almadı ve onayın bitti. Hangi kayıt olduğunu görmek için kasayı aç.</string>
+    <string name="vault_held_unknown">Bir site, cevabında anahtarlarından birinin bir parçasını gösterdi (%1$s). Cevap kesildi, sohbet ondan hiçbir şey almadı ve onayın bitti. Bu kayıt bu telefonda yok.</string>
+    <string name="vault_held_once">Nedenini bilmiyorsan ya da yine olursa anahtarı değiştir: sitede yenisini oluştur ve kayda yaz.</string>
+    <string name="vault_held_often">Bu, 30 gün içinde %1$d kez oldu. Anahtarı değiştir: sitede yenisini oluştur ve kayda yaz.</string>
+    <string name="vault_held_seen">Anladım</string>
+    <string name="vault_held_eye">Kasa bir cevabı kesti ve onayın bitti.</string>
     <string name="vault_change_these">Bunları sitelerinde değiştir</string>
     <string name="vault_change_these_text">Çıkarılan bir telefon bunları açabiliyordu. Şifresi burada değişen kayıt listeden düşer.</string>
     <string name="vault_not_lost">O telefon kaybolmadı</string>
@@ -1004,6 +1011,8 @@
     <string name="vault_rules_close">Sohbetlere kapat</string>
     <string name="vault_notice_ask">Kasada bir istek seni bekliyor</string>
     <string name="vault_notice_ask_text">Bakmak için uygulamayı aç. Yalnız orada onaylanır.</string>
+    <string name="vault_notice_held">Kasa bir cevabı kesti</string>
+    <string name="vault_notice_held_text">Onayın bitti. Nedenini ve ne yapacağını görmek için uygulamayı aç.</string>
     <string name="vault_finger_let_service">Servisi içeri al</string>
     <string name="vault_finger_let_service_text">Yalnız sohbetlere açtıklarını öğrenir.</string>
     <string name="vault_finger_service_out">Servisi çıkar</string>

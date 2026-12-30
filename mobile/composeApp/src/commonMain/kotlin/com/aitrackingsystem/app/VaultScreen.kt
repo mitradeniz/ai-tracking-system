@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.aitrackingsystem.app.res.*
 import com.aitrackingsystem.shared.FoundVault
 import com.aitrackingsystem.shared.FreshKit
+import com.aitrackingsystem.shared.HeldBack
 import com.aitrackingsystem.shared.KitWords
 import com.aitrackingsystem.shared.PasswordRule
 import com.aitrackingsystem.shared.Say
@@ -338,6 +339,16 @@ private fun Vaulted.Locked() {
     }
 }
 
+/** The service held back an answer: what happened, and what to do about the key. */
+@Composable
+private fun Vaulted.Held(h: HeldBack) = Panel(edge = if (h.times > 1) Look.current.colors.bad else Look.current.colors.warn) {
+    val at = clockText(h.at)
+    Text(h.title?.let { stringResource(Res.string.vault_held, it, at) } ?: stringResource(if (v.open) Res.string.vault_held_unknown else Res.string.vault_held_locked, at), color = Look.current.colors.strong)
+    Text(if (h.times > 1) stringResource(Res.string.vault_held_often, h.times) else stringResource(Res.string.vault_held_once))
+    // Not before it could be read which item it was.
+    if (v.open) Do(Res.string.vault_held_seen) { model.heldSeen(h.reqs) }
+}
+
 /** Twice a year: a page that cannot be found any more, or words that were forgotten, are noticed while the phone is still there. */
 private const val TRY_AGAIN_MS = 182 * 24 * 3_600_000L
 
@@ -350,6 +361,7 @@ private fun Vaulted.Marks() {
             Do(Res.string.vault_kit_was_me) { model.kitUseSeen() }
         }
     }
+    for (h in v.held) key(h.item) { Held(h) }
     if (v.stage == VaultView.Stage.Setup) Panel(edge = Look.current.colors.warn) {
         Text(stringResource(Res.string.vault_untried), color = Look.current.colors.strong)
         LineButton(stringResource(Res.string.vault_untried_try), Modifier.fillMaxWidth(), !v.busy) { pages.forgetKit(); pages.page = VaultPages.Page.Kit }
@@ -660,6 +672,10 @@ fun VaultNotice(model: VaultModel, open: () -> Unit) {
     if (v.wanted.isNotEmpty()) Panel(edge = Look.current.colors.warn) {
         Text(stringResource(Res.string.vault_asks_wait), color = Look.current.colors.strong)
         LineButton(stringResource(Res.string.vault_asks_open), Modifier.fillMaxWidth(), onClick = open)
+    }
+    if (v.held.isNotEmpty()) Panel(edge = Look.current.colors.warn) {
+        Text(stringResource(Res.string.vault_held_eye), color = Look.current.colors.strong)
+        LineButton(stringResource(Res.string.vault), Modifier.fillMaxWidth(), onClick = open)
     }
     val at = v.kitUsed ?: return
     Panel(edge = Look.current.colors.bad) {
