@@ -2,7 +2,7 @@ import type { TrackEvent } from "@aitrack/core";
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { api, desktop } from "../api.ts";
 import { useI18n, type Key } from "../i18n.ts";
-import { agentName, atWork, formatDuration, formatTime, localMessage, localReason, modelName, problemsOf, PROVIDER_LABEL, untilText, withPerson, type AtWork, type Model } from "../model.ts";
+import { agentName, atWork, doneAsking, formatDuration, formatTime, leftOpen, localMessage, localReason, modelName, problemsNow, PROVIDER_LABEL, untilText, withPerson, type AtWork, type Model } from "../model.ts";
 import type { EyeProject } from "../eyeOverview.ts";
 import { EYE_FPS, paceAnimations } from "../pace.ts";
 import { readJson, usePref, usePrefsTick } from "../prefs.ts";
@@ -339,9 +339,11 @@ export function ManagerEye({
   const work = atWork(model, t);
   const active = (w: AtWork) => w.state === "running" || w.state === "working" || w.state === "watching" || w.state === "progress";
   const errors = [...model.snap.values()]
-    .map((s) => ({ s, list: problemsOf(model, s, t) }))
+    .map((s) => ({ s, list: problemsNow(model, s, t) }))
     .filter((x) => x.s.status === "failed" || x.list.length > 0)
     .slice(0, 5);
+  // Finished tasks that still ask the person something: listed, but nothing is wrong with them.
+  const asking = doneAsking(model, [...model.snap.values()], t);
   const news = [...model.detail.events]
     .filter((e) => NEWS.has(e.type) && (e.type !== "note" || e.source === "manager"))
     .sort((a, b) => (a.ts < b.ts ? 1 : -1))
@@ -721,6 +723,42 @@ export function ManagerEye({
                               </p>
                             ))
                           : snap.reason && <p className="holo-quote">{localReason(snap.reason, t)}</p>}
+                      </>
+                    }
+                    action={<ShowInApp label={t("eye_showInApp")} onClick={() => onOpenTask(snap.id)} />}
+                  />
+                ))}
+              </>
+            )}
+
+            {asking.length > 0 && (
+              <>
+                <h4 style={line()}>
+                  {t("inbox_doneAsks")} · {asking.length}
+                </h4>
+                {asking.slice(0, 5).map((snap) => (
+                  <Item
+                    key={snap.id}
+                    id={`asks:${snap.id}`}
+                    open={expanded}
+                    onToggle={toggle}
+                    style={line()}
+                    className="holo-row"
+                    head={
+                      <span className="holo-what">
+                        <b>{snap.id}</b> {clip(leftOpen(model, [snap], t).titles[0] ?? "", 90)}
+                      </span>
+                    }
+                    more={
+                      <>
+                        <p>
+                          <b>{snap.id}</b> {model.task.get(snap.id)?.title}
+                        </p>
+                        {leftOpen(model, [snap], t).titles.map((title, n) => (
+                          <p key={n} className="holo-quote">
+                            {title}
+                          </p>
+                        ))}
                       </>
                     }
                     action={<ShowInApp label={t("eye_showInApp")} onClick={() => onOpenTask(snap.id)} />}

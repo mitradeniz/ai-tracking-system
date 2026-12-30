@@ -14,7 +14,9 @@ import {
   lastContextRun,
   localError,
   localReason,
-  problemsOf,
+  doneAsking,
+  leftOpen,
+  problemsNow,
   PROVIDER_LABEL,
   runnerOf,
   shownStatus,
@@ -25,6 +27,7 @@ import {
 } from "./model.ts";
 import { Bang, useNow } from "./components/Info.tsx";
 import { Locked } from "./components/Locked.tsx";
+import { OpenNotes } from "./components/OpenNotes.tsx";
 import { QuickTask } from "./components/QuickTask.tsx";
 import { StopButton, stopRun } from "./components/Runners.tsx";
 import { TestTag } from "./components/TestTag.tsx";
@@ -84,7 +87,7 @@ interface ChatRow {
   context: number | null;
 }
 
-function chatRows(model: Model, t: T, only: Set<string> | null): ChatRow[] {
+export function chatRows(model: Model, t: T, only: Set<string> | null): ChatRow[] {
   const board = model.detail.board;
   const project = model.detail.project;
   if (!board || !project) return [];
@@ -101,7 +104,7 @@ function chatRows(model: Model, t: T, only: Set<string> | null): ChatRow[] {
       const working = holding.find((s) => s.status === "in_progress");
       const sent = holding.find((s) => s.status === "dispatched");
       const mineAll = board.tasks.filter((s) => (s.agent ?? model.task.get(s.id)?.agent) === a.id);
-      const withProblems = mineAll.map((s) => ({ s, list: problemsOf(model, s, t) })).filter((x) => x.list.length > 0);
+      const withProblems = mineAll.map((s) => ({ s, list: problemsNow(model, s, t) })).filter((x) => x.list.length > 0);
       const problems = withProblems.reduce((n, x) => n + x.list.length, 0);
       const firstProblem = withProblems[0];
       const row: ChatRow = {
@@ -355,9 +358,9 @@ export function MiniApp() {
         s.status === "review" ||
         (s.status === "blocked" && !waitingFor(s)) ||
         s.status === "failed" ||
-        (model ? problemsOf(model, s, t).length > 0 : false),
+        (model ? problemsNow(model, s, t).length > 0 || doneAsking(model, [s], t).length > 0 : false),
     )
-    .sort((a, b) => Number(b.dispatchable) - Number(a.dispatchable) || b.chain - a.chain);
+    .sort((a, b) => Number(a.status === "done") - Number(b.status === "done") || Number(b.dispatchable) - Number(a.dispatchable) || b.chain - a.chain);
   const active = tasks.filter((s) => s.status === "in_progress" || s.status === "dispatched");
   const done = tasks
     .filter((s) => s.status === "done")
@@ -510,8 +513,10 @@ export function MiniApp() {
                   section(t("sec_needsYou"), needsYou, (s) =>
                     taskLine("needs")(
                       s,
-                      problemsOf(model, s, t).length > 0 && !s.dispatchable && s.status !== "review" ? (
-                        <span className="bang" title={problemsOf(model, s, t).map((p) => p.title).join("\n")}>
+                      s.status === "done" ? (
+                        <OpenNotes open={leftOpen(model, [s], t)} />
+                      ) : problemsNow(model, s, t).length > 0 && !s.dispatchable && s.status !== "review" ? (
+                        <span className="bang" title={problemsNow(model, s, t).map((p) => p.title).join("\n")}>
                           !
                         </span>
                       ) : s.dispatchable && s.candidates[0] ? (
@@ -531,7 +536,7 @@ export function MiniApp() {
                   section(t("sec_active"), active, (s) =>
                     taskLine("active")(s, <span className={`pill ${statusClass(s, shownStatus(s, model ? forYouOf(model, t) : undefined))}`}>{statusLabel(s, shownStatus(s, model ? forYouOf(model, t) : undefined), t)}</span>),
                   )}
-                {settings.sections.done && section(t("sec_done"), done, (s) => taskLine("done")(s))}
+                {settings.sections.done && section(t("sec_done"), done, (s) => taskLine("done")(s, <OpenNotes open={leftOpen(model, [s], t)} />))}
               </>
             )}
 

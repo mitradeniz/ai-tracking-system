@@ -8,7 +8,8 @@ import {
   agentName,
   cardNote,
   formatDuration,
-  problemsOf,
+  leftOpen,
+  problemsNow,
   shownStatus,
   statusClass,
   statusLabel,
@@ -21,6 +22,7 @@ import { needsYou, needsYouNote } from "../waiting.ts";
 import { ComputerMark } from "./Cloud.tsx";
 import { Bang, useNow } from "./Info.tsx";
 import { HandBack } from "./PersonControl.tsx";
+import { OpenNotes } from "./OpenNotes.tsx";
 import { ShowWindow } from "./ShowWindow.tsx";
 import { canCheck, ManagerCheck } from "./ManagerCheck.tsx";
 
@@ -45,7 +47,7 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
   const ask = asksWhileWatching(open) ? openAsks(open.issues)[0]!.issue : undefined;
   const askMine = Boolean(ask) && needsYou(model, t).has(snap.id);
   const note = (shown === "needs_you" && needsYouNote(model, snap.id, snap.status, t)) || cardNote(model, snap, t);
-  const problems = problemsOf(model, snap, t);
+  const problems = problemsNow(model, snap, t);
   const place = placeLine(model, snap, t);
   const run = model.runners?.runs.find((r) => r.task === snap.id && r.state === "running");
   const now = useNow(Boolean(run));
@@ -77,6 +79,7 @@ export function TaskCard({ model, snap, onOpen, showAgent, highlight, onHover }:
           </span>
         )}
         {problems.length > 0 && <Bang n={problems.length} title={problems.map((p) => p.title).join("\n")} />}
+        <OpenNotes open={leftOpen(model, [snap], t)} />
         {held && (
           <span className="later-mark" title={t("later_until", { when: whenText(held.at, t, lang) })}>
             ⏰ {whenText(held.at, t, lang)}

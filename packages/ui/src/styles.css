@@ -2928,6 +2928,23 @@ pre.runlog {
   font-variant-numeric: tabular-nums;
 }
 
+/* What a finished task left open: a word, nothing red. */
+.open-notes {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+}
+.open-asks {
+  color: var(--needs, #f0b44c);
+}
+.lane-section h3 > .open-notes {
+  flex: 1;
+  margin-left: 8px;
+}
+
 .card.has-problems {
   border-color: var(--blocked-line);
   opacity: 1;

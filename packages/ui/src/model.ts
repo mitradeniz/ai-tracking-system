@@ -1103,6 +1103,36 @@ export function viewOf(model: Model) {
 /** Problems of a task: what the chat reported, plus failures and blocks the tracker knows about. */
 export const problemsOf = (model: Model, s: TaskSnapshot, t: T): Problem[] => problemsOfTask(viewOf(model), s).map((p) => problemCard(model, s, p, t));
 
+/**
+ * Problems that stand in a task's way, for whatever marks it red or counts it as a problem. A finished task has none:
+ * what its chat left open is a note then (`leftOpen`), and is read and closed in its details as before.
+ */
+export const problemsNow = (model: Model, s: TaskSnapshot, t: T): Problem[] => (s.status === "done" ? [] : problemsOf(model, s, t));
+
+/** What is still open on finished tasks. `asks`: how many of them ask the person something. */
+export interface LeftOpen {
+  n: number;
+  asks: number;
+  titles: string[];
+}
+
+/** What the chats of these tasks left open when they finished, as the details list it: problems and notes. Others count nothing here. */
+export function leftOpen(model: Model, tasks: readonly TaskSnapshot[], t: T): LeftOpen {
+  const out: LeftOpen = { n: 0, asks: 0, titles: [] };
+  for (const s of tasks) {
+    if (s.status !== "done") continue;
+    const open = [...problemsOf(model, s, t), ...notesOf(s)];
+    const asks = open.filter((p) => p.kind === "needs-you" || Boolean(p.choices?.length));
+    out.n += open.length;
+    out.asks += asks.length;
+    out.titles.push(...[...asks, ...open.filter((p) => !asks.includes(p))].map((p) => (tasks.length > 1 ? `${s.id}: ${p.title}` : p.title)));
+  }
+  return out;
+}
+
+/** Finished tasks that still ask the person something. */
+export const doneAsking = (model: Model, tasks: readonly TaskSnapshot[], t: T): TaskSnapshot[] => tasks.filter((s) => leftOpen(model, [s], t).asks > 0);
+
 /** One problem in the person's language, with what fixes it. */
 export function problemCard(model: Model, s: TaskSnapshot, p: TaskProblem, t: T): Problem {
   const title = model.task.get(s.id)?.title ?? s.id;
