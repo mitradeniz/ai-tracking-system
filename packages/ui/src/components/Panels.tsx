@@ -6,11 +6,14 @@ import {
   agentName,
   cardNote,
   formatTime,
-  problemsOf,
+  doneAsking,
+  leftOpen,
+  problemsNow,
   runnerOf,
   waitingFor,
   type Model,
 } from "../model.ts";
+import { OpenNotes } from "./OpenNotes.tsx";
 import { inChats } from "./Views.tsx";
 
 interface PanelProps {
@@ -39,12 +42,13 @@ function TaskRow({
     <div className={`task-row ${snap.dispatchable ? "sendable" : snap.status}`}>
       <button type="button" className="task-row-main" onClick={() => onOpen(snap.id)} title={task?.title}>
         <span className="mono id">{snap.id}</span>
-        {problemsOf(model, snap, t).length > 0 && <span className="bang">!</span>}
+        {problemsNow(model, snap, t).length > 0 && <span className="bang">!</span>}
         <span className="ellipsis">{task?.title}</span>
         <span className="small muted ellipsis">
           {agentName(model, snap.agent ?? task?.agent)}
           {note ? ` · ${note}` : ""}
         </span>
+        <OpenNotes open={leftOpen(model, [snap], t)} />
       </button>
       {children}
     </div>
@@ -66,8 +70,9 @@ export function InboxPanel({ model, onOpen, onError, onInfo, agents }: PanelProp
     {
       key: "problems",
       title: t("problems"),
-      items: mine.filter((s) => !["blocked", "failed"].includes(s.status) && problemsOf(model, s, t).length > 0),
+      items: mine.filter((s) => !["blocked", "failed"].includes(s.status) && problemsNow(model, s, t).length > 0),
     },
+    { key: "doneAsks", title: t("inbox_doneAsks"), items: doneAsking(model, mine, t) },
   ].filter((g) => g.items.length > 0);
 
   const run = async (id: string, fn: () => Promise<unknown>, message?: string) => {

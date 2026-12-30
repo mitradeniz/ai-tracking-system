@@ -14,7 +14,8 @@ import {
   formatTime,
   helpedChats,
   lastContextRun,
-  problemsOf,
+  leftOpen,
+  problemsNow,
   shownStatus,
   statusClass,
   statusLabel,
@@ -24,6 +25,7 @@ import {
 } from "../model.ts";
 import { ComputerMark } from "./Cloud.tsx";
 import { Bang, InfoTip, useNow } from "./Info.tsx";
+import { OpenNotes } from "./OpenNotes.tsx";
 import { RunnerBadge, StopButton, stopRun } from "./Runners.tsx";
 import { TaskCard } from "./TaskCard.tsx";
 
@@ -129,13 +131,13 @@ export function LanesView({
           (s) => s.status === "blocked" && waitingFor(s) && (s.agent ?? model.task.get(s.id)?.agent) === agent.id && !av?.holding.includes(s.id),
         );
         const failed = own.filter((s) => s.status === "failed");
-        const doneAll = own.filter((s) => s.status === "done");
-        const doneWithProblems = doneAll.filter((s) => problemsOf(model, s, t).length > 0);
-        const done = doneAll.filter((s) => !doneWithProblems.includes(s));
+        // Those that ask the person something come first, then those with other notes.
+        const open = new Map(own.filter((s) => s.status === "done").map((s) => [s, leftOpen(model, [s], t)]));
+        const done = [...open.keys()].sort((a, b) => Math.sign(open.get(b)!.asks) - Math.sign(open.get(a)!.asks) || Math.sign(open.get(b)!.n) - Math.sign(open.get(a)!.n));
         const isIdle = av?.hasRoom ?? true;
         const helped = helpedChats(model.tasks, agent.id);
         const empty =
-          holding.length + parked.length + sendable.length + failed.length + review.length + readyBusy.length + later.length + waiting.length + doneAll.length === 0;
+          holding.length + parked.length + sendable.length + failed.length + review.length + readyBusy.length + later.length + waiting.length + done.length === 0;
 
         const section = (title: string, items: TaskSnapshot[], extra?: React.ReactNode) =>
           items.length > 0 && (
@@ -210,7 +212,7 @@ export function LanesView({
                   ) : null;
                 })()}
                 {(() => {
-                  const n = [...holding, ...failed, ...review, ...doneWithProblems].reduce((sum, x) => sum + problemsOf(model, x, t).length, 0);
+                  const n = [...holding, ...failed, ...review].reduce((sum, x) => sum + problemsNow(model, x, t).length, 0);
                   return n > 0 ? <Bang n={n} title={t("problemsN", { n })} /> : null;
                 })()}
               </div>
@@ -278,7 +280,6 @@ export function LanesView({
             {section(t("sendable"), sendable)}
             {section(t("parkedN"), parked)}
             {section(t("failed"), failed)}
-            {section(t("problems"), doneWithProblems)}
             {section(t("inReview"), review)}
             {section(t("readyBusy"), readyBusy)}
             {section(t("later_section"), later)}
@@ -289,6 +290,7 @@ export function LanesView({
                   <span>
                     {t("doneN")} · {done.length}
                   </span>
+                  <OpenNotes open={leftOpen(model, done, t)} />
                   <button onClick={() => setShowDone({ ...showDone, [agent.id]: !showDone[agent.id] })}>
                     {showDone[agent.id] ? t("hide") : t("showAll")}
                   </button>
@@ -421,7 +423,7 @@ export function ListView({ model, onOpen, agents }: Omit<ViewProps, "onError">) 
                 <tr key={s.id} className={s.dispatchable ? "dispatchable" : ""} onClick={() => onOpen(s.id)}>
                   <td className="mono">{s.id}</td>
                   <td>
-                    {task.title}
+                    {task.title} <OpenNotes open={leftOpen(model, [s], t)} />
                     <div className="small muted">{cardNote(model, s, t)}</div>
                   </td>
                   <td>{agentName(model, s.agent ?? task.agent)}</td>

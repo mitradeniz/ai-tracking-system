@@ -329,7 +329,7 @@ Everything else: **[docs/agent-runners.md](docs/agent-runners.md)**.
 <td width="380"><img src="docs/images/problems.png" alt="Task drawer: two problems the chat reported in plain words, each with a fix prompt, and the run's time, tool calls, context and tokens" width="380"></td>
 <td>
 
-**Problems, in plain words.** What a chat could not do, skipped or needs from you gets a red **!** on cards, lanes, *Needs you* and the floating window. Each comes with a **fix prompt** — edit, copy or send it in one click. A decision comes with the chat's options as buttons. Refused steps come on one card that says what each does and how risky it is, with **Allow and continue**. Mark a problem **Resolved** or **Ignore** it.
+**Problems, in plain words.** What a chat could not do, skipped or needs from you gets a red **!** on cards, lanes, *Needs you* and the floating window. Each comes with a **fix prompt** — edit, copy or send it in one click. A decision comes with the chat's options as buttons. Refused steps come on one card that says what each does and how risky it is, with **Allow and continue**. Mark a problem **Resolved** or **Ignore** it. What a **finished** task left open is not red: its card says *2 open notes*, and a question for you is listed apart, under *Done, with a question for you*.
 
 **Run details.** Time, tool calls, tokens, turns, list price and how full the context is.
 
