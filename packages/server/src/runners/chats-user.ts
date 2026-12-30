@@ -95,6 +95,9 @@ export class OtherUser {
    * among the arguments, where other users of this computer could read them. Nothing else of the person's goes along.
    */
   asking(program: string, args: string[], cwd: string, variables: Record<string, string>): { file: string; args: string[]; input: string } {
+    // A shell takes a name apart (zsh runs a command inside "[…]"), not a value. All names are written in the app; one from elsewhere stops here.
+    const odd = Object.keys(variables).find((k) => !/^[A-Za-z_]\w*$/.test(k));
+    if (odd !== undefined) throw new Error(`Not the name of a variable: ${JSON.stringify(odd)}`);
     const lines = Object.entries(variables).map(([k, v]) => `${k}=${v.replace(/[\r\n\0].*$/s, "")}\n`);
     return { file: this.program, args: ["--in", cwd, "--", "/bin/sh", "-c", WITH_VARIABLES, "sh", program, ...args], input: `${lines.join("")}\n` };
   }
