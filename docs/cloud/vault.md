@@ -3,7 +3,7 @@
 **State, 2026-12-29: the stored format, the hub's part and the phone's vault with its recovery are built, the rest is a design.** Built: [what is stored](#what-is-stored) with its examples (`protocol/vectors/vault.json`) in
 TypeScript (`packages/core/src/vault.ts`), Go (`hub/envelope/vault.go`) and Kotlin (`Vault.kt`), [the hub](#the-hub) (`hub/server/vaults.go`), and
 the vault in the phone app for Android and iPhone (`mobile/shared`: `VaultModel.kt`, `VaultBook.kt`, `VaultKit.kt`): [what its first version does](#what-the-phones-first-version-does), and what is left out.
-The Mac's service is written too, in its own repository, and was tried from end to end with a trial phone and made-up keys, [not installed yet](#what-the-services-first-version-does).
+The Mac's service is written too, in its own repository, and was tried from end to end with made-up keys, on 2026-12-30 also [installed on a real Mac](#the-service-on-a-real-mac) and taken off again.
 It says what the vault protects from, what is stored and sent, and who may do what. What was decided by the owner is marked *decided*; what the trial of the phones' keys showed, and what
 was not tried, stands [at the end](#what-the-key-trial-showed). Until an independent person who knows Rust and cryptography has reviewed the finished parts, the vault takes made-up secrets only, and the app says so on the screen.
 The chats' own macOS user was [tried on a real Mac](../chats-user.md#state) on 2026-12-29: the person's files are closed to it.
@@ -534,8 +534,8 @@ What cannot be seen in a text (a mark that turns the direction of writing, for o
 after that, three uses and no fourth, a request with a body, a request outside the rules, one for a personal item, a locked vault, a request that came while the app was closed. On Android also: the notification in the open, on the locked screen and after the app's process was ended, locking and unlocking the service, closing the item while
 a request waits, taking the service out. The made-up key was in no log of the app.
 **Read by another chat's agent as an attacker would** (from the code only): nothing by which a chat, the hub or a computer's key gets a secret for anything but what was approved. Five smaller faults, put right with tests: an item closed to chats could open again when a conflict was settled; long blanks, letters from the right, stacked accents and the font's joined signs could
-hide or change the look of a body; any device of the hub could make the phone read the vault again and again. The sixth is the service's: its `main` takes paths (`%41`) that the phone does not show, so such requests fill its places unseen until the vault is locked. The fix waits there on the branch `task/ATS-85-F3`; **it has to be in before the service is installed**.
-**Not tried**: a real phone, so no real finger or face that opens two keys at once; two phones that answer the same request with the real service (in tests only); the installed service, a real API, the quiet hours, TalkBack and VoiceOver. [Forms in the browser](#filling-in-the-macs-browser) have a card of their own.
+hide or change the look of a body; any device of the hub could make the phone read the vault again and again. The sixth is the service's: its `main` takes paths (`%41`) that the phone does not show, so such requests fill its places unseen until the vault is locked. The fix (ATS-85-F3) is in the version that was [installed for the try](#the-service-on-a-real-mac); **the `main` there is still without it, so it is not to be installed from**.
+**Not tried**: a real phone, so no real finger or face that opens two keys at once; two phones that answer the same request with the real service (in tests only); a real API, the quiet hours, TalkBack and VoiceOver. [Forms in the browser](#filling-in-the-macs-browser) have a card of their own.
 
 ### Filling in on the phone
 
@@ -645,9 +645,22 @@ What the chat sent itself is not taken out of the answer: else `[removed]` would
 A phone goes by `req` and tells the person once (*first version*, 2026-12-30). It notes the `req` on its disk before it says anything, so neither the service's next message nor a new start of the app or a new connection makes it news again; what was read is forgotten after 30 days.
 The vault says which item it was, that the chat got nothing and that the approval ended, and advises to change the key if the reason is not known or it happens again; from the second time within 30 days it says to change it. The item's name stands there only while the vault is open, and *Got it* only beside the name.
 The first page says that it happened, without a name. On Android a notification comes too, once for each `req`; it names neither item nor site, and on a locked screen it says what all others say there. **On the iPhone there is no notification**, as for everything of the vault: it is said when the app is opened.
-**Tried** on 2026-12-30 with a made-up key, the real hub, the real service (`task/ATS-90-F1`) and a trial site that answers with half of the key; Android 16 (36.1) in the emulator, iOS 27.2 in the simulator, the latter in Turkish too: the notification came with the app in the background, once, and said nothing on the locked screen; the service's repeats after 4 minutes brought no second one, not after it was swiped away, the connection was cut or the app was ended and opened; what was read on one phone stayed away there, and the other phone, let in meanwhile, still said it once. **Not tried**: a real phone, the installed service, a real API, and the full 12 hours of repeats.
-The service by itself: tried with the real hub, a trial phone and a trial site that sends the key back in many forms. **Not tried**: the installation itself, launchd, a caller that really is another macOS user, a real phone, a real API. Another chat read the code as an attacker would and put right what it found (2026-12-29, `docs/design.md` there).
+**Tried** on 2026-12-30 with a made-up key, the real hub, the real service (`task/ATS-90-F1`) and a trial site that answers with half of the key; Android 16 (36.1) in the emulator, iOS 27.2 in the simulator, the latter in Turkish too: the notification came with the app in the background, once, and said nothing on the locked screen; the service's repeats after 4 minutes brought no second one, not after it was swiped away, the connection was cut or the app was ended and opened; what was read on one phone stayed away there, and the other phone, let in meanwhile, still said it once. **Not tried**: a real phone, an answer held back by the installed service, a real API, and the full 12 hours of repeats.
+The service by itself: tried with the real hub, a trial phone and a trial site that sends the key back in many forms. Installed: [below](#the-service-on-a-real-mac). **Not tried**: a real phone, a real API. Another chat read the code as an attacker would and put right what it found (2026-12-29, `docs/design.md` there).
 **That does not count as the independent review**: nobody independent has reviewed it, and it takes made-up keys only until then.
+
+#### The service on a real Mac
+
+2026-12-30 (ATS-85-F2), macOS 27.3, with a made-up key, a trial hub and a trial computer on the same Mac, the app in an Android emulator and the [chats' own user](../chats-user.md). The person typed the administrator's password.
+The package as it is was installed and started only. From pairing on it was a trial build that also believes the trial hub's certificate, and differs in nothing else.
+
+- **Works**: installing, pairing, a request of `aitrack-chats` approved in the app (the answer had `[removed]` in the key's place), rejecting, locking and unlocking from the phone, an update that keeps the pairing.
+- **Refused**: the person's own user and the manager's; a path and a site outside the rules.
+- **The made-up key** was in no log, no output of the chat, nor in the service's folder or the hub's data.
+- **Taking it off** left nothing of the service, and the hub has it as taken out. Two empty folders for browsers that this Mac does not have stayed below `/Library`.
+- **Not tried**: a restart of the Mac, sleep, filling in the browser with the installed service, the package as it is with a hub, a real phone.
+
+**No real secret goes in**: that waits for the independent review. The details are in the service's repository, `docs/design.md`.
 
 ### What a chat hears
 
@@ -847,8 +860,8 @@ Decided before: the service is in its own repository, under Apache-2.0; hub, pho
 | Kasa 5 (ATS-82) | the phone's vault and recovery; closing and signing in `Vault.kt` | everything but the service. Built, [with what is left out](#what-the-phones-first-version-does); **not tried on real phones** |
 | Kasa 6 (ATS-83) | filling in on the phone, taking in a CSV | exact match of address or app. Built: [Android fills in, the iPhone copies](#filling-in-on-the-phone); [the file](#taking-in-another-password-managers-file) on both |
 | Kasa 7 (ATS-84) | chats as a macOS user of their own | before the service. Built, [off unless turned on](../chats-user.md); [tried on a real Mac](../chats-user.md#state) with the example project |
-| Kasa 8 (ATS-85) | the service, in its own repository | [A chat uses a secret](#a-chat-uses-a-secret); passes the same `vault.json` in Rust. Written and [tried with a trial phone](#what-the-services-first-version-does); not installed yet |
+| Kasa 8 (ATS-85) | the service, in its own repository | [A chat uses a secret](#a-chat-uses-a-secret); passes the same `vault.json` in Rust. Written and [tried](#what-the-services-first-version-does), also [installed on a real Mac](#the-service-on-a-real-mac); restart and sleep not tried |
 | Kasa 9 (ATS-86) | approving on the phone, letting the service in there, writing the card, the state on the desktop | [Messages](#messages) with the card, [States](#states). Built: [on the phone](#on-the-phone-that-approves); **not tried on real phones** |
-| Kasa 10 (ATS-87) | filling in the Mac's browser | [its messages](#filling-in-the-macs-browser). Extension, service and the phone's screens are written and were tried together; the installation is missing, **not tried on real phones** |
+| Kasa 10 (ATS-87) | filling in the Mac's browser | [its messages](#filling-in-the-macs-browser). Extension, service and the phone's screens are written and were tried together; **not tried with the installed service, nor on real phones** |
 
 When a part is built, its format moves to [protocol.md](protocol.md) and what stays as a risk to [security.md](security.md); this document keeps the reasons.
