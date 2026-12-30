@@ -126,6 +126,7 @@
     <string name="progress_open">Kaldı</string>
     <string name="project_more">Diğer: proje bilgileri, erişim, durdurma</string>
     <string name="tasks_done">Bitenler</string>
+    <string name="tasks_done_asks">Bitti, sana sorusu var</string>
     <string name="tasks_older">Daha eskileri göster</string>
     <plurals name="tasks_more">
         <item quantity="one">%1$d tane daha</item>
@@ -274,6 +275,18 @@
     <string name="task_run">Başlat</string>
     <string name="task_run_again">Yeniden başlat</string>
     <string name="task_last">Sohbetin son yazdığı</string>
+    <plurals name="left_notes">
+        <item quantity="one">%1$d açık not</item>
+        <item quantity="other">%1$d açık not</item>
+    </plurals>
+    <plurals name="left_asks">
+        <item quantity="one">%1$d soru sana</item>
+        <item quantity="other">%1$d soru sana</item>
+    </plurals>
+    <string name="left_steps">Yapmasına izin verilmeyen adımlar</string>
+    <string name="left_unsaid">Bir şey soruyor. Bilgisayarda oku.</string>
+    <string name="left_read">İş bitti. Bunu bilgisayarda, görevin ayrıntısında okuyup kapatabilirsin.</string>
+    <string name="left_answer">İş bitti. Bunu bilgisayarda, görevin ayrıntısında cevaplayabilir ya da kapatabilirsin.</string>
     <string name="task_write">Sohbete yaz</string>
     <string name="reason_stopped">Sohbet durduruldu. Devam etmesi için ona yaz ya da görevi yeniden gönder.</string>
     <string name="reason_closed">Bilgisayardaki uygulama kapanınca yarıda kaldı. Devam etmesi için ona yaz ya da görevi yeniden gönder.</string>

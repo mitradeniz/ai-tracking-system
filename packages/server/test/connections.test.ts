@@ -58,7 +58,7 @@ describe.skipIf(process.platform === "win32")("a tracker with few files left", (
     expect(build).toContain(cli);
     execFileSync(build, { cwd: root, shell: true, stdio: "pipe", env: { ...process.env, PATH: `${path.join(root, "../../node_modules/.bin")}${path.delimiter}${process.env.PATH}` } });
   }, 60_000);
-  afterAll(() => rm(bundle, { recursive: true, force: true }));
+  afterAll(() => rm(bundle, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
   /** The real program, with this many files at most. */
   async function serve(files: number) {

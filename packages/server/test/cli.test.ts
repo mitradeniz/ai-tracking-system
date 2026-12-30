@@ -16,6 +16,6 @@ it("the bundled command starts", async () => {
     execFileSync(build, { cwd: root, shell: true, stdio: "pipe", env: { ...process.env, PATH: `${path.join(root, "../../node_modules/.bin")}${path.delimiter}${process.env.PATH}` } });
     expect(execFileSync(process.execPath, [file, "--help"], { encoding: "utf8" })).toContain(`AI Tracking System ${version}`);
   } finally {
-    await rm(out, { recursive: true, force: true });
+    await rm(out, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });

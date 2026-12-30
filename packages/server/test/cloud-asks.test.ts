@@ -370,7 +370,7 @@ describe.skipIf(!go)("a chat on another computer asks", () => {
     for (const close of open.splice(0).reverse()) await close();
     for (const k of ["FAKE_LOG", "FAKE_SCENARIO", "FAKE_MANAGER_ANSWER", "AITRACK_NO_LOGIN_SHELL"]) if (env[k] === undefined) delete process.env[k];
   });
-  afterAll(() => rm(root, { recursive: true, force: true }));
+  afterAll(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
   /** Both on, the first one manages, each trusts the other, and two phones that both trust. The chat "there" is set up on the second. */
   const both = async (name: string, more: Parameters<typeof start>[1] = {}) => {

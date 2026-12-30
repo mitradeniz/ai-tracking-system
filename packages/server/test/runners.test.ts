@@ -2794,7 +2794,7 @@ describe("reading chats and cleaning up", () => {
     await utimes(old, new Date(Date.now() - 7_200_000), new Date(Date.now() - 7_200_000));
     expect(await sweepTempFiles([dir, path.join(dir, "missing")])).toBe(1);
     expect((await import("node:fs")).readdirSync(dir).sort()).toEqual(["runners.json", "runners.json.756.1794782129744.3.tmp"]);
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 });
 
@@ -2809,7 +2809,7 @@ describe("writing files", () => {
     await expect(writeFileAtomic(path.join(file, "no"), "x")).rejects.toThrow();
     await writeFileAtomic(file, "{\"n\":40}");
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ n: 40 });
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 });
 
@@ -5468,7 +5468,7 @@ describe("Terminal runs (computer use)", () => {
     expect(windows.answersItself(w, { kind: "addDir", text: "?", folder: "/w/docs", options: ["No, exit", "Yes, add it"], selected: 0, cursor: true, signature: "x" })).toBe(true);
     expect(windows.answersItself(w, { kind: "addDir", text: "?", folder: "/etc", options: ["No, exit", "Yes, add it"], selected: 0, cursor: true, signature: "y" })).toBe(false);
     expect(windows.answersItself(w, { kind: "bypass", text: "?", options: ["No, exit", "Yes, I accept"], selected: 0, cursor: true, signature: "z" })).toBe(false);
-    await rm(term, { recursive: true, force: true });
+    await rm(term, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it("reads a permission prompt: its question right above the options, its command from the box", () => {
@@ -5729,7 +5729,7 @@ describe("Terminal runs (computer use)", () => {
       expect(await readFile(`${ctl}.exit`, "utf8")).toBe("0");
       expect(existsSync(`${ctl}.in`)).toBe(false);
       expect(existsSync(`${ctl}.relay`)).toBe(false);
-      await rm(work, { recursive: true, force: true });
+      await rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     },
   );
 
@@ -5835,7 +5835,7 @@ else:
       read,
       at,
       write,
-      clean: () => rm(work, { recursive: true, force: true }),
+      clean: () => rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }),
     };
   }
   /** Stands in for Claude Code: runs until it is told to end. */
@@ -6292,7 +6292,7 @@ while not os.path.exists(work + "/go"):
     // The prompt file and the launcher are gone.
     expect(existsSync(promptFile)).toBe(false);
     expect(existsSync(script)).toBe(false);
-    await rm(work, { recursive: true, force: true });
+    await rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it("gives Codex the images of a prompt one by one, so none swallows what comes after it", () => {

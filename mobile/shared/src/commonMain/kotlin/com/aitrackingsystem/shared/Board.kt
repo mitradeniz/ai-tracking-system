@@ -81,6 +81,8 @@ data class BoardTask(
     @Transient val withPerson: WithPerson? = null,
     /** What its chat waits for. To be shown only while it counts: see "still". */
     @Transient val watching: Watching? = null,
+    /** What its chat left open when it finished. Null: nothing, it is not done, or this computer does not say. */
+    @Transient val leftOpen: LeftOpen? = null,
     /** The commands that do something for it now. Null: a computer from before they were told, which writes no "waiting" either. */
     val can: Set<String>? = null,
 ) {
@@ -104,6 +106,15 @@ data class Watching(val what: String?, val until: Long? = null) {
     /** Once the time is over nobody here knows whether it still waits. */
     fun still(now: Long): Boolean = until == null || until > now
 }
+
+/**
+ * What is still open on a finished task: "n" notes, "asks" those of them that ask the person something. It is only shown: the task is
+ * done, so it is in no other number and tells nobody.
+ */
+data class LeftOpen(val n: Int, val asks: List<LeftAsk> = emptyList())
+
+/** In the chat's words. Without "question": steps it was refused, which "detail" lists. */
+data class LeftAsk(val question: String? = null, val detail: String? = null)
 
 /** Held back until a time. */
 @Serializable
@@ -197,7 +208,7 @@ private fun readTask(e: JsonElement): BoardTask? {
     if (!taskId.matches(t.id) || (t.at != null && epochMs(t.at) == null) || (t.later != null && epochMs(t.later.at) == null)) return null
     // Read on its own: one that cannot be read does not take the task with it.
     val o = e as JsonObject
-    return t.copy(can = t.can?.intersect(TASK_ACTIONS), reason = seen(t.reason), away = readable(o["away"], ::readAway).orEmpty(), withPerson = readWithPerson(o["withPerson"]), watching = readWatching(o["watching"]))
+    return t.copy(can = t.can?.intersect(TASK_ACTIONS), reason = seen(t.reason), away = readable(o["away"], ::readAway).orEmpty(), withPerson = readWithPerson(o["withPerson"]), watching = readWatching(o["watching"]), leftOpen = if (t.status == "done") readLeftOpen(o["leftOpen"]) else null)
 }
 
 private fun readWithPerson(e: JsonElement?): WithPerson? {
@@ -214,6 +225,12 @@ private fun readWatching(e: JsonElement?): Watching? {
     val o = e as? JsonObject ?: return null
     val what = seen(word(o["what"])) ?: return null
     return Watching(what.takeIf { it != UNSAID }, word(o["until"])?.let(::epochMs))
+}
+
+private fun readLeftOpen(e: JsonElement?): LeftOpen? {
+    val o = e as? JsonObject ?: return null
+    val n = (o["n"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull?.takeIf { it > 0 } ?: return null
+    return LeftOpen(n, readable(o["asks"]) { a -> (a as? JsonObject)?.let { LeftAsk(seen(word(it["question"])), seen(word(it["detail"]))) } }.orEmpty())
 }
 
 private fun readAway(e: JsonElement): AwayWait? {

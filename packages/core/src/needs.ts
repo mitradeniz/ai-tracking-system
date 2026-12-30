@@ -179,6 +179,23 @@ export function problemsOfTask(view: HowItRuns, task: TaskSnapshot): TaskProblem
   return out;
 }
 
+/** One thing that is still open on a finished task: a problem, or a note (kind "warning"). `asks`: it asks the person something. */
+export type LeftItem = { asks: boolean } & ({ problem: TaskProblem } | { note: TaskIssue });
+
+/**
+ * What a finished task's chat left open, as its details list it; what asks the person something comes first. It stands in nobody's
+ * way: the task is done. Of any other task there is nothing here.
+ */
+export function leftOnDone(view: HowItRuns, s: TaskSnapshot): LeftItem[] {
+  if (s.status !== "done") return [];
+  const asks = (i: TaskIssue) => i.kind === "needs-you" || Boolean(i.choices?.length);
+  const all: LeftItem[] = [
+    ...problemsOfTask(view, s).map((problem) => ({ problem, asks: problem.from === "issue" ? asks(problem.issue) : asksPersonFor(problem) })),
+    ...(s.issues ?? []).filter((i) => i.kind === "warning" && !i.state).map((note) => ({ note, asks: asks(note) })),
+  ];
+  return [...all.filter((x) => x.asks), ...all.filter((x) => !x.asks)];
+}
+
 /** Whether a problem needs the person: a permission, refused steps, a decision, a question. The others are the chat's to solve. */
 export const asksPersonFor = (p: TaskProblem): p is PersonAsk =>
   p.from === "issue" ? Boolean(p.permission || p.issue.choices?.length || p.issue.kind === "needs-you") : p.from !== "autoMode" && p.from !== "failed";

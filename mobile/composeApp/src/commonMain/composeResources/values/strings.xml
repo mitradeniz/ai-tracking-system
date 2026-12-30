@@ -134,6 +134,7 @@
     <string name="progress_open">Left</string>
     <string name="project_more">More: project info, access, stop</string>
     <string name="tasks_done">Finished</string>
+    <string name="tasks_done_asks">Done, with a question for you</string>
     <string name="tasks_older">Show older ones</string>
     <plurals name="tasks_more">
         <item quantity="one">%1$d more</item>
@@ -282,6 +283,18 @@
     <string name="task_run">Start it</string>
     <string name="task_run_again">Start it again</string>
     <string name="task_last">What the chat wrote last</string>
+    <plurals name="left_notes">
+        <item quantity="one">%1$d open note</item>
+        <item quantity="other">%1$d open notes</item>
+    </plurals>
+    <plurals name="left_asks">
+        <item quantity="one">%1$d question for you</item>
+        <item quantity="other">%1$d questions for you</item>
+    </plurals>
+    <string name="left_steps">Steps it was not allowed to take</string>
+    <string name="left_unsaid">It asks something. Read it at the computer.</string>
+    <string name="left_read">The work is done. Read and close this at the computer, in the task's details.</string>
+    <string name="left_answer">The work is done. Answer or close this at the computer, in the task's details.</string>
     <string name="task_write">Write to the chat</string>
     <string name="reason_stopped">The chat was stopped. Write to it to go on, or send the task again.</string>
     <string name="reason_closed">It stopped when the app on the computer closed. Write to it to go on, or send the task again.</string>

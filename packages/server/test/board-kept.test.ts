@@ -18,7 +18,7 @@ const counting = () => vi.spyOn(ProjectManager.prototype as unknown as { compute
 
 let dir: string;
 beforeAll(async () => void (dir = await mkdtemp(path.join(tmpdir(), "aitrack-kept-"))));
-afterAll(() => rm(dir, { recursive: true, force: true }));
+afterAll(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
 describe("the board of a project", () => {
   const open = async (name: string) => {

@@ -40,7 +40,7 @@ afterEach(async () => {
   gate.closed = false;
   gate.exit = undefined;
   vi.useRealTimers();
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 const PROJECT = "demo";
@@ -569,7 +569,7 @@ describe.skipIf(process.platform !== "darwin")("with a real Keychain, made for t
   afterAll(async () => {
     security("delete-keychain", keychain);
     process.env.HOME = personsHome;
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it("moves the keys there, and shows them to no other program on the way", async () => {
@@ -675,7 +675,7 @@ describe.skipIf(process.platform !== "darwin")("with a real Keychain, made for t
     });
     afterAll(async () => {
       await hub?.stop();
-      await rm(hubDir, { recursive: true, force: true });
+      await rm(hubDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     });
 
     it("goes on as the same device: the hub, the phone's trust and what it can read", async () => {

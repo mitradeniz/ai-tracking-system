@@ -39,7 +39,7 @@ afterEach(async () => {
   await app?.close();
   app = undefined;
   process.umask(before);
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 const rights = async (at: string) => ((await lstat(at)).mode & 0o777).toString(8);

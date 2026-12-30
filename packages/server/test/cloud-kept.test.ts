@@ -104,7 +104,7 @@ describe.skipIf(!go)("what the manager keeps counts on every computer", () => {
       else process.env[k] = env[k];
     }
   });
-  afterAll(() => rm(root, { recursive: true, force: true }));
+  afterAll(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
   /** Both on, each trusts the other, and the first one manages. */
   const both = async (name: string) => {

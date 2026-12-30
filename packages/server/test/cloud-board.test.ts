@@ -31,11 +31,11 @@ const colour: TaskIssue = { title: "Red or orange?", detail: "Both are in the to
 const blocked = (issues: TaskIssue[], extra: Partial<TrackEvent> = {}): Ev => ({ type: "blocked", reason: "Red or orange?", message: "The form works.", source: "runner", issues, ...extra });
 
 /** The state after these events of T1 (a minute apart), with the app's own state as asked. */
-function state(events: Ev[], more: { chats?: Record<string, object>; manager?: object; log?: object[]; left?: object[]; runs?: object[]; windows?: object[]; settings?: object; away?: BoardState["runners"]["away"]; computers?: BoardState["runners"]["computers"]; asks?: WindowQuestion; allow?: BoardState["allow"] } = {}): BoardState {
+function state(events: Ev[], more: { chats?: Record<string, object>; manager?: object; log?: object[]; left?: object[]; runs?: object[]; windows?: object[]; settings?: object; away?: BoardState["runners"]["away"]; computers?: BoardState["runners"]["computers"]; asks?: WindowQuestion; allow?: BoardState["allow"]; noApproval?: boolean } = {}): BoardState {
   const all = events.map((e, i) => ({ id: `e${i}`, ts: at(i), task: "T1", agent: "a", source: "runner", ...e })) as TrackEvent[];
   return {
     project,
-    board: computeBoard(project, all),
+    board: computeBoard(more.noApproval ? { ...project, settings: { ...project.settings, requireApproval: false } } : project, all),
     runners: { settings: { chats: more.chats ?? { a: { provider: "codex", sessionId: "s1" }, b: { provider: "claude" } }, ...more.settings }, runs: more.runs ?? [], windows: more.windows ?? [], ...(more.away && { away: more.away }), ...(more.computers && { computers: more.computers }) } as unknown as BoardState["runners"],
     manager: { settings: { enabled: false, ...more.manager }, log: more.log ?? [], left: more.left ?? [] } as unknown as BoardState["manager"],
     ...(more.asks && { windowAsks: (agent: string) => (agent === "a" ? more.asks : undefined) }),
@@ -105,6 +105,37 @@ describe("the board for the phone", () => {
     const mine = state(asked, { manager, settings: { withPerson: { T1: { agent: "a", since: at(0) } } } });
     expect(only(mine).kind).toBe("decision");
     expect(task(mine).can).toEqual(["task.answer", "task.reply", "task.handBack", "task.later"]);
+  });
+
+  it("says what a finished task left open: how many, and only the words of what asks the person", () => {
+    const done = (issues: TaskIssue[], ...after: Ev[]) => state([{ type: "done", message: "Done.", issues }, ...after], { noApproval: true });
+    const note: TaskIssue = { title: "NOTE-TEXT not tried on a phone", detail: "NOTE-TEXT", kind: "warning", fix: "FIX-PROMPT" };
+    const key: TaskIssue = { title: "Is the key in /Users/somebody/site/.env right?", detail: "It has API_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", kind: "needs-you" };
+    const refused: TaskIssue = { title: "Permission denied: Bash rm -rf /Users/somebody/site/dist", kind: "needs-you" };
+    const s = done([note, { ...note, kind: "missing" }, colour, key, refused]);
+    const t = task(s);
+    expect(t).toMatchObject({ status: "done", shown: "done" });
+    expect(t.leftOpen!.n).toBe(5);
+    expect(t.leftOpen!.asks).toHaveLength(3);
+    expect(t.leftOpen!.asks![0]).toEqual({ question: "Red or orange?", detail: "Both are in the tokens." });
+    expect(t.leftOpen!.asks![2]!.question).toBeUndefined();
+    expect(t.leftOpen!.asks![2]!.detail).toContain("rm -rf");
+    // What never goes to the phone does not go this way either: prompts, what an option tells the chat, folders and keys.
+    const sent = JSON.stringify(doc(s));
+    expect(sent).not.toMatch(/NOTE-TEXT|FIX-PROMPT|REPLY-TEXT|somebody|abcdefghijklmnop/);
+    expect(sent).toContain(HIDDEN);
+    expect(readPhoneBoard(JSON.parse(sent))).toEqual(doc(s));
+    // It asks for nothing: no question that waits, no button, in no other number.
+    const plain = doc(done([]));
+    expect(doc(s).waiting).toEqual([]);
+    expect({ ...doc(s), tasks: doc(s).tasks.map(({ leftOpen: _, ...x }) => x) }).toEqual(plain);
+    expect(plain.tasks[0]).not.toHaveProperty("leftOpen");
+    // Closed by the person, or with the work approved: gone. Opened again: a task like any other.
+    expect(task(done([note, colour], { type: "note", source: "ui", issues: [note, { ...colour, state: "resolved" }] })).leftOpen).toEqual({ n: 1 });
+    expect(task(done([note], { type: "note", source: "ui", issues: [{ ...note, state: "ignored" }] })).leftOpen).toBeUndefined();
+    expect(task(done([colour], { type: "approved", source: "ui" })).leftOpen).toBeUndefined();
+    expect(task(done([colour], { type: "reopened", source: "ui" })).leftOpen).toBeUndefined();
+    expect(task(state([blocked([colour, note])])).leftOpen).toBeUndefined();
   });
 
   it("does not hand on what was sent to the chat as what the chat wrote", () => {
